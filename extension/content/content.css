@@ -1,0 +1,105 @@
+#wa-plus-button {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: 60px;
+  height: 60px;
+  background: linear-gradient(135deg, #00D85C 0%, #008F47 100%);
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 216, 92, 0.3);
+  z-index: 999999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  font-weight: bold;
+  color: white;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  user-select: none;
+}
+
+#wa-plus-button.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#wa-plus-button:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 20px rgba(0, 216, 92, 0.4);
+}
+
+#wa-plus-button:active {
+  transform: scale(0.95);
+}
+
+#wa-plus-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 800px;
+  min-width: 400px;
+  max-width: 90vw;
+  height: 100vh;
+  background: white;
+  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15);
+  z-index: 999998;
+  transform: translateX(100%);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: hidden;
+  resize: horizontal;
+}
+
+#wa-plus-drawer .resize-handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 100%;
+  background: transparent;
+  cursor: ew-resize;
+  z-index: 1;
+}
+
+#wa-plus-drawer .resize-handle:hover {
+  background: rgba(0, 216, 92, 0.3);
+}
+
+#wa-plus-drawer.open {
+  transform: translateX(0);
+}
+
+#wa-plus-drawer iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+#wa-plus-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 999997;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease;
+}
+
+#wa-plus-overlay.show {
+  opacity: 1;
+  visibility: visible;
+}
+#pane-side.blur-on * { filter: blur(6px) !important; transition: filter .2s ease; }
+
+@media (max-width: 480px) {
+  #wa-plus-drawer {
+    width: 100%;
+  }
+}

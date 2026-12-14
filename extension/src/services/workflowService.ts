@@ -1,0 +1,665 @@
+import type { ApiResponse, DbAction, WorkflowContext } from '../../src/types/whatsapp';
+import type { CampaignContactRecord, DbCampaignContactResult } from '../types/whatsapp/database';
+import { webhookService } from './webhookService';
+import { dbUtils } from '../utils/database';
+import debugLogger from '../utils/debug';
+import { hybridDataProvider } from './dataProvider';
+import { contactService } from './contactService';
+import whatsappService from './whatsapp';
+import { campaignService } from './campaignService';
+import { messageService } from './messageService';
+import { createSendCampaignMessage } from './sendCampaignMessage';
+import {
+  isBirthdayToday,
+  isBirthdayThisWeek,
+  isBirthdayThisMonth,
+  getDaysUntilBirthday,
+  parseContent,
+  hasPlaceholders
+} from '../utils/functions';
+import { convertContactIdToKey } from '../utils/common';
+import {
+  getExecutableWorkflowNodes,
+  validateWorkflowGraph,
+  WORKFLOW_NODE_TYPES,
+} from '../pages/Workflows/utils/workflowGraph';
+import { createWorkflowNodeContext } from './workflowExecutionContext';
+
+/**
+ * Workflow Service - Executes workflow actions
+ */
+class WorkflowService {
+  private dbUtils: typeof dbUtils;
+
+  constructor() {
+    this.dbUtils = dbUtils;
+  }
+  /**
+   * Execute a workflow action by function ID
+   * @param functionId - The ID of the function/action to execute
+   * @param context - The execution context (messageId, messageText, chatId, etc.)
+   * @returns Promise<ApiResponse<any>>
+   */
+  async executeWorkflow(functionId: string, context: WorkflowContext, visitedWorkflowIds: Set<string> = new Set()): Promise<ApiResponse<any>> {
+    try {
+      debugLogger.log('WorkflowService: Executing workflow', { functionId, context });
+
+      if (visitedWorkflowIds.has(functionId)) {
+        throw new Error(`Workflow cycle detected: ${functionId}`);
+      }
+
+      // Step 1: Get action by ID
+      const action = await hybridDataProvider.actions.get(functionId);
+      if (!action) {
+        throw new Error(`Action not found: ${functionId}`);
+      }
+
+      // Step 2: Parse action configuration
+      const actionConfig = this.parseActionConfig(action);
+      if (!actionConfig) {
+        throw new Error('Invalid action configuration');
+      }
+
+      debugLogger.log('WorkflowService: Action config parsed', actionConfig);
+
+      // Step 3: Execute the action using webhook service
+      const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds);
+
+      debugLogger.log('WorkflowService: Action executed', result);
+
+      return result;
+    } catch (error) {
+      debugLogger.error('WorkflowService: Execution failed', error);
+      return {
+        data: null,
+        message: error instanceof Error ? error.message : 'Unknown error',
+        code: -1
+      };
+    }
+  }
+
+  /**
+   * Parse action configuration from DbAction
+   */
+  private parseActionConfig(action: DbAction): any {
+    try {
+      // action.action could be a string (JSON) or an object
+      if (typeof action.action === 'string') {
+        return JSON.parse(action.action);
+      }
+      return action.action;
+    } catch (error) {
+      debugLogger.error('WorkflowService: Failed to parse action config', error);
+      return null;
+    }
+  }
+
+  /**
+   * Execute the action with the given context
+   */
+  private async executeAction(
+    actionConfig: any,
+    context: WorkflowContext,
+    functionId?: string,
+    visitedWorkflowIds: Set<string> = new Set()
+  ): Promise<ApiResponse<any>> {
+    try {
+      if (actionConfig.workflowGraph) {
+        return await this.executeWorkflowGraph(actionConfig, context, functionId, visitedWorkflowIds);
+      }
+
+      let result: ApiResponse<any>;
+
+      // Check if this is a message type action
+      if (actionConfig.customMessage || actionConfig.messageTemplateId) {
+        result = await this.executeMessageAction(actionConfig, context);
+      } else {
+        // Webhook type action (default behavior)
+        result = await this.executeWebhookAction(actionConfig, context);
+      }
+      return result;
+      //return await this.executeNextWorkflowIfConfigured(actionConfig, context, result, visitedWorkflowIds);
+    } catch (error) {
+      debugLogger.error('WorkflowService: Action execution failed', error);
+      throw error;
+    }
+  }
+
+  private async executeWorkflowGraph(
+    actionConfig: any,
+    context: WorkflowContext,
+    functionId?: string,
+    visitedWorkflowIds: Set<string> = new Set()
+  ): Promise<ApiResponse<any>> {
+    const validation = validateWorkflowGraph(actionConfig.workflowGraph);
+    if (!validation.valid) {
+      throw new Error(`Invalid workflow graph: ${validation.errors.join('; ')}`);
+    }
+
+    const nextVisited = new Set(visitedWorkflowIds);
+    if (functionId) {
+      nextVisited.add(functionId);
+    }
+
+    const nodes = getExecutableWorkflowNodes(actionConfig.workflowGraph);
+    let lastResult: ApiResponse<any> | null = null;
+    let previousNode: any = null;
+
+    for (const node of nodes) {
+      const nodeContext = createWorkflowNodeContext(context, node, lastResult, previousNode);
+      lastResult = await this.executeWorkflowNode(node, nodeContext, nextVisited);
+      if (lastResult.code !== 0) {
+        return lastResult;
+      }
+      previousNode = node;
+    }
+
+    return lastResult || {
+      data: null,
+      message: 'Workflow graph completed',
+      code: 0
+    };
+  }
+
+  private async executeNextWorkflowIfConfigured(
+    actionConfig: any,
+    context: WorkflowContext,
+    currentResult: ApiResponse<any>,
+    visitedWorkflowIds: Set<string>
+  ): Promise<ApiResponse<any>> {
+    if (currentResult.code !== 0 || !actionConfig.nextWorkflowId) {
+      return currentResult;
+    }
+
+    debugLogger.log('WorkflowService: Executing linked workflow', {
+      nextWorkflowId: actionConfig.nextWorkflowId
+    });
+
+    return await this.executeWorkflow(String(actionConfig.nextWorkflowId), context, visitedWorkflowIds);
+  }
+
+  private async executeWorkflowNode(
+    node: any,
+    context: WorkflowContext,
+    visitedWorkflowIds: Set<string>
+  ): Promise<ApiResponse<any>> {
+    const nodeConfig = node.data || {};
+    debugLogger.log('WorkflowService: Executing graph node', {
+      nodeId: node.id,
+      nodeType: node.type
+    });
+
+    switch (node.type) {
+      case WORKFLOW_NODE_TYPES.WEBHOOK:
+        return await this.executeWebhookAction(nodeConfig, context);
+      case WORKFLOW_NODE_TYPES.MESSAGE:
+        return await this.executeMessageAction(nodeConfig, context);
+      case WORKFLOW_NODE_TYPES.DELAY:
+        await this.sleep(this.getDelayMs(nodeConfig));
+        return {
+          data: { delayedMs: this.getDelayMs(nodeConfig) },
+          message: 'Delay completed',
+          code: 0
+        };
+      case WORKFLOW_NODE_TYPES.CONFIRM:
+        return await this.executeConfirmNode(node, context);
+      case WORKFLOW_NODE_TYPES.WORKFLOW:
+        if (!nodeConfig.workflowId) {
+          throw new Error('Workflow node requires workflowId');
+        }
+        return await this.executeWorkflow(nodeConfig.workflowId, context, visitedWorkflowIds);
+      default:
+        throw new Error(`Unsupported workflow node type: ${node.type}`);
+    }
+  }
+
+  private getDelayMs(nodeConfig: any): number {
+    const rawDuration = Number(nodeConfig.duration || 1);
+    const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 1;
+    const unit = nodeConfig.unit || 'seconds';
+    const multiplier = unit === 'minutes' ? 60_000 : 1_000;
+    return Math.min(duration * multiplier, 60 * 60 * 1000);
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+  }
+
+  private async executeConfirmNode(node: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+    const nodeConfig = node.data || {};
+
+    if (context.autoConfirm) {
+      debugLogger.log('WorkflowService: Auto-accepting confirm node without UI', {
+        nodeId: node.id
+      });
+      // Emulate the user clicking the confirmation window's confirm button.
+      return {
+        code: 0,
+        message: 'Workflow confirmation accepted',
+        data: {
+          confirmed: true,
+          nodeId: node.id,
+          previousNodeResult: (context as any).previousNodeResult || null,
+        },
+      };
+    }
+
+    const confirmation = await whatsappService.requestContent('WORKFLOW_CONFIRMATION_REQUEST', {
+      nodeId: node.id,
+      nodeType: node.type,
+      title: nodeConfig.title || nodeConfig.label || 'Confirm workflow step',
+      message: nodeConfig.message || 'Do you want to continue this workflow?',
+      confirmText: nodeConfig.confirmText || 'Continue',
+      cancelText: nodeConfig.cancelText || 'Cancel',
+      showPreviousResult: nodeConfig.showPreviousResult !== false,
+      previousNodeResult: (context as any).previousNodeResult || null,
+      workflowGraph: (context as any).workflowGraph || null,
+      incomingMessage: context.incomingMessage,
+      originalMessage: context.originalMessage,
+      chatId: context.chatId,
+    });
+
+    if (confirmation?.confirmed) {
+      return {
+        code: 0,
+        message: 'Workflow confirmation accepted',
+        data: {
+          confirmed: true,
+          nodeId: node.id,
+          previousNodeResult: (context as any).previousNodeResult || null,
+        },
+      };
+    }
+
+    return {
+      code: -1,
+      message: confirmation?.message || 'Workflow confirmation cancelled',
+      data: {
+        confirmed: false,
+        nodeId: node.id,
+        previousNodeResult: (context as any).previousNodeResult || null,
+      },
+    };
+  }
+
+  /**
+   * Execute webhook type action
+   */
+  private async executeWebhookAction(actionConfig: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+    // Validate action configuration
+    if (!actionConfig.webhookUrl) {
+      throw new Error('Webhook URL is required');
+    }
+
+    // Get chatId from context
+    const chatId = context.chatId || '';
+    let contactInfo = null;
+
+    // Fetch complete contact data from contactService if chatId is available
+    if (chatId) {
+      try {
+        contactInfo = await contactService.get(chatId);
+        debugLogger.log('WorkflowService: Contact data fetched', { chatId, hasContact: !!contactInfo });
+      } catch (error) {
+        debugLogger.warn('WorkflowService: Failed to fetch contact data', error);
+        // Continue without contact data on failure
+      }
+    }
+    let author = null;
+    // Safely check for group message author with defensive null checks
+    const incomingFrom = context.incomingMessage?.from;
+    if(context.incomingMessage?.isGroupMsg && incomingFrom) {
+       author = await whatsappService.getContact(incomingFrom);
+    } else {
+      const originalFrom = context.originalMessage?.from;
+      if(context.originalMessage?.isGroupMsg && originalFrom) {
+        author = await whatsappService.getContact(originalFrom);
+      }
+    }
+    // Prepare request body with additional info
+    const requestBody = {
+      ...context,
+      contactInfo,
+      author,
+      currentUser: whatsappService.getCurrentUser,
+      timestamp: context.timestamp || Date.now()
+    };
+
+    // Call webhook using the common webhook service
+    const webhookResult = await webhookService.callWebhook({
+      url: actionConfig.webhookUrl,
+      method: (actionConfig.method || 'POST') as 'GET' | 'POST' | 'PUT' | 'DELETE',
+      credentialId: actionConfig.credentialId || '',
+      token: actionConfig.token || '',
+      body: requestBody,
+    });
+
+    // Transform WebhookResponse to WorkflowExecutionResult
+    return webhookResult;
+  }
+
+  /**
+   * Execute message type action
+   */
+  private async executeMessageAction(actionConfig: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+    debugLogger.log('WorkflowService: Executing message action', actionConfig);
+
+    // Step 1: Filter contacts based on contactFilters
+    const filteredContacts = await this.filterContactsByConfig(actionConfig.contactFilters);
+
+    if (!filteredContacts || filteredContacts.length === 0) {
+      return {
+        data: null,
+        message: 'No contacts found matching the filter criteria',
+        code: -1
+      };
+    }
+
+    debugLogger.log('WorkflowService: Filtered contacts', { count: filteredContacts.length });
+
+    // Step 2: Get message content (custom message or template)
+    let messageContent = await this.getMessageContent(actionConfig);
+
+    // Parse message content to get type and actual content
+    // For empty content, default to text type with empty string
+    const contentToParse = messageContent || JSON.stringify({ messageType: 'text', content: '' });
+    const parsedMessage = parseContent(contentToParse);
+    debugLogger.log('WorkflowService: Message parsed', {
+      type: parsedMessage.type,
+      hasContent: !!messageContent,
+      hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
+    });
+
+    // Step 3: Create campaign with all filtered contacts
+    // This logic matches BulkMessage: select contacts -> add/load message -> create campaign -> send
+    const campaignName = `Workflow-${context.chatId || 'auto'}-${Date.now()}`;
+
+    // Extract media files from template if it's a media type
+    let messageMedia: any[] = [];
+    if (parsedMessage.type === 'media' && parsedMessage.content?.mediaFiles) {
+      messageMedia = parsedMessage.content.mediaFiles;
+      messageContent = '';
+      debugLogger.log('WorkflowService: Media files extracted from template', { count: messageMedia.length });
+    }
+
+    // Validate that we have either text content or media files
+    if (!messageContent && messageMedia.length === 0) {
+      return {
+        data: null,
+        message: 'Failed to get message content or media files',
+        code: -1
+      };
+    }
+
+    // Initialize contactResults for all contacts
+    const contactResults: Record<string, CampaignContactRecord[]> = {};
+    filteredContacts.forEach(contact => {
+      const contactKey = convertContactIdToKey(contact.id);
+      contactResults[contactKey] = [];
+
+      // Add pending status for the message (text message)
+      if (messageMedia.length === 0) {
+        contactResults[contactKey].push({
+          contactId: contact.id,
+          status: 'pending',
+          error: undefined,
+          sentAt: undefined,
+          mediaIndex: -1,
+          messageId: undefined
+        });
+      }
+
+      // Add pending status for each media file
+      if (messageMedia.length > 0) {
+        for (let mm = 0; mm < messageMedia.length; mm++) {
+          contactResults[contactKey].push({
+            contactId: contact.id,
+            status: 'pending',
+            error: undefined,
+            sentAt: undefined,
+            mediaIndex: mm,
+            messageId: undefined
+          });
+        }
+      }
+    });
+
+    const campaign = await campaignService.create({
+      name: campaignName,
+      messageId: actionConfig.messageTemplateId || null,
+      contactIds: filteredContacts.map(c => c.id),
+      status: 'running',
+      messageContent: messageContent || undefined,
+      messageMedia: messageMedia,
+      messageType: parsedMessage.type as 'text' | 'list' | 'event' | 'media' | null,
+      listConfig: parsedMessage.type === 'list' ? actionConfig.listConfig : null,
+      messageDelay: 3,
+      contactResults: contactResults as unknown as DbCampaignContactResult
+    });
+
+    debugLogger.log('WorkflowService: Campaign created', {
+      campaignId: campaign.id,
+      contactCount: filteredContacts.length,
+      messageType: parsedMessage.type,
+      hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
+    });
+
+    // Step 4: Execute campaign (SendCampaignMessage will handle placeholder replacement)
+    await this.executeCampaignWithProgress(campaign);
+
+    debugLogger.log('WorkflowService: Campaign execution started', { campaignId: campaign.id });
+
+    return {
+      data: {
+        campaignId: campaign.id,
+        contactCount: filteredContacts.length,
+        messageType: parsedMessage.type,
+        messageContent: messageContent,
+        hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
+      },
+      message: `Campaign created and started for ${filteredContacts.length} contacts`,
+      code: 0
+    };
+  }
+
+  /**
+   * Filter contacts based on contactFilters configuration
+   */
+  private async filterContactsByConfig(contactFilters: any): Promise<any[]> {
+    if (!contactFilters) {
+      // If no filters, return all personal contacts
+      const allContacts = await contactService.list();
+      return allContacts.filter(c => {
+        const serverName = c.contactInfo?.serverName || '';
+        return serverName === 'Personal' && c.id !== '0@c.us';
+      });
+    }
+
+    let filtered = await contactService.list();
+
+    // Filter by serverName === 'Personal'
+    filtered = filtered.filter(contact => {
+      if (contact.id === '0@c.us') return false;
+      const serverName = contact.contactInfo?.serverName;
+      return serverName === 'Personal';
+    });
+
+    // Apply custom tags filter
+    if (contactFilters.selectedTags && contactFilters.selectedTags.length > 0) {
+      filtered = filtered.filter(contact =>
+        contact.customData?.customTags?.some(tag => contactFilters.selectedTags.includes(tag))
+      );
+    }
+
+    // Apply WhatsApp labels filter
+    if (contactFilters.selectedLabels && contactFilters.selectedLabels.length > 0) {
+      filtered = filtered.filter(contact =>
+        contact.contactInfo?.labels?.some(label => contactFilters.selectedLabels.includes(label))
+      );
+    }
+
+    // Apply birthday filter
+    if (contactFilters.birthdayFilter) {
+      filtered = filtered.filter(contact => {
+        const birthday = contact.customData?.birthday;
+        if (!birthday) return false;
+
+        switch (contactFilters.birthdayFilter) {
+          case 'today':
+            return isBirthdayToday(birthday);
+          case 'week':
+            return isBirthdayThisWeek(birthday);
+          case 'month':
+            return isBirthdayThisMonth(birthday);
+          case 'custom':
+            if (contactFilters.birthdayDays) {
+              const daysUntil = getDaysUntilBirthday(birthday);
+              return daysUntil >= 0 && daysUntil <= contactFilters.birthdayDays;
+            }
+            return true;
+          default:
+            return true;
+        }
+      });
+    }
+
+    // Apply CED (Contract End Date) filter
+    if (contactFilters.cedFilter) {
+      filtered = filtered.filter(contact => {
+        const ced = contact.customData?.ced;
+        if (!ced) return false;
+
+        const now = new Date();
+        const contractEndDate = new Date(ced);
+
+        switch (contactFilters.cedFilter) {
+          case 'today':
+            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            const cedToday = new Date(contractEndDate.getFullYear(), contractEndDate.getMonth(), contractEndDate.getDate());
+            return cedToday.getTime() === today.getTime();
+          case 'week':
+            const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+            return contractEndDate >= now && contractEndDate <= weekFromNow;
+          case 'month':
+            const monthFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+            return contractEndDate >= now && contractEndDate <= monthFromNow;
+          case 'custom':
+            if (contactFilters.cedDays) {
+              const cutoffDate = new Date(now.getTime() + contactFilters.cedDays * 24 * 60 * 60 * 1000);
+              return contractEndDate >= now && contractEndDate <= cutoffDate;
+            }
+            return true;
+          default:
+            return true;
+        }
+      });
+    }
+
+    // Apply age filter
+    if (contactFilters.minAge !== undefined && contactFilters.minAge !== '' || contactFilters.maxAge !== undefined && contactFilters.maxAge !== '') {
+      filtered = filtered.filter(contact => {
+        const birthday = contact.customData?.birthday;
+        if (!birthday) return false;
+
+        const age = this.calculateAge(birthday);
+
+        if (contactFilters.minAge !== undefined && contactFilters.minAge !== '' && age < contactFilters.minAge) {
+          return false;
+        }
+        if (contactFilters.maxAge !== undefined && contactFilters.maxAge !== '' && age > contactFilters.maxAge) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    return filtered;
+  }
+
+  /**
+   * Get message content from custom message or template
+   */
+  private async getMessageContent(actionConfig: any): Promise<string | null> {
+    // If custom message is provided, use it directly
+    if (actionConfig.customMessage) {
+      return actionConfig.customMessage;
+    }
+
+    // If template is specified, get template content
+    if (actionConfig.messageTemplateId) {
+      try {
+        const templates = await messageService.list();
+        const template = templates.find(t => t.id === actionConfig.messageTemplateId);
+
+        if (template) {
+          // Return the template field which contains the actual content
+          return template.content || null;
+        }
+      } catch (error) {
+        debugLogger.error('WorkflowService: Failed to get template', error);
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Calculate age from birthday
+   */
+  private calculateAge(birthday: string | Date): number {
+    const bday = new Date(birthday);
+    const today = new Date();
+    let age = today.getFullYear() - bday.getFullYear();
+    const monthDiff = today.getMonth() - bday.getMonth();
+
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < bday.getDate())) {
+      age--;
+    }
+
+    return age;
+  }
+
+  /**
+   * Execute a campaign with progress tracking
+   */
+  private async executeCampaignWithProgress(campaign: any): Promise<void> {
+    const sender = createSendCampaignMessage(
+      campaign,
+      campaign.messageDelay || 3,
+      (status: any) => {
+        // Progress callback for scheduled workflow execution
+        debugLogger.log('WorkflowService: Campaign progress', {
+          campaignId: campaign.id,
+          sentCount: status.sentCount,
+          total: status.total,
+          successCount: status.successCount,
+          errorCount: status.errorCount
+        });
+      }
+    );
+
+    await sender.process();
+  }
+
+  async getAllActions(): Promise<DbAction[]> {
+    return await this.dbUtils.getActions();
+  }
+
+  /**
+   * Get action by ID (helper method)
+   */
+  async getAction(functionId: string): Promise<DbAction | null> {
+    try {
+      return await this.dbUtils.getAction(functionId);
+    } catch (error) {
+      debugLogger.error('WorkflowService: Failed to get action', error);
+      return null;
+    }
+  }
+}
+
+// Export singleton instance
+export const workflowService = new WorkflowService();
+
+// Export class for testing or custom instances
+export default WorkflowService;

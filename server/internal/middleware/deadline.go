@@ -1,0 +1,32 @@
+package middleware
+
+import (
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+// ExtendDeadline pushes the read/write deadlines of the current connection further out than
+// the server-wide APP_READ_TIMEOUT / APP_WRITE_TIMEOUT, so a slow endpoint can finish without
+// raising the timeout for every other request. Register it per route.
+//
+// budget is what is left for the whole handler chain (reading the request body, downstream
+// calls, writing the response), not an extra grace period after the global timeout, so it must
+// cover the slowest legitimate path of the endpoint.
+func ExtendDeadline(budget time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		controller := http.NewResponseController(c.Writer)
+		deadline := time.Now().Add(budget)
+		if err := controller.SetWriteDeadline(deadline); err != nil {
+			log.Printf("[ExtendDeadline] failed to extend write deadline for %s: %v", c.FullPath(), err)
+		}
+		// The body (for example a base64 attachment) is usually read inside the handler,
+		// so the read side needs the same extension.
+		if err := controller.SetReadDeadline(deadline); err != nil {
+			log.Printf("[ExtendDeadline] failed to extend read deadline for %s: %v", c.FullPath(), err)
+		}
+		c.Next()
+	}
+}

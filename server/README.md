@@ -1,0 +1,46 @@
+# WA Plus SaaS Backend
+
+This folder hosts the Gin-based backend service that replaces the local IndexedDB data layer with a multi-tenant, MySQL-driven API.
+
+## Features
+
+- Multi-tenant routing with tenant discovery middleware (default header `X-Tenant-ID`).
+- In-memory i18n manager with English and Chinese defaults.
+- Modular domain structure (config, db, repositories, services, handlers).
+- REST endpoints for contacts (`GET /api/contacts`, `POST /api/contacts`).
+- Authenticated desktop release publishing with direct Cloudflare R2 uploads.
+- Public `electron-updater` feeds and installer download redirects.
+- Auto-migration for tenants, users, and contacts via GORM.
+
+## Getting Started
+
+1. Ensure a MySQL instance is available and update `DATABASE_DSN` in the environment.
+2. Copy `.env.example` to `.env` and adjust values.
+3. Run `go mod tidy` and `go run ./...` (requires Go 1.21).
+4. Issue requests with the tenant header, e.g. `curl -H "X-Tenant-ID: demo" http://localhost:8080/api/contacts`.
+
+## Environment Variables
+
+| Name | Default | Description |
+| --- | --- | --- |
+| `APP_PORT` | `8080` | Port for the HTTP server |
+| `TENANT_HEADER` | `X-Tenant-ID` | Header carrying the tenant identifier |
+| `DATABASE_DSN` | `root:password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local` | MySQL DSN |
+| `JWT_SECRET` | `change-me` | Secret used to sign JWTs (future use) |
+| `DESKTOP_UPDATE_R2_PREFIX` | `desktop-updates` | R2 object prefix for desktop releases |
+| `DESKTOP_UPDATE_UPLOAD_URL_EXPIRY` | `1h` | Lifetime of direct R2 upload URLs |
+| `DESKTOP_UPDATE_DOWNLOAD_URL_EXPIRY` | `1h` | Lifetime of private R2 download URLs |
+
+See [DESKTOP_UPDATES.md](DESKTOP_UPDATES.md) for the release API, R2
+configuration, public update endpoints, and the one-command publishing flow.
+
+## Folder Layout
+
+- `internal/config` – environment handling and configuration structs
+- `internal/db` – database bootstrapper
+- `internal/i18n` – translation manager
+- `internal/middleware` – locale and tenant middleware
+- `internal/models` – GORM models for core entities
+- `internal/repositories` – data access abstractions
+- `internal/services` – business logic layer
+- `internal/api` – Gin router and HTTP handlers

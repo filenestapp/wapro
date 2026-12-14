@@ -1,0 +1,77 @@
+import ai_analysis from './ai_analysis.js';
+import batchOperations from './batchOperations.js';
+import birthday from './birthday.js';
+import bulkMessage from './bulkMessage.js';
+import callLogs from './callLogs.js';
+import calendar from './calendar.js';
+import calendarModule from './calendarModule.js';
+import chatButton from './chatButton.js';
+import common from './common.js';
+import contacts from './contacts.js';
+import credentials from './credentials.js';
+import csv from './csv.js';
+import dashboard from './dashboard.js';
+import errors from './errors.js';
+import knowledge from './knowledge.js';
+import languageSelector from './languageSelector.js';
+import messageTemplates from './messageTemplates.js';
+import messageStats from './messageStats.js';
+import mediaLibrary from './mediaLibrary.js';
+import messages from './messages.js';
+import messageForwarding from './messageForwarding.js';
+import navigation from './navigation.js';
+import pauseResume from './pauseResume.js';
+import phoneInput from './phoneInput.js';
+import placeholders from './placeholders.js';
+import settings from './settings.js';
+import smartReply from './smartReply.js';
+import sync from './sync.js';
+import tenant from './tenant.js';
+import timeBasedReply from './timeBasedReply.js';
+import todos from './todos.js';
+import translationManagement from './translationManagement.js';
+import translationWidget from './translationWidget.js';
+import whatsapp from './whatsapp.js';
+import workflows from './workflows.js';
+import yearProgress from './yearProgress.js';
+import plugins from './plugins.js';
+
+export default {
+  ...ai_analysis,
+  ...batchOperations,
+  ...birthday,
+  ...bulkMessage,
+  ...callLogs,
+  ...calendar,
+  ...calendarModule,
+  ...chatButton,
+  ...common,
+  ...contacts,
+  ...credentials,
+  ...csv,
+  ...dashboard,
+  ...errors,
+  ...knowledge,
+  ...languageSelector,
+  ...messageTemplates,
+  ...messageStats,
+  ...mediaLibrary,
+  ...messages,
+  ...messageForwarding,
+  ...navigation,
+  ...pauseResume,
+  ...phoneInput,
+  ...placeholders,
+  ...settings,
+  ...smartReply,
+  ...sync,
+  ...tenant,
+  ...timeBasedReply,
+  ...todos,
+  ...translationManagement,
+  ...translationWidget,
+  ...whatsapp,
+  ...workflows,
+  ...yearProgress,
+  ...plugins
+};

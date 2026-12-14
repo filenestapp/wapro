@@ -1,0 +1,1437 @@
+import type { DataProvider } from './types';
+import { debugLogger } from '../../utils/debug';
+import { localDataProvider } from './localProvider';
+import { remoteDataProvider } from './remoteProvider';
+import { syncQueue } from './syncQueue';
+import { authService } from '../authService';
+import { isCloudSyncEnabled } from '../syncTimeManager';
+import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
+
+/**
+ * 混合数据提供者 - 实现本地优先，远程同步的策略
+ *
+ * 核心策略：
+ * 1. 默认使用localProvider进行数据操作
+ * 2. 所有数据变更异步同步到remoteProvider
+ * 3. 同步失败时放入失败队列，定时重试
+ */
+export class HybridDataProvider implements DataProvider {
+  private isOnline: boolean = true;
+  private syncEnabled: boolean = true;
+  // private cloudSyncEnabled: boolean = true;
+
+  constructor() {
+    // 监听在线状态变化
+    this.initNetworkMonitoring();
+    // this.checkCloudSyncEnabled();
+  }
+
+  // private async checkCloudSyncEnabled() {
+  //   this.cloudSyncEnabled = await isCloudSyncEnabled();
+  // }
+
+  // public setCloudSyncEnabled(enabled: boolean): void {
+  //   this.cloudSyncEnabled = enabled;
+  // }
+
+  /**
+   * 设置在线状态
+   */
+  public setOnlineStatus(isOnline: boolean): void {
+    const wasOffline = !this.isOnline;
+    this.isOnline = isOnline;
+
+    if (wasOffline && isOnline) {
+      // 网络恢复时，处理失败队列
+      this.processFailedQueue();
+    }
+  }
+
+  /**
+   * 启用/禁用同步
+   */
+  public setSyncEnabled(enabled: boolean): void {
+    this.syncEnabled = enabled;
+  }
+
+  /**
+   * 初始化网络监控
+   */
+  private initNetworkMonitoring() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => this.setOnlineStatus(true));
+      window.addEventListener('offline', () => this.setOnlineStatus(false));
+      this.setOnlineStatus(navigator.onLine);
+    }
+  }
+
+  /**
+   * 异步同步数据到远程
+   */
+  private async syncToRemote<T>(
+    operation: () => Promise<T>,
+    operationType: string,
+    entityType: string,
+    entityId?: any,
+    payload?: any
+  ): Promise<void> {
+    const isCloudSync = await isCloudSyncEnabled();
+    if (!isCloudSync) {
+      debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
+      return;
+    }
+    const id = authService.generateUniqueId('syncQueue');
+    if (!this.syncEnabled || !this.isOnline) {
+      // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
+      syncQueue.addToQueue({
+        id: id,
+        operation: operation,
+        operationType: operationType,
+        entityType: entityType,
+        entityId: entityId,
+        timestamp: Date.now(),
+        lastError: 'Offline or sync disabled'
+      }, payload);
+      return;
+    }
+
+    try {
+      await operation();
+    } catch (error) {
+      debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
+      // 同步失败，加入队列（包含payload用于恢复）
+      syncQueue.addToQueue({
+        id: id,
+        operation,
+        operationType,
+        entityType,
+        entityId,
+        timestamp: Date.now()
+      }, payload);
+    }
+  }
+
+  /**
+   * 处理失败队列
+   */
+  private async processFailedQueue() {
+    if (!this.isOnline) return;
+
+    await syncQueue.processQueue();
+  }
+
+  // Contacts
+  contacts = {
+    list: async (filter?: any) => {
+      return localDataProvider.contacts.list(filter);
+    },
+
+    get: async (id: string): Promise<DbContact | null> => {
+      return localDataProvider.contacts.get(id);
+    },
+
+    create: async (contact: any) => {
+      const result = await localDataProvider.contacts.create(contact);
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.contacts.create(contact),
+        'create',
+        'contact',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any, contactInfo?: WAContact): Promise<any> => {
+      const result = await localDataProvider.contacts.update(id, payload);
+      if (!result) {
+        return null;
+      }
+
+      // 异步同步到远程
+      return await this.syncToRemote(
+        () => remoteDataProvider.contacts.update(id, payload, contactInfo),
+        'update',
+        'contact',
+        id,
+        { id, payload, contactInfo }
+      );
+    },
+
+    delete: async (id: string) => {
+      const existing = await localDataProvider.contacts.get(id);
+      if(!existing) {
+        return;
+      }
+      await localDataProvider.contacts.delete(id);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.contacts.delete(id),
+        'delete',
+        'contact',
+        id,
+        { id }
+      );
+    },
+
+    syncWhatsAppContacts: async (contacts: any, options?: any) => {
+      // 先执行本地同步
+      const result = await localDataProvider.contacts.syncWhatsAppContacts(contacts, options);
+
+      // 异步同步到远程（不等待完成）
+      this.syncToRemote(
+        () => remoteDataProvider.contacts.syncWhatsAppContacts(contacts, options),
+        'sync',
+        'contacts',
+        `contacts:${Array.isArray(contacts) ? contacts.length : 0}`,
+        { contacts, options }
+      ).catch(error => {
+        debugLogger.warn('[HybridProvider] Background remote sync failed:', error);
+      });
+
+      // 立即返回本地同步结果
+      return result;
+    }
+  };
+
+  // Knowledge
+  knowledge = {
+    list: async () => {
+      return localDataProvider.knowledge.list();
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.knowledge.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.knowledge.create(result),
+        'create',
+        'knowledge',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.knowledge.update(id, payload);
+
+      if (!result) return result;
+      await this.syncToRemote(
+        () => remoteDataProvider.knowledge.update(id, {
+          title: result?.title,
+          answer: result?.answer,
+          answerType: result?.answerType,
+          workflowId: result?.workflowId,
+          tags: result?.tags,
+          updatedAt: result?.updatedAt?.toISOString(),
+          version: result?.version
+        }),
+        'update',
+        'knowledge',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.knowledge.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.knowledge.delete(id),
+        'delete',
+        'knowledge',
+        id,
+        { id }
+      );
+    },
+
+    bulkUpsert: async (entries: any[]) => {
+      entries.forEach(entry => {
+        if (!entry.id) {
+          entry.id = authService.generateUniqueId('knowledge');
+        }
+      });
+      const { addedIds, updatedIds } = await localDataProvider.knowledge.bulkUpsert(entries);
+      entries.forEach(entry => {
+        if (updatedIds.includes(entry.id)) {
+          entry.isUpdate = true;
+        }
+      });
+      await this.syncToRemote(
+        () => remoteDataProvider.knowledge.bulkUpsert(entries),
+        'bulkUpsert',
+        'knowledge',
+        undefined,
+        { entries }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // Messages
+  messages = {
+    list: async () => {
+      return localDataProvider.messages.list();
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.messages.create(payload);
+      payload.id = result.id;
+      await this.syncToRemote(
+        () => remoteDataProvider.messages.create(payload),
+        'create',
+        'message',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.messages.update(id, payload);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.messages.update(id, payload),
+        'update',
+        'message',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.messages.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.messages.delete(id),
+        'delete',
+        'message',
+        id,
+        { id }
+      );
+    },
+
+    bulkUpsert: async (messages: any[]) => {
+      messages.forEach(message => {
+        if (!message.id) {
+          message.id = authService.generateUniqueId('message');
+        }
+      });
+      const result = await localDataProvider.messages.bulkUpsert(messages);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.messages.bulkUpsert(messages),
+        'bulkUpsert',
+        'messages',
+        undefined,
+        { messages }
+      );
+
+      return result;
+    }
+  };
+
+  // Todos
+  todos = {
+    list: async () => {
+      return localDataProvider.todos.list();
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.todos.create(payload);
+      payload.id = result.id;
+      await this.syncToRemote(
+        () => remoteDataProvider.todos.create(payload),
+        'create',
+        'todo',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.todos.update(id, payload);
+      if (!result) return result;
+
+      console.log('🔍 hybridProvider.update - local result:', {
+        id: result.id,
+        title: result.title,
+        autoExecute: result.autoExecute,
+        executionConfig: result.executionConfig,
+        executed: result.executed
+      });
+
+      // Clean executionConfig by removing undefined values
+      const cleanedExecutionConfig = result.executionConfig
+        ? Object.fromEntries(
+            Object.entries(result.executionConfig).filter(([_, v]) => v !== undefined)
+          )
+        : result.executionConfig;
+
+      const updatePayload = {
+        title: result.title,
+        completed: result.completed,
+        dueDate: result.dueDate,
+        contactIds: result.contactIds,
+        autoExecute: result.autoExecute,
+        executionConfig: cleanedExecutionConfig,
+        messageId: result.messageId,
+        executed: result.executed,
+        executedAt: result.executedAt,
+        executionError: result.executionError,
+        version: result.version
+      };
+
+      // Remove undefined values from entire payload
+      const finalPayload = Object.fromEntries(
+        Object.entries(updatePayload).filter(([_, v]) => v !== undefined)
+      );
+
+      console.log('📤 hybridProvider.update - sending to remote:', {
+        id,
+        autoExecute: finalPayload.autoExecute,
+        executionConfig: finalPayload.executionConfig,
+        executed: finalPayload.executed,
+        fullPayload: finalPayload
+      });
+
+      await this.syncToRemote(
+        () => remoteDataProvider.todos.update(id, finalPayload),
+        'update',
+        'todo',
+        id,
+        { id, updatePayload: finalPayload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.todos.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.todos.delete(id),
+        'delete',
+        'todo',
+        id,
+        { id }
+      );
+    },
+
+    bulkUpsert: async (todos: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.todos.bulkUpsert(todos);
+      todos.forEach(todo => {
+        if (updatedIds.includes(todo.id)) {
+          todo.isUpdate = true;
+        }
+      });
+      await this.syncToRemote(
+        () => remoteDataProvider.todos.bulkUpsert(todos),
+        'bulkUpsert',
+        'todos',
+        undefined,
+        { todos }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // Campaigns
+  campaigns = {
+    list: async () => {
+      return localDataProvider.campaigns.list();
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.campaigns.get(id);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.campaigns.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.create(result),
+        'create',
+        'campaign',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.campaigns.update(id, payload);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.update(id, payload),
+        'update',
+        'campaign',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.campaigns.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.delete(id),
+        'delete',
+        'campaign',
+        id,
+        { id }
+      );
+    },
+
+    start: async (id: string) => {
+      const result = await localDataProvider.campaigns.start(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.start(id),
+        'start',
+        'campaign',
+        id,
+        { id }
+      );
+
+      return result;
+    },
+
+    pause: async (id: string) => {
+      const result = await localDataProvider.campaigns.pause(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.pause(id),
+        'pause',
+        'campaign',
+        id,
+        { id }
+      );
+
+      return result;
+    },
+
+    resume: async (id: string) => {
+      const result = await localDataProvider.campaigns.resume(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.resume(id),
+        'resume',
+        'campaign',
+        id,
+        { id }
+      );
+
+      return result;
+    },
+
+    cancel: async (id: string) => {
+      const result = await localDataProvider.campaigns.cancel(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.cancel(id),
+        'cancel',
+        'campaign',
+        id,
+        { id }
+      );
+
+      return result;
+    },
+
+    bulkUpsert: async (campaigns: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.campaigns.bulkUpsert(campaigns);
+
+      campaigns.forEach(campaign => {
+        if (updatedIds.includes(campaign.id)) {
+          campaign.isUpdate = true;
+        }
+      });
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.bulkUpsert(campaigns),
+        'bulkUpsert',
+        'campaigns',
+        undefined,
+        { campaigns }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // Settings
+  settings = {
+    list: async () => {
+      return localDataProvider.settings.list();
+    },
+
+    get: async (key: string) => {
+      return localDataProvider.settings.get(key);
+    },
+
+    set: async (key: string, value: any) => {
+      const result = await localDataProvider.settings.set(key, value);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.settings.set(key, value),
+        'set',
+        'setting',
+        key,
+        { key, value }
+      );
+
+      return result;
+    },
+
+    delete: async (key: string) => {
+      await localDataProvider.settings.delete(key);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.settings.delete(key),
+        'delete',
+        'setting',
+        key,
+        { key }
+      );
+    },
+
+    bulkUpsert: async (settings: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.settings.bulkUpsert(settings);
+      await this.syncToRemote(
+        () => remoteDataProvider.settings.bulkUpsert(settings),
+        'bulkUpsert',
+        'settings',
+        undefined,
+        { settings }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // TimeBasedReplies
+  timeBasedReplies = {
+    list: async () => {
+      return localDataProvider.timeBasedReplies.list();
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.timeBasedReplies.get(id);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.timeBasedReplies.create(payload);
+      payload.id = result.id;
+      await this.syncToRemote(
+        () => remoteDataProvider.timeBasedReplies.create({
+          id: result.id,
+          name: result?.name,
+          startTime: result?.startTime,
+          endTime: result?.endTime,
+          message: result?.message,
+          daysOfWeek: result?.daysOfWeek,
+          enabled: result?.enabled,
+          version: result?.version
+        }),
+        'create',
+        'timeBasedReply',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.timeBasedReplies.update(id, payload);
+      if (!result) {
+        throw new Error('Failed to update time-based reply');
+      }
+
+      await this.syncToRemote(
+        () => remoteDataProvider.timeBasedReplies.update(id, {
+          name: result?.name,
+          startTime: result?.startTime,
+          endTime: result?.endTime,
+          message: result?.message,
+          daysOfWeek: result?.daysOfWeek,
+          enabled: result?.enabled,
+          version: result?.version
+        }),
+        'update',
+        'timeBasedReply',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.timeBasedReplies.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.timeBasedReplies.delete(id),
+        'delete',
+        'timeBasedReply',
+        id,
+        { id }
+      );
+    },
+
+    getActive: async () => {
+      return localDataProvider.timeBasedReplies.getActive();
+    },
+
+    bulkUpsert: async (replies: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.timeBasedReplies.bulkUpsert(replies);
+
+      replies.forEach(reply => {
+        if (updatedIds.includes(reply.id)) {
+          reply.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.timeBasedReplies.bulkUpsert(replies),
+        'bulkUpsert',
+        'timeBasedReplies',
+        undefined,
+        { replies }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // Actions
+  actions = {
+    list: async () => {
+      return localDataProvider.actions.list();
+    },
+
+    listFrontend: async () => {
+      return localDataProvider.actions.listFrontend();
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.actions.get(id);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.actions.create(payload);
+      payload.id = result.id;
+      await this.syncToRemote(
+        () => remoteDataProvider.actions.create(payload),
+        'create',
+        'action',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.actions.update(id, payload);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.actions.update(id, {
+          name: result?.name,
+          action: result?.action,
+          checked: result?.checked,
+          icon: result?.icon,
+          label: result?.label,
+          description: result?.description,
+          priority: result?.priority,
+          version: result?.version,
+          updatedAt: result?.updatedAt?.toISOString(),
+        }),
+        'update',
+        'action',
+        id,
+        result
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.actions.delete(id);
+
+      await this.syncToRemote(
+        () => remoteDataProvider.actions.delete(id),
+        'delete',
+        'action',
+        id,
+        { id }
+      );
+    },
+
+    getDefaults: async () => {
+      return localDataProvider.actions.getDefaults();
+    },
+
+    bulkUpsert: async (actions: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.actions.bulkUpsert(actions);
+
+      actions.forEach(action => {
+        if (updatedIds.includes(action.id)) {
+          action.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.actions.bulkUpsert(actions),
+        'bulkUpsert',
+        'actions',
+        undefined,
+        { actions }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  customTags = {
+    list: async () => {
+      return localDataProvider.customTags.list();
+    },
+    get: async (id: string) => {
+      return localDataProvider.customTags.get(id);
+    },
+    create: async (payload: any) => {
+      const result = await localDataProvider.customTags.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.customTags.create(result),
+        'create',
+        'customTag',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.customTags.update(id, payload);
+      const newTag = await localDataProvider.customTags.get(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.customTags.update(id, {
+          id: newTag?.id,
+          name: newTag?.name,
+          color: newTag?.color,
+          version: newTag?.version || 1,
+          updatedAt: newTag?.updatedAt?.toISOString() || new Date().toISOString(),
+        }),
+        'update',
+        'customTag',
+        id,
+        { id, payload }
+      );
+      return result;
+    },
+    delete: async (id: string) => {
+      await localDataProvider.customTags.delete(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.customTags.delete(id),
+        'delete',
+        'customTag',
+        id,
+        { id }
+      );
+    },
+    getByName: async (name: string) => {
+      return localDataProvider.customTags.getByName(name);
+    },
+    bulkUpsert: async (tags: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.customTags.bulkUpsert(tags);
+
+      tags.forEach(tag => {
+        if (updatedIds.includes(tag.id)) {
+          tag.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.customTags.bulkUpsert(tags),
+        'bulkUpsert',
+        'customTags',
+        undefined,
+        { tags }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // AI Analysis Reports
+  aiAnalysisReports = {
+    list: async (limit?: number) => {
+      return localDataProvider.aiAnalysisReports.list(limit);
+    },
+    get: async (id: string) => {
+      return localDataProvider.aiAnalysisReports.get(id);
+    },
+    create: async (payload: any) => {
+      const result = await localDataProvider.aiAnalysisReports.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiAnalysisReports.create(result),
+        'create',
+        'aiAnalysisReport',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+    update: async (id: string, payload: any) => {
+      await localDataProvider.aiAnalysisReports.update(id, payload);
+      const report = await localDataProvider.aiAnalysisReports.get(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiAnalysisReports.update(id, {
+          title: report?.title,
+          description: report?.description,
+          status: report?.status,
+          error: report?.error,
+          results: report?.results,
+          contactDetails: report?.contactDetails,
+          version: report?.version || 1,
+        }),
+        'update',
+        'aiAnalysisReport',
+        id,
+        { id, payload }
+      );
+    },
+    delete: async (id: string) => {
+      const result = await localDataProvider.aiAnalysisReports.delete(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiAnalysisReports.delete(id),
+        'delete',
+        'aiAnalysisReport',
+        id,
+        { id }
+      );
+      return result;
+    },
+    bulkUpsert: async (reports: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.aiAnalysisReports.bulkUpsert(reports);
+
+      reports.forEach(report => {
+        if (updatedIds.includes(report.id)) {
+          report.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.aiAnalysisReports.bulkUpsert(reports),
+        'bulkUpsert',
+        'aiAnalysisReports',
+        undefined,
+        { reports }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // AI Prompts
+  aiPrompts = {
+    list: async () => {
+      return localDataProvider.aiPrompts.list();
+    },
+    get: async (id: string) => {
+      return localDataProvider.aiPrompts.get(id);
+    },
+    create: async (payload: any) => {
+      const result = await localDataProvider.aiPrompts.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiPrompts.create(result),
+        'create',
+        'aiPrompt',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+    update: async (id: string, payload: any) => {
+      await localDataProvider.aiPrompts.update(id, payload);
+      const prompt = await localDataProvider.aiPrompts.get(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiPrompts.update(id, {
+          name: prompt?.name,
+          content: prompt?.content,
+          type: prompt?.type,
+          description: prompt?.description,
+          isActive: prompt?.isActive,
+          version: prompt?.version || 1,
+          updatedAt: prompt?.updatedAt?.toISOString() || new Date().toISOString(),
+        }),
+        'update',
+        'aiPrompt',
+        id,
+        { id, payload }
+      );
+    },
+    delete: async (id: string) => {
+      const result = await localDataProvider.aiPrompts.delete(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.aiPrompts.delete(id),
+        'delete',
+        'aiPrompt',
+        id,
+        { id }
+      );
+      return result;
+    },
+    bulkUpsert: async (prompts: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.aiPrompts.bulkUpsert(prompts);
+
+      prompts.forEach(prompt => {
+        if (updatedIds.includes(prompt.id)) {
+          prompt.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.aiPrompts.bulkUpsert(prompts),
+        'bulkUpsert',
+        'aiPrompts',
+        undefined,
+        { prompts }
+      );
+
+      return { addedIds, updatedIds };
+    }
+  };
+
+  // Chat Messages
+  chatMessages = {
+    /**
+     * Sync chat messages to cloud - will respect cloud sync toggle
+     */
+    syncToCloud: async (messages: ChatMessage | ChatMessage[]) => {
+      return await this.syncToRemote(
+        () => remoteDataProvider.chatMessages.syncToCloud(messages),
+        'syncToCloud',
+        'chatMessages',
+        undefined,
+        { messages }
+      )
+      // Check if cloud sync is enabled
+      // const cloudSyncEnabled = await isCloudSyncEnabled();
+      // if (!cloudSyncEnabled) {
+      //   debugLogger.log('Skipping chat message sync - cloud sync is disabled');
+      //   return null;
+      // }
+
+      // // Direct sync without local storage (as chat messages are ephemeral)
+      // try {
+      //   return await remoteDataProvider.chatMessages.syncToCloud(messages);
+      // } catch (error) {
+      //   debugLogger.error('Failed to sync chat messages:', error);
+      //   throw error;
+      // }
+    },
+
+    /**
+     * Pull chat messages from cloud - will respect cloud sync toggle
+     */
+    pullFromCloud: async (since?: string) => {
+      // Check if cloud sync is enabled
+      const cloudSyncEnabled = await isCloudSyncEnabled();
+      if (!cloudSyncEnabled) {
+        debugLogger.log('Skipping chat message pull - cloud sync is disabled');
+        return null;
+      }
+
+      try {
+        return await remoteDataProvider.chatMessages.pullFromCloud(since);
+      } catch (error) {
+        debugLogger.error('Failed to pull chat messages:', error);
+        throw error;
+      }
+    }
+  };
+
+  // Media
+  media = {
+    list: async (filter?: any) => {
+      return localDataProvider.media.list(filter);
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.media.get(id);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.media.create(payload);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.media.create(result),
+        'create',
+        'media',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.media.update(id, payload);
+
+      if (!result) return result;
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.media.update(id, {
+          name: result?.name,
+          tags: result?.tags,
+          description: result?.description,
+          thumbnailUrl: result?.thumbnailUrl,
+          usedCount: result?.usedCount,
+          version: result?.version
+        }),
+        'update',
+        'media',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.media.delete(id);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.media.delete(id),
+        'delete',
+        'media',
+        id,
+        { id }
+      );
+    },
+
+    incrementUsageCount: async (id: string) => {
+      await localDataProvider.media.incrementUsageCount(id);
+      const mediaFile = await localDataProvider.media.get(id);
+
+      if (mediaFile) {
+        await this.syncToRemote(
+          () => remoteDataProvider.media.update(id, {
+            usedCount: mediaFile.usedCount,
+            version: mediaFile.version
+          }),
+          'incrementUsageCount',
+          'media',
+          id,
+          { id, usedCount: mediaFile.usedCount }
+        );
+      }
+    },
+
+    bulkUpsert: async (media: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.media.bulkUpsert(media);
+
+      media.forEach(item => {
+        if (updatedIds.includes(item.id)) {
+          item.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.media.bulkUpsert(media),
+        'bulkUpsert',
+        'media',
+        undefined,
+        { media }
+      );
+
+      return { addedIds, updatedIds };
+    },
+
+    getStats: async () => {
+      return localDataProvider.media.getStats();
+    },
+
+    getByChatId: async (chatId: string) => {
+      return localDataProvider.media.getByChatId(chatId);
+    },
+
+    search: async (query: string) => {
+      return localDataProvider.media.search(query);
+    }
+  };
+
+  // Media Tags
+  mediaTags = {
+    list: async () => {
+      return localDataProvider.mediaTags.list();
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.mediaTags.get(id);
+    },
+
+    getByName: async (name: string) => {
+      return localDataProvider.mediaTags.getByName(name);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.mediaTags.create(payload);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.mediaTags.create(result),
+        'create',
+        'mediaTag',
+        result.id,
+        result
+      );
+
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.mediaTags.update(id, payload);
+
+      if (!result) return result;
+
+      const updatedTag = await localDataProvider.mediaTags.get(id);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.mediaTags.update(id, {
+          name: updatedTag?.name,
+          color: updatedTag?.color,
+          usageCount: updatedTag?.usageCount,
+          version: updatedTag?.version
+        }),
+        'update',
+        'mediaTag',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    upsert: async (id: string, payload: any) => {
+      const existingTag = await localDataProvider.mediaTags.get(id);
+      let result;
+
+      if (existingTag) {
+        result = await localDataProvider.mediaTags.update(id, payload);
+      } else {
+        result = await localDataProvider.mediaTags.create({ id, ...payload });
+      }
+
+      if (!result) return result;
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.mediaTags.upsert(id, result),
+        existingTag ? 'update' : 'create',
+        'mediaTag',
+        id,
+        { id, payload, finalTag: result }
+      );
+
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.mediaTags.delete(id);
+
+      // 异步同步到远程
+      await this.syncToRemote(
+        () => remoteDataProvider.mediaTags.delete(id),
+        'delete',
+        'mediaTag',
+        id,
+        { id }
+      );
+    },
+
+    incrementUsage: async (id: string) => {
+      await localDataProvider.mediaTags.incrementUsage(id);
+      const tag = await localDataProvider.mediaTags.get(id);
+
+      if (tag) {
+        await this.syncToRemote(
+          () => remoteDataProvider.mediaTags.update(id, {
+            usageCount: tag.usageCount,
+            version: tag.version
+          }),
+          'incrementUsage',
+          'mediaTag',
+          id,
+          { id, usageCount: tag.usageCount }
+        );
+      }
+    },
+
+    bulkUpsert: async (tags: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.mediaTags.bulkUpsert(tags);
+
+      tags.forEach(tag => {
+        if (updatedIds.includes(tag.id)) {
+          tag.isUpdate = true;
+        }
+      })
+      await this.syncToRemote(
+        () => remoteDataProvider.mediaTags.bulkUpsert(tags),
+        'bulkUpsert',
+        'mediaTags',
+        undefined,
+        { tags }
+      );
+
+      return { addedIds, updatedIds };
+    },
+
+    getPopular: async (limit?: number) => {
+      return localDataProvider.mediaTags.getPopular(limit);
+    }
+  };
+
+  callLogs = {
+    list: async (filter?: any) => {
+      return localDataProvider.callLogs.list(filter);
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.callLogs.get(id);
+    },
+
+    bulkUpsert: async (logs: any[]) => {
+      const result = await localDataProvider.callLogs.bulkUpsert(logs);
+      debugLogger.log('call log bulkUpsert', result);
+      if (result.needSyncLogs.length > 0) {
+        await this.syncToRemote(
+          () => remoteDataProvider.callLogs.bulkUpsert(result.needSyncLogs),
+          'bulkUpsert',
+          'callLogs',
+          undefined,
+          result.needSyncLogs
+        );
+      }
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.callLogs.delete(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.callLogs.delete(id),
+        'delete',
+        'callLogs',
+        id,
+        { id }
+      );
+    }
+  };
+
+  plugins = {
+    list: async () => {
+      return localDataProvider.plugins.list();
+    },
+
+    get: async (id: string) => {
+      return localDataProvider.plugins.get(id);
+    },
+
+    create: async (payload: any) => {
+      const result = await localDataProvider.plugins.create(payload);
+      await this.syncToRemote(
+        () => remoteDataProvider.plugins.create(result),
+        'create',
+        'plugin',
+        result.id,
+        result
+      );
+      return result;
+    },
+
+    update: async (id: string, payload: any) => {
+      const result = await localDataProvider.plugins.update(id, payload);
+      if (result) {
+        await this.syncToRemote(
+          () => remoteDataProvider.plugins.update(id, payload),
+          'update',
+          'plugin',
+          id,
+          payload
+        );
+      }
+      return result;
+    },
+
+    delete: async (id: string) => {
+      await localDataProvider.plugins.delete(id);
+      await this.syncToRemote(
+        () => remoteDataProvider.plugins.delete(id),
+        'delete',
+        'plugin',
+        id,
+        { id }
+      );
+    },
+
+    toggle: async (id: string, enabled: boolean) => {
+      const result = await localDataProvider.plugins.toggle(id, enabled);
+      await this.syncToRemote(
+        () => remoteDataProvider.plugins.toggle(id, enabled),
+        'toggle',
+        'plugin',
+        id,
+        { id, enabled }
+      );
+      return result;
+    },
+
+    bulkUpsert: async (plugins: any[]) => {
+      const { addedIds, updatedIds } = await localDataProvider.plugins.bulkUpsert(plugins);
+      await this.syncToRemote(
+        () => remoteDataProvider.plugins.bulkUpsert(plugins),
+        'bulkUpsert',
+        'plugins',
+        undefined,
+        { plugins }
+      );
+      return { addedIds, updatedIds };
+    },
+
+    callWebhook: async (webhookUrl: string, credentialId?: string, contactId?: string) => {
+      return remoteDataProvider.plugins.callWebhook(webhookUrl, credentialId, contactId);
+    }
+  };
+
+  /**
+   * 获取同步状态
+   */
+  getSyncStatus() {
+    return {
+      isOnline: this.isOnline,
+      syncEnabled: this.syncEnabled,
+      queueSize: syncQueue.getQueueSize(),
+      lastSyncAttempt: syncQueue.getLastSyncAttempt()
+    };
+  }
+}
+
+// 导出单例实例
+export const hybridDataProvider = new HybridDataProvider();

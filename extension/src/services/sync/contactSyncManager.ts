@@ -1,0 +1,240 @@
+import {dbUtils } from '../../utils/database';
+import { debugLogger } from '../../utils/debug';
+import type { DbContact } from '../../types/whatsapp';
+import { DefaultCustomData } from '../../utils/functions';
+import { apiClient } from '../apiClient';
+import { getModuleByKey, SyncModule } from '../syncTimeManager';
+
+// const LAST_SYNC_KEY = 'cloudContactsLastSync';
+// const SYNC_INTERVAL_MS = 5 * 60_000;
+
+interface SyncResponseItem {
+  id: string;
+  payload?: {
+    contactInfo?: DbContact['contactInfo'];
+    customData?: DbContact['customData'];
+    isActive?: boolean;
+  };
+  updatedAt?: string;
+  version?: number;
+  deleted?: boolean;
+}
+
+type SyncContactPayload = {
+  id: string;
+  payload: {
+    contactInfo?: DbContact['contactInfo'];
+    customData?: DbContact['customData'];
+    isActive?: boolean;
+  };
+  updatedAt: string;
+  version: number;
+  deleted: boolean;
+};
+
+type SyncPushRequest = { contacts: SyncContactPayload[] };
+
+interface SyncPushResponse {
+  synced?: SyncResponseItem[];
+  conflicts?: SyncResponseItem[];
+}
+
+class ContactSyncManager {
+  private syncing = false;
+  private intervalId: number | null = null;
+
+  private get module(): SyncModule {
+    return getModuleByKey('contacts') || {
+      key: 'contacts',
+      name: 'Contacts',
+      storageKey: 'cloudContactsLastSync',
+      useDbUtils: true
+    };
+  }
+
+  private get storageKey(): string {
+    return this.module.storageKey;
+  }
+
+  private get syncInterval(): number {
+    return this.module.syncInterval || 5 * 60_000;
+  }
+  startInterval() {
+    if (this.intervalId !== null) {
+      return;
+    }
+    this.intervalId = window.setInterval(() => {
+      void this.syncAll();
+    }, this.syncInterval);
+  }
+
+  stopInterval() {
+    if (this.intervalId != null) {
+      window.clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+  }
+
+  /**
+   * 执行完整的双向同步 - 与其他同步管理器保持一致的接口
+   */
+  async syncAll() {
+    return this.performSync();
+  }
+
+  async performSync() {
+    if (this.syncing) {
+      return;
+    }
+    this.syncing = true;
+    try {
+      const lastSyncIso = (await dbUtils.getSetting(this.storageKey, null)) as string | null;
+      const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
+
+      await this.pushChanges(lastSync);
+      await this.pullChanges(lastSync);
+
+      await dbUtils.setSetting(this.storageKey, new Date().toISOString());
+    } catch (error) {
+      debugLogger.warn('Contact sync failed:', error);
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private async pushChanges(lastSync?: Date) {
+    try {
+      const contacts = await dbUtils.getContacts();
+      const dirty = contacts.filter(contact => {
+        if (contact.version == null && contact.updatedAt == null) {
+          return true;
+        }
+        if (!lastSync) {
+          return true;
+        }
+        if (!contact.updatedAt) {
+          return true;
+        }
+        return contact.updatedAt > lastSync;
+      });
+
+      if (dirty.length === 0) {
+        return;
+      }
+
+      const payload: SyncPushRequest['contacts'] = dirty.map(contact => ({
+        id: contact.id,
+        payload: {
+          contactInfo: contact.contactInfo,
+          customData: contact.customData ?? DefaultCustomData(),
+          isActive: contact.isActive !== false,
+        },
+        updatedAt: (contact.updatedAt ?? new Date()).toISOString(),
+        version: contact.version ?? 1,
+        deleted: false,
+      }));
+
+      const response = await apiClient.request<SyncPushResponse, SyncPushRequest>(
+        '/user/sync/contacts',
+        {
+          method: 'POST',
+          body: { contacts: payload },
+          skipWebSocket:true
+        },
+      );
+
+      const synced = response.data?.synced ?? [];
+      await Promise.all(synced.map(item => this.applyRemoteContact(item)));
+
+      const conflicts = response.data?.conflicts ?? [];
+      if (conflicts.length > 0) {
+        debugLogger.warn('Contact sync conflicts detected:', conflicts.length);
+        await Promise.all(conflicts.map(item => this.applyRemoteContact(item)));
+      }
+    } catch (error) {
+      debugLogger.warn('Failed to push contact changes:', error);
+      throw error;
+    }
+  }
+
+  private async pullChanges(lastSync?: Date) {
+    try {
+      const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const response = await apiClient.request<{ contacts: SyncResponseItem[] }>(
+        `/user/sync/contacts${sinceParam}`
+      );
+
+      const items = response.data?.contacts ?? [];
+      if (items.length === 0) {
+        return;
+      }
+
+      for (const item of items) {
+        await this.applyRemoteContact(item);
+      }
+    } catch (error) {
+      debugLogger.warn('Failed to pull contact changes:', error);
+      throw error;
+    }
+  }
+
+  private async applyRemoteContact(item: SyncResponseItem) {
+    if (!item.id) {
+      return;
+    }
+    const existing = await dbUtils.getContact(item.id);
+
+    // 使用version字段来判断，而不是updatedAt时间戳
+    const localVersion = existing?.version ?? 0;
+    const remoteVersion = item.version ?? 0;
+
+    if (existing && localVersion >= remoteVersion) {
+      // 本地版本更新，不覆盖
+      // debugLogger.log('Local version is newer, skipping remote contact:', item.id, `(local: ${localVersion}, remote: ${remoteVersion})`);
+      return;
+    }
+
+    if (item.deleted) {
+      if (existing) {
+        await dbUtils.deleteContact(item.id);
+      }
+      return;
+    }
+
+    if(localVersion === remoteVersion) return;
+
+    const contactInfo = item.payload?.contactInfo ?? existing?.contactInfo;
+    if (!contactInfo) {
+      return;
+    }
+
+    const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
+    const mergedCustom = mergeCustomData(item.payload?.customData, existing?.customData);
+
+    const record: DbContact = {
+      id: item.id,
+      contactInfo,
+      customData: mergedCustom,
+      createdAt: existing?.createdAt ?? remoteUpdatedAt ?? new Date(),
+      updatedAt: remoteUpdatedAt ?? new Date(),
+      isActive: item.payload?.isActive ?? existing?.isActive ?? true,
+      version: remoteVersion,
+    };
+
+    await dbUtils.putContact({ ...existing, ...record });
+  }
+}
+
+const mergeCustomData = (
+  remote?: DbContact['customData'],
+  local?: DbContact['customData']
+): DbContact['customData'] => {
+  const defaults = DefaultCustomData();
+  return {
+    ...defaults,
+    ...(local ?? {}),
+    ...(remote ?? {}),
+  };
+};
+
+export const contactSyncManager = new ContactSyncManager();

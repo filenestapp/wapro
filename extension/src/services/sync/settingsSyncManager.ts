@@ -1,0 +1,172 @@
+import type { DbSetting } from '../../types/whatsapp';
+import { dbUtils } from '../../utils/database';
+import { debugLogger } from '../../utils/debug';
+import { remoteDataProvider } from '../dataProviders/remoteProvider';
+
+export interface SettingsSyncResult {
+  uploaded: number;
+  downloaded: number;
+  conflicts: number;
+}
+export interface SettingsSyncPlan {
+  toUpload: DbSetting[];
+  toDownload: DbSetting[];
+  conflicts: number;
+}
+
+// These values control local sync bookkeeping and must not be synchronized as user preferences.
+const LOCAL_ONLY_SETTING_KEYS = new Set([
+  'cloudSyncEnabled',
+  'cloudContactsLastSync',
+  'cloudMessagesLastSync',
+  'cloudTodosLastSync',
+  'cloudKnowledgeLastSync',
+  'campaign_last_sync_time',
+  'cloudCustomTagsLastSync',
+  'cloudActionsLastSync',
+  'cloudMediaLastSync',
+  'cloudMediaTagsLastSync',
+  'cloudAIAnalysisReportsLastSync',
+  'cloudAIPromptsLastSync',
+  'cloudPluginsLastSync',
+  'cloudCallLogsLastSync',
+  'cloudTimeBasedRepliesLastSync',
+  'chatListLastSync',
+  'chatSyncTracking',
+]);
+
+// Database initialization creates these records before the first cloud pull.
+// A bootstrap default must not overwrite an existing user preference on the server.
+const BOOTSTRAP_DEFAULTS = new Map<string, unknown>([
+  ['theme', 'system'],
+  ['language', 'en'],
+  ['autoSave', true],
+  ['notificationsEnabled', true],
+  ['messageDelay', 2000],
+  ['batchSize', 100],
+  ['syncBatchSize', 100],
+]);
+
+function isSyncableSetting(setting: Pick<DbSetting, 'key'>): boolean {
+  return !LOCAL_ONLY_SETTING_KEYS.has(setting.key);
+}
+
+function getTimestamp(setting: Pick<DbSetting, 'updatedAt'>): number | null {
+  if (!setting.updatedAt) {
+    return null;
+  }
+
+  const timestamp = setting.updatedAt instanceof Date
+    ? setting.updatedAt.getTime()
+    : new Date(setting.updatedAt).getTime();
+
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function valuesEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function isBootstrapDefault(setting: DbSetting): boolean {
+  if (!BOOTSTRAP_DEFAULTS.has(setting.key)) {
+    return false;
+  }
+
+  return valuesEqual(setting.value, BOOTSTRAP_DEFAULTS.get(setting.key));
+}
+
+/**
+ * Build a deterministic plan for synchronizing user settings.
+ * Server settings win over database bootstrap defaults; otherwise the newest
+ * valid timestamp wins. A timestamp tie is resolved in favor of the server.
+ */
+export function planSettingsSync(
+  remoteSettings: DbSetting[],
+  localSettings: DbSetting[],
+): SettingsSyncPlan {
+  const remoteByKey = new Map(
+    remoteSettings.filter(isSyncableSetting).map(setting => [setting.key, setting]),
+  );
+  const localByKey = new Map(
+    localSettings.filter(isSyncableSetting).map(setting => [setting.key, setting]),
+  );
+
+  const toUpload: DbSetting[] = [];
+  const toDownload: DbSetting[] = [];
+  let conflicts = 0;
+
+  for (const remote of remoteByKey.values()) {
+    const local = localByKey.get(remote.key);
+    if (!local) {
+      toDownload.push(remote);
+      continue;
+    }
+
+    if (valuesEqual(local.value, remote.value)) {
+      continue;
+    }
+
+    conflicts += 1;
+
+    if (isBootstrapDefault(local)) {
+      toDownload.push(remote);
+      continue;
+    }
+
+    const localTimestamp = getTimestamp(local);
+    const remoteTimestamp = getTimestamp(remote);
+
+    if (localTimestamp !== null && (remoteTimestamp === null || localTimestamp > remoteTimestamp)) {
+      toUpload.push(local);
+    } else {
+      toDownload.push(remote);
+    }
+  }
+
+  for (const local of localByKey.values()) {
+    if (!remoteByKey.has(local.key)) {
+      toUpload.push(local);
+    }
+  }
+
+  return { toUpload, toDownload, conflicts };
+}
+
+/**
+ * Synchronize settings in both directions using the server's updatedAt value
+ * as the durable timestamp after each successful upload/download.
+ */
+export async function syncUserSettings(): Promise<SettingsSyncResult> {
+  const [remoteSettings, localSettings] = await Promise.all([
+    remoteDataProvider.settings.list(),
+    dbUtils.getSettings(),
+  ]);
+  const plan = planSettingsSync(remoteSettings, localSettings);
+
+  let uploaded = 0;
+  for (const localSetting of plan.toUpload) {
+    const syncedSetting = await remoteDataProvider.settings.set(localSetting.key, localSetting.value);
+    await dbUtils.bulkUpsertSettings([{
+      key: syncedSetting.key,
+      value: syncedSetting.value,
+      updatedAt: syncedSetting.updatedAt,
+    }]);
+    uploaded += 1;
+  }
+
+  if (plan.toDownload.length > 0) {
+    await dbUtils.bulkUpsertSettings(plan.toDownload.map(setting => ({
+      key: setting.key,
+      value: setting.value,
+      updatedAt: setting.updatedAt,
+    })));
+  }
+
+  const result = {
+    uploaded,
+    downloaded: plan.toDownload.length,
+    conflicts: plan.conflicts,
+  };
+  debugLogger.log('[SettingsSync] Completed settings synchronization:', result);
+  return result;
+}

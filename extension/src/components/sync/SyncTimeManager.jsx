@@ -1,0 +1,436 @@
+import React, { useState, useEffect } from 'react';
+import { debugLogger } from '../../utils/debug';
+import { RefreshCw, Clock, AlertCircle, CheckCircle, Cloud, CloudOff, Upload } from 'lucide-react';
+import { useTranslation } from '../../hooks/useTranslation';
+import { useToast } from '../../hooks/useToast';
+import {
+  getAllSyncTimes,
+  resetModuleSyncTime,
+  resetAllSyncTimes,
+  getSyncStatusSummary,
+  isCloudSyncEnabled,
+  setCloudSyncEnabled,
+  SYNC_MODULES
+} from '../../services/syncTimeManager';
+import { appStartupManager } from '../../services/appStartupManager';
+import { canRunModuleFullSync, runModuleFullSync } from '../../services/sync/moduleFullSyncService';
+import Prompt from '../ui/Prompt';
+import Toast from '../ui/Toast';
+
+const SyncTimeManager = () => {
+  const { t } = useTranslation();
+  const { toasts, success, error: showError } = useToast();
+  const [syncTimes, setSyncTimes] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [resetPrompt, setResetPrompt] = useState({ isOpen: false, module: null });
+  const [manualSyncPrompt, setManualSyncPrompt] = useState(false);
+  const [cloudSyncEnabled, setCloudSyncEnabledState] = useState(true);
+  const [togglingSync, setTogglingSync] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncingModules, setSyncingModules] = useState({});
+
+  useEffect(() => {
+    loadSyncTimes();
+    loadCloudSyncStatus();
+  }, []);
+
+  const loadSyncTimes = async () => {
+    setLoading(true);
+    try {
+      const [times, statusSummary] = await Promise.all([
+        getAllSyncTimes(),
+        getSyncStatusSummary()
+      ]);
+      setSyncTimes(times);
+      setSummary(statusSummary);
+    } catch (error) {
+      debugLogger.error('Failed to load sync times:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadCloudSyncStatus = async () => {
+    try {
+      const enabled = await isCloudSyncEnabled();
+      setCloudSyncEnabledState(enabled);
+    } catch (error) {
+      debugLogger.error('Failed to load cloud sync status:', error);
+    }
+  };
+
+  const handleToggleCloudSync = async () => {
+    setTogglingSync(true);
+    try {
+      const newState = !cloudSyncEnabled;
+      await setCloudSyncEnabled(newState);
+      setCloudSyncEnabledState(newState);
+
+      // Notify user about the change
+      if (!newState) {
+        // Switched to local-only mode
+        debugLogger.log('Cloud sync disabled - using local data only');
+      } else {
+        // Switched to cloud sync mode
+        debugLogger.log('Cloud sync enabled - syncing with cloud');
+      }
+    } catch (error) {
+      debugLogger.error('Failed to toggle cloud sync:', error);
+      showError(t('error') || 'Error', t('syncToggleFailed') || 'Failed to toggle cloud sync');
+    } finally {
+      setTogglingSync(false);
+    }
+  };
+
+  const handleResetModule = (module) => {
+    setResetPrompt({
+      isOpen: true,
+      module
+    });
+  };
+
+  const handleConfirmReset = async () => {
+    if (resetPrompt.module) {
+      try {
+        await resetModuleSyncTime(resetPrompt.module);
+        await loadSyncTimes();
+      } catch (error) {
+        debugLogger.error('Failed to reset sync time:', error);
+        showError(t('error') || 'Error', t('syncResetFailed') || 'Failed to reset sync time');
+      }
+    }
+    setResetPrompt({ isOpen: false, module: null });
+  };
+
+  const handleResetAll = () => {
+    setResetPrompt({
+      isOpen: true,
+      module: 'all'
+    });
+  };
+
+  const handleConfirmResetAll = async () => {
+    try {
+      await resetAllSyncTimes();
+      await loadSyncTimes();
+    } catch (error) {
+      debugLogger.error('Failed to reset all sync times:', error);
+      showError(t('error') || 'Error', t('syncResetAllFailed') || 'Failed to reset all sync times');
+    }
+    setResetPrompt({ isOpen: false, module: null });
+  };
+
+  const handleManualSync = () => {
+    setManualSyncPrompt(true);
+  };
+
+  const handleConfirmManualSync = async () => {
+    setSyncing(true);
+    setManualSyncPrompt(false);
+
+    try {
+      // Trigger sync using appStartupManager
+      await appStartupManager.triggerSync();
+
+      // Reload sync times to show updated data
+      await loadSyncTimes();
+
+      // Show success toast
+      success(t('success') || 'Success', t('manualSyncSuccess') || 'Manual sync completed successfully');
+    } catch (error) {
+      debugLogger.error('Manual sync error:', error);
+
+      // Show error toast
+      showError(t('error') || 'Error', t('manualSyncError') || 'An error occurred during manual sync');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleModuleFullSync = async (module) => {
+    if (!canRunModuleFullSync(module) || syncingModules[module.key]) return;
+
+    setSyncingModules(prev => ({ ...prev, [module.key]: true }));
+    try {
+      await runModuleFullSync(module);
+      await loadSyncTimes();
+      success(
+        t('success') || 'Success',
+        t('moduleFullSyncSuccess', { module: getModuleName(module) }) || `${getModuleName(module)} full sync completed`
+      );
+    } catch (syncError) {
+      debugLogger.error(`Failed to run full sync for ${module.key}:`, syncError);
+      showError(
+        t('error') || 'Error',
+        t('moduleFullSyncError', { module: getModuleName(module) }) || `Failed to full sync ${getModuleName(module)}`
+      );
+    } finally {
+      setSyncingModules(prev => {
+        const next = { ...prev };
+        delete next[module.key];
+        return next;
+      });
+    }
+  };
+
+  const formatDateTime = (date) => {
+    if (!date) return t('neverSynced') || 'Never synced';
+
+    const now = new Date();
+    const diff = now.getTime() - date.getTime();
+    const seconds = Math.floor(diff / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+
+    if (days > 0) {
+      return `${t('daysAgo', {count: days})} (${date.toLocaleString()})`;
+    } else if (hours > 0) {
+      return `${t('hoursAgo', {count: hours})} (${date.toLocaleString()})`;
+    } else if (minutes > 0) {
+      return `${t('minutesAgo', {count: minutes})} (${date.toLocaleString()})`;
+    } else {
+      return t('justNow') || 'Just now';
+    }
+  };
+
+  const getModuleName = (module) => {
+    // Try to get translated name
+    const translationKey = `syncModule${module.key.charAt(0).toUpperCase() + module.key.slice(1)}`;
+    const translated = t(translationKey);
+    return translated !== translationKey ? translated : module.name;
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-8">
+        <div className="animate-spin w-6 h-6 border-2 border-wa-green border-t-transparent rounded-full"></div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Prompt
+        isOpen={resetPrompt.isOpen}
+        onClose={() => setResetPrompt({ isOpen: false, module: null })}
+        onConfirm={resetPrompt.module === 'all' ? handleConfirmResetAll : handleConfirmReset}
+        onCancel={() => setResetPrompt({ isOpen: false, module: null })}
+        title={t('confirmResetSyncTime') || 'Confirm Reset'}
+        message={
+          resetPrompt.module === 'all'
+            ? (t('confirmResetAllSyncTimes') || 'Are you sure you want to reset all sync times? This will trigger a full resync on next sync.')
+            : resetPrompt.module
+            ? (t('confirmResetModuleSyncTime', { module: getModuleName(resetPrompt.module) }) || `Are you sure you want to reset sync time for ${getModuleName(resetPrompt.module)}? This will trigger a full resync on next sync.`)
+            : ''
+        }
+        type="confirm"
+        variant="warning"
+        confirmText={t('reset') || 'Reset'}
+        cancelText={t('cancel') || 'Cancel'}
+      />
+
+      <Prompt
+        isOpen={manualSyncPrompt}
+        onClose={() => setManualSyncPrompt(false)}
+        onConfirm={handleConfirmManualSync}
+        onCancel={() => setManualSyncPrompt(false)}
+        title={t('confirmManualSync') || 'Confirm Manual Sync'}
+        message={t('confirmManualSyncMessage') || 'Are you sure you want to trigger a manual sync now? This will sync all data with the cloud server.'}
+        type="confirm"
+        variant="info"
+        confirmText={t('syncNow') || 'Sync Now'}
+        cancelText={t('cancel') || 'Cancel'}
+      />
+
+      {/* Render all toasts */}
+      {toasts.map(toast => (
+        <Toast
+          key={toast.id}
+          isOpen={toast.isOpen}
+          onClose={() => {}}
+          type={toast.type}
+          title={toast.title}
+          message={toast.message}
+          duration={toast.duration}
+          position={toast.position}
+        />
+      ))}
+
+      <div className="space-y-4">
+        {/* Cloud Sync Toggle */}
+        <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              {cloudSyncEnabled ? (
+                <Cloud size={24} className="text-wa-green" />
+              ) : (
+                <CloudOff size={24} className="text-gray-400" />
+              )}
+              <div>
+                <h3 className="font-medium text-gray-900 dark:text-gray-100">
+                  {t('cloudSync') || 'Cloud Sync'}
+                </h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {cloudSyncEnabled
+                    ? (t('cloudSyncEnabledDesc') || 'Data syncs with cloud server')
+                    : (t('cloudSyncDisabledDesc') || 'Using local data only')}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleToggleCloudSync}
+              disabled={togglingSync}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                cloudSyncEnabled
+                  ? 'bg-wa-green'
+                  : 'bg-gray-300 dark:bg-gray-600'
+              } ${togglingSync ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  cloudSyncEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+{/* Sync Now Button */}
+        {/* Summary Card */}
+        {cloudSyncEnabled && summary && (
+          <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div>
+                <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
+                  {t('totalModules') || 'Total Modules'}
+                </div>
+                <div className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+                  {summary.totalModules}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
+                  {t('syncedModules') || 'Synced'}
+                </div>
+                <div className="text-lg font-semibold text-green-600 dark:text-green-400">
+                  {summary.syncedModules}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
+                  {t('notSyncedModules') || 'Not Synced'}
+                </div>
+                <div className="text-lg font-semibold text-orange-600 dark:text-orange-400">
+                  {summary.notSyncedModules}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">
+                  {t('newestSync') || 'Latest Sync'}
+                </div>
+                <div className="text-xs font-medium text-gray-900 dark:text-gray-100">
+                  {summary.newestSync ? formatDateTime(summary.newestSync).split('(')[0].trim() : t('neverSynced') || 'Never'}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Module List */}
+        {cloudSyncEnabled && (
+        <div className="space-y-2">
+          {syncTimes.map(({ module, lastSyncTime }) => (
+            <div
+              key={module.key}
+              className="flex items-center justify-between p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
+            >
+              <div className="flex items-center gap-3 flex-1">
+                <div className={`p-2 rounded-lg ${lastSyncTime ? 'bg-green-100 dark:bg-green-900/30' : 'bg-gray-100 dark:bg-gray-700'}`}>
+                  {lastSyncTime ? (
+                    <CheckCircle size={20} className="text-green-600 dark:text-green-400" />
+                  ) : (
+                    <AlertCircle size={20} className="text-gray-400" />
+                  )}
+                </div>
+                <div className="flex-1">
+                  <div className="font-medium text-gray-900 dark:text-gray-100">
+                    {getModuleName(module)}
+                  </div>
+                  <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                    <Clock size={12} />
+                    {formatDateTime(lastSyncTime)}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {canRunModuleFullSync(module) && (
+                  <button
+                    onClick={() => handleModuleFullSync(module)}
+                    disabled={!!syncingModules[module.key]}
+                    className={`px-3 py-1.5 text-sm text-wa-green dark:text-wa-green bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/30 rounded-md transition-colors flex items-center gap-1 ${
+                      syncingModules[module.key] ? 'opacity-50 cursor-not-allowed' : ''
+                    }`}
+                    title={t('fullSyncModule') || 'Run full sync for this module'}
+                  >
+                    <RefreshCw size={14} className={syncingModules[module.key] ? 'animate-spin' : ''} />
+                    {syncingModules[module.key] ? (t('syncing') || 'Syncing...') : (t('fullSync') || 'Full Sync')}
+                  </button>
+                )}
+                <button
+                  onClick={() => handleResetModule(module)}
+                  disabled={!!syncingModules[module.key]}
+                  className={`px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 hover:text-wa-green dark:hover:text-wa-green bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors flex items-center gap-1 ${
+                    syncingModules[module.key] ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
+                  title={t('resetSyncTime') || 'Reset sync time'}
+                >
+                  <RefreshCw size={14} />
+                  {t('reset') || 'Reset'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        )}
+
+        {/* Manual Sync and Reset All Buttons */}
+        {cloudSyncEnabled && (
+        <div className="flex justify-end gap-3 pt-2">
+          <button
+            onClick={handleManualSync}
+            disabled={syncing}
+            className={`px-4 py-2 text-sm font-medium text-wa-green dark:text-wa-green bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/30 rounded-md transition-colors flex items-center gap-2 ${
+              syncing ? 'opacity-50 cursor-not-allowed' : ''
+            }`}
+          >
+            {syncing ? (
+              <>
+                <div className="animate-spin w-4 h-4 border-2 border-wa-green border-t-transparent rounded-full"></div>
+                {t('syncing') || 'Syncing...'}
+              </>
+            ) : (
+              <>
+                <Upload size={16} />
+                {t('manualSync') || 'Manual Sync'}
+              </>
+            )}
+          </button>
+          <button
+            onClick={handleResetAll}
+            disabled={syncing}
+            className={`px-4 py-2 text-sm font-medium text-orange-700 dark:text-orange-300 bg-orange-100 dark:bg-orange-900/30 hover:bg-orange-200 dark:hover:bg-orange-900/50 rounded-md transition-colors flex items-center gap-2 ${
+              syncing ? 'opacity-50 cursor-not-allowed' : ''
+            }`}
+          >
+            <RefreshCw size={16} />
+            {t('resetAllSyncTimes') || 'Reset All Sync Times'}
+          </button>
+        </div>
+        )}
+      </div>
+    </>
+  );
+};
+
+export default SyncTimeManager;

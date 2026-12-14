@@ -1,0 +1,145 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-white text-gray-900;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .wa-animate-in {
+    animation: wa-fade-up 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .wa-animate-delay-1 {
+    animation-delay: 90ms;
+  }
+
+  .wa-animate-delay-2 {
+    animation-delay: 180ms;
+  }
+
+  .wa-animate-delay-3 {
+    animation-delay: 270ms;
+  }
+
+  .wa-card-motion {
+    transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  }
+
+  .wa-card-motion:hover {
+    transform: translateY(-3px);
+    border-color: rgb(16 185 129 / 0.45);
+    box-shadow: 0 16px 36px rgb(15 23 42 / 0.08);
+  }
+
+  .wa-float {
+    animation: wa-float 5s ease-in-out infinite;
+  }
+
+  .wa-flow-line {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .wa-flow-line::after {
+    animation: wa-flow 2.8s ease-in-out infinite;
+    background: linear-gradient(90deg, transparent, rgb(16 185 129 / 0.85), transparent);
+    content: "";
+    height: 1px;
+    left: -30%;
+    position: absolute;
+    top: 50%;
+    width: 30%;
+  }
+
+  .wa-pulse-dot {
+    animation: wa-pulse 1.9s ease-in-out infinite;
+  }
+
+  .wa-details {
+    transition: border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
+  }
+
+  .wa-details:hover {
+    border-color: rgb(16 185 129 / 0.4);
+    box-shadow: 0 14px 32px rgb(15 23 42 / 0.07);
+    transform: translateY(-2px);
+  }
+
+  .wa-details summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .wa-details[open] .wa-detail-content {
+    animation: wa-expand 260ms ease-out both;
+  }
+
+  .wa-details[open] .wa-chevron {
+    transform: rotate(45deg);
+  }
+}
+
+@keyframes wa-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wa-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes wa-flow {
+  0% {
+    left: -30%;
+    opacity: 0;
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+
+@keyframes wa-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.24);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgb(16 185 129 / 0);
+  }
+}
+
+@keyframes wa-expand {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

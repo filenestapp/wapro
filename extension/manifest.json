@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "WA Pro - WhatsApp Productivity Assistant",
+  "description": "Productivity tools for WhatsApp Web: contact labeling, bulk messaging workflows, and optional reply assistance.",
+  "version": "1.0.119",
+  "icons": {
+    "16": "assets/icon16.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "content/content.js"
+      ],
+      "css": [
+        "content/content.css"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://web.whatsapp.com/*",
+    "https://api.wapro.ai/*",
+    "https://api3.wapro.ai/*",
+    "http://localhost:8080/*",
+    "http://127.0.0.1:8080/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel/index.html",
+        "panel/app.js",
+        "panel/main.css",
+        "panel/db.js",
+        "content/*",
+        "wapro/*",
+        "vendor/*",
+        "assets/*",
+        "version.json"
+      ],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ]
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "WA Pro",
+    "default_icon": {
+      "16": "assets/icon16.png",
+      "48": "assets/icon48.png",
+      "128": "assets/icon128.png"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.wapro.ai wss://api.wapro.ai https://api3.wapro.ai wss://api3.wapro.ai https://n8n.wapro.ai http://localhost:8080 ws://localhost:8080 http://127.0.0.1:8080 ws://127.0.0.1:8080; frame-src 'self';"
+  }
+}

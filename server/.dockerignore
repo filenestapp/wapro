@@ -1,0 +1,10 @@
+.env
+.env.*
+build/
+logs/
+main
+*.log
+*.pid
+*.test
+coverage.out
+.DS_Store

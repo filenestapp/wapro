@@ -1,0 +1,27 @@
+.buildpath
+.settings/
+.project
+*.patch
+.idea/
+.git/
+.claude/
+.phpintel/
+.env
+.env.prod
+.DS_Store
+*.cache
+.github
+.gitlab-ci.yml
+dist/
+node_modules/
+*.zip
+dist-bak/
+docs/
+
+# Build directory
+build/
+wa-plus-server
+wa-plus-server-*
+
+# Deployment configuration
+deploy.config

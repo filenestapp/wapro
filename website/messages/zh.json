@@ -1,0 +1,402 @@
+{
+  "metadata": {
+    "title": "Wapro.ai - WhatsApp Web 生产力助手",
+    "description": "WA Pro 帮助用户直接在 WhatsApp Web 中管理联系人、群发消息、模板、AI、工作流、插件和数据分析。",
+    "keywords": "WhatsApp Web 生产力, WhatsApp 自动化, WhatsApp 群发, WhatsApp AI 助手, WA Pro, Wapro.ai"
+  },
+  "nav": {
+    "home": "首页",
+    "features": "功能",
+    "pricing": "价格",
+    "plugins": "插件",
+    "download": "下载",
+    "docs": "文档",
+    "blog": "博客",
+    "about": "关于",
+    "install": "立即安装"
+  },
+  "homeCta": {
+    "installExtension": "安装扩展",
+    "downloadDesktop": "下载桌面版"
+  },
+  "download": {
+    "metadataTitle": "下载 WA Pro 桌面版 - Wapro.ai",
+    "metadataDescription": "下载最新的 WA Pro macOS 或 Windows 桌面应用，也可以选择历史版本和处理器架构。",
+    "eyebrow": "桌面应用",
+    "title": "下载适合你电脑的 WA Pro",
+    "subtitle": "浏览器和 WA Pro 扩展已经打包在同一个桌面应用中。页面会检测当前系统并自动推荐合适的安装包。",
+    "deviceUnsupported": "请在下方选择 macOS 或 Windows",
+    "deviceDetected": "检测到：{platform} · {architecture}",
+    "choosePlatform": "选择操作系统",
+    "platform": {
+      "mac": "macOS",
+      "windows": "Windows"
+    },
+    "architecture": {
+      "arm64": "Apple 芯片 / ARM64",
+      "x64": "Intel / x64",
+      "ia32": "32 位 / x86",
+      "universal": "通用版",
+      "unknown": "自动选择"
+    },
+    "loading": "正在匹配合适的版本",
+    "loadingDescription": "正在从更新服务读取已发布的桌面版本。",
+    "loadError": "暂时无法获取下载",
+    "loadErrorDescription": "当前无法连接版本服务，请稍后重试。",
+    "retry": "重新加载",
+    "noReleases": "暂无已发布版本",
+    "noReleasesDescription": "首个版本发布后，下载链接会显示在这里。",
+    "includedTitle": "已经为你打包好",
+    "includedExtension": "WA Pro 与兼容浏览器一起安装，无需再单独配置扩展。",
+    "includedUpdates": "生产版会检查新版本，并自动下载安装更新。",
+    "includedProfiles": "应用资料和 WhatsApp Web 登录状态会保存在当前设备。",
+    "archiveEyebrow": "历史版本",
+    "archiveTitle": "所有可下载版本",
+    "archiveDescription": "你也可以手动选择其他处理器架构、文件格式或历史版本。",
+    "releaseCount": "共 {count} 个版本",
+    "appFor": "WA Pro {platform} 版",
+    "recommended": "推荐",
+    "versionDetails": "版本 {version} · {architecture} · {size}",
+    "downloadButton": "下载 {platform} 版",
+    "automaticSelectionNote": "推荐结果来自浏览器提供的设备信息；你也可以在历史版本中手动选择任意安装包。",
+    "windowsInstallEyebrow": "安装指南",
+    "windowsInstallTitle": "打开 Windows 安装包",
+    "windowsInstallDescription": "下载完成后，请按照以下两个步骤打开安装包：",
+    "windowsInstallStep1Title": "进入安装包所在的文件夹",
+    "windowsInstallStep1Description": "打开浏览器保存 WA Pro 安装包的文件夹。",
+    "windowsInstallStep2Title": "点击右键，选择“打开”",
+    "windowsInstallStep2Description": "在 WA Pro 安装包上点击右键，然后选择菜单中的“打开”。",
+    "windowsInstallOpenAction": "打开",
+    "windowsInstallImageAlt": "Windows 下载文件夹中已选中 WA Pro Setup 安装包，右键菜单中的打开选项被突出显示。",
+    "windowsInstallImageCaption": "示例：右键点击安装包，然后选择“打开”。",
+    "latest": "最新版",
+    "downloadFile": "下载"
+  },
+  "hero": {
+    "title": "让 WhatsApp 更聪明",
+    "subtitle": "用 AI 解锁你的沟通效率",
+    "description": "WAPro: 通过智能化工具，全面提升企业WhatsApp工作效率",
+    "cta": "免费开始",
+    "learnMore": "了解更多"
+  },
+  "features": {
+    "title": "强大功能",
+    "subtitle": "您需要的一切，让 WhatsApp 更强大",
+    "pageTitle": "全面的功能",
+    "pageSubtitle": "探索让 Wapro.ai 成为终极 WhatsApp 生产力扩展的所有强大工具",
+    "smartReply": {
+      "title": "智能回复",
+      "description": "AI驱动的自动回复，理解上下文",
+      "detail1": "由先进AI模型驱动的自然语言理解",
+      "detail2": "根据对话流程适应的上下文回复",
+      "detail3": "针对不同场景的可自定义回复模板"
+    },
+    "contactManagement": {
+      "title": "联系人管理",
+      "description": "使用智能CRM功能组织和分类联系人",
+      "detail1": "标记和分类联系人，方便组织",
+      "detail2": "跟踪对话历史和重要笔记",
+      "detail3": "使用强大的过滤器搜索和筛选联系人"
+    },
+    "bulkMessaging": {
+      "title": "批量消息",
+      "description": "高效地向多个联系人发送个性化消息",
+      "detail1": "一键向数百个联系人发送消息",
+      "detail2": "使用自定义变量个性化每条消息",
+      "detail3": "安排最佳发送时间的消息"
+    },
+    "autoReply": {
+      "title": "自动回复",
+      "description": "设置基于时间的自动回复，提供更好的客户服务",
+      "detail1": "配置工作时间和离线消息",
+      "detail2": "为不同联系人组设置不同的自动回复",
+      "detail3": "基于关键词和条件的智能触发器"
+    },
+    "knowledgeBase": {
+      "title": "知识库",
+      "description": "快速访问保存的回复和信息",
+      "detail1": "创建常用回复库",
+      "detail2": "快速搜索和插入保存的消息",
+      "detail3": "团队成员之间共享知识库"
+    },
+    "translation": {
+      "title": "实时翻译",
+      "description": "跨语言无缝沟通",
+      "detail1": "支持100多种语言的准确翻译",
+      "detail2": "自动检测接收消息的语言",
+      "detail3": "一键翻译消息"
+    },
+    "aiAnalysis": {
+      "title": "AI 智能分析",
+      "description": "从对话中获取智能洞察",
+      "detail1": "自动分析对话模式和趋势",
+      "detail2": "从消息中提取关键洞察和行动项",
+      "detail3": "AI驱动的情感分析和客户反馈"
+    },
+    "mediaLibrary": {
+      "title": "媒体库",
+      "description": "高效组织和管理您的媒体文件",
+      "detail1": "所有图片、视频和文档的集中管理中心",
+      "detail2": "智能标签和搜索，快速检索媒体",
+      "detail3": "批量下载和导出媒体文件"
+    },
+    "callLogs": {
+      "title": "通话记录",
+      "description": "跟踪和管理您的WhatsApp通话历史",
+      "detail1": "包含持续时间跟踪的综合通话历史",
+      "detail2": "按日期、联系人或类型过滤和搜索通话",
+      "detail3": "导出通话记录用于存档"
+    },
+    "workflows": {
+      "title": "工作流自动化",
+      "description": "使用自定义工作流自动化重复性任务",
+      "detail1": "基于触发器创建自定义自动化规则",
+      "detail2": "提前安排任务和自动回复",
+      "detail3": "简化您的沟通工作流程"
+    },
+    "todoList": {
+      "title": "待办事项",
+      "description": "高效跟踪和管理您的任务",
+      "detail1": "直接从对话创建任务",
+      "detail2": "为重要任务设置提醒和截止日期",
+      "detail3": "跟踪任务完成情况和生产力"
+    },
+    "analytics": {
+      "title": "高级分析",
+      "description": "详细的统计数据和性能指标",
+      "detail1": "使用图表可视化沟通模式",
+      "detail2": "跟踪响应时间和消息统计",
+      "detail3": "监控团队性能和参与度"
+    },
+    "ctaTitle": "准备好改变您的 WhatsApp 了吗？",
+    "ctaSubtitle": "加入数千名用户，已经在使用 Wapro.ai 来提升他们的沟通效率",
+    "installNow": "立即安装",
+    "viewPricing": "查看价格"
+  },
+  "plugins": {
+    "pageTitle": "使用插件扩展您的 WhatsApp",
+    "pageSubtitle": "通过强大的基于 Webhook 的插件构建自定义集成和工作流自动化",
+    "featuresTitle": "强大的插件功能",
+    "featuresSubtitle": "扩展和定制您的 WhatsApp 体验所需的一切",
+    "whatArePlugins": {
+      "title": "什么是插件？",
+      "description": "插件允许您通过连接外部服务和通过 webhook 自动化自定义工作流来扩展 Wapro.ai 的功能。",
+      "customPlugins": {
+        "title": "自定义插件",
+        "description": "创建自己的插件，将 WhatsApp 与任何支持 webhook 的外部服务或 API 连接。"
+      },
+      "webhookBased": {
+        "title": "基于 Webhook",
+        "description": "插件使用标准 webhook 与外部服务通信，使集成变得简单灵活。"
+      }
+    },
+    "webhookIntegration": {
+      "title": "Webhook 集成",
+      "description": "连接任何支持 webhook 的外部服务",
+      "detail1": "向您的 webhook 端点发送实时更新",
+      "detail2": "接收并显示来自外部 API 的内容",
+      "detail3": "支持 GET 和 POST 请求"
+    },
+    "customDevelopment": {
+      "title": "自定义开发",
+      "description": "为您的独特需求构建定制解决方案",
+      "detail1": "创建连接到现有系统的插件",
+      "detail2": "实现自定义逻辑和数据转换",
+      "detail3": "完全控制插件行为和显示"
+    },
+    "secureAuthentication": {
+      "title": "安全认证",
+      "description": "企业级安全集成",
+      "detail1": "带加密存储的凭据管理",
+      "detail2": "支持基于令牌的身份验证",
+      "detail3": "安全的 webhook 通信"
+    },
+    "flexibleConfiguration": {
+      "title": "灵活配置",
+      "description": "使插件适应您的特定工作流",
+      "detail1": "选择在聊天界面中的显示位置",
+      "detail2": "配置所有聊天、个人或群组的范围",
+      "detail3": "一键启用或禁用插件"
+    },
+    "useCases": {
+      "title": "流行用例",
+      "description": "了解其他人如何使用插件来增强他们的 WhatsApp",
+      "crmIntegration": {
+        "title": "CRM 集成",
+        "description": "将联系人和对话与您的 CRM 系统同步"
+      },
+      "automation": {
+        "title": "工作流自动化",
+        "description": "基于聊天事件触发自动化操作"
+      },
+      "aiServices": {
+        "title": "AI 服务",
+        "description": "连接到高级 AI 模型以增强功能"
+      },
+      "analytics": {
+        "title": "自定义分析",
+        "description": "将聊天数据发送到您的分析平台"
+      }
+    },
+    "howItWorks": {
+      "title": "插件如何工作",
+      "description": "四个简单步骤开始使用插件",
+      "step1": {
+        "title": "创建 Webhook 端点",
+        "description": "在您的服务器上设置一个 webhook URL 以接收来自 Wapro.ai 的请求"
+      },
+      "step2": {
+        "title": "配置插件设置",
+        "description": "在 Wapro.ai 中添加新插件，包含您的 webhook URL 和身份验证凭据"
+      },
+      "step3": {
+        "title": "自定义显示选项",
+        "description": "选择插件在聊天界面中的显示位置和方式"
+      },
+      "step4": {
+        "title": "启用并使用",
+        "description": "激活您的插件并开始在 WhatsApp 对话中使用它"
+      }
+    },
+    "ctaTitle": "准备构建您的自定义集成？",
+    "ctaSubtitle": "加入数千名使用强大插件扩展 Wapro.ai 的用户",
+    "installNow": "立即安装",
+    "exploreFeatures": "探索所有功能"
+  },
+  "pricing": {
+    "title": "简单透明的价格",
+    "subtitle": "选择适合您需求的方案",
+    "free": {
+      "name": "免费版",
+      "price": "¥0",
+      "period": "/月",
+      "features": [
+        "基础联系人管理",
+        "每天最多50条消息",
+        "标准支持",
+        "基础模板"
+      ],
+      "cta": "开始使用"
+    },
+    "pro": {
+      "name": "专业版",
+      "price": "¥129",
+      "period": "/月",
+      "features": [
+        "高级CRM功能",
+        "无限消息",
+        "AI智能回复",
+        "优先支持",
+        "自定义模板",
+        "分析仪表板"
+      ],
+      "cta": "开始免费试用",
+      "popular": "最受欢迎"
+    },
+    "business": {
+      "name": "企业版",
+      "price": "¥329",
+      "period": "/月",
+      "features": [
+        "专业版所有功能",
+        "团队协作",
+        "API访问",
+        "自定义集成",
+        "专属支持",
+        "高级分析"
+      ],
+      "cta": "联系销售"
+    },
+    "faq": {
+      "title": "常见问题",
+      "q1": {
+        "question": "我可以随时更换计划吗？",
+        "answer": "是的，您可以随时升级或降级您的计划。更改将在下一个计费周期生效。"
+      },
+      "q2": {
+        "question": "付费计划有免费试用吗？",
+        "answer": "是的，所有付费计划都提供14天免费试用。开始试用无需信用卡。"
+      },
+      "q3": {
+        "question": "你们接受哪些付款方式？",
+        "answer": "我们接受所有主要信用卡（Visa、Mastercard、American Express）和PayPal付款。"
+      },
+      "q4": {
+        "question": "我可以随时取消订阅吗？",
+        "answer": "是的，您可以随时取消订阅。您将继续享有当前计费周期结束前的访问权限。"
+      }
+    },
+    "ctaTitle": "立即开始免费试用",
+    "ctaSubtitle": "无需信用卡。免费享受14天专业版所有功能。",
+    "startFreeTrial": "开始免费试用"
+  },
+  "footer": {
+    "description": "AI驱动的智能WhatsApp生产力工具",
+    "product": "产品",
+    "company": "公司",
+    "legal": "法律",
+    "privacy": "隐私政策",
+    "terms": "服务条款",
+    "extensionStore": "WA Pro Chrome 网上应用店页面",
+    "copyright": "© 2025 Wapro.ai. 保留所有权利。"
+  },
+  "privacy": {
+    "title": "隐私政策",
+    "subtitle": "您的隐私对我们很重要。本政策解释我们如何收集、使用和保护您的数据。",
+    "lastUpdated": "最后更新",
+    "intro": "在 Wapro.ai，我们致力于保护您的隐私并确保您个人信息的安全。本隐私政策概述了当您使用我们的 WhatsApp 生产力扩展时，我们如何收集、使用和保护您的数据。",
+    "sections": {
+      "collection": {
+        "title": "我们收集的信息",
+        "content": [
+          "存储在浏览器本地的 WhatsApp 联系人信息（姓名、电话号码）",
+          "用于 AI 功能的对话历史和消息元数据",
+          "使用数据和分析，以改进我们的服务",
+          "浏览器扩展偏好设置和配置",
+          "注册时的可选账户信息（电子邮件、姓名）"
+        ]
+      },
+      "usage": {
+        "title": "我们如何使用您的信息",
+        "content": [
+          "提供和改进我们 AI 驱动的智能回复和翻译功能",
+          "通过 CRM 功能组织和管理您的联系人",
+          "发送批量消息和自动化通信",
+          "分析使用模式以增强用户体验",
+          "提供客户支持并回应咨询",
+          "发送重要更新和服务公告"
+        ]
+      },
+      "security": {
+        "title": "数据安全",
+        "content": "我们实施行业标准的安全措施来保护您的数据：所有数据都本地存储在您的设备上并在传输过程中加密；我们不会向第三方出售或出租您的个人信息；我们限制只有授权人员才能访问个人信息；我们定期审查我们的安全实践以确保数据保护。"
+      },
+      "cookies": {
+        "title": "Cookie 和跟踪",
+        "content": "我们使用 cookie 和类似技术来：记住您的偏好设置；分析网站流量和用户行为；提供个性化内容和功能；改进我们的服务和性能。您可以通过浏览器首选项控制 cookie 设置。"
+      },
+      "rights": {
+        "title": "您的隐私权利",
+        "content": [
+          "访问：您可以索取您的个人数据副本",
+          "删除：您可以请求删除您的数据",
+          "更正：您可以更新或更正您的信息",
+          "选择退出：您可以选择退出数据收集（可能会影响功能）",
+          "数据可移植性：您可以导出您的数据"
+        ]
+      },
+      "international": {
+        "title": "国际数据传输",
+        "content": "您的信息可能会传输到您所在国家/地区以外的国家/地区并进行处理。我们会确保采取适当的保障措施，根据本隐私政策和适用法律保护您的数据。"
+      },
+      "contact": {
+        "title": "联系我们",
+        "content": "如果您对本隐私政策或我们的数据做法有任何疑问，请通过以下方式联系我们：privacy@wapro.ai。我们将在30天内回复您的咨询。"
+      }
+    },
+    "footerNote": {
+      "title": "重要提示：",
+      "content": "使用 Wapro.ai 即表示您同意根据本政策收集和使用信息。本政策的任何更改将在此页面上发布，并附上更新的修订日期。"
+    }
+  }
+}

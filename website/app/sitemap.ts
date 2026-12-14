@@ -1,0 +1,19 @@
+import type {MetadataRoute} from 'next';
+import {routing} from '@/i18n/routing';
+import {localizedPageAlternates, localizedPageUrl} from '@/lib/seo';
+
+export const dynamic = 'force-static';
+
+const publicPages = ['', 'features', 'pricing', 'plugins', 'download', 'privacy', 'terms'];
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  return publicPages.flatMap((path) => {
+    const locales = path === 'download' ? routing.locales : ['en'];
+    return locales.map((locale) => ({
+      url: localizedPageUrl(locale, path),
+      ...(path === 'download' && {
+        alternates: {languages: localizedPageAlternates(path)},
+      }),
+    }));
+  });
+}

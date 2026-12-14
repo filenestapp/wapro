@@ -1,0 +1,57 @@
+# Deployment Configuration
+# Copy this file to deploy.config and customize for your environments
+
+# ============================================================================
+# Production Environment
+# ============================================================================
+
+# Server connection
+PROD_HOST="user@production.example.com"
+PROD_PORT="22"
+
+# Backend server deployment
+PROD_DIR="/opt/wa-plus"
+PROD_SERVICE="wa-plus-server"
+
+# Frontend admin portal deployment
+PROD_WEB_ROOT="/var/www/wa-plus-admin"
+
+# ============================================================================
+# Staging Environment
+# ============================================================================
+
+# Server connection
+STAGING_HOST="user@staging.example.com"
+STAGING_PORT="22"
+
+# Backend server deployment
+STAGING_DIR="/opt/wa-plus-staging"
+STAGING_SERVICE="wa-plus-server-staging"
+
+# Frontend admin portal deployment
+STAGING_WEB_ROOT="/var/www/wa-plus-admin-staging"
+
+# ============================================================================
+# Development Environment
+# ============================================================================
+
+# Server connection
+DEV_HOST="user@dev.example.com"
+DEV_PORT="22"
+
+# Backend server deployment
+DEV_DIR="/home/user/wa-plus"
+DEV_SERVICE="wa-plus-server-dev"
+
+# Frontend admin portal deployment
+DEV_WEB_ROOT="/var/www/wa-plus-admin-dev"
+
+# ============================================================================
+# Default Environment (used if no -e option specified)
+# ============================================================================
+
+DEPLOY_HOST="$DEV_HOST"
+DEPLOY_PORT="$DEV_PORT"
+DEPLOY_DIR="$DEV_DIR"
+DEPLOY_SERVICE="$DEV_SERVICE"
+DEPLOY_WEB_ROOT="$DEV_WEB_ROOT"

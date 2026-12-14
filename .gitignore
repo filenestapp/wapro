@@ -1,0 +1,117 @@
+# Git and project configuration
+.git/
+.gitlab-ci.yml
+.buildpath
+.project
+.settings/
+.claude/
+.phpintel/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.iml
+
+# Operating system files
+*.DS_Store
+Thumbs.db
+
+# Logs and caches
+*.log
+*.cache
+.eslintcache
+parcel-cache/
+jest-html-reporters-*.html
+
+# Temporary files
+tmp/
+*.tmp
+*.temp
+*.swp
+*.swo
+*.patch
+*.zip
+backup
+*.crx
+
+# ======================================
+# 🧩 Node.js and frontend files
+# ======================================
+
+# Dependencies and build artifacts
+node_modules/
+build/
+out/
+coverage/
+.cache/
+desktop/release/
+extension/dist/
+dist/
+extension/content/wapro
+server/server
+server/test
+
+# Vite / Next.js / Storybook
+.vite/
+vite/.vite/
+vite-dist/
+vite.config.js.timestamp-*
+.next/
+storybook-static/
+
+# TypeScript
+*.tsbuildinfo
+
+# ======================================
+# ⚙️ Environment variables and configuration
+# ======================================
+
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+desktop/.env.release
+
+# Example environment files may be committed
+
+# Local development configuration
+*.local.js
+*.local.json
+
+# ======================================
+# ☁️ Deployment and cloud build directories
+# ======================================
+
+.firebase/
+.netlify/
+amplify/
+
+# ======================================
+# 🗂️ Documentation and resources
+# ======================================
+
+docs/
+build/
+out/
+coverage/
+.cache/
+claudedocs/
+
+
+test-*
+# ======================================
+# 🔒 Lockfile policy (ignore selectively according to team conventions)
+# ======================================
+# Commit package-lock.json when using npm.
+# Commit yarn.lock when using Yarn.
+# Commit pnpm-lock.yaml when using pnpm.
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+
+
+public-site
+.playwright-mcp
+.superpowers
+__pycache__/

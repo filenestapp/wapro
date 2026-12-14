@@ -1,0 +1,100 @@
+# Git / 工程配置
+.git/
+.gitlab-ci.yml
+.github/
+.buildpath
+.project
+.settings/
+.claude/
+.phpintel/
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.iml
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 日志与缓存
+*.log
+*.cache
+.eslintcache
+parcel-cache/
+jest-html-reporters-*.html
+
+# 临时文件
+*.tmp
+*.temp
+*.swp
+*.swo
+*.patch
+*.zip
+
+# ======================================
+# 🧩 Node.js / 前端项目相关
+# ======================================
+
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+out/
+coverage/
+.cache/
+
+# Vite / Next.js / Storybook
+.vite/
+vite/.vite/
+vite-dist/
+vite.config.js.timestamp-*
+.next/
+storybook-static/
+
+# TypeScript
+*.tsbuildinfo
+
+# ======================================
+# ⚙️ 环境变量与配置
+# ======================================
+
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# 环境配置文件（提交到代码库）
+# .env.development
+# .env.staging
+# .env.production
+# .env.example
+
+# 本地开发配置
+*.local.js
+*.local.json
+
+# ======================================
+# ☁️ 部署 / 云端构建目录
+# ======================================
+
+.firebase/
+.netlify/
+amplify/
+
+# ======================================
+# 🗂️ 文档与资源
+# ======================================
+
+docs/
+
+# ======================================
+# 🔒 锁文件策略（按团队约定选择性忽略）
+# ======================================
+# 如果你使用 npm，请提交 package-lock.json；
+# 如果你使用 yarn，请提交 yarn.lock；
+# 如果你使用 pnpm，请提交 pnpm-lock.yaml。
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml

@@ -1,0 +1,45 @@
+name: Microsoft Store AppX build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Windows Store package
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            extension/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install extension dependencies
+        run: npm ci
+        working-directory: extension
+
+      - name: Install desktop dependencies
+        run: npm ci
+
+      - name: Validate Microsoft Store identity
+        run: npm run validate:store
+
+      - name: Build AppX packages
+        run: npm run dist:store:win
+
+      - name: Upload AppX packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: wa-pro-microsoft-store-appx
+          path: desktop/release/store/*.appx
+          if-no-files-found: error

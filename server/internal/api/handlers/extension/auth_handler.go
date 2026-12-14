@@ -1,0 +1,249 @@
+package extension
+
+import (
+	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
+
+// AuthHandler manages identify/login requests coming from the extension.
+type AuthHandler struct {
+	auth       *services.AuthService
+	translator *i18n.Manager
+	AbstractHandler
+}
+
+// NewAuthHandler creates a new AuthHandler.
+func NewAuthHandler(auth *services.AuthService, translator *i18n.Manager) *AuthHandler {
+	return &AuthHandler{
+		auth:            auth,
+		translator:      translator,
+		AbstractHandler: *NewAbstractHandler(translator),
+	}
+}
+
+type identifyPayload struct {
+	User struct {
+		ID            string `json:"id" binding:"required"`
+		Name          string `json:"name"`
+		Phone         string `json:"phone"`
+		Locale        string `json:"locale"`
+		ProfilePicURL string `json:"profilePicUrl"`
+	} `json:"user"`
+}
+
+type identifyResponse struct {
+	User         identifyUserResponse `json:"user"`
+	Permissions  map[string]any       `json:"permissions"`
+	Token        string               `json:"token"`
+	RefreshToken string               `json:"refreshToken,omitempty"`
+	ExpiresAt    int64                `json:"expiresAt"`
+}
+
+type identifyUserResponse struct {
+	ExternalID  string `json:"externalId"`
+	ID          uint   `json:"id"`
+	DisplayName string `json:"displayName"`
+	Phone       string `json:"phone"`
+	Locale      string `json:"locale"`
+	Role        string `json:"role"`
+}
+
+func (h *AuthHandler) Identify(c *gin.Context) {
+	var payload identifyPayload
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	result, err := h.auth.IdentifyUser(c.Request.Context(), services.IdentifyUserRequest{
+		ExternalID:   payload.User.ID,
+		DisplayName:  payload.User.Name,
+		Phone:        payload.User.Phone,
+		Locale:       payload.User.Locale,
+		ProfileImage: payload.User.ProfilePicURL,
+	})
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+
+	// 获取用户权限
+	permissions, err := h.auth.PermissionsForUser(c.Request.Context(), result.User.ID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+
+	resp := identifyResponse{
+		User: identifyUserResponse{
+			ExternalID:  result.User.ExternalID,
+			ID:          result.User.ID,
+			DisplayName: result.User.DisplayName,
+			Phone:       result.User.Phone,
+			Locale:      result.User.Locale,
+			Role:        result.User.Role,
+		},
+		Permissions: map[string]any{
+			"pages":      permissions.Pages,
+			"operations": permissions.Operations,
+		},
+		Token:        result.Token,
+		RefreshToken: result.RefreshToken,
+		ExpiresAt:    result.ExpiresAt,
+	}
+
+	response.Success(c, resp)
+}
+
+func (h *AuthHandler) Permissions(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
+	permissions, err := h.auth.PermissionsForUser(c.Request.Context(), user.ID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	response.Success(c, gin.H{"pages": permissions.Pages, "operations": permissions.Operations})
+}
+
+// t translates a key using the locale from the context.
+func (h *AuthHandler) t(c *gin.Context, key string) string {
+	locale := c.GetString(string(middleware.LocaleContextKey))
+	return h.translator.T(locale, key, nil)
+}
+
+type bindToTenantPayload struct {
+	TenantCode string `json:"tenantCode" binding:"required"`
+}
+
+type bindToTenantResponse struct {
+	User         identifyUserResponse `json:"user"`
+	Tenant       tenantResponse       `json:"tenant"`
+	Permissions  map[string]any       `json:"permissions"`
+	Token        string               `json:"token"`
+	RefreshToken string               `json:"refreshToken,omitempty"`
+	ExpiresAt    int64                `json:"expiresAt"`
+}
+
+type tenantResponse struct {
+	ID   uint   `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+func (h *AuthHandler) BindToTenant(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
+	var payload bindToTenantPayload
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	result, err := h.auth.BindToTenant(c.Request.Context(), user.ID, payload.TenantCode)
+	if err != nil {
+		response.BadRequestError(c, h.t(c, "error.tenant.notFound"))
+		return
+	}
+
+	// 获取用户权限
+	permissions, err := h.auth.PermissionsForUser(c.Request.Context(), result.User.ID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+
+	resp := bindToTenantResponse{
+		User: identifyUserResponse{
+			ExternalID:  result.User.ExternalID,
+			ID:          result.User.ID,
+			DisplayName: result.User.DisplayName,
+			Phone:       result.User.Phone,
+			Locale:      result.User.Locale,
+			Role:        result.User.Role,
+		},
+		Tenant: tenantResponse{
+			ID:   result.Tenant.ID,
+			Code: result.Tenant.Code,
+			Name: result.Tenant.Name,
+		},
+		Permissions: map[string]any{
+			"pages":      permissions.Pages,
+			"operations": permissions.Operations,
+		},
+		Token:        result.Token,
+		RefreshToken: result.RefreshToken,
+		ExpiresAt:    result.ExpiresAt,
+	}
+
+	response.Success(c, resp)
+}
+
+func (h *AuthHandler) GetTenantInfo(c *gin.Context) {
+	tenantCode := c.Param("code")
+	if tenantCode == "" {
+		response.BadRequestError(c, h.t(c, "error.tenant.codeRequired"))
+		return
+	}
+
+	tenant, err := h.auth.GetTenantByCode(c.Request.Context(), tenantCode)
+	if err != nil {
+		response.NotFoundError(c, h.t(c, "error.tenant.notFound"))
+		return
+	}
+
+	resp := tenantResponse{
+		ID:   tenant.ID,
+		Code: tenant.Code,
+		Name: tenant.Name,
+	}
+
+	response.Success(c, resp)
+}
+
+type refreshTokenResponse struct {
+	Token           string `json:"token"`
+	RefreshRequired bool   `json:"refreshRequired"` // Indicates if token was refreshed
+	ExpiresAt       int64  `json:"expiresAt"`       // Unix timestamp
+}
+
+// RefreshToken checks and refreshes the JWT token if needed
+func (h *AuthHandler) RefreshToken(c *gin.Context) {
+	// Get token from Authorization header
+	authHeader := c.GetHeader("Authorization")
+	if authHeader == "" {
+		response.UnauthorizedError(c, h.t(c, "error.unauthorized"))
+		return
+	}
+
+	// Extract token (remove "Bearer " prefix)
+	tokenString := authHeader
+	if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
+		tokenString = authHeader[7:]
+	}
+
+	// Attempt to refresh token
+	newToken, expiresAt, refreshed, err := h.auth.RefreshToken(tokenString)
+	if err != nil {
+		response.UnauthorizedError(c, h.t(c, "error.unauthorized"))
+		return
+	}
+
+	resp := refreshTokenResponse{
+		Token:           newToken,
+		RefreshRequired: refreshed,
+		ExpiresAt:       expiresAt,
+	}
+
+	response.Success(c, resp)
+}

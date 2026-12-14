@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+.env
+.env.*
+npm-debug.log*
+.DS_Store
+Dockerfile
+package-lock.json.bak
+package.json.bak

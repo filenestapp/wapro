@@ -1,0 +1,81 @@
+import { Singleton } from '../../utils/Singleton';
+import { debugLogger } from '../../utils/debug';
+import { ApiProxyService } from '../ApiProxyService';
+import {
+  getMatchingForwardRules,
+  normalizeMessageForwardRules,
+  type ForwardableMessage,
+  type MessageForwardRule,
+} from '../../../src/services/messageForwardingMatcher';
+
+export class MessageForwardingService extends Singleton<MessageForwardingService> {
+  private waPro?: any;
+  private forwardedKeys = new Set<string>();
+  private readonly maxForwardedKeys = 500;
+
+  initialize(waPro: any, _currentUser?: any): void {
+    this.waPro = waPro;
+  }
+
+  async handleNewMessage(message: ForwardableMessage): Promise<void> {
+    if (!this.waPro?.forwardMessages) {
+      debugLogger.warn('[MessageForwarding] WAPro forwardMessages is not available');
+      return;
+    }
+
+    const messageId = message.serialized || message.id;
+    if (!messageId) {
+      debugLogger.warn('[MessageForwarding] New message has no serializable id, skipping', message);
+      return;
+    }
+
+    const rules = await this.loadRulesFromIframe();
+    const matchingRules = getMatchingForwardRules(message, rules);
+    if (matchingRules.length === 0) return;
+
+    for (const rule of matchingRules) {
+      const dedupeKey = `${rule.targetChatId}:${messageId}`;
+      if (this.forwardedKeys.has(dedupeKey)) {
+        continue;
+      }
+      this.forwardedKeys.add(dedupeKey);
+      this.trimForwardedKeys();
+
+      try {
+        debugLogger.log('[MessageForwarding] Forwarding message', {
+          ruleId: rule.id,
+          sourceChatId: rule.sourceChatId,
+          targetChatId: rule.targetChatId,
+          messageId,
+        });
+        await this.waPro.forwardMessages(rule.targetChatId, [messageId], {
+          displayCaptionText: true,
+        });
+      } catch (error) {
+        this.forwardedKeys.delete(dedupeKey);
+        debugLogger.error('[MessageForwarding] Failed to forward message:', error);
+      }
+    }
+  }
+
+  private async loadRulesFromIframe(): Promise<MessageForwardRule[]> {
+    try {
+      const response = await ApiProxyService.getInstance().sendToIframe({
+        type: 'MESSAGE_FORWARD_RULES_REQUEST',
+        response: 'MESSAGE_FORWARD_RULES_RESPONSE',
+      });
+      return normalizeMessageForwardRules(response.payload?.rules || []);
+    } catch (error) {
+      debugLogger.warn('[MessageForwarding] Failed to load forwarding rules from iframe:', error);
+      return [];
+    }
+  }
+
+  private trimForwardedKeys(): void {
+    while (this.forwardedKeys.size > this.maxForwardedKeys) {
+      const firstKey = this.forwardedKeys.values().next().value;
+      if (!firstKey) break;
+      this.forwardedKeys.delete(firstKey);
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "WA Pro Desktop Integration",
+  "description": "Desktop integration resources for WA Pro and WhatsApp Web.",
+  "version": "0.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApqXxZBj6TKpXb45mD1/RZJte2x0OLj3BOJvwZCFIe8gsP859FTfZnEIxym09fFLshWspLaZL2VOdrFGSqduYrP41KjBppn8tESwEg5ZUEnOha/ArDmdDExQlzZRvrBnwFaSm3TCkGjIQFU2UUGxeQyBwCmGPnXe57VhZozJJ5juYtjShm1+ZJxCow1lkgD7CNfBFpj5K5x0yaH1CcuLVclk76oO9Vhj33wi6dNfKdHZARGmF7Wz6o9ayoc1k4wNASlaEK3JwSaFr1rGyo6tD1ilOfG2jp3WmUFp9N+CIVeCrOIfVPk8yu6BMuuEw1LzJDTl935cH+WS5Q035D9fbRQIDAQAB",
+  "icons": {
+    "16": "assets/icon16.png",
+    "48": "assets/icon48.png",
+    "128": "assets/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "content/content.js"
+      ],
+      "css": [
+        "content/content.css"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://web.whatsapp.com/*",
+    "https://api.wapro.ai/*",
+    "http://localhost:8080/*",
+    "http://127.0.0.1:8080/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel/index.html",
+        "panel/app.js",
+        "panel/main.css",
+        "panel/db.js",
+        "content/*",
+        "wapro/*",
+        "vendor/*",
+        "assets/*",
+        "version.json"
+      ],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.wapro.ai wss://api.wapro.ai https://n8n.wapro.ai http://localhost:8080 ws://localhost:8080 http://127.0.0.1:8080 ws://127.0.0.1:8080; frame-src 'self';"
+  }
+}

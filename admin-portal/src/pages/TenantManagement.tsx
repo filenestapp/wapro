@@ -1,0 +1,1091 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Table,
+  Button,
+  Tag,
+  Modal,
+  Pagination,
+  Form,
+  message,
+  Space,
+  Input,
+  Select,
+  Tooltip,
+  Popconfirm,
+  Tabs,
+  Checkbox,
+  Switch,
+  Row,
+  Col,
+  Divider,
+} from 'antd';
+import { EditOutlined, EyeOutlined, DeleteOutlined, PlusOutlined, SafetyOutlined, AppstoreOutlined, UserOutlined, SettingOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useIntl } from 'react-intl';
+import apiService from '../services/api';
+import PageHeader from '../components/portal/PageHeader';
+import FilterToolbar from '../components/portal/FilterToolbar';
+import DataTableFrame from '../components/portal/DataTableFrame';
+import StatusBadge from '../components/portal/StatusBadge';
+
+const { Option } = Select;
+
+interface Tenant {
+  id: number;
+  adminUserId?: number;
+  externalId: string;
+  name: string;
+  locale: string;
+  isActive: boolean;
+  billingEmail: string;
+  createdAt: string;
+  updatedAt: string;
+  code: string;
+  userCount?: number;
+}
+
+interface AdminUser {
+  id: number;
+  username: string;
+  displayName: string;
+  email: string;
+  role: string;
+  isActive: boolean;
+}
+
+interface WhatsAppRole {
+  id: number;
+  tenantId: number;
+  name: string;
+  description?: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface Action {
+  id: number;
+  actionId: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+  priority: number;
+}
+
+interface RoleActionAssignment {
+  id: number;
+  roleId: number;
+  actionId: number;
+  checked: number;
+  action: Action;
+}
+
+const TenantManagement: React.FC = () => {
+  const intl = useIntl();
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [createModalVisible, setCreateModalVisible] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [viewModalVisible, setViewModalVisible] = useState(false);
+  const [selectedTenant, setSelectedTenant] = useState<Tenant | null>(null);
+  const [createForm] = Form.useForm();
+  const [editForm] = Form.useForm();
+  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
+
+  // WhatsApp Role states
+  const [rolesModalVisible, setRolesModalVisible] = useState(false);
+  const [roles, setRoles] = useState<WhatsAppRole[]>([]);
+  const [rolesLoading, setRolesLoading] = useState(false);
+  const [createRoleModalVisible, setCreateRoleModalVisible] = useState(false);
+  const [editRoleModalVisible, setEditRoleModalVisible] = useState(false);
+  const [configModalVisible, setConfigModalVisible] = useState(false);
+  const [selectedRole, setSelectedRole] = useState<WhatsAppRole | null>(null);
+  const [createRoleForm] = Form.useForm();
+  const [editRoleForm] = Form.useForm();
+  const [configForm] = Form.useForm();
+  const [actions, setActions] = useState<Action[]>([]);
+  const [selectedRoleActions, setSelectedRoleActions] = useState<RoleActionAssignment[]>([]);
+  const [selectedRolePermissions, setSelectedRolePermissions] = useState<any>(null);
+
+  useEffect(() => {
+    loadAdminUsers();
+    loadTenants();
+  }, [pagination.page, pagination.pageSize]);
+
+  const loadAdminUsers = async () => {
+    try {
+      const response = await apiService.getAdminUsers(1, 100); // Load all admin users
+      setAdminUsers(response.data || []);
+    } catch (error: any) {
+      console.error('❌ Failed to load admin users:', error);
+      message.error(error.message || 'Failed to load admin users');
+    }
+  };
+
+  const loadTenants = async () => {
+    console.log('🏢 Loading tenants...');
+    setLoading(true);
+    try {
+      const response = await apiService.getTenants(pagination.page, pagination.pageSize);
+      setTenants(response.data || []);
+      setPagination(prev => ({ ...prev, total: response.pagination.total }));
+    } catch (error: any) {
+      console.error('❌ Failed to load tenants:', error);
+      message.error(error.message || 'Failed to load tenants');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateTenant = async (values: any) => {
+    console.log('🏢 Creating tenant:', values);
+    try {
+      await apiService.createTenant(values);
+      message.success('Tenant created successfully');
+      setCreateModalVisible(false);
+      createForm.resetFields();
+      loadTenants();
+    } catch (error: any) {
+      console.error('❌ Failed to create tenant:', error);
+      message.error(error.message || 'Failed to create tenant');
+    }
+  };
+
+  const handleUpdateTenant = async (values: any) => {
+    if (!selectedTenant) return;
+
+    console.log('🏢 Updating tenant:', selectedTenant.id, values);
+    try {
+      await apiService.updateTenant(selectedTenant.id.toString(), values);
+      message.success('Tenant updated successfully');
+      setEditModalVisible(false);
+      setSelectedTenant(null);
+      editForm.resetFields();
+      loadTenants();
+    } catch (error: any) {
+      console.error('❌ Failed to update tenant:', error);
+      message.error(error.message || 'Failed to update tenant');
+    }
+  };
+
+  const handleDeleteTenant = async (tenantId: number) => {
+    console.log('🏢 Deleting tenant:', tenantId);
+    try {
+      await apiService.deleteTenant(tenantId.toString());
+      message.success('Tenant deleted successfully');
+      loadTenants();
+    } catch (error: any) {
+      console.error('❌ Failed to delete tenant:', error);
+      message.error(error.message || 'Failed to delete tenant');
+    }
+  };
+
+  const openEditModal = (tenant: Tenant) => {
+    setSelectedTenant(tenant);
+    editForm.setFieldsValue({
+      adminUserId: tenant.adminUserId,
+      name: tenant.name,
+      locale: tenant.locale,
+      isActive: tenant.isActive,
+      billingEmail: tenant.billingEmail,
+    });
+    setEditModalVisible(true);
+  };
+
+  const getAdminUserName = (adminUserId?: number) => {
+    if (!adminUserId) return '-';
+    const adminUser = adminUsers.find(u => u.id === adminUserId);
+    return adminUser ? `${adminUser.displayName} (${adminUser.username})` : `Admin ${adminUserId}`;
+  };
+
+  const openViewModal = (tenant: Tenant) => {
+    setSelectedTenant(tenant);
+    setViewModalVisible(true);
+  };
+
+  const renderTenantStatus = (isActive: boolean) => (
+    <StatusBadge label={isActive ? 'Active' : 'Inactive'} tone={isActive ? 'success' : 'danger'} />
+  );
+
+  // WhatsApp Role Management Functions
+  const openRolesModal = async (tenant: Tenant) => {
+    setSelectedTenant(tenant);
+    setRolesModalVisible(true);
+    await loadRoles(tenant.id);
+    await loadActions(tenant.id);
+  };
+
+  const loadRoles = async (tenantId: number) => {
+    setRolesLoading(true);
+    try {
+      const response = await apiService.getWhatsAppRoles(tenantId);
+      setRoles(response.roles || []);
+    } catch (error: any) {
+      message.error(error.message || 'Failed to load roles');
+    } finally {
+      setRolesLoading(false);
+    }
+  };
+
+  const loadActions = async (tenantId: number) => {
+    try {
+      const response = await apiService.getActions(tenantId, 1, 1000);
+      console.log('Actions API response:', response);
+      console.log('Actions data:', response.data);
+      console.log('Loaded actions count:', response.data?.length || 0);
+      setActions(response.data || []);
+    } catch (error: any) {
+      console.error('Failed to load actions:', error);
+      message.error(error.message || 'Failed to load actions');
+    }
+  };
+
+  const handleCreateRole = async (values: any) => {
+    if (!selectedTenant) return;
+    try {
+      await apiService.createWhatsAppRole(selectedTenant.id, values);
+      message.success('Role created successfully');
+      setCreateRoleModalVisible(false);
+      createRoleForm.resetFields();
+      loadRoles(selectedTenant.id);
+    } catch (error: any) {
+      message.error(error.message || 'Failed to create role');
+    }
+  };
+
+  const handleUpdateRole = async (values: any) => {
+    if (!selectedTenant || !selectedRole) return;
+    try {
+      await apiService.updateWhatsAppRole(selectedTenant.id, selectedRole.id, values);
+      message.success('Role updated successfully');
+      setEditRoleModalVisible(false);
+      setSelectedRole(null);
+      editRoleForm.resetFields();
+      loadRoles(selectedTenant.id);
+    } catch (error: any) {
+      message.error(error.message || 'Failed to update role');
+    }
+  };
+
+  const handleDeleteRole = async (roleId: number) => {
+    if (!selectedTenant) return;
+    try {
+      await apiService.deleteWhatsAppRole(selectedTenant.id, roleId);
+      message.success('Role deleted successfully');
+      loadRoles(selectedTenant.id);
+    } catch (error: any) {
+      message.error(error.message || 'Failed to delete role');
+    }
+  };
+
+  const openEditRoleModal = (role: WhatsAppRole) => {
+    setSelectedRole(role);
+    editRoleForm.setFieldsValue({
+      name: role.name,
+      description: role.description,
+      isDefault: role.isDefault,
+    });
+    setEditRoleModalVisible(true);
+  };
+
+  const openConfigModal = async (role: WhatsAppRole) => {
+    if (!selectedTenant) return;
+    setSelectedRole(role);
+
+    const [actionsResponse, permissionsResponse] = await Promise.all([
+      apiService.getRoleActions(selectedTenant.id, role.id),
+      apiService.getRolePermissions(selectedTenant.id, role.id),
+    ]);
+
+    const roleActionsData = actionsResponse.actions || [];
+    const permissionsData = permissionsResponse.permissions;
+
+    setSelectedRoleActions(roleActionsData);
+    setSelectedRolePermissions(permissionsData);
+
+    // Get checked action IDs - use actionId directly from the data structure
+    const checkedActionIds = roleActionsData
+      .filter(ra => ra.checked === 1)
+      .map(ra => ra.actionId);
+
+    console.log('Checked action IDs:', checkedActionIds);
+    console.log('All actions available:', actions.length);
+
+    configForm.setFieldsValue({
+      smartReply: permissionsData?.smartReply ?? true,
+      translate: permissionsData?.translate ?? true,
+      screenshot: permissionsData?.screenshot ?? true,
+      quickReply: permissionsData?.quickReply ?? true,
+      messageFunctions: permissionsData?.messageFunctions ?? true,
+      page_dashboard: permissionsData?.pages?.dashboard ?? true,
+      page_contacts: permissionsData?.pages?.contacts ?? true,
+      page_bulkMessage: permissionsData?.pages?.['bulk-message'] ?? true,
+      page_knowledgeBase: permissionsData?.pages?.['knowledge-base'] ?? true,
+      page_todolist: permissionsData?.pages?.todolist ?? true,
+      page_settings: permissionsData?.pages?.settings ?? true,
+      actionIds: checkedActionIds,
+    });
+
+    setConfigModalVisible(true);
+  };
+
+  const handleUpdateRoleConfig = async (values: any) => {
+    if (!selectedTenant || !selectedRole) return;
+
+    try {
+      const permissionsData = {
+        smartReply: values.smartReply,
+        translate: values.translate,
+        screenshot: values.screenshot,
+        quickReply: values.quickReply,
+        messageFunctions: values.messageFunctions,
+        pages: {
+          dashboard: values.page_dashboard,
+          contacts: values.page_contacts,
+          'bulk-message': values.page_bulkMessage,
+          'knowledge-base': values.page_knowledgeBase,
+          todolist: values.page_todolist,
+          settings: values.page_settings,
+        },
+      };
+
+      const checkedActionIds = values.actionIds || [];
+      const actionIdsData = {
+        actionIds: actions.map(a => a.id),
+        checked: checkedActionIds,
+      };
+
+      await Promise.all([
+        apiService.updateRolePermissions(selectedTenant.id, selectedRole.id, permissionsData),
+        apiService.updateRoleActions(selectedTenant.id, selectedRole.id, actionIdsData),
+      ]);
+
+      message.success('Role configuration updated successfully');
+      setConfigModalVisible(false);
+      setSelectedRole(null);
+      configForm.resetFields();
+      loadRoles(selectedTenant.id);
+    } catch (error: any) {
+      message.error(error.message || 'Failed to update role configuration');
+    }
+  };
+
+  const renderTenantActions = (record: Tenant) => (
+    <Space>
+      <Tooltip title="View Details">
+        <Button
+          type="text"
+          icon={<EyeOutlined />}
+          aria-label={`View ${record.name}`}
+          onClick={() => openViewModal(record)}
+        />
+      </Tooltip>
+      <Tooltip title="Manage WhatsApp Roles">
+        <Button
+          type="text"
+          icon={<UserOutlined />}
+          aria-label={`Manage WhatsApp roles for ${record.name}`}
+          onClick={() => openRolesModal(record)}
+        />
+      </Tooltip>
+      <Tooltip title="Edit Tenant">
+        <Button
+          type="text"
+          icon={<EditOutlined />}
+          aria-label={`Edit ${record.name}`}
+          onClick={() => openEditModal(record)}
+        />
+      </Tooltip>
+      <Popconfirm
+        title="Are you sure you want to delete this tenant?"
+        onConfirm={() => handleDeleteTenant(record.id)}
+        okText="Yes"
+        cancelText="No"
+      >
+        <Tooltip title="Delete Tenant">
+          <Button
+            type="text"
+            icon={<DeleteOutlined />}
+            aria-label={`Delete ${record.name}`}
+            danger
+          />
+        </Tooltip>
+      </Popconfirm>
+    </Space>
+  );
+
+  const columns = [
+    {
+      title: 'ID',
+      dataIndex: 'id',
+      key: 'id',
+      width: 80,
+    },
+    {
+      title: 'Admin User',
+      dataIndex: 'adminUserId',
+      key: 'adminUserId',
+      render: (adminUserId: number) => getAdminUserName(adminUserId),
+    },
+    {
+      title: 'External ID',
+      dataIndex: 'externalId',
+      key: 'externalId',
+    },
+    {
+      title: 'Name',
+      dataIndex: 'name',
+      key: 'name',
+    },
+    {
+      title: 'Code',
+      dataIndex: 'code',
+      key: 'code',
+    },
+    {
+      title: 'Locale',
+      dataIndex: 'locale',
+      key: 'locale',
+      render: (locale: string) => (
+        <Tag color={locale === 'en' ? 'blue' : 'green'}>
+          {locale.toUpperCase()}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'isActive',
+      key: 'isActive',
+      render: renderTenantStatus,
+    },
+    {
+      title: 'Users',
+      dataIndex: 'userCount',
+      key: 'userCount',
+      render: (userCount?: number) => userCount ?? 0,
+    },
+    {
+      title: 'Billing Email',
+      dataIndex: 'billingEmail',
+      key: 'billingEmail',
+    },
+    {
+      title: 'Created At',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      render: (date: string) => (
+        <div>
+          {new Date(date).toLocaleString()}
+        </div>
+      ),
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      render: renderTenantActions,
+    },
+  ];
+
+  return (
+    <div className="portal-responsive-page">
+      <PageHeader
+        eyebrow="Platform Control"
+        title="Tenants"
+        description="Manage tenant records, billing contacts, locale, and WhatsApp role configuration."
+        actions={(
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setCreateModalVisible(true)}
+          >
+            Create Tenant
+          </Button>
+        )}
+      />
+      <FilterToolbar
+        controls={<span style={{ color: 'var(--portal-muted)' }}>Review tenant status, owner, user count, and role setup entry points.</span>}
+        actions={<Button icon={<ReloadOutlined />} onClick={loadTenants} loading={loading}>Refresh</Button>}
+      />
+      <DataTableFrame
+        columns={columns}
+        dataSource={tenants}
+        rowKey="id"
+        loading={loading}
+        pagination={false}
+        mobileCard={(record: Tenant) => (
+          <>
+            <strong>{record.name}</strong>
+            <div className="portal-code">{record.code}</div>
+            {renderTenantStatus(record.isActive)}
+            <div>Users: {record.userCount ?? 0}</div>
+            <Button type="link" icon={<UserOutlined />} onClick={() => openRolesModal(record)}>
+              Manage Roles
+            </Button>
+            {renderTenantActions(record)}
+          </>
+        )}
+      />
+      <div className="portal-pagination-footer">
+        <span>Showing {tenants.length ? ((pagination.page - 1) * pagination.pageSize) + 1 : 0}-{Math.min(pagination.page * pagination.pageSize, pagination.total)} of {pagination.total} tenants</span>
+        <Pagination
+          current={pagination.page}
+          pageSize={pagination.pageSize}
+          total={pagination.total}
+          responsive
+          showSizeChanger
+          showQuickJumper
+          showTotal={(total) => `Total ${total} tenants`}
+          onChange={(page, pageSize) => {
+            setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }));
+          }}
+        />
+      </div>
+
+      {/* Create Tenant Modal */}
+      <Modal
+        title="Create Tenant"
+        open={createModalVisible}
+        onCancel={() => {
+          setCreateModalVisible(false);
+          createForm.resetFields();
+        }}
+        onOk={() => createForm.submit()}
+        width={600}
+      >
+        <Form
+          form={createForm}
+          layout="vertical"
+          onFinish={handleCreateTenant}
+        >
+          <Form.Item
+            name="adminUserId"
+            label="Admin User"
+          >
+            <Select placeholder="Select admin user" allowClear>
+              {adminUsers.map(user => (
+                <Option key={user.id} value={user.id}>
+                  {user.displayName} ({user.username})
+                </Option>
+              ))}
+            </Select>
+          </Form.Item>
+          <Form.Item
+            name="externalId"
+            label="External ID"
+            rules={[{ required: true, message: 'Please enter external ID' }]}
+          >
+            <Input placeholder="Enter external ID" />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="Name"
+            rules={[{ required: true, message: 'Please enter tenant name' }]}
+          >
+            <Input placeholder="Enter tenant name" />
+          </Form.Item>
+          <Form.Item
+            name="locale"
+            label="Locale"
+            initialValue="en"
+          >
+            <Select>
+              <Option value="en">English</Option>
+              <Option value="zh">中文</Option>
+              <Option value="es">Español</Option>
+              <Option value="fr">Français</Option>
+            </Select>
+          </Form.Item>
+          <Form.Item
+            name="billingEmail"
+            label="Billing Email"
+            rules={[
+              { required: true, message: 'Please enter billing email' },
+              { type: 'email', message: 'Please enter a valid email' }
+            ]}
+          >
+            <Input placeholder="Enter billing email" />
+          </Form.Item>
+          <Form.Item
+            name="isActive"
+            label="Status"
+            initialValue={true}
+          >
+            <Select>
+              <Option value={true}>Active</Option>
+              <Option value={false}>Inactive</Option>
+            </Select>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Edit Tenant Modal */}
+      <Modal
+        title="Edit Tenant"
+        open={editModalVisible}
+        onCancel={() => {
+          setEditModalVisible(false);
+          setSelectedTenant(null);
+          editForm.resetFields();
+        }}
+        onOk={() => editForm.submit()}
+        width={600}
+      >
+        <Form
+          form={editForm}
+          layout="vertical"
+          onFinish={handleUpdateTenant}
+        >
+          <Form.Item
+            name="adminUserId"
+            label="Admin User"
+          >
+            <Select placeholder="Select admin user" allowClear>
+              {adminUsers.map(user => (
+                <Option key={user.id} value={user.id}>
+                  {user.displayName} ({user.username})
+                </Option>
+              ))}
+            </Select>
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="Name"
+            rules={[{ required: true, message: 'Please enter tenant name' }]}
+          >
+            <Input placeholder="Enter tenant name" />
+          </Form.Item>
+          <Form.Item
+            name="locale"
+            label="Locale"
+          >
+            <Select>
+              <Option value="en">English</Option>
+              <Option value="zh">中文</Option>
+              <Option value="es">Español</Option>
+              <Option value="fr">Français</Option>
+            </Select>
+          </Form.Item>
+          <Form.Item
+            name="billingEmail"
+            label="Billing Email"
+            rules={[
+              { required: true, message: 'Please enter billing email' },
+              { type: 'email', message: 'Please enter a valid email' }
+            ]}
+          >
+            <Input placeholder="Enter billing email" />
+          </Form.Item>
+          <Form.Item
+            name="isActive"
+            label="Status"
+          >
+            <Select>
+              <Option value={true}>Active</Option>
+              <Option value={false}>Inactive</Option>
+            </Select>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* View Tenant Modal */}
+      <Modal
+        title="Tenant Details"
+        open={viewModalVisible}
+        onCancel={() => {
+          setViewModalVisible(false);
+          setSelectedTenant(null);
+        }}
+        footer={null}
+        width={800}
+      >
+        {selectedTenant && (
+          <div>
+            <div style={{ marginBottom: '16px' }}>
+              <strong>Basic Information</strong>
+            </div>
+            <div style={{ marginBottom: '24px', paddingLeft: '16px' }}>
+              <p><strong>ID:</strong> {selectedTenant.id}</p>
+              <p><strong>Admin User:</strong> {getAdminUserName(selectedTenant.adminUserId)}</p>
+              <p><strong>External ID:</strong> {selectedTenant.externalId}</p>
+              <p><strong>Name:</strong> {selectedTenant.name}</p>
+              <p><strong>Locale:</strong>
+                <Tag color={selectedTenant.locale === 'en' ? 'blue' : 'green'} style={{ marginLeft: '8px' }}>
+                  {selectedTenant.locale.toUpperCase()}
+                </Tag>
+              </p>
+              <p><strong>Status:</strong>
+                <Tag color={selectedTenant.isActive ? 'green' : 'red'} style={{ marginLeft: '8px' }}>
+                  {selectedTenant.isActive ? 'Active' : 'Inactive'}
+                </Tag>
+              </p>
+              <p><strong>Billing Email:</strong> {selectedTenant.billingEmail}</p>
+              <p><strong>Created At:</strong> {new Date(selectedTenant.createdAt).toLocaleString()}</p>
+              <p><strong>Updated At:</strong> {new Date(selectedTenant.updatedAt).toLocaleString()}</p>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* WhatsApp Roles Management Modal */}
+      <Modal
+        title={`WhatsApp Roles - ${selectedTenant?.name || ''}`}
+        open={rolesModalVisible}
+        onCancel={() => {
+          setRolesModalVisible(false);
+          setSelectedTenant(null);
+          setRoles([]);
+        }}
+        footer={null}
+        width={1200}
+      >
+        <div style={{ marginBottom: 16 }}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setCreateRoleModalVisible(true)}
+          >
+            Create Role
+          </Button>
+        </div>
+
+        <Table
+          dataSource={roles}
+          loading={rolesLoading}
+          rowKey="id"
+          pagination={false}
+          columns={[
+            {
+              title: 'ID',
+              dataIndex: 'id',
+              key: 'id',
+              width: 80,
+            },
+            {
+              title: 'Name',
+              dataIndex: 'name',
+              key: 'name',
+            },
+            {
+              title: 'Description',
+              dataIndex: 'description',
+              key: 'description',
+            },
+            {
+              title: 'Default',
+              dataIndex: 'isDefault',
+              key: 'isDefault',
+              render: (isDefault: boolean) => (
+                <Tag color={isDefault ? 'blue' : 'default'}>
+                  {isDefault ? 'Yes' : 'No'}
+                </Tag>
+              ),
+            },
+            {
+              title: 'Created At',
+              dataIndex: 'createdAt',
+              key: 'createdAt',
+              render: (date: string) => new Date(date).toLocaleString(),
+            },
+            {
+              title: 'Actions',
+              key: 'actions',
+              render: (record: WhatsAppRole) => (
+                <Space>
+                  <Tooltip title="Configure Permissions & Actions">
+                    <Button
+                      type="text"
+                      icon={<SettingOutlined />}
+                      onClick={() => openConfigModal(record)}
+                    />
+                  </Tooltip>
+                  <Tooltip title="Edit Role">
+                    <Button
+                      type="text"
+                      icon={<EditOutlined />}
+                      onClick={() => openEditRoleModal(record)}
+                    />
+                  </Tooltip>
+                  <Popconfirm
+                    title="Are you sure you want to delete this role?"
+                    onConfirm={() => handleDeleteRole(record.id)}
+                    okText="Yes"
+                    cancelText="No"
+                  >
+                    <Tooltip title="Delete Role">
+                      <Button
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                      />
+                    </Tooltip>
+                  </Popconfirm>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Modal>
+
+      {/* Create Role Modal */}
+      <Modal
+        title="Create WhatsApp Role"
+        open={createRoleModalVisible}
+        onCancel={() => {
+          setCreateRoleModalVisible(false);
+          createRoleForm.resetFields();
+        }}
+        onOk={() => createRoleForm.submit()}
+      >
+        <Form
+          form={createRoleForm}
+          layout="vertical"
+          onFinish={handleCreateRole}
+        >
+          <Form.Item
+            name="name"
+            label="Role Name"
+            rules={[{ required: true, message: 'Please enter role name' }]}
+          >
+            <Input placeholder="Enter role name" />
+          </Form.Item>
+          <Form.Item
+            name="description"
+            label="Description"
+          >
+            <Input.TextArea placeholder="Enter role description" rows={3} />
+          </Form.Item>
+          <Form.Item
+            name="isDefault"
+            label="Default Role"
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Edit Role Modal */}
+      <Modal
+        title="Edit WhatsApp Role"
+        open={editRoleModalVisible}
+        onCancel={() => {
+          setEditRoleModalVisible(false);
+          setSelectedRole(null);
+          editRoleForm.resetFields();
+        }}
+        onOk={() => editRoleForm.submit()}
+      >
+        <Form
+          form={editRoleForm}
+          layout="vertical"
+          onFinish={handleUpdateRole}
+        >
+          <Form.Item
+            name="name"
+            label="Role Name"
+            rules={[{ required: true, message: 'Please enter role name' }]}
+          >
+            <Input placeholder="Enter role name" />
+          </Form.Item>
+          <Form.Item
+            name="description"
+            label="Description"
+          >
+            <Input.TextArea placeholder="Enter role description" rows={3} />
+          </Form.Item>
+          <Form.Item
+            name="isDefault"
+            label="Default Role"
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Configure Permissions & Actions Modal */}
+      <Modal
+        title={`Configure Permissions & Actions - ${selectedRole?.name}`}
+        open={configModalVisible}
+        onCancel={() => {
+          setConfigModalVisible(false);
+          setSelectedRole(null);
+          setSelectedRoleActions([]);
+          setSelectedRolePermissions(null);
+          configForm.resetFields();
+        }}
+        onOk={() => configForm.submit()}
+        width={900}
+      >
+        <Form
+          form={configForm}
+          layout="vertical"
+          onFinish={handleUpdateRoleConfig}
+        >
+          <Tabs
+            items={[
+              {
+                key: 'permissions',
+                label: (
+                  <span>
+                    <SafetyOutlined /> Permissions
+                  </span>
+                ),
+                children: (
+                  <div>
+                    <Divider orientation="left">Feature Permissions</Divider>
+                    <Row gutter={[16, 16]}>
+                      <Col span={8}>
+                        <Form.Item
+                          name="smartReply"
+                          label="Smart Reply"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="translate"
+                          label="Translate"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="screenshot"
+                          label="Screenshot"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="quickReply"
+                          label="Quick Reply"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="messageFunctions"
+                          label="Message Functions"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+
+                    <Divider orientation="left">Page Permissions</Divider>
+                    <Row gutter={[16, 16]}>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_dashboard"
+                          label="Dashboard"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_contacts"
+                          label="Contacts"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_bulkMessage"
+                          label="Bulk Message"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_knowledgeBase"
+                          label="Knowledge Base"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_todolist"
+                          label="Todo List"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item
+                          name="page_settings"
+                          label="Settings"
+                          valuePropName="checked"
+                        >
+                          <Switch />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                  </div>
+                ),
+              },
+              {
+                key: 'actions',
+                label: (
+                  <span>
+                    <AppstoreOutlined /> Actions
+                  </span>
+                ),
+                children: (
+                  <Form.Item
+                    name="actionIds"
+                    label="Available Actions"
+                  >
+                    <Checkbox.Group style={{ width: '100%' }}>
+                      <Row gutter={[16, 8]}>
+                        {actions.map(action => (
+                          <Col span={12} key={action.id}>
+                            <Checkbox value={action.id}>
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <Tag color={action.isActive ? 'green' : 'red'}>
+                                    {action.isActive ? 'Active' : 'Inactive'}
+                                  </Tag>
+                                  <span style={{ fontWeight: 500 }}>{action.name}</span>
+                                </div>
+                                {action.description && (
+                                  <div style={{ fontSize: '12px', color: '#666', marginTop: 2 }}>
+                                    {action.description}
+                                  </div>
+                                )}
+                              </div>
+                            </Checkbox>
+                          </Col>
+                        ))}
+                      </Row>
+                    </Checkbox.Group>
+                  </Form.Item>
+                ),
+              },
+            ]}
+          />
+        </Form>
+      </Modal>
+    </div>
+  );
+};
+
+export default TenantManagement;

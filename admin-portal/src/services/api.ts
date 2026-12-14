@@ -1,0 +1,1222 @@
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
+
+declare global {
+  interface Window {
+    __WAPRO_RUNTIME_CONFIG__?: {
+      VITE_API_URL?: string;
+      VITE_ENV?: string;
+    };
+  }
+}
+
+export const getApiBaseUrl = () => {
+  if (typeof window !== 'undefined' && window.__WAPRO_RUNTIME_CONFIG__ && 'VITE_API_URL' in window.__WAPRO_RUNTIME_CONFIG__) {
+    return window.__WAPRO_RUNTIME_CONFIG__.VITE_API_URL ?? '';
+  }
+
+  return import.meta.env.VITE_API_URL || 'http://localhost:8080';
+};
+
+// TypeScript interfaces based on server response format
+interface ApiSuccessResponse<T = any> {
+  code: number;
+  data: T;
+  pagination?: ApiPagination;
+}
+
+interface ApiErrorResponse {
+  code: number;
+  data: any;
+  message: string;
+}
+
+interface ApiPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+// Custom error class for API errors
+class ApiError extends Error {
+  constructor(
+    message: string,
+    public code: number,
+    public data?: any
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+
+class ApiService {
+  private instance: AxiosInstance;
+  private authToken: string | null = null;
+
+  constructor() {
+    this.instance = axios.create({
+      baseURL: getApiBaseUrl(),
+      timeout: 10000,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    // Initialize auth token from localStorage
+    this.initAuth();
+
+    // 请求拦截器 - 添加认证token
+    this.instance.interceptors.request.use(
+      (config) => {
+        if (this.authToken) {
+          config.headers.Authorization = `Bearer ${this.authToken}`;
+        }
+        return config;
+      },
+      (error) => {
+        return Promise.reject(error);
+      }
+    );
+
+    // 响应拦截器 - 处理错误
+    this.instance.interceptors.response.use(
+      (response: AxiosResponse) => {
+        return response;
+      },
+      (error) => {
+        if (error.response?.status === 401) {
+          // Token过期或无效，清除token并重定向到登录页
+          this.clearAuth();
+          window.location.href = '/login';
+        }
+
+        // Handle server error responses
+        if (error.response?.data) {
+          const errorData = error.response.data as ApiErrorResponse;
+          if (errorData.message) {
+            return Promise.reject(new ApiError(errorData.message, errorData.code || error.response.status, errorData.data));
+          }
+        }
+
+        return Promise.reject(error);
+      }
+    );
+  }
+
+  setAuthToken(token: string) {
+    this.authToken = token;
+    localStorage.setItem('admin_token', token);
+  }
+
+  clearAuth() {
+    this.authToken = null;
+    localStorage.removeItem('admin_token');
+  }
+
+  initAuth() {
+    const token = localStorage.getItem('admin_token');
+    if (token) {
+      this.authToken = token;
+    }
+  }
+
+  private async request<T>(config: AxiosRequestConfig): Promise<T> {
+    console.log('🔄 API Request:', config.method?.toUpperCase(), config.url, config.data ? config.data : '');
+
+    const response = await this.instance.request<ApiSuccessResponse<T>>(config);
+
+    console.log('✅ API Response:', response.status, response.data);
+
+    // Check if response follows the standard format
+    const apiResponse = response.data as ApiSuccessResponse<T>;
+
+    // Standard success response format: { code: 0, data: T, pagination?: ApiPagination }
+    if (typeof apiResponse === 'object' && apiResponse !== null && 'code' in apiResponse) {
+      // Check for error responses
+      if (apiResponse.code !== 0) {
+        const errorResponse = apiResponse as unknown as ApiErrorResponse;
+        throw new ApiError(
+          errorResponse.message || 'API Error',
+          errorResponse.code,
+          errorResponse.data
+        );
+      }
+
+      // Return the data portion of the response
+      return apiResponse.data;
+    }
+
+    // Fallback for non-standard responses
+    return response.data as T;
+  }
+
+  // Method for handling paginated responses
+  private async requestWithPagination<T>(config: AxiosRequestConfig): Promise<{ data: T; pagination: ApiPagination }> {
+    console.log('🔄 API Request (Paginated):', config.method?.toUpperCase(), config.url, config.data ? config.data : '');
+
+    const response = await this.instance.request<ApiSuccessResponse<T>>(config);
+
+    console.log('✅ API Response (Paginated):', response.status, response.data);
+
+    const apiResponse = response.data as ApiSuccessResponse<T>;
+
+    // Check for standard format with pagination
+    if (typeof apiResponse === 'object' && apiResponse !== null && 'code' in apiResponse) {
+      if (apiResponse.code !== 0) {
+        const errorResponse = apiResponse as unknown as ApiErrorResponse;
+        throw new ApiError(
+          errorResponse.message || 'API Error',
+          errorResponse.code,
+          errorResponse.data
+        );
+      }
+
+      return {
+        data: (apiResponse.data ?? []) as T,
+        pagination: apiResponse.pagination || {
+          page: 1,
+          pageSize: 10,
+          total: 0,
+          totalPages: 0
+        }
+      };
+    }
+
+    // Fallback
+    return {
+      data: response.data as T,
+      pagination: {
+        page: 1,
+        pageSize: 10,
+        total: 0,
+        totalPages: 0
+      }
+    };
+  }
+
+  async get<T>(url: string, config?: AxiosRequestConfig) {
+    return this.request<T>({
+      ...config,
+      method: 'GET',
+      url,
+    });
+  }
+
+  async post<T>(url: string, data?: any, config?: AxiosRequestConfig) {
+    return this.request<T>({
+      ...config,
+      method: 'POST',
+      url,
+      data,
+    });
+  }
+
+  async patch<T>(url: string, data?: any, config?: AxiosRequestConfig) {
+    return this.request<T>({
+      ...config,
+      method: 'PATCH',
+      url,
+      data,
+    });
+  }
+
+  async delete<T>(url: string, config?: AxiosRequestConfig) {
+    return this.request<T>({
+      ...config,
+      method: 'DELETE',
+      url,
+    });
+  }
+
+  // 认证相关
+  async login(credentials: { username: string; password: string; tenantCode?: string }) {
+    return this.request<{ token: string; user: any; permissions: string[]; expiresAt: string }>({
+      method: 'POST',
+      url: '/admin/login',
+      data: credentials,
+    });
+  }
+
+  async logout() {
+    return this.request<{ message: string }>({
+      method: 'POST',
+      url: '/admin/logout',
+    });
+  }
+
+  async me() {
+    return this.request<{ user: any; permissions: string[] }>({
+      method: 'GET',
+      url: '/admin/me',
+    });
+  }
+
+  // Admin用户管理 (管理员账户)
+  async getAdminUsers(page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/admin-users',
+      params: { page, pageSize },
+    });
+  }
+
+  async getAdminUser(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/admin-users/${id}`,
+    });
+  }
+
+  async createAdminUser(user: { tenantId?: number; username: string; email: string; password: string; displayName?: string; role?: string; isSuperAdmin?: boolean }) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/admin-users',
+      data: user,
+    });
+  }
+
+  async updateAdminUser(id: string, user: { tenantId?: number | null; username?: string; email?: string; password?: string; displayName?: string; role?: string; isSuperAdmin?: boolean; isActive?: boolean }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/admin-users/${id}`,
+      data: user,
+    });
+  }
+
+  async deleteAdminUser(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/admin-users/${id}`,
+    });
+  }
+
+  // WhatsApp用户管理
+  async getUsers(page = 1, pageSize = 20, tenantId?: string, phone?: string) {
+    const params: any = { page, pageSize };
+    if (tenantId) {
+      params.tenantId = tenantId;
+    }
+    if (phone?.trim()) {
+      params.phone = phone.trim();
+    }
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/users',
+      params,
+    });
+  }
+
+  async getUser(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/users/${id}`,
+    });
+  }
+
+  async createUser(user: { tenantId: number; externalId: string; email: string; password: string; displayName?: string; phone?: string; role?: string; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/users',
+      data: user,
+    });
+  }
+
+  async updateUser(id: string, user: { tenantId?: number; externalId?: string; email?: string; password?: string; displayName?: string; phone?: string; role?: string; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/users/${id}`,
+      data: user,
+    });
+  }
+
+  async deleteUser(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/users/${id}`,
+    });
+  }
+
+  // 租户管理 - 使用admin端点
+  async getTenants(page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/tenants',
+      params: { page, pageSize },
+    });
+  }
+
+  async getTenant(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/tenants/${id}`,
+    });
+  }
+
+  async updateTenant(id: string, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/tenants/${id}`,
+      data,
+    });
+  }
+
+  async createTenant(data: any) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/tenants',
+      data,
+    });
+  }
+
+  async deleteTenant(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/tenants/${id}`,
+    });
+  }
+
+  // 数据统计
+  async getDashboardStats() {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/dashboard',
+    });
+  }
+
+  async getTenantGrowth(days = 30) {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/tenant-growth',
+      params: { days },
+    });
+  }
+
+  async getUserActivity(days = 7) {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/user-activity',
+      params: { days },
+    });
+  }
+
+  async getTopTenants(limit = 10) {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/top-tenants',
+      params: { limit },
+    });
+  }
+
+  async getSystemHealth() {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/system-health',
+    });
+  }
+
+  async getRecentActivity(limit = 50) {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/analytics/recent-activity',
+      params: { limit },
+    });
+  }
+
+  // Admin Settings Management
+  async getAdminSettings(page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/settings',
+      params: { page, pageSize },
+    });
+  }
+
+  async getAdminSetting(key: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/settings/${key}`,
+    });
+  }
+
+  async createAdminSetting(data: { key: string; value: any }) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/settings',
+      data,
+    });
+  }
+
+  async updateAdminSetting(key: string, data: { value: any }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/settings/${key}`,
+      data,
+    });
+  }
+
+  async deleteAdminSetting(key: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/settings/${key}`,
+    });
+  }
+
+  // 系统设置 (Extension API)
+  async getSystemSettings() {
+    return this.request<Record<string, any>>({
+      method: 'GET',
+      url: '/api/settings',
+    });
+  }
+
+  async updateSystemSettings(settings: Record<string, any>) {
+    return this.request<any>({
+      method: 'PUT',
+      url: '/api/settings',
+      data: settings,
+    });
+  }
+
+  async getSetting(key: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/api/settings/${key}`,
+    });
+  }
+
+  async setSetting(key: string, value: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/api/settings/${key}`,
+      data: { value },
+    });
+  }
+
+  async deleteSetting(key: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/api/settings/${key}`,
+    });
+  }
+
+  // 联系人管理 - 使用admin端点
+  async getContacts(page = 1, pageSize = 20, tenantId?: string, search?: string, userId?: string | null) {
+    const params: any = { page, pageSize };
+    if (tenantId) {
+      params.tenantId = tenantId;
+    }
+    if (search) {
+      params.search = search;
+    }
+    if (userId) {
+      params.userId = userId;
+    }
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/contacts',
+      params,
+    });
+  }
+
+  async getContactsByWhatsAppUserPhone(phone: string, page = 1, pageSize = 20, tenantId?: string, search?: string) {
+    const params: any = { phone, page, pageSize };
+    if (tenantId) {
+      params.tenantId = tenantId;
+    }
+    if (search) {
+      params.search = search;
+    }
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/contacts/by-whatsapp-user-phone',
+      params,
+    });
+  }
+
+  async getContactByChatUser(chatId: string, userId: string, tenantId?: string) {
+    const params: any = { chatId, userId };
+    if (tenantId) {
+      params.tenantId = tenantId;
+    }
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/contacts/by-chat-user',
+      params,
+    });
+  }
+
+  async getContact(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/contacts/${id}`,
+    });
+  }
+
+  async createContact(data: any) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/contacts',
+      data,
+    });
+  }
+
+  async updateContact(id: string, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/contacts/${id}`,
+      data,
+    });
+  }
+
+  async deleteContact(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/contacts/${id}`,
+    });
+  }
+
+  // 消息管理 - Admin API
+  async getMessages(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (search) params.search = search;
+    if (tenantId) params.tenantId = tenantId;
+    if (userId) params.userId = userId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/messages',
+      params,
+    });
+  }
+
+  async getMessage(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/messages/${id}`,
+    });
+  }
+
+  async deleteMessage(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/messages/${id}`,
+    });
+  }
+
+  // 活动/营销活动管理 - Admin API
+  async getCampaigns(page = 1, pageSize = 10, search?: string, tenantId?: string, status?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (search) params.search = search;
+    if (tenantId) params.tenantId = tenantId;
+    if (status) params.status = status;
+    if (userId) params.userId = userId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/campaigns',
+      params,
+    });
+  }
+
+  async getCampaign(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/campaigns/${id}`,
+    });
+  }
+
+  async deleteCampaign(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/campaigns/${id}`,
+    });
+  }
+
+  // 知识库管理 - 使用admin端点
+  async getKnowledgeEntries(page = 1, pageSize = 20, tenantId?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (tenantId) {
+      params.tenantId = tenantId;
+    }
+    if (userId) {
+      params.userId = userId;
+    }
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/knowledge',
+      params,
+    });
+  }
+
+  async getKnowledgeEntry(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/knowledge/${id}`,
+    });
+  }
+
+  async createKnowledgeEntry(data: any) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/knowledge',
+      data,
+    });
+  }
+
+  async updateKnowledgeEntry(id: string, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/knowledge/${id}`,
+      data,
+    });
+  }
+
+  async deleteKnowledgeEntry(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/knowledge/${id}`,
+    });
+  }
+
+  // 时间回复管理 - Admin API
+  async getTimeBasedReplies(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (search) params.search = search;
+    if (tenantId) params.tenantId = tenantId;
+    if (userId) params.userId = userId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/time-based-replies',
+      params,
+    });
+  }
+
+  async getTimeBasedReply(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/time-based-replies/${id}`,
+    });
+  }
+
+  async deleteTimeBasedReply(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/time-based-replies/${id}`,
+    });
+  }
+
+  async getCallLogs(
+    page = 1,
+    pageSize = 10,
+    filters?: { search?: string; tenantId?: string; userId?: string; startTimestamp?: number; endTimestamp?: number },
+  ) {
+    const params: any = { page, limit: pageSize };
+    if (filters?.search) params.search = filters.search;
+    if (filters?.tenantId) params.tenantId = filters.tenantId;
+    if (filters?.userId) params.userId = filters.userId;
+    if (filters?.startTimestamp) params.startTimestamp = filters.startTimestamp;
+    if (filters?.endTimestamp) params.endTimestamp = filters.endTimestamp;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/call-logs',
+      params,
+    });
+  }
+
+  async getCallLogsByParticipants(
+    page = 1,
+    pageSize = 10,
+    filters?: { from?: string; to?: string; tenantId?: string; userId?: string; startTimestamp?: number; endTimestamp?: number },
+  ) {
+    const params: any = { page, pageSize };
+    if (filters?.from) params.from = filters.from;
+    if (filters?.to) params.to = filters.to;
+    if (filters?.tenantId) params.tenantId = filters.tenantId;
+    if (filters?.userId) params.userId = filters.userId;
+    if (filters?.startTimestamp) params.startTimestamp = filters.startTimestamp;
+    if (filters?.endTimestamp) params.endTimestamp = filters.endTimestamp;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/call-logs/by-participants',
+      params,
+    });
+  }
+
+  async getCallLog(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/call-logs/${encodeURIComponent(id)}`,
+    });
+  }
+
+  async deleteCallLog(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/call-logs/${encodeURIComponent(id)}`,
+    });
+  }
+
+  // 待办事项管理 - Admin API
+  async getTodos(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (search) params.search = search;
+    if (tenantId) params.tenantId = tenantId;
+    if (userId) params.userId = userId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/todos',
+      params,
+    });
+  }
+
+  async getTodo(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/todos/${id}`,
+    });
+  }
+
+  async deleteTodo(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/todos/${id}`,
+    });
+  }
+
+  // 权限管理 - Admin API
+  async getPermissions(page = 1, pageSize = 20, filters?: { resource?: string; search?: string }) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/permissions',
+      params: { page, pageSize, ...filters },
+    });
+  }
+
+  async getPermission(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/permissions/${id}`,
+    });
+  }
+
+  async createPermission(data: any) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/permissions',
+      data,
+    });
+  }
+
+  async updatePermission(id: string, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/permissions/${id}`,
+      data,
+    });
+  }
+
+  async deletePermission(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/permissions/${id}`,
+    });
+  }
+
+  // 角色管理 - Admin API
+  async getRoles(page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/roles',
+      params: { page, pageSize },
+    });
+  }
+
+  async getRole(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/roles/${id}`,
+    });
+  }
+
+  async createRole(data: any) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/roles',
+      data,
+    });
+  }
+
+  async updateRole(id: string, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/roles/${id}`,
+      data,
+    });
+  }
+
+  async deleteRole(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/roles/${id}`,
+    });
+  }
+
+
+  // 动作管理 - Admin API
+  async getActions(tenantId: number, page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/actions',
+      params: { tenantId, page, pageSize },
+    });
+  }
+
+  async getAction(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/actions/${id}`,
+    });
+  }
+
+  async createAction(data: { actionId: string; name: string; action: string; icon?: string; label?: string; description?: string; priority?: number; isActive?: boolean }) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/actions',
+      data,
+    });
+  }
+
+  async updateAction(id: string, data: { actionId?: string; name?: string; action?: string; icon?: string; label?: string; description?: string; priority?: number; isActive?: boolean }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/actions/${id}`,
+      data,
+    });
+  }
+
+  async deleteAction(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/actions/${id}`,
+    });
+  }
+
+  // WhatsApp user workflow/cloud action management
+  async getUserWorkflows(userId: string) {
+    return this.request<any[]>({
+      method: 'GET',
+      url: '/admin/cloud-actions',
+      params: { userId },
+    });
+  }
+
+  async getUserWorkflow(userId: string, actionId: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/cloud-actions/${encodeURIComponent(actionId)}`,
+      params: { userId },
+    });
+  }
+
+  async createUserWorkflow(userId: string, data: { id: string; name: string; action?: string; checked?: number; icon?: string; label?: string; description?: string; priority?: number }) {
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/cloud-actions',
+      params: { userId },
+      data,
+    });
+  }
+
+  async updateUserWorkflow(userId: string, actionId: string, data: { name?: string; action?: string; checked?: number; icon?: string; label?: string; description?: string; priority?: number; version?: number }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/cloud-actions/${encodeURIComponent(actionId)}`,
+      params: { userId },
+      data,
+    });
+  }
+
+  async deleteUserWorkflow(userId: string, actionId: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/cloud-actions/${encodeURIComponent(actionId)}`,
+      params: { userId },
+    });
+  }
+
+  
+  async getSessions(page = 1, pageSize = 20, adminUserId?: string) {
+    const params: any = { page, pageSize };
+    if (adminUserId) {
+      params.adminUserId = adminUserId;
+    }
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/sessions',
+      params,
+    });
+  }
+
+  async getSession(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/sessions/${id}`,
+    });
+  }
+
+  async deactivateSession(id: string) {
+    return this.request<{ message: string }>({
+      method: 'PUT',
+      url: `/admin/sessions/${id}/deactivate`,
+    });
+  }
+
+  async deleteSession(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/sessions/${id}`,
+    });
+  }
+
+  async cleanupExpiredSessions() {
+    return this.request<{ message: string }>({
+      method: 'POST',
+      url: '/admin/sessions/cleanup',
+    });
+  }
+
+  async deactivateUserSessions(adminUserId: string) {
+    return this.request<{ message: string }>({
+      method: 'PUT',
+      url: `/admin/sessions/users/${adminUserId}/deactivate`,
+    });
+  }
+
+  async getAPIKeys(page = 1, pageSize = 20) {
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/api-keys',
+      params: { page, pageSize },
+    });
+  }
+
+  async createAPIKey(data: { tenantId?: number; name: string; permissions: string[]; expiresAt?: string }) {
+    return this.request<{ apiKey: any; key: string }>({
+      method: 'POST',
+      url: '/admin/api-keys',
+      data,
+    });
+  }
+
+  async updateAPIKey(id: string, data: { name?: string; permissions?: string[]; isActive?: boolean; expiresAt?: string; clearExpiresAt?: boolean }) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/api-keys/${id}`,
+      data,
+    });
+  }
+
+  async deleteAPIKey(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/api-keys/${id}`,
+    });
+  }
+
+  async getAdminOpenAPI() {
+    return this.request<any>({
+      method: 'GET',
+      url: '/admin/openapi.json',
+    });
+  }
+
+  // WhatsApp Role 管理 - Admin API
+  async getWhatsAppRoles(tenantId: number) {
+    return this.request<{ roles: any[] }>({
+      method: 'GET',
+      url: '/admin/whatsapp-roles',
+      params: { tenantId },
+    });
+  }
+
+  async getWhatsAppRole(tenantId: number, roleId: number) {
+    return this.request<{ role: any }>({
+      method: 'GET',
+      url: `/admin/whatsapp-roles/${roleId}`,
+      params: { tenantId },
+    });
+  }
+
+  async createWhatsAppRole(tenantId: number, data: { name: string; description?: string; isDefault?: boolean }) {
+    return this.request<{ role: any }>({
+      method: 'POST',
+      url: '/admin/whatsapp-roles',
+      params: { tenantId },
+      data,
+    });
+  }
+
+  async updateWhatsAppRole(tenantId: number, roleId: number, data: { name?: string; description?: string; isActive?: boolean; isDefault?: boolean }) {
+    return this.request<{ role: any }>({
+      method: 'PUT',
+      url: `/admin/whatsapp-roles/${roleId}`,
+      params: { tenantId },
+      data,
+    });
+  }
+
+  async deleteWhatsAppRole(tenantId: number, roleId: number) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/whatsapp-roles/${roleId}`,
+      params: { tenantId },
+    });
+  }
+
+  // WhatsApp Role Permissions
+  async getRolePermissions(tenantId: number, roleId: number) {
+    return this.request<{ permissions: any }>({
+      method: 'GET',
+      url: `/admin/whatsapp-roles/${roleId}/permissions`,
+      params: { tenantId },
+    });
+  }
+
+  async updateRolePermissions(tenantId: number, roleId: number, data: any) {
+    return this.request<{ message: string }>({
+      method: 'PUT',
+      url: `/admin/whatsapp-roles/${roleId}/permissions`,
+      params: { tenantId },
+      data,
+    });
+  }
+
+  // WhatsApp Role Actions
+  async getRoleActions(tenantId: number, roleId: number) {
+    return this.request<{ actions: any[] }>({
+      method: 'GET',
+      url: `/admin/whatsapp-roles/${roleId}/actions`,
+      params: { tenantId },
+    });
+  }
+
+  async updateRoleActions(tenantId: number, roleId: number, data: { actionIds: number[]; checked: number[] }) {
+    return this.request<{ message: string }>({
+      method: 'PUT',
+      url: `/admin/whatsapp-roles/${roleId}/actions`,
+      params: { tenantId },
+      data,
+    });
+  }
+
+  async getTenantPublicConfig(tenantId: number) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/tenant-public-configs/${tenantId}`,
+    });
+  }
+
+  async updateTenantPublicConfig(tenantId: number, data: any) {
+    return this.request<any>({
+      method: 'PUT',
+      url: `/admin/tenant-public-configs/${tenantId}`,
+      data,
+    });
+  }
+
+  // 聊天消息管理 - Admin API
+  async getChatMessages(page = 1, pageSize = 50, tenantId?: string) {
+    const params: any = { page, pageSize };
+    if (tenantId) params.tenantId = tenantId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/chat-messages',
+      params,
+    });
+  }
+
+  async getChatList(page = 1, pageSize = 50, tenantId?: string) {
+    const params: any = { page, pageSize };
+    if (tenantId) params.tenantId = tenantId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/chat-messages/chats',
+      params,
+    });
+  }
+
+  async getMessagesByChatId(chatId: string, page = 1, pageSize = 100, tenantId?: string) {
+    const params: any = { page, pageSize };
+    if (tenantId) params.tenantId = tenantId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: `/admin/chat-messages/chats/${chatId}`,
+      params,
+    });
+  }
+
+  async getMessagesByContactExternalId(userId: string, contactExternalId: string, page = 1, pageSize = 20, previewTimestamp?: number, previewMessageId?: string) {
+    const params: any = { userId, contactExternalId, page, pageSize };
+    if (previewTimestamp) params.previewTimestamp = previewTimestamp;
+    if (previewMessageId) params.previewMessageId = previewMessageId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/chat-messages/contact-messages',
+      params,
+    });
+  }
+
+  async rebuildChatList(userId: string, chatId?: string) {
+    const params: any = { userId };
+    if (chatId) params.chatId = chatId;
+
+    return this.request<any>({
+      method: 'POST',
+      url: '/admin/chat-messages/rebuild-chat-list',
+      params,
+    });
+  }
+
+  // 自定义标签管理 - Admin API
+  async getCustomTags(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
+    const params: any = { page, pageSize };
+    if (search) params.search = search;
+    if (tenantId) params.tenantId = tenantId;
+    if (userId) params.userId = userId;
+
+    return this.requestWithPagination<any[]>({
+      method: 'GET',
+      url: '/admin/custom-tags',
+      params,
+    });
+  }
+
+  async getCustomTag(id: string) {
+    return this.request<any>({
+      method: 'GET',
+      url: `/admin/custom-tags/${id}`,
+    });
+  }
+
+  async deleteCustomTag(id: string) {
+    return this.request<{ message: string }>({
+      method: 'DELETE',
+      url: `/admin/custom-tags/${id}`,
+    });
+  }
+
+}
+
+
+
+export const apiService = new ApiService();
+export default apiService;

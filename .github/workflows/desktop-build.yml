@@ -1,0 +1,117 @@
+name: Desktop build matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Desktop channel to build
+        required: true
+        default: production
+        type: choice
+        options:
+          - development
+          - production
+      publish_updates:
+        description: Upload a signed production update to R2
+        required: true
+        default: false
+        type: boolean
+
+jobs:
+  build:
+    name: ${{ matrix.target }} ${{ inputs.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: mac
+            runner: macos-14
+          - target: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      WA_PRO_UPDATE_URL: ${{ vars.WA_PRO_UPDATE_URL }}
+      WA_PRO_UPDATE_API_URL: ${{ vars.WA_PRO_UPDATE_API_URL }}
+      WA_PRO_UPDATE_API_KEY: ${{ secrets.WA_PRO_UPDATE_API_KEY }}
+      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            extension/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install extension dependencies
+        run: npm ci
+        working-directory: extension
+
+      - name: Install desktop dependencies
+        run: npm ci
+
+      - name: Validate release selection
+        run: |
+          if [[ "${{ inputs.publish_updates }}" == "true" && "${{ inputs.channel }}" != "production" ]]; then
+            echo "R2 update publishing is available only for production builds."
+            exit 1
+          fi
+
+      - name: Build distributable applications
+        if: ${{ !inputs.publish_updates }}
+        run: |
+          if [[ "${{ inputs.channel }}" == "development" ]]; then
+            npm run prepare:dev
+          else
+            npm run prepare:prod
+          fi
+          node scripts/build-app.mjs "${{ inputs.channel }}" dist "${{ matrix.target }}" all
+
+      - name: Build automatic update
+        if: ${{ inputs.publish_updates }}
+        run: |
+          node scripts/validate-update-release.mjs --platform="${{ matrix.target }}"
+          npm run release:prepare
+          node scripts/build-app.mjs production update "${{ matrix.target }}" all
+
+      - name: Validate Windows installer installation
+        if: ${{ matrix.target == 'windows' }}
+        shell: pwsh
+        run: |
+          ./scripts/validate-windows-install.ps1 -Channel "${{ inputs.channel }}"
+
+      - name: Publish automatic update
+        if: ${{ inputs.publish_updates }}
+        run: |
+          node scripts/publish-update.mjs --platform="${{ matrix.target }}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wa-pro-${{ inputs.channel }}-${{ matrix.target }}
+          path: |
+            desktop/release/dev/*.dmg
+            desktop/release/dev/*.zip
+            desktop/release/dev/*.exe
+            desktop/release/dev/*.blockmap
+            desktop/release/prod/*.dmg
+            desktop/release/prod/*.zip
+            desktop/release/prod/*.exe
+            desktop/release/prod/*.blockmap
+            desktop/release/prod/latest*.yml
+          if-no-files-found: error

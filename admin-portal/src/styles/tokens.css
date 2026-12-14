@@ -1,0 +1,63 @@
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Lexend:wght@500;600;700;800&family=Source+Sans+3:wght@400;500;600;700&display=swap');
+
+:root {
+  --portal-font-heading: "Lexend", sans-serif;
+  --portal-font-body: "Source Sans 3", sans-serif;
+  --portal-font-code: "Fira Code", monospace;
+  --portal-radius-xs: 8px;
+  --portal-radius-sm: 12px;
+  --portal-radius-md: 18px;
+  --portal-radius-lg: 26px;
+  --portal-shadow-soft: 0 18px 48px rgba(16, 32, 51, 0.08);
+  --portal-focus: 0 0 0 3px rgba(37, 99, 235, 0.22);
+  --portal-success: #16a34a;
+  --portal-warning: #d97706;
+  --portal-danger: #dc2626;
+  --portal-info: #0891b2;
+}
+
+.portal-theme-workspace {
+  --portal-canvas: #fffaf3;
+  --portal-canvas-soft: #fff7ed;
+  --portal-surface: #ffffff;
+  --portal-border: #ead8bd;
+  --portal-text: #431407;
+  --portal-muted: #78716c;
+  --portal-primary: #ea580c;
+  --portal-primary-soft: #ffedd5;
+  --portal-risk: #fef3c7;
+}
+
+.portal-theme-control {
+  --portal-canvas: #f6f8fb;
+  --portal-canvas-soft: #f1f5f9;
+  --portal-surface: #ffffff;
+  --portal-border: #dbe3ef;
+  --portal-text: #102033;
+  --portal-muted: #667085;
+  --portal-primary: #2563eb;
+  --portal-primary-soft: #eff6ff;
+  --portal-risk: #fff7ed;
+}
+
+[data-portal-theme="dark"] .portal-theme-workspace,
+[data-portal-theme="dark"] .portal-theme-control {
+  --portal-canvas: #0b1120;
+  --portal-canvas-soft: #111827;
+  --portal-surface: #121a2a;
+  --portal-border: #253044;
+  --portal-text: #e5ecf7;
+  --portal-muted: #9aa7bd;
+  --portal-primary: #60a5fa;
+  --portal-primary-soft: rgba(96, 165, 250, 0.16);
+  --portal-risk: rgba(251, 191, 36, 0.13);
+  --portal-shadow-soft: 0 20px 56px rgba(0, 0, 0, 0.36);
+}
+
+body {
+  font-family: var(--portal-font-body);
+}
+
+.portal-code {
+  font-family: var(--portal-font-code);
+}

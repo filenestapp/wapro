@@ -1,0 +1,10 @@
+# Deployment configuration (contains sensitive information)
+config/deploy.config
+
+# Temporary files
+*.tmp
+*.log
+
+# Backup files
+*.backup
+*~

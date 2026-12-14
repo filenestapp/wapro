@@ -1,0 +1,57 @@
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface RequestOptions<TBody> {
+  method?: HttpMethod;
+  body?: TBody;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  timeout?: number; // Timeout in milliseconds
+  skipTokenRefresh?: boolean; // Skip automatic token refresh for this request
+  skipWebSocket?: boolean; // Skip WebSocket and use HTTP directly
+  cancellableOnReconnect?: boolean; // Cancel WebSocket request on reconnect and fallback to HTTP
+}
+
+// Server response interfaces matching server/internal/api/response/response.go
+// export interface ServerSuccessResponse<T = any> {
+//   code: number;
+//   data: T;
+//   pagination?: ServerPagination;
+//   message?: string;
+// }
+
+export interface ServerErrorResponse {
+  code: number;
+  data: any;
+  message: string;
+}
+
+export interface ServerPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+// Client-side interfaces for easier usage
+export interface ApiResponse<T> {
+  code: number;
+  data?: T;
+  pagination?: ServerPagination;
+  message?: string;
+}
+
+export interface UploadResponse {
+  code: number;
+  data: {
+    fileKey: string,
+    fileName: string,
+    fileUrl: string,
+    fileSize: number,
+    checksum: string
+  }
+}
+
+export interface PaginatedResponse<T> extends ApiResponse<T> {
+  pagination: ServerPagination;
+}

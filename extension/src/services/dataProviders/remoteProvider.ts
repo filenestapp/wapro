@@ -1,0 +1,2172 @@
+import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, ChatMessage, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
+import { debugLogger } from '../../utils/debug';
+import { DefaultCustomData} from '../../utils/functions';
+import { apiClient, APIError } from '../apiClient';
+import { localDataProvider } from './localProvider';
+import type {
+  ContactDataProvider,
+  ContactFilter,
+  ContactSyncOptions,
+  KnowledgeDataProvider,
+  KnowledgeEntryCreatePayload,
+  KnowledgeEntryUpdatePayload,
+  MessageDataProvider,
+  MessageTemplateCreatePayload,
+  MessageTemplateUpdatePayload,
+  TodoDataProvider,
+  TodoCreatePayload,
+  TodoUpdatePayload,
+  CampaignDataProvider,
+  CampaignCreatePayload,
+  CampaignUpdatePayload,
+  ActionDataProvider,
+  ActionCreatePayload,
+  ActionUpdatePayload,
+  SettingsDataProvider,
+  SettingCreatePayload,
+  TimeBasedRepliesDataProvider,
+  TimeBasedReplyCreatePayload,
+  TimeBasedReplyUpdatePayload,
+  CustomTagDataProvider,
+  CustomTagCreatePayload,
+  CustomTagUpdatePayload,
+  AIAnalysisReportDataProvider,
+  AIAnalysisReportCreatePayload,
+  AIAnalysisReportUpdatePayload,
+  AIPromptDataProvider,
+  AIPromptCreatePayload,
+  AIPromptUpdatePayload,
+  MediaDataProvider,
+  MediaFilter,
+  MediaCreatePayload,
+  MediaTagDataProvider,
+  MediaTagCreatePayload,
+  MediaTagUpdatePayload,
+  CallLogDataProvider,
+  CallLogFilter,
+  PluginDataProvider,
+  PluginCreatePayload,
+  PluginUpdatePayload,
+  TodoExecutionConfig,
+} from './types';
+
+type RemoteContactResponse = Omit<DbContact, 'createdAt' | 'updatedAt'> & {
+  createdAt?: string | null;
+  updatedAt?: string | null;
+};
+
+type SyncContactPayload = {
+  id: string;
+  payload: {
+    contactInfo: WAContact;
+    customData: CustomData;
+    isActive: boolean;
+  };
+  updatedAt: string;
+  version: number;
+  deleted: boolean;
+};
+
+type SyncContactResponseItem = {
+  id: string;
+  payload: {
+    contactInfo: WAContact;
+    customData: CustomData;
+    isActive?: boolean;
+  };
+  updatedAt: string;
+  version: number;
+  deleted: boolean;
+};
+
+type SyncPushResponse = {
+  synced: SyncContactResponseItem[];
+  conflicts: SyncContactResponseItem[];
+};
+
+interface KnowledgeDto {
+  id: string;
+  title: string;
+  answer: string;
+  tags?: string[];
+  updatedAt: string;
+  version: number;
+  source?: string;
+  deleted?: boolean;
+}
+
+interface MessageDto {
+  id: string;
+  template: string;
+  subject?: string | null;
+  content: string;
+  isActive?: boolean;
+  updatedAt: string;
+  version: number;
+  deleted?: boolean;
+}
+
+interface TodoDto {
+  id: string;
+  title: string;
+  completed: boolean;
+  contactIds?: string[];
+  dueDate?: string | null;
+  updatedAt: string;
+  version: number;
+  deleted?: boolean;
+  // Auto-execution fields
+  autoExecute?: boolean;
+  executionConfig?: TodoExecutionConfig;
+  executed?: boolean;
+  executedAt?: string | null;
+  executionError?: string;
+  // Message link field
+  messageId?: string;
+}
+
+interface AIAnalysisReportDto {
+  id: string;
+  title: string;
+  description?: string;
+  promptId: string;
+  promptName: string;
+  promptType: string;
+  contacts: Array<{ id: string; name: string; phone?: string }>;
+  messageCount: number;
+  results: any;
+  contactDetails: any[];
+  markdownContent?: string; // Add markdownContent field
+  status?: 'completed' | 'failed' | 'processing';
+  error?: string;
+  updatedAt: string;
+  version: number;
+  deleted?: boolean;
+}
+
+interface AIPromptDto {
+  id: string;
+  name: string;
+  content: string;
+  type: 'sentiment' | 'topic' | 'behavior' | 'custom';
+  description?: string;
+  isBuiltIn?: boolean;
+  isActive?: boolean;
+  usageCount?: number;
+  updatedAt: string;
+  version: number;
+  deleted?: boolean;
+}
+
+interface CampaignDto {
+  id: string;
+  name: string;
+  messageId?: string;
+  contactIds?: string[];
+  status: 'draft' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled';
+  scheduledAt?: string | null;
+  completedAt?: string | null;
+  successCount: number;
+  failedCount: number;
+  messageContent?: string;
+  messageMedia?: string[];
+  messageDelay: number;
+  failureReason?: string;
+  failedAt?: string | null;
+  pausedAt?: string | null;
+  resumedAt?: string | null;
+  contactResults?: Record<string, any>;
+  updatedAt: string;
+  version: number;
+  deleted?: boolean;
+  createdAt: string;
+}
+
+const deserializeContact = (contact: RemoteContactResponse): DbContact => ({
+  ...contact,
+  createdAt: contact.createdAt ? new Date(contact.createdAt) : undefined,
+  updatedAt: contact.updatedAt ? new Date(contact.updatedAt) : undefined,
+});
+
+const cloneCustomData = (data: CustomData): CustomData =>
+  JSON.parse(JSON.stringify(data ?? {})) as CustomData;
+
+const mergeWithDefaults = (data?: CustomData): CustomData => {
+  const defaults = DefaultCustomData();
+  const merged: CustomData = {
+    ...defaults,
+    ...(data ?? {}),
+  };
+
+  if (Array.isArray(data?.customTags)) {
+    merged.customTags = [...data.customTags];
+  } else if (Array.isArray(defaults.customTags)) {
+    merged.customTags = [...defaults.customTags];
+  } else if (!merged.customTags) {
+    merged.customTags = [];
+  }
+
+  return merged;
+};
+
+const prepareSyncContact = (
+  contact: WAContact,
+  customData: CustomData,
+  version: number
+): SyncContactPayload => ({
+  id: contact.id,
+  payload: {
+    contactInfo: contact,
+    customData,
+    isActive: true,
+  },
+  updatedAt: new Date().toISOString(),
+  version,
+  deleted: false,
+});
+
+const toDbContactFromSync = (item: SyncContactResponseItem): DbContact => ({
+  id: item.id,
+  contactInfo: item.payload?.contactInfo,
+  customData: mergeWithDefaults(item.payload?.customData),
+  isActive: item.payload?.isActive ?? true,
+  updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined,
+  version: item.version ?? 1,
+});
+
+const toDbKnowledgeEntry = (entry: KnowledgeDto): DbKnowledgeEntry => ({
+  id: entry.id,
+  title: entry.title,
+  answer: entry.answer,
+  tags: Array.isArray(entry.tags) ? entry.tags : [],
+  createdAt: entry.updatedAt ? new Date(entry.updatedAt) : new Date(),
+  updatedAt: entry.updatedAt ? new Date(entry.updatedAt) : new Date(),
+  version: entry.version ?? 1,
+});
+
+const toDbMessage = (message: MessageDto): DbMessage => {
+  return {
+    id: message.id,
+    template: message.template,
+    subject: message.subject ?? undefined,
+    content: message.content,
+    isActive: message.isActive !== false,
+    createdAt: message.updatedAt ? new Date(message.updatedAt) : new Date(),
+    updatedAt: message.updatedAt ? new Date(message.updatedAt) : new Date(),
+    version: message.version ?? 1,
+  };
+};
+
+const toDbTodo = (todo: TodoDto): DbTodo => {
+  return {
+    id: todo.id,
+    title: todo.title,
+    completed: todo.completed,
+    contactIds: Array.isArray(todo.contactIds) ? todo.contactIds : [],
+    dueDate: todo.dueDate ? new Date(todo.dueDate) : undefined,
+    createdAt: undefined, // API doesn't provide createdAt, set to undefined
+    updatedAt: todo.updatedAt ? new Date(todo.updatedAt) : new Date(),
+    version: todo.version ?? 1,
+    autoExecute: todo.autoExecute,
+    executionConfig: todo.executionConfig,
+    executed: todo.executed,
+    executedAt: todo.executedAt ? new Date(todo.executedAt) : undefined,
+    executionError: todo.executionError,
+    messageId: todo.messageId,
+  };
+};
+
+const toDbAIAnalysisReport = (report: AIAnalysisReportDto): DbAIAnalysisReport => {
+  return {
+    id: report.id,
+    title: report.title,
+    description: report.description || '',
+    promptId: report.promptId,
+    promptName: report.promptName,
+    promptType: report.promptType,
+    contacts: report.contacts,
+    messageCount: report.messageCount,
+    results: report.results,
+    contactDetails: report.contactDetails,
+    markdownContent: report.markdownContent,
+    status: report.status || 'completed',
+    error: report.error,
+    createdAt: report.updatedAt ? new Date(report.updatedAt) : new Date(),
+    updatedAt: report.updatedAt ? new Date(report.updatedAt) : new Date(),
+    version: report.version ?? 1,
+  };
+};
+
+const toDbAIPrompt = (prompt: AIPromptDto): DbAIPrompt => {
+  return {
+    id: prompt.id,
+    name: prompt.name,
+    content: prompt.content,
+    type: prompt.type,
+    description: prompt.description || '',
+    isBuiltIn: prompt.isBuiltIn || false,
+    isActive: prompt.isActive !== false,
+    usageCount: prompt.usageCount || 0,
+    createdAt: prompt.updatedAt ? new Date(prompt.updatedAt) : new Date(),
+    updatedAt: prompt.updatedAt ? new Date(prompt.updatedAt) : new Date(),
+    version: prompt.version ?? 1,
+  };
+};
+
+const toDbCampaign = (campaign: CampaignDto): DbCampaign => {
+  return {
+    id: campaign.id,
+    name: campaign.name,
+    messageId: campaign.messageId ? campaign.messageId || null : null,
+    contactIds: Array.isArray(campaign.contactIds) ? campaign.contactIds : [],
+    status: campaign.status,
+    scheduledAt: campaign.scheduledAt ? new Date(campaign.scheduledAt) : undefined,
+    completedAt: campaign.completedAt ? new Date(campaign.completedAt) : undefined,
+    successCount: campaign.successCount || 0,
+    failedCount: campaign.failedCount || 0,
+    messageContent: campaign.messageContent,
+    messageMedia: Array.isArray(campaign.messageMedia) ? campaign.messageMedia.map(media =>
+      typeof media === 'string' ? { id: media, type: 'unknown', name: media, data: '', caption: '' } : media
+    ) : undefined,
+    messageDelay: campaign.messageDelay || 2000,
+    failureReason: campaign.failureReason,
+    failedAt: campaign.failedAt ? new Date(campaign.failedAt) : undefined,
+    pausedAt: campaign.pausedAt ? new Date(campaign.pausedAt) : undefined,
+    resumedAt: campaign.resumedAt ? new Date(campaign.resumedAt) : undefined,
+    contactResults: Array.isArray(campaign.contactResults) ? campaign.contactResults : [],
+    createdAt: campaign.updatedAt ? new Date(campaign.updatedAt) : new Date(),
+    updatedAt: campaign.updatedAt ? new Date(campaign.updatedAt) : new Date(),
+    version: campaign.version ?? 1,
+  };
+};
+
+class RemoteContactProvider implements ContactDataProvider {
+  async list(filter: ContactFilter = {}): Promise<DbContact[]> {
+    const searchParams = new URLSearchParams();
+    if (filter.search) {
+      searchParams.set('search', filter.search);
+    }
+    if (filter.limit != null) {
+      searchParams.set('limit', String(filter.limit));
+    }
+    if (filter.offset != null) {
+      searchParams.set('offset', String(filter.offset));
+    }
+
+    const suffix = searchParams.toString();
+    const path = suffix ? `/user/contacts?${suffix}` : '/user/contacts';
+    const response = await apiClient.request<RemoteContactResponse[]>(path);
+    return response.data!.map(deserializeContact);
+  }
+
+  async get(id: string): Promise<DbContact | null> {
+    if (!id) {
+      return null;
+    }
+
+    try {
+      const response = await apiClient.request<RemoteContactResponse>(
+        `/user/contacts/${encodeURIComponent(id)}`
+      );
+      if (!response.data) {
+        return null;
+      }
+      return deserializeContact(response.data);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async create(contact: Partial<DbContact>): Promise<DbContact> {
+    if (!contact.id || !contact.contactInfo) {
+      throw new Error('Remote provider requires contact.id and contact.contactInfo');
+    }
+
+    const payload = {
+      id: contact.id,
+      contactInfo: contact.contactInfo,
+      customData: mergeWithDefaults(contact.customData),
+      isActive: contact.isActive ?? true,
+    };
+
+    const response = await apiClient.request<RemoteContactResponse, typeof payload>(
+      '/user/contacts',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+
+    return deserializeContact(response.data!);
+  }
+
+  async update(id: string, payload: Partial<DbContact['customData']>, contactInfo?: WAContact): Promise<void> {
+    
+    let body = {};
+    if(payload) {
+      body = {
+        customData: payload,
+      };
+    }
+    if(contactInfo) {
+      body = {
+        ...body,
+        contactInfo: contactInfo,
+      };
+    }
+    await apiClient.request<RemoteContactResponse, Record<string, any>>(
+      `/user/contacts/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body,
+      }
+    );
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request<void, undefined>(`/user/contacts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async syncWhatsAppContacts(
+    contacts: WAContact[],
+    options: ContactSyncOptions = {}
+  ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
+    const total = contacts.length;
+    if (total === 0) {
+      return { syncedCount: 0, addedCount: 0, updatedCount: 0 };
+    }
+
+    options.onProgress?.({ current: 0, total, phase: 'loading-remote' });
+    // const existingContacts = await this.fetchAllContacts();
+    // const existingMap = new Map(existingContacts.map(contact => [contact.id, contact]));
+
+    options.onProgress?.({ current: 0, total, phase: 'preparing' });
+
+    const prepared: SyncContactPayload[] = [];
+    for (let i = 0; i < contacts.length; i++) {
+      const contact = contacts[i];
+      const localContact = await localDataProvider.contacts.get(contact.id);
+      const baseCustomData = localContact?.customData;
+      const merged = mergeWithDefaults(baseCustomData);
+      const cloned = cloneCustomData(merged);
+      
+      const version = localContact?.version ?? 1;
+      prepared.push(prepareSyncContact(contact, cloned, version));
+      options.onProgress?.({
+        current: i + 1,
+        total,
+        phase: 'preparing',
+      });
+    }
+
+    const batchSize = Math.max(1, options.batchSize ?? 100);
+    let syncedCount = 0;
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    options.onProgress?.({ current: 0, total, phase: 'syncing' });
+
+    for (let i = 0; i < prepared.length; i += batchSize) {
+      const batch = prepared.slice(i, i + batchSize);
+      const response = await apiClient.request<SyncPushResponse, { contacts: SyncContactPayload[] }>(
+        '/user/sync/contacts',
+        {
+          method: 'POST',
+          body: { contacts: batch },
+        }
+      );
+
+      const synced = response.data?.synced ?? [];
+      syncedCount += synced.length;
+      updatedCount = syncedCount;
+      // Heuristics: treat all new IDs not previously known as added.
+      // synced.forEach(item => {
+      //   if (!existingMap.has(item.id)) {
+      //     addedCount += 1;
+      //   } else {
+      //     updatedCount += 1;
+      //   }
+      //   existingMap.set(item.id, toDbContactFromSync(item));
+      // });
+
+      options.onProgress?.({
+        current: Math.min(i + batch.length, total),
+        total,
+        phase: 'syncing',
+      });
+    }
+
+    options.onProgress?.({ current: total, total, phase: 'completed' });
+
+    return { syncedCount, addedCount, updatedCount };
+  }
+
+  private async fetchAllContacts(): Promise<DbContact[]> {
+    const collected: DbContact[] = [];
+    const response = await apiClient.request<{ contacts: SyncContactResponseItem[] }>(
+      '/user/sync/contacts'
+    );
+    const items = response.data?.contacts ?? [];
+    items.forEach(item => {
+      const payload = item.payload ?? { contactInfo: undefined, customData: undefined };
+      const contact: DbContact = {
+        id: item.id,
+        contactInfo: payload.contactInfo,
+        customData: mergeWithDefaults(payload.customData),
+        isActive: payload.isActive ?? true,
+        updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined,
+      } as DbContact;
+      collected.push(contact);
+    });
+
+    return collected;
+  }
+}
+
+class RemoteKnowledgeProvider implements KnowledgeDataProvider {
+  async list(): Promise<DbKnowledgeEntry[]> {
+    const response = await apiClient.request<{ entries: KnowledgeDto[] }>('/user/knowledge');
+    const entries = response.data?.entries ?? [];
+    return entries.map(toDbKnowledgeEntry);
+  }
+
+  async create(payload: KnowledgeEntryCreatePayload): Promise<DbKnowledgeEntry> {
+    const response = await apiClient.request<KnowledgeDto, KnowledgeEntryCreatePayload>(
+      '/user/knowledge',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+
+    const entry = response.data!;
+    return toDbKnowledgeEntry(entry);
+  }
+
+  async update(id: string, payload: KnowledgeEntryUpdatePayload): Promise<DbKnowledgeEntry | null> {
+    try {
+      const response = await apiClient.request<KnowledgeDto, KnowledgeEntryUpdatePayload>(
+        `/user/knowledge/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          body: {
+            title: payload.title,
+            answer: payload.answer,
+            tags: payload.tags ?? [],
+            answerType: payload.answerType,
+            workflowId: payload.workflowId,
+            updatedAt: payload.updatedAt,
+            version: payload.version,
+          },
+        }
+      );
+
+      const entry = response.data!;
+      return toDbKnowledgeEntry(entry);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request(`/user/knowledge/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async bulkUpsert(entries: Array<KnowledgeEntryCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const entry of entries) {
+      if (entry.isUpdate && entry.id) {
+        try {
+          const result = await this.update(entry.id, entry);
+          if (result) {
+            updatedIds.push(entry.id);
+            continue;
+          }
+        } catch (error) {
+          const maybeApiError = error as APIError;
+          if (!(maybeApiError instanceof APIError) || maybeApiError.status !== 404) {
+            throw error;
+          }
+        }
+      }
+
+      const result = await this.create(entry);
+      addedIds.push(result.id!);
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteMessageProvider implements MessageDataProvider {
+  async list(): Promise<DbMessage[]> {
+    const response = await apiClient.request<{ messages: MessageDto[] }>('/user/messages');
+    const messages = response.data?.messages ?? [];
+    return messages.map(toDbMessage);
+  }
+
+  async create(payload: MessageTemplateCreatePayload): Promise<DbMessage> {
+    const response = await apiClient.request<MessageDto, MessageTemplateCreatePayload>(
+      '/user/messages',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+
+    const dto = response.data!;
+    return toDbMessage(dto);
+  }
+
+  async update(id: string, payload: MessageTemplateUpdatePayload): Promise<DbMessage | null> {
+    try {
+      const response = await apiClient.request<MessageDto, MessageTemplateUpdatePayload>(
+        `/user/messages/${encodeURIComponent(String(id))}`,
+        {
+          method: 'PATCH',
+          body: payload,
+        }
+      );
+
+      const dto = response.data!;
+      return toDbMessage(dto);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request(`/user/messages/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async bulkUpsert(messages: Array<MessageTemplateCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const message of messages) {
+      if (message.id !== undefined) {
+        const result = await this.update(message.id, message);
+        if (result) {
+          updatedIds.push(message.id);
+          continue;
+        }
+      }
+
+      const result = await this.create(message);
+      if(result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteTodoProvider implements TodoDataProvider {
+  async list(): Promise<DbTodo[]> {
+    const response = await apiClient.request<{ todos: TodoDto[] }>('/user/todos');
+    const todos = response.data?.todos ?? [];
+    return todos.map(toDbTodo);
+  }
+
+  async create(payload: TodoCreatePayload): Promise<DbTodo> {
+    const response = await apiClient.request<TodoDto, TodoCreatePayload>(
+      '/user/todos',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+
+    const dto = response.data!;
+    return toDbTodo(dto);
+  }
+
+  async update(id: string, payload: TodoUpdatePayload): Promise<DbTodo | null> {
+    try {
+      console.log('📤 remoteProvider.update - sending payload:', {
+        id,
+        autoExecute: payload.autoExecute,
+        executionConfig: payload.executionConfig,
+        executed: payload.executed,
+        executedAt: payload.executedAt,
+        executionError: payload.executionError
+      });
+
+      const response = await apiClient.request<TodoDto, TodoUpdatePayload>(
+        `/user/todos/${encodeURIComponent(String(id))}`,
+        {
+          method: 'PATCH',
+          body: payload,
+        }
+      );
+
+      const dto = response.data;
+
+      // Check if response data is null
+      if (!dto) {
+        console.warn('📥 remoteProvider.update - API returned null data for todo:', id);
+        return null;
+      }
+
+      console.log('📥 remoteProvider.update - API response:', {
+        id: dto.id,
+        autoExecute: dto.autoExecute,
+        executionConfig: dto.executionConfig,
+        executed: dto.executed,
+        executedAt: dto.executedAt,
+        executionError: dto.executionError
+      });
+
+      const dbTodo = toDbTodo(dto);
+
+      console.log('✅ remoteProvider.update - converted DbTodo:', {
+        id: dbTodo.id,
+        autoExecute: dbTodo.autoExecute,
+        executionConfig: dbTodo.executionConfig,
+        executed: dbTodo.executed,
+        executedAt: dbTodo.executedAt,
+        executionError: dbTodo.executionError
+      });
+
+      return dbTodo;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request(`/user/todos/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async bulkUpsert(todos: Array<TodoCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const todo of todos) {
+      if (todo?.isUpdate && todo.id !== undefined) {
+        const result = await this.update(todo.id, todo);
+        if (result) {
+          updatedIds.push(todo.id);
+          continue;
+        }
+      }
+
+      const result = await this.create(todo);
+      if (result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteCampaignProvider implements CampaignDataProvider {
+  async list(): Promise<DbCampaign[]> {
+    const response = await apiClient.request<{ campaigns: CampaignDto[] }>('/user/campaigns');
+    const campaigns = response.data?.campaigns ?? [];
+    return campaigns.map(toDbCampaign);
+  }
+
+  async get(id: string): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto>(
+        `/user/campaigns/${encodeURIComponent(String(id))}`
+      );
+      return toDbCampaign(response.data!);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async create(payload: DbCampaign): Promise<DbCampaign> {
+    const response = await apiClient.request<CampaignDto, DbCampaign>(
+      '/user/campaigns',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+
+    const dto = response.data!;
+    return toDbCampaign(dto);
+  }
+
+  async update(id: string, payload: CampaignUpdatePayload): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto, CampaignUpdatePayload>(
+        `/user/campaigns/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          body: payload,
+        }
+      );
+
+      const dto = response.data!;
+      return toDbCampaign(dto);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request(`/user/campaigns/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async start(id: string): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto>(
+        `/user/campaigns/${encodeURIComponent(id)}/start`,
+        {
+          method: 'POST',
+        }
+      );
+      return toDbCampaign(response.data!);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async pause(id: string): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto>(
+        `/user/campaigns/${encodeURIComponent(id)}/pause`,
+        {
+          method: 'POST',
+        }
+      );
+      return toDbCampaign(response.data!);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async resume(id: string): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto>(
+        `/user/campaigns/${encodeURIComponent(id)}/resume`,
+        {
+          method: 'POST',
+        }
+      );
+      return toDbCampaign(response.data!);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async cancel(id: string): Promise<DbCampaign | null> {
+    try {
+      const response = await apiClient.request<CampaignDto>(
+        `/user/campaigns/${encodeURIComponent(id)}/cancel`,
+        {
+          method: 'POST',
+        }
+      );
+      return toDbCampaign(response.data!);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async bulkUpsert(campaigns: Array<CampaignCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const campaign of campaigns) {
+      if (!campaign.id) {
+        continue;
+      }
+      if (campaign.isUpdate && campaign.id !== undefined) {
+        const result = await this.update(campaign.id, campaign);
+        if (result) {
+          updatedIds.push(campaign.id);
+          continue;
+        }
+      }
+      const dbCampaign = await localDataProvider.campaigns.get(campaign.id);
+      const result = await this.create(dbCampaign!);
+      if (result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteSettingsProvider implements SettingsDataProvider {
+  async list(): Promise<DbSetting[]> {
+    try {
+      const response = await apiClient.request<{ settings: any[] }>('/user/settings');
+      return (response.data?.settings || []).map(setting => ({
+        key: setting.key,
+        value: setting.value,
+        updatedAt: setting.updatedAt ? new Date(setting.updatedAt) : new Date()
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch remote settings:', error);
+      throw error;
+    }
+  }
+
+  async get(key: string): Promise<DbSetting | null> {
+    try {
+      const response = await apiClient.request<{ setting: any }>(`/user/settings/${key}`);
+      const setting = response.data?.setting;
+      if (!setting) return null;
+
+      return {
+        key: setting.key,
+        value: setting.value,
+        updatedAt: setting.updatedAt ? new Date(setting.updatedAt) : new Date()
+      };
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      debugLogger.error(`Failed to get remote setting: ${key}`, error);
+      throw error;
+    }
+  }
+
+  async set(key: string, value: any): Promise<DbSetting> {
+    try {
+      const response = await apiClient.request<{ setting: any }>(`/user/settings/${key}`, {
+        method: 'PUT',
+        body: { value }
+      });
+
+      const setting = response.data?.setting;
+      if (!setting) {
+        throw new Error('Failed to set setting');
+      }
+
+      return {
+        key: setting.key,
+        value: setting.value,
+        updatedAt: setting.updatedAt ? new Date(setting.updatedAt) : new Date()
+      };
+    } catch (error) {
+      debugLogger.error(`Failed to set remote setting: ${key}`, error);
+      throw error;
+    }
+  }
+
+  async delete(key: string): Promise<void> {
+    try {
+      await apiClient.request(`/user/settings/${key}`, {
+        method: 'DELETE'
+      });
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return; // Setting doesn't exist, consider it deleted
+      }
+      debugLogger.error(`Failed to delete remote setting: ${key}`, error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(settings: Array<SettingCreatePayload>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const setting of settings) {
+      const existing = await this.get(setting.key);
+      if (existing) {
+        await this.set(setting.key, setting.value);
+        updatedIds.push(setting.key);
+      } else {
+        await this.set(setting.key, setting.value);
+        addedIds.push(setting.key);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
+  async list(): Promise<DbTimeBasedReply[]> {
+    try {
+      const response = await apiClient.request<{ replies: any[] }>('/user/timebased-replies');
+      return (response.data?.replies || []).map(reply => ({
+        id: reply.id,
+        name: reply.name,
+        startTime: reply.startTime,
+        endTime: reply.endTime,
+        message: reply.message,
+        daysOfWeek: reply.daysOfWeek,
+        enabled: reply.enabled !== false,
+        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+        version: reply.deleted ? -1 : reply.version,
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch remote time-based replies:', error);
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<DbTimeBasedReply | null> {
+    try {
+      const response = await apiClient.request<{ timeBasedReply: any }>(`/user/timebased-replies/${id}`);
+      const reply = response.data?.timeBasedReply;
+      if (!reply) return null;
+
+      return {
+        id: reply.id,
+        name: reply.name,
+        startTime: reply.startTime,
+        endTime: reply.endTime,
+        message: reply.message,
+        daysOfWeek: reply.daysOfWeek,
+        enabled: reply.enabled !== false,
+        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+        version: reply.deleted ? -1 : reply.version,
+      };
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      debugLogger.error(`Failed to get remote time-based reply: ${id}`, error);
+      throw error;
+    }
+  }
+
+  async create(payload: TimeBasedReplyCreatePayload): Promise<DbTimeBasedReply> {
+    try {
+      const response = await apiClient.request<DbTimeBasedReply>('/user/timebased-replies', {
+        method: 'POST',
+        body: payload
+      });
+
+      const reply = response.data;
+      if (!reply) {
+        throw new Error('Failed to create time-based reply');
+      }
+
+      return {
+        id: reply.id,
+        name: reply.name,
+        startTime: reply.startTime,
+        endTime: reply.endTime,
+        message: reply.message,
+        daysOfWeek: reply.daysOfWeek,
+        enabled: reply.enabled !== false,
+        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+        version: reply.version,
+      };
+    } catch (error) {
+      debugLogger.error('Failed to create remote time-based reply:', error);
+      throw error;
+    }
+  }
+
+  async update(id: string, payload: TimeBasedReplyUpdatePayload): Promise<DbTimeBasedReply | null> {
+    try {
+      const response = await apiClient.request<DbTimeBasedReply>(`/user/timebased-replies/${id}`, {
+        method: 'PATCH',
+        body: payload
+      });
+
+      const reply = response.data;
+      if (!reply) {
+        return null;
+      }
+
+      return {
+        id: reply.id,
+        name: reply.name,
+        startTime: reply.startTime,
+        endTime: reply.endTime,
+        message: reply.message,
+        daysOfWeek: reply.daysOfWeek,
+        enabled: reply.enabled !== false,
+        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+        version: reply.version,
+      };
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      debugLogger.error(`Failed to update remote time-based reply: ${id}`, error);
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await apiClient.request(`/user/timebased-replies/${id}`, {
+        method: 'DELETE'
+      });
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return; // Reply doesn't exist, consider it deleted
+      }
+      debugLogger.error(`Failed to delete remote time-based reply: ${id}`, error);
+      throw error;
+    }
+  }
+
+  async getActive(): Promise<DbTimeBasedReply[]> {
+    try {
+      const response = await apiClient.request<{ timeBasedReplies: any[] }>('/user/timebased-replies/active');
+      return (response.data?.timeBasedReplies || []).map(reply => ({
+        id: reply.id,
+        name: reply.name,
+        startTime: reply.startTime,
+        endTime: reply.endTime,
+        message: reply.message,
+        daysOfWeek: reply.daysOfWeek,
+        enabled: reply.enabled !== false,
+        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+        version: reply.version,
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch active remote time-based replies:', error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(replies: Array<TimeBasedReplyCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const reply of replies) {
+      if (reply.isUpdate && reply.id !== undefined) {
+        const result = await this.update(reply.id, reply);
+        if (result) {
+          updatedIds.push(reply.id);
+          continue;
+        }
+      }
+
+      const result = await this.create(reply);
+      if (result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteActionProvider implements ActionDataProvider {
+  async list(): Promise<DbAction[]> {
+    try {
+      const response = await apiClient.request<{ data: any[] }>('/user/actions');
+      return (response.data?.data || []).map(action => ({
+        id: action.id,
+        name: action.name,
+        action: action.action || '',
+        checked: action.checked,
+        icon: action.icon,
+        label: action.label,
+        description: action.description,
+        isDefault: action.isDefault,
+        priority: action.priority,
+        createdAt: action.createdAt,
+        updatedAt: action.updatedAt,
+        version: action.version,
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch remote actions:', error);
+      throw error;
+    }
+  }
+
+  async listFrontend(): Promise<DbAction[]> {
+    try {
+      const allActions = await this.list();
+      // Only return actions with label 'frontend'
+      return allActions.filter(action => action.label === 'frontend');
+    } catch (error) {
+      debugLogger.error('Failed to fetch remote frontend actions:', error);
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<DbAction | null> {
+    try {
+      const response = await apiClient.request<{ data: any }>(`/user/actions/${id}`);
+      const action = response.data?.data;
+      if (!action) return null;
+
+      return {
+        id: action.id,
+        name: action.name,
+        action: action.action || '',
+        checked: action.checked,
+        icon: action.icon,
+        label: action.label,
+        description: action.description,
+        isDefault: action.isDefault,
+        priority: action.priority,
+        createdAt: action.createdAt,
+        updatedAt: action.updatedAt
+      };
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return null;
+      }
+      debugLogger.error('Failed to fetch remote action:', error);
+      throw error;
+    }
+  }
+
+  async create(payload: ActionCreatePayload): Promise<DbAction> {
+    try {
+      // Convert action object to JSON string if needed
+      const body = {
+        ...payload,
+        action: typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action)
+      };
+
+      const response = await apiClient.request<any>('/user/actions', {
+        method: 'POST',
+        body
+      });
+      const action = response.data;
+      return {
+        id: action.id,
+        name: action.name,
+        action: action.action || '',
+        checked: action.checked,
+        icon: action.icon,
+        label: action.label,
+        description: action.description,
+        isDefault: action.isDefault,
+        priority: action.priority,
+        createdAt: action.createdAt,
+        updatedAt: action.updatedAt,
+        version: action.version ?? 1,
+      };
+    } catch (error) {
+      debugLogger.error('Failed to create remote action:', error);
+      throw error;
+    }
+  }
+
+  async update(id: string, payload: ActionUpdatePayload): Promise<DbAction | null> {
+    try {
+      // Convert action object to JSON string if needed
+      const body = {
+        ...payload,
+        action: payload.action && typeof payload.action === 'string'
+          ? payload.action
+          : payload.action
+            ? JSON.stringify(payload.action)
+            : undefined
+      };
+
+      const response = await apiClient.request<any>(`/user/actions/${id}`, {
+        method: 'PATCH',
+        body
+      });
+      const action = response.data;
+      if (!action) return null;
+
+      return {
+        id: action.id,
+        name: action.name,
+        action: action.action || '',
+        checked: action.checked,
+        icon: action.icon,
+        label: action.label,
+        description: action.description,
+        isDefault: action.isDefault,
+        priority: action.priority,
+        createdAt: action.createdAt,
+        updatedAt: action.updatedAt,
+        version: action.version ?? 1,
+      };
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return null;
+      }
+      debugLogger.error('Failed to update remote action:', error);
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await apiClient.request(`/user/actions/${id}`, {
+        method: 'DELETE'
+      });
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return; // Already deleted
+      }
+      debugLogger.error('Failed to delete remote action:', error);
+      throw error;
+    }
+  }
+
+  async getDefaults(): Promise<DbAction[]> {
+    try {
+      const response = await apiClient.request<any[]>('/user/actions/defaults');
+      return (response.data || []).map(action => ({
+        id: action.id,
+        name: action.name,
+        action: action.action || '',
+        checked: action.checked,
+        icon: action.icon,
+        label: action.label,
+        description: action.description,
+        isDefault: action.isDefault,
+        priority: action.priority,
+        createdAt: action.createdAt,
+        updatedAt: action.updatedAt,
+        version: action.version ?? 1,
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch default remote actions:', error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(actions: Array<ActionCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const action of actions) {
+      if (action.id !== undefined) {
+        const result = await this.update(action.id, action);
+        if (result) {
+          updatedIds.push(action.id);
+          continue;
+        }
+      }
+
+      const result = await this.create(action);
+      if (result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteCustomTagProvider implements CustomTagDataProvider {
+  async list(): Promise<DbCustomTag[]> {
+    try {
+      const response = await apiClient.request<{ data: any[] }>('/user/custom-tags');
+      return (response.data?.data || []).map(tag => ({
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        createdAt: tag.createdAt,
+        updatedAt: tag.updatedAt,
+        version: tag.version,
+      }));
+    } catch (error) {
+      debugLogger.error('Failed to fetch remote custom tags:', error);
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<DbCustomTag | null> {
+    try {
+      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/${id}`);
+      const tag = response.data?.data;
+      if (!tag) return null;
+
+      return {
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        createdAt: tag.createdAt,
+        updatedAt: tag.updatedAt,
+        version: tag.version,
+      };
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return null;
+      }
+      debugLogger.error('Failed to fetch remote custom tag:', error);
+      throw error;
+    }
+  }
+
+  async create(payload: CustomTagCreatePayload): Promise<DbCustomTag> {
+    try {
+      const response = await apiClient.request<{ data: any }>('/user/custom-tags', {
+        method: 'POST',
+        body: payload
+      });
+      const tag = response.data!.data;
+      return {
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        createdAt: tag.createdAt,
+        updatedAt: tag.updatedAt ? new Date(tag.updatedAt) : new Date(),
+        version: tag.version,
+      };
+    } catch (error) {
+      debugLogger.error('Failed to create remote custom tag:', error);
+      throw error;
+    }
+  }
+
+  async update(id: string, payload: CustomTagUpdatePayload): Promise<DbCustomTag | null> {
+    try {
+      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/${id}`, {
+        method: 'PATCH',
+        body: payload
+      });
+      const tag = response.data?.data;
+      if (!tag) return null;
+
+      return {
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        createdAt: tag.createdAt,
+        updatedAt: tag.updatedAt ? new Date(tag.updatedAt) : new Date(),
+        version: tag.version,
+      };
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return null;
+      }
+      debugLogger.error('Failed to update remote custom tag:', error);
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await apiClient.request(`/user/custom-tags/${id}`, {
+        method: 'DELETE'
+      });
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return; // Already deleted
+      }
+      debugLogger.error('Failed to delete remote custom tag:', error);
+      throw error;
+    }
+  }
+
+  async getByName(name: string): Promise<DbCustomTag | null> {
+    try {
+      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/by-name/${name}`);
+      const tag = response.data?.data;
+      if (!tag) return null;
+
+      return {
+        id: tag.id,
+        name: tag.name,
+        color: tag.color,
+        createdAt: tag.createdAt,
+        updatedAt: tag.updatedAt ? new Date(tag.updatedAt) : new Date(),
+        version: tag.version,
+      };
+    } catch (error) {
+      if ((error as APIError).status === 404) {
+        return null;
+      }
+      debugLogger.error('Failed to fetch remote custom tag by name:', error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(tags: Array<CustomTagCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    let addedIds: string[] = [];
+    let updatedIds: string[] = [];
+
+    for (const tag of tags) {
+      if (tag.id !== undefined) {
+        const result = await this.update(tag.id, tag);
+        if (result) {
+          updatedIds.push(tag.id);
+          continue;
+        }
+      }
+
+      const result = await this.create(tag);
+      if (result.id) {
+        addedIds.push(result.id);
+      }
+    }
+
+    return { addedIds, updatedIds };
+  }
+}
+
+class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
+  async list(limit?: number): Promise<DbAIAnalysisReport[]> {
+    const params = new URLSearchParams();
+    if (limit) params.append('limit', String(limit));
+    const queryString = params.toString() ? `?${params.toString()}` : '';
+
+    const response = await apiClient.request<AIAnalysisReportDto[]>(`/user/ai-reports${queryString}`);
+    return response.data?.map(toDbAIAnalysisReport) || [];
+  }
+
+  async get(id: string): Promise<DbAIAnalysisReport | null> {
+    try {
+      const response = await apiClient.request<AIAnalysisReportDto>(
+        `/user/ai-reports/${encodeURIComponent(id)}`
+      );
+      if(response.data) {
+        return toDbAIAnalysisReport(response.data);
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async create(payload: AIAnalysisReportCreatePayload): Promise<DbAIAnalysisReport> {
+    const body = {
+      id: payload.id,
+      title: payload.title,
+      description: payload.description,
+      promptId: payload.promptId,
+      promptName: payload.promptName,
+      promptType: payload.promptType,
+      contacts: payload.contacts,
+      messageCount: payload.messageCount,
+      results: payload.results,
+      contactDetails: payload.contactDetails,
+      markdownContent: payload.markdownContent, // Add markdownContent field
+      status: payload.status,
+      error: payload.error,
+    };
+
+    const response = await apiClient.request<AIAnalysisReportDto, typeof body>(
+      '/user/ai-reports',
+      {
+        method: 'POST',
+        body,
+      }
+    );
+    return toDbAIAnalysisReport(response.data!);
+  }
+
+  async update(id: string, payload: AIAnalysisReportUpdatePayload): Promise<void> {
+    await apiClient.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  }
+
+  async delete(id: string): Promise<boolean> {
+    try {
+      await apiClient.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      return true;
+    } catch (error) {
+      debugLogger.error(`Failed to delete AI analysis report: ${id}`, error);
+      return false;
+    }
+  }
+
+  async bulkUpsert(
+    reports: Array<AIAnalysisReportCreatePayload & { id?: string }>
+  ): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    const payload = reports.map(report => ({
+      ...report,
+      isUpdate: report.id !== undefined,
+    }));
+
+    const response = await apiClient.request<{ addedIds: string[]; updatedIds: string[] }>(
+      '/user/ai-reports/bulk',
+      {
+        method: 'POST',
+        body: { reports: payload },
+      }
+    );
+    return response.data!;
+  }
+}
+
+class RemoteAIPromptProvider implements AIPromptDataProvider {
+  async list(): Promise<DbAIPrompt[]> {
+    const response = await apiClient.request<AIPromptDto[]>(`/user/ai-prompts`);
+    return response.data?.map(toDbAIPrompt) || [];
+  }
+
+  async get(id: string): Promise<DbAIPrompt | null> {
+    try {
+      const response = await apiClient.request<AIPromptDto>(
+        `/user/ai-prompts/${encodeURIComponent(id)}`
+      );
+      return response.data ? toDbAIPrompt(response.data) : null;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async create(payload: AIPromptCreatePayload): Promise<DbAIPrompt> {
+    const body = {
+      id: payload.id,
+      name: payload.name,
+      content: payload.content,
+      type: payload.type,
+      description: payload.description,
+      isBuiltIn: payload.isBuiltIn,
+      isActive: payload.isActive,
+    };
+
+    const response = await apiClient.request<AIPromptDto, typeof body>(
+      '/user/ai-prompts',
+      {
+        method: 'POST',
+        body,
+      }
+    );
+    return toDbAIPrompt(response.data!);
+  }
+
+  async update(id: string, payload: AIPromptUpdatePayload): Promise<void> {
+    await apiClient.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  }
+
+  async delete(id: string): Promise<boolean> {
+    try {
+      await apiClient.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      return true;
+    } catch (error) {
+      debugLogger.error(`Failed to delete AI prompt: ${id}`, error);
+      return false;
+    }
+  }
+
+  async bulkUpsert(
+    prompts: Array<AIPromptCreatePayload & { id?: string }>
+  ): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    const payload = prompts.map(prompt => ({
+      ...prompt,
+      isUpdate: prompt.id !== undefined,
+    }));
+
+    const response = await apiClient.request<{ addedIds: string[]; updatedIds: string[] }>(
+      '/user/ai-prompts/bulk',
+      {
+        method: 'POST',
+        body: { prompts: payload },
+      }
+    );
+    return response.data!;
+  }
+}
+
+class RemoteChatMessageProvider {
+  /**
+   * Sync chat messages to cloud server
+   */
+  async syncToCloud(messages: ChatMessage | ChatMessage[]): Promise<any> {
+    try {
+      const payload = {
+        messages: Array.isArray(messages) ? messages : [messages]
+      };
+
+      const response = await apiClient.request('/user/sync/chat-messages', {
+        method: 'POST',
+        body: payload
+      });
+      return response.data;
+    } catch (error) {
+      debugLogger.error('Failed to sync chat messages to cloud:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Pull chat messages from cloud server
+   */
+  async pullFromCloud(since?: string): Promise<any> {
+    try {
+      const params = new URLSearchParams();
+      if (since) params.append('since', since);
+      const queryString = params.toString() ? `?${params.toString()}` : '';
+
+      const response = await apiClient.request(`/user/sync/chat-messages${queryString}`);
+      return response.data;
+    } catch (error) {
+      debugLogger.error('Failed to pull chat messages from cloud:', error);
+      throw error;
+    }
+  }
+}
+
+class RemoteMediaProvider implements MediaDataProvider {
+  async list(filter: MediaFilter = {}): Promise<DbMedia[]> {
+    try {
+      const params: any = {};
+      if (filter.limit) params.limit = filter.limit;
+      if (filter.offset) params.offset = filter.offset;
+      if (filter.search) params.search = filter.search;
+      if (filter.type) params.type = filter.type;
+      if (filter.chatId) params.chatId = filter.chatId;
+      if (filter.tags) params.tags = filter.tags.join(',');
+      if (filter.sortBy) params.sortBy = filter.sortBy;
+      if (filter.sortOrder) params.sortOrder = filter.sortOrder;
+
+      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media?` + new URLSearchParams(params).toString());
+      return response.data?.data || [];
+    } catch (error) {
+      debugLogger.error('Failed to fetch media list:', error);
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<DbMedia | null> {
+    try {
+      const response = await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`);
+      return response.data?.data || null;
+    } catch (error) {
+      debugLogger.error('Failed to fetch media:', error);
+      throw error;
+    }
+  }
+
+  async create(payload: MediaCreatePayload): Promise<DbMedia> {
+    try {
+      const response = await apiClient.request<{ data: DbMedia }>(`/user/media`, {
+        method: 'POST',
+        body: payload,
+      });
+      return response.data?.data!;
+    } catch (error) {
+      debugLogger.error('Failed to create media:', error);
+      throw error;
+    }
+  }
+
+  async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {
+    try {
+      const response = await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return response.data?.data!;
+    } catch (error) {
+      debugLogger.error('Failed to update media:', error);
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`, {
+        method: 'DELETE',
+      });
+    } catch (error) {
+      debugLogger.error('Failed to delete media:', error);
+      throw error;
+    }
+  }
+
+  async incrementUsageCount(id: string): Promise<void> {
+    try {
+      const media = await this.get(id);
+      if (media) {
+        await this.update(id, { usedCount: (media.usedCount || 0) + 1 });
+      }
+    } catch (error) {
+      debugLogger.error('Failed to increment media usage count:', error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(media: Array<MediaCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    try {
+      const payload = { tags: media };
+      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/sync/media/sync`, {
+        method: 'POST',
+        body: payload,
+      });
+
+      // Extract IDs from response
+      const result = response.data?.data || [];
+      const allIds = result.map((item: any) => item.id);
+
+      return { addedIds: allIds, updatedIds: [] };
+    } catch (error) {
+      debugLogger.error('Failed to bulk upsert media:', error);
+      throw error;
+    }
+  }
+
+  async getStats(): Promise<{
+    totalFiles: number;
+    totalSize: number;
+    typeDistribution: Record<string, number>;
+    recentlyUsed: number;
+  }> {
+    try {
+      // For now, return default stats
+      return {
+        totalFiles: 0,
+        totalSize: 0,
+        typeDistribution: {},
+        recentlyUsed: 0
+      };
+    } catch (error) {
+      debugLogger.error('Failed to get media stats:', error);
+      throw error;
+    }
+  }
+
+  async getByChatId(chatId: string): Promise<DbMedia[]> {
+    try {
+      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media/chat/${chatId}`);
+      return response.data?.data || [];
+    } catch (error) {
+      debugLogger.error('Failed to fetch media by chat ID:', error);
+      throw error;
+    }
+  }
+
+  async search(query: string): Promise<DbMedia[]> {
+    try {
+      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media/search?q=${query}`);
+      return response.data?.data || [];
+    } catch (error) {
+      debugLogger.error('Failed to search media:', error);
+      throw error;
+    }
+  }
+}
+
+class RemoteMediaTagProvider implements MediaTagDataProvider {
+  async list(): Promise<DbMediaTag[]> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag[] }>(`/user/media-tags`);
+      return response.data?.data || [];
+    } catch (error) {
+      debugLogger.error('Failed to fetch media tags:', error);
+      throw error;
+    }
+  }
+
+  async get(id: string): Promise<DbMediaTag | null> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`);
+      return response.data?.data || null;
+    } catch (error) {
+      debugLogger.error('Failed to fetch media tag:', error);
+      throw error;
+    }
+  }
+
+  async getByName(name: string): Promise<DbMediaTag | null> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags?name=${name}`);
+      return response.data?.data || null;
+    } catch (error) {
+      debugLogger.error('Failed to fetch media tag by name:', error);
+      throw error;
+    }
+  }
+
+  async create(payload: MediaTagCreatePayload): Promise<DbMediaTag> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags`, {
+        method: 'POST',
+        body: payload,
+      });
+      return response.data?.data!;
+    } catch (error) {
+      debugLogger.error('Failed to create media tag:', error);
+      throw error;
+    }
+  }
+
+  async update(id: string, payload: MediaTagUpdatePayload): Promise<DbMediaTag | null> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return response.data?.data!;
+    } catch (error) {
+      debugLogger.error('Failed to update media tag:', error);
+      throw error;
+    }
+  }
+
+  async upsert(id: string, payload: DbMediaTag | MediaTagCreatePayload): Promise<DbMediaTag> {
+    try {
+      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      return response.data?.data!;
+    } catch (error) {
+      debugLogger.error('Failed to upsert media tag:', error);
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    try {
+      await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+        method: 'DELETE',
+      });
+    } catch (error) {
+      debugLogger.error('Failed to delete media tag:', error);
+      throw error;
+    }
+  }
+
+  async incrementUsage(id: string): Promise<void> {
+    try {
+      const tag = await this.get(id);
+      if (tag) {
+        await this.update(id, { usageCount: (tag.usageCount || 0) + 1 });
+      }
+    } catch (error) {
+      debugLogger.error('Failed to increment media tag usage:', error);
+      throw error;
+    }
+  }
+
+  async bulkUpsert(tags: Array<MediaTagCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    try {
+      const payload = { tags };
+      const response = await apiClient.request<{ tags: DbMediaTag[] }>(`/user/sync/media-tags/sync`, {
+        method: 'POST',
+        body: payload,
+      });
+
+      // Extract IDs from response
+      const result = response.data?.tags || [];
+      const allIds = result.map((item: any) => item.id);
+
+      return { addedIds: allIds, updatedIds: [] };
+    } catch (error) {
+      debugLogger.error('Failed to bulk upsert media tags:', error);
+      throw error;
+    }
+  }
+
+  async getPopular(limit?: number): Promise<DbMediaTag[]> {
+    try {
+      const params: any = {};
+      if (limit) params.limit = limit;
+
+      const response = await apiClient.request<{ tags: DbMediaTag[] }>(`/user/media-tags/popular?` + new URLSearchParams(params).toString(), { method: 'GET' });
+      return response.data?.tags || [];
+    } catch (error) {
+      debugLogger.error('Failed to fetch popular media tags:', error);
+      throw error;
+    }
+  }
+}
+
+class RemoteCallLogProvider implements CallLogDataProvider {
+  async list(filter: CallLogFilter = {}): Promise<DbCallLog[]> {
+    const params: any = {};
+    if (filter.limit) params.limit = filter.limit;
+    if (filter.offset) params.offset = filter.offset;
+    if (filter.search) params.search = filter.search;
+    if (filter.fromMe !== undefined) params.fromMe = filter.fromMe;
+    if (filter.since) params.since = filter.since;
+    const response = await apiClient.requestWithPagination<DbCallLog[]>('/user/call-logs?' + new URLSearchParams(params).toString(), { method: 'GET' });
+    return response.data ?? [];
+  }
+
+  async bulkUpsert(logs: DbCallLog[]): Promise<{ addedIds: string[]; updatedIds: string[]; needSyncLogs: DbCallLog[] }> {
+    const payload = {
+      logs: logs.map(log => ({
+        id: log.id!,
+        payload: { ...log, t: log.timestamp ? Math.floor(new Date(log.timestamp as any).getTime() / 1000) : undefined },
+        updatedAt: (log.updatedAt instanceof Date ? log.updatedAt : new Date()).toISOString(),
+        version: log.version ?? 1,
+        deleted: (log as any).deleted ?? false
+      }))
+    };
+    const response = await apiClient.request('/user/sync/call-logs', {
+      method: 'POST',
+      body: payload
+    });
+    const data = (response as any)?.data ?? {};
+    return {
+      addedIds: data.synced?.map((item: any) => item.id) ?? [],
+      updatedIds: data.conflicts?.map((item: any) => item.id) ?? [],
+      needSyncLogs: data.needSync?.map((item: any) => item.id) ?? []
+    };
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.bulkUpsert([{
+      id,
+      deleted: true
+    } as any]);
+  }
+
+  async get(_id: string): Promise<DbCallLog | null> {
+    return null;
+  }
+}
+
+class RemotePluginProvider implements PluginDataProvider {
+  async list(): Promise<DbPlugin[]> {
+    const response = await apiClient.request<DbPlugin[]>('/user/plugins');
+    return response.data ?? [];
+  }
+
+  async get(id: string): Promise<DbPlugin | null> {
+    try {
+      const response = await apiClient.request<DbPlugin>(`/user/plugins/${id}`);
+      return response.data ?? null;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async create(payload: PluginCreatePayload): Promise<DbPlugin> {
+    const response = await apiClient.request<DbPlugin>('/user/plugins', {
+      method: 'POST',
+      body: payload
+    });
+    return response.data!;
+  }
+
+  async update(id: string, payload: PluginUpdatePayload): Promise<DbPlugin | null> {
+    try {
+      const response = await apiClient.request<DbPlugin>(`/user/plugins/${id}`, {
+        method: 'PATCH',
+        body: payload
+      });
+      return response.data ?? null;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<void> {
+    await apiClient.request(`/user/plugins/${id}`, { method: 'DELETE' });
+  }
+
+  async toggle(id: string, enabled: boolean): Promise<DbPlugin> {
+    return this.update(id, { enabled }) as Promise<DbPlugin>;
+  }
+
+  async bulkUpsert(plugins: Array<PluginCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
+    const payload = {
+      plugins: plugins.map(plugin => ({
+        ...plugin,
+        updatedAt: new Date().toISOString(),
+        version: plugin.version ?? 1,
+        deleted: false
+      }))
+    };
+    const response = await apiClient.request('/user/sync/plugins', {
+      method: 'POST',
+      body: payload
+    });
+    const data = (response as any)?.data ?? {};
+    return {
+      addedIds: data.synced?.map((item: any) => item.id) ?? [],
+      updatedIds: data.conflicts?.map((item: any) => item.id) ?? []
+    };
+  }
+
+  async callWebhook(webhookUrl: string, credentialId?: string, contactId?: string): Promise<{ name: string; content: string; link?: string }> {
+    const payload: any = {
+      webhookUrl,
+      credentialId,
+      contactId
+    };
+
+    const response = await apiClient.request<{ name: string; content: string; link?: string }>('/user/plugins/webhook', {
+      method: 'POST',
+      body: payload
+    });
+
+    return response.data ?? { name: '', content: '' };
+  }
+}
+
+export const remoteDataProvider = {
+  contacts: new RemoteContactProvider(),
+  knowledge: new RemoteKnowledgeProvider(),
+  messages: new RemoteMessageProvider(),
+  todos: new RemoteTodoProvider(),
+  campaigns: new RemoteCampaignProvider(),
+  actions: new RemoteActionProvider(),
+  settings: new RemoteSettingsProvider(),
+  timeBasedReplies: new RemoteTimeBasedRepliesProvider(),
+  customTags: new RemoteCustomTagProvider(),
+  aiAnalysisReports: new RemoteAIAnalysisReportProvider(),
+  aiPrompts: new RemoteAIPromptProvider(),
+  chatMessages: new RemoteChatMessageProvider(),
+  media: new RemoteMediaProvider(),
+  mediaTags: new RemoteMediaTagProvider(),
+  callLogs: new RemoteCallLogProvider(),
+  plugins: new RemotePluginProvider(),
+};

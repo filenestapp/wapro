@@ -1,0 +1,360 @@
+{
+  "metadata": {
+    "title": "Wapro.ai - Assistente de produtividade para WhatsApp Web",
+    "description": "Adicione contatos, mensagens em massa, modelos, ferramentas de IA, fluxos, plugins e análises diretamente ao WhatsApp Web com WA Pro.",
+    "keywords": "produtividade WhatsApp Web, automação WhatsApp, mensagens em massa WhatsApp, assistente IA WhatsApp, WA Pro, Wapro.ai"
+  },
+  "nav": {
+    "home": "Início",
+    "features": "Recursos",
+    "pricing": "Preços",
+    "plugins": "Plugins",
+    "download": "Baixar",
+    "docs": "Documentação",
+    "blog": "Blog",
+    "about": "Sobre",
+    "install": "Instalar Agora"
+  },
+  "homeCta": {
+    "installExtension": "Instalar extensão",
+    "downloadDesktop": "Baixar aplicativo"
+  },
+  "download": {
+    "metadataTitle": "Baixar WA Pro Desktop - Wapro.ai",
+    "metadataDescription": "Baixe a versão mais recente do WA Pro para macOS ou Windows, ou escolha uma versão e arquitetura anteriores.",
+    "eyebrow": "Aplicativo para desktop",
+    "title": "Baixe o WA Pro para seu computador",
+    "subtitle": "Tenha o navegador e a extensão WA Pro juntos em um único aplicativo. Detectamos seu sistema e recomendamos o instalador correto.",
+    "deviceUnsupported": "Escolha macOS ou Windows abaixo",
+    "deviceDetected": "Detectado: {platform} · {architecture}",
+    "choosePlatform": "Escolha um sistema operacional",
+    "platform": {
+      "mac": "macOS",
+      "windows": "Windows"
+    },
+    "architecture": {
+      "arm64": "Apple Silicon / ARM64",
+      "x64": "Intel / x64",
+      "ia32": "32 bits / x86",
+      "universal": "Universal",
+      "unknown": "Seleção automática"
+    },
+    "loading": "Encontrando a versão correta",
+    "loadingDescription": "Carregando as versões publicadas pelo serviço de atualizações.",
+    "loadError": "Os downloads estão temporariamente indisponíveis",
+    "loadErrorDescription": "Não foi possível acessar o serviço de versões. Tente novamente em instantes.",
+    "retry": "Tentar novamente",
+    "noReleases": "Ainda não há versão publicada",
+    "noReleasesDescription": "O download aparecerá aqui após a publicação da primeira versão.",
+    "includedTitle": "Tudo está incluído",
+    "includedExtension": "O WA Pro e o navegador compatível são instalados juntos.",
+    "includedUpdates": "Versões de produção verificam e instalam atualizações automaticamente.",
+    "includedProfiles": "Seu perfil e sessão do WhatsApp Web permanecem neste dispositivo.",
+    "archiveEyebrow": "Arquivo de versões",
+    "archiveTitle": "Todas as versões disponíveis",
+    "archiveDescription": "Escolha outra arquitetura, formato de pacote ou versão anterior quando precisar.",
+    "releaseCount": "{count} versões",
+    "appFor": "WA Pro para {platform}",
+    "recommended": "Recomendado",
+    "versionDetails": "Versão {version} · {architecture} · {size}",
+    "downloadButton": "Baixar para {platform}",
+    "automaticSelectionNote": "A recomendação usa as informações do dispositivo fornecidas pelo navegador. Você pode escolher qualquer pacote no arquivo.",
+    "windowsInstallEyebrow": "Guia de instalação",
+    "windowsInstallTitle": "Abra o instalador do Windows",
+    "windowsInstallDescription": "Quando o download terminar, abra o instalador em duas etapas:",
+    "windowsInstallStep1Title": "Abra a pasta do instalador",
+    "windowsInstallStep1Description": "Acesse a pasta onde o navegador salvou o instalador do WA Pro.",
+    "windowsInstallStep2Title": "Clique com o botão direito e escolha Abrir",
+    "windowsInstallStep2Description": "Clique com o botão direito no instalador do WA Pro e escolha Abrir no menu.",
+    "windowsInstallOpenAction": "Abrir",
+    "windowsInstallImageAlt": "Pasta Downloads do Windows com WA Pro Setup selecionado e Abrir destacado no menu de contexto.",
+    "windowsInstallImageCaption": "Exemplo: clique com o botão direito no instalador e escolha Abrir.",
+    "latest": "Mais recente",
+    "downloadFile": "Baixar"
+  },
+  "hero": {
+    "title": "Torne o WhatsApp Mais Inteligente",
+    "subtitle": "Desbloqueie sua Eficiência de Comunicação com IA",
+    "description": "WAPro: Impulsione a produtividade do WhatsApp da sua empresa com ferramentas inteligentes",
+    "cta": "Começar Grátis",
+    "learnMore": "Saiba Mais"
+  },
+  "features": {
+    "title": "Recursos Poderosos",
+    "subtitle": "Tudo o que você precisa para turbinar seu WhatsApp",
+    "pageTitle": "Recursos Abrangentes",
+    "pageSubtitle": "Explore todas as ferramentas poderosas que tornam o Wapro.ai a extensão definitiva de produtividade para WhatsApp",
+    "smartReply": {
+      "title": "Resposta Inteligente",
+      "description": "Respostas automáticas alimentadas por IA que entendem o contexto",
+      "detail1": "Compreensão de linguagem natural alimentada por modelos avançados de IA",
+      "detail2": "Respostas contextuais que se adaptam ao fluxo de conversação",
+      "detail3": "Modelos de resposta personalizáveis para diferentes cenários"
+    },
+    "contactManagement": {
+      "title": "Gerenciamento de Contatos",
+      "description": "Organize e categorize contatos com recursos inteligentes de CRM",
+      "detail1": "Marque e categorize contatos para fácil organização",
+      "detail2": "Rastreie histórico de conversas e notas importantes",
+      "detail3": "Pesquise e filtre contatos com filtros poderosos"
+    },
+    "bulkMessaging": {
+      "title": "Mensagens em Massa",
+      "description": "Envie mensagens personalizadas para múltiplos contatos de forma eficiente",
+      "detail1": "Envie mensagens para centenas de contatos com um clique",
+      "detail2": "Personalize cada mensagem com variáveis personalizadas",
+      "detail3": "Agende mensagens para horários de entrega ideais"
+    },
+    "autoReply": {
+      "title": "Resposta Automática",
+      "description": "Configure respostas automáticas baseadas em tempo para melhor atendimento ao cliente",
+      "detail1": "Configure horários de trabalho e mensagens fora do escritório",
+      "detail2": "Defina diferentes respostas automáticas para diferentes grupos de contatos",
+      "detail3": "Gatilhos inteligentes baseados em palavras-chave e condições"
+    },
+    "knowledgeBase": {
+      "title": "Base de Conhecimento",
+      "description": "Acesso rápido a respostas e informações salvas",
+      "detail1": "Crie uma biblioteca de respostas frequentes",
+      "detail2": "Pesquisa rápida e inserção de mensagens salvas",
+      "detail3": "Compartilhe base de conhecimento entre membros da equipe"
+    },
+    "translation": {
+      "title": "Tradução em Tempo Real",
+      "description": "Comunique-se através de idiomas perfeitamente",
+      "detail1": "Suporte para mais de 100 idiomas com tradução precisa",
+      "detail2": "Detecção automática de idioma para mensagens recebidas",
+      "detail3": "Traduza mensagens com um único clique"
+    },
+    "ctaTitle": "Pronto para Transformar seu WhatsApp?",
+    "ctaSubtitle": "Junte-se a milhares de usuários que já usam o Wapro.ai para turbinar sua comunicação",
+    "installNow": "Instalar Agora",
+    "viewPricing": "Ver Preços"
+  },
+  "pricing": {
+    "title": "Preços Simples e Transparentes",
+    "subtitle": "Escolha o plano que se adapta às suas necessidades",
+    "free": {
+      "name": "Gratuito",
+      "price": "R$0",
+      "period": "/mês",
+      "features": [
+        "Gerenciamento básico de contatos",
+        "Até 50 mensagens/dia",
+        "Suporte padrão",
+        "Modelos básicos"
+      ],
+      "cta": "Começar"
+    },
+    "pro": {
+      "name": "Pro",
+      "price": "R$99",
+      "period": "/mês",
+      "features": [
+        "Recursos avançados de CRM",
+        "Mensagens ilimitadas",
+        "Respostas alimentadas por IA",
+        "Suporte prioritário",
+        "Modelos personalizados",
+        "Painel de análise"
+      ],
+      "cta": "Iniciar Teste Gratuito",
+      "popular": "Mais Popular"
+    },
+    "business": {
+      "name": "Empresarial",
+      "price": "R$249",
+      "period": "/mês",
+      "features": [
+        "Tudo no Pro",
+        "Colaboração em equipe",
+        "Acesso à API",
+        "Integrações personalizadas",
+        "Suporte dedicado",
+        "Análise avançada"
+      ],
+      "cta": "Contatar Vendas"
+    },
+    "faq": {
+      "title": "Perguntas Frequentes",
+      "q1": {
+        "question": "Posso mudar de plano a qualquer momento?",
+        "answer": "Sim, você pode fazer upgrade ou downgrade do seu plano a qualquer momento. As alterações serão refletidas no seu próximo ciclo de cobrança."
+      },
+      "q2": {
+        "question": "Existe um teste gratuito para planos pagos?",
+        "answer": "Sim, todos os planos pagos vêm com um teste gratuito de 14 dias. Não é necessário cartão de crédito para iniciar seu teste."
+      },
+      "q3": {
+        "question": "Quais métodos de pagamento vocês aceitam?",
+        "answer": "Aceitamos todos os principais cartões de crédito (Visa, Mastercard, American Express) e PayPal para sua conveniência."
+      },
+      "q4": {
+        "question": "Posso cancelar minha assinatura a qualquer momento?",
+        "answer": "Sim, você pode cancelar sua assinatura a qualquer momento. Você continuará a ter acesso até o final do seu período de cobrança atual."
+      }
+    },
+    "ctaTitle": "Comece seu Teste Gratuito Hoje",
+    "ctaSubtitle": "Não é necessário cartão de crédito. Comece com 14 dias de acesso gratuito a todos os recursos Pro.",
+    "startFreeTrial": "Iniciar Teste Gratuito"
+  },
+  "footer": {
+    "description": "Ferramenta inteligente de produtividade para WhatsApp alimentada por IA",
+    "product": "Produto",
+    "company": "Empresa",
+    "legal": "Legal",
+    "privacy": "Política de Privacidade",
+    "terms": "Termos de Serviço",
+    "extensionStore": "WA Pro na Chrome Web Store",
+    "copyright": "© 2025 Wapro.ai. Todos os direitos reservados."
+  },
+  "privacy": {
+    "title": "Política de Privacidade",
+    "subtitle": "Sua privacidade é importante para nós. Esta política explica como coletamos, usamos e protegemos seus dados.",
+    "lastUpdated": "Última atualização",
+    "intro": "No Wapro.ai, estamos comprometidos em proteger sua privacidade e garantir a segurança de suas informações pessoais. Esta Política de Privacidade descreve como coletamos, usamos e protegemos seus dados quando você usa nossa extensão de produtividade WhatsApp.",
+    "sections": {
+      "collection": {
+        "title": "Informações que Coletamos",
+        "content": [
+          "Informações de contato do WhatsApp (nomes, números de telefone) armazenadas localmente no seu navegador",
+          "Histórico de conversas e metadados de mensagens para recursos com IA",
+          "Dados de uso e análises para melhorar nossos serviços",
+          "Preferências e configurações da extensão do navegador",
+          "Informações de conta opcionais (e-mail, nome) ao se registrar"
+        ]
+      },
+      "usage": {
+        "title": "Como Usamos suas Informações",
+        "content": [
+          "Fornecer e melhorar nossos recursos de resposta inteligente e tradução com IA",
+          "Organizar e gerenciar seus contatos com funcionalidades CRM",
+          "Enviar mensagens em massa e automatizar comunicações",
+          "Analisar padrões de uso para melhorar a experiência do usuário",
+          "Fornecer suporte ao cliente e responder consultas",
+          "Enviar atualizações importantes e anúncios de serviço"
+        ]
+      },
+      "security": {
+        "title": "Segurança de Dados",
+        "content": "Implementamos medidas de segurança padrão da indústria para proteger seus dados: Todos os dados são armazenados localmente em seu dispositivo e criptografados em trânsito; não vendemos ou alugamos suas informações pessoais a terceiros; restringimos o acesso às informações pessoais apenas ao pessoal autorizado; revisamos regularmente nossas práticas de segurança para garantir a proteção de dados."
+      },
+      "cookies": {
+        "title": "Cookies e Rastreamento",
+        "content": "Usamos cookies e tecnologias semelhantes para: lembrar suas preferências e configurações; analisar o tráfego do site e o comportamento do usuário; fornecer conteúdo e recursos personalizados; melhorar nossos serviços e desempenho. Você pode controlar as configurações de cookies através das preferências do seu navegador."
+      },
+      "rights": {
+        "title": "Seus Direitos de Privacidade",
+        "content": [
+          "Acesso: Você pode solicitar uma cópia de seus dados pessoais",
+          "Exclusão: Você pode solicitar a exclusão de seus dados",
+          "Correção: Você pode atualizar ou corrigir suas informações",
+          "Opt-out: Você pode optar por não participar da coleta de dados (pode afetar a funcionalidade)",
+          "Portabilidade de dados: Você pode exportar seus dados"
+        ]
+      },
+      "international": {
+        "title": "Transferências Internacionais de Dados",
+        "content": "Suas informações podem ser transferidas e processadas em países diferentes do seu. Garantimos que salvaguardas apropriadas estejam em vigor para proteger seus dados de acordo com esta Política de Privacidade e as leis aplicáveis."
+      },
+      "contact": {
+        "title": "Contate-nos",
+        "content": "Se você tiver dúvidas sobre esta Política de Privacidade ou nossas práticas de dados, entre em contato conosco: privacy@wapro.ai. Responderemos às suas consultas em até 30 dias."
+      }
+    },
+    "footerNote": {
+      "title": "Aviso Importante:",
+      "content": "Ao usar o Wapro.ai, você concorda com a coleta e uso de informações de acordo com esta política. As alterações nesta política serão postadas nesta página com uma data de revisão atualizada."
+    }
+  },
+  "plugins": {
+    "pageTitle": "Extend Your WhatsApp with Plugins",
+    "pageSubtitle": "Build custom integrations and automate workflows with powerful webhook-based plugins",
+    "featuresTitle": "Powerful Plugin Features",
+    "featuresSubtitle": "Everything you need to extend and customize your WhatsApp experience",
+    "whatArePlugins": {
+      "title": "What Are Plugins?",
+      "description": "Plugins allow you to extend Wapro.ai's functionality by connecting to external services and automating custom workflows through webhooks.",
+      "customPlugins": {
+        "title": "Custom Plugins",
+        "description": "Create your own plugins to connect WhatsApp with any external service or API that supports webhooks."
+      },
+      "webhookBased": {
+        "title": "Webhook Based",
+        "description": "Plugins use standard webhooks to communicate with external services, making integration simple and flexible."
+      }
+    },
+    "webhookIntegration": {
+      "title": "Webhook Integration",
+      "description": "Connect any external service that supports webhooks",
+      "detail1": "Send real-time updates to your webhook endpoints",
+      "detail2": "Receive and display content from external APIs",
+      "detail3": "Support for both GET and POST requests"
+    },
+    "customDevelopment": {
+      "title": "Custom Development",
+      "description": "Build tailored solutions for your unique needs",
+      "detail1": "Create plugins that connect to your existing systems",
+      "detail2": "Implement custom logic and data transformations",
+      "detail3": "Full control over plugin behavior and display"
+    },
+    "secureAuthentication": {
+      "title": "Secure Authentication",
+      "description": "Enterprise-grade security for your integrations",
+      "detail1": "Credential management with encrypted storage",
+      "detail2": "Token-based authentication support",
+      "detail3": "Secure webhook communication"
+    },
+    "flexibleConfiguration": {
+      "title": "Flexible Configuration",
+      "description": "Adapt plugins to your specific workflow",
+      "detail1": "Choose display position in chat interface",
+      "detail2": "Configure scope for all chats, individuals, or groups",
+      "detail3": "Enable or disable plugins with one click"
+    },
+    "useCases": {
+      "title": "Popular Use Cases",
+      "description": "Discover how others are using plugins to supercharge their WhatsApp",
+      "crmIntegration": {
+        "title": "CRM Integration",
+        "description": "Sync contacts and conversations with your CRM system"
+      },
+      "automation": {
+        "title": "Workflow Automation",
+        "description": "Trigger automated actions based on chat events"
+      },
+      "aiServices": {
+        "title": "AI Services",
+        "description": "Connect to advanced AI models for enhanced capabilities"
+      },
+      "analytics": {
+        "title": "Custom Analytics",
+        "description": "Send chat data to your analytics platform"
+      }
+    },
+    "howItWorks": {
+      "title": "How Plugins Work",
+      "description": "Get started with plugins in four simple steps",
+      "step1": {
+        "title": "Create a Webhook Endpoint",
+        "description": "Set up a webhook URL on your server to receive requests from Wapro.ai"
+      },
+      "step2": {
+        "title": "Configure Plugin Settings",
+        "description": "Add a new plugin in Wapro.ai with your webhook URL and authentication credentials"
+      },
+      "step3": {
+        "title": "Customize Display Options",
+        "description": "Choose where and how your plugin appears in the chat interface"
+      },
+      "step4": {
+        "title": "Enable and Use",
+        "description": "Activate your plugin and start using it in your WhatsApp conversations"
+      }
+    },
+    "ctaTitle": "Ready to Build Your Custom Integration?",
+    "ctaSubtitle": "Join thousands of users extending Wapro.ai with powerful plugins",
+    "installNow": "Install Now",
+    "exploreFeatures": "Explore All Features"
+  }
+}

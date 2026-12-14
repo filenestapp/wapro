@@ -1,0 +1,128 @@
+{
+  "name": "wa-pro-desktop",
+  "version": "1.0.119",
+  "description": "Desktop shell for WA Pro and WhatsApp Web",
+  "main": "src/main.cjs",
+  "author": "WA Pro",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build:extension": "npm run build:extension:prod",
+    "build:extension:dev": "npm --prefix ../extension run build:desktop:dev",
+    "build:extension:prod": "npm --prefix ../extension run build:desktop:prod",
+    "verify:extension": "node scripts/verify-extension.mjs",
+    "verify:extension:dev": "node scripts/verify-extension.mjs development",
+    "verify:extension:prod": "node scripts/verify-extension.mjs production",
+    "sync:version": "node scripts/sync-extension-version.mjs",
+    "prepare:extension": "npm run prepare:prod",
+    "prepare:dev": "npm run build:extension:dev && npm run sync:version && npm run verify:extension:dev",
+    "prepare:prod": "npm run build:extension:prod && npm run sync:version && npm run verify:extension:prod",
+    "validate:update": "node scripts/validate-update-release.mjs",
+    "validate:store": "node scripts/validate-store-build.mjs",
+    "validate:windows-install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-windows-install.ps1",
+    "release:prepare": "npm --prefix ../extension run update:version -- production && npm run prepare:prod",
+    "start": "electron .",
+    "dev": "npm run prepare:dev && electron . --channel=development",
+    "dev:prod": "npm run prepare:prod && electron . --channel=production",
+    "dev:debug": "npm run prepare:dev && electron . --channel=development --wa-pro-debug=1 --devtools",
+    "restart:dev:mac": "node scripts/restart-dev-mac.mjs",
+    "smoke": "npm run smoke:prod",
+    "smoke:dev": "npm run prepare:dev && electron . --channel=development --smoke-test",
+    "smoke:prod": "npm run prepare:prod && electron . --channel=production --smoke-test",
+    "test": "node --test test/*.test.mjs && npm run verify:extension",
+    "pack": "npm run pack:prod",
+    "pack:dev": "npm run prepare:dev && node scripts/build-app.mjs development dir && node scripts/sign-local-app.mjs development",
+    "pack:prod": "npm run prepare:prod && node scripts/build-app.mjs production dir && node scripts/sign-local-app.mjs production",
+    "pack:dev:mac": "npm run prepare:dev && node scripts/build-app.mjs development dir mac all && node scripts/sign-local-app.mjs development",
+    "pack:prod:mac": "npm run prepare:prod && node scripts/build-app.mjs production dir mac all && node scripts/sign-local-app.mjs production",
+    "pack:dev:win": "npm run prepare:dev && node scripts/build-app.mjs development dir windows all",
+    "pack:prod:win": "npm run prepare:prod && node scripts/build-app.mjs production dir windows all",
+    "dist": "npm run dist:prod",
+    "dist:dev": "npm run prepare:dev && node scripts/build-app.mjs development dist",
+    "dist:prod": "npm run prepare:prod && node scripts/build-app.mjs production dist",
+    "dist:dev:mac": "npm run prepare:dev && node scripts/build-app.mjs development dist mac all",
+    "dist:prod:mac": "npm run prepare:prod && node scripts/build-app.mjs production dist mac all",
+    "dist:dev:mac:universal": "npm run prepare:dev && node scripts/build-app.mjs development dist mac universal --unified",
+    "dist:prod:mac:universal": "npm run prepare:prod && node scripts/build-app.mjs production dist mac universal --unified",
+    "dist:mac:universal": "npm run dist:prod:mac:universal",
+    "dist:dev:win:unified": "npm run prepare:dev && node scripts/build-app.mjs development dist windows x64 --unified",
+    "dist:prod:win:unified": "npm run prepare:prod && node scripts/build-app.mjs production dist windows x64 --unified",
+    "dist:win:unified": "npm run dist:prod:win:unified",
+    "dist:dev:win": "npm run prepare:dev && node scripts/build-app.mjs development dist windows all",
+    "dist:prod:win": "npm run prepare:prod && node scripts/build-app.mjs production dist windows all",
+    "dist:store:win": "npm run prepare:prod && node scripts/build-app.mjs production store windows all",
+    "dist:store:win:x64": "npm run prepare:prod && node scripts/build-app.mjs production store windows x64",
+    "publish:update": "node scripts/publish-update.mjs",
+    "release": "node scripts/release.mjs",
+    "release:all": "node scripts/release-all.mjs",
+    "release:mac:universal": "node scripts/release.mjs --platform=mac --arch=universal",
+    "release:mac:universal:publish": "node scripts/release.mjs --platform=mac --arch=universal --publish",
+    "release:mac:unsigned": "node scripts/release.mjs --platform=mac --skip-signing",
+    "dist:update:build": "node scripts/validate-update-release.mjs --build-only && npm run release:prepare && node scripts/build-app.mjs production update",
+    "dist:update": "npm run validate:update && npm run release:prepare && node scripts/build-app.mjs production update && npm run publish:update",
+    "dist:update:mac:build": "node scripts/validate-update-release.mjs --build-only --platform=mac && npm run release:prepare && node scripts/build-app.mjs production update mac all",
+    "dist:update:mac": "node scripts/validate-update-release.mjs --platform=mac && npm run release:prepare && node scripts/build-app.mjs production update mac all && node scripts/publish-update.mjs --platform=mac",
+    "dist:update:win:build": "node scripts/validate-update-release.mjs --build-only --platform=windows && npm run release:prepare && node scripts/build-app.mjs production update windows all",
+    "dist:update:win": "node scripts/validate-update-release.mjs --platform=windows && npm run release:prepare && node scripts/build-app.mjs production update windows all && node scripts/publish-update.mjs --platform=windows"
+  },
+  "devDependencies": {
+    "electron": "43.2.0",
+    "electron-builder": "26.15.7",
+    "yaml": "^2.9.0"
+  },
+  "build": {
+    "appId": "ai.wapro.desktop",
+    "productName": "WA Pro",
+    "asar": true,
+    "directories": {
+      "output": "release/prod"
+    },
+    "files": [
+      "src/**/*",
+      "resources/icons/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../extension/dist",
+        "to": "extension",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "resources/icons/icon.icns",
+      "hardenedRuntime": true,
+      "notarize": true,
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "resources/icons/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "linux": {
+      "category": "Office",
+      "icon": "resources/icons/icon.png",
+      "target": [
+        "AppImage"
+      ]
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9"
+  }
+}

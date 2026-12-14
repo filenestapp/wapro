@@ -1,0 +1,177 @@
+package zoho
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"time"
+)
+
+// Config represents the Zoho CRM configuration
+type Config struct {
+	BaseURL    string
+	APIVersion string
+	AuthToken  string
+	Timeout    time.Duration
+}
+
+// Client represents a Zoho CRM API client
+type Client struct {
+	config     *Config
+	httpClient *http.Client
+	logger     Logger
+}
+
+// Logger interface for logging
+type Logger interface {
+	Info(msg string, fields ...interface{})
+	Error(msg string, fields ...interface{})
+	Debug(msg string, fields ...interface{})
+}
+
+// DefaultLogger provides a default logger implementation
+type DefaultLogger struct{}
+
+func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
+	log.Printf("[INFO] %s %v", msg, fields)
+}
+
+func (l *DefaultLogger) Error(msg string, fields ...interface{}) {
+	log.Printf("[ERROR] %s %v", msg, fields)
+}
+
+func (l *DefaultLogger) Debug(msg string, fields ...interface{}) {
+	log.Printf("[DEBUG] %s %v", msg, fields)
+}
+
+// NewClient creates a new Zoho CRM client
+func NewClient(config *Config) (*Client, error) {
+	if config == nil {
+		return nil, fmt.Errorf("config cannot be nil")
+	}
+
+	if config.AuthToken == "" {
+		return nil, fmt.Errorf("auth token is required")
+	}
+
+	// Set defaults
+	if config.BaseURL == "" {
+		config.BaseURL = "https://www.zohoapis.com"
+	}
+
+	if config.APIVersion == "" {
+		config.APIVersion = "v8"
+	}
+
+	if config.Timeout == 0 {
+		config.Timeout = 30 * time.Second
+	}
+
+	return &Client{
+		config: config,
+		httpClient: &http.Client{
+			Timeout: config.Timeout,
+		},
+		logger: &DefaultLogger{},
+	}, nil
+}
+
+// SetLogger sets a custom logger
+func (c *Client) SetLogger(logger Logger) {
+	c.logger = logger
+}
+
+// buildURL constructs the full API URL
+func (c *Client) buildURL(path string) string {
+	return fmt.Sprintf("%s/crm/%s%s", c.config.BaseURL, c.config.APIVersion, path)
+}
+
+// doRequest performs an HTTP request to Zoho API
+func (c *Client) doRequest(ctx context.Context, method, url string, payload interface{}) (*http.Response, error) {
+	var body io.Reader
+
+	if payload != nil {
+		jsonData, err := json.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal payload: %w", err)
+		}
+		body = bytes.NewBuffer(jsonData)
+		c.logger.Debug("Request payload", map[string]interface{}{"body": string(jsonData)})
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	// Set headers
+	req.Header.Set("Authorization", fmt.Sprintf("Zoho-oauthtoken %s", c.config.AuthToken))
+	req.Header.Set("Content-Type", "application/json")
+
+	c.logger.Debug("Sending request", map[string]interface{}{
+		"method": method,
+		"url":    url,
+	})
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute request: %w", err)
+	}
+
+	return resp, nil
+}
+
+// parseResponse parses the HTTP response
+func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	c.logger.Debug("Response received", map[string]interface{}{
+		"status": resp.StatusCode,
+		"body":   string(body),
+	})
+
+	// Check for error status codes
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Zoho API returned error status %d: %s", resp.StatusCode, string(body))
+	}
+
+	if result != nil && len(body) > 0 {
+		if err := json.Unmarshal(body, result); err != nil {
+			return fmt.Errorf("failed to parse response: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// Response represents a standard Zoho API response
+type Response struct {
+	Data   []json.RawMessage `json:"data"`
+	Info   *ResponseInfo     `json:"info,omitempty"`
+	Status string            `json:"status,omitempty"`
+	Message string            `json:"message,omitempty"`
+}
+
+// ResponseInfo contains pagination and count information
+type ResponseInfo struct {
+	Count       int    `json:"count,omitempty"`
+	PerPage     int    `json:"per_page,omitempty"`
+	Page        int    `json:"page,omitempty"`
+	MoreRecords bool   `json:"more_records,omitempty"`
+	NextPageURL string `json:"next_page_url,omitempty"`
+}
+
+// UpsertResponse represents the response from upsert operation
+type UpsertResponse struct {
+	Action string `json:"action"`
+	ID     string `json:"id"`
+}
