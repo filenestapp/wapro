@@ -24,7 +24,6 @@
   "download": {
     "metadataTitle": "Download WA Pro Desktop - Wapro.ai",
     "metadataDescription": "Download the latest WA Pro desktop app for macOS or Windows, or choose a previous release and processor architecture.",
-    "eyebrow": "Desktop app",
     "title": "Download WA Pro for your computer",
     "subtitle": "Get the browser and WA Pro extension together in one desktop app. We detect your system and recommend the right installer automatically.",
     "deviceUnsupported": "Choose macOS or Windows below",
@@ -52,7 +51,6 @@
     "includedExtension": "WA Pro and its compatible browser are packaged together.",
     "includedUpdates": "Production builds check for updates and install new releases automatically.",
     "includedProfiles": "Your app profile and WhatsApp Web session stay on this device.",
-    "archiveEyebrow": "Release archive",
     "archiveTitle": "All available versions",
     "archiveDescription": "Choose another architecture, package format, or previous release when you need it.",
     "releaseCount": "{count} releases",
@@ -61,7 +59,6 @@
     "versionDetails": "Version {version} · {architecture} · {size}",
     "downloadButton": "Download for {platform}",
     "automaticSelectionNote": "The recommendation is based on browser-provided device information. You can choose any package from the release archive.",
-    "windowsInstallEyebrow": "Installation guide",
     "windowsInstallTitle": "Open the Windows installer",
     "windowsInstallDescription": "After the download finishes, open the installer using these two steps:",
     "windowsInstallStep1Title": "Open the installer folder",
@@ -74,263 +71,223 @@
     "latest": "Latest",
     "downloadFile": "Download"
   },
-  "hero": {
-    "title": "Make WhatsApp Smarter",
-    "subtitle": "Unlock Your Communication Efficiency with AI",
-    "description": "WAPro: Boost your company's WhatsApp productivity with intelligent tools",
-    "cta": "Get Started Free",
-    "learnMore": "Learn More"
-  },
   "features": {
-    "title": "Powerful Features",
-    "subtitle": "Everything you need to supercharge your WhatsApp",
-    "pageTitle": "Comprehensive Features",
-    "pageSubtitle": "Explore all the powerful tools that make Wapro.ai the ultimate WhatsApp productivity extension",
-    "smartReply": {
-      "title": "Smart Reply",
-      "description": "AI-powered automatic responses that understand context",
-      "detail1": "Natural language understanding powered by advanced AI models",
-      "detail2": "Contextual responses that adapt to conversation flow",
-      "detail3": "Customizable reply templates for different scenarios"
+    "metaTitle": "Features - Wapro.ai",
+    "metaDescription": "Everything WA Pro adds to WhatsApp Web: saved and AI replies, translation, contact tags, bulk messages, a knowledge base, workflows, plugins and reports.",
+    "title": "Everything WA Pro adds to WhatsApp",
+    "lead": "Replies, customers, campaigns, automation and reports, all working next to the chats your team already has open.",
+    "jump": "Sections on this page",
+    "reply": {
+      "nav": "Replying",
+      "title": "Reply faster without leaving the chat",
+      "body": "A toolbar sits above every conversation. Saved replies, translation and AI drafts are one click away, and nothing goes out until you press send.",
+      "points": "Saved replies you insert with a shortcut|Translate incoming and outgoing messages|AI drafts a reply from the conversation",
+      "tools": "Saved replies|Translate|AI reply|Analyze|Plugins",
+      "savedTitle": "Saved replies",
+      "saved1": "We're open 9am to 8pm, Monday to Saturday.",
+      "saved2": "Orders placed before 3pm ship the same day.",
+      "saved3": "You can pay by bank transfer or cash on delivery."
     },
-    "contactManagement": {
-      "title": "Contact Management",
-      "description": "Organize and categorize contacts with smart CRM features",
-      "detail1": "Tag and categorize contacts for easy organization",
-      "detail2": "Track conversation history and important notes",
-      "detail3": "Search and filter contacts with powerful filters"
+    "contacts": {
+      "nav": "Customers",
+      "title": "Know who you're talking to",
+      "body": "Contacts sync from WhatsApp. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
+      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday",
+      "import": "Import CSV",
+      "export": "Export",
+      "columns": "Name|Tag|Last chat",
+      "tags": "Wholesale|New lead|Paid|Follow up",
+      "lastChat": "10:42|Yesterday|Mon|Sun"
     },
-    "bulkMessaging": {
-      "title": "Bulk Messaging",
-      "description": "Send personalized messages to multiple contacts efficiently",
-      "detail1": "Send messages to hundreds of contacts with one click",
-      "detail2": "Personalize each message with custom variables",
-      "detail3": "Schedule messages for optimal delivery times"
+    "campaigns": {
+      "nav": "Campaigns",
+      "title": "Message many customers, one name at a time",
+      "body": "Write a template once and WA Pro fills in each customer's details. Attach images or files, schedule the send, and pause it whenever you need to.",
+      "points": "Placeholders and random variations|Text, images, files, lists and events|Schedule, pause, resume and review history",
+      "templateLabel": "Template",
+      "template": "Hi {name}, your order {order} is ready for pickup.",
+      "campaignName": "Weekend restock",
+      "status": "Sending",
+      "progress": "64 of 120 sent",
+      "pause": "Pause"
     },
-    "autoReply": {
-      "title": "Auto Reply",
-      "description": "Set up time-based automatic replies for better customer service",
-      "detail1": "Configure working hours and out-of-office messages",
-      "detail2": "Set different auto-replies for different contact groups",
-      "detail3": "Smart triggers based on keywords and conditions"
+    "automation": {
+      "nav": "Automation",
+      "title": "Let routine answers and tasks run themselves",
+      "body": "Keep approved answers in a knowledge base for automatic replies. Workflows and plugins connect chats to the tools you already use, through webhooks.",
+      "points": "Automatic replies from your knowledge base|Workflows that run in the browser or on the server|Plugins and webhooks with stored credentials",
+      "when": "When",
+      "whenText": "A customer asks about price",
+      "then": "Then",
+      "thenText": "Reply from the knowledge base",
+      "and": "And",
+      "andText": "Tag as New lead and notify sales"
     },
-    "knowledgeBase": {
-      "title": "Knowledge Base",
-      "description": "Quick access to saved responses and information",
-      "detail1": "Create a library of frequently used responses",
-      "detail2": "Quick search and insert saved messages",
-      "detail3": "Share knowledge base across team members"
+    "reports": {
+      "nav": "Reports",
+      "title": "See what happened this week",
+      "body": "A dashboard shows messages, campaign results and call logs. AI analysis reads conversations and sums up the mood and the topics customers raise.",
+      "points": "Message and campaign statistics|Call logs next to your chats|AI summaries of mood and topics",
+      "stats": "Messages|Replies|Calls",
+      "mood": "Customer mood",
+      "moodLabels": "Positive|Neutral|Negative",
+      "topics": "Topics this week",
+      "topicList": "Delivery time|Price|Sizes|Returns"
     },
-    "translation": {
-      "title": "Real-time Translation",
-      "description": "Communicate across languages seamlessly",
-      "detail1": "Support for 100+ languages with accurate translation",
-      "detail2": "Automatic language detection for incoming messages",
-      "detail3": "Translate messages with a single click"
+    "more": {
+      "title": "Also included",
+      "media": {
+        "title": "Media library",
+        "body": "Keep images, videos and files ready to reuse in chats and campaigns."
+      },
+      "todos": {
+        "title": "Todos",
+        "body": "Turn a conversation into a task with a due date, so nothing is forgotten."
+      },
+      "recurring": {
+        "title": "Recurring workflows",
+        "body": "Run a workflow on a schedule, like a Monday reminder for unpaid orders."
+      },
+      "desktop": {
+        "title": "Desktop app",
+        "body": "The same tools in an app for Windows and macOS, with WhatsApp Web built in."
+      }
     },
-    "aiAnalysis": {
-      "title": "AI-Powered Analysis",
-      "description": "Get intelligent insights from your conversations",
-      "detail1": "Automatically analyze conversation patterns and trends",
-      "detail2": "Extract key insights and action items from messages",
-      "detail3": "AI-powered sentiment analysis and customer feedback"
-    },
-    "mediaLibrary": {
-      "title": "Media Library",
-      "description": "Organize and manage your media files efficiently",
-      "detail1": "Centralized hub for all images, videos, and documents",
-      "detail2": "Smart tagging and search for quick media retrieval",
-      "detail3": "Bulk download and export media files"
-    },
-    "callLogs": {
-      "title": "Call Logs",
-      "description": "Track and manage your WhatsApp call history",
-      "detail1": "Comprehensive call history with duration tracking",
-      "detail2": "Filter and search calls by date, contact, or type",
-      "detail3": "Export call logs for record keeping"
-    },
-    "workflows": {
-      "title": "Workflow Automation",
-      "description": "Automate repetitive tasks with custom workflows",
-      "detail1": "Create custom automation rules based on triggers",
-      "detail2": "Schedule tasks and auto-replies in advance",
-      "detail3": "Streamline your communication workflow"
-    },
-    "todoList": {
-      "title": "Todo List",
-      "description": "Track and manage your tasks efficiently",
-      "detail1": "Create tasks directly from conversations",
-      "detail2": "Set reminders and due dates for important tasks",
-      "detail3": "Track task completion and productivity"
-    },
-    "analytics": {
-      "title": "Advanced Analytics",
-      "description": "Detailed statistics and performance metrics",
-      "detail1": "Visualize communication patterns with charts",
-      "detail2": "Track response times and message statistics",
-      "detail3": "Monitor team performance and engagement"
-    },
-    "ctaTitle": "Ready to Transform Your WhatsApp?",
-    "ctaSubtitle": "Join thousands of users already using Wapro.ai to supercharge their communication",
-    "installNow": "Install Now",
-    "viewPricing": "View Pricing"
+    "closing": {
+      "title": "Try it on your own chats",
+      "body": "Install the free extension and open WhatsApp Web. Your chats stay where they are."
+    }
   },
   "plugins": {
-    "pageTitle": "Extend Your WhatsApp with Plugins",
-    "pageSubtitle": "Build custom integrations and automate workflows with powerful webhook-based plugins",
-    "featuresTitle": "Powerful Plugin Features",
-    "featuresSubtitle": "Everything you need to extend and customize your WhatsApp experience",
-    "whatArePlugins": {
-      "title": "What Are Plugins?",
-      "description": "Plugins allow you to extend Wapro.ai's functionality by connecting to external services and automating custom workflows through webhooks.",
-      "customPlugins": {
-        "title": "Custom Plugins",
-        "description": "Create your own plugins to connect WhatsApp with any external service or API that supports webhooks."
+    "metaTitle": "Plugins - Wapro.ai",
+    "metaDescription": "Add your own buttons to WhatsApp chats. WA Pro plugins call your webhooks and show the result next to the conversation.",
+    "title": "Put your own buttons inside WhatsApp chats",
+    "lead": "A plugin is a button next to the contact's name. It sends the chat's details to your webhook and shows what comes back, like an order status or a customer record.",
+    "seeFeatures": "See all features",
+    "scene": {
+      "label": "A WhatsApp chat header with an Order status plugin button and its result",
+      "online": "online",
+      "plugin1": "Order status",
+      "plugin2": "Create task",
+      "resultTitle": "Order #A-1042",
+      "rows": "Status|Arrives|Payment",
+      "values": "Shipped|Thursday|Paid by card",
+      "source": "From your order system, just now",
+      "customerMsg": "Hi! Any update on my order A-1042?"
+    },
+    "uses": {
+      "title": "What teams build with plugins",
+      "orders": {
+        "title": "Look up an order",
+        "body": "Show order, booking or delivery status for the customer you're chatting with.",
+        "example": "Order #A-1042 · Shipped"
       },
-      "webhookBased": {
-        "title": "Webhook Based",
-        "description": "Plugins use standard webhooks to communicate with external services, making integration simple and flexible."
+      "tasks": {
+        "title": "Create a task",
+        "body": "Add a follow-up to your CRM or project tool without copying the chat.",
+        "example": "Task added: call back Friday"
+      },
+      "ai": {
+        "title": "Run your own AI check",
+        "body": "Send the conversation to a summarizer, classifier or compliance check you choose.",
+        "example": "Wants a bulk price for 40 pieces"
+      },
+      "context": {
+        "title": "Show customer details",
+        "body": "Bring in membership level, past orders or support history while you reply.",
+        "example": "Gold member · 12 orders"
       }
     },
-    "webhookIntegration": {
-      "title": "Webhook Integration",
-      "description": "Connect any external service that supports webhooks",
-      "detail1": "Send real-time updates to your webhook endpoints",
-      "detail2": "Receive and display content from external APIs",
-      "detail3": "Support for both GET and POST requests"
-    },
-    "customDevelopment": {
-      "title": "Custom Development",
-      "description": "Build tailored solutions for your unique needs",
-      "detail1": "Create plugins that connect to your existing systems",
-      "detail2": "Implement custom logic and data transformations",
-      "detail3": "Full control over plugin behavior and display"
-    },
-    "secureAuthentication": {
-      "title": "Secure Authentication",
-      "description": "Enterprise-grade security for your integrations",
-      "detail1": "Credential management with encrypted storage",
-      "detail2": "Token-based authentication support",
-      "detail3": "Secure webhook communication"
-    },
-    "flexibleConfiguration": {
-      "title": "Flexible Configuration",
-      "description": "Adapt plugins to your specific workflow",
-      "detail1": "Choose display position in chat interface",
-      "detail2": "Configure scope for all chats, individuals, or groups",
-      "detail3": "Enable or disable plugins with one click"
-    },
-    "useCases": {
-      "title": "Popular Use Cases",
-      "description": "Discover how others are using plugins to supercharge their WhatsApp",
-      "crmIntegration": {
-        "title": "CRM Integration",
-        "description": "Sync contacts and conversations with your CRM system"
+    "steps": {
+      "title": "From webhook to button in four steps",
+      "one": {
+        "title": "Set up an endpoint",
+        "body": "Create a webhook URL in your own service or in an automation tool such as n8n."
       },
-      "automation": {
-        "title": "Workflow Automation",
-        "description": "Trigger automated actions based on chat events"
+      "two": {
+        "title": "Add a credential",
+        "body": "Save the token WA Pro sends with each request once, then reuse it."
       },
-      "aiServices": {
-        "title": "AI Services",
-        "description": "Connect to advanced AI models for enhanced capabilities"
+      "three": {
+        "title": "Configure the plugin",
+        "body": "Choose its name, icon, where it appears and which chats it shows on."
       },
-      "analytics": {
-        "title": "Custom Analytics",
-        "description": "Send chat data to your analytics platform"
+      "four": {
+        "title": "Use it in a chat",
+        "body": "Click the button while talking to a customer. The result appears beside the chat."
       }
     },
-    "howItWorks": {
-      "title": "How Plugins Work",
-      "description": "Get started with plugins in four simple steps",
-      "step1": {
-        "title": "Create a Webhook Endpoint",
-        "description": "Set up a webhook URL on your server to receive requests from Wapro.ai"
+    "control": {
+      "title": "You decide where each plugin appears",
+      "panelTitle": "Order status",
+      "on": "On",
+      "labels": "Shows in|Position|Credential|Webhook",
+      "values": "One-to-one chats|Right of name|Orders API token",
+      "scope": {
+        "title": "Which chats",
+        "body": "All chats, only one-to-one chats, or only groups."
       },
-      "step2": {
-        "title": "Configure Plugin Settings",
-        "description": "Add a new plugin in Wapro.ai with your webhook URL and authentication credentials"
+      "position": {
+        "title": "Where in the header",
+        "body": "Right of the contact's name, or below it."
       },
-      "step3": {
-        "title": "Customize Display Options",
-        "description": "Choose where and how your plugin appears in the chat interface"
+      "credentials": {
+        "title": "Stored credentials",
+        "body": "Tokens are saved once and picked from a list, not pasted into every plugin."
       },
-      "step4": {
-        "title": "Enable and Use",
-        "description": "Activate your plugin and start using it in your WhatsApp conversations"
+      "toggle": {
+        "title": "On and off",
+        "body": "Turn a plugin off without losing its settings."
       }
     },
-    "ctaTitle": "Ready to Build Your Custom Integration?",
-    "ctaSubtitle": "Join thousands of users extending Wapro.ai with powerful plugins",
-    "installNow": "Install Now",
-    "exploreFeatures": "Explore All Features"
+    "closing": {
+      "title": "Bring your tools into the conversation",
+      "body": "Plugins come with the Business plan. Install the extension to try everything else for free.",
+      "pricing": "Compare plans"
+    }
   },
   "pricing": {
-    "title": "Simple, Transparent Pricing",
-    "subtitle": "Choose the plan that fits your needs",
+    "metaTitle": "Pricing - Wapro.ai",
+    "metaDescription": "WA Pro plans for WhatsApp teams: start free, then add campaigns, AI, workflows and plugins when you need them.",
+    "title": "Start free. Upgrade when your team needs more.",
+    "lead": "Every plan works in Chrome and in the desktop app. Prices are in US dollars.",
+    "popular": "Most popular",
+    "perMonth": "/month",
     "free": {
       "name": "Free",
-      "price": "$0",
-      "period": "/month",
-      "features": [
-        "Basic contact management",
-        "Up to 50 messages/day",
-        "Standard support",
-        "Basic templates"
-      ],
-      "cta": "Get Started"
+      "description": "For one person trying WA Pro on their own chats.",
+      "cta": "Add to Chrome",
+      "features": "Contact tags and labels|Saved replies and templates|Limited daily messages|Standard support"
     },
     "pro": {
       "name": "Pro",
-      "price": "$19",
-      "period": "/month",
-      "features": [
-        "Advanced CRM features",
-        "Unlimited messages",
-        "AI-powered responses",
-        "Priority support",
-        "Custom templates",
-        "Analytics dashboard"
-      ],
-      "cta": "Start Free Trial",
-      "popular": "Most Popular"
+      "description": "For busy sellers who run campaigns and want AI help.",
+      "cta": "Start Pro",
+      "features": "Advanced contact tags and labels|Bulk campaigns and scheduling|AI replies, translation and analysis|Knowledge base and todos|Dashboard and message statistics|Priority support"
     },
     "business": {
       "name": "Business",
-      "price": "$49",
-      "period": "/month",
-      "features": [
-        "Everything in Pro",
-        "Team collaboration",
-        "API access",
-        "Custom integrations",
-        "Dedicated support",
-        "Advanced analytics"
-      ],
-      "cta": "Contact Sales"
+      "description": "For teams that share WhatsApp work and connect other tools.",
+      "cta": "Start Business",
+      "features": "Shared workflow management|Webhook flows and credentials|Plugin configuration|Media and template operations|Campaign and call reports|Business support"
     },
+    "desktopNote": "Prefer an app?",
+    "desktopLink": "Download for Windows or macOS",
+    "faqTitle": "Questions before you start",
     "faq": {
-      "title": "Frequently Asked Questions",
-      "q1": {
-        "question": "Can I switch plans anytime?",
-        "answer": "Yes, you can upgrade or downgrade your plan at any time. Changes will be reflected in your next billing cycle."
-      },
-      "q2": {
-        "question": "Is there a free trial for paid plans?",
-        "answer": "Yes, all paid plans come with a 14-day free trial. No credit card required to start your trial."
-      },
-      "q3": {
-        "question": "What payment methods do you accept?",
-        "answer": "We accept all major credit cards (Visa, Mastercard, American Express) and PayPal for your convenience."
-      },
-      "q4": {
-        "question": "Can I cancel my subscription anytime?",
-        "answer": "Yes, you can cancel your subscription at any time. You'll continue to have access until the end of your current billing period."
-      }
+      "q1": "Do we have to change how we use WhatsApp?",
+      "a1": "No. WA Pro adds tools to WhatsApp Web or the desktop app. Your number, chats and contacts stay the same.",
+      "q2": "Which plan should a busy seller pick?",
+      "a2": "Most teams that message customers every day start with Pro. It adds campaigns, scheduling, AI and reports.",
+      "q3": "Is WA Pro only for shops?",
+      "a3": "No. It fits any team with lots of WhatsApp conversations: shops, service businesses, sales teams, schools and communities.",
+      "q4": "Can we connect our other tools?",
+      "a4": "Yes, on Business. Plugins and webhook workflows connect chats to your CRM, order system or automation platform."
     },
-    "ctaTitle": "Start Your Free Trial Today",
-    "ctaSubtitle": "No credit card required. Start with 14 days free access to all Pro features.",
-    "startFreeTrial": "Start Free Trial"
+    "closing": {
+      "title": "Start with the free plan",
+      "body": "Add WA Pro to Chrome in a minute. Upgrade only when you need more."
+    }
   },
   "footer": {
     "description": "WA Pro helps small teams sell and support customers on WhatsApp.",

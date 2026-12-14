@@ -14,7 +14,6 @@ import {
   MousePointerClick,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import Image from 'next/image';
 import {useLocale, useTranslations} from 'next-intl';
@@ -180,34 +179,29 @@ export default function DownloadPageClient() {
         });
 
   return (
-    <div className="min-h-screen bg-paper text-ink">
-      <section className="relative overflow-hidden border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
-        <div className="absolute inset-x-0 top-0 h-72 bg-[radial-gradient(circle_at_50%_0%,rgba(16,185,129,0.12),transparent_68%)]" />
-        <div className="relative mx-auto max-w-6xl text-center">
-          <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-grape-100 bg-grape-50 px-3 py-1.5 text-sm font-semibold text-grape-800">
-            <Sparkles className="h-4 w-4" />
-            {t('eyebrow')}
-          </div>
-          <h1 className="mx-auto mt-6 max-w-4xl text-balance text-h1 font-bold tracking-[-0.035em]">
+    <div className="text-ink">
+      <section className="px-5 pb-12 pt-16 sm:px-8 lg:pb-14 lg:pt-24">
+        <div className="mx-auto max-w-4xl text-center">
+          <h1 className="text-h1 font-bold tracking-[-0.035em]">
             {t('title')}
           </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-ink-soft">
+          <p className="mx-auto mt-6 max-w-[38rem] text-lead text-ink-soft">
             {t('subtitle')}
           </p>
 
-          <div className="mx-auto mt-8 flex w-fit items-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm text-ink-soft shadow-sm">
-            <Laptop className="h-4 w-4 text-grape-700" />
+          <div className="mx-auto mt-8 flex w-fit items-center gap-2 rounded-full bg-paper px-4 py-2 text-[0.9375rem] text-ink-soft">
+            <Laptop className="h-4 w-4 text-grape-600" />
             {deviceDescription}
           </div>
         </div>
       </section>
 
-      <section className="px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+      <section className="px-4 pb-24 sm:px-8 lg:pb-32">
         <div className="mx-auto max-w-6xl">
           <div className="grid items-stretch gap-8 lg:grid-cols-[0.64fr_0.36fr]">
             <div id="recommended-download" className="scroll-mt-24">
               <div
-                className="inline-flex rounded-lg border border-line bg-white p-1"
+                className="inline-flex rounded-full bg-paper p-1"
                 role="tablist"
                 aria-label={t('choosePlatform')}
               >
@@ -220,10 +214,10 @@ export default function DownloadPageClient() {
                       role="tab"
                       aria-selected={selected}
                       onClick={() => setSelectedPlatform(value)}
-                      className={`inline-flex h-11 items-center gap-2 rounded-md px-5 text-sm font-semibold transition ${
+                      className={`inline-flex h-11 items-center gap-2 rounded-full px-5 text-[0.9375rem] font-semibold transition ${
                         selected
-                          ? 'bg-ink text-white shadow-sm'
-                          : 'text-ink-soft hover:bg-grape-50 hover:text-ink'
+                          ? 'bg-white text-ink shadow-tile ring-1 ring-line'
+                          : 'text-ink-soft hover:text-ink'
                       }`}
                     >
                       <Icon className="h-4 w-4" />
@@ -233,7 +227,7 @@ export default function DownloadPageClient() {
                 })}
               </div>
 
-              <div className="mt-5 overflow-hidden rounded-panel border border-line bg-white shadow-[0_18px_50px_rgba(15,23,42,0.06)]">
+              <div className="mt-5 overflow-hidden rounded-[1.75rem] border border-line bg-white shadow-tile">
                 {loading ? (
                   <StatusPanel
                     icon={LoaderCircle}
@@ -273,16 +267,16 @@ export default function DownloadPageClient() {
               </div>
             </div>
 
-            <aside className="h-full rounded-panel border border-line bg-mint p-6 sm:p-8">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-grape-600 text-white">
+            <aside className="h-full rounded-[1.75rem] bg-ink p-7 text-white sm:p-8 lg:mt-16">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-mint-strong">
                 <ShieldCheck className="h-5 w-5" />
-              </div>
-              <h2 className="mt-5 text-xl font-semibold">{t('includedTitle')}</h2>
+              </span>
+              <h2 className="mt-5 text-[1.375rem] font-bold leading-tight">{t('includedTitle')}</h2>
               <ul className="mt-5 space-y-4">
                 {(['includedExtension', 'includedUpdates', 'includedProfiles'] as const).map(
                   (key) => (
-                    <li key={key} className="flex gap-3 text-sm leading-6 text-ink-soft">
-                      <Check className="mt-1 h-4 w-4 shrink-0 text-grape-700" />
+                    <li key={key} className="flex gap-3 text-[0.9375rem] leading-6 text-white/80">
+                      <Check className="mt-0.5 h-5 w-5 shrink-0 text-mint-strong" />
                       {t(key)}
                     </li>
                   ),
@@ -296,8 +290,8 @@ export default function DownloadPageClient() {
           <div className="mt-16">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h2 className="text-3xl font-semibold">{t('archiveTitle')}</h2>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-soft">
+                <h2 className="text-[1.75rem] font-bold leading-tight tracking-[-0.02em]">{t('archiveTitle')}</h2>
+                <p className="mt-2 max-w-2xl text-ink-soft">
                   {t('archiveDescription')}
                 </p>
               </div>
@@ -377,15 +371,15 @@ function RecommendedDownload({
     <div className="p-6 sm:p-8">
       <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex gap-4">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-panel bg-ink text-white">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-grape-50 text-grape-600">
             <PlatformIcon className="h-7 w-7" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-2xl font-semibold">
+              <h2 className="text-[1.5rem] font-bold leading-tight">
                 {t('appFor', {platform: t(`platform.${platform}`)})}
               </h2>
-              <span className="rounded-full bg-grape-100 px-2.5 py-1 text-xs font-semibold text-grape-800">
+              <span className="rounded-full bg-sun px-2.5 py-1 text-xs font-semibold text-ink">
                 {t('recommended')}
               </span>
             </div>
@@ -404,7 +398,7 @@ function RecommendedDownload({
 
       <a
         href={artifactDownloadUrl(release.channel, artifact)}
-        className="mt-8 btn-primary w-full sm:w-auto"
+        className="mt-8 btn-primary min-h-[3.25rem] w-full px-7 sm:w-auto"
       >
         <Download className="h-5 w-5" />
         {t('downloadButton', {platform: t(`platform.${platform}`)})}
@@ -434,21 +428,17 @@ function WindowsInstallGuide() {
   return (
     <section
       aria-labelledby="windows-install-guide-title"
-      className="mt-8 overflow-hidden rounded-panel border border-line bg-white shadow-[0_18px_50px_rgba(15,23,42,0.06)]"
+      className="mt-8 overflow-hidden rounded-[1.75rem] border border-line bg-white shadow-tile"
     >
       <div className="grid lg:grid-cols-[0.88fr_1.12fr]">
         <div className="p-6 sm:p-8 lg:p-10">
-          <div className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800">
-            <MousePointerClick aria-hidden="true" className="h-3.5 w-3.5" />
-            {t('windowsInstallEyebrow')}
-          </div>
           <h2
             id="windows-install-guide-title"
-            className="mt-5 text-2xl font-semibold text-ink sm:text-3xl"
+            className="text-[1.75rem] font-bold leading-tight tracking-[-0.02em] text-ink"
           >
             {t('windowsInstallTitle')}
           </h2>
-          <p className="mt-3 max-w-xl text-sm leading-6 text-ink-soft">
+          <p className="mt-3 max-w-xl text-ink-soft">
             {t('windowsInstallDescription')}
           </p>
 
@@ -456,12 +446,12 @@ function WindowsInstallGuide() {
             {steps.map(({icon: Icon, title, description}, index) => (
               <li
                 key={title}
-                className="rounded-lg border border-line bg-paper p-4"
+                className="rounded-2xl bg-paper p-4"
               >
                 <div className="flex items-start gap-3">
                   <span
                     aria-hidden="true"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-sm font-semibold text-white"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-grape-600 font-display text-sm font-bold text-white"
                   >
                     {index + 1}
                   </span>
@@ -479,7 +469,7 @@ function WindowsInstallGuide() {
                       {description}
                     </p>
                     {index === 1 && (
-                      <span className="mt-2 inline-flex rounded-md border border-grape-200 bg-grape-50 px-3 py-1.5 text-xs font-semibold text-grape-800">
+                      <span className="mt-2 inline-flex rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-grape-800 ring-1 ring-grape-200">
                         {t('windowsInstallOpenAction')}
                       </span>
                     )}
@@ -490,8 +480,8 @@ function WindowsInstallGuide() {
           </ol>
         </div>
 
-        <figure className="flex min-h-full flex-col justify-center border-t border-line bg-grape-50 p-4 sm:p-6 lg:border-l lg:border-t-0 lg:p-8">
-          <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_16px_36px_rgba(15,23,42,0.12)]">
+        <figure className="flex min-h-full flex-col justify-center border-t border-line bg-paper p-4 sm:p-6 lg:border-l lg:border-t-0 lg:p-8">
+          <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-tile">
             <Image
               src="/download/windows-install-open-example.png"
               alt={t('windowsInstallImageAlt')}
@@ -527,14 +517,14 @@ function ReleaseRow({
 
   return (
     <details
-      className="wa-details group rounded-panel border border-line bg-white"
+      className="wa-details group rounded-[1.25rem] border border-line bg-white shadow-tile"
       open={latest}
     >
       <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-lg font-semibold">v{release.version}</span>
+          <span className="font-display text-lg font-bold">v{release.version}</span>
           {latest && (
-            <span className="rounded-full bg-grape-100 px-2.5 py-1 text-xs font-semibold text-grape-800">
+            <span className="rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-leaf-ink">
               {t('latest')}
             </span>
           )}
@@ -544,7 +534,7 @@ function ReleaseRow({
             )}
           </span>
         </div>
-        <ChevronDown className="h-5 w-5 shrink-0 text-grape-200 transition group-open:rotate-180" />
+        <ChevronDown className="h-5 w-5 shrink-0 text-ink-mute transition group-open:rotate-180" />
       </summary>
 
       <div className="wa-detail-content border-t border-line px-5 pb-5 pt-4">
@@ -561,10 +551,10 @@ function ReleaseRow({
               <a
                 key={artifact.name}
                 href={artifactDownloadUrl(release.channel, artifact)}
-                className={`flex flex-col gap-3 rounded-lg border p-4 transition sm:flex-row sm:items-center sm:justify-between ${
+                className={`flex flex-col gap-3 rounded-2xl border p-4 transition sm:flex-row sm:items-center sm:justify-between ${
                   recommended
                     ? 'border-grape-200 bg-grape-50'
-                    : 'border-line hover:border-line hover:bg-grape-50'
+                    : 'border-line hover:border-grape-200 hover:bg-grape-50'
                 }`}
               >
                 <div>
@@ -614,7 +604,7 @@ function StatusPanel({
   return (
     <div className="flex min-h-72 flex-col items-center justify-center p-8 text-center">
       <Icon className={`h-8 w-8 text-grape-700 ${iconClassName}`} />
-      <h2 className="mt-4 text-xl font-semibold">{title}</h2>
+      <h2 className="mt-4 text-[1.375rem] font-bold leading-tight">{title}</h2>
       <p className="mt-2 max-w-md text-sm leading-6 text-ink-soft">
         {description}
       </p>

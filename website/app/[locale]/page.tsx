@@ -4,6 +4,7 @@ import {setRequestLocale} from 'next-intl/server';
 import {Check, Chrome, Monitor, ShieldCheck} from 'lucide-react';
 import HeroScene from '@/components/home/HeroScene';
 import FeatureGrid from '@/components/home/FeatureGrid';
+import CtaBand from '@/components/CtaBand';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
 
 export const dynamic = 'force-static';
@@ -166,34 +167,17 @@ function HomeContent({locale}: {locale: string}) {
       </section>
 
       {/* Closing */}
-      <section className="mx-auto max-w-6xl px-4 pb-20 sm:px-8 lg:pb-28" aria-labelledby="closing-title">
-        <div className="relative overflow-hidden rounded-[2rem] bg-grape-600 px-7 py-14 text-white sm:px-12 lg:px-16 lg:py-20">
-          <svg viewBox="0 0 40 40" aria-hidden="true" className="pointer-events-none absolute -bottom-16 -right-10 h-80 w-80 text-white/[0.07] lg:h-[26rem] lg:w-[26rem]">
-            <path d="M8 4h24a6 6 0 0 1 6 6v15a6 6 0 0 1-6 6H17l-8.6 6.4c-.9.7-2.2 0-2.2-1.1V31A6 6 0 0 1 2 25V10a6 6 0 0 1 6-6Z" fill="currentColor" />
-          </svg>
-          <div className="relative">
-            <h2 id="closing-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{t('closing.title')}</h2>
-            <p className="mt-4 max-w-xl text-lead text-white/80">{t('closing.body')}</p>
-            <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn min-h-[3.25rem] bg-white px-7 text-grape-700 hover:bg-grape-50">
-                <Chrome className="h-5 w-5" aria-hidden="true" />
-                {cta('installExtension')}
-              </a>
-              <Link href={`/${locale}/download`} className="btn min-h-[3.25rem] border border-white/40 px-7 text-white hover:border-white">
-                <Monitor className="h-5 w-5" aria-hidden="true" />
-                {cta('downloadDesktop')}
-              </Link>
-              <Link href={`/${locale}/pricing`} className="px-2 py-3 font-semibold text-white underline decoration-white/40 decoration-2 underline-offset-4 hover:decoration-white sm:ml-2">
-                {t('closing.pricing')}
-              </Link>
-            </div>
-            <p className="mt-10 flex max-w-2xl items-start gap-2.5 text-[0.9375rem] text-white/75">
-              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-              {t('closing.privacy')}
-            </p>
-          </div>
-        </div>
-      </section>
+      <CtaBand
+        locale={locale}
+        title={t('closing.title')}
+        body={t('closing.body')}
+        extraLink={{href: `/${locale}/pricing`, label: t('closing.pricing')}}
+      >
+        <p className="mt-10 flex max-w-2xl items-start gap-2.5 text-[0.9375rem] text-white/75">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          {t('closing.privacy')}
+        </p>
+      </CtaBand>
     </>
   );
 }

@@ -6,12 +6,16 @@ export const dynamic = 'force-static';
 
 const publicPages = ['', 'features', 'pricing', 'plugins', 'download', 'privacy', 'terms'];
 
+// Pages translated into every locale. Privacy and terms are English only.
+const translatedPages = new Set(['', 'features', 'pricing', 'plugins', 'download']);
+
 export default function sitemap(): MetadataRoute.Sitemap {
   return publicPages.flatMap((path) => {
-    const locales = path === 'download' ? routing.locales : ['en'];
+    const translated = translatedPages.has(path);
+    const locales = translated ? routing.locales : ['en'];
     return locales.map((locale) => ({
       url: localizedPageUrl(locale, path),
-      ...(path === 'download' && {
+      ...(translated && {
         alternates: {languages: localizedPageAlternates(path)},
       }),
     }));
