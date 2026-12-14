@@ -31,7 +31,6 @@ WAPro 是一个围绕 WhatsApp Extension、SaaS 后端、Admin Portal、官网�
 ```bash
 cd admin-portal && npm install
 cd ../extension && npm install
-cd ../public-site && npm install
 cd ../website && npm install
 cd ../wapro-app && npm install
 ```
@@ -176,27 +175,7 @@ cd extension
 npm test
 ```
 
-### 4. Public Site
-
-```bash
-cd public-site
-npm run dev
-```
-
-默认地址：
-
-```text
-http://localhost:3001
-```
-
-构建和运行：
-
-```bash
-npm run build
-npm run start
-```
-
-### 5. Website
+### 4. Website
 
 ```bash
 cd website
@@ -216,7 +195,7 @@ npm run build
 npm run start
 ```
 
-### 6. Wapro App
+### 5. Wapro App
 
 ```bash
 cd wapro-app
@@ -280,8 +259,7 @@ npm test
 按需构建站点：
 
 ```bash
-cd public-site && npm run build
-cd ../website && npm run build
+cd website && npm run build
 cd ../wapro-app && npm run build
 ```
 
@@ -455,6 +433,5 @@ make sync-permissions
 - `server/README.md`
 - `admin-portal/README.md`
 - `extension/README.md`
-- `public-site/README.md`
 - `deployment/README.md`
 - `deployment/QUICKSTART.md`

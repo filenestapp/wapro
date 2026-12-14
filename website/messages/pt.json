@@ -13,11 +13,13 @@
     "docs": "Documentação",
     "blog": "Blog",
     "about": "Sobre",
-    "install": "Instalar Agora"
+    "install": "Adicionar ao Chrome",
+    "menu": "Menu",
+    "closeMenu": "Fechar menu"
   },
   "homeCta": {
-    "installExtension": "Instalar extensão",
-    "downloadDesktop": "Baixar aplicativo"
+    "installExtension": "Adicionar ao Chrome",
+    "downloadDesktop": "Baixar app para desktop"
   },
   "download": {
     "metadataTitle": "Baixar WA Pro Desktop - Wapro.ai",
@@ -199,14 +201,15 @@
     "startFreeTrial": "Iniciar Teste Gratuito"
   },
   "footer": {
-    "description": "Ferramenta inteligente de produtividade para WhatsApp alimentada por IA",
+    "description": "O WA Pro ajuda equipes pequenas a vender e atender clientes no WhatsApp.",
     "product": "Produto",
     "company": "Empresa",
     "legal": "Legal",
     "privacy": "Política de Privacidade",
     "terms": "Termos de Serviço",
     "extensionStore": "WA Pro na Chrome Web Store",
-    "copyright": "© 2025 Wapro.ai. Todos os direitos reservados."
+    "copyright": "© {year} Wapro.ai",
+    "disclaimer": "O WA Pro é um produto independente e não tem afiliação com o WhatsApp ou a Meta."
   },
   "privacy": {
     "title": "Política de Privacidade",
@@ -356,5 +359,117 @@
     "ctaSubtitle": "Join thousands of users extending Wapro.ai with powerful plugins",
     "installNow": "Install Now",
     "exploreFeatures": "Explore All Features"
+  },
+  "home": {
+    "hero": {
+      "title": "O WhatsApp da sua equipe, finalmente organizado",
+      "lead": "O WA Pro adiciona contatos, mensagens em massa, respostas com IA e follow-ups ao WhatsApp Web, para que uma equipe pequena atenda cada cliente sem perder nada.",
+      "note": "Instalação gratuita. Funciona no Chrome ou como app para desktop no Windows e macOS."
+    },
+    "demo": {
+      "label": "Conversa de exemplo no WhatsApp Web com o WA Pro",
+      "contact": "Maya",
+      "status": "online",
+      "incoming": "Oi! Ainda tem a bolsa azul? Consegue chegar em Campinas esta semana?",
+      "panel": "WA Pro",
+      "suggestion": "Resposta sugerida",
+      "reply": "Tem sim, restam 2 na cor azul! A entrega para Campinas leva de 2 a 3 dias. Quer que eu separe uma?",
+      "send": "Enviar",
+      "tag": "Marcado como cliente quente",
+      "time": "10:42"
+    },
+    "tour": {
+      "title": "Tudo o que falta na sua lista de conversas",
+      "intro": "Escolha uma ferramenta para ver como ela aparece no WhatsApp.",
+      "listLabel": "Ferramentas do WA Pro",
+      "items": {
+        "replies": {
+          "title": "Respostas inteligentes",
+          "preview": "Rascunhos com IA e tradução na conversa",
+          "body": "Receba uma resposta sugerida com base na conversa e na sua base de conhecimento, traduza nos dois sentidos e envie com um clique."
+        },
+        "bulk": {
+          "title": "Mensagens em massa",
+          "preview": "Disparos personalizados e agendados",
+          "body": "Escolha um grupo de contatos, adicione os nomes e uma foto ou catálogo e agende o envio. Cada pessoa recebe um texto um pouco diferente."
+        },
+        "contacts": {
+          "title": "Contatos e etiquetas",
+          "preview": "Cada cliente no lugar certo",
+          "body": "Sincronize seus contatos do WhatsApp, etiquete por etapa ou interesse, importe e exporte CSV e extraia membros de grupos."
+        },
+        "workflows": {
+          "title": "Fluxos de trabalho",
+          "preview": "Conecte o WhatsApp às suas outras ferramentas",
+          "body": "Envie conversas para webhooks, n8n ou Zoho CRM e traga os resultados de volta para a conversa."
+        },
+        "knowledge": {
+          "title": "Base de conhecimento",
+          "preview": "Respostas que a equipe reutiliza",
+          "body": "Salve uma vez os dados de produtos, preços e políticas. As respostas e sugestões da IA usam essas informações sempre."
+        },
+        "stats": {
+          "title": "Painel",
+          "preview": "Veja o que está funcionando",
+          "body": "Acompanhe mensagens enviadas, respostas, campanhas e registros de chamadas de cada pessoa da equipe."
+        }
+      }
+    },
+    "apps": {
+      "title": "Use no Chrome ou no desktop",
+      "intro": "Os mesmos recursos e a mesma conta. Escolha o que combina com o jeito da sua equipe.",
+      "chrome": {
+        "title": "Extensão do Chrome",
+        "body": "Adiciona o WA Pro ao WhatsApp Web no navegador que você já usa.",
+        "point1": "Instala com um clique",
+        "point2": "Atualiza pela Chrome Web Store"
+      },
+      "desktop": {
+        "title": "App para desktop",
+        "body": "WhatsApp e WA Pro em uma janela própria, com a extensão incluída. Prático para computadores compartilhados.",
+        "point1": "Windows e macOS",
+        "point2": "Atualiza sozinho"
+      }
+    },
+    "steps": {
+      "title": "Pronto em poucos minutos",
+      "one": {
+        "title": "Instale o WA Pro",
+        "body": "Adicione ao Chrome ou baixe o app para desktop."
+      },
+      "two": {
+        "title": "Abra o WhatsApp Web",
+        "body": "Escaneie o QR code com o celular, como sempre."
+      },
+      "three": {
+        "title": "Comece pelos contatos",
+        "body": "O WA Pro entra com o seu número do WhatsApp e sincroniza seus contatos. Não há senha nova para lembrar."
+      }
+    },
+    "teams": {
+      "title": "Feito para equipes que vendem pelo WhatsApp",
+      "shops": {
+        "title": "Lojas online",
+        "body": "Responda rápido sobre produtos, avise quando o estoque voltar e acompanhe pedidos pendentes."
+      },
+      "services": {
+        "title": "Empresas de serviços",
+        "body": "Confirme agendamentos, envie lembretes e mantenha o histórico de cada cliente em um só lugar."
+      },
+      "sales": {
+        "title": "Equipes de vendas",
+        "body": "Etiquete leads por etapa, agende follow-ups e veja quem respondeu."
+      },
+      "schools": {
+        "title": "Escolas e agências",
+        "body": "Fale com pais ou clientes no idioma deles e gerencie os membros dos grupos."
+      }
+    },
+    "closing": {
+      "title": "Experimente nas suas próprias conversas",
+      "body": "Instale grátis. Faça upgrade quando a equipe precisar de mensagens em massa, IA e fluxos.",
+      "pricing": "Comparar planos",
+      "privacy": "Contatos, modelos e configurações ficam primeiro no seu navegador e depois são sincronizados com o seu espaço do WA Pro."
+    }
   }
 }

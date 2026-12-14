@@ -99,56 +99,56 @@ const sections = [
 
 export default function PrivacyPage() {
   return (
-    <div className="bg-[#f7f8f5] text-slate-950">
-      <section className="border-b border-slate-200 bg-[#fbfcf8] px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
+    <div className="bg-paper text-ink">
+      <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
-          <div className="wa-animate-in">
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Legal</p>
-            <h1 className="mt-4 text-5xl font-semibold leading-[1.04] tracking-normal text-slate-950 sm:text-6xl">
+          <div >
+            <p className="font-display text-lg font-bold text-grape-700">Legal</p>
+            <h1 className="mt-4 text-h1 font-extrabold tracking-[-0.02em] text-ink">
               Privacy Policy
             </h1>
           </div>
-          <div className="wa-animate-in wa-animate-delay-1">
-            <p className="text-lg leading-8 text-slate-600">
+          <div >
+            <p className="text-lg leading-8 text-ink-soft">
               The short version: WA Pro uses data to power contact workflows, automation, AI assistance, analytics, and support.
             </p>
-            <p className="mt-4 text-sm font-medium text-slate-500">Last updated: April 24, 2026</p>
+            <p className="mt-4 text-sm font-medium text-ink-mute">Last updated: April 24, 2026</p>
           </div>
         </div>
       </section>
 
-      <section className="border-b border-slate-200 bg-white px-4 py-14 sm:px-6 lg:px-8">
+      <section className="border-b border-line bg-white px-4 py-14 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-4 md:grid-cols-3">
           {highlights.map(([title, description], index) => (
-            <article key={title} className={`wa-card-motion wa-animate-in rounded-[8px] border border-slate-200 bg-[#fbfcf8] p-6 wa-animate-delay-${index + 1}`}>
-              <ShieldCheck className="h-5 w-5 text-emerald-700" />
-              <h2 className="mt-4 text-lg font-semibold text-slate-950">{title}</h2>
-              <p className="mt-2 leading-7 text-slate-600">{description}</p>
+            <article key={title} className={`rounded-panel border border-line bg-paper p-6`}>
+              <ShieldCheck className="h-5 w-5 text-grape-700" />
+              <h2 className="mt-4 text-lg font-semibold text-ink">{title}</h2>
+              <p className="mt-2 leading-7 text-ink-soft">{description}</p>
             </article>
           ))}
         </div>
       </section>
 
-      <section className="border-b border-slate-200 bg-[#f7f8f5] px-4 py-16 sm:px-6 lg:px-8">
+      <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-center">
-          <div className="wa-animate-in">
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Data flow</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-normal text-slate-950 sm:text-4xl">
+          <div >
+            <p className="font-display text-lg font-bold text-grape-700">Data flow</p>
+            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
               Understand privacy by workflow, not legal paragraphs.
             </h2>
-            <p className="mt-5 text-lg leading-8 text-slate-600">
+            <p className="mt-5 text-lg leading-8 text-ink-soft">
               We grouped the policy into practical checkpoints: what is collected, why it is used, how it is protected, and what choices users have.
             </p>
           </div>
-          <div className="wa-float rounded-[8px] border border-slate-200 bg-white p-4 shadow-xl shadow-slate-900/5">
-            <div className="rounded-[6px] bg-slate-950 p-5 text-white">
+          <div className="rounded-panel border border-line bg-white p-4 shadow-window">
+            <div className="rounded-[1.25rem] bg-ink p-5 text-white">
               {['Collect', 'Use', 'Protect', 'Control'].map((item, index) => (
                 <div key={item} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 py-3">
-                  <span className="wa-pulse-dot flex h-8 w-8 items-center justify-center rounded-full bg-emerald-400 text-sm font-semibold text-slate-950">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sun text-sm font-semibold text-ink">
                     {index + 1}
                   </span>
-                  <div className="wa-flow-line h-px bg-white/15" />
-                  <span className="text-sm font-medium text-slate-200">{item}</span>
+                  <div className="h-px bg-white/15" />
+                  <span className="text-sm font-medium text-grape-50">{item}</span>
                 </div>
               ))}
             </div>
@@ -156,27 +156,27 @@ export default function PrivacyPage() {
         </div>
       </section>
 
-      <section className="bg-[#f7f8f5] px-4 py-20 sm:px-6 lg:px-8">
+      <section className="bg-paper px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl">
           <div className="space-y-3">
             {sections.map((section) => {
               const Icon = section.icon;
               return (
-                <details key={section.title} className="wa-details rounded-[8px] border border-slate-200 bg-white p-5 shadow-sm">
+                <details key={section.title} className="wa-details rounded-panel border border-line bg-white p-5 shadow-sm">
                   <summary className="flex cursor-pointer list-none items-center gap-4">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-emerald-50 text-emerald-700">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-grape-50 text-grape-700">
                       <Icon className="h-5 w-5" />
                     </span>
-                    <span className="min-w-0 flex-1 text-lg font-semibold text-slate-950">{section.title}</span>
-                    <span className="wa-chevron flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 text-xl leading-none text-emerald-700 transition-transform">
+                    <span className="min-w-0 flex-1 text-lg font-semibold text-ink">{section.title}</span>
+                    <span className="wa-chevron flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-xl leading-none text-grape-700 transition-transform">
                       +
                     </span>
                   </summary>
                   <div className="wa-detail-content pl-14 pr-3 pt-4">
                       <ul className="mt-4 space-y-3">
                         {section.content.map((item) => (
-                          <li key={item} className="flex gap-3 leading-7 text-slate-600">
-                            <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                          <li key={item} className="flex gap-3 leading-7 text-ink-soft">
+                            <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-grape-600" />
                             {item}
                           </li>
                         ))}
@@ -187,8 +187,8 @@ export default function PrivacyPage() {
             })}
           </div>
 
-          <div className="mt-8 rounded-[8px] border border-emerald-200 bg-emerald-50 p-6">
-            <p className="text-sm leading-7 text-emerald-950">
+          <div className="mt-8 rounded-panel border border-grape-100 bg-grape-50 p-6">
+            <p className="text-sm leading-7 text-grape-800">
               This page is a public summary of our privacy practices. Product behavior may vary by plan, workspace configuration, browser permissions, and integrations enabled by the user or organization.
             </p>
           </div>

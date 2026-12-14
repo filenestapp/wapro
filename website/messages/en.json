@@ -13,11 +13,13 @@
     "docs": "Docs",
     "blog": "Blog",
     "about": "About",
-    "install": "Install Now"
+    "install": "Add to Chrome",
+    "menu": "Menu",
+    "closeMenu": "Close menu"
   },
   "homeCta": {
-    "installExtension": "Install Extension",
-    "downloadDesktop": "Download Desktop App"
+    "installExtension": "Add to Chrome",
+    "downloadDesktop": "Download desktop app"
   },
   "download": {
     "metadataTitle": "Download WA Pro Desktop - Wapro.ai",
@@ -331,14 +333,15 @@
     "startFreeTrial": "Start Free Trial"
   },
   "footer": {
-    "description": "Intelligent WhatsApp productivity tool powered by AI",
+    "description": "WA Pro helps small teams sell and support customers on WhatsApp.",
     "product": "Product",
     "company": "Company",
     "legal": "Legal",
     "privacy": "Privacy Policy",
     "terms": "Terms of Service",
     "extensionStore": "WA Pro on the Chrome Web Store",
-    "copyright": "© 2025 Wapro.ai. All rights reserved."
+    "copyright": "© {year} Wapro.ai",
+    "disclaimer": "WA Pro is an independent product and is not affiliated with WhatsApp or Meta."
   },
   "privacy": {
     "title": "Privacy Policy",
@@ -397,6 +400,118 @@
     "footerNote": {
       "title": "Important Notice:",
       "content": "By using Wapro.ai, you agree to the collection and use of information in accordance with this policy. Changes to this policy will be posted on this page with an updated revision date."
+    }
+  },
+  "home": {
+    "hero": {
+      "title": "Your team's WhatsApp, finally organized",
+      "lead": "WA Pro adds contacts, bulk messages, AI replies and follow-ups to WhatsApp Web, so a small team can answer every customer without losing track.",
+      "note": "Free to install. Works in Chrome, or as a desktop app for Windows and macOS."
+    },
+    "demo": {
+      "label": "Example conversation in WhatsApp Web with WA Pro",
+      "contact": "Maya",
+      "status": "online",
+      "incoming": "Hi! Is the blue tote still in stock? Can it ship to Cebu this week?",
+      "panel": "WA Pro",
+      "suggestion": "Suggested reply",
+      "reply": "Yes, 2 left in blue! Cebu delivery takes 2 to 3 days. Shall I reserve one for you?",
+      "send": "Send",
+      "tag": "Tagged as hot lead",
+      "time": "10:42"
+    },
+    "tour": {
+      "title": "Everything your chat list is missing",
+      "intro": "Pick a tool to see how it looks inside WhatsApp.",
+      "listLabel": "WA Pro tools",
+      "items": {
+        "replies": {
+          "title": "Smart replies",
+          "preview": "AI drafts and translation in the chat",
+          "body": "Get a suggested answer based on the conversation and your knowledge base, translate both ways, and send it with one click."
+        },
+        "bulk": {
+          "title": "Bulk messages",
+          "preview": "Personal broadcasts on a schedule",
+          "body": "Pick a group of contacts, add their names and a photo or catalog, and schedule the send. Each person gets a slightly different text."
+        },
+        "contacts": {
+          "title": "Contacts and tags",
+          "preview": "Every customer, sorted",
+          "body": "Sync your WhatsApp contacts, tag them by stage or interest, import and export CSV files, and pull members out of groups."
+        },
+        "workflows": {
+          "title": "Workflows",
+          "preview": "Connect WhatsApp to your other tools",
+          "body": "Send chats to webhooks, n8n or Zoho CRM, and bring the results back into the conversation."
+        },
+        "knowledge": {
+          "title": "Knowledge base",
+          "preview": "Answers your team can reuse",
+          "body": "Save product details, prices and policies once. Replies and AI suggestions use them every time."
+        },
+        "stats": {
+          "title": "Dashboard",
+          "preview": "See what is working",
+          "body": "Track messages sent, replies, campaigns and call logs for each teammate."
+        }
+      }
+    },
+    "apps": {
+      "title": "Use it in Chrome or on the desktop",
+      "intro": "Same features, same account. Pick whichever fits how your team works.",
+      "chrome": {
+        "title": "Chrome extension",
+        "body": "Adds WA Pro to WhatsApp Web in the browser you already use.",
+        "point1": "Installs in one click",
+        "point2": "Updates through the Chrome Web Store"
+      },
+      "desktop": {
+        "title": "Desktop app",
+        "body": "WhatsApp and WA Pro in their own window, with the extension built in. Handy for shared team computers.",
+        "point1": "Windows and macOS",
+        "point2": "Updates itself"
+      }
+    },
+    "steps": {
+      "title": "Up and running in a few minutes",
+      "one": {
+        "title": "Install WA Pro",
+        "body": "Add it to Chrome or download the desktop app."
+      },
+      "two": {
+        "title": "Open WhatsApp Web",
+        "body": "Scan the QR code with your phone, as usual."
+      },
+      "three": {
+        "title": "Start with your contacts",
+        "body": "WA Pro signs you in with your WhatsApp number and syncs your contacts. There is no new password to remember."
+      }
+    },
+    "teams": {
+      "title": "Made for teams that sell on WhatsApp",
+      "shops": {
+        "title": "Online shops",
+        "body": "Answer product questions fast, send restock alerts and follow up on abandoned orders."
+      },
+      "services": {
+        "title": "Service businesses",
+        "body": "Confirm bookings, send reminders and keep each customer's history in one place."
+      },
+      "sales": {
+        "title": "Sales teams",
+        "body": "Tag leads by stage, schedule follow-ups and see who replied."
+      },
+      "schools": {
+        "title": "Schools and agencies",
+        "body": "Message parents or clients in their own language and manage group members."
+      }
+    },
+    "closing": {
+      "title": "Try it on your own chats",
+      "body": "Install for free. Upgrade when your team needs bulk messages, AI and workflows.",
+      "pricing": "Compare plans",
+      "privacy": "Contacts, templates and settings are saved in your browser first, then synced to your WA Pro workspace."
     }
   }
 }

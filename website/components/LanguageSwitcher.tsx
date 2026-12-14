@@ -1,14 +1,14 @@
 'use client';
 
 import {useLocale} from 'next-intl';
-import {Globe} from 'lucide-react';
+import {Check, Globe} from 'lucide-react';
 import {useState, useRef, useEffect} from 'react';
 
 const languages = [
-  {code: 'en', name: 'English', flag: '🇺🇸'},
-  {code: 'zh', name: '中文', flag: '🇨🇳'},
-  {code: 'es', name: 'Español', flag: '🇪🇸'},
-  {code: 'pt', name: 'Português', flag: '🇵🇹'},
+  {code: 'en', name: 'English'},
+  {code: 'zh', name: '中文'},
+  {code: 'es', name: 'Español'},
+  {code: 'pt', name: 'Português'},
 ];
 
 export default function LanguageSwitcher() {
@@ -25,9 +25,15 @@ export default function LanguageSwitcher() {
       }
     }
 
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setIsOpen(false);
+    }
+
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
@@ -48,33 +54,35 @@ export default function LanguageSwitcher() {
   return (
     <div className="relative" ref={dropdownRef}>
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-emerald-700"
-        aria-label="Select language"
+        className="inline-flex min-h-10 items-center gap-2 rounded-full px-3 text-[0.9375rem] font-medium text-ink-soft transition-colors hover:bg-grape-50 hover:text-grape-700"
+        aria-label={`Language: ${currentLanguage.name}`}
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
       >
-        <Globe className="h-4 w-4" />
-        <span>{currentLanguage.flag}</span>
+        <Globe className="h-4 w-4" aria-hidden="true" />
         <span>{currentLanguage.name}</span>
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-48 rounded-lg bg-white shadow-lg ring-1 ring-black ring-opacity-5 z-50">
-          <div className="py-1" role="menu">
+        <div className="absolute right-0 z-50 mt-2 w-48 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-window">
+          <div role="menu">
             {languages.map((language) => (
               <button
                 key={language.code}
                 onClick={() => handleLanguageChange(language.code)}
-                className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 hover:bg-gray-100 transition-colors ${
-                  locale === language.code
-                    ? 'bg-emerald-50 text-emerald-700 font-semibold'
-                    : 'text-gray-700'
+                type="button"
+                lang={language.code}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[0.9375rem] transition-colors hover:bg-grape-50 ${
+                  locale === language.code ? 'font-semibold text-grape-700' : 'text-ink'
                 }`}
-                role="menuitem"
+                role="menuitemradio"
+                aria-checked={locale === language.code}
               >
-                <span className="text-xl">{language.flag}</span>
                 <span>{language.name}</span>
                 {locale === language.code && (
-                  <span className="ml-auto text-emerald-700">✓</span>
+                  <Check className="ml-auto h-4 w-4 text-leaf" aria-hidden="true" />
                 )}
               </button>
             ))}

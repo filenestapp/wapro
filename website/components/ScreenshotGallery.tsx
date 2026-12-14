@@ -42,7 +42,7 @@ export function ScreenshotGallery({ screenshots, className = '' }: ScreenshotGal
       {/* Main Image Display */}
       <div className="relative">
         <div
-          className="relative aspect-video rounded-xl overflow-hidden cursor-pointer shadow-2xl ring-1 ring-gray-900/10 hover:ring-brand-primary/50 transition-all"
+          className="relative aspect-video rounded-xl overflow-hidden cursor-pointer shadow-2xl ring-1 ring-line hover:ring-grape-200 transition-all"
           onClick={() => openLightbox(currentIndex)}
         >
           <Image
@@ -65,14 +65,14 @@ export function ScreenshotGallery({ screenshots, className = '' }: ScreenshotGal
               className="absolute left-4 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white p-2 rounded-full shadow-lg transition-all hover:scale-110"
               aria-label="Previous screenshot"
             >
-              <ChevronLeft className="h-5 w-5 text-gray-900" />
+              <ChevronLeft className="h-5 w-5 text-ink" />
             </button>
             <button
               onClick={nextImage}
               className="absolute right-4 top-1/2 -translate-y-1/2 bg-white/90 hover:bg-white p-2 rounded-full shadow-lg transition-all hover:scale-110"
               aria-label="Next screenshot"
             >
-              <ChevronRight className="h-5 w-5 text-gray-900" />
+              <ChevronRight className="h-5 w-5 text-ink" />
             </button>
           </>
         )}
@@ -80,10 +80,10 @@ export function ScreenshotGallery({ screenshots, className = '' }: ScreenshotGal
 
       {/* Title and Description */}
       <div className="mt-4 text-center">
-        <h3 className="text-lg font-semibold text-gray-900">
+        <h3 className="text-lg font-semibold text-ink">
           {screenshots[currentIndex].title}
         </h3>
-        <p className="text-sm text-gray-600 mt-1">
+        <p className="text-sm text-ink-soft mt-1">
           {screenshots[currentIndex].description}
         </p>
       </div>
@@ -97,8 +97,8 @@ export function ScreenshotGallery({ screenshots, className = '' }: ScreenshotGal
               onClick={() => setCurrentIndex(index)}
               className={`relative flex-shrink-0 w-20 h-14 rounded-lg overflow-hidden ring-2 transition-all ${
                 index === currentIndex
-                  ? 'ring-brand-primary scale-105'
-                  : 'ring-gray-200 hover:ring-gray-300'
+                  ? 'ring-grape-600 scale-105'
+                  : 'ring-line hover:ring-grape-200'
               }`}
               aria-label={`View ${screenshot.title}`}
             >
@@ -121,7 +121,7 @@ export function ScreenshotGallery({ screenshots, className = '' }: ScreenshotGal
         >
           <button
             onClick={closeLightbox}
-            className="absolute top-4 right-4 text-white hover:text-gray-200 transition-colors"
+            className="absolute top-4 right-4 text-white hover:text-white transition-colors"
             aria-label="Close lightbox"
           >
             <X className="h-8 w-8" />
