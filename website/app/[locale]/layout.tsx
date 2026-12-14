@@ -8,6 +8,7 @@ import Footer from '@/components/Footer';
 import type {Metadata} from 'next';
 import {
   CHROME_WEB_STORE_URL,
+  localizedPageAlternates,
   localizedPageUrl,
   SITE_OG_IMAGE,
   SITE_ORIGIN,
@@ -56,6 +57,7 @@ export async function generateMetadata({
     authors: [{name: 'Wapro.ai'}],
     alternates: {
       canonical: localizedPageUrl(locale),
+      languages: localizedPageAlternates(),
     },
     openGraph: {
       title: t('title'),
@@ -77,8 +79,9 @@ export async function generateMetadata({
       description: t('description'),
       images: [SITE_OG_IMAGE],
     },
+    // The homepage is translated into every locale, so every locale is indexed.
     robots: {
-      index: locale === 'en',
+      index: true,
       follow: true,
     },
   };

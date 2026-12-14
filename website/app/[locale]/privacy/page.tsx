@@ -1,15 +1,6 @@
 import type {Metadata} from 'next';
 import {createPageMetadata} from '@/lib/seo';
-import {
-  Cookie,
-  Database,
-  Eye,
-  Globe2,
-  LockKeyhole,
-  Mail,
-  ShieldCheck,
-  UserRoundCheck,
-} from 'lucide-react';
+import LegalPage from '@/components/LegalPage';
 
 export const dynamic = 'force-static';
 
@@ -35,7 +26,6 @@ const highlights = [
 
 const sections = [
   {
-    icon: Eye,
     title: 'Information we collect',
     content: [
       'WhatsApp contact details such as names, phone numbers, labels, tags, and notes used for product workflows.',
@@ -45,7 +35,6 @@ const sections = [
     ],
   },
   {
-    icon: Database,
     title: 'How we use information',
     content: [
       'Provide contact management, message templates, campaign workflows, reminders, translation, AI assistance, and analytics.',
@@ -54,7 +43,6 @@ const sections = [
     ],
   },
   {
-    icon: LockKeyhole,
     title: 'Security and retention',
     content: [
       'We use reasonable technical and organizational safeguards designed to protect user information.',
@@ -63,7 +51,6 @@ const sections = [
     ],
   },
   {
-    icon: Cookie,
     title: 'Cookies and analytics',
     content: [
       'Our website may use cookies or similar technologies to remember preferences, understand traffic, and improve the public site.',
@@ -71,7 +58,6 @@ const sections = [
     ],
   },
   {
-    icon: UserRoundCheck,
     title: 'Your choices',
     content: [
       'You may request access, correction, export, or deletion of personal information where applicable law provides those rights.',
@@ -80,7 +66,6 @@ const sections = [
     ],
   },
   {
-    icon: Globe2,
     title: 'International processing',
     content: [
       'Information may be processed in countries different from where you are located.',
@@ -88,7 +73,6 @@ const sections = [
     ],
   },
   {
-    icon: Mail,
     title: 'Contact',
     content: [
       'For privacy questions or data requests, contact us at privacy@wapro.ai.',
@@ -99,99 +83,16 @@ const sections = [
 
 export default function PrivacyPage() {
   return (
-    <div className="bg-paper text-ink">
-      <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
-        <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
-          <div >
-            <h1 className="text-h1 font-bold tracking-[-0.035em] text-ink">
-              Privacy Policy
-            </h1>
-          </div>
-          <div >
-            <p className="text-lg leading-8 text-ink-soft">
-              The short version: WA Pro uses data to power contact workflows, automation, AI assistance, analytics, and support.
-            </p>
-            <p className="mt-4 text-sm font-medium text-ink-mute">Last updated: April 24, 2026</p>
-          </div>
-        </div>
-      </section>
-
-      <section className="border-b border-line bg-white px-4 py-14 sm:px-6 lg:px-8">
-        <div className="mx-auto grid max-w-7xl gap-4 md:grid-cols-3">
-          {highlights.map(([title, description], index) => (
-            <article key={title} className={`rounded-panel border border-line bg-paper p-6`}>
-              <ShieldCheck className="h-5 w-5 text-grape-700" />
-              <h2 className="mt-4 text-lg font-semibold text-ink">{title}</h2>
-              <p className="mt-2 leading-7 text-ink-soft">{description}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8">
-        <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-center">
-          <div >
-            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
-              Understand privacy by workflow, not legal paragraphs.
-            </h2>
-            <p className="mt-5 text-lg leading-8 text-ink-soft">
-              We grouped the policy into practical checkpoints: what is collected, why it is used, how it is protected, and what choices users have.
-            </p>
-          </div>
-          <div className="rounded-panel border border-line bg-white p-4 shadow-window">
-            <div className="rounded-[1.25rem] bg-ink p-5 text-white">
-              {['Collect', 'Use', 'Protect', 'Control'].map((item, index) => (
-                <div key={item} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 py-3">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sun text-sm font-semibold text-ink">
-                    {index + 1}
-                  </span>
-                  <div className="h-px bg-white/15" />
-                  <span className="text-sm font-medium text-grape-50">{item}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="bg-paper px-4 py-20 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-4xl">
-          <div className="space-y-3">
-            {sections.map((section) => {
-              const Icon = section.icon;
-              return (
-                <details key={section.title} className="wa-details rounded-panel border border-line bg-white p-5 shadow-sm">
-                  <summary className="flex cursor-pointer list-none items-center gap-4">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-grape-50 text-grape-700">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <span className="min-w-0 flex-1 text-lg font-semibold text-ink">{section.title}</span>
-                    <span className="wa-chevron flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line text-xl leading-none text-grape-700 transition-transform">
-                      +
-                    </span>
-                  </summary>
-                  <div className="wa-detail-content pl-14 pr-3 pt-4">
-                      <ul className="mt-4 space-y-3">
-                        {section.content.map((item) => (
-                          <li key={item} className="flex gap-3 leading-7 text-ink-soft">
-                            <span className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-grape-600" />
-                            {item}
-                          </li>
-                        ))}
-                      </ul>
-                  </div>
-                </details>
-              );
-            })}
-          </div>
-
-          <div className="mt-8 rounded-panel border border-grape-100 bg-grape-50 p-6">
-            <p className="text-sm leading-7 text-grape-800">
-              This page is a public summary of our privacy practices. Product behavior may vary by plan, workspace configuration, browser permissions, and integrations enabled by the user or organization.
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
+    <LegalPage
+      title="Privacy Policy"
+      summary="The short version: WA Pro uses data to power contact workflows, automation, AI assistance, analytics, and support."
+      updated="Last updated: April 24, 2026"
+      highlights={highlights}
+      sections={sections.map((section) => ({
+        ...section,
+        id: section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      }))}
+      footnote="This page is a public summary of our privacy practices. Product behavior may vary by plan, workspace configuration, browser permissions, and integrations enabled by the user or organization."
+    />
   );
 }
