@@ -3,9 +3,71 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
-    @apply bg-white text-gray-900;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+    @apply bg-paper font-sans text-body text-ink;
+    font-feature-settings: "ss01";
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 3px solid theme('colors.grape.500');
+    outline-offset: 3px;
+    border-radius: 0.5rem;
+  }
+
+  ::selection {
+    background: theme('colors.mint.strong');
+  }
+}
+
+@layer components {
+  /* Buttons: pills, so they never read as chat bubbles. */
+  .btn {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 font-display text-[1.0625rem] font-bold tracking-[0.005em] transition-colors;
+  }
+
+  .btn-primary {
+    @apply btn bg-grape-600 text-white hover:bg-grape-700;
+  }
+
+  .btn-secondary {
+    @apply btn border-2 border-ink/15 bg-white text-ink hover:border-grape-600 hover:text-grape-700;
+  }
+
+  .btn-sm {
+    @apply min-h-10 px-4 text-[0.9375rem];
+  }
+
+  /* Chat bubbles: one tail corner, like a messaging app. */
+  .bubble-in {
+    @apply rounded-bubble rounded-tl-md bg-white px-4 py-2.5 text-ink shadow-bubble;
+  }
+
+  .bubble-out {
+    @apply rounded-bubble rounded-tr-md bg-mint px-4 py-2.5 text-ink shadow-bubble;
+  }
+
+  .badge-unread {
+    @apply inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-sun px-1.5 font-display text-sm font-bold text-ink;
+  }
+
+  .prose-legal h2 {
+    @apply mt-10 text-h3 font-bold;
+  }
+
+  .prose-legal p,
+  .prose-legal li {
+    @apply text-ink-soft;
   }
 }
 
@@ -14,64 +76,16 @@
     text-wrap: balance;
   }
 
-  .wa-animate-in {
-    animation: wa-fade-up 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .wa-animate-delay-1 {
-    animation-delay: 90ms;
-  }
-
-  .wa-animate-delay-2 {
-    animation-delay: 180ms;
-  }
-
-  .wa-animate-delay-3 {
-    animation-delay: 270ms;
-  }
-
-  .wa-card-motion {
-    transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
-  }
-
-  .wa-card-motion:hover {
-    transform: translateY(-3px);
-    border-color: rgb(16 185 129 / 0.45);
-    box-shadow: 0 16px 36px rgb(15 23 42 / 0.08);
-  }
-
-  .wa-float {
-    animation: wa-float 5s ease-in-out infinite;
-  }
-
-  .wa-flow-line {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .wa-flow-line::after {
-    animation: wa-flow 2.8s ease-in-out infinite;
-    background: linear-gradient(90deg, transparent, rgb(16 185 129 / 0.85), transparent);
-    content: "";
-    height: 1px;
-    left: -30%;
-    position: absolute;
-    top: 50%;
-    width: 30%;
-  }
-
-  .wa-pulse-dot {
-    animation: wa-pulse 1.9s ease-in-out infinite;
+  .text-pretty {
+    text-wrap: pretty;
   }
 
   .wa-details {
-    transition: border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
+    transition: border-color 180ms ease;
   }
 
   .wa-details:hover {
-    border-color: rgb(16 185 129 / 0.4);
-    box-shadow: 0 14px 32px rgb(15 23 42 / 0.07);
-    transform: translateY(-2px);
+    border-color: theme('colors.grape.200');
   }
 
   .wa-details summary::-webkit-details-marker {
@@ -79,57 +93,50 @@
   }
 
   .wa-details[open] .wa-detail-content {
-    animation: wa-expand 260ms ease-out both;
+    animation: wa-expand 220ms ease-out both;
+  }
+
+  .wa-details .wa-chevron {
+    transition: transform 180ms ease;
   }
 
   .wa-details[open] .wa-chevron {
     transform: rotate(45deg);
   }
-}
 
-@keyframes wa-fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes wa-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-8px);
-  }
-}
-
-@keyframes wa-flow {
-  0% {
-    left: -30%;
+  /* Hero conversation: the page's one orchestrated motion. It waits until
+     the card is on screen (PlayWhenVisible), then each step reveals after the
+     previous one. Reduced-motion users get the finished thread at once. */
+  [data-chat='armed'] .chat-step {
     opacity: 0;
   }
-  20%,
-  75% {
-    opacity: 1;
-  }
-  100% {
-    left: 100%;
-    opacity: 0;
-  }
-}
 
-@keyframes wa-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.24);
+  [data-chat='armed'] .chat-typing {
+    display: none;
   }
-  50% {
-    box-shadow: 0 0 0 8px rgb(16 185 129 / 0);
+
+  [data-chat='play'] .chat-step {
+    animation: chat-pop 360ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+
+  [data-chat='play'] .chat-typing {
+    animation: chat-typing-life 1400ms ease both;
+  }
+
+  [data-chat='play'] .chat-typing span {
+    animation: chat-dot 900ms ease-in-out infinite;
+  }
+
+  [data-chat='play'] .chat-typing span:nth-child(2) {
+    animation-delay: 150ms;
+  }
+
+  [data-chat='play'] .chat-typing span:nth-child(3) {
+    animation-delay: 300ms;
+  }
+
+  [data-chat='play'] .tick-read {
+    animation: tick-read 300ms ease both;
   }
 }
 
@@ -141,5 +148,75 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes chat-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes chat-typing-life {
+  0% {
+    opacity: 0;
+    max-height: 0;
+  }
+  15%,
+  80% {
+    opacity: 1;
+    max-height: 3rem;
+  }
+  100% {
+    opacity: 0;
+    max-height: 0;
+    margin: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
+@keyframes chat-dot {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes tick-read {
+  from {
+    color: theme('colors.ink.mute');
+  }
+  to {
+    color: theme('colors.leaf.DEFAULT');
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+
+  .chat-typing {
+    display: none;
+  }
+
+  [data-chat='armed'] .chat-step {
+    opacity: 1;
   }
 }

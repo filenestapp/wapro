@@ -1,9 +1,8 @@
 import Link from 'next/link';
-import {useLocale} from 'next-intl';
 import type {Metadata} from 'next';
-import {createPageMetadata} from '@/lib/seo';
+import {setRequestLocale} from 'next-intl/server';
+import {CHROME_WEB_STORE_URL, createPageMetadata} from '@/lib/seo';
 import {
-  ArrowRight,
   Boxes,
   Braces,
   CheckCircle2,
@@ -71,52 +70,52 @@ const steps = [
   ['Use in chat', 'Trigger the action from WhatsApp Web when the context is freshest.'],
 ];
 
-export default function PluginsPage() {
-  const locale = useLocale();
+export default async function PluginsPage({params}: {params: Promise<{locale: string}>}) {
+  const {locale} = await params;
+  setRequestLocale(locale);
 
   return (
-    <div className="bg-[#f7f8f5] text-slate-950">
-      <section className="border-b border-slate-200 bg-[#fbfcf8] px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
+    <div className="bg-paper text-ink">
+      <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
           <div>
-            <p className="wa-animate-in text-sm font-semibold uppercase tracking-wide text-emerald-700">Plugins</p>
-            <h1 className="wa-animate-in wa-animate-delay-1 mt-4 max-w-4xl text-5xl font-semibold leading-[1.04] tracking-normal text-slate-950 sm:text-6xl">
+            <p className="font-display text-lg font-bold text-grape-700">Plugins</p>
+            <h1 className="mt-4 max-w-4xl text-h1 font-extrabold tracking-[-0.02em] text-ink">
               Add your own actions to WhatsApp Web
             </h1>
-            <p className="wa-animate-in wa-animate-delay-2 mt-6 max-w-2xl text-lg leading-8 text-slate-600">
+            <p className="mt-6 max-w-2xl text-lg leading-8 text-ink-soft">
               WA Pro plugins place webhook-powered actions inside WhatsApp chats, with scope, position, credentials, and workflow behavior you control.
             </p>
-            <div className="wa-animate-in wa-animate-delay-3 mt-8 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <a
-                href="https://chromewebstore.google.com"
+                href={CHROME_WEB_STORE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 text-base font-semibold text-white transition hover:bg-emerald-700"
+                className="btn-primary"
               >
                 Install WA Pro
-                <ArrowRight className="h-4 w-4" />
               </a>
               <Link
                 href={`/${locale}/features`}
-                className="inline-flex h-12 items-center justify-center rounded-lg border border-slate-300 bg-white px-5 text-base font-semibold text-slate-900 transition hover:border-slate-400 hover:bg-slate-50"
+                className="btn-secondary"
               >
                 See core features
               </Link>
             </div>
           </div>
-          <div className="wa-animate-in wa-animate-delay-2 rounded-[8px] border border-slate-200 bg-white p-4 shadow-2xl shadow-slate-900/10">
-            <div className="rounded-[6px] bg-slate-950 p-5 text-white">
+          <div className="rounded-panel border border-line bg-white p-4 shadow-window">
+            <div className="rounded-[1.25rem] bg-ink p-5 text-white">
               <div className="mb-6 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-emerald-400 text-slate-950">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-panel bg-sun text-ink">
                     <PlugZap className="h-5 w-5" />
                   </div>
                   <div>
                     <p className="font-semibold">Chat plugin</p>
-                    <p className="text-sm text-slate-400">Webhook action beside WhatsApp context</p>
+                    <p className="text-sm text-grape-200">Webhook action beside WhatsApp context</p>
                   </div>
                 </div>
-                <span className="rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-medium text-emerald-200">Active</span>
+                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-mint-strong">Active</span>
               </div>
               <div className="grid gap-3">
                 {[
@@ -125,8 +124,8 @@ export default function PluginsPage() {
                   ['Credential', 'Operations API token'],
                   ['Action', 'Fetch account status'],
                 ].map(([title, value]) => (
-                  <div key={title} className="flex items-center justify-between gap-4 rounded-[6px] bg-white p-3 text-slate-950">
-                    <span className="text-sm font-medium text-slate-500">{title}</span>
+                  <div key={title} className="flex items-center justify-between gap-4 rounded-[1.25rem] bg-white p-3 text-ink">
+                    <span className="text-sm font-medium text-ink-mute">{title}</span>
                     <span className="text-sm font-semibold">{value}</span>
                   </div>
                 ))}
@@ -136,11 +135,11 @@ export default function PluginsPage() {
         </div>
       </section>
 
-      <section className="border-b border-slate-200 bg-white px-4 py-20 sm:px-6 lg:px-8">
+      <section className="border-b border-line bg-white px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-3xl">
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Integration layer</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-normal text-slate-950 sm:text-4xl">
+            <p className="font-display text-lg font-bold text-grape-700">Integration layer</p>
+            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
               Small chat actions with real operational reach
             </h2>
           </div>
@@ -148,16 +147,16 @@ export default function PluginsPage() {
             {capabilities.map((capability) => {
               const Icon = capability.icon;
               return (
-                <article key={capability.title} className="wa-card-motion rounded-[8px] border border-slate-200 bg-[#fbfcf8] p-6">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-emerald-50 text-emerald-700">
+                <article key={capability.title} className="rounded-panel border border-line bg-paper p-6">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-panel bg-grape-50 text-grape-700">
                     <Icon className="h-5 w-5" />
                   </div>
-                  <h3 className="mt-5 text-lg font-semibold text-slate-950">{capability.title}</h3>
-                  <p className="mt-3 leading-7 text-slate-600">{capability.description}</p>
+                  <h3 className="mt-5 text-lg font-semibold text-ink">{capability.title}</h3>
+                  <p className="mt-3 leading-7 text-ink-soft">{capability.description}</p>
                   <ul className="mt-5 space-y-2">
                     {capability.points.map((point) => (
-                      <li key={point} className="flex gap-2 text-sm text-slate-700">
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <li key={point} className="flex gap-2 text-sm text-ink-soft">
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-leaf" />
                         {point}
                       </li>
                     ))}
@@ -169,68 +168,67 @@ export default function PluginsPage() {
         </div>
       </section>
 
-      <section className="border-b border-slate-200 bg-[#f7f8f5] px-4 py-20 sm:px-6 lg:px-8">
+      <section className="border-b border-line bg-paper px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.85fr_1.15fr]">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Use cases</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-normal text-slate-950 sm:text-4xl">
+            <p className="font-display text-lg font-bold text-grape-700">Use cases</p>
+            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
               Bring external systems into the moment of conversation
             </h2>
-            <p className="mt-5 text-lg leading-8 text-slate-600">
+            <p className="mt-5 text-lg leading-8 text-ink-soft">
               Plugins work best when users need an action or record while looking at a specific WhatsApp contact or group.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {useCases.map(([title, description]) => (
-              <article key={title} className="wa-card-motion rounded-[8px] border border-slate-200 bg-white p-6">
-                <DatabaseZap className="h-5 w-5 text-emerald-700" />
-                <h3 className="mt-4 text-lg font-semibold text-slate-950">{title}</h3>
-                <p className="mt-2 leading-7 text-slate-600">{description}</p>
+              <article key={title} className="rounded-panel border border-line bg-white p-6">
+                <DatabaseZap className="h-5 w-5 text-grape-700" />
+                <h3 className="mt-4 text-lg font-semibold text-ink">{title}</h3>
+                <p className="mt-2 leading-7 text-ink-soft">{description}</p>
               </article>
             ))}
           </div>
         </div>
       </section>
 
-      <section className="border-b border-slate-200 bg-white px-4 py-20 sm:px-6 lg:px-8">
+      <section className="border-b border-line bg-white px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-3xl">
-            <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">How it works</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-normal text-slate-950 sm:text-4xl">
+            <p className="font-display text-lg font-bold text-grape-700">How it works</p>
+            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
               Four steps from webhook to chat-side action
             </h2>
           </div>
           <div className="mt-10 grid gap-3 md:grid-cols-4">
             {steps.map(([title, description], index) => (
-              <article key={title} className="wa-flow-line rounded-[8px] border border-slate-200 bg-[#fbfcf8] p-5">
-                <span className="text-sm font-semibold text-emerald-700">0{index + 1}</span>
-                <h3 className="mt-4 text-lg font-semibold text-slate-950">{title}</h3>
-                <p className="mt-2 leading-7 text-slate-600">{description}</p>
+              <article key={title} className="rounded-panel border border-line bg-paper p-5">
+                <span className="text-sm font-semibold text-grape-700">0{index + 1}</span>
+                <h3 className="mt-4 text-lg font-semibold text-ink">{title}</h3>
+                <p className="mt-2 leading-7 text-ink-soft">{description}</p>
               </article>
             ))}
           </div>
         </div>
       </section>
 
-      <section className="bg-slate-950 px-4 py-20 text-white sm:px-6 lg:px-8">
+      <section className="bg-grape-600 px-4 py-20 text-white sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[1fr_auto] lg:items-center">
           <div>
-            <div className="flex items-center gap-3 text-emerald-300">
+            <div className="flex items-center gap-3 text-mint-strong">
               <Boxes className="h-5 w-5" />
-              <p className="text-sm font-semibold uppercase tracking-wide">Extend WA Pro</p>
+              <p className="font-display text-lg font-bold text-grape-100">Extend WA Pro</p>
             </div>
-            <h2 className="mt-3 max-w-3xl text-4xl font-semibold tracking-normal sm:text-5xl">
+            <h2 className="mt-3 max-w-3xl text-h2 font-extrabold tracking-[-0.015em]">
               Make WhatsApp Web the front end for the actions your team already runs
             </h2>
           </div>
           <a
-            href="https://chromewebstore.google.com"
+            href={CHROME_WEB_STORE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-5 text-base font-semibold text-slate-950 transition hover:bg-emerald-400"
+            className="btn bg-white text-grape-700 hover:bg-grape-50"
           >
             Install WA Pro
-            <ArrowRight className="h-4 w-4" />
           </a>
         </div>
       </section>

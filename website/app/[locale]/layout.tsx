@@ -1,5 +1,5 @@
 import {NextIntlClientProvider} from 'next-intl';
-import {getMessages, getTranslations} from 'next-intl/server';
+import {getMessages, getTranslations, setRequestLocale} from 'next-intl/server';
 import {notFound} from 'next/navigation';
 import {routing} from '@/i18n/routing';
 import '../globals.css';
@@ -98,6 +98,10 @@ export default async function LocaleLayout({
     notFound();
   }
 
+  // Static export has no middleware, so tell next-intl which locale this
+  // render is for; server components below read it.
+  setRequestLocale(locale);
+
   // Providing all messages to the client
   // side is the easiest way to get started
   const messages = await getMessages({locale});
@@ -107,16 +111,20 @@ export default async function LocaleLayout({
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+        <link href="https://fonts.googleapis.com/css2?family=Gabarito:wght@500;700;800&family=Onest:wght@400;500;600&display=swap" rel="stylesheet" />
+        <noscript dangerouslySetInnerHTML={{__html: "<style>[data-chat] .chat-step{opacity:1}</style>"}} />
       </head>
       <body className="antialiased">
+        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:font-semibold">
+          {locale === 'zh' ? '跳到正文' : locale === 'es' ? 'Ir al contenido' : locale === 'pt' ? 'Ir para o conteúdo' : 'Skip to content'}
+        </a>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{__html: JSON.stringify(siteStructuredData)}}
         />
         <NextIntlClientProvider locale={locale} messages={messages}>
           <Header />
-          <main className="min-h-screen">
+          <main id="main" className="min-h-screen">
             {children}
           </main>
           <Footer />

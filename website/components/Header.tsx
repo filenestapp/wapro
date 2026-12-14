@@ -1,126 +1,105 @@
 'use client';
 
-import {useTranslations} from 'next-intl';
-import {useLocale} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import Link from 'next/link';
-import {ArrowRight, Menu, X} from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {usePathname} from 'next/navigation';
+import {Menu, X} from 'lucide-react';
+import {useEffect, useState} from 'react';
 import LanguageSwitcher from './LanguageSwitcher';
+import BrandMark from './BrandMark';
+import {CHROME_WEB_STORE_URL} from '@/lib/seo';
 
 export default function Header() {
   const t = useTranslations('nav');
+  const tCta = useTranslations('homeCta');
   const locale = useLocale();
+  const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const downloadPageHref = `/${locale}/download#recommended-download`;
-  const [installHref, setInstallHref] = useState(downloadPageHref);
 
-  const navigation = useMemo(() => [
+  const navigation = [
     {name: t('features'), href: `/${locale}/features`},
     {name: t('pricing'), href: `/${locale}/pricing`},
     {name: t('plugins'), href: `/${locale}/plugins`},
     {name: t('download'), href: `/${locale}/download`},
-  ], [t, locale]);
+  ];
 
   useEffect(() => {
-    const platform = navigator.platform.toLowerCase();
-    const userAgent = navigator.userAgent.toLowerCase();
-    const selectedPlatform =
-      platform.includes('win') || userAgent.includes('windows')
-        ? 'windows'
-        : platform.includes('mac') ||
-            userAgent.includes('macintosh') ||
-            userAgent.includes('mac os')
-          ? 'mac'
-          : '';
-
-    setInstallHref(
-      selectedPlatform
-        ? `/${locale}/download?platform=${selectedPlatform}#recommended-download`
-        : downloadPageHref,
-    );
-  }, [downloadPageHref]);
+    setMobileMenuOpen(false);
+  }, [pathname]);
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-slate-200 bg-[#fbfcf8]/95 backdrop-blur supports-[backdrop-filter]:bg-[#fbfcf8]/80">
-      <nav className="container mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex h-16 items-center justify-between">
-          {/* Logo */}
-          <div className="flex items-center">
-            <Link href={`/${locale}`} className="flex items-center space-x-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600">
-                <span className="text-lg font-bold text-white">W</span>
-              </div>
-              <span className="text-xl font-semibold text-slate-950">Wapro.ai</span>
-            </Link>
-          </div>
+    <header className="sticky top-0 z-50 w-full border-b border-line/70 bg-paper/90 backdrop-blur supports-[backdrop-filter]:bg-paper/75">
+      <nav className="mx-auto flex h-[4.5rem] max-w-6xl items-center justify-between px-5 sm:px-8" aria-label="Main">
+        <Link href={`/${locale}`} className="rounded-full" aria-label="WA Pro">
+          <BrandMark />
+        </Link>
 
-          {/* Desktop Navigation */}
-          <div className="hidden md:flex md:items-center md:space-x-6">
-            {navigation.map((item) => (
+        <div className="hidden items-center gap-1 md:flex">
+          {navigation.map((item) => {
+            const active = pathname?.startsWith(item.href);
+            return (
               <Link
                 key={item.href}
                 href={item.href}
-                className="text-sm font-medium text-gray-700 hover:text-brand-primary transition-colors"
+                aria-current={active ? 'page' : undefined}
+                className={`rounded-full px-4 py-2 text-[0.9375rem] font-medium transition-colors hover:bg-grape-50 hover:text-grape-700 ${
+                  active ? 'bg-white text-grape-700' : 'text-ink-soft'
+                }`}
               >
                 {item.name}
               </Link>
-            ))}
-            <LanguageSwitcher />
-            <a
-              href={installHref}
-              className="ml-2 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-700"
-            >
-              {t('install')}
-              <ArrowRight className="h-4 w-4" />
-            </a>
-          </div>
-
-          {/* Mobile menu button */}
-          <div className="flex md:hidden">
-            <button
-              type="button"
-              className="inline-flex items-center justify-center rounded-md p-2 text-gray-700 hover:bg-gray-100 hover:text-brand-primary"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            >
-              <span className="sr-only">Open main menu</span>
-              {mobileMenuOpen ? (
-                <X className="h-6 w-6" aria-hidden="true" />
-              ) : (
-                <Menu className="h-6 w-6" aria-hidden="true" />
-              )}
-            </button>
-          </div>
+            );
+          })}
+          <LanguageSwitcher />
+          <a
+            href={CHROME_WEB_STORE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary btn-sm ml-2"
+          >
+            {t('install')}
+          </a>
         </div>
 
-        {/* Mobile menu */}
-        {mobileMenuOpen && (
-          <div className="md:hidden">
-            <div className="space-y-1 pb-3 pt-2">
-              {navigation.map((item) => (
+        <button
+          type="button"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-grape-50 md:hidden"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="mobile-menu"
+          onClick={() => setMobileMenuOpen((open) => !open)}
+        >
+          <span className="sr-only">{mobileMenuOpen ? t('closeMenu') : t('menu')}</span>
+          {mobileMenuOpen ? <X className="h-6 w-6" aria-hidden="true" /> : <Menu className="h-6 w-6" aria-hidden="true" />}
+        </button>
+      </nav>
+
+      {mobileMenuOpen && (
+        <div id="mobile-menu" className="border-t border-line/70 bg-paper px-5 pb-6 pt-3 md:hidden">
+          <ul className="space-y-1">
+            {navigation.map((item) => (
+              <li key={item.href}>
                 <Link
-                  key={item.href}
                   href={item.href}
-                  className="block px-3 py-2 text-base font-medium text-gray-700 hover:bg-gray-50 hover:text-brand-primary"
-                  onClick={() => setMobileMenuOpen(false)}
+                  className="block rounded-2xl px-4 py-3 font-display text-lg font-bold text-ink hover:bg-white"
                 >
                   {item.name}
                 </Link>
-              ))}
-              <div className="px-3 py-2">
-                <LanguageSwitcher />
-              </div>
-              <a
-                href={installHref}
-                className="mx-3 mt-2 flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-base font-semibold text-white hover:bg-emerald-700"
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                {t('install')}
-                <ArrowRight className="h-4 w-4" />
-              </a>
-            </div>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 px-2">
+            <LanguageSwitcher />
           </div>
-        )}
-      </nav>
+          <div className="mt-4 grid gap-3">
+            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary">
+              {tCta('installExtension')}
+            </a>
+            <Link href={`/${locale}/download`} className="btn-secondary">
+              {tCta('downloadDesktop')}
+            </Link>
+          </div>
+        </div>
+      )}
     </header>
   );
 }
