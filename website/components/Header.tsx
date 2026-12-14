@@ -28,7 +28,7 @@ export default function Header() {
   }, [pathname]);
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-line/70 bg-paper/90 backdrop-blur supports-[backdrop-filter]:bg-paper/75">
+    <header className="sticky top-0 z-50 w-full border-b border-line/70 bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70">
       <nav className="mx-auto flex h-[4.5rem] max-w-6xl items-center justify-between px-5 sm:px-8" aria-label="Main">
         <Link href={`/${locale}`} className="rounded-full" aria-label="WA Pro">
           <BrandMark />
@@ -43,7 +43,7 @@ export default function Header() {
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
                 className={`rounded-full px-4 py-2 text-[0.9375rem] font-medium transition-colors hover:bg-grape-50 hover:text-grape-700 ${
-                  active ? 'bg-white text-grape-700' : 'text-ink-soft'
+                  active ? 'bg-paper text-ink' : 'text-ink-soft'
                 }`}
               >
                 {item.name}
@@ -74,7 +74,7 @@ export default function Header() {
       </nav>
 
       {mobileMenuOpen && (
-        <div id="mobile-menu" className="border-t border-line/70 bg-paper px-5 pb-6 pt-3 md:hidden">
+        <div id="mobile-menu" className="border-t border-line/70 bg-white px-5 pb-6 pt-3 md:hidden">
           <ul className="space-y-1">
             {navigation.map((item) => (
               <li key={item.href}>

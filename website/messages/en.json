@@ -408,55 +408,6 @@
       "lead": "WA Pro adds contacts, bulk messages, AI replies and follow-ups to WhatsApp Web, so a small team can answer every customer without losing track.",
       "note": "Free to install. Works in Chrome, or as a desktop app for Windows and macOS."
     },
-    "demo": {
-      "label": "Example conversation in WhatsApp Web with WA Pro",
-      "contact": "Maya",
-      "status": "online",
-      "incoming": "Hi! Is the blue tote still in stock? Can it ship to Cebu this week?",
-      "panel": "WA Pro",
-      "suggestion": "Suggested reply",
-      "reply": "Yes, 2 left in blue! Cebu delivery takes 2 to 3 days. Shall I reserve one for you?",
-      "send": "Send",
-      "tag": "Tagged as hot lead",
-      "time": "10:42"
-    },
-    "tour": {
-      "title": "Everything your chat list is missing",
-      "intro": "Pick a tool to see how it looks inside WhatsApp.",
-      "listLabel": "WA Pro tools",
-      "items": {
-        "replies": {
-          "title": "Smart replies",
-          "preview": "AI drafts and translation in the chat",
-          "body": "Get a suggested answer based on the conversation and your knowledge base, translate both ways, and send it with one click."
-        },
-        "bulk": {
-          "title": "Bulk messages",
-          "preview": "Personal broadcasts on a schedule",
-          "body": "Pick a group of contacts, add their names and a photo or catalog, and schedule the send. Each person gets a slightly different text."
-        },
-        "contacts": {
-          "title": "Contacts and tags",
-          "preview": "Every customer, sorted",
-          "body": "Sync your WhatsApp contacts, tag them by stage or interest, import and export CSV files, and pull members out of groups."
-        },
-        "workflows": {
-          "title": "Workflows",
-          "preview": "Connect WhatsApp to your other tools",
-          "body": "Send chats to webhooks, n8n or Zoho CRM, and bring the results back into the conversation."
-        },
-        "knowledge": {
-          "title": "Knowledge base",
-          "preview": "Answers your team can reuse",
-          "body": "Save product details, prices and policies once. Replies and AI suggestions use them every time."
-        },
-        "stats": {
-          "title": "Dashboard",
-          "preview": "See what is working",
-          "body": "Track messages sent, replies, campaigns and call logs for each teammate."
-        }
-      }
-    },
     "apps": {
       "title": "Use it in Chrome or on the desktop",
       "intro": "Same features, same account. Pick whichever fits how your team works.",
@@ -492,19 +443,23 @@
       "title": "Made for teams that sell on WhatsApp",
       "shops": {
         "title": "Online shops",
-        "body": "Answer product questions fast, send restock alerts and follow up on abandoned orders."
+        "body": "Answer product questions fast, send restock alerts and follow up on abandoned orders.",
+        "sample": "Good news! The linen dress is back in size M. Want me to hold one for you?"
       },
       "services": {
         "title": "Service businesses",
-        "body": "Confirm bookings, send reminders and keep each customer's history in one place."
+        "body": "Confirm bookings, send reminders and keep each customer's history in one place.",
+        "sample": "Reminder: your appointment is tomorrow at 3 PM. Reply 1 to confirm."
       },
       "sales": {
         "title": "Sales teams",
-        "body": "Tag leads by stage, schedule follow-ups and see who replied."
+        "body": "Tag leads by stage, schedule follow-ups and see who replied.",
+        "sample": "Hi Daniel, following up on Tuesday's quote. Any questions I can answer?"
       },
       "schools": {
         "title": "Schools and agencies",
-        "body": "Message parents or clients in their own language and manage group members."
+        "body": "Message parents or clients in their own language and manage group members.",
+        "sample": "Dear parents, the class trip is on Friday. Please return the form by Wednesday."
       }
     },
     "closing": {
@@ -512,6 +467,94 @@
       "body": "Install for free. Upgrade when your team needs bulk messages, AI and workflows.",
       "pricing": "Compare plans",
       "privacy": "Contacts, templates and settings are saved in your browser first, then synced to your WA Pro workspace."
+    },
+    "scene": {
+      "label": "Example: WhatsApp Web with the WA Pro panel open",
+      "search": "Search chats",
+      "chats": {
+        "maya": {
+          "preview": "Is the blue tote still in stock?",
+          "time": "10:42"
+        },
+        "ravi": {
+          "preview": "Thanks, payment sent",
+          "time": "10:15"
+        },
+        "ana": {
+          "preview": "Can I change the size?",
+          "time": "09:58"
+        },
+        "lumi": {
+          "preview": "Order #2041 is ready",
+          "time": "Yesterday"
+        },
+        "budi": {
+          "preview": "Do you deliver on Sunday?",
+          "time": "Yesterday"
+        }
+      },
+      "status": "online",
+      "composer": "Type a message",
+      "translate": "Translate",
+      "aiReply": "AI reply",
+      "suggestion": "Suggested reply",
+      "send": "Send",
+      "sent": "Sent",
+      "customer": "Customer",
+      "tag1": "Hot lead",
+      "tag2": "Cebu",
+      "tag3": "Tote bags",
+      "note": "Asked about the blue tote. Follow up on Friday if there is no order.",
+      "followUp": "Follow-up",
+      "followUpTime": "Friday, 10:00",
+      "incoming": "Hi! Is the blue tote still in stock? Can it ship to Cebu this week?",
+      "reply": "Yes, 2 left in blue! Cebu delivery takes 2 to 3 days. Shall I reserve one for you?",
+      "today": "Today",
+      "catalog": "New tote colors just arrived!",
+      "product": "Woven tote",
+      "price": "₱1,450"
+    },
+    "features": {
+      "title": "Everything your chat list is missing",
+      "intro": "WA Pro sits inside WhatsApp Web, so your team keeps working where the customers already are.",
+      "replies": {
+        "title": "Smart replies and translation",
+        "body": "Get a suggested answer from the conversation and your knowledge base. Read and reply in any language.",
+        "from": "Vocês entregam em Cebu no sábado?",
+        "to": "Do you deliver to Cebu on Saturday?",
+        "translated": "Translated from Portuguese",
+        "suggested": "Yes, we deliver to Cebu on Saturdays before 6 PM."
+      },
+      "bulk": {
+        "title": "Personal bulk messages",
+        "body": "Send to a list with each person's name, a photo or a catalog, on a schedule.",
+        "template": "Hi {name}, your favorite print is back in stock.",
+        "scheduled": "Sends Tuesday at 09:00"
+      },
+      "contacts": {
+        "title": "Contacts and tags",
+        "body": "Sort every customer by stage or interest. Import, export and pull members from groups.",
+        "tags": "VIP|New lead|Paid|Follow up|Wholesale|Cebu"
+      },
+      "workflows": {
+        "title": "Workflows",
+        "body": "Send chats to webhooks, n8n or Zoho CRM and bring the result back.",
+        "trigger": "New message",
+        "done": "Reply sent"
+      },
+      "knowledge": {
+        "title": "Knowledge base",
+        "body": "Save prices and policies once. Replies and AI use them every time.",
+        "q": "How long is delivery to Cebu?",
+        "a": "2 to 3 business days by courier.",
+        "source": "From your shipping policy"
+      },
+      "stats": {
+        "title": "Team dashboard",
+        "body": "See messages sent, replies, campaigns and call logs for each teammate.",
+        "label": "Replies this week",
+        "days": "Mon|Tue|Wed|Thu|Fri|Sat|Sun"
+      }
     }
   }
 }

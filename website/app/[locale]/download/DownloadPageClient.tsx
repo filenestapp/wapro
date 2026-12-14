@@ -188,7 +188,7 @@ export default function DownloadPageClient() {
             <Sparkles className="h-4 w-4" />
             {t('eyebrow')}
           </div>
-          <h1 className="mx-auto mt-6 max-w-4xl text-balance text-h1 font-extrabold tracking-[-0.02em]">
+          <h1 className="mx-auto mt-6 max-w-4xl text-balance text-h1 font-bold tracking-[-0.035em]">
             {t('title')}
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-ink-soft">
@@ -296,10 +296,7 @@ export default function DownloadPageClient() {
           <div className="mt-16">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="font-display text-lg font-bold text-grape-700">
-                  {t('archiveEyebrow')}
-                </p>
-                <h2 className="mt-2 text-3xl font-semibold">{t('archiveTitle')}</h2>
+                <h2 className="text-3xl font-semibold">{t('archiveTitle')}</h2>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-soft">
                   {t('archiveDescription')}
                 </p>

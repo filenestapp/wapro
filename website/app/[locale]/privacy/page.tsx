@@ -103,8 +103,7 @@ export default function PrivacyPage() {
       <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
           <div >
-            <p className="font-display text-lg font-bold text-grape-700">Legal</p>
-            <h1 className="mt-4 text-h1 font-extrabold tracking-[-0.02em] text-ink">
+            <h1 className="text-h1 font-bold tracking-[-0.035em] text-ink">
               Privacy Policy
             </h1>
           </div>
@@ -132,8 +131,7 @@ export default function PrivacyPage() {
       <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.82fr_1.18fr] lg:items-center">
           <div >
-            <p className="font-display text-lg font-bold text-grape-700">Data flow</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Understand privacy by workflow, not legal paragraphs.
             </h2>
             <p className="mt-5 text-lg leading-8 text-ink-soft">

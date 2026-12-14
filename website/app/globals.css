@@ -8,15 +8,21 @@
   }
 
   body {
-    @apply bg-paper font-sans text-body text-ink;
-    font-feature-settings: "ss01";
+    @apply bg-white font-sans text-body text-ink;
   }
 
   h1,
   h2,
   h3 {
     @apply font-display;
+    font-optical-sizing: auto;
     text-wrap: balance;
+  }
+
+  /* Chinese headings: break at punctuation, not mid-phrase. */
+  :lang(zh) :is(h1, h2, h3) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
   }
 
   :focus-visible {
@@ -31,34 +37,20 @@
 }
 
 @layer components {
-  /* Buttons: pills, so they never read as chat bubbles. */
   .btn {
-    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 font-display text-[1.0625rem] font-bold tracking-[0.005em] transition-colors;
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 text-[1rem] font-semibold transition-colors;
   }
 
   .btn-primary {
-    @apply btn bg-grape-600 text-white hover:bg-grape-700;
+    @apply btn bg-grape-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(22,19,43,0.2)] hover:bg-grape-700;
   }
 
   .btn-secondary {
-    @apply btn border-2 border-ink/15 bg-white text-ink hover:border-grape-600 hover:text-grape-700;
+    @apply btn border border-line bg-white text-ink shadow-tile hover:border-ink/25;
   }
 
   .btn-sm {
     @apply min-h-10 px-4 text-[0.9375rem];
-  }
-
-  /* Chat bubbles: one tail corner, like a messaging app. */
-  .bubble-in {
-    @apply rounded-bubble rounded-tl-md bg-white px-4 py-2.5 text-ink shadow-bubble;
-  }
-
-  .bubble-out {
-    @apply rounded-bubble rounded-tr-md bg-mint px-4 py-2.5 text-ink shadow-bubble;
-  }
-
-  .badge-unread {
-    @apply inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-sun px-1.5 font-display text-sm font-bold text-ink;
   }
 
   .prose-legal h2 {
@@ -104,39 +96,19 @@
     transform: rotate(45deg);
   }
 
-  /* Hero conversation: the page's one orchestrated motion. It waits until
-     the card is on screen (PlayWhenVisible), then each step reveals after the
-     previous one. Reduced-motion users get the finished thread at once. */
-  [data-chat='armed'] .chat-step {
-    opacity: 0;
+  /* Hero scene: the page's one orchestrated moment. The scene is complete
+     on first paint; after a beat the suggested reply is sent, so the reply
+     bubble lands in the chat and the button confirms it. */
+  .scene-sent-bubble {
+    animation: scene-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.15) 1600ms both;
   }
 
-  [data-chat='armed'] .chat-typing {
-    display: none;
+  .scene-send-label {
+    animation: scene-out 200ms ease 1450ms both;
   }
 
-  [data-chat='play'] .chat-step {
-    animation: chat-pop 360ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
-  }
-
-  [data-chat='play'] .chat-typing {
-    animation: chat-typing-life 1400ms ease both;
-  }
-
-  [data-chat='play'] .chat-typing span {
-    animation: chat-dot 900ms ease-in-out infinite;
-  }
-
-  [data-chat='play'] .chat-typing span:nth-child(2) {
-    animation-delay: 150ms;
-  }
-
-  [data-chat='play'] .chat-typing span:nth-child(3) {
-    animation-delay: 300ms;
-  }
-
-  [data-chat='play'] .tick-read {
-    animation: tick-read 300ms ease both;
+  .scene-sent-label {
+    animation: scene-in 240ms ease 1600ms both;
   }
 }
 
@@ -151,10 +123,10 @@
   }
 }
 
-@keyframes chat-pop {
+@keyframes scene-land {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.96);
+    transform: translateY(14px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -162,43 +134,18 @@
   }
 }
 
-@keyframes chat-typing-life {
-  0% {
+@keyframes scene-out {
+  to {
     opacity: 0;
-    max-height: 0;
-  }
-  15%,
-  80% {
-    opacity: 1;
-    max-height: 3rem;
-  }
-  100% {
-    opacity: 0;
-    max-height: 0;
-    margin: 0;
-    padding-top: 0;
-    padding-bottom: 0;
   }
 }
 
-@keyframes chat-dot {
-  0%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.4;
-  }
-  50% {
-    transform: translateY(-3px);
-    opacity: 1;
-  }
-}
-
-@keyframes tick-read {
+@keyframes scene-in {
   from {
-    color: theme('colors.ink.mute');
+    opacity: 0;
   }
   to {
-    color: theme('colors.leaf.DEFAULT');
+    opacity: 1;
   }
 }
 
@@ -210,13 +157,5 @@
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
-  }
-
-  .chat-typing {
-    display: none;
-  }
-
-  [data-chat='armed'] .chat-step {
-    opacity: 1;
   }
 }
