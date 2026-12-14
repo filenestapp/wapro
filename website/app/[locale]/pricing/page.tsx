@@ -99,8 +99,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
       />
       <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <div className="mx-auto max-w-4xl text-center">
-          <p className="font-display text-lg font-bold text-grape-700">Pricing</p>
-          <h1 className="mt-4 text-h1 font-extrabold tracking-[-0.02em] text-ink">
+          <h1 className="text-h1 font-bold tracking-[-0.035em] text-ink">
             Simple plans for serious WhatsApp Web work
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-ink-soft">
@@ -159,8 +158,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-paper px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[0.8fr_1.2fr]">
           <div>
-            <p className="font-display text-lg font-bold text-grape-700">What every plan includes</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Built around the real extension workflow
             </h2>
           </div>
@@ -184,8 +182,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-white px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl">
           <div className="text-center">
-            <p className="font-display text-lg font-bold text-grape-700">FAQ</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Questions before you install
             </h2>
           </div>
@@ -208,8 +205,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
       <section className="bg-grape-600 px-4 py-20 text-white sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[1fr_auto] lg:items-center">
           <div>
-            <p className="font-display text-lg font-bold text-grape-100">Start free</p>
-            <h2 className="mt-3 max-w-3xl text-h2 font-extrabold tracking-[-0.015em]">
+            <h2 className="max-w-3xl text-h2 font-bold tracking-[-0.03em]">
               Add WA Pro to WhatsApp Web today
             </h2>
           </div>

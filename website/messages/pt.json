@@ -366,55 +366,6 @@
       "lead": "O WA Pro adiciona contatos, mensagens em massa, respostas com IA e follow-ups ao WhatsApp Web, para que uma equipe pequena atenda cada cliente sem perder nada.",
       "note": "Instalação gratuita. Funciona no Chrome ou como app para desktop no Windows e macOS."
     },
-    "demo": {
-      "label": "Conversa de exemplo no WhatsApp Web com o WA Pro",
-      "contact": "Maya",
-      "status": "online",
-      "incoming": "Oi! Ainda tem a bolsa azul? Consegue chegar em Campinas esta semana?",
-      "panel": "WA Pro",
-      "suggestion": "Resposta sugerida",
-      "reply": "Tem sim, restam 2 na cor azul! A entrega para Campinas leva de 2 a 3 dias. Quer que eu separe uma?",
-      "send": "Enviar",
-      "tag": "Marcado como cliente quente",
-      "time": "10:42"
-    },
-    "tour": {
-      "title": "Tudo o que falta na sua lista de conversas",
-      "intro": "Escolha uma ferramenta para ver como ela aparece no WhatsApp.",
-      "listLabel": "Ferramentas do WA Pro",
-      "items": {
-        "replies": {
-          "title": "Respostas inteligentes",
-          "preview": "Rascunhos com IA e tradução na conversa",
-          "body": "Receba uma resposta sugerida com base na conversa e na sua base de conhecimento, traduza nos dois sentidos e envie com um clique."
-        },
-        "bulk": {
-          "title": "Mensagens em massa",
-          "preview": "Disparos personalizados e agendados",
-          "body": "Escolha um grupo de contatos, adicione os nomes e uma foto ou catálogo e agende o envio. Cada pessoa recebe um texto um pouco diferente."
-        },
-        "contacts": {
-          "title": "Contatos e etiquetas",
-          "preview": "Cada cliente no lugar certo",
-          "body": "Sincronize seus contatos do WhatsApp, etiquete por etapa ou interesse, importe e exporte CSV e extraia membros de grupos."
-        },
-        "workflows": {
-          "title": "Fluxos de trabalho",
-          "preview": "Conecte o WhatsApp às suas outras ferramentas",
-          "body": "Envie conversas para webhooks, n8n ou Zoho CRM e traga os resultados de volta para a conversa."
-        },
-        "knowledge": {
-          "title": "Base de conhecimento",
-          "preview": "Respostas que a equipe reutiliza",
-          "body": "Salve uma vez os dados de produtos, preços e políticas. As respostas e sugestões da IA usam essas informações sempre."
-        },
-        "stats": {
-          "title": "Painel",
-          "preview": "Veja o que está funcionando",
-          "body": "Acompanhe mensagens enviadas, respostas, campanhas e registros de chamadas de cada pessoa da equipe."
-        }
-      }
-    },
     "apps": {
       "title": "Use no Chrome ou no desktop",
       "intro": "Os mesmos recursos e a mesma conta. Escolha o que combina com o jeito da sua equipe.",
@@ -450,19 +401,23 @@
       "title": "Feito para equipes que vendem pelo WhatsApp",
       "shops": {
         "title": "Lojas online",
-        "body": "Responda rápido sobre produtos, avise quando o estoque voltar e acompanhe pedidos pendentes."
+        "body": "Responda rápido sobre produtos, avise quando o estoque voltar e acompanhe pedidos pendentes.",
+        "sample": "Boa notícia! O vestido de linho voltou no tamanho M. Quer que eu separe um?"
       },
       "services": {
         "title": "Empresas de serviços",
-        "body": "Confirme agendamentos, envie lembretes e mantenha o histórico de cada cliente em um só lugar."
+        "body": "Confirme agendamentos, envie lembretes e mantenha o histórico de cada cliente em um só lugar.",
+        "sample": "Lembrete: seu horário é amanhã às 15h. Responda 1 para confirmar."
       },
       "sales": {
         "title": "Equipes de vendas",
-        "body": "Etiquete leads por etapa, agende follow-ups e veja quem respondeu."
+        "body": "Etiquete leads por etapa, agende follow-ups e veja quem respondeu.",
+        "sample": "Oi Daniel, retomando o orçamento de terça. Posso ajudar com alguma dúvida?"
       },
       "schools": {
         "title": "Escolas e agências",
-        "body": "Fale com pais ou clientes no idioma deles e gerencie os membros dos grupos."
+        "body": "Fale com pais ou clientes no idioma deles e gerencie os membros dos grupos.",
+        "sample": "Queridas famílias, o passeio da turma é na sexta. Devolvam a autorização até quarta."
       }
     },
     "closing": {
@@ -470,6 +425,94 @@
       "body": "Instale grátis. Faça upgrade quando a equipe precisar de mensagens em massa, IA e fluxos.",
       "pricing": "Comparar planos",
       "privacy": "Contatos, modelos e configurações ficam primeiro no seu navegador e depois são sincronizados com o seu espaço do WA Pro."
+    },
+    "scene": {
+      "label": "Exemplo: WhatsApp Web com o painel do WA Pro aberto",
+      "search": "Buscar conversas",
+      "chats": {
+        "maya": {
+          "preview": "Ainda tem a bolsa azul?",
+          "time": "10:42"
+        },
+        "ravi": {
+          "preview": "Obrigado, pagamento feito",
+          "time": "10:15"
+        },
+        "ana": {
+          "preview": "Posso trocar o tamanho?",
+          "time": "09:58"
+        },
+        "lumi": {
+          "preview": "O pedido #2041 está pronto",
+          "time": "Ontem"
+        },
+        "budi": {
+          "preview": "Vocês entregam no domingo?",
+          "time": "Ontem"
+        }
+      },
+      "status": "online",
+      "composer": "Digite uma mensagem",
+      "translate": "Traduzir",
+      "aiReply": "Resposta IA",
+      "suggestion": "Resposta sugerida",
+      "send": "Enviar",
+      "sent": "Enviado",
+      "customer": "Cliente",
+      "tag1": "Cliente quente",
+      "tag2": "Campinas",
+      "tag3": "Bolsas",
+      "note": "Perguntou da bolsa azul. Retomar na sexta se não houver pedido.",
+      "followUp": "Follow-up",
+      "followUpTime": "Sexta, 10:00",
+      "incoming": "Oi! Ainda tem a bolsa azul? Consegue chegar em Campinas esta semana?",
+      "reply": "Tem sim, restam 2 na cor azul! A entrega para Campinas leva de 2 a 3 dias. Quer que eu separe uma?",
+      "today": "Hoje",
+      "catalog": "Chegaram cores novas da bolsa!",
+      "product": "Bolsa de palha",
+      "price": "R$ 189"
+    },
+    "features": {
+      "title": "Tudo o que falta na sua lista de conversas",
+      "intro": "O WA Pro fica dentro do WhatsApp Web, então a equipe trabalha onde os clientes já estão.",
+      "replies": {
+        "title": "Respostas inteligentes e tradução",
+        "body": "Receba uma resposta sugerida com base na conversa e na sua base de conhecimento. Leia e responda em qualquer idioma.",
+        "from": "¿Entregan en Campinas el sábado?",
+        "to": "Vocês entregam em Campinas no sábado?",
+        "translated": "Traduzido do espanhol",
+        "suggested": "Sim! Entregamos em Campinas aos sábados até as 18h."
+      },
+      "bulk": {
+        "title": "Mensagens em massa pessoais",
+        "body": "Envie para uma lista com o nome de cada pessoa, uma foto ou um catálogo, com agendamento.",
+        "template": "Oi {name}, sua estampa favorita voltou ao estoque.",
+        "scheduled": "Envia terça às 09:00"
+      },
+      "contacts": {
+        "title": "Contatos e etiquetas",
+        "body": "Organize cada cliente por etapa ou interesse. Importe, exporte e extraia membros de grupos.",
+        "tags": "VIP|Novo lead|Pago|Retomar|Atacado|Campinas"
+      },
+      "workflows": {
+        "title": "Fluxos de trabalho",
+        "body": "Envie conversas para webhooks, n8n ou Zoho CRM e traga o resultado de volta.",
+        "trigger": "Nova mensagem",
+        "done": "Resposta enviada"
+      },
+      "knowledge": {
+        "title": "Base de conhecimento",
+        "body": "Salve preços e políticas uma vez. As respostas e a IA usam sempre.",
+        "q": "Quanto tempo leva a entrega para Campinas?",
+        "a": "De 2 a 3 dias úteis por transportadora.",
+        "source": "Da sua política de entrega"
+      },
+      "stats": {
+        "title": "Painel da equipe",
+        "body": "Veja mensagens enviadas, respostas, campanhas e chamadas de cada pessoa.",
+        "label": "Respostas nesta semana",
+        "days": "Seg|Ter|Qua|Qui|Sex|Sáb|Dom"
+      }
     }
   }
 }

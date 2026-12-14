@@ -3,7 +3,6 @@ import type {Metadata} from 'next';
 import {setRequestLocale} from 'next-intl/server';
 import {CHROME_WEB_STORE_URL, createPageMetadata} from '@/lib/seo';
 import {
-  Boxes,
   Braces,
   CheckCircle2,
   DatabaseZap,
@@ -79,8 +78,7 @@ export default async function PluginsPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-paper px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
           <div>
-            <p className="font-display text-lg font-bold text-grape-700">Plugins</p>
-            <h1 className="mt-4 max-w-4xl text-h1 font-extrabold tracking-[-0.02em] text-ink">
+            <h1 className="max-w-4xl text-h1 font-bold tracking-[-0.035em] text-ink">
               Add your own actions to WhatsApp Web
             </h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-ink-soft">
@@ -138,8 +136,7 @@ export default async function PluginsPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-white px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-3xl">
-            <p className="font-display text-lg font-bold text-grape-700">Integration layer</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Small chat actions with real operational reach
             </h2>
           </div>
@@ -171,8 +168,7 @@ export default async function PluginsPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-paper px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.85fr_1.15fr]">
           <div>
-            <p className="font-display text-lg font-bold text-grape-700">Use cases</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Bring external systems into the moment of conversation
             </h2>
             <p className="mt-5 text-lg leading-8 text-ink-soft">
@@ -194,8 +190,7 @@ export default async function PluginsPage({params}: {params: Promise<{locale: st
       <section className="border-b border-line bg-white px-4 py-20 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-3xl">
-            <p className="font-display text-lg font-bold text-grape-700">How it works</p>
-            <h2 className="mt-3 text-h2 font-extrabold tracking-[-0.015em] text-ink">
+            <h2 className="text-h2 font-bold tracking-[-0.03em] text-ink">
               Four steps from webhook to chat-side action
             </h2>
           </div>
@@ -214,11 +209,7 @@ export default async function PluginsPage({params}: {params: Promise<{locale: st
       <section className="bg-grape-600 px-4 py-20 text-white sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[1fr_auto] lg:items-center">
           <div>
-            <div className="flex items-center gap-3 text-mint-strong">
-              <Boxes className="h-5 w-5" />
-              <p className="font-display text-lg font-bold text-grape-100">Extend WA Pro</p>
-            </div>
-            <h2 className="mt-3 max-w-3xl text-h2 font-extrabold tracking-[-0.015em]">
+            <h2 className="max-w-3xl text-h2 font-bold tracking-[-0.03em]">
               Make WhatsApp Web the front end for the actions your team already runs
             </h2>
           </div>
