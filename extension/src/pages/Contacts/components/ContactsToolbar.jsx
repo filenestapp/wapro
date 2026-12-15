@@ -175,7 +175,7 @@ const ContactsToolbar = ({
       </div>
 
       <div className="flex items-center gap-2">
-      <div className="wa-pro-no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+      <div className="wa-pro-no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
         <Chip active={!selectedTag} onClick={() => onSelectTag(null)}>{t('ctAllTags')}</Chip>
         {customTags.map((tag) => (
           <Chip key={tag} active={selectedTag === tag} onClick={() => onSelectTag(selectedTag === tag ? null : tag)}>

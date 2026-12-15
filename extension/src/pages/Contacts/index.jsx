@@ -571,15 +571,15 @@ const Contacts = ({ onPageChange }) => {
   const allFilteredSelected = filteredContacts.length > 0 && filteredContacts.every((c) => selectedContacts.has(c.id));
 
   return (
-    <div className="flex min-h-0 flex-1 bg-[#FAF9FF] dark:bg-gray-900">
-      <div className={`flex min-w-0 flex-1 flex-col ${activeContact ? 'hidden md:flex' : 'flex'}`}>
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-col gap-4 border-b border-gray-100 px-6 pb-4 pt-6 dark:border-gray-800">
-          <header className="flex flex-wrap items-center gap-3">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
               {t('ctTitle')}
               <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{contacts.length.toLocaleString()}</span>
             </h1>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-none items-center gap-2">
               <div className="relative" ref={ioMenuRef}>
                 <button
                   type="button"
@@ -833,8 +833,15 @@ const Contacts = ({ onPageChange }) => {
       </div>
 
       {activeContact && (
+        <div
+          className="absolute inset-0 z-20 bg-[#16132B]/20 xl:hidden"
+          onClick={() => setActiveId(null)}
+          aria-hidden="true"
+        />
+      )}
+      {activeContact && (
       <aside
-        className="flex min-h-0 w-full flex-none flex-col border-l border-gray-100 bg-white md:w-[340px] xl:w-[400px] dark:border-gray-800 dark:bg-gray-800"
+        className="absolute inset-y-0 right-0 z-30 flex w-[400px] max-w-full flex-col border-l border-gray-100 bg-white shadow-2xl xl:static xl:z-auto xl:flex-none xl:shadow-none dark:border-gray-800 dark:bg-gray-800"
         aria-label={t('ctDetails')}
       >
         <ContactDetail
@@ -847,6 +854,7 @@ const Contacts = ({ onPageChange }) => {
           canDelete={canDeleteContact}
           canSyncMessages={canSyncContacts}
           onClose={() => setActiveId(null)}
+          closeOnEscape={!editingContact && !showAddModal && !showGroupMembersModal && !showCsvConfirm}
           onOpenChat={(c) => handleSendMessage(c)}
           onAddToBulk={handleAddToBulk}
           onEdit={(c) => setEditingContact(c)}

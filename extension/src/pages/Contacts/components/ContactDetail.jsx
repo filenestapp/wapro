@@ -56,6 +56,7 @@ const ContactDetail = ({
   onSyncMessages,
   onCancelSync,
   onDelete,
+  closeOnEscape = true,
   t,
 }) => {
   const [historyTab, setHistoryTab] = useState('todos');
@@ -81,6 +82,17 @@ const ContactDetail = ({
   useEffect(() => {
     setMenuOpen(false);
   }, [contact?.id]);
+
+  // Escape closes the actions menu first, then the details.
+  useEffect(() => {
+    if (!contact || !onClose || !closeOnEscape) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || menuOpen) return;
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [contact, onClose, closeOnEscape, menuOpen]);
 
   if (!contact) {
     return (
@@ -191,7 +203,7 @@ const ContactDetail = ({
             type="button"
             onClick={onClose}
             aria-label={t('close')}
-            className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 md:hidden dark:hover:bg-gray-700"
+            className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
