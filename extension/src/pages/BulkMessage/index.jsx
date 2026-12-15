@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { BULK_PRESELECT_KEY } from '../Contacts/contactsModel';
 import { debugLogger } from '../../utils/debug';
-import { ChevronDown, ChevronUp, Pause, Play, X, Eye, Users } from 'lucide-react';
+import { Pause, Play, X, Eye } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
 import { usePrompt } from '../../hooks/usePrompt';
@@ -28,11 +28,13 @@ import { useContactFilters } from './hooks/useContactFilters';
 // import SendingRecoveryDialog from './components/SendingRecoveryDialog';
 
 // Import components
-import Header from './components/Header';
 import ContactSelectorOriginal from './components/ContactSelectorOriginal';
 import TemplateSelector from './components/TemplateSelector';
 import MessageEditor from './components/MessageEditor';
-import SendingControls from './components/SendingControls';
+import SendingControls, { SendingProgress } from './components/SendingControls';
+import BulkSteps from './components/BulkSteps';
+import ReviewStep from './components/ReviewStep';
+import { summarizeMessage } from './utils/bulkSteps';
 import MessagePreviewModal from './components/MessagePreviewModal';
 import CsvModals from './components/CsvModals';
 import CampaignProgressBar from './components/CampaignProgressBar';
@@ -152,8 +154,8 @@ const BulkMessage = () => {
 
   // Active tab and collapse states
   const [activeTab, setActiveTab] = useState('personal');
-  const [isContactsCardCollapsed, setIsContactsCardCollapsed] = useState(false);
-  const [showContactSelector, setShowContactSelector] = useState(true);
+  // 1 = recipients, 2 = message, 3 = review and send
+  const [step, setStep] = useState(1);
 
   // Prompt state
   const [promptState, setPromptState] = useState({
@@ -1401,14 +1403,45 @@ const BulkMessage = () => {
     setShowMessagePreview(true);
   };
 
-  // Handle toggling contact selector visibility
-  const handleToggleContactSelector = () => {
-    setShowContactSelector(!showContactSelector);
-    if (!showContactSelector) {
-      // When showing contact selector, reset collapsed state
-      setIsContactsCardCollapsed(false);
-    }
-  };
+  // While sending, stay on the review step; once nobody is selected (a send finished
+  // or was scheduled), start over from the recipients step.
+  useEffect(() => {
+    if (isSending) setStep(3);
+    else if (selectedContacts.size === 0) setStep(1);
+  }, [isSending, selectedContacts.size]);
+
+  const messageSummary = useMemo(
+    () => summarizeMessage({ messageType, messageContent, isRandomTextMode, randomTexts, messageMedia }),
+    [messageType, messageContent, isRandomTextMode, randomTexts, messageMedia]
+  );
+  const tagNames = useMemo(() => (selectedTags || []).filter((tag) => tag && tag !== 'ALL'), [selectedTags]);
+  const recipientCount = selectedContacts.size;
+
+  const messageStepSub = (() => {
+    if (messageSummary.isEmpty) return t('bsStep2Empty');
+    const parts = [];
+    if (messageSummary.type === 'list') parts.push(t('bsPartList'));
+    else if (messageSummary.type === 'event') parts.push(t('bsPartEvent'));
+    else if (messageSummary.text) parts.push(t('bsPartText'));
+    if (messageSummary.mediaCount > 0) parts.push(t('bsPartMedia'));
+    return parts.join(t('bsListSeparator'));
+  })();
+
+  const steps = [
+    {
+      title: t('bsStep1'),
+      sub: recipientCount > 0 ? t('bsPeople', { count: recipientCount }) : t('bsStep1Empty'),
+      complete: recipientCount > 0,
+    },
+    { title: t('bsStep2'), sub: messageStepSub, complete: !messageSummary.isEmpty },
+    {
+      title: t('bsStep3'),
+      sub: isScheduled && scheduledDateTime
+        ? t('bsStep3Scheduled', { time: new Date(scheduledDateTime).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+        : t('bsStep3Now'),
+      complete: false,
+    },
+  ];
 
   if (loading) {
     return (
@@ -1421,174 +1454,144 @@ const BulkMessage = () => {
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Scrollable content area */}
-      <div id="bulk-message-container" className="flex-1 overflow-y-auto p-6 pb-6 space-y-6">
-      {/* Header */}
-      <Header />
+    <div className="theme-grape flex h-full flex-col bg-[#FAF9FF] dark:bg-gray-900">
+      <div id="bulk-message-container" className="flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-6">
+        <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('bsTitle')}</h1>
 
-      {/* Resume paused campaign notification */}
-      {pausedCampaign && (
-        <div className="card bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg relative">
-          {/* Cancel button */}
-          <button
-            onClick={handleCancelPausedCampaign}
-            className="absolute top-2 right-2 p-1 text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-200 transition-colors"
-            title={t('cancel')}
-          >
-            <X size={16} />
-          </button>
-
-          {/* Title Section - Single Row */}
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center">
-              <Pause size={16} className="text-yellow-600 mr-2" />
-              <span className="text-sm font-medium text-yellow-800 dark:text-yellow-200">
-                {t('pausedCampaignAvailable')}
-              </span>
-            </div>
-
-            {/* View Details Button */}
+        {/* Resume paused campaign notification */}
+        {pausedCampaign && (
+          <div className="card bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg relative">
+            {/* Cancel button */}
             <button
-              onClick={() => handleViewCampaignDetails(pausedCampaign.id)}
-              className="flex items-center space-x-1 text-xs text-yellow-700 dark:text-yellow-300 hover:text-yellow-900 dark:hover:text-yellow-100 transition-colors"
-              title={t('viewDetails')}
+              onClick={handleCancelPausedCampaign}
+              className="absolute top-2 right-2 p-1 text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-200 transition-colors"
+              title={t('cancel')}
             >
-              <Eye size={14} />
-              <span>{t('viewDetails')}</span>
+              <X size={16} />
             </button>
-          </div>
 
-          {/* Progress Section */}
-          <CampaignProgressBar
-            campaign={pausedCampaign}
-            size="sm"
-            className="mt-2"
-            showStats={true}
-          />
+            {/* Title Section - Single Row */}
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center">
+                <Pause size={16} className="text-yellow-600 mr-2" />
+                <span className="text-sm font-medium text-yellow-800 dark:text-yellow-200">
+                  {t('pausedCampaignAvailable')}
+                </span>
+              </div>
 
-          {/* ID and Action Buttons */}
-          <div className="flex items-center justify-between mt-2">
-            <div className="font-mono text-xs text-yellow-700 dark:text-yellow-300">
-              ID: {pausedCampaign.id}
-            </div>
-            <div className="flex items-center space-x-2">
-              {isSending && (
-                <button
-                  onClick={handlePauseClick}
-                  disabled={isPaused}
-                  className="btn-secondary flex items-center text-sm"
-                >
-                  <Pause size={14} className="mr-1" />
-                  {isPaused ? t('pausing') : t('pause')}
-                </button>
-              )}
+              {/* View Details Button */}
               <button
-                onClick={handleResumeClick}
-                className="btn-primary flex items-center text-sm"
-                disabled={isSending}
+                onClick={() => handleViewCampaignDetails(pausedCampaign.id)}
+                className="flex items-center space-x-1 text-xs text-yellow-700 dark:text-yellow-300 hover:text-yellow-900 dark:hover:text-yellow-100 transition-colors"
+                title={t('viewDetails')}
               >
-                <Play size={14} className="mr-1" />
-                {isSending ? t('sending') : t('resumeSending')}
+                <Eye size={14} />
+                <span>{t('viewDetails')}</span>
               </button>
             </div>
+
+            {/* Progress Section */}
+            <CampaignProgressBar
+              campaign={pausedCampaign}
+              size="sm"
+              className="mt-2"
+              showStats={true}
+            />
+
+            {/* ID and Action Buttons */}
+            <div className="flex items-center justify-between mt-2">
+              <div className="font-mono text-xs text-yellow-700 dark:text-yellow-300">
+                ID: {pausedCampaign.id}
+              </div>
+              <div className="flex items-center space-x-2">
+                {isSending && (
+                  <button
+                    onClick={handlePauseClick}
+                    disabled={isPaused}
+                    className="btn-secondary flex items-center text-sm"
+                  >
+                    <Pause size={14} className="mr-1" />
+                    {isPaused ? t('pausing') : t('pause')}
+                  </button>
+                )}
+                <button
+                  onClick={handleResumeClick}
+                  className="btn-primary flex items-center text-sm"
+                  disabled={isSending}
+                >
+                  <Play size={14} className="mr-1" />
+                  {isSending ? t('sending') : t('resumeSending')}
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
-
-      {/* Campaign History */}
-
-      {/* Main Content Grid - Contact Selection and Message Template Side by Side */}
-      <div className={`grid grid-cols-1 gap-4 ${showContactSelector && !isContactsCardCollapsed ? 'md:grid-cols-2' : ''}`}>
-        {/* Contact Selector */}
-        {showContactSelector && !isContactsCardCollapsed && (
-          <ContactSelectorOriginal
-            contacts={contacts}
-            groups={groups}
-            paginatedContacts={paginatedContacts}
-            selectedContacts={selectedContacts}
-            availableTags={availableTags}
-            availableLabels={availableLabels}
-            tagColors={tagColors}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            contactSearch={contactSearch}
-            onSearchChange={setContactSearch}
-            selectedTags={selectedTags}
-            selectedLabels={selectedLabels}
-            selectedBirthdayFilter={selectedBirthdayFilter}
-            enableCedFilter={enableCedFilter}
-            cedFilterDays={cedFilterDays}
-            showSelectedOnly={showSelectedOnly}
-            onTagsChange={setSelectedTags}
-            onLabelsChange={setSelectedLabels}
-            onBirthdayFilterChange={setSelectedBirthdayFilter}
-            onEnableCedFilterChange={setEnableCedFilter}
-            onCedFilterDaysChange={setCedFilterDays}
-            onShowSelectedOnlyChange={setShowSelectedOnly}
-            isCollapsed={isContactsCardCollapsed}
-            isTagsFilterExpanded={isTagsFilterExpanded}
-            isLabelsFilterExpanded={isLabelsFilterExpanded}
-            isBirthdayFilterExpanded={isBirthdayFilterExpanded}
-            onTagsFilterToggle={() => setIsTagsFilterExpanded(!isTagsFilterExpanded)}
-            onLabelsFilterToggle={() => setIsLabelsFilterExpanded(!isLabelsFilterExpanded)}
-            onBirthdayFilterToggle={() => setIsBirthdayFilterExpanded(!isBirthdayFilterExpanded)}
-            contactPage={contactPage}
-            totalContactPages={totalContactPages}
-            startContactItem={startContactItem}
-            endContactItem={endContactItem}
-            totalContacts={filteredContacts.length}
-            filteredContacts={filteredContacts}
-            onPageChange={handleContactPageChange}
-            onPrevPage={handleContactPrevPage}
-            onNextPage={handleContactNextPage}
-            onContactToggle={handleContactToggleLocal}
-            onSelectAll={handleSelectAllLocal}
-            showPhoneInput={showPhoneInput}
-            phoneInputText={phoneInputText}
-            isProcessingPhones={isProcessingPhones}
-            onPhoneInputToggle={() => setShowPhoneInput(!showPhoneInput)}
-            onPhoneInputChange={setPhoneInputText}
-            onProcessPhones={processPhoneNumbers}
-            onToggleCollapse={() => setIsContactsCardCollapsed(!isContactsCardCollapsed)}
-            onClose={() => setShowContactSelector(false)}
-            onCsvUpload={handleCsvUpload}
-            csvFileInputRef={csvInputRef}
-          />
         )}
 
-        {/* Message Template */}
-        <div className="card">
-          <div className="relative">
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
-              {t('messageTemplate')}
-            </h3>
-            <div className="absolute top-0 right-0">
-              <button
-                onClick={handleToggleContactSelector}
-                className={`inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${!showContactSelector
-                  ? 'bg-wa-green text-white shadow-md hover:bg-wa-green-dark'
-                  : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                  }`}
-                title={showContactSelector ? (t('hideContacts') || 'Hide Contact Selection') : (t('selectContacts') || 'Select Contacts')}
-              >
-                <Users size={16} className="mr-1" />
-                {selectedContacts.size}
-              </button>
-            </div>
+        <BulkSteps steps={steps} current={step} onSelect={setStep} label={t('bsStepsLabel')} />
 
-            {/* Campaign Name and Template Selection */}
+        {step === 1 && (
+              <ContactSelectorOriginal
+                contacts={contacts}
+                groups={groups}
+                paginatedContacts={paginatedContacts}
+                selectedContacts={selectedContacts}
+                availableTags={availableTags}
+                availableLabels={availableLabels}
+                tagColors={tagColors}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                contactSearch={contactSearch}
+                onSearchChange={setContactSearch}
+                selectedTags={selectedTags}
+                selectedLabels={selectedLabels}
+                selectedBirthdayFilter={selectedBirthdayFilter}
+                enableCedFilter={enableCedFilter}
+                cedFilterDays={cedFilterDays}
+                showSelectedOnly={showSelectedOnly}
+                onTagsChange={setSelectedTags}
+                onLabelsChange={setSelectedLabels}
+                onBirthdayFilterChange={setSelectedBirthdayFilter}
+                onEnableCedFilterChange={setEnableCedFilter}
+                onCedFilterDaysChange={setCedFilterDays}
+                onShowSelectedOnlyChange={setShowSelectedOnly}
+                isTagsFilterExpanded={isTagsFilterExpanded}
+                isLabelsFilterExpanded={isLabelsFilterExpanded}
+                isBirthdayFilterExpanded={isBirthdayFilterExpanded}
+                onTagsFilterToggle={() => setIsTagsFilterExpanded(!isTagsFilterExpanded)}
+                onLabelsFilterToggle={() => setIsLabelsFilterExpanded(!isLabelsFilterExpanded)}
+                onBirthdayFilterToggle={() => setIsBirthdayFilterExpanded(!isBirthdayFilterExpanded)}
+                contactPage={contactPage}
+                totalContactPages={totalContactPages}
+                startContactItem={startContactItem}
+                endContactItem={endContactItem}
+                totalContacts={filteredContacts.length}
+                filteredContacts={filteredContacts}
+                onPageChange={handleContactPageChange}
+                onPrevPage={handleContactPrevPage}
+                onNextPage={handleContactNextPage}
+                onContactToggle={handleContactToggleLocal}
+                onSelectAll={handleSelectAllLocal}
+                showPhoneInput={showPhoneInput}
+                phoneInputText={phoneInputText}
+                isProcessingPhones={isProcessingPhones}
+                onPhoneInputToggle={() => setShowPhoneInput(!showPhoneInput)}
+                onPhoneInputChange={setPhoneInputText}
+                onProcessPhones={processPhoneNumbers}
+                onCsvUpload={handleCsvUpload}
+                csvFileInputRef={csvInputRef}
+              />
+        )}
+
+        {step === 2 && (
+          <section className="card">
+            <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-gray-100">{t('bsStep2')}</h2>
             <TemplateSelector
               campaignName={campaignName}
               selectedTemplate={selectedTemplate}
               messageTemplates={messageTemplates}
               onCampaignNameChange={setCampaignName}
               onTemplateSelect={handleTemplateSelect}
-              onToggleContactSelector={handleToggleContactSelector}
-              showContactSelector={showContactSelector}
             />
-
-            {/* Message Editor */}
             <MessageEditor
               // Message state
               messageType={messageType}
@@ -1654,40 +1657,81 @@ const BulkMessage = () => {
               previewingMedia={previewingMedia}
               closeImagePreview={closeImagePreview}
             />
-          </div>
-        </div>
-      </div>
+          </section>
+        )}
+
+        {step === 3 && (
+          <ReviewStep
+            recipientCount={recipientCount}
+            tagNames={tagNames}
+            campaignName={campaignName}
+            message={messageSummary}
+            messageDelay={messageDelay}
+            onDelayChange={setMessageDelay}
+            isScheduled={isScheduled}
+            onScheduledChange={setIsScheduled}
+            scheduledDateTime={scheduledDateTime}
+            onScheduledDateTimeChange={setScheduledDateTime}
+            recipientSafetySummary={recipientSafetySummary}
+            onEditStep={setStep}
+            disabled={isSending}
+          />
+        )}
       </div>
 
-      {/* Sending Controls */}
-      <div className="card sticky bottom-0 z-10 p-3">
-        <SendingControls
-          isSending={isSending}
-          sendingProgress={sendingProgress}
-          isPaused={isPaused}
-          canResume={false}
-          selectedContactsCount={selectedContacts.size}
-          recipientSafetySummary={recipientSafetySummary}
-          isScheduled={isScheduled}
-          scheduledDateTime={scheduledDateTime}
-          onScheduledChange={setIsScheduled}
-          onScheduledDateTimeChange={setScheduledDateTime}
-          messageDelay={messageDelay}
-          onDelayChange={setMessageDelay}
-          sendTestMessage={sendTestMessage}
-          onTestMessageChange={setSendTestMessage}
-          // Message content for preview
-          message={messageContent}
-          messageType={messageType}
-          mediaFile={messageMedia}
-          mediaPreview={showImagePreview ? previewImageUrl : null}
-          // Actions
-          onSend={handleSendClick}
-          onPause={handlePauseClick}
-          onResume={handleResumeClick}
-          canSend={canSendBulkMessage}
-        />
-      </div>
+      <footer className="border-t border-gray-100 bg-white px-6 py-3 dark:border-gray-800 dark:bg-gray-800">
+        {isSending && <SendingProgress progress={sendingProgress} className="mb-3" />}
+        <div className="flex items-center gap-3">
+          {step > 1 && (
+            <button
+              type="button"
+              onClick={() => setStep(step - 1)}
+              className="h-10 flex-none rounded-xl border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              {t('bsBack')}
+            </button>
+          )}
+          <p className="min-w-0 flex-1 truncate text-sm text-gray-600 dark:text-gray-300">
+            {recipientCount > 0 ? t('bsWillReceive', { count: recipientCount }) : t('bsNoRecipients')}
+          </p>
+          {step < 3 && !isSending ? (
+            <button
+              type="button"
+              onClick={() => setStep(step + 1)}
+              disabled={step === 1 && recipientCount === 0}
+              className="btn-primary h-10 flex-none whitespace-nowrap rounded-xl px-5 py-0 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t('bsNext')}
+            </button>
+          ) : (
+            <SendingControls
+              variant="actions"
+              isSending={isSending}
+              sendingProgress={sendingProgress}
+              isPaused={isPaused}
+              canResume={false}
+              selectedContactsCount={recipientCount}
+              recipientSafetySummary={recipientSafetySummary}
+              isScheduled={isScheduled}
+              scheduledDateTime={scheduledDateTime}
+              onScheduledChange={setIsScheduled}
+              onScheduledDateTimeChange={setScheduledDateTime}
+              messageDelay={messageDelay}
+              onDelayChange={setMessageDelay}
+              sendTestMessage={sendTestMessage}
+              onTestMessageChange={setSendTestMessage}
+              message={messageContent}
+              messageType={messageType}
+              mediaFile={messageMedia}
+              mediaPreview={showImagePreview ? previewImageUrl : null}
+              onSend={handleSendClick}
+              onPause={handlePauseClick}
+              onResume={handleResumeClick}
+              canSend={canSendBulkMessage}
+            />
+          )}
+        </div>
+      </footer>
 
       {/* Message Preview Modal */}
       <MessagePreviewModal

@@ -9,8 +9,8 @@ export default {
     extend: {
       colors: {
         wa: {
-          green: '#00D85C',
-          'green-dark': '#008F47',
+          green: 'rgb(var(--wa-green, 0 216 92) / <alpha-value>)',
+          'green-dark': 'rgb(var(--wa-green-dark, 0 143 71) / <alpha-value>)',
           gray: '#F0F2F5',
           'gray-dark': '#1F2937'
         }
