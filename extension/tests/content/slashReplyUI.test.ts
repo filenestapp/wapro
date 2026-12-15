@@ -32,4 +32,12 @@ describe('"/" quick replies', () => {
     ])
     expect(rankQuickReplies(entries, 'zzz')).toEqual([])
   })
+
+  it('leaves out replies that run a workflow (their answer is a workflow id)', () => {
+    const entries = [
+      { title: 'Pay link', answer: 'workflow_123', answerType: 'workflow', workflowId: 'workflow_123' },
+      { title: 'Payment', answer: 'Bank transfer or card', answerType: 'text' },
+    ]
+    expect(rankQuickReplies(entries, 'pay').map((e) => e.title)).toEqual(['Payment'])
+  })
 })

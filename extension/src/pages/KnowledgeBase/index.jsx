@@ -1,23 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { debugLogger } from '../../utils/debug';
-import {
-  Plus,
-  Trash2,
-  Edit3,
-  Save,
-  X,
-  MessageSquare,
-  Book,
-  Search,
-  Power,
-  PowerOff,
-  Upload,
-  Download,
-  Clock,
-  Calendar,
-  Workflow,
-  Loader
-} from 'lucide-react';
+import { Loader } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { settingService } from '../../services/settingService';
 import { timeBasedReplyService } from '../../services/timeBasedReplyService';
@@ -37,13 +20,11 @@ import { checkTimeRulesOverlap, formatDaysOfWeek, formatTimeRange } from './util
 import { exportToCSV, parseCSV, handleCSVImport } from './utils/csvUtils';
 
 // Import components
-import Header from './components/Header';
 import SettingSection from './components/SettingSection';
 import AutoReplySettings from './components/AutoReplySettings';
 import TimeRulesManager from './components/TimeRulesManager';
 import KnowledgeEntriesManager from './components/KnowledgeEntriesManager';
 import TranslationManagement from './components/TranslationManagement';
-import UnifiedTabs from '../../components/ui/UnifiedTabs';
 
 const DEFAULT_CALL_AUTO_REPLY_SETTINGS = {
   missed: {
@@ -94,7 +75,7 @@ const KnowledgeBase = () => {
   // UI state
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState('autoreply');
+  const [activeTab, setActiveTab] = useState('knowledge');
 
   // Auto-reply state
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
@@ -783,39 +764,72 @@ const KnowledgeBase = () => {
     );
   }
 
-  // Tab configuration
   const tabs = [
-    {
-      key: 'autoreply',
-      label: t('autoReply'),
-      icon: <MessageSquare size={16} />
-    },
-    {
-      key: 'knowledge',
-      label: t('knowledgeEntries'),
-      icon: <Book size={16} />
-    },
-    {
-      key: 'translation',
-      label: t('translationManagement'),
-      icon: <Workflow size={16} />
-    }
+    { key: 'knowledge', label: t('lbTabReplies') },
+    { key: 'autoreply', label: t('lbTabAutoReply') },
+    { key: 'translation', label: t('lbTabLanguages') }
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      <Header t={t} />
+    <div className="theme-grape flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 pb-4 pt-6">
+        <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
+          {t('lbTitle')}
+          <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{knowledgeEntries.length}</span>
+        </h1>
+        <div role="tablist" aria-label={t('lbTitle')} className="ml-auto flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+          {tabs.map((tab) => {
+            const on = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setActiveTab(tab.key)}
+                className={`h-8 whitespace-nowrap rounded-lg px-3 text-sm transition-colors ${
+                  on
+                    ? 'bg-white font-medium text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+                    : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-      <div className="max-w-4xl">
-        {/* Unified Tabs */}
-        <UnifiedTabs
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          style="underline"
-          className="mb-6"
+      {activeTab === 'knowledge' ? (
+        <KnowledgeEntriesManager
+          filteredEntries={filteredEntries}
+          searchTerm={searchTerm}
+          setSearchTerm={setSearchTerm}
+          showNewEntryForm={showNewEntryForm}
+          editingEntry={editingEntry}
+          newEntry={newEntry}
+          setNewEntry={setNewEntry}
+          workflows={workflows}
+          onSaveEntry={addKnowledgeEntry}
+          onUpdateEntry={updateKnowledgeEntry}
+          onDeleteEntry={deleteKnowledgeEntry}
+          onDeleteEntries={deleteKnowledgeEntries}
+          onCancelEntry={() => {
+            setEditingEntry(null);
+            setShowNewEntryForm(false);
+          }}
+          setShowNewEntryForm={setShowNewEntryForm}
+          setEditingEntry={setEditingEntry}
+          showToast={showToast}
+          showConfirm={showConfirm}
+          t={t}
+          getWorkflowById={getWorkflowById}
+          knowledgeEntries={knowledgeEntries}
+          setKnowledgeEntries={setKnowledgeEntries}
         />
-
+      ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+      <div className="max-w-4xl">
         {/* Tab Content */}
         <div className="space-y-6">
           {/* Auto Reply Tab */}
@@ -866,41 +880,6 @@ const KnowledgeBase = () => {
             </>
           )}
 
-          {/* Knowledge Base Tab */}
-          {activeTab === 'knowledge' && (
-            <SettingSection
-              title={t('knowledgeEntries')}
-              description={t('knowledgeEntriesDescription')}
-            >
-              <KnowledgeEntriesManager
-                filteredEntries={filteredEntries}
-                searchTerm={searchTerm}
-                setSearchTerm={setSearchTerm}
-                showNewEntryForm={showNewEntryForm}
-                editingEntry={editingEntry}
-                newEntry={newEntry}
-                setNewEntry={setNewEntry}
-                workflows={workflows}
-                onSaveEntry={addKnowledgeEntry}
-                onUpdateEntry={updateKnowledgeEntry}
-                onDeleteEntry={deleteKnowledgeEntry}
-                onDeleteEntries={deleteKnowledgeEntries}
-                onCancelEntry={() => {
-                  setEditingEntry(null);
-                  setShowNewEntryForm(false);
-                }}
-                setShowNewEntryForm={setShowNewEntryForm}
-                setEditingEntry={setEditingEntry}
-                showToast={showToast}
-                showConfirm={showConfirm}
-                t={t}
-                getWorkflowById={getWorkflowById}
-                knowledgeEntries={knowledgeEntries}
-                setKnowledgeEntries={setKnowledgeEntries}
-              />
-            </SettingSection>
-          )}
-
           {/* Translation Management Tab */}
           {activeTab === 'translation' && (
             <SettingSection
@@ -935,6 +914,8 @@ const KnowledgeBase = () => {
           )}
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 };

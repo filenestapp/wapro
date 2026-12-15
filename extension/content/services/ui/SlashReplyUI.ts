@@ -19,7 +19,9 @@ export function parseSlashQuery(text: string): string | null {
 /** Quick replies whose title starts with the query come first, then other matches. */
 export function rankQuickReplies(entries: KnowledgeEntry[], query: string, limit = MAX_ITEMS): KnowledgeEntry[] {
   const q = query.toLowerCase();
-  const textEntries = entries.filter((entry) => (!entry.type || entry.type === 'text') && entry.title);
+  // Workflow replies store a workflow id in `answer`, which must never be pasted into a chat.
+  const isText = (entry: KnowledgeEntry) => (entry.answerType || entry.type || 'text') === 'text';
+  const textEntries = entries.filter((entry) => isText(entry) && entry.title);
   if (!q) return textEntries.slice(0, limit);
   const starts: KnowledgeEntry[] = [];
   const contains: KnowledgeEntry[] = [];

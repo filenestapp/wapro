@@ -1,104 +1,53 @@
 import React from 'react';
+import { Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
 
-/**
- * Media Library Header Component
- * Displays library statistics and main actions
- */
+const formatFileSize = (bytes) => {
+  if (!bytes) return '0 KB';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${parseFloat((bytes / 1024 ** i).toFixed(1))} ${units[i]}`;
+};
+
+/** Title with file count and total size, plus refresh and add. */
 const MediaLibraryHeader = ({ stats, onAddMedia, onRefresh }) => {
   const { t } = useTranslation();
-  const formatFileSize = (bytes) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  };
-
-  const statCards = stats
-    ? [
-        { label: t('totalFiles'), value: stats.totalFiles },
-        { label: t('totalSize'), value: formatFileSize(stats.totalSize) },
-        { label: t('recentlyUsed'), value: stats.recentlyUsed }
-      ]
-    : [];
 
   return (
-    <div className="mb-6 space-y-4">
-      {/* Title with action buttons */}
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            {t('mediaLibraryTitle')}
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            {t('mediaLibraryDescription')}
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
+          {t('mlTitle')}
+          {stats && (
+            <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{stats.totalFiles}</span>
+          )}
+        </h1>
+        {stats && (
+          <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
+            {t('mlStats', { size: formatFileSize(stats.totalSize) })}
           </p>
-        </div>
-
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={onRefresh}
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white/90 dark:bg-gray-800 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
-            title={t('refresh')}
-          >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
-            <span>{t('refresh')}</span>
-          </button>
-
-          <button
-            onClick={onAddMedia}
-            className="inline-flex items-center gap-2 rounded-lg bg-wa-green px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-wa-green-dark"
-          >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-              />
-            </svg>
-            <span>{t('addFiles')}</span>
-          </button>
-        </div>
+        )}
       </div>
-
-      {/* Stats Cards */}
-      {statCards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {statCards.map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3 shadow-sm"
-            >
-              <div className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                {stat.label}
-              </div>
-              <div className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {stat.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+      <div className="ml-auto flex flex-none items-center gap-2">
+        <button
+          type="button"
+          onClick={onRefresh}
+          aria-label={t('refresh')}
+          title={t('refresh')}
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={onAddMedia}
+          className="btn-primary inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-0 text-sm"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          {t('addFiles')}
+        </button>
+      </div>
+    </header>
   );
 };
 

@@ -10,6 +10,7 @@ import common from './common.js';
 import contacts from './contacts.js';
 import contactsPage from './contactsPage.js';
 import bulkSend from './bulkSend.js';
+import libraryPage from './libraryPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -50,6 +51,7 @@ export default {
   ...contacts,
   ...contactsPage,
   ...bulkSend,
+  ...libraryPage,
   ...credentials,
   ...csv,
   ...dashboard,
