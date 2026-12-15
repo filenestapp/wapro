@@ -4,6 +4,7 @@ import { ActiveChatService } from '../services/ActiveChatService';
 import { contentI18n } from '../services/i18nService';
 import { MainUI } from '../services/ui/MainUI';
 import { SmartReplyButtonsUI } from '../services/ui/SmartReplyButtonsUI';
+import { ChatStripUI } from '../services/ui/ChatStripUI';
 import { sendMessageByMock } from '../utils/utils';
 import { AutoReplyService } from '../services/AutoReplyService';
 import { MessageService } from '../services/message/MessageService';
@@ -66,7 +67,6 @@ export class EventListener {
           const activeChatService = ActiveChatService.getInstance();
           activeChatService.setWAPro(this.WAPro, this.currentUser);
           activeChatService.handleActiveChatChange(chatId, contactData, contactInfo);
-          this.mainUI.setMenuBarPosition(64);
           break;
         case 'GET_LANGUAGE_SETTING_REQUEST':
           this.mainUI.sendToIframe(message);
@@ -106,6 +106,7 @@ export class EventListener {
               // Update all UI components with new language
               this.mainUI.updateLanguageUI();
               SmartReplyButtonsUI.getInstance().updateLanguageUI();
+              ChatStripUI.getInstance().updateLanguageUI();
               // Note: ChatMessageObserverUI doesn't have persistent UI elements,
               // so it doesn't need language update
             }
@@ -161,7 +162,7 @@ export class EventListener {
           this.mainUI.updateTodoBadge(message.payload.pendingCount, message.payload?.overdueCount || 0);
           break;
         case 'GOTO_EMPTY_CHAT':
-          this.mainUI.setMenuBarPosition(6);
+          ChatStripUI.getInstance().unmount();
           break;
         case 'FUNCTION_CLICKED':
           this.mainUI.sendToIframe(message);
