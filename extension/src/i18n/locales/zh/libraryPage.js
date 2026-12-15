@@ -2,7 +2,6 @@
 export default {
   lbTitle: "快捷回复",
   lbTabReplies: "回复",
-  lbTabAutoReply: "自动回复",
   lbTabLanguages: "多语言",
   lbSearch: "搜索名称或内容",
   lbClearSearch: "清除搜索",

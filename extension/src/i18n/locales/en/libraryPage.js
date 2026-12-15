@@ -2,7 +2,6 @@
 export default {
   lbTitle: "Quick replies",
   lbTabReplies: "Replies",
-  lbTabAutoReply: "Auto-reply",
   lbTabLanguages: "Languages",
   lbSearch: "Search by name or text",
   lbClearSearch: "Clear search",

@@ -34,6 +34,7 @@ export default {
   tabQuickReplies: "Quick replies & AI info",
   tabTemplates: "Message templates",
   tabMedia: "Images & files",
+  tabRules: "Rules",
   tabFlows: "Flows",
   tabForwarding: "Auto-forward",
   tabMetrics: "Message metrics",

@@ -101,10 +101,12 @@ const TemplateRow = ({
       <button
         type="button"
         onClick={() => onBulkMessage(template)}
+        aria-label={t('tpUseInBulk')}
+        title={t('tpUseInBulk')}
         className="inline-flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-200 px-2.5 text-sm text-gray-700 hover:border-[#B9A8FF] hover:text-[#4A2BC9] dark:border-gray-600 dark:text-gray-200 dark:hover:text-[#B9A8FF]"
       >
         <Send className="h-3.5 w-3.5" aria-hidden="true" />
-        {t('tpUseInBulk')}
+        <span className="hidden md:inline">{t('tpUseInBulk')}</span>
       </button>
 
       <div className="relative flex-none" ref={menuRef}>

@@ -24,6 +24,7 @@ import Contacts from './pages/Contacts/index';
 import BulkMessage from './pages/BulkMessage/index';
 import Settings from './pages/Settings/index';
 import KnowledgeBase from './pages/KnowledgeBase/index';
+import AutoReply from './pages/AutoReply/index';
 import MessageTemplates from './pages/MessageTemplates/index';
 import LoadingScreen from './components/LoadingScreen';
 import { PostMessage } from './types/whatsapp';
@@ -59,6 +60,7 @@ type PageType =
 'message-forwarding' |
 'settings' |
 'knowledge-base' |
+'auto-reply' |
 'todolist' |
 'workflow' |
 'credentials' |
@@ -552,6 +554,8 @@ function AppContent(): JSX.Element {
         return <Settings />;
       case 'knowledge-base':
         return <KnowledgeBase />;
+      case 'auto-reply':
+        return <AutoReply onPageChange={setCurrentPage} />;
       case 'todolist':
         return <TodoList
           pendingTodoData={pendingTodoData}

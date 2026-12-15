@@ -24,6 +24,7 @@ export default {
   tabQuickReplies: "Respostas rápidas e info para IA",
   tabTemplates: "Modelos",
   tabMedia: "Imagens e arquivos",
+  tabRules: "Regras",
   tabFlows: "Fluxos",
   tabForwarding: "Encaminhamento automático",
   tabMetrics: "Métricas de mensagens",

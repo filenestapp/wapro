@@ -293,7 +293,7 @@ const Today = ({ onPageChange }) => {
                       {activeNow ? ` · ${t('todayReplyOnNow')}` : ''}
                     </span>
                   </span>
-                  <button type="button" onClick={() => onPageChange?.('knowledge-base')} className="text-xs font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
+                  <button type="button" onClick={() => onPageChange?.('auto-reply')} className="text-xs font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
                     {t('todayAdjust')}
                   </button>
                 </li>

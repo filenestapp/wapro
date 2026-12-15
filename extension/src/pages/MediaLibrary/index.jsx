@@ -276,7 +276,7 @@ const MediaLibrary = () => {
       <ActionsBar
         searchTerm={searchTerm}
         selectedCount={selectedMedia.size}
-        showTypeFilter={true}
+        showTypeFilter={false}
         showSortOptions={true}
         types={types}
         sortOptions={sortOptions}

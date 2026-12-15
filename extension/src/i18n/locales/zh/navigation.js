@@ -34,6 +34,7 @@ export default {
   tabQuickReplies: "快捷回复和 AI 资料",
   tabTemplates: "消息模板",
   tabMedia: "图片和文件",
+  tabRules: "规则",
   tabFlows: "自动流程",
   tabForwarding: "自动转发",
   tabMetrics: "消息指标",

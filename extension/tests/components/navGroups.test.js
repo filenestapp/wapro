@@ -5,7 +5,7 @@ const ALL_PAGES = [
   'dashboard', 'contacts', 'bulk-message', 'stats-history', 'message-stats',
   'message-templates', 'message-forwarding', 'settings', 'knowledge-base',
   'todolist', 'workflow', 'credentials', 'ai-analysis', 'media-library',
-  'call-logs', 'plugins',
+  'call-logs', 'plugins', 'auto-reply',
 ]
 
 describe('panel navigation groups', () => {
@@ -33,5 +33,12 @@ describe('panel navigation groups', () => {
     expect(
       pickGroupPage(library, { 'knowledge-base': false, 'message-templates': false, 'media-library': false }, undefined),
     ).toBeNull()
+  })
+
+  it('gives the automation rules the permission of the reply library', () => {
+    const automation = findGroupForPage('auto-reply')
+    expect(automation?.id).toBe('automation')
+    expect(pickGroupPage(automation, {}, undefined)).toBe('auto-reply')
+    expect(pickGroupPage(automation, { 'knowledge-base': false }, undefined)).toBe('workflow')
   })
 })
