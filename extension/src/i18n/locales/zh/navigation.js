@@ -27,8 +27,6 @@ export default {
   navAutomation: "自动化",
   navReports: "报表",
   navSettings: "设置",
-  tabOverview: "概览",
-  tabTodos: "待办",
   tabPeople: "联系人",
   tabCalls: "通话记录",
   tabNewBulk: "新建群发",

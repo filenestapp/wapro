@@ -1,5 +1,6 @@
 // WhatsApp Pro Service - Core WhatsApp API wrapper
 import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, messageSendResult, WAContact } from '../../src/types/whatsapp';
+import { summarizeWaitingChats, type WaitingChat } from '../utils/waitingChats';
 import { debugLogger } from '../utils/debug';
 import { getReadableServerName } from '../../src/utils/common';
 import { compressImage } from '../utils/imageUtils';
@@ -1314,6 +1315,17 @@ export class WAProService extends Singleton<WAProService> {
       return chats || [];
     } catch (error) {
       debugLogger.error('Error getting chats:', error);
+      return [];
+    }
+  }
+
+  /** Chats whose last message is from the customer, longest wait first. */
+  public async getWaitingChats(limit?: number): Promise<WaitingChat[]> {
+    try {
+      const chats = await window.WPP?.chat.list({ onlyUsers: true });
+      return summarizeWaitingChats(chats || [], Math.floor(Date.now() / 1000), limit);
+    } catch (error) {
+      debugLogger.error('Error getting waiting chats:', error);
       return [];
     }
   }

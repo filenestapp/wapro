@@ -29,6 +29,7 @@ import sync from './sync.js';
 import tenant from './tenant.js';
 import timeBasedReply from './timeBasedReply.js';
 import todos from './todos.js';
+import today from './today.js';
 import translationManagement from './translationManagement.js';
 import translationWidget from './translationWidget.js';
 import whatsapp from './whatsapp.js';
@@ -68,6 +69,7 @@ export default {
   ...tenant,
   ...timeBasedReply,
   ...todos,
+  ...today,
   ...translationManagement,
   ...translationWidget,
   ...whatsapp,

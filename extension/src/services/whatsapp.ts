@@ -1705,6 +1705,23 @@ class WhatsAppService {
     }
   }
 
+  /** Chats whose last message is from the customer, longest wait first. */
+  async getWaitingChats(limit?: number): Promise<Array<{
+    chatId: string;
+    name: string;
+    lastMessage: string;
+    timestamp: number;
+    unreadCount: number;
+  }>> {
+    try {
+      const rows = await this.request('GET_WAITING_CHATS', { limit });
+      return Array.isArray(rows) ? rows : [];
+    } catch (error) {
+      debugLogger.error('Error getting waiting chats:', error);
+      return [];
+    }
+  }
+
   async getGroupParticipants(groupId: string): Promise<WAContact[]> {
     try {
       if (!groupId) return [];

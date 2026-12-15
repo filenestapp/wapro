@@ -17,8 +17,6 @@ export default {
   navAutomation: "Automatización",
   navReports: "Informes",
   navSettings: "Configuración",
-  tabOverview: "Resumen",
-  tabTodos: "Pendientes",
   tabPeople: "Personas",
   tabCalls: "Llamadas",
   tabNewBulk: "Nuevo envío",

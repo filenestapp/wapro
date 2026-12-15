@@ -19,7 +19,7 @@ import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvide
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
 import TodoList from './pages/TodoList/index';
-import Dashboard from './pages/Dashboard/index';
+import Today from './pages/Today/index';
 import Contacts from './pages/Contacts/index';
 import BulkMessage from './pages/BulkMessage/index';
 import Settings from './pages/Settings/index';
@@ -535,7 +535,7 @@ function AppContent(): JSX.Element {
   const renderCurrentPage = (): JSX.Element => {
     switch (currentPage) {
       case 'dashboard':
-        return <Dashboard onPageChange={setCurrentPage} />;
+        return <Today onPageChange={setCurrentPage} />;
       case 'contacts':
         return <Contacts />;
       case 'bulk-message':

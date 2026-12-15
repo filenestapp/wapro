@@ -1,0 +1,318 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Cake, Check, Clock, MessageCircle, Plus, Send } from 'lucide-react';
+import { useTranslation } from '../../hooks/useTranslation';
+import whatsappService from '../../services/whatsapp';
+import { todoService } from '../../services/todoService';
+import { campaignService } from '../../services/campaignService';
+import { timeBasedReplyService } from '../../services/timeBasedReplyService';
+import { contactService } from '../../services/contactService';
+import { GetTodoBadgeCount, isBirthdayToday } from '../../utils/functions';
+import { debugLogger } from '../../utils/debug';
+import {
+  activeCampaigns,
+  describeDue,
+  describeWait,
+  enabledReplies,
+  pickTodayTodos,
+} from './todayModel';
+
+const REFRESH_MS = 30000;
+
+// Soft avatar colours, picked by name so a person keeps the same one.
+const AVATAR_TONES = [
+  'bg-[#FDE7D9] text-[#8A3B12]',
+  'bg-[#E0F2FE] text-[#075985]',
+  'bg-[#F3F0FF] text-[#4A2BC9]',
+  'bg-[#FEF3C7] text-[#92400E]',
+  'bg-[#DCFCE7] text-[#166534]',
+];
+
+function avatarTone(name) {
+  let sum = 0;
+  for (const ch of String(name || '')) sum = (sum + ch.charCodeAt(0)) % 997;
+  return AVATAR_TONES[sum % AVATAR_TONES.length];
+}
+
+function initialOf(name) {
+  const trimmed = String(name || '').trim();
+  return trimmed ? Array.from(trimmed)[0].toUpperCase() : '?';
+}
+
+const KIND_LABEL_KEYS = {
+  image: 'todayKindImage',
+  video: 'todayKindVideo',
+  audio: 'todayKindAudio',
+  document: 'todayKindDocument',
+  sticker: 'todayKindSticker',
+  location: 'todayKindLocation',
+  contact: 'todayKindContact',
+  poll: 'todayKindPoll',
+  call: 'todayKindCall',
+  pending: 'todayKindPending',
+  other: 'todayKindOther',
+};
+
+const DATE_LOCALES = { zh: 'zh-CN', en: 'en-US', es: 'es-ES', pt: 'pt-BR' };
+
+function messagePreview(chat, t) {
+  if (!chat.kind || chat.kind === 'text') return chat.lastMessage;
+  const label = `[${t(KIND_LABEL_KEYS[chat.kind] || 'todayKindOther')}]`;
+  return chat.lastMessage ? `${label} ${chat.lastMessage}` : label;
+}
+
+const Section = ({ title, count, aside, children }) => (
+  <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <header className="flex items-center gap-2 px-4 pt-4 pb-2">
+      <h2 className="text-[15px] font-semibold text-[#16132B] dark:text-gray-100">{title}</h2>
+      {count > 0 && (
+        <span className="rounded-full bg-[#F3F0FF] px-2 text-xs font-semibold leading-5 text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">
+          {count}
+        </span>
+      )}
+      {aside && <span className="ml-auto text-xs text-gray-500 dark:text-gray-400">{aside}</span>}
+    </header>
+    <div className="px-2 pb-2">{children}</div>
+  </section>
+);
+
+const Empty = ({ children }) => (
+  <p className="px-2 pb-3 pt-1 text-sm text-gray-500 dark:text-gray-400">{children}</p>
+);
+
+const Today = ({ onPageChange }) => {
+  const { t, currentLanguage } = useTranslation();
+  const [now, setNow] = useState(() => new Date());
+  const [waiting, setWaiting] = useState([]);
+  const [todos, setTodos] = useState([]);
+  const [campaigns, setCampaigns] = useState([]);
+  const [replies, setReplies] = useState([]);
+  const [birthdays, setBirthdays] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    const [waitingRows, todoRows, campaignRows, replyRows, contacts] = await Promise.all([
+      whatsappService.getWaitingChats(20).catch(() => []),
+      todoService.list().catch(() => []),
+      campaignService.list().catch(() => []),
+      timeBasedReplyService.list().catch(() => []),
+      contactService.list().catch(() => []),
+    ]);
+    setWaiting(waitingRows);
+    setTodos(todoRows);
+    setCampaigns(campaignRows);
+    setReplies(replyRows);
+    setBirthdays(contacts.filter((c) => isBirthdayToday(c.customData?.birthday)).length);
+    setNow(new Date());
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, REFRESH_MS);
+    // The panel can load before WhatsApp is ready; reload once it is.
+    const onReady = () => load();
+    whatsappService.on('ready', onReady);
+    return () => {
+      clearInterval(timer);
+      whatsappService.off('ready', onReady);
+    };
+  }, [load]);
+
+  const todayTodos = useMemo(() => pickTodayTodos(todos, now), [todos, now]);
+  const running = useMemo(() => activeCampaigns(campaigns), [campaigns]);
+  const autoReplies = useMemo(() => enabledReplies(replies, now), [replies, now]);
+  const pendingCount = waiting.length + todayTodos.length;
+
+  const openChat = async (chatId) => {
+    try {
+      await whatsappService.request('OPEN_CHAT', { chatId });
+    } catch (error) {
+      debugLogger.error('[Today] open chat failed:', error);
+    }
+  };
+
+  const completeTodo = async (todo) => {
+    try {
+      await todoService.update(todo.id, { completed: true });
+      const rows = await todoService.list();
+      setTodos(rows);
+      const { pendingCount: pending, overdueCount } = await GetTodoBadgeCount(rows);
+      const badge = { pendingCount: pending, overdueCount };
+      whatsappService.sendToContent('TODO_BADGE_UPDATE', badge);
+      window.postMessage({ type: 'TODO_BADGE_UPDATE', payload: badge }, '*');
+    } catch (error) {
+      debugLogger.error('[Today] complete to-do failed:', error);
+    }
+  };
+
+  const openBirthdays = () => {
+    sessionStorage.setItem('birthdayFilter', 'today');
+    onPageChange?.('contacts');
+  };
+
+  const dateLabel = now.toLocaleDateString(DATE_LOCALES[currentLanguage] || undefined, { month: 'long', day: 'numeric', weekday: 'long' });
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
+      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <header className="flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-gray-500 dark:text-gray-400">{dateLabel}</p>
+            <h1 className="mt-1 text-2xl font-semibold text-[#16132B] dark:text-gray-50">
+              {!loaded
+                ? t('todayLoading')
+                : pendingCount > 0
+                  ? t('todayHeadline', { count: pendingCount })
+                  : t('todayHeadlineClear')}
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => onPageChange?.('bulk-message')}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#5B3BEA] px-4 py-2 text-sm font-medium text-white hover:bg-[#4A2BC9] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+            {t('todayNewBulk')}
+          </button>
+        </header>
+
+        <Section title={t('todayWaitingTitle')} count={waiting.length} aside={waiting.length > 1 ? t('todayWaitingSort') : null}>
+          {waiting.length === 0 ? (
+            <Empty>{loaded ? t('todayWaitingEmpty') : '…'}</Empty>
+          ) : (
+            <ul>
+              {waiting.map((chat) => {
+                const wait = describeWait(chat.timestamp, now.getTime());
+                return (
+                  <li key={chat.chatId} className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <span className={`flex h-9 w-9 flex-none items-center justify-center rounded-full text-sm font-semibold ${avatarTone(chat.name)}`} aria-hidden="true">
+                      {initialOf(chat.name)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-[#16132B] dark:text-gray-100">{chat.name}</span>
+                      <span className="block truncate text-[13px] text-gray-500 dark:text-gray-400">{messagePreview(chat, t)}</span>
+                    </span>
+                    <span className={`flex-none text-xs ${wait.late ? 'font-medium text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
+                      {t(wait.key, { count: wait.value })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openChat(chat.chatId)}
+                      className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] hover:bg-[#F3F0FF] dark:border-gray-600 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/20"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t('todayOpenChat')}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Section>
+
+        <Section
+          title={t('todayTodosTitle')}
+          count={todayTodos.length}
+          aside={
+            <button type="button" onClick={() => onPageChange?.('todolist')} className="font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
+              {t('todayAllTodos')}
+            </button>
+          }
+        >
+          {todayTodos.length === 0 ? (
+            <Empty>{t('todayTodosEmpty')}</Empty>
+          ) : (
+            <ul>
+              {todayTodos.map(({ todo, due }) => {
+                const d = describeDue(due, now);
+                return (
+                  <li key={todo.id} className="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <button
+                      type="button"
+                      onClick={() => completeTodo(todo)}
+                      aria-label={t('todayMarkDone', { title: todo.title })}
+                      className="mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-md border-2 border-gray-300 text-transparent hover:border-[#5B3BEA] hover:text-[#5B3BEA] dark:border-gray-500"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm text-[#16132B] dark:text-gray-100">{todo.title}</span>
+                      <span className={`mt-0.5 block text-xs ${d.late ? 'text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
+                        {t(d.key, { count: d.value, time: d.time })}
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={() => onPageChange?.('todolist')}
+            className="ml-2 mb-2 inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-[#4A2BC9] dark:text-gray-400 dark:hover:text-[#B9A8FF]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('todayAddTodo')}
+          </button>
+        </Section>
+
+        {(running.length > 0 || autoReplies.length > 0 || birthdays > 0) && (
+          <Section title={t('todayRunningTitle')}>
+            <ul>
+              {running.map(({ campaign, total, done, percent }) => (
+                <li key={campaign.id} className="rounded-xl px-2 py-2">
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate font-medium text-[#16132B] dark:text-gray-100">{campaign.name}</span>
+                    {campaign.status === 'paused' && (
+                      <span className="rounded-full bg-[#FEF3C7] px-2 text-xs leading-5 text-[#92400E]">{t('todayPaused')}</span>
+                    )}
+                    <span className="tabular-nums text-xs text-gray-500 dark:text-gray-400">{done} / {total}</span>
+                    <button type="button" onClick={() => onPageChange?.('stats-history')} className="text-xs font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
+                      {t('todayView')}
+                    </button>
+                  </div>
+                  <div
+                    className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-700"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent}
+                    aria-label={campaign.name}
+                  >
+                    <div className="h-full rounded-full bg-[#5B3BEA]" style={{ width: `${percent}%` }} />
+                  </div>
+                </li>
+              ))}
+              {autoReplies.map(({ reply, activeNow }) => (
+                <li key={reply.id} className="flex items-center gap-3 rounded-xl px-2 py-2">
+                  <Clock className="h-4 w-4 flex-none text-gray-400" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-[#16132B] dark:text-gray-100">{reply.name}</span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400">
+                      {t('todayReplyHours', { start: reply.startTime, end: reply.endTime })}
+                      {activeNow ? ` · ${t('todayReplyOnNow')}` : ''}
+                    </span>
+                  </span>
+                  <button type="button" onClick={() => onPageChange?.('knowledge-base')} className="text-xs font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
+                    {t('todayAdjust')}
+                  </button>
+                </li>
+              ))}
+              {birthdays > 0 && (
+                <li className="flex items-center gap-3 rounded-xl px-2 py-2">
+                  <Cake className="h-4 w-4 flex-none text-[#B7791F]" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 text-sm text-[#16132B] dark:text-gray-100">{t('todayBirthdays', { count: birthdays })}</span>
+                  <button type="button" onClick={openBirthdays} className="text-xs font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
+                    {t('todayView')}
+                  </button>
+                </li>
+              )}
+            </ul>
+          </Section>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default Today;

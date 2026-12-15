@@ -6,7 +6,7 @@ export const NAV_GROUPS = [
     id: 'today',
     labelKey: 'navToday',
     pages: [
-      { id: 'dashboard', labelKey: 'tabOverview' },
+      { id: 'dashboard', labelKey: 'tabToday' },
       { id: 'todolist', labelKey: 'tabTodos' },
     ],
   },

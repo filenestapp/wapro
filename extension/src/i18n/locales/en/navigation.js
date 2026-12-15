@@ -27,8 +27,6 @@ export default {
   navAutomation: "Automation",
   navReports: "Reports",
   navSettings: "Settings",
-  tabOverview: "Overview",
-  tabTodos: "To-dos",
   tabPeople: "People",
   tabCalls: "Calls",
   tabNewBulk: "New send",
