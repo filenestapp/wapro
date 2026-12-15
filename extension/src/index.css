@@ -202,3 +202,11 @@ html:not(.dark) {
     @apply bg-wa-green text-white hover:bg-wa-green-dark;
   }
 }
+
+/* Horizontal chip and tab rows scroll without showing a scrollbar. */
+.wa-pro-no-scrollbar {
+  scrollbar-width: none;
+}
+.wa-pro-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

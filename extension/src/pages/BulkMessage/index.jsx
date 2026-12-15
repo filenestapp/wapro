@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { BULK_PRESELECT_KEY } from '../Contacts/contactsModel';
 import { debugLogger } from '../../utils/debug';
 import { ChevronDown, ChevronUp, Pause, Play, X, Eye, Users } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -463,6 +464,21 @@ const BulkMessage = () => {
     };
 
     initialize();
+  }, []);
+
+  // Contacts handed over from the Contacts page ("Add to bulk send").
+  useEffect(() => {
+    const raw = sessionStorage.getItem(BULK_PRESELECT_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(BULK_PRESELECT_KEY);
+    try {
+      const ids = JSON.parse(raw);
+      if (Array.isArray(ids) && ids.length > 0) {
+        setSelectedContactsState(new Set(ids));
+      }
+    } catch (error) {
+      debugLogger.warn('Ignoring invalid bulk preselection:', error);
+    }
   }, []);
 
   useEffect(() => {

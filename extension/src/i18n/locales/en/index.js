@@ -8,6 +8,7 @@ import calendarModule from './calendarModule.js';
 import chatButton from './chatButton.js';
 import common from './common.js';
 import contacts from './contacts.js';
+import contactsPage from './contactsPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -48,6 +49,7 @@ export default {
   ...chatButton,
   ...common,
   ...contacts,
+  ...contactsPage,
   ...credentials,
   ...csv,
   ...dashboard,

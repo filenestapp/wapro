@@ -537,7 +537,7 @@ function AppContent(): JSX.Element {
       case 'dashboard':
         return <Today onPageChange={setCurrentPage} />;
       case 'contacts':
-        return <Contacts />;
+        return <Contacts onPageChange={setCurrentPage} />;
       case 'bulk-message':
         return <BulkMessage />;
       case 'stats-history':
