@@ -2,6 +2,7 @@ import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
 import { postMessageToWindow } from '../../../utils/utils';
 import { IconManager } from './IconManager';
+import { ChatStripUI } from '../../ui/ChatStripUI';
 
 /**
  * Plugin data interface
@@ -89,8 +90,11 @@ export class PluginManager extends Singleton<PluginManager> {
   clearAllPlugins(): void {
     this.displayVersion++;
     try {
-      const allPlugins = document.querySelectorAll('.wa-plugin-badge, .wa-plugins-container');
-      allPlugins.forEach(plugin => plugin.remove());
+      document.querySelectorAll('.wa-plugin-badge').forEach(badge => badge.remove());
+      // The container inside the WA Pro chat strip is kept; it is reused for the next chat.
+      document.querySelectorAll('.wa-plugins-container').forEach(container => {
+        if (!container.closest('.wa-pro-strip')) container.remove();
+      });
 
       const allPluginTooltips = document.querySelectorAll('[id^="wa-plugin-tooltip-"]');
       allPluginTooltips.forEach(tooltip => tooltip.remove());
@@ -138,8 +142,10 @@ export class PluginManager extends Singleton<PluginManager> {
    */
   displaySinglePlugin(plugin: Plugin): void {
     try {
+      // Inside the WA Pro chat strip when it is mounted; WhatsApp's own header stays untouched.
+      const stripContainer = ChatStripUI.getInstance().getPluginContainer();
       // Determine position
-      const position = plugin.position || 'right-of-name';
+      const position = stripContainer ? 'below-name' : (plugin.position || 'right-of-name');
       const mainHeader = document.querySelector('#main header');
       const nameSpan = position === 'right-of-name' || !mainHeader
         ? (mainHeader?.querySelector('[role="button"][data-tab="6"] span[dir="auto"]') ??
@@ -343,8 +349,10 @@ export class PluginManager extends Singleton<PluginManager> {
         nameSpan?.after(badge);
         debugLogger.log(`[Plugins] Badge inserted after name span (right-of-name)`);
       } else {
-        // For below-name position, find or create a plugins container below header
-        if (mainHeader) {
+        // For below-name position, use the strip's container, or create one below the header
+        if (stripContainer) {
+          stripContainer.appendChild(badge);
+        } else if (mainHeader) {
           // Look for existing plugins container
           let pluginsContainer = mainHeader.parentNode?.querySelector('.wa-plugins-container') as HTMLElement;
 

@@ -3,7 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { scrollChatToBottom, getChatContainer, postMessageToWindow } from '../../utils/utils';
 import { CustomData, WorkflowContext, ChatMessage } from '../../../src/types/whatsapp';
 import { TranslateService } from '../TranslateService';
-import { contentI18n } from '../i18nService';
+import { contentI18n, t } from '../i18nService';
 import { ensureWAProThemeInjected } from '../../utils/style';
 import { toast } from '../../utils/toastUtils';
 import { TranslationCacheService } from '../TranslationCacheService';
@@ -35,6 +35,40 @@ import { ModalManager } from './modal/ModalManager';
 import { TableEditor } from './editors/TableEditor';
 import { MessageIdMappingService } from '../MessageIdMappingService';
 import { MessageService } from '../message/MessageService';
+
+const MESSAGE_ACTION_LABEL_KEYS: Record<string, string> = {
+  copy: 'msgActionCopy',
+  translate: 'msgActionTranslate',
+  todo: 'msgActionTodo',
+  summarize: 'msgActionSummarize',
+  email: 'msgActionEmail',
+  mail: 'msgActionEmail',
+};
+
+/** Readable label for a message action; unknown actions keep their own name. */
+function messageActionLabel(name: string): string {
+  const key = MESSAGE_ACTION_LABEL_KEYS[(name || '').toLowerCase()];
+  return key ? t(key) : name;
+}
+
+/**
+ * Outgoing messages put the action bar on the right, incoming on the left.
+ * Current WhatsApp builds mark neither the classes nor the id, so the bubble's
+ * position within its row decides when the old markers are missing.
+ */
+export function isOutgoingMessage(messageElement: HTMLElement, bubble: HTMLElement, rawId: string): boolean {
+  if (messageElement.classList.contains('message-out') || messageElement.querySelector('.message-out')) return true;
+  if (messageElement.classList.contains('message-in') || messageElement.querySelector('.message-in')) return false;
+  if (rawId.startsWith('true_')) return true;
+  if (rawId.startsWith('false_')) return false;
+  const row = messageElement.getBoundingClientRect();
+  const box = bubble.getBoundingClientRect();
+  if (row.width > 0 && box.width > 0) {
+    return box.left + box.width / 2 > row.left + row.width / 2;
+  }
+  return false;
+}
+
 
 export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   private processedMessages?: Set<string>;
@@ -384,16 +418,11 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       }
       // debugLogger.log('Adding function buttons to message', messageId,messageElement);
       // Create function buttons container
+      // A small bar that only shows while the message is hovered or focused.
       const functionsContainer = document.createElement('div');
       functionsContainer.className = 'wa-plus-message-functions';
-      functionsContainer.style.cssText = `
-        padding: 4px;
-        display: flex;
-        gap: 4px;
-        margin-top: 4px;
-        flex-wrap: wrap;
-        opacity: 0.8;
-      `;
+      functionsContainer.setAttribute('role', 'toolbar');
+      functionsContainer.setAttribute('aria-label', t('msgActionsLabel'));
 
       // Add function buttons
       if (this.customData?.functions) {
@@ -431,6 +460,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       }
       functionsContainer.setAttribute('data-wa-plus-raw-id', rawId);
 
+      // WhatsApp re-renders its own elements' classes, so the side is marked on our bar.
+      functionsContainer.dataset.side = isOutgoingMessage(messageElement, insertionPoint, rawId) ? 'out' : 'in';
       insertionPoint.appendChild(functionsContainer);
       return true;
     } catch (error) {
@@ -485,48 +516,17 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     const iconName = func.icon || func.name;
     const svgIcon = await this.iconManager.loadSVGIcon(iconMap[iconName.toLowerCase()] || 'settings');
     button.innerHTML = svgIcon;
-    button.title = func.name;
+    button.type = 'button';
+    const label = messageActionLabel(func.name);
+    button.title = label;
+    button.setAttribute('aria-label', label);
     button.setAttribute('data-action', func.action);
 
-    button.style.cssText = `
-      padding: 3px 6px;
-      background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
-      border: 1px solid #e0e0e0;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: 600;
-      color: #2c3e50;
-      cursor: pointer;
-      transition: all 0.2s ease;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 22px;
-      min-height: 20px;
-      filter: saturate(1.3) contrast(1.1);
-    `;
 
     // Set SVG dimensions for consistency
     this.iconManager.setSVGDimensions(button);
 
-    button.onmouseover = () => {
-      button.style.background = 'linear-gradient(135deg, #e8f4fd 0%, #fff3e0 100%)';
-      button.style.color = '#1565c0';
-      button.style.transform = 'translateY(-1px) scale(1.08)';
-      button.style.boxShadow = '0 3px 8px rgba(0,0,0,0.12)';
-      button.style.filter = 'saturate(1.5) contrast(1.2) brightness(1.05)';
-      button.style.borderColor = '#90caf9';
-    };
 
-    button.onmouseout = () => {
-      button.style.background = 'linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%)';
-      button.style.color = '#2c3e50';
-      button.style.transform = '';
-      button.style.boxShadow = '0 1px 2px rgba(0,0,0,0.08)';
-      button.style.filter = 'saturate(1.3) contrast(1.1)';
-      button.style.borderColor = '#e0e0e0';
-    };
 
     button.onclick = (e) => {
       e.preventDefault();
@@ -556,50 +556,18 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   private async createAIAutoReplyButton(messageId: string, messageElement: HTMLElement): Promise<HTMLElement> {
     const button = document.createElement('button');
     button.className = 'wa-plus-function-btn wa-plus-function-ai-autoreply';
-    button.title = 'AI AutoReply';
+    button.type = 'button';
+    button.title = t('msgActionAiReply');
+    button.setAttribute('aria-label', t('msgActionAiReply'));
     button.setAttribute('data-action', 'ai-autoreply');
 
     const botIcon = await this.iconManager.loadSVGIcon('bot');
     button.innerHTML = botIcon;
 
-    button.style.cssText = `
-      padding: 3px 6px;
-      background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%);
-      border: 1px solid #a7f3d0;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: 600;
-      color: #047857;
-      cursor: pointer;
-      transition: all 0.2s ease;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 22px;
-      min-height: 20px;
-      filter: saturate(1.2) contrast(1.05);
-    `;
 
     this.iconManager.setSVGDimensions(button);
 
-    button.onmouseover = () => {
-      button.style.background = 'linear-gradient(135deg, #d1fae5 0%, #e0f2fe 100%)';
-      button.style.color = '#065f46';
-      button.style.transform = 'translateY(-1px) scale(1.08)';
-      button.style.boxShadow = '0 3px 8px rgba(0,0,0,0.12)';
-      button.style.filter = 'saturate(1.4) contrast(1.15) brightness(1.03)';
-      button.style.borderColor = '#6ee7b7';
-    };
 
-    button.onmouseout = () => {
-      button.style.background = 'linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%)';
-      button.style.color = '#047857';
-      button.style.transform = '';
-      button.style.boxShadow = '0 1px 2px rgba(0,0,0,0.08)';
-      button.style.filter = 'saturate(1.2) contrast(1.05)';
-      button.style.borderColor = '#a7f3d0';
-    };
 
     button.onclick = async (e) => {
       e.preventDefault();
@@ -715,53 +683,22 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   private async createPlusButton(messageId: string, messageElement: HTMLElement): Promise<HTMLElement> {
     const button = document.createElement('button');
     button.className = 'wa-plus-function-btn wa-plus-function-more';
-    button.title = 'More actions';
+    button.type = 'button';
+    button.title = t('msgActionMore');
+    button.setAttribute('aria-label', t('msgActionMore'));
+    button.setAttribute('aria-haspopup', 'menu');
     // Store reference for action feedback
     (button as any).isPlusButton = true;
 
     // Load plus icon
-    const plusIcon = await this.iconManager.loadSVGIcon('plus');
+    const plusIcon = await this.iconManager.loadSVGIcon('more');
     button.innerHTML = plusIcon;
 
-    button.style.cssText = `
-      padding: 3px 6px;
-      background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
-      border: 1px solid #e0e0e0;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: 600;
-      color: #2c3e50;
-      cursor: pointer;
-      transition: all 0.2s ease;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 22px;
-      min-height: 20px;
-      filter: saturate(1.3) contrast(1.1);
-    `;
 
     // Set SVG dimensions for consistency
     this.iconManager.setSVGDimensions(button);
 
-    button.onmouseover = () => {
-      button.style.background = 'linear-gradient(135deg, #e8f4fd 0%, #fff3e0 100%)';
-      button.style.color = '#1565c0';
-      button.style.transform = 'translateY(-1px) scale(1.08)';
-      button.style.boxShadow = '0 3px 8px rgba(0,0,0,0.12)';
-      button.style.filter = 'saturate(1.5) contrast(1.2) brightness(1.05)';
-      button.style.borderColor = '#90caf9';
-    };
 
-    button.onmouseout = () => {
-      button.style.background = 'linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%)';
-      button.style.color = '#2c3e50';
-      button.style.transform = '';
-      button.style.boxShadow = '0 1px 2px rgba(0,0,0,0.08)';
-      button.style.filter = 'saturate(1.3) contrast(1.1)';
-      button.style.borderColor = '#e0e0e0';
-    };
 
     button.onclick = async (e) => {
       e.preventDefault();

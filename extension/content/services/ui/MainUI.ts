@@ -4,14 +4,72 @@ import { Singleton } from "../../utils/Singleton";
 import { makeMessageRequestId } from "../../utils/utils";
 import { t } from "../i18nService";
 import { ensureWAProThemeInjected } from "../../utils/style";
+import { ensureWAProUI } from "../../utils/waProUI";
 import { PermissionMap } from "../PermissionService";
 import { ApiProxyService } from "../ApiProxyService";
 
+const ENTRY_HOME_PAGE = 'dashboard';
+const ENTRY_CHECK_INTERVAL_MS = 2000;
+
+/**
+ * Finds WhatsApp's left navigation rail by its shape rather than its class
+ * names, which change often: a column pinned to the left edge, narrower than
+ * 110px and taller than most of the window.
+ */
+export function findWhatsAppNavRail(doc: Document = document): HTMLElement | null {
+    const height = doc.defaultView?.innerHeight || 0;
+    if (!height) return null;
+    for (const y of [height * 0.12, height * 0.22, height * 0.32]) {
+        const stack = doc.elementsFromPoint(28, y) as HTMLElement[];
+        const hit = stack.find((el) => !el.closest('.wa-pro-rail-slot, #wa-plus-drawer, #wa-plus-overlay, .wa-pro-slash'));
+        let node: HTMLElement | null = hit || null;
+        while (node && node !== doc.body) {
+            const rect = node.getBoundingClientRect();
+            if (rect.left <= 2 && rect.width >= 44 && rect.width <= 110 && rect.height >= height * 0.6) {
+                return node;
+            }
+            node = node.parentElement;
+        }
+    }
+    return null;
+}
+
+/**
+ * Returns the rail item after which the WA Pro tile goes: the last item of the
+ * rail's top group (chats, calls, status, channels, communities).
+ */
+export function findNavRailAnchor(rail: HTMLElement): HTMLElement | null {
+    const railRect = rail.getBoundingClientRect();
+    const middle = railRect.top + railRect.height / 2;
+    const controls = Array.from(
+        rail.querySelectorAll<HTMLElement>('button, [role="button"], [role="tab"], a[href]')
+    ).filter((el) => {
+        if (el.closest('.wa-pro-rail-slot')) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.top < middle;
+    });
+    const outermost = controls.filter((el) => !controls.some((other) => other !== el && other.contains(el)));
+    if (outermost.length === 0) return null;
+    const last = outermost[outermost.length - 1];
+    if (outermost.length === 1) return last;
+
+    let commonParent: HTMLElement | null = outermost[0].parentElement;
+    while (commonParent && !commonParent.contains(last)) {
+        commonParent = commonParent.parentElement;
+    }
+    if (!commonParent) return last;
+
+    let item: HTMLElement = last;
+    while (item.parentElement && item.parentElement !== commonParent) {
+        item = item.parentElement;
+    }
+    return item;
+}
+
 export class MainUI extends Singleton<MainUI> {
-    public menuBar: HTMLDivElement | null = null;
-    public toggleButton: HTMLButtonElement | null = null;
-    public autoReplyToggle: HTMLButtonElement | null = null;
-    public menuItems: HTMLElement[] = [];
+    public entryTile: HTMLButtonElement | null = null;
+    public entrySlot: HTMLDivElement | null = null;
+    public autoReplySwitch: HTMLButtonElement | null = null;
     public todoBadgeEl?: HTMLSpanElement;
     public overlay: HTMLDivElement | null = null;
     public drawer: HTMLDivElement | null = null;
@@ -24,7 +82,6 @@ export class MainUI extends Singleton<MainUI> {
     public startY: number = 0;
     public startWidth: number = 0;
     public isDrawerOpen: boolean = false;
-    public isMenuExpanded: boolean = false;
     public currentUser: any = null;
     public iframeReadyCallback?: () => void;
     private appReady: boolean = false;
@@ -32,75 +89,45 @@ export class MainUI extends Singleton<MainUI> {
     private currentTimeBasedReply: any = null;
     private autoReplyProcessingCount: number = 0;
     private permissions: PermissionMap = {};
+    private todoPending: number = 0;
+    private todoOverdue: number = 0;
+    private entryTimer: ReturnType<typeof setInterval> | null = null;
     private readonly boundHandleResize = (e: MouseEvent) => this.handleResize(e);
     private readonly boundStopResize = () => this.stopResize();
     private readonly boundHandleWindowResize = () => this.handleWindowResize();
-    private readonly menuBarPositionStorageKey = 'wa-plus-menu-bar-position-v1';
-    private readonly menuBarDragThreshold = 4;
-    private readonly menuBarViewportInset = 12;
-    private readonly boundStartMenuBarDrag = (e: PointerEvent) => this.startMenuBarDrag(e);
-    private readonly boundHandleMenuBarDrag = (e: PointerEvent) => this.handleMenuBarDrag(e);
-    private readonly boundStopMenuBarDrag = () => this.stopMenuBarDrag();
-    private readonly boundSuppressDraggedMenuClick = (e: MouseEvent) => this.suppressDraggedMenuClick(e);
-    private menuBarDragStartX: number = 0;
-    private menuBarDragStartY: number = 0;
-    private menuBarDragOffsetY: number = 0;
-    private menuBarIsDragging: boolean = false;
-    private menuBarMovedDuringDrag: boolean = false;
-    private menuBarSuppressNextClick: boolean = false;
-    private menuBarHasCustomPosition: boolean = false;
-    private menuBarPreviousBodyUserSelect: string = '';
-
 
     constructor() {
         super();
     }
 
-    // Public: update Todo badge with counts from panel
+    // Public: update the to-do badge on the WA Pro tile with counts from the panel
     public updateTodoBadge(pendingCount: number, overdueCount: number): void {
-        debugLogger.log('updateTodoBadge', pendingCount, overdueCount, this.todoBadgeEl);
-        if (!this.todoBadgeEl) return;
-        const count = overdueCount > 0 ? overdueCount : pendingCount;
-        if (!count || count <= 0) {
-            this.todoBadgeEl.textContent = '';
-            this.todoBadgeEl.classList.remove('warn');
-            this.todoBadgeEl.style.display = 'none';
-            return;
-        }
-        this.todoBadgeEl.style.display = 'inline-flex';
-        if(overdueCount > 0 && overdueCount < pendingCount) {
-            this.todoBadgeEl.textContent = `${overdueCount}/${pendingCount}`;
-        } else {
-            this.todoBadgeEl.textContent = String(count);
-        }
-        if (overdueCount > 0) this.todoBadgeEl.classList.add('warn'); else this.todoBadgeEl.classList.remove('warn');
+        this.todoPending = Math.max(0, pendingCount || 0);
+        this.todoOverdue = Math.max(0, overdueCount || 0);
+        this.renderTodoBadge();
+    }
+
+    private renderTodoBadge(): void {
+        const badge = this.todoBadgeEl;
+        if (!badge) return;
+        const count = this.todoOverdue > 0 ? this.todoOverdue : this.todoPending;
+        badge.textContent = count > 99 ? '99+' : String(count);
+        badge.classList.toggle('is-visible', count > 0);
+        badge.classList.toggle('is-late', this.todoOverdue > 0);
+        this.updateEntryLabel();
     }
 
     public init(currentUser: any, iframeReadyCallback: () => void): void {
         this.currentUser = currentUser;
         // Inject shared theme/styles once
         ensureWAProThemeInjected();
-        // Load user permissions
-        // this.loadPermissions(currentUser);
-        // this.loadAutoReplyState();
+        ensureWAProUI();
         this.createDrawer();
         this.iframeReadyCallback = function() {
-            this.createMenuBar();
+            this.createEntry();
             iframeReadyCallback();
         };
     }
-
-    // private async loadPermissions(currentUser: any): Promise<void> {
-    //     try {
-    //         const svc = PermissionService.getInstance();
-    //         svc.setUser(currentUser);
-    //         this.permissions = await svc.load();
-    //         // Notify iframe if ready, otherwise queued by sendToIframe
-    //         // Permissions will be sent with WA_INJECT_READY payload
-    //     } catch (e) {
-    //         debugLogger.warn('Failed to load permissions, using defaults', e);
-    //     }
-    // }
 
     public getAutoReplyEnabled(): boolean {
         return this.autoReplyEnabled;
@@ -143,221 +170,142 @@ export class MainUI extends Singleton<MainUI> {
         }
     }
 
-    public createMenuBar(): void {
-        if (this.menuBar?.isConnected) {
+    // ---------- WA Pro entry: a tile in WhatsApp's left nav rail ----------
+
+    public createEntry(): void {
+        if (window.location.hostname !== 'web.whatsapp.com') return;
+        ensureWAProUI();
+        if (!this.entryTile) {
+            this.entryTile = this.buildEntryTile();
+        }
+        this.mountEntry();
+        if (!this.entryTimer) {
+            this.entryTimer = setInterval(() => this.keepEntryMounted(), ENTRY_CHECK_INTERVAL_MS);
+        }
+    }
+
+    private buildEntryTile(): HTMLButtonElement {
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'wa-pro-rail-tile';
+        tile.setAttribute('aria-haspopup', 'dialog');
+        tile.setAttribute('aria-expanded', 'false');
+        tile.innerHTML = '<span aria-hidden="true">WA</span><span class="wa-pro-badge" aria-hidden="true"></span><span class="wa-pro-status-dot" aria-hidden="true"></span>';
+        this.todoBadgeEl = tile.querySelector('.wa-pro-badge') as HTMLSpanElement;
+        tile.addEventListener('click', () => {
+            if (this.isDrawerOpen) {
+                this.closeDrawer();
+            } else {
+                this.openDrawer(ENTRY_HOME_PAGE);
+            }
+        });
+        this.renderTodoBadge();
+        this.updateAutoReplyToggleUI();
+        return tile;
+    }
+
+    private mountEntry(): void {
+        const tile = this.entryTile;
+        if (!tile) return;
+        const rail = findWhatsAppNavRail();
+        const anchor = rail ? findNavRailAnchor(rail) : null;
+        if (anchor && anchor.parentElement) {
+            if (!this.entrySlot) {
+                this.entrySlot = document.createElement('div');
+                this.entrySlot.className = 'wa-pro-rail-slot';
+            }
+            tile.classList.remove('is-floating');
+            this.entrySlot.appendChild(tile);
+            if (anchor.nextElementSibling !== this.entrySlot) {
+                anchor.insertAdjacentElement('afterend', this.entrySlot);
+            }
             return;
         }
-        document.getElementById('wa-plus-menu-bar')?.remove();
-        this.menuItems = [];
-        // Create main menu bar container
-        this.menuBar = document.createElement('div');
-        this.menuBar.id = 'wa-plus-menu-bar';
-        this.menuBar.className = 'wa-plus-menu-bar';
-        // Start expanded by default
-        this.menuBar.classList.add('expanded');
-        this.isMenuExpanded = true;
-
-        // Create auto-reply toggle button
-        this.autoReplyToggle = document.createElement('button');
-        this.autoReplyToggle.className = 'wa-plus-auto-reply-toggle';
-        this.autoReplyToggle.type = 'button';
-        this.updateAutoReplyToggleUI();
-
-        // Create toggle button (always visible)
-        this.toggleButton = document.createElement('button');
-        this.toggleButton.className = 'wa-plus-toggle-btn';
-        this.toggleButton.type = 'button';
-        this.toggleButton.setAttribute('aria-controls', 'wa-plus-menu-items');
-        this.updateToggleButtonIcon();
-
-        // Add click event to toggle button for expanding/collapsing menu
-        this.toggleButton.addEventListener('click', () => {
-            this.toggleMenu();
-        });
-
-        // Remove hover-based expansion - only use click toggle
-        this.autoReplyToggle.addEventListener('click', () => this.toggleAutoReply());
-
-        // Create menu items container
-        const menuItemsContainer = document.createElement('div');
-        menuItemsContainer.className = 'wa-plus-menu-items';
-        menuItemsContainer.id = 'wa-plus-menu-items';
-        menuItemsContainer.addEventListener('transitionend', () => this.constrainMenuBarToViewport());
-        // Ensure icon styles exist
-        this.ensureMenuIconStyles();
-
-        // Define menu items
-        const menuIcons = {
-            dashboard: chrome.runtime.getURL('assets/functions/layout-dashboard.svg'),
-            contacts: chrome.runtime.getURL('assets/functions/contact.svg'),
-            bulkmessage: chrome.runtime.getURL('assets/functions/mails.svg'),
-            todolist: chrome.runtime.getURL('assets/functions/list-todo.svg'),
-            knowledge: chrome.runtime.getURL('assets/functions/book.svg'),
-            settings: chrome.runtime.getURL('assets/functions/settings.svg'),
-        } as const;
-
-        const menuItems = [
-            { id: 'dashboard', iconUrl: menuIcons.dashboard, text: t('menuDashboard'), page: 'dashboard' },
-            { id: 'contacts', iconUrl: menuIcons.contacts, text: t('menuContacts'), page: 'contacts' },
-            { id: 'bulkmessage', iconUrl: menuIcons.bulkmessage, text: t('menuBulkMessage'), page: 'bulk-message' },
-            { id: 'todolist', iconUrl: menuIcons.todolist, text: t('menuTodoList'), page: 'todolist' },
-            { id: 'knowledge', iconUrl: menuIcons.knowledge, text: t('menuKnowledge'), page: 'knowledge-base' },
-            { id: 'settings', iconUrl: menuIcons.settings, text: t('menuSettings'), page: 'settings' }
-        ];
-
-        // Create menu item elements
-        menuItems.forEach((item) => {
-            const menuItem = document.createElement('button');
-            menuItem.className = 'wa-plus-menu-item';
-            menuItem.type = 'button';
-            menuItem.style.position = 'relative'; // Make menu items position relative to hold badge
-            const badgeSpan = item.id === 'todolist' ? '<span class="wa-plus-badge"></span>' : '';
-            menuItem.innerHTML = `${badgeSpan}<span class="wa-plus-icon" data-icon-url="${item.iconUrl}"></span><span class="menu-text">${item.text}</span>`;
-            menuItem.title = item.text;
-            menuItem.setAttribute('aria-label', item.text);
-            menuItem.dataset.page = item.page;
-            menuItem.setAttribute('data-icon-url', item.iconUrl);
-            if (item.id === 'todolist') {
-                this.todoBadgeEl = menuItem.querySelector('.wa-plus-badge') as HTMLSpanElement | undefined;
-            }
-            this.applyMenuIconMask(menuItem);
-
-            menuItem.addEventListener('click', () => this.openDrawerWithPage(item.page));
-            menuItemsContainer.appendChild(menuItem);
-            this.menuItems.push(menuItem);
-        });
-
-        // Create controls for the buttons that stay visible when collapsed.
-        const controlsContainer = document.createElement('div');
-        controlsContainer.className = 'wa-plus-menu-controls';
-
-        // Keep the collapse control at the top so the menu expands downward.
-        controlsContainer.appendChild(this.toggleButton);
-        controlsContainer.appendChild(this.autoReplyToggle);
-
-        // Assemble a top-anchored vertical menu.
-        this.menuBar.appendChild(controlsContainer);
-        this.menuBar.appendChild(menuItemsContainer);
-
-        // Add styles
-        this.addMenuBarStyles();
-
-        // Initially hide menu bar from main screen (only visible on WhatsApp)
-        this.menuBar.style.display = window.location.hostname === 'web.whatsapp.com' ? 'flex' : 'none';
-
-        document.body.appendChild(this.menuBar);
-        this.enableMenuBarDragging();
+        // Fallback when the rail can't be found: a floating tile, bottom left.
+        this.entrySlot?.remove();
+        tile.classList.add('is-floating');
+        if (tile.parentElement !== document.body) {
+            document.body.appendChild(tile);
+        }
     }
 
-    // Refresh menu bar texts based on current language
+    private keepEntryMounted(): void {
+        const tile = this.entryTile;
+        if (!tile) return;
+        const floating = tile.classList.contains('is-floating');
+        if (!tile.isConnected || floating || !this.entrySlot?.isConnected) {
+            this.mountEntry();
+        }
+    }
+
+    private updateEntryLabel(): void {
+        const tile = this.entryTile;
+        if (!tile) return;
+        let label = t('waProOpen');
+        const count = this.todoOverdue > 0 ? this.todoOverdue : this.todoPending;
+        if (count > 0) {
+            label += ' · ' + t('waProTodoCount').replace('{0}', String(count));
+        }
+        if (this.autoReplyEnabled) {
+            label += ' · ' + t('autoReplyOnShort');
+        }
+        tile.title = label;
+        tile.setAttribute('aria-label', label);
+    }
+
+    // Refresh texts based on current language
     public updateLanguageUI(): void {
-        // Update toggle button title based on current expand/collapse state
-        this.updateToggleButtonIcon();
-        // Update auto-reply toggle title
         this.updateAutoReplyToggleUI();
-        // Update menu items text and titles
-        const getKeyForPage = (page?: string) => {
-            switch (page) {
-                case 'dashboard': return 'menuDashboard';
-                case 'contacts': return 'menuContacts';
-                case 'bulk-message': return 'menuBulkMessage';
-                case 'knowledge-base': return 'menuKnowledge';
-                case 'settings': return 'menuSettings';
-                case 'todolist': return 'menuTodoList';
-                default: return 'menuDashboard';
-            }
-        };
-        this.menuItems.forEach((menuItemEl) => {
-            const el = menuItemEl as HTMLButtonElement;
-            const page = el.dataset.page;
-            const iconUrl = el.getAttribute('data-icon-url') || '';
-            const key = getKeyForPage(page);
-            const text = t(key as any);
-            const badgeHtml = page === 'todolist' ? '<span class="wa-plus-badge"></span>' : '';
-            el.innerHTML = `${badgeHtml}<span class="wa-plus-icon" data-icon-url="${iconUrl}"></span><span class="menu-text">${text}</span>`;
-            if (page === 'todolist') {
-                this.todoBadgeEl = el.querySelector('.wa-plus-badge') as HTMLSpanElement | undefined;
-            }
-            el.title = text;
-            el.setAttribute('aria-label', text);
-            this.applyMenuIconMask(el);
-        });
+        this.updateEntryLabel();
     }
 
-    // Ensure CSS for masked icons
-    private ensureMenuIconStyles(): void {
-        const styleId = 'wa-plus-menu-icon-style';
-        if (document.getElementById(styleId)) return;
-        const style = document.createElement('style');
-        style.id = styleId;
-        style.textContent = `
-            .wa-plus-icon { 
-                display:inline-block; width:16px; height:16px; margin-right:6px; vertical-align:middle; 
-                background-color: currentColor;
-                -webkit-mask-repeat:no-repeat; -webkit-mask-position:center; -webkit-mask-size:contain; 
-                mask-repeat:no-repeat; mask-position:center; mask-size:contain;
-            }
-        `;
-        document.head.appendChild(style);
-    }
+    // ---------- Auto-reply switch (mounted in the chat strip) ----------
 
-    // Apply mask-image from data-icon-url and ensure color
-    private applyMenuIconMask(buttonEl: HTMLElement): void {
-        const icon = buttonEl.querySelector('.wa-plus-icon') as HTMLElement | null;
-        if (!icon) return;
-        const url = icon.getAttribute('data-icon-url') || '';
-        this.setMaskImage(icon, url);
-        // Color derives from currentColor (button text color)
-        const color = getComputedStyle(buttonEl).color || 'white';
-        icon.style.backgroundColor = color;
-    }
-
-    private setMaskImage(iconEl: HTMLElement, url: string): void {
-        iconEl.style.webkitMaskImage = `url(${url})`;
-        iconEl.style.maskImage = `url(${url})`;
+    public getAutoReplySwitch(): HTMLButtonElement {
+        if (!this.autoReplySwitch) {
+            const sw = document.createElement('button');
+            sw.type = 'button';
+            sw.className = 'wa-pro-switch';
+            sw.setAttribute('role', 'switch');
+            sw.innerHTML = '<span class="wa-pro-switch-track" aria-hidden="true"></span><span class="wa-pro-switch-label"></span>';
+            sw.addEventListener('click', () => this.toggleAutoReply());
+            this.autoReplySwitch = sw;
+            this.updateAutoReplyToggleUI();
+        }
+        return this.autoReplySwitch;
     }
 
     private updateAutoReplyToggleUI(): void {
-        if (!this.autoReplyToggle) return;
-
-        let iconUrl = '';
-        let iconColor = 'rgba(255, 255, 255, 0.7)';
-        let title = t('autoReplyOffTitle');
-        let classList = 'wa-plus-auto-reply-toggle';
-        const isAutoReplyProcessing = this.autoReplyEnabled && this.autoReplyProcessingCount > 0;
-
-        if (this.autoReplyEnabled) {
-            if (this.currentTimeBasedReply) {
-                // Time-based auto-reply is active with current rule
-                iconUrl = chrome.runtime.getURL('assets/functions/alarm-clock.svg');
-                iconColor = '#2196F3'; // Blue color for time-based
-                const ruleName = this.currentTimeBasedReply.name || 'Active Rule';
-                title = t('timeBasedAutoReplyActiveTitle').replace('{0}', ruleName);
-                classList += ' active time-based';
-            } else {
-                // Regular auto-reply
-                iconUrl = chrome.runtime.getURL('assets/functions/bot.svg');
-                iconColor = '#4CAF50'; // Green color for active
-                title = t('autoReplyOnTitle');
-                classList += ' active';
-            }
-
-            if (isAutoReplyProcessing) {
-                title = t('autoReplyReplyingTitle') || title;
-                classList += ' replying';
-            }
-        } else {
-            iconUrl = chrome.runtime.getURL('assets/functions/bot-off.svg');
-            iconColor = 'rgba(255, 255, 255, 0.7)'; // White/gray for off
-            title = t('autoReplyOffTitle');
+        const enabled = this.autoReplyEnabled;
+        const replying = enabled && this.autoReplyProcessingCount > 0;
+        if (!enabled) {
             this.autoReplyProcessingCount = 0;
         }
 
-        this.autoReplyToggle.innerHTML = `<span class="auto-reply-icon" style="display: inline-block; width: 20px; height: 20px; background-color: ${iconColor}; -webkit-mask-image: url(${iconUrl}); mask-image: url(${iconUrl}); -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain;"></span>`;
-        this.autoReplyToggle.title = title;
-        this.autoReplyToggle.setAttribute('aria-label', title);
-        this.autoReplyToggle.setAttribute('aria-pressed', String(this.autoReplyEnabled));
-        this.autoReplyToggle.className = classList;
+        let title = enabled ? t('autoReplyOnTitle') : t('autoReplyOffTitle');
+        if (enabled && this.currentTimeBasedReply) {
+            const ruleName = this.currentTimeBasedReply.name || '';
+            title = t('timeBasedAutoReplyActiveTitle').replace('{0}', ruleName);
+        }
+        if (replying) {
+            title = t('autoReplyReplyingTitle') || title;
+        }
+
+        const sw = this.autoReplySwitch;
+        if (sw) {
+            sw.setAttribute('aria-checked', String(enabled));
+            sw.classList.toggle('is-replying', replying);
+            sw.title = title;
+            const label = sw.querySelector('.wa-pro-switch-label');
+            if (label) label.textContent = t('autoReplyLabel');
+        }
+
+        const tile = this.entryTile;
+        if (tile) {
+            tile.classList.toggle('is-auto-on', enabled);
+            tile.classList.toggle('is-replying', replying);
+            this.updateEntryLabel();
+        }
     }
 
     public async toggleAutoReply(): Promise<void> {
@@ -371,602 +319,8 @@ export class MainUI extends Singleton<MainUI> {
         this.updateAutoReplyToggleUI();
     }
 
-    public toggleMenu(): void {
-        if (this.isMenuExpanded) {
-            this.collapseMenu();
-        } else {
-            this.expandMenu();
-        }
-    }
-
-    public expandMenu(): void {
-        this.isMenuExpanded = true;
-        this.menuBar?.classList.remove('collapsed');
-        this.menuBar?.classList.add('expanded');
-        this.updateToggleButtonIcon();
-        this.constrainMenuBarToViewport();
-    }
-
-    public collapseMenu(): void {
-        this.isMenuExpanded = false;
-        this.menuBar?.classList.remove('expanded');
-        this.menuBar?.classList.add('collapsed');
-        this.updateToggleButtonIcon();
-        this.constrainMenuBarToViewport();
-    }
-
-    private updateToggleButtonIcon(): void {
-        if (!this.toggleButton) return;
-
-        const iconUrl = chrome.runtime.getURL('assets/functions/chevron-down.svg');
-        this.toggleButton.innerHTML = `<span class="wa-plus-toggle-icon" aria-hidden="true" style="-webkit-mask-image: url(${iconUrl}); mask-image: url(${iconUrl});"></span>`;
-        this.toggleButton.setAttribute('aria-expanded', String(this.isMenuExpanded));
-
-        if (this.isMenuExpanded) {
-            this.toggleButton.title = t('collapseMenu');
-            this.toggleButton.setAttribute('aria-label', t('collapseMenu'));
-        } else {
-            this.toggleButton.title = t('expandMenu');
-            this.toggleButton.setAttribute('aria-label', t('expandMenu'));
-        }
-    }
-
     public openDrawerWithPage(page: string): void {
         this.openDrawer(page);
-        // Send page navigation message to iframe
-        // this.sendToIframe({ 
-        //     type: 'NAVIGATE_TO_PAGE', 
-        //     payload: { page } 
-        // });
-    }
-
-    public setMenuBarPosition(top: number): void {
-        if (!this.menuBar) return;
-        if (this.menuBarHasCustomPosition) return;
-        this.applyMenuBarPosition(this.getConstrainedMenuBarTop(top));
-    }
-
-    private enableMenuBarDragging(): void {
-        if (!this.menuBar) return;
-
-        this.restoreMenuBarPosition();
-        this.constrainMenuBarToViewport();
-        this.menuBar.removeEventListener('pointerdown', this.boundStartMenuBarDrag);
-        this.menuBar.removeEventListener('click', this.boundSuppressDraggedMenuClick, true);
-        this.menuBar.addEventListener('pointerdown', this.boundStartMenuBarDrag);
-        this.menuBar.addEventListener('click', this.boundSuppressDraggedMenuClick, true);
-    }
-
-    private startMenuBarDrag(event: PointerEvent): void {
-        if (!this.menuBar || event.button !== 0) return;
-
-        const rect = this.menuBar.getBoundingClientRect();
-        this.menuBarDragStartX = event.clientX;
-        this.menuBarDragStartY = event.clientY;
-        this.menuBarDragOffsetY = event.clientY - rect.top;
-        this.menuBarIsDragging = true;
-        this.menuBarMovedDuringDrag = false;
-
-        document.addEventListener('pointermove', this.boundHandleMenuBarDrag);
-        document.addEventListener('pointerup', this.boundStopMenuBarDrag);
-        document.addEventListener('pointercancel', this.boundStopMenuBarDrag);
-    }
-
-    private handleMenuBarDrag(event: PointerEvent): void {
-        if (!this.menuBar || !this.menuBarIsDragging) return;
-
-        const deltaX = event.clientX - this.menuBarDragStartX;
-        const deltaY = event.clientY - this.menuBarDragStartY;
-        const distance = Math.hypot(deltaX, deltaY);
-        if (!this.menuBarMovedDuringDrag && distance < this.menuBarDragThreshold) {
-            return;
-        }
-
-        if (!this.menuBarMovedDuringDrag) {
-            this.menuBarMovedDuringDrag = true;
-            this.menuBar.classList.add('dragging');
-            this.menuBarPreviousBodyUserSelect = document.body.style.userSelect;
-            document.body.style.userSelect = 'none';
-        }
-
-        event.preventDefault();
-        const top = this.getConstrainedMenuBarTop(event.clientY - this.menuBarDragOffsetY);
-        this.applyMenuBarPosition(top);
-    }
-
-    private stopMenuBarDrag(): void {
-        if (!this.menuBarIsDragging) return;
-
-        document.removeEventListener('pointermove', this.boundHandleMenuBarDrag);
-        document.removeEventListener('pointerup', this.boundStopMenuBarDrag);
-        document.removeEventListener('pointercancel', this.boundStopMenuBarDrag);
-
-        if (this.menuBarMovedDuringDrag && this.menuBar) {
-            this.menuBar.classList.remove('dragging');
-            this.menuBarSuppressNextClick = true;
-            this.menuBarHasCustomPosition = true;
-            this.persistMenuBarPosition();
-            document.body.style.userSelect = this.menuBarPreviousBodyUserSelect;
-        }
-
-        this.menuBarIsDragging = false;
-        this.menuBarMovedDuringDrag = false;
-    }
-
-    private suppressDraggedMenuClick(event: MouseEvent): void {
-        if (!this.menuBarSuppressNextClick) return;
-        this.menuBarSuppressNextClick = false;
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-    }
-
-    private applyMenuBarPosition(top: number): void {
-        if (!this.menuBar) return;
-        this.menuBar.style.top = `${Math.round(top)}px`;
-        this.menuBar.style.right = `${this.menuBarViewportInset}px`;
-        this.menuBar.style.bottom = 'auto';
-        this.menuBar.style.left = 'auto';
-    }
-
-    private getConstrainedMenuBarTop(top: number): number {
-        if (!this.menuBar) return top;
-
-        const rect = this.menuBar.getBoundingClientRect();
-        const height = rect.height || this.menuBar.offsetHeight;
-        const maxTop = Math.max(
-            this.menuBarViewportInset,
-            window.innerHeight - height - this.menuBarViewportInset,
-        );
-        return this.clamp(top, this.menuBarViewportInset, maxTop);
-    }
-
-    private constrainMenuBarToViewport(): void {
-        if (!this.menuBar) return;
-
-        const inlineTop = Number.parseFloat(this.menuBar.style.top);
-        const currentTop = Number.isFinite(inlineTop)
-            ? inlineTop
-            : this.menuBar.getBoundingClientRect().top;
-        this.applyMenuBarPosition(this.getConstrainedMenuBarTop(currentTop));
-    }
-
-    private restoreMenuBarPosition(): void {
-        if (!this.menuBar) return;
-
-        try {
-            const raw = window.localStorage?.getItem(this.menuBarPositionStorageKey);
-            if (!raw) return;
-
-            const position = JSON.parse(raw) as { top?: number };
-            if (typeof position.top !== 'number') return;
-
-            this.applyMenuBarPosition(this.getConstrainedMenuBarTop(position.top));
-            this.menuBarHasCustomPosition = true;
-        } catch (error) {
-            debugLogger.warn('Failed to restore WA Plus menu position:', error);
-        }
-    }
-
-    private persistMenuBarPosition(): void {
-        if (!this.menuBar) return;
-
-        const top = parseInt(this.menuBar.style.top || '', 10);
-        if (!Number.isFinite(top)) return;
-
-        try {
-            window.localStorage?.setItem(this.menuBarPositionStorageKey, JSON.stringify({ top }));
-        } catch (error) {
-            debugLogger.warn('Failed to save WA Plus menu position:', error);
-        }
-    }
-
-    private clamp(value: number, min: number, max: number): number {
-        return Math.min(Math.max(value, min), max);
-    }
-
-    public addMenuBarStyles(): void {
-        const styleId = 'wa-plus-menu-bar-styles';
-        if (document.getElementById(styleId)) return;
-
-        const style = document.createElement('style');
-        style.id = styleId;
-        style.textContent = `
-            .wa-plus-menu-bar {
-                position: fixed;
-                top: 12px;
-                right: 12px;
-                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                width: 50px;
-                max-width: calc(100vw - 24px);
-                max-height: calc(100vh - 24px);
-                max-height: calc(100dvh - 24px);
-                border-radius: 25px;
-                box-shadow: 0 8px 25px rgba(0, 0, 0, 0.15);
-                z-index: 10000;
-                display: flex;
-                flex-direction: column;
-                align-items: stretch;
-                justify-content: flex-start;
-                gap: 6px;
-                padding: 6px;
-                user-select: none;
-                backdrop-filter: blur(10px);
-                border: 1px solid rgba(255, 255, 255, 0.2);
-                transition:
-                    opacity 0.2s ease,
-                    box-shadow 0.2s ease;
-                cursor: grab;
-                touch-action: none;
-                box-sizing: border-box;
-            }
-
-            .wa-plus-menu-bar.dragging {
-                cursor: grabbing;
-                box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
-            }
-
-            /* Collapsed state: controls stay anchored while menu items fold upward. */
-            .wa-plus-menu-bar.collapsed {
-                gap: 0;
-            }
-
-            .wa-plus-menu-bar.collapsed .wa-plus-menu-items {
-                opacity: 0;
-                visibility: hidden;
-                pointer-events: none;
-                max-height: 0;
-                min-height: 0;
-                overflow: hidden;
-                transform-origin: top center;
-                transform: translateY(-6px) scaleY(0.96);
-            }
-
-            /* Expanded state: menu items flow downward from the fixed controls. */
-            .wa-plus-menu-bar.expanded .wa-plus-menu-items {
-                opacity: 1;
-                visibility: visible;
-                pointer-events: auto;
-                max-height: calc(100vh - 116px);
-                max-height: calc(100dvh - 116px);
-                transform: translateY(0) scaleY(1);
-            }
-
-            /* Menu items container */
-            .wa-plus-menu-items {
-                display: flex;
-                flex-direction: column;
-                gap: 4px;
-                align-items: center;
-                min-height: 0;
-                overflow: visible;
-                scrollbar-width: none;
-                transition:
-                    max-height 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-                    opacity 0.18s ease,
-                    transform 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-                    visibility 0.24s;
-                transform-origin: top center;
-            }
-
-            .wa-plus-menu-items::-webkit-scrollbar {
-                display: none;
-            }
-
-            /* Controls remain visible in both states. */
-            .wa-plus-menu-controls {
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                gap: 4px;
-                flex: 0 0 auto;
-            }
-
-            .wa-plus-menu-item {
-                background: rgba(255, 255, 255, 0.15);
-                border: none;
-                border-radius: 18px;
-                width: 36px;
-                height: 36px;
-                padding: 0;
-                display: flex;
-                align-items: center;
-                gap: 4px;
-                cursor: pointer;
-                font-size: 13px;
-                color: white;
-                transition:
-                    background-color 0.2s ease,
-                    box-shadow 0.2s ease;
-                white-space: nowrap;
-                backdrop-filter: blur(5px);
-                flex-shrink: 0;
-                justify-content: center;
-                position: relative;
-            }
-
-            .wa-plus-menu-item:hover,
-            .wa-plus-menu-item:focus-visible {
-                background: rgba(255, 255, 255, 0.25);
-            }
-
-            .wa-plus-menu-item .wa-plus-icon {
-                margin-right: 0;
-            }
-
-            /* Labels appear to the left without changing the toolbar width. */
-            .wa-plus-menu-item .menu-text {
-                position: absolute;
-                top: 50%;
-                right: calc(100% + 10px);
-                opacity: 0;
-                visibility: hidden;
-                transform: translate(4px, -50%);
-                padding: 6px 9px;
-                border-radius: 8px;
-                background: #5f55ba;
-                box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
-                color: white;
-                line-height: 1;
-                font-weight: 500;
-                pointer-events: none;
-                transition:
-                    opacity 0.16s ease,
-                    transform 0.16s ease,
-                    visibility 0.16s;
-            }
-
-            .wa-plus-menu-bar.expanded .wa-plus-menu-item:hover .menu-text,
-            .wa-plus-menu-bar.expanded .wa-plus-menu-item:focus-visible .menu-text {
-                opacity: 1;
-                visibility: visible;
-                transform: translate(0, -50%);
-            }
-
-            .wa-plus-menu-bar.collapsed .wa-plus-menu-item .menu-text {
-                opacity: 0 !important;
-                visibility: hidden !important;
-            }
-
-            /* Badge for Todo */
-            .wa-plus-badge {
-                position: absolute;
-                top: -1px;
-                right: -1px;
-                min-width: 12px;
-                height: 12px;
-                padding: 0 1px;
-                border-radius: 999px;
-                background: #22c55e;
-                color: #fff;
-                font-size: 8px;
-                line-height: 12px;
-                display: none;
-                align-items: center;
-                justify-content: center;
-                border: 1px solid rgba(255,255,255,0.6);
-                box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-                z-index: 2;
-            }
-
-            .wa-plus-badge.warn {
-                background: #ef4444;
-            }
-
-            /* Auto reply toggle button */
-            .wa-plus-auto-reply-toggle {
-                background: rgba(255, 255, 255, 0.15);
-                border: none;
-                border-radius: 18px;
-                width: 36px;
-                height: 36px;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                cursor: pointer;
-                font-size: 16px;
-                transition:
-                    background-color 0.2s ease,
-                    box-shadow 0.2s ease;
-                color: white;
-                flex-shrink: 0;
-            }
-
-            .wa-plus-auto-reply-toggle:hover,
-            .wa-plus-auto-reply-toggle:focus-visible {
-                background: rgba(255, 255, 255, 0.25);
-            }
-
-            .wa-plus-auto-reply-toggle.active {
-                background: rgba(76, 175, 80, 0.3);
-                box-shadow: 0 0 8px rgba(76, 175, 80, 0.4);
-            }
-
-            .wa-plus-auto-reply-toggle.time-based {
-                background: rgba(33, 150, 243, 0.3);
-                box-shadow: 0 0 8px rgba(33, 150, 243, 0.4);
-                animation: pulse-blue 2s infinite;
-            }
-
-            .wa-plus-auto-reply-toggle.time-based-standby {
-                background: rgba(255, 152, 0, 0.3);
-                box-shadow: 0 0 8px rgba(255, 152, 0, 0.4);
-            }
-
-            .wa-plus-auto-reply-toggle.replying {
-                position: relative;
-                background: rgba(34, 197, 94, 0.28);
-                box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.48), 0 0 10px rgba(34, 197, 94, 0.36);
-                animation: wa-plus-auto-reply-breathe 1.35s ease-in-out infinite;
-            }
-
-            .wa-plus-auto-reply-toggle.replying::after {
-                content: '';
-                position: absolute;
-                inset: -3px;
-                border-radius: inherit;
-                border: 1px solid rgba(34, 197, 94, 0.52);
-                opacity: 0.75;
-                animation: wa-plus-auto-reply-ring 1.35s ease-out infinite;
-                pointer-events: none;
-            }
-
-            .wa-plus-auto-reply-toggle.replying .auto-reply-icon {
-                animation: wa-plus-auto-reply-icon-pulse 1.05s ease-in-out infinite;
-            }
-
-            @keyframes pulse-blue {
-                0% { box-shadow: 0 0 8px rgba(33, 150, 243, 0.4); }
-                50% { box-shadow: 0 0 12px rgba(33, 150, 243, 0.6); }
-                100% { box-shadow: 0 0 8px rgba(33, 150, 243, 0.4); }
-            }
-
-            @keyframes wa-plus-auto-reply-breathe {
-                0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.42), 0 0 10px rgba(34, 197, 94, 0.32); }
-                50% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.08), 0 0 16px rgba(34, 197, 94, 0.52); }
-            }
-
-            @keyframes wa-plus-auto-reply-ring {
-                0% { transform: scale(0.88); opacity: 0.72; }
-                100% { transform: scale(1.2); opacity: 0; }
-            }
-
-            @keyframes wa-plus-auto-reply-icon-pulse {
-                0%, 100% { transform: scale(1); opacity: 0.92; }
-                50% { transform: scale(1.12); opacity: 1; }
-            }
-
-            @media (prefers-reduced-motion: reduce) {
-                .wa-plus-auto-reply-toggle.replying,
-                .wa-plus-auto-reply-toggle.replying::after,
-                .wa-plus-auto-reply-toggle.replying .auto-reply-icon {
-                    animation: none;
-                }
-
-                .wa-plus-auto-reply-toggle.replying {
-                    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.42), 0 0 10px rgba(34, 197, 94, 0.36);
-                }
-            }
-
-            /* Toggle button */
-            .wa-plus-toggle-btn {
-                background: rgba(255, 255, 255, 0.2);
-                border: none;
-                border-radius: 18px;
-                width: 36px;
-                height: 36px;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                cursor: pointer;
-                font-size: 16px;
-                transition: background-color 0.2s ease;
-                color: white;
-                flex-shrink: 0;
-            }
-
-            .wa-plus-toggle-btn:hover,
-            .wa-plus-toggle-btn:focus-visible {
-                background: rgba(255, 255, 255, 0.3);
-            }
-
-            .wa-plus-toggle-icon {
-                width: 18px;
-                height: 18px;
-                display: block;
-                background: currentColor;
-                -webkit-mask-repeat: no-repeat;
-                mask-repeat: no-repeat;
-                -webkit-mask-position: center;
-                mask-position: center;
-                -webkit-mask-size: contain;
-                mask-size: contain;
-                transition: transform 0.2s ease;
-            }
-
-            .wa-plus-menu-bar.expanded .wa-plus-toggle-icon {
-                transform: rotate(180deg);
-            }
-
-            .wa-plus-menu-item:focus-visible,
-            .wa-plus-auto-reply-toggle:focus-visible,
-            .wa-plus-toggle-btn:focus-visible {
-                outline: 2px solid rgba(255, 255, 255, 0.95);
-                outline-offset: 2px;
-            }
-
-            /* State when drawer is open */
-            .wa-plus-menu-bar.drawer-open {
-                opacity: 0.7;
-            }
-
-            .wa-plus-menu-bar.drawer-open:hover {
-                opacity: 1;
-            }
-
-            @media (max-height: 420px) {
-                .wa-plus-menu-items {
-                    overflow-x: hidden;
-                    overflow-y: auto;
-                }
-
-                .wa-plus-menu-item .menu-text {
-                    display: none;
-                }
-            }
-
-            /* Narrow viewport adjustments */
-            @media (max-width: 768px) {
-                .wa-plus-menu-bar {
-                    width: 46px;
-                    max-width: calc(100vw - 16px);
-                    border-radius: 20px;
-                    padding: 5px;
-                }
-
-                .wa-plus-menu-item {
-                    width: 34px;
-                    height: 34px;
-                    font-size: 12px;
-                    border-radius: 17px;
-                }
-
-                .wa-plus-menu-controls {
-                    gap: 4px;
-                }
-
-                .wa-plus-toggle-btn {
-                    width: 32px;
-                    height: 32px;
-                    font-size: 14px;
-                    border-radius: 16px;
-                }
-
-                .wa-plus-auto-reply-toggle {
-                    width: 32px;
-                    height: 32px;
-                    font-size: 14px;
-                    border-radius: 16px;
-                }
-            }
-
-            @media (max-width: 480px) {
-                .wa-plus-menu-item .menu-text {
-                    font-size: 10px;
-                }
-            }
-
-            @media (prefers-reduced-motion: reduce) {
-                .wa-plus-menu-bar,
-                .wa-plus-menu-items,
-                .wa-plus-toggle-icon,
-                .wa-plus-menu-item .menu-text {
-                    transition: none;
-                }
-            }
-        `;
-
-        document.head.appendChild(style);
     }
 
     public setAppReady(appReady: boolean): void {
@@ -1116,7 +470,6 @@ export class MainUI extends Singleton<MainUI> {
     }
 
     public handleWindowResize(): void {
-        this.constrainMenuBarToViewport();
         if (!this.drawer) return;
 
         const currentWidth = parseInt(this.drawer.style.width || '0', 10);
@@ -1136,7 +489,7 @@ export class MainUI extends Singleton<MainUI> {
         this.isDrawerOpen = true;
         this.drawer?.classList.add('open');
         this.overlay?.classList.add('show');
-        this.menuBar?.classList.add('drawer-open'); // Add state class when drawer is open
+        this.entryTile?.setAttribute('aria-expanded', 'true');
 
         // Send message to iframe that drawer is opening
         this.sendToIframe({ type: 'DRAWER_OPENED', payload: { page } });
@@ -1147,7 +500,7 @@ export class MainUI extends Singleton<MainUI> {
         this.isDrawerOpen = false;
         this.drawer?.classList.remove('open');
         this.overlay?.classList.remove('show');
-        this.menuBar?.classList.remove('drawer-open'); // Remove state class when drawer is closed
+        this.entryTile?.setAttribute('aria-expanded', 'false');
 
         // Send message to iframe that drawer is closing
         this.sendToIframe({ type: 'DRAWER_CLOSED' });

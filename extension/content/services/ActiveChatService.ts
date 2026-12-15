@@ -1,4 +1,6 @@
 import { SmartReplyButtonsUI } from "./ui/SmartReplyButtonsUI";
+import { ChatStripUI } from "./ui/ChatStripUI";
+import { SlashReplyUI } from "./ui/SlashReplyUI";
 import { debugLogger } from '../utils/debug';
 import { ChatMessageObserverUI } from "./chatMessage/ChatMessageObserverUI";
 import { Singleton } from "../utils/Singleton";
@@ -31,6 +33,10 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     }
 
     if (chatId === this.currentActiveChatId) {
+      // Same chat, possibly with edited tags or contract date: refresh the strip only.
+      if (!this.activationTimer) {
+        ChatStripUI.getInstance().mount(chatId, customData);
+      }
       return;
     }
 
@@ -46,6 +52,9 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
         return;
       }
       debugLogger.log('Inserting smart reply buttons...');
+      // The strip goes in first: plugin badges are placed inside it.
+      ChatStripUI.getInstance().mount(_chatId, customData);
+      SlashReplyUI.getInstance().start();
       // Start observing chat messages
       this.smartReplyButtonsUI.setChatId(this.WAPro, _chatId, customData, contactInfo);
       this.smartReplyButtonsUI.insertSmartReplyButtons();
@@ -65,6 +74,7 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     this.clearActivationTimer();
     // Clear chat data when no chat is active
     this.currentActiveChatId = null;
+    ChatStripUI.getInstance().unmount();
     // Stop observing
     this.ChatMessageObserverUI?.init();
   }

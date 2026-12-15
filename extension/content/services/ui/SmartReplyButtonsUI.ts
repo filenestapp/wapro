@@ -16,6 +16,7 @@ import { PluginManager } from '../smartReply/managers/PluginManager';
 import { MessageService } from '../message/MessageService';
 import { isSameChatId } from '../message/autoReplyDecision.mjs';
 import { insertTranslateButton } from './translateButtonPlacement';
+import { ChatStripUI } from './ChatStripUI';
 
 export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   private chatId: any;
@@ -208,12 +209,16 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
         }
       }
 
-      // Add AI Assistant toggle button to left container (left-aligned)
+      // AI draft goes right after quick replies, before translate.
       const aiAssistantBtn = this.createAIAssistantButton();
       const leftContainer = document.querySelector('.wa-plus-left-buttons');
       if (leftContainer && aiAssistantBtn) {
-        // Insert AI Assistant button at the beginning of left container
-        leftContainer.insertBefore(aiAssistantBtn, leftContainer.firstChild);
+        const quickReplyBtn = leftContainer.querySelector('[data-wa-plus-button="quick-reply"]');
+        if (quickReplyBtn) {
+          quickReplyBtn.insertAdjacentElement('afterend', aiAssistantBtn);
+        } else {
+          leftContainer.insertBefore(aiAssistantBtn, leftContainer.firstChild);
+        }
       }
 
       scrollChatToBottom();
@@ -234,6 +239,7 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   }): void {
     // Update ButtonManager configuration
     this.buttonManager.updateConfig(config);
+    ChatStripUI.getInstance().setShowAIAnalysis(config.showAIAnalysisBtn !== false);
   }
 
   // Update UI texts when language changes
@@ -242,16 +248,17 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     if (this.aiAssistantButtonRef) {
       const textSpan = this.aiAssistantButtonRef.querySelector('span:last-child');
       if (textSpan) {
-        textSpan.textContent = contentT('aiAssistant') || 'AI Assistant';
+        textSpan.textContent = contentT('toolAiDraft');
       }
 
       // Update tooltip
-      this.aiAssistantButtonRef.title = contentT('aiAssistantDraftTooltip') || 'Click to draft an AI reply. Use the checkbox to toggle automatic replies.';
+      this.aiAssistantButtonRef.title = contentT('toolAiDraftTitle');
 
       // Update checkbox for accessibility
       const checkbox = this.aiAssistantButtonRef.querySelector('input[type="checkbox"]') as HTMLElement;
       if (checkbox) {
-        checkbox.title = contentT('aiAssistantTooltip') || 'Toggle AI Assistant for this chat';
+        checkbox.title = contentT('toolAiAuto');
+        checkbox.setAttribute('aria-label', contentT('toolAiAuto'));
       }
     }
 
@@ -265,27 +272,22 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     const isEnabled = this.aiAssistantManager.isEnabled();
 
     // Create container for button content
-    aiAssistantBtn.className = 'wa-plus-btn wa-btn-success';
+    aiAssistantBtn.className = 'wa-plus-btn wa-pro-tool';
     aiAssistantBtn.setAttribute('role', 'button');
+    aiAssistantBtn.setAttribute('data-wa-plus-button', 'ai-assistant');
     aiAssistantBtn.tabIndex = 0;
-    aiAssistantBtn.style.cssText = `
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-right: auto;
-    `;
 
     // Create checkbox
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.id = 'ai-assistant-checkbox';
-    checkbox.setAttribute('aria-label', contentT('aiAssistantTooltip') || 'Toggle AI Assistant for this chat');
+    checkbox.setAttribute('aria-label', contentT('toolAiAuto'));
     checkbox.style.cssText = `
-      width: 16px;
-      height: 16px;
+      width: 14px;
+      height: 14px;
+      margin: 0;
       cursor: pointer;
       pointer-events: auto;
-      accent-color: #22c55e;
     `;
 
     // Create icon span
@@ -295,7 +297,7 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
 
     // Create text span
     const textSpan = document.createElement('span');
-    textSpan.textContent = contentT('aiAssistant') || 'AI Assistant';
+    textSpan.textContent = contentT('toolAiDraft');
 
     aiAssistantBtn.appendChild(checkbox);
     aiAssistantBtn.appendChild(iconSpan);
@@ -342,8 +344,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     };
 
     // Add tooltip to show it's per-chat
-    aiAssistantBtn.title = contentT('aiAssistantDraftTooltip') || 'Click to draft an AI reply. Use the checkbox to toggle automatic replies.';
-    checkbox.title = contentT('aiAssistantTooltip') || 'Toggle AI Assistant for this chat';
+    aiAssistantBtn.title = contentT('toolAiDraftTitle');
+    checkbox.title = contentT('toolAiAuto');
 
     return aiAssistantBtn;
   }

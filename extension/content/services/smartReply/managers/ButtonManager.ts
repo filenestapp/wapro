@@ -112,32 +112,10 @@ export class ButtonManager extends Singleton<ButtonManager> {
       leftContainer.appendChild(quickReplyBtn);
     }
 
-    // Right container: AI Analysis, Settings
-    const rightContainer = document.createElement('div');
-    rightContainer.className = 'wa-plus-right-buttons';
-    rightContainer.style.cssText = `
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: auto;
-    `;
-
-    // Add buttons to right container
-    if (this.config.showAIAnalysisBtn) {
-      const aiAnalysisBtn = this.createAIAnalysisButton(buttonClickHandlers.onAIAnalysis);
-      rightContainer.appendChild(aiAnalysisBtn);
-    }
-
-    const settingsBtn = this.createSettingsButton(buttonClickHandlers.onSettings);
-    rightContainer.appendChild(settingsBtn);
-
+    // AI analysis and contact settings live in the WA Pro chat strip now.
     // Only add containers if they have buttons
     if (leftContainer.children.length > 0) {
       buttonContainer.appendChild(leftContainer);
-    }
-
-    if (rightContainer.children.length > 0) {
-      buttonContainer.appendChild(rightContainer);
     }
 
     // Only insert container if there are buttons to show
@@ -187,9 +165,11 @@ export class ButtonManager extends Singleton<ButtonManager> {
     const iconUrl = chrome.runtime.getURL('assets/functions/translate.svg');
     translateBtn.innerHTML = `
       <span class="wa-plus-icon" data-icon-url="${iconUrl}"></span>
-      ${t('translate')}
+      <span>${t('toolTranslate')}</span>
     `;
-    translateBtn.className = 'wa-plus-btn wa-btn-secondary';
+    translateBtn.type = 'button';
+    translateBtn.title = t('toolTranslateTitle');
+    translateBtn.className = 'wa-plus-btn wa-pro-tool';
     this.applyIconMaskAndColor(translateBtn);
     translateBtn.style.whiteSpace = 'nowrap';
     translateBtn.style.display = 'inline-flex';
@@ -215,16 +195,8 @@ export class ButtonManager extends Singleton<ButtonManager> {
     const langSelect = document.createElement('select');
     langSelect.title = t('selectLanguage');
     langSelect.id = 'wa-plus-lang-select';
-    langSelect.style.cssText = `
-      height: 30px;
-      border-radius: 6px;
-      border: 1px solid #e0e0e0;
-      background: white;
-      color: #333;
-      padding: 0 6px;
-      font-size: 12px;
-      width:auto;
-    `;
+    langSelect.className = 'wa-pro-lang-select';
+    langSelect.setAttribute('aria-label', t('selectLanguage'));
     langSelect.style.flex = '0 0 auto';
     const current = this.customData?.language || 'en';
 
@@ -237,7 +209,19 @@ export class ButtonManager extends Singleton<ButtonManager> {
       langSelect.appendChild(o);
     });
 
+    // A select is as wide as its longest option; size it to the chosen language instead.
+    const fitToValue = () => {
+      const text = langSelect.selectedOptions[0]?.textContent || '';
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) return;
+      const style = getComputedStyle(langSelect);
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      langSelect.style.width = `${Math.ceil(ctx.measureText(text).width) + 34}px`;
+    };
+    requestAnimationFrame(fitToValue);
+
     langSelect.onchange = () => {
+      fitToValue();
       const newLang = (langSelect.value || 'en');
       // Update local cache
       if (!this.customData) this.customData = { language: newLang } as any;
@@ -291,9 +275,12 @@ export class ButtonManager extends Singleton<ButtonManager> {
     const iconUrl = chrome.runtime.getURL('assets/functions/message-reply.svg');
     quickReplyBtn.innerHTML = `
       <span class="wa-plus-icon" data-icon-url="${iconUrl}"></span>
-      ${t('quickReply')}
+      <span>${t('toolQuickReply')}</span>
+      <span class="wa-pro-kbd" aria-hidden="true">/</span>
     `;
-    quickReplyBtn.className = 'wa-plus-btn wa-btn-warning';
+    quickReplyBtn.type = 'button';
+    quickReplyBtn.title = t('toolQuickReplyTitle');
+    quickReplyBtn.className = 'wa-plus-btn wa-pro-tool';
     quickReplyBtn.setAttribute('data-wa-plus-button', 'quick-reply');
     this.applyIconMaskAndColor(quickReplyBtn);
     quickReplyBtn.onclick = (e) => {
