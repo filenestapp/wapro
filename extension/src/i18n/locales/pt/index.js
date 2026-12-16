@@ -13,6 +13,7 @@ import bulkSend from './bulkSend.js';
 import libraryPage from './libraryPage.js';
 import automationPage from './automationPage.js';
 import reportsPage from './reportsPage.js';
+import settingsPage from './settingsPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -56,6 +57,7 @@ export default {
   ...libraryPage,
   ...automationPage,
   ...reportsPage,
+  ...settingsPage,
   ...credentials,
   ...csv,
   ...dashboard,

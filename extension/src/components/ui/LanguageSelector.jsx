@@ -10,7 +10,8 @@ const LanguageSelector = ({
   className = "",
   disabled = false,
   languages = LANGUAGES, // Allow custom language list, default to all languages
-  showIcon = true
+  showIcon = true,
+  clearable = true
 }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
@@ -79,7 +80,7 @@ const LanguageSelector = ({
           </span>
         </div>
         <div className="flex items-center space-x-1">
-          {selectedLanguage && !disabled && (
+          {clearable && selectedLanguage && !disabled && (
             <div
               role="button"
               tabIndex={0}
