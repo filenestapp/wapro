@@ -47,8 +47,11 @@ func (r *userRepository) FindByExternalIDAndTenant(ctx context.Context, external
 }
 
 func (r *userRepository) FindByEmail(ctx context.Context, email string) (*models.User, error) {
-	var user models.User
 	normalized := strings.ToLower(strings.TrimSpace(email))
+	if normalized == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var user models.User
 	result := r.db.WithContext(ctx).Where("LOWER(email) = ? AND status = ?", normalized, "active").First(&user)
 	if result.Error != nil {
 		return nil, result.Error

@@ -7,7 +7,7 @@ type User struct {
 	BaseModel
 	TenantID        uint       `gorm:"index;uniqueIndex:idx_user_external_tenant" json:"tenantId"`
 	ExternalID      string     `gorm:"size:191;uniqueIndex:idx_user_external_tenant" json:"externalId"`
-	Email           string     `gorm:"size:191;uniqueIndex:idx_user_email_tenant" json:"email"`
+	Email           string     `gorm:"size:191;index:idx_users_email" json:"email"`
 	Password        string     `json:"-"`
 	Role            string     `json:"role"`
 	WhatsAppRoleID  *uint      `gorm:"index" json:"whatsappRoleId,omitempty"` // New: Link to WhatsAppRole
