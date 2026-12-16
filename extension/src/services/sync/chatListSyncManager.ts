@@ -2,6 +2,7 @@ import { ChatMessage, ChatMessagesMap, DbContact } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { db, dbUtils } from '../../utils/database';
 import { apiClient } from '../apiClient';
+import { authService } from '../authService';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
@@ -56,6 +57,10 @@ class ChatListSyncManager {
    * 执行完整的聊天列表同步 - 与其他同步管理器保持一致的接口
    */
   async syncAll() {
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('User is not authenticated, skipping chat list sync');
+      return;
+    }
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping chat list sync');
@@ -201,6 +206,10 @@ class ChatListSyncManager {
    * 步骤3: 调用 /api/user/sync/chat-messages 同步消息 (只做POST同步)
    */
   private async syncChatMessages(messages: ChatMessage[]): Promise<void> {
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('User is not authenticated, skipping chat message cloud sync');
+      return;
+    }
     try {
       debugLogger.log('Syncing chat messages to cloud...', messages);
 
