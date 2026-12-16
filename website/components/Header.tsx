@@ -8,6 +8,7 @@ import {useEffect, useState} from 'react';
 import LanguageSwitcher from './LanguageSwitcher';
 import BrandMark from './BrandMark';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {ADMIN_PORTAL_LOGIN_URL} from '@/lib/plans';
 
 export default function Header() {
   const t = useTranslations('nav');
@@ -30,11 +31,11 @@ export default function Header() {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-line/70 bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70">
       <nav className="mx-auto flex h-[4.5rem] max-w-6xl items-center justify-between px-5 sm:px-8" aria-label="Main">
-        <Link href={`/${locale}`} className="rounded-full" aria-label="WA Pro">
+        <Link href={`/${locale}`} className="shrink-0 rounded-full" aria-label="WA Pro">
           <BrandMark />
         </Link>
 
-        <div className="hidden items-center gap-1 md:flex">
+        <div className="hidden items-center gap-1 lg:flex">
           {navigation.map((item) => {
             const active = pathname?.startsWith(item.href);
             return (
@@ -42,7 +43,7 @@ export default function Header() {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`rounded-full px-4 py-2 text-[0.9375rem] font-medium transition-colors hover:bg-grape-50 hover:text-grape-700 ${
+                className={`whitespace-nowrap rounded-full px-3 py-2 text-[0.9375rem] font-medium transition-colors xl:px-4 hover:bg-grape-50 hover:text-grape-700 ${
                   active ? 'bg-paper text-ink' : 'text-ink-soft'
                 }`}
               >
@@ -52,10 +53,16 @@ export default function Header() {
           })}
           <LanguageSwitcher />
           <a
+            href={ADMIN_PORTAL_LOGIN_URL}
+            className="ml-1 whitespace-nowrap rounded-full px-3 py-2 text-[0.9375rem] font-semibold xl:px-4 text-ink hover:bg-grape-50 hover:text-grape-700"
+          >
+            {t('signIn')}
+          </a>
+          <a
             href={CHROME_WEB_STORE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-primary btn-sm ml-2"
+            className="btn-primary btn-sm ml-2 whitespace-nowrap"
           >
             {t('install')}
           </a>
@@ -63,7 +70,7 @@ export default function Header() {
 
         <button
           type="button"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-grape-50 md:hidden"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-grape-50 lg:hidden"
           aria-expanded={mobileMenuOpen}
           aria-controls="mobile-menu"
           onClick={() => setMobileMenuOpen((open) => !open)}
@@ -74,7 +81,7 @@ export default function Header() {
       </nav>
 
       {mobileMenuOpen && (
-        <div id="mobile-menu" className="border-t border-line/70 bg-white px-5 pb-6 pt-3 md:hidden">
+        <div id="mobile-menu" className="border-t border-line/70 bg-white px-5 pb-6 pt-3 lg:hidden">
           <ul className="space-y-1">
             {navigation.map((item) => (
               <li key={item.href}>
@@ -97,6 +104,9 @@ export default function Header() {
             <Link href={`/${locale}/download`} className="btn-secondary">
               {tCta('downloadDesktop')}
             </Link>
+            <a href={ADMIN_PORTAL_LOGIN_URL} className="btn-secondary">
+              {t('signIn')}
+            </a>
           </div>
         </div>
       )}

@@ -40,8 +40,8 @@ export default {
         line: '#E7E5EE',
       },
       fontFamily: {
-        display: ['"Bricolage Grotesque"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        sans: ['Onest', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        display: ['"Bricolage Grotesque Variable"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        sans: ['"Onest Variable"', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         // Major-third scale on a 17px body.

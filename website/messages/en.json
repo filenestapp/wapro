@@ -15,7 +15,8 @@
     "about": "About",
     "install": "Add to Chrome",
     "menu": "Menu",
-    "closeMenu": "Close menu"
+    "closeMenu": "Close menu",
+    "signIn": "Sign in"
   },
   "homeCta": {
     "installExtension": "Add to Chrome",
@@ -257,19 +258,20 @@
       "name": "Free",
       "description": "For one person trying WA Pro on their own chats.",
       "cta": "Add to Chrome",
-      "features": "Contact tags and labels|Saved replies and templates|Limited daily messages|Standard support"
+      "features": "Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device",
+      "altCta": "Or download the desktop app"
     },
     "pro": {
       "name": "Pro",
       "description": "For busy sellers who run campaigns and want AI help.",
-      "cta": "Start Pro",
-      "features": "Advanced contact tags and labels|Bulk campaigns and scheduling|AI replies, translation and analysis|Knowledge base and todos|Dashboard and message statistics|Priority support"
+      "cta": "Start free trial",
+      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|AI replies, translation and analysis|Team admin portal|Priority support"
     },
     "business": {
       "name": "Business",
       "description": "For teams that share WhatsApp work and connect other tools.",
       "cta": "Start Business",
-      "features": "Shared workflow management|Webhook flows and credentials|Plugin configuration|Media and template operations|Campaign and call reports|Business support"
+      "features": "Everything in Pro|Plugins and webhook flows|Credentials and workflow automation|Message forwarding|CRM connections such as Zoho|Business support"
     },
     "desktopNote": "Prefer an app?",
     "desktopLink": "Download for Windows or macOS",
@@ -287,7 +289,25 @@
     "closing": {
       "title": "Start with the free plan",
       "body": "Add WA Pro to Chrome in a minute. Upgrade only when you need more."
-    }
+    },
+    "perYear": "/year",
+    "billing": {
+      "label": "Billing period",
+      "monthly": "Monthly",
+      "yearly": "Yearly",
+      "save": "Save 20%"
+    },
+    "monthlyNote": "Billed monthly",
+    "yearlyNote": "Billed yearly, about {price}/month",
+    "freeNote": "Free forever",
+    "limitsLabel": "Plan limits",
+    "limits": {
+      "seats": "{count, plural, one {# WhatsApp seat} other {# WhatsApp seats}}",
+      "extraSeats": "{count} WhatsApp seats, add more as your team grows",
+      "aiCredits": "{count, number} AI credits / month",
+      "storage": "{size} cloud storage"
+    },
+    "trial": "{days}-day free trial"
   },
   "footer": {
     "description": "WA Pro helps small teams sell and support customers on WhatsApp.",
@@ -299,65 +319,6 @@
     "extensionStore": "WA Pro on the Chrome Web Store",
     "copyright": "© {year} Wapro.ai",
     "disclaimer": "WA Pro is an independent product and is not affiliated with WhatsApp or Meta."
-  },
-  "privacy": {
-    "title": "Privacy Policy",
-    "subtitle": "Your privacy is important to us. This policy explains how we collect, use, and protect your data.",
-    "lastUpdated": "Last Updated",
-    "intro": "At Wapro.ai, we are committed to protecting your privacy and ensuring the security of your personal information. This Privacy Policy outlines how we collect, use, and safeguard your data when you use our WhatsApp productivity extension.",
-    "sections": {
-      "collection": {
-        "title": "Information We Collect",
-        "content": [
-          "WhatsApp contact information (names, phone numbers) stored locally in your browser",
-          "Conversation history and message metadata for AI-powered features",
-          "Usage data and analytics to improve our services",
-          "Browser extension preferences and settings",
-          "Optional account information (email, name) when you register"
-        ]
-      },
-      "usage": {
-        "title": "How We Use Your Information",
-        "content": [
-          "Provide and improve our AI-powered smart reply and translation features",
-          "Organize and manage your contacts with CRM functionality",
-          "Send bulk messages and automate communications",
-          "Analyze usage patterns to enhance user experience",
-          "Provide customer support and respond to inquiries",
-          "Send important updates and service announcements"
-        ]
-      },
-      "security": {
-        "title": "Data Security",
-        "content": "We implement industry-standard security measures to protect your data: All data is stored locally on your device and encrypted in transit; we do not sell or rent your personal information to third parties; we restrict access to personal information to authorized personnel only; we regularly review our security practices to ensure data protection."
-      },
-      "cookies": {
-        "title": "Cookies and Tracking",
-        "content": "We use cookies and similar technologies to: remember your preferences and settings; analyze website traffic and user behavior; provide personalized content and features; improve our services and performance. You can control cookie settings through your browser preferences."
-      },
-      "rights": {
-        "title": "Your Privacy Rights",
-        "content": [
-          "Access: You can request a copy of your personal data",
-          "Deletion: You can request deletion of your data",
-          "Correction: You can update or correct your information",
-          "Opt-out: You can opt out of data collection (may affect functionality)",
-          "Data Portability: You can export your data"
-        ]
-      },
-      "international": {
-        "title": "International Data Transfers",
-        "content": "Your information may be transferred to and processed in countries other than your own. We ensure appropriate safeguards are in place to protect your data in accordance with this Privacy Policy and applicable laws."
-      },
-      "contact": {
-        "title": "Contact Us",
-        "content": "If you have questions about this Privacy Policy or our data practices, please contact us at: privacy@wapro.ai. We will respond to your inquiries within 30 days."
-      }
-    },
-    "footerNote": {
-      "title": "Important Notice:",
-      "content": "By using Wapro.ai, you agree to the collection and use of information in accordance with this policy. Changes to this policy will be posted on this page with an updated revision date."
-    }
   },
   "home": {
     "hero": {
@@ -512,6 +473,162 @@
         "label": "Replies this week",
         "days": "Mon|Tue|Wed|Thu|Fri|Sat|Sun"
       }
+    }
+  },
+  "legal": {
+    "common": {
+      "onThisPage": "On this page",
+      "inShort": "In short",
+      "translationNote": ""
+    },
+    "privacy": {
+      "metaTitle": "Privacy Policy - Wapro.ai",
+      "metaDescription": "How Wapro.ai collects, uses, protects, and handles data for WA Pro users and teams.",
+      "title": "Privacy Policy",
+      "summary": "The short version: WA Pro uses data to power contact workflows, automation, AI assistance, analytics, and support.",
+      "updated": "Last updated: April 24, 2026",
+      "footnote": "This page is a public summary of our privacy practices. Product behavior may vary by plan, workspace configuration, browser permissions, and integrations enabled by the user or organization.",
+      "highlights": [
+        {
+          "title": "Local-first workflow",
+          "text": "WA Pro is designed around browser-based WhatsApp work and keeps product workflows close to the user experience."
+        },
+        {
+          "title": "Purpose-limited use",
+          "text": "Data is used to provide contact operations, automation, AI, analytics, support, and account-related services."
+        },
+        {
+          "title": "Security-minded design",
+          "text": "We apply access controls, encryption in transit where applicable, and operational safeguards."
+        }
+      ],
+      "sections": [
+        {
+          "id": "information-we-collect",
+          "title": "Information we collect",
+          "content": [
+            "WhatsApp contact details such as names, phone numbers, labels, tags, and notes used for product workflows.",
+            "Conversation metadata, message context, templates, tasks, and automation settings needed to provide product features.",
+            "Account information such as name, email, workspace settings, subscription status, and support requests.",
+            "Usage and diagnostic data that helps us improve reliability, performance, security, and product quality."
+          ]
+        },
+        {
+          "id": "how-we-use-information",
+          "title": "How we use information",
+          "content": [
+            "Provide contact management, message templates, campaign workflows, reminders, translation, AI assistance, and analytics.",
+            "Maintain user accounts, synchronize settings, process support requests, and communicate important service updates.",
+            "Improve product performance, troubleshoot issues, prevent misuse, and develop new features for WhatsApp-based teams."
+          ]
+        },
+        {
+          "id": "security-and-retention",
+          "title": "Security and retention",
+          "content": [
+            "We use reasonable technical and organizational safeguards designed to protect user information.",
+            "Data is retained only as long as needed for product, legal, security, and operational purposes.",
+            "Users should manage browser, extension, workspace, and account access carefully because WA Pro operates alongside WhatsApp Web workflows."
+          ]
+        },
+        {
+          "id": "cookies-and-analytics",
+          "title": "Cookies and analytics",
+          "content": [
+            "Our website may use cookies or similar technologies to remember preferences, understand traffic, and improve the public site.",
+            "You can control cookies through your browser settings, though some website behavior may be affected."
+          ]
+        },
+        {
+          "id": "your-choices",
+          "title": "Your choices",
+          "content": [
+            "You may request access, correction, export, or deletion of personal information where applicable law provides those rights.",
+            "You may adjust extension permissions, workspace settings, and browser storage according to your operational needs.",
+            "Some opt-out or deletion choices may limit features that rely on stored customer context or automation history."
+          ]
+        },
+        {
+          "id": "international-processing",
+          "title": "International processing",
+          "content": [
+            "Information may be processed in countries different from where you are located.",
+            "When required, we use appropriate safeguards for international data handling and service operations."
+          ]
+        },
+        {
+          "id": "contact",
+          "title": "Contact",
+          "content": [
+            "For privacy questions or data requests, contact us at privacy@wapro.ai.",
+            "We will review requests and respond according to applicable law and account verification requirements."
+          ]
+        }
+      ]
+    },
+    "terms": {
+      "metaTitle": "Terms of Service - Wapro.ai",
+      "metaDescription": "Terms that govern use of WA Pro, the Wapro.ai website, and related WhatsApp workflow services.",
+      "title": "Terms of Service",
+      "summary": "The short version: use WA Pro responsibly, respect customer consent, and keep your workspace secure.",
+      "updated": "Last updated: April 24, 2026",
+      "footnote": "These terms are a public-facing summary for the website and product experience. Additional contract terms, marketplace terms, data processing terms, or enterprise agreements may apply depending on your plan and purchasing channel.",
+      "highlights": [
+        {
+          "title": "Use responsibly",
+          "text": "You are responsible for how your team uses WA Pro with WhatsApp, customer data, campaigns, and integrations."
+        },
+        {
+          "title": "Respect platform rules",
+          "text": "Users must comply with WhatsApp, browser, marketplace, privacy, anti-spam, and applicable legal requirements."
+        },
+        {
+          "title": "Control your access",
+          "text": "Keep account, workspace, browser, and integration credentials secure and limited to authorized users."
+        }
+      ],
+      "sections": [
+        {
+          "id": "account-and-workspace-responsibility",
+          "title": "Account and workspace responsibility",
+          "content": "You are responsible for activity under your account, workspace, extension installation, browser profile, and connected services. Keep credentials secure and make sure only authorized users access customer workflows."
+        },
+        {
+          "id": "acceptable-use",
+          "title": "Acceptable use",
+          "content": "Do not use WA Pro for unlawful, deceptive, harmful, abusive, spam, harassment, unauthorized scraping, or rights-infringing activity. You must have the required permission to contact customers and process their information."
+        },
+        {
+          "id": "integrations-and-plugins",
+          "title": "Integrations and plugins",
+          "content": "If you connect webhooks, CRMs, AI services, or other third-party systems, you are responsible for those configurations, credentials, data flows, and third-party terms. Wapro.ai is not responsible for external systems you choose to connect."
+        },
+        {
+          "id": "plans-and-billing",
+          "title": "Plans and billing",
+          "content": "Paid plans, renewals, trials, cancellations, and refunds may be handled through the applicable billing or marketplace flow. Feature limits can vary by plan and may change as the product evolves."
+        },
+        {
+          "id": "data-and-privacy",
+          "title": "Data and privacy",
+          "content": "Use of WA Pro is also subject to our Privacy Policy. You are responsible for providing notices, obtaining consent, and honoring data rights where required by law or by your customer relationship."
+        },
+        {
+          "id": "service-changes-and-availability",
+          "title": "Service changes and availability",
+          "content": "We may update, suspend, limit, or discontinue features to improve the service, maintain security, comply with law, or adapt to third-party platform changes. Some features depend on WhatsApp Web, browsers, APIs, or external providers."
+        },
+        {
+          "id": "limitation-of-liability",
+          "title": "Limitation of liability",
+          "content": "To the maximum extent permitted by law, Wapro.ai is not liable for indirect, incidental, special, consequential, punitive, or lost-profit damages arising from use of the service."
+        },
+        {
+          "id": "contact",
+          "title": "Contact",
+          "content": "For questions about these terms, contact support through the official Wapro.ai channels or email privacy@wapro.ai for legal or data-related requests."
+        }
+      ]
     }
   }
 }
