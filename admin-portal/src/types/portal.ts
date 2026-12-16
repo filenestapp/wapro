@@ -23,7 +23,8 @@ export type PortalRouteKey =
   | 'user-timeBasedReplies'
   | 'user-workflows'
   | 'user-customTags'
-  | 'settings';
+  | 'settings'
+  | 'billing';
 
 export interface PortalNavItem {
   key: PortalRouteKey;

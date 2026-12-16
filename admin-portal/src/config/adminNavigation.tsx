@@ -7,6 +7,7 @@ import {
   ClockCircleOutlined,
   CloudSyncOutlined,
   ContactsOutlined,
+  CreditCardOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   DeploymentUnitOutlined,
@@ -88,6 +89,15 @@ export const adminNavigation: PortalNavSection[] = [
     ],
   },
   {
+    key: 'plan-billing',
+    label: 'Billing',
+    mode: 'workspace',
+    icon: <CreditCardOutlined />,
+    children: [
+      { key: 'billing', label: 'Billing', shortLabel: 'Billing', description: 'Plan, usage, and invoices for this workspace.', icon: <CreditCardOutlined /> },
+    ],
+  },
+  {
     key: 'access',
     label: 'People & Access',
     mode: 'both',
@@ -116,7 +126,7 @@ export const adminNavigation: PortalNavSection[] = [
     mode: 'both',
     icon: <SettingOutlined />,
     children: [
-      { key: 'settings', label: 'Settings', description: 'Manage system settings.', icon: <SettingOutlined />, permission: 'settings:list' },
+      { key: 'settings', label: 'Settings', description: 'Inspect settings synced from the WAPro extension.', icon: <SettingOutlined />, permission: 'settings:list' },
     ],
   },
 ];

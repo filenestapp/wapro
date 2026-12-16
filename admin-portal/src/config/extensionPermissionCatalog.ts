@@ -87,7 +87,6 @@ export const extensionPermissionModules: ExtensionPermissionModule[] = [
       { key: 'credentials', label: 'Credentials', description: 'Open credential settings.', module: 'system' },
       { key: 'plugins', label: 'Plugins', description: 'Open plugin management.', module: 'system' },
       { key: 'settings', label: 'Settings', description: 'Open extension settings.', module: 'system' },
-      { key: 'destiny', label: 'Destiny', description: 'Open external Destiny integration.', module: 'system' },
     ],
     operations: [
       { key: 'settings:update', label: 'Update Settings', description: 'Change extension settings.', module: 'system' },

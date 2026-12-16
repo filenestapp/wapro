@@ -9,6 +9,7 @@ import { usePortalTheme } from './contexts/ThemeContext';
 import PortalShell from './components/portal/PortalShell';
 import UserSubPageLayout from './components/UserSubPageLayout';
 import AdminUserManagement from './pages/AdminUserManagement';
+import BillingManagement from './pages/BillingManagement';
 import APIKeyManagement from './pages/APIKeyManagement';
 import CampaignManagement from './pages/CampaignManagement';
 import CallLogManagement from './pages/CallLogManagement';
@@ -20,6 +21,7 @@ import KnowledgePage from './pages/Knowledge';
 import LoginPage from './pages/Login';
 import MessageManagement from './pages/MessageManagement';
 import PermissionManagement from './pages/PermissionManagement';
+import RegisterPage from './pages/Register';
 import RoleManagement from './pages/RoleManagement';
 import SettingsManagement from './pages/SettingsManagement';
 import SessionManagement from './pages/SessionManagement';
@@ -190,6 +192,8 @@ const App: React.FC = () => {
         );
       case 'settings':
         return <SettingsManagement />;
+      case 'billing':
+        return <BillingManagement />;
       default:
         return <TenantManagement />;
     }
@@ -208,7 +212,7 @@ const App: React.FC = () => {
   }
 
   if (!isAuthenticated) {
-    return <LoginPage />;
+    return location.pathname === '/register' ? <RegisterPage /> : <LoginPage />;
   }
 
   return (

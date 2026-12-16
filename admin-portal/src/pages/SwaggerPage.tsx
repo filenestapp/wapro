@@ -92,7 +92,7 @@ const SwaggerPage: React.FC = () => {
       <section className="swagger-standalone__hero">
         <div>
           <div className="swagger-standalone__eyebrow">Developer Access</div>
-          <h1>WA Plus Admin API Explorer</h1>
+          <h1>WAPro Admin API Explorer</h1>
           <p>Public OpenAPI documentation for admin portal APIs. Protected business endpoints still require Bearer token or X-Admin-API-Key in Swagger Authorize.</p>
         </div>
       </section>

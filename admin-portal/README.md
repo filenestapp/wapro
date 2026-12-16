@@ -1,6 +1,6 @@
-# WA Plus Admin Portal
+# WAPro Admin Portal
 
-React + Ant Design dashboard for managing tenants, users, and content in the WA Plus SaaS platform. Internationalised with `react-intl` and Ant Design locales.
+React + Ant Design dashboard for managing tenants, users, and content in the WAPro SaaS platform. Internationalised with `react-intl` and Ant Design locales.
 
 ## Commands
 

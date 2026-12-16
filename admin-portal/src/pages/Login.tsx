@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Form, Input, Button, Typography, Alert, Space } from 'antd';
 import { UserOutlined, LockOutlined, ApartmentOutlined } from '@ant-design/icons';
 import { FormattedMessage, useIntl } from 'react-intl';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
 const { Title, Text } = Typography;
@@ -125,6 +125,10 @@ const LoginPage: React.FC = () => {
               </Button>
             </Form.Item>
           </Form>
+
+          <Text type="secondary" style={{ textAlign: 'center', display: 'block' }}>
+            New to WAPro? <Link to="/register">Create workspace</Link>
+          </Text>
         </Space>
       </div>
     </div>

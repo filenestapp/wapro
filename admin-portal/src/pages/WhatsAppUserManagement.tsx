@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Table,
   Card,
@@ -15,9 +15,9 @@ import {
   Switch,
 } from 'antd';
 import { EditOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useIntl } from 'react-intl';
 import apiService from '../services/api';
 import PageHeader from '../components/portal/PageHeader';
+import { useAuth } from '../contexts/AuthContext';
 
 const { Option } = Select;
 
@@ -58,10 +58,13 @@ interface Tenant {
 }
 
 const WhatsAppUserManagement: React.FC = () => {
-  const intl = useIntl();
+  const { user: adminUser, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
+  const canListTenants = isSuperAdmin && hasPermission('tenants:list');
   const [users, setUsers] = useState<WhatsAppUser[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [roles, setRoles] = useState<WhatsAppRole[]>([]);
+  // Roles are tenant-scoped: keep one list per tenant so concurrent loads never overwrite each other.
+  const [rolesByTenant, setRolesByTenant] = useState<Record<number, WhatsAppRole[]>>({});
+  const requestedRoleTenants = useRef(new Set<number>());
   const [loading, setLoading] = useState(false);
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
@@ -71,12 +74,43 @@ const WhatsAppUserManagement: React.FC = () => {
   const [debouncedPhoneFilter, setDebouncedPhoneFilter] = useState('');
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
+  const createTenantId: number | undefined = Form.useWatch('tenantId', createForm);
+  const editTenantId: number | undefined = Form.useWatch('tenantId', editForm);
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
 
+  // Tenant admins are always scoped to their own tenant; only super admins may pick one.
+  const effectiveTenantFilter = isSuperAdmin ? selectedTenant : tenantScopeId;
+
+  const loadRoles = useCallback(async (tenantId: number | undefined, force = false) => {
+    if (!tenantId) return;
+    if (!force && requestedRoleTenants.current.has(tenantId)) return;
+    requestedRoleTenants.current.add(tenantId);
+    try {
+      const response = await apiService.getWhatsAppRoles(tenantId);
+      setRolesByTenant(prev => ({ ...prev, [tenantId]: response.roles || [] }));
+    } catch (error: any) {
+      requestedRoleTenants.current.delete(tenantId);
+      message.error(error.message || 'Failed to load roles');
+      console.error('Load roles error:', error);
+    }
+  }, []);
+
+  const rolesFor = (tenantId?: number) => (tenantId ? rolesByTenant[tenantId] || [] : []);
+
   useEffect(() => {
-    loadTenants();
+    if (!canListTenants) return;
+    apiService
+      .getTenants(1, 100)
+      .then(response => setTenants(response.data || []))
+      .catch((error: any) => {
+        message.error(error.message || 'Failed to load tenants');
+        console.error('Load tenants error:', error);
+      });
+  }, [canListTenants]);
+
+  useEffect(() => {
     loadUsers();
-  }, [pagination.page, pagination.pageSize, selectedTenant, debouncedPhoneFilter]);
+  }, [pagination.page, pagination.pageSize, effectiveTenantFilter, debouncedPhoneFilter]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -86,38 +120,11 @@ const WhatsAppUserManagement: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [phoneFilter]);
 
+  // Load roles for every tenant visible in the current page (and the admin's own tenant).
   useEffect(() => {
-    // Load roles for all tenants initially
-    if (tenants.length > 0) {
-      tenants.forEach(tenant => loadRoles(tenant.id));
-    }
-  }, [tenants]);
-
-  useEffect(() => {
-    if (selectedTenant) {
-      loadRoles(selectedTenant);
-    }
-  }, [selectedTenant]);
-
-  const loadTenants = async () => {
-    try {
-      const response = await apiService.getTenants(1, 100); // Load all tenants
-      setTenants(response.data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load tenants');
-      console.error('Load tenants error:', error);
-    }
-  };
-
-  const loadRoles = async (tenantId: number) => {
-    try {
-      const response = await apiService.getWhatsAppRoles(tenantId);
-      setRoles(response.roles || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load roles');
-      console.error('Load roles error:', error);
-    }
-  };
+    if (!isSuperAdmin) loadRoles(tenantScopeId);
+    new Set(users.map(u => u.tenantId)).forEach(tenantId => loadRoles(tenantId));
+  }, [users, isSuperAdmin, tenantScopeId, loadRoles]);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -125,7 +132,7 @@ const WhatsAppUserManagement: React.FC = () => {
       const response = await apiService.getUsers(
         pagination.page,
         pagination.pageSize,
-        selectedTenant?.toString(),
+        effectiveTenantFilter?.toString(),
         debouncedPhoneFilter,
       );
       setUsers(response.data || []);
@@ -138,9 +145,35 @@ const WhatsAppUserManagement: React.FC = () => {
     }
   };
 
+  const defaultRoleId = (tenantId?: number) => rolesFor(tenantId).find(role => role.isDefault)?.id;
+
+  // Pre-select the tenant's default role in the create form once that tenant's roles arrive.
+  useEffect(() => {
+    if (!createModalVisible || !createTenantId) return;
+    if (createForm.getFieldValue('whatsappRoleId') !== undefined) return;
+    const fallback = defaultRoleId(createTenantId);
+    if (fallback !== undefined) createForm.setFieldsValue({ whatsappRoleId: fallback });
+  }, [createModalVisible, createTenantId, rolesByTenant]);
+
+  const openCreateModal = () => {
+    const tenantId = isSuperAdmin ? selectedTenant : tenantScopeId;
+    createForm.resetFields();
+    createForm.setFieldsValue({ tenantId, whatsappRoleId: defaultRoleId(tenantId) });
+    loadRoles(tenantId);
+    setCreateModalVisible(true);
+  };
+
+  // Switching tenant invalidates the chosen role (role IDs belong to one tenant).
+  const handleFormTenantChange = (form: typeof createForm) => (changed: Record<string, any>) => {
+    if (!('tenantId' in changed)) return;
+    form.setFieldsValue({ whatsappRoleId: defaultRoleId(changed.tenantId) });
+    loadRoles(changed.tenantId);
+  };
+
   const handleCreateUser = async (values: any) => {
     try {
-      await apiService.createUser(values);
+      const payload = { ...values, tenantId: isSuperAdmin ? values.tenantId : tenantScopeId };
+      await apiService.createUser(payload);
       message.success('WhatsApp user created successfully');
       setCreateModalVisible(false);
       createForm.resetFields();
@@ -153,8 +186,12 @@ const WhatsAppUserManagement: React.FC = () => {
   const handleUpdateUser = async (values: any) => {
     if (!selectedUser) return;
 
+    const payload = { ...values };
+    if (!payload.password) delete payload.password;
+    if (!isSuperAdmin) delete payload.tenantId;
+
     try {
-      await apiService.updateUser(selectedUser.id.toString(), values);
+      await apiService.updateUser(selectedUser.id.toString(), payload);
       message.success('WhatsApp user updated successfully');
       setEditModalVisible(false);
       setSelectedUser(null);
@@ -175,17 +212,16 @@ const WhatsAppUserManagement: React.FC = () => {
     }
   };
 
-  const openEditModal = async (user: WhatsAppUser) => {
+  const openEditModal = (user: WhatsAppUser) => {
     setSelectedUser(user);
-    // Load roles for the user's tenant
-    await loadRoles(user.tenantId);
+    loadRoles(user.tenantId);
+    editForm.resetFields();
     editForm.setFieldsValue({
       tenantId: user.tenantId,
       externalId: user.externalId,
       email: user.email,
       displayName: user.displayName,
       phone: user.phone,
-      role: user.role,
       whatsappRoleId: user.whatsappRoleId,
       status: user.status,
       locale: user.locale,
@@ -211,7 +247,9 @@ const WhatsAppUserManagement: React.FC = () => {
 
   const getTenantName = (tenantId: number) => {
     const tenant = tenants.find(t => t.id === tenantId);
-    return tenant ? tenant.name : `Tenant ${tenantId}`;
+    if (tenant) return tenant.name;
+    if (tenantId === tenantScopeId && adminUser?.tenantName) return adminUser.tenantName;
+    return `Tenant ${tenantId}`;
   };
 
   const handleTenantChange = (tenantId?: number) => {
@@ -226,12 +264,14 @@ const WhatsAppUserManagement: React.FC = () => {
       key: 'id',
       width: 80,
     },
-    {
-      title: 'Tenant',
-      dataIndex: 'tenantId',
-      key: 'tenantId',
-      render: (tenantId: number) => getTenantName(tenantId),
-    },
+    ...(isSuperAdmin
+      ? [{
+        title: 'Tenant',
+        dataIndex: 'tenantId',
+        key: 'tenantId',
+        render: (tenantId: number) => getTenantName(tenantId),
+      }]
+      : []),
     {
       title: 'External ID',
       dataIndex: 'externalId',
@@ -256,8 +296,8 @@ const WhatsAppUserManagement: React.FC = () => {
       title: 'WhatsApp Role',
       dataIndex: 'whatsappRoleId',
       key: 'whatsappRoleId',
-      render: (whatsappRoleId: number) => {
-        const role = roles.find(r => r.id === whatsappRoleId);
+      render: (whatsappRoleId: number | undefined, record: WhatsAppUser) => {
+        const role = rolesFor(record.tenantId).find(r => r.id === whatsappRoleId);
         if (!role) return <Tag color="default">No Role</Tag>;
         return (
           <Tag color={role.isDefault ? 'blue' : 'green'}>
@@ -347,23 +387,25 @@ const WhatsAppUserManagement: React.FC = () => {
               value={phoneFilter}
               onChange={event => setPhoneFilter(event.target.value)}
             />
-            <Select
-              placeholder="Filter by Tenant"
-              allowClear
-              style={{ width: 200 }}
-              value={selectedTenant}
-              onChange={handleTenantChange}
-            >
-              {tenants.map(tenant => (
-                <Option key={tenant.id} value={tenant.id}>
-                  {tenant.name}
-                </Option>
-              ))}
-            </Select>
+            {canListTenants && (
+              <Select
+                placeholder="Filter by Tenant"
+                allowClear
+                style={{ width: 200 }}
+                value={selectedTenant}
+                onChange={handleTenantChange}
+              >
+                {tenants.map(tenant => (
+                  <Option key={tenant.id} value={tenant.id}>
+                    {tenant.name}
+                  </Option>
+                ))}
+              </Select>
+            )}
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={() => setCreateModalVisible(true)}
+              onClick={openCreateModal}
             >
               Create WhatsApp User
             </Button>
@@ -398,6 +440,7 @@ const WhatsAppUserManagement: React.FC = () => {
       <Modal
         title="Create WhatsApp User"
         open={createModalVisible}
+        forceRender
         onCancel={() => {
           setCreateModalVisible(false);
           createForm.resetFields();
@@ -409,10 +452,12 @@ const WhatsAppUserManagement: React.FC = () => {
           form={createForm}
           layout="vertical"
           onFinish={handleCreateUser}
+          onValuesChange={handleFormTenantChange(createForm)}
         >
           <Form.Item
             name="tenantId"
             label="Tenant"
+            hidden={!isSuperAdmin}
             rules={[{ required: true, message: 'Please select tenant' }]}
           >
             <Select placeholder="Select tenant">
@@ -466,10 +511,9 @@ const WhatsAppUserManagement: React.FC = () => {
             name="whatsappRoleId"
             label="WhatsApp Role"
             tooltip="Assign a WhatsApp role to control permissions and actions"
-            rules={[{ required: true, message: 'Please select a WhatsApp role' }]}
           >
-            <Select placeholder="Select WhatsApp role">
-              {roles.map(role => (
+            <Select placeholder={createTenantId ? 'Select WhatsApp role' : 'Select a tenant first'} disabled={!createTenantId} allowClear>
+              {rolesFor(createTenantId).map(role => (
                 <Option key={role.id} value={role.id}>
                   {role.name} {role.isDefault && '(Default)'}
                 </Option>
@@ -518,6 +562,7 @@ const WhatsAppUserManagement: React.FC = () => {
       <Modal
         title="Edit WhatsApp User"
         open={editModalVisible}
+        forceRender
         onCancel={() => {
           setEditModalVisible(false);
           setSelectedUser(null);
@@ -530,10 +575,12 @@ const WhatsAppUserManagement: React.FC = () => {
           form={editForm}
           layout="vertical"
           onFinish={handleUpdateUser}
+          onValuesChange={handleFormTenantChange(editForm)}
         >
           <Form.Item
             name="tenantId"
             label="Tenant"
+            hidden={!isSuperAdmin}
             rules={[{ required: true, message: 'Please select tenant' }]}
           >
             <Select placeholder="Select tenant">
@@ -586,10 +633,9 @@ const WhatsAppUserManagement: React.FC = () => {
             name="whatsappRoleId"
             label="WhatsApp Role"
             tooltip="Assign a WhatsApp role to control permissions and actions"
-            rules={[{ required: true, message: 'Please select a WhatsApp role' }]}
           >
-            <Select placeholder="Select WhatsApp role">
-              {roles.map(role => (
+            <Select placeholder="Select WhatsApp role" allowClear>
+              {rolesFor(editTenantId).map(role => (
                 <Option key={role.id} value={role.id}>
                   {role.name} {role.isDefault && '(Default)'}
                 </Option>

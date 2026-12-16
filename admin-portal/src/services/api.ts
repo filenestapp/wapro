@@ -37,6 +37,67 @@ interface ApiPagination {
   totalPages: number;
 }
 
+// Commercial contract types (docs/COMMERCIAL_CONTRACT.md §4.2, §5)
+export type PlanCode = 'free' | 'pro' | 'business';
+export type PaidPlanCode = Exclude<PlanCode, 'free'>;
+export type BillingInterval = 'month' | 'year';
+
+export interface SubscriptionSnapshot {
+  tenantId: number;
+  planCode: PlanCode;
+  effectivePlanCode: PlanCode;
+  planName: string;
+  status: string;
+  billingInterval?: BillingInterval | '';
+  seatLimit: number;
+  seatsUsed: number;
+  aiCreditsLimit: number;
+  aiCreditsUsed: number;
+  aiCreditsRemaining: number;
+  storageLimitMb: number;
+  periodKey: string;
+  trialEndsAt?: string | null;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd: boolean;
+  hasStripeCustomer: boolean;
+  features: Record<string, boolean>;
+}
+
+export interface RegisterWorkspaceRequest {
+  email: string;
+  password: string;
+  displayName: string;
+  workspaceName: string;
+  locale: string;
+}
+
+export interface RegisterWorkspaceResponse {
+  token: string;
+  extensionJwt: string;
+  tenant: { id: number; code: string; name: string };
+  user: { id: number; email: string; displayName: string; role: string; tenantId: number; tenantCode: string; tenantName: string };
+  subscription: SubscriptionSnapshot;
+}
+
+export interface AdminSetting {
+  key: string;
+  value: unknown;
+  tenantId: number;
+  userId: number;
+  tenantName?: string;
+  userEmail?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CheckoutSessionRequest {
+  planCode: PaidPlanCode;
+  interval: BillingInterval;
+  quantity: number;
+  successUrl: string;
+  cancelUrl: string;
+}
+
 // Custom error class for API errors
 class ApiError extends Error {
   constructor(
@@ -238,6 +299,39 @@ class ApiService {
     });
   }
 
+  async registerWorkspace(data: RegisterWorkspaceRequest) {
+    return this.request<RegisterWorkspaceResponse>({
+      method: 'POST',
+      url: '/admin/register',
+      data,
+    });
+  }
+
+  // Self-serve tenant billing
+  async getBillingSubscription(tenantId?: number) {
+    return this.request<SubscriptionSnapshot>({
+      method: 'GET',
+      url: '/admin/billing/subscription',
+      params: tenantId ? { tenantId } : undefined,
+    });
+  }
+
+  async createBillingCheckoutSession(data: CheckoutSessionRequest) {
+    return this.request<{ checkoutUrl: string }>({
+      method: 'POST',
+      url: '/admin/billing/checkout-session',
+      data,
+    });
+  }
+
+  async createBillingPortalSession(returnUrl: string) {
+    return this.request<{ portalUrl: string }>({
+      method: 'POST',
+      url: '/admin/billing/portal-session',
+      data: { returnUrl },
+    });
+  }
+
   async logout() {
     return this.request<{ message: string }>({
       method: 'POST',
@@ -314,7 +408,7 @@ class ApiService {
     });
   }
 
-  async createUser(user: { tenantId: number; externalId: string; email: string; password: string; displayName?: string; phone?: string; role?: string; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+  async createUser(user: { tenantId: number; externalId: string; email: string; password: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
     return this.request<any>({
       method: 'POST',
       url: '/admin/users',
@@ -322,7 +416,7 @@ class ApiService {
     });
   }
 
-  async updateUser(id: string, user: { tenantId?: number; externalId?: string; email?: string; password?: string; displayName?: string; phone?: string; role?: string; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+  async updateUser(id: string, user: { tenantId?: number; externalId?: string; email?: string; password?: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
     return this.request<any>({
       method: 'PUT',
       url: `/admin/users/${id}`,
@@ -423,80 +517,19 @@ class ApiService {
     });
   }
 
-  // Admin Settings Management
-  async getAdminSettings(page = 1, pageSize = 20) {
-    return this.requestWithPagination<any[]>({
+  // Admin Settings (read-only: the server exposes GET list/detail for synced extension settings)
+  async getAdminSettings(page = 1, pageSize = 20, filters?: { search?: string; tenantId?: number }) {
+    const params: Record<string, string | number> = { page, pageSize };
+    if (filters?.search?.trim()) {
+      params.search = filters.search.trim();
+    }
+    if (filters?.tenantId) {
+      params.tenantId = filters.tenantId;
+    }
+    return this.requestWithPagination<AdminSetting[]>({
       method: 'GET',
       url: '/admin/settings',
-      params: { page, pageSize },
-    });
-  }
-
-  async getAdminSetting(key: string) {
-    return this.request<any>({
-      method: 'GET',
-      url: `/admin/settings/${key}`,
-    });
-  }
-
-  async createAdminSetting(data: { key: string; value: any }) {
-    return this.request<any>({
-      method: 'POST',
-      url: '/admin/settings',
-      data,
-    });
-  }
-
-  async updateAdminSetting(key: string, data: { value: any }) {
-    return this.request<any>({
-      method: 'PUT',
-      url: `/admin/settings/${key}`,
-      data,
-    });
-  }
-
-  async deleteAdminSetting(key: string) {
-    return this.request<{ message: string }>({
-      method: 'DELETE',
-      url: `/admin/settings/${key}`,
-    });
-  }
-
-  // 系统设置 (Extension API)
-  async getSystemSettings() {
-    return this.request<Record<string, any>>({
-      method: 'GET',
-      url: '/api/settings',
-    });
-  }
-
-  async updateSystemSettings(settings: Record<string, any>) {
-    return this.request<any>({
-      method: 'PUT',
-      url: '/api/settings',
-      data: settings,
-    });
-  }
-
-  async getSetting(key: string) {
-    return this.request<any>({
-      method: 'GET',
-      url: `/api/settings/${key}`,
-    });
-  }
-
-  async setSetting(key: string, value: any) {
-    return this.request<any>({
-      method: 'PUT',
-      url: `/api/settings/${key}`,
-      data: { value },
-    });
-  }
-
-  async deleteSetting(key: string) {
-    return this.request<{ message: string }>({
-      method: 'DELETE',
-      url: `/api/settings/${key}`,
+      params,
     });
   }
 
