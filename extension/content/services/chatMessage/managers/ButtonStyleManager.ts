@@ -76,11 +76,11 @@ export class ButtonStyleManager extends Singleton<ButtonStyleManager> {
       const checkIcon = await this.iconManager.loadSVGIcon('check');
       button.innerHTML = checkIcon;
       this.iconManager.setSVGDimensions(button);
-      button.style.color = '#25D366';
+      button.style.color = 'var(--wapro-grape-text, #5B3BEA)';
     } catch (error) {
       debugLogger.warn('Failed to load check icon', error);
       button.innerHTML = '✓';
-      button.style.color = '#25D366';
+      button.style.color = 'var(--wapro-grape-text, #5B3BEA)';
     }
   }
 

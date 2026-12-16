@@ -230,7 +230,7 @@ export class EmailComposer extends Singleton<EmailComposer> {
     closeBtn.id = 'close-attachment-modal';
     closeBtn.textContent = 'Got it!';
     closeBtn.style.cssText = `
-      background: #25D366;
+      background: #5B3BEA;
       color: white;
       border: none;
       padding: 10px 20px;

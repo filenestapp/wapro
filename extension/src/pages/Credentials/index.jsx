@@ -74,8 +74,8 @@ const Credentials = () => {
   return (
     <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
       <CredentialsHeader
-        title={t('credentials')}
-        description={t('credentialsDescription')}
+        title={t('spConnections')}
+        description={t('spConnectionsHint')}
         onAdd={openCreateModal}
         t={t}
         canUpdate={canUpdateCredentials}

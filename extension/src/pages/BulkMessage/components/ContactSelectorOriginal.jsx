@@ -1192,7 +1192,7 @@ const ContactSelectorOriginal = ({
             return (
               <div
                 key={contact.id}
-                className={`relative flex items-center space-x-3 p-3 rounded-lg border transition-all cursor-pointer ${
+                className={`relative flex items-center gap-3 rounded-lg border py-3 pl-3 pr-10 transition-colors cursor-pointer ${
                   selectedContacts.has(contact.id)
                     ? 'bg-wa-green/10 border-wa-green/30 shadow-sm'
                     : hasBirthdayToday
@@ -1225,13 +1225,13 @@ const ContactSelectorOriginal = ({
                       }}
                     />
                   ) : null}
-                  <div className={`w-10 h-10 rounded-full bg-gradient-to-br from-green-500 to-blue-600 ${contact.customData?.profilePicThumb ? 'hidden' : 'flex'} items-center justify-center text-white font-semibold`}>
+                  <div className={`w-10 h-10 rounded-full bg-[#F3F0FF] dark:bg-[#7C63F7]/20 ${contact.customData?.profilePicThumb ? 'hidden' : 'flex'} items-center justify-center text-[#5B3BEA] dark:text-[#B9A8FF] font-semibold`}>
                     {displayName.charAt(0).toUpperCase()}
                   </div>
                 </div>
 
-                <div className="flex-1">
-                  <div className="flex items-center space-x-2 mb-1">
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
                     {/* Pin Status Indicator */}
                     {contact.contactInfo?.pin && (
                       <span className="text-red-600 dark:text-red-400 flex-shrink-0">

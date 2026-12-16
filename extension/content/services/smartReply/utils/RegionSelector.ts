@@ -207,7 +207,7 @@ export class RegionSelector {
     confirmBtn.textContent = '✓ Confirm';
     confirmBtn.style.cssText = `
       padding: 10px 20px;
-      background: #25D366;
+      background: #5B3BEA;
       color: white;
       border: none;
       border-radius: 6px;

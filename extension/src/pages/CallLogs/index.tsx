@@ -1,5 +1,5 @@
 import React from 'react';
-import { Filter } from 'lucide-react';
+import { Loader, Phone } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import CallLogFilters from './components/CallLogFilters';
 import CallLogStats from './components/CallLogStats';
@@ -40,83 +40,75 @@ const CallLogs: React.FC = () => {
   } = useCallLogs();
 
   return (
-    <div className="p-6 space-y-6 h-full overflow-y-auto">
-      {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-          {t('callLogs') || 'Call Logs'}
-        </h1>
-        <p className="text-gray-600 dark:text-gray-400">
-            {t('callLogsDescription') || 'Call Logs Description'}
-          </p>
-      </div>
+    <div className="h-full flex-1 overflow-y-auto bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="mx-auto flex max-w-4xl flex-col gap-4 px-6 py-6">
+        <header className="min-w-0">
+          <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('clTitle')}</h1>
+          <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{t('clSubtitle')}</p>
+        </header>
 
-      <CallLogFilters
-        search={search}
-        onSearchChange={(v) => { setSearch(v); setPage(1); }}
-        outcomeFilter={outcomeFilter}
-        onOutcomeChange={(v) => { setOutcomeFilter(v); setPage(1); }}
-        startDate={startDate}
-        endDate={endDate}
-        onStartDateChange={(v) => { setStartDate(v); setPage(1); }}
-        onEndDateChange={(v) => { setEndDate(v); setPage(1); }}
-        onReset={handleReset}
-      />
+        <CallLogStats
+          statsRange={statsRange}
+          onRangeChange={setStatsRange}
+          statsStart={statsStart}
+          statsEnd={statsEnd}
+          onStatsStartChange={setStatsStart}
+          onStatsEndChange={setStatsEnd}
+          stats={stats}
+        />
 
-      <CallLogStats
-        statsRange={statsRange}
-        onRangeChange={setStatsRange}
-        statsStart={statsStart}
-        statsEnd={statsEnd}
-        onStatsStartChange={setStatsStart}
-        onStatsEndChange={setStatsEnd}
-        stats={stats}
-      />
+        <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800" aria-label={t('clTitle')}>
+          <CallLogFilters
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            outcomeFilter={outcomeFilter}
+            onOutcomeChange={(v) => { setOutcomeFilter(v); setPage(1); }}
+            startDate={startDate}
+            endDate={endDate}
+            onStartDateChange={(v) => { setStartDate(v); setPage(1); }}
+            onEndDateChange={(v) => { setEndDate(v); setPage(1); }}
+            onReset={handleReset}
+          />
 
-      {filteredLogs.length === 0 && (
-        <div className="text-center text-gray-500 dark:text-gray-400 py-8 border border-dashed border-gray-300 dark:border-gray-700 rounded-lg">
-          {loading ? (t('loading') || 'Loading...') : (t('noData') || 'No call logs')}
-        </div>
-      )}
-
-      <div className="space-y-3">
-        {paginatedLogs.map((log) => {
-          const participants = getParticipants(log);
-          const selfName = t('me') || 'Me';
-          const fromName = participants.fromIsSelf
-            ? selfName
-            : (participants.fromId ? (contactNames[participants.fromId] || participants.fromId) : '-');
-          const toName = participants.toIsSelf
-            ? selfName
-            : (participants.toId ? (contactNames[participants.toId] || participants.toId) : '-');
-          return <CallLogCard key={log.id} log={log} fromName={fromName} toName={toName} />;
-        })}
-
-        {filteredLogs.length > paginatedLogs.length && (
-          <div className="flex items-center justify-between text-sm text-gray-600 dark:text-gray-300">
-            <div className="flex items-center gap-2">
-              <Filter size={16} />
-              <span>{startItem}-{endItem} / {filteredLogs.length}</span>
+          {filteredLogs.length === 0 ? (
+            <div className="flex flex-col items-center border-t border-gray-100 px-6 py-10 text-center dark:border-gray-700/70">
+              {loading ? (
+                <Loader className="h-6 w-6 animate-spin text-wa-green" aria-label={t('loading')} />
+              ) : (
+                <>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3F0FF] dark:bg-[#7C63F7]/20">
+                    <Phone className="h-6 w-6 text-[#5B3BEA] dark:text-[#B9A8FF]" aria-hidden="true" />
+                  </span>
+                  <p className="mt-3 text-sm font-medium text-[#16132B] dark:text-gray-100">{t('clEmptyTitle')}</p>
+                  <p className="mt-1 max-w-sm text-sm text-gray-500 dark:text-gray-400">{t('clEmptyBody')}</p>
+                </>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handlePrevPage}
-                disabled={page === 1}
-                className="btn-secondary px-2 py-1 disabled:opacity-50"
-              >
-                {t('previous') || 'Prev'}
-              </button>
-              <span>{page} / {totalPages}</span>
-              <button
-                onClick={handleNextPage}
-                disabled={page === totalPages}
-                className="btn-secondary px-2 py-1 disabled:opacity-50"
-              >
-                {t('next') || 'Next'}
-              </button>
+          ) : (
+            <ul className="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700/70 dark:border-gray-700/70">
+              {paginatedLogs.map((log) => {
+                const p = getParticipants(log);
+                const remote = p.remoteId || (p.direction === 'outgoing' ? p.toId : p.fromId);
+                return <CallLogCard key={log.id} log={log} name={remote ? (contactNames[remote] || remote) : '-'} outgoing={p.direction === 'outgoing'} />;
+              })}
+            </ul>
+          )}
+
+          {filteredLogs.length > paginatedLogs.length && (
+            <div className="flex items-center justify-between gap-3 border-t border-gray-100 px-5 py-3 text-sm text-gray-600 dark:border-gray-700/70 dark:text-gray-300">
+              <span className="tabular-nums">{startItem}–{endItem} / {filteredLogs.length}</span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={handlePrevPage} disabled={page === 1} className="h-9 rounded-xl border border-gray-200 px-3 text-sm font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-700">
+                  {t('previous')}
+                </button>
+                <span className="tabular-nums">{page} / {totalPages}</span>
+                <button type="button" onClick={handleNextPage} disabled={page === totalPages} className="h-9 rounded-xl border border-gray-200 px-3 text-sm font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-700">
+                  {t('next')}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </section>
       </div>
     </div>
   );

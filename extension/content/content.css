@@ -4,11 +4,11 @@
   right: 20px;
   width: 60px;
   height: 60px;
-  background: linear-gradient(135deg, #00D85C 0%, #008F47 100%);
+  background: linear-gradient(135deg, #5B3BEA 0%, #4A2BC9 100%);
   border-radius: 50%;
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 216, 92, 0.3);
+  box-shadow: 0 4px 16px rgba(91, 59, 234, 0.3);
   z-index: 999999;
   display: flex;
   align-items: center;
@@ -29,7 +29,7 @@
 
 #wa-plus-button:hover {
   transform: scale(1.05);
-  box-shadow: 0 6px 20px rgba(0, 216, 92, 0.4);
+  box-shadow: 0 6px 20px rgba(91, 59, 234, 0.4);
 }
 
 #wa-plus-button:active {
@@ -65,7 +65,7 @@
 }
 
 #wa-plus-drawer .resize-handle:hover {
-  background: rgba(0, 216, 92, 0.3);
+  background: rgba(91, 59, 234, 0.3);
 }
 
 #wa-plus-drawer.open {

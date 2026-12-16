@@ -90,7 +90,7 @@ export class ButtonStateManager {
    */
   setSuccessState(successMessage?: string, duration: number = 1500): void {
     const successText = successMessage || t('functionExecuted') || 'Success';
-    this.button.innerHTML = `<span style="color: #25D366;">✓ ${successText}</span>`;
+    this.button.innerHTML = `<span style="color: #5B3BEA;">✓ ${successText}</span>`;
 
     setTimeout(() => {
       if (this.isLoading) {

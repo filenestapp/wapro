@@ -8,28 +8,23 @@ const CredentialsHeader = ({
   t,
   canUpdate = true,
 }) => (
-  <div className="mb-6">
-    <div className="flex items-center justify-between">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-          {title}
-        </h1>
-        <p className="text-gray-600 dark:text-gray-400">
-          {description}
-        </p>
-      </div>
-
-      {canUpdate && (
-        <button
-          onClick={onAdd}
-          className="btn-primary flex items-center justify-center px-4 py-2 text-sm font-medium whitespace-nowrap"
-        >
-          <Plus size={16} className="mr-2" />
-          {t('addCredential')}
-        </button>
-      )}
+  <header className="mb-6 flex flex-wrap items-center gap-3">
+    <div className="mr-auto min-w-0">
+      <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{title}</h1>
+      <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{description}</p>
     </div>
-  </div>
+
+    {canUpdate && (
+      <button
+        type="button"
+        onClick={onAdd}
+        className="btn-primary inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-4 py-0 text-sm"
+      >
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        {t('addCredential')}
+      </button>
+    )}
+  </header>
 );
 
 export default CredentialsHeader;

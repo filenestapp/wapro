@@ -40,6 +40,5 @@ export default {
   tabMetrics: "Message metrics",
   tabChatAnalysis: "Chat analysis",
   tabGeneral: "General",
-  tabConnections: "Connected accounts",
   tabPlugins: "Plugins",
 };

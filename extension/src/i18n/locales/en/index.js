@@ -16,6 +16,11 @@ import automationPage from './automationPage.js';
 import reportsPage from './reportsPage.js';
 import settingsPage from './settingsPage.js';
 import flowsPage from './flowsPage.js';
+import analysisPage from './analysisPage.js';
+import callsPage from './callsPage.js';
+import todosPage from './todosPage.js';
+import historyPage from './historyPage.js';
+import forwardingPage from './forwardingPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -64,6 +69,11 @@ export default {
   ...reportsPage,
   ...settingsPage,
   ...flowsPage,
+  ...analysisPage,
+  ...callsPage,
+  ...todosPage,
+  ...historyPage,
+  ...forwardingPage,
   ...credentials,
   ...csv,
   ...dashboard,
