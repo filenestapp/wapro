@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Prompt from '../../components/ui/Prompt';
 import { useTranslation } from '../../hooks/useTranslation';
 import TodoHeader from './components/TodoHeader';
-import TodoAddModal from './components/TodoAddModal';
+import TodoEditor from './components/TodoEditor';
 import TodoSections from './components/TodoSections';
 import TodoItem from './components/TodoItem';
 import { useTodoManager } from './hooks/useTodoManager';
@@ -67,7 +67,6 @@ const TodoList = ({
     upcomingTodos,
     completedTodos,
     pendingCount,
-    overdueCount
   } = useTodoSections(todos);
 
   // Start the todo scheduler when component mounts
@@ -149,52 +148,65 @@ const TodoList = ({
         confirmText={t('delete') || 'Delete'}
         cancelText={t('cancel') || 'Cancel'}
       />
-      <div className="flex-1 overflow-y-auto p-6">
-        <TodoHeader
-          title={t('todoList')}
-          description={t('todoListDescription') || ''}
-          onAddTodo={openAddModal}
-          t={t}
-        />
+      <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-4xl flex-col gap-4 px-6 py-6">
+            <TodoHeader
+              title={t('tdTitle')}
+              description={pendingCount > 0 ? t('tdSubtitleCount', { count: pendingCount }) : t('tdSubtitle')}
+              onAddTodo={() => openAddModal()}
+              t={t}
+            />
 
-        <TodoSections
-          t={t}
-          loading={loading}
-          todos={todos}
-          overdueTodos={overdueTodos}
-          upcomingTodos={upcomingTodos}
-          completedTodos={completedTodos}
-          pendingCount={pendingCount}
-          overdueCount={overdueCount}
-          renderTodoItem={renderTodoItem}
-        />
+            <TodoSections
+              t={t}
+              loading={loading}
+              todos={todos}
+              overdueTodos={overdueTodos}
+              upcomingTodos={upcomingTodos}
+              completedTodos={completedTodos}
+              renderTodoItem={renderTodoItem}
+              onAdd={() => openAddModal()}
+            />
+          </div>
+        </div>
 
-        <TodoAddModal
-          isOpen={showAddModal}
-          onClose={closeAddModal}
-          onSubmit={handleAddFromModal}
-          input={input}
-          onInputChange={setInput}
-          contacts={contacts}
-          selectedContactIds={selectedContactIds}
-          onContactsChange={setSelectedContactIds}
-          dueDate={dueDate}
-          onDueDateChange={setDueDate}
-          autoExecute={autoExecute}
-          onAutoExecuteChange={setAutoExecute}
-          executionType={executionType}
-          onExecutionTypeChange={setExecutionType}
-          templateId={templateId}
-          onTemplateIdChange={setTemplateId}
-          customMessage={customMessage}
-          onCustomMessageChange={setCustomMessage}
-          workflowId={workflowId}
-          onWorkflowIdChange={setWorkflowId}
-          messageTemplates={messageTemplates}
-          workflows={workflows}
-          isEditing={!!editingId}
-          t={t}
-        />
+        {showAddModal && (
+          <>
+            <div className="absolute inset-0 z-20 bg-[#16132B]/20 xl:hidden" onClick={closeAddModal} aria-hidden="true" />
+            <aside
+              aria-label={editingId ? t('editTodo') : t('addTodo')}
+              className="absolute inset-y-0 right-0 z-30 flex w-[460px] max-w-full flex-col border-l border-gray-100 bg-white shadow-2xl xl:static xl:z-auto xl:flex-none xl:shadow-none dark:border-gray-800 dark:bg-gray-800"
+            >
+              <TodoEditor
+                key={editingId || 'new'}
+                onClose={closeAddModal}
+                onSubmit={handleAddFromModal}
+                input={input}
+                onInputChange={setInput}
+                contacts={contacts}
+                selectedContactIds={selectedContactIds}
+                onContactsChange={setSelectedContactIds}
+                dueDate={dueDate}
+                onDueDateChange={setDueDate}
+                autoExecute={autoExecute}
+                onAutoExecuteChange={setAutoExecute}
+                executionType={executionType}
+                onExecutionTypeChange={setExecutionType}
+                templateId={templateId}
+                onTemplateIdChange={setTemplateId}
+                customMessage={customMessage}
+                onCustomMessageChange={setCustomMessage}
+                workflowId={workflowId}
+                onWorkflowIdChange={setWorkflowId}
+                messageTemplates={messageTemplates}
+                workflows={workflows}
+                isEditing={!!editingId}
+                t={t}
+              />
+            </aside>
+          </>
+        )}
       </div>
     </>
   );

@@ -19,8 +19,8 @@ export function ensureWAProThemeInjected(): void {
       --wa-border: #e9ecef;
       --wa-text: #1f2937; /* gray-800 */
       --wa-text-muted: #6b7280; /* gray-500 */
-      --wa-primary: #25D366;
-      --wa-primary-hover: #20B954;
+      --wa-primary: #5B3BEA;
+      --wa-primary-hover: #4A2BC9;
       --wa-secondary: #1877F2;
       --wa-secondary-hover: #166FE5;
       --wa-accent: #8E44AD;

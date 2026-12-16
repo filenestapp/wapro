@@ -1022,7 +1022,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
           const originalContent = button.innerHTML;
           const checkIcon = await this.iconManager.loadSVGIcon('check');
           button.innerHTML = checkIcon;
-          button.style.color = '#25D366';
+          button.style.color = 'var(--wapro-grape-text, #5B3BEA)';
 
           // Set SVG dimensions for consistency
           this.iconManager.setSVGDimensions(button);
@@ -1164,7 +1164,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       // Show success feedback
       const checkIcon = await this.iconManager.loadSVGIcon('check');
       button.innerHTML = checkIcon;
-      button.style.color = '#25D366';
+      button.style.color = 'var(--wapro-grape-text, #5B3BEA)';
 
       // Set SVG dimensions for consistency
       this.iconManager.setSVGDimensions(button);

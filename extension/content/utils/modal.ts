@@ -160,7 +160,7 @@ export class ModalUtils {
       padding: 10px 24px;
       border: none;
       border-radius: 5px;
-      background: ${options?.backgroundColor || (isPrimary ? '#25D366' : '#6c757d')};
+      background: ${options?.backgroundColor || (isPrimary ? '#5B3BEA' : '#6c757d')};
       color: white;
       cursor: ${options?.disabled ? 'not-allowed' : 'pointer'};
       font-size: 14px;
@@ -174,10 +174,10 @@ export class ModalUtils {
 
       // Add hover effect
       button.addEventListener('mouseenter', () => {
-        button.style.background = isPrimary ? '#20b358' : '#5a6268';
+        button.style.background = isPrimary ? '#4A2BC9' : '#5a6268';
       });
       button.addEventListener('mouseleave', () => {
-        button.style.background = options?.backgroundColor || (isPrimary ? '#25D366' : '#6c757d');
+        button.style.background = options?.backgroundColor || (isPrimary ? '#5B3BEA' : '#6c757d');
       });
     }
 

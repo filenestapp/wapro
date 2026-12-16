@@ -1,7 +1,5 @@
 export default {
   // Credentials
-    credentials: '凭证管理',
-    credentialsDescription: '管理API认证凭证',
     addCredential: '添加凭证',
     editCredential: '编辑凭证',
     deleteCredential: '删除凭证',

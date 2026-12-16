@@ -30,7 +30,7 @@ const CampaignCard = ({
       case 'failed': return 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400';
       case 'running': return 'bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400';
       case 'paused': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400';
-      case 'scheduled': return 'bg-purple-100 text-purple-800 dark:bg-purple-900/20 dark:text-purple-400';
+      case 'scheduled': return 'bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]';
       default: return 'bg-gray-100 text-gray-800 dark:bg-gray-700';
     }
   };
@@ -101,9 +101,7 @@ const CampaignCard = ({
 
   return (
     <>
-      <div
-        className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg"
-      >
+      <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
         {/* Actions for scheduled campaigns - top right corner */}
         <div className="flex items-start justify-between mb-2">
           <div className="flex-1">

@@ -127,7 +127,7 @@ import { EventMessageEditor } from '../../../components/ui/messageEditors';
 
 ### Used By:
 - `extension/src/pages/BulkMessage/components/MessageEditor.jsx` - Bulk message creation
-- `extension/src/pages/TodoList/components/TodoAddModal.jsx` - Todo auto-execute configuration
+- `extension/src/pages/TodoList/components/TodoEditor.jsx` - Todo auto-execute configuration
 
 ### Dependencies:
 - `useTranslation` hook - For internationalization

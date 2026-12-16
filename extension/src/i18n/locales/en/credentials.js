@@ -1,7 +1,5 @@
 export default {
   // Credentials
-    credentials: 'Credentials',
-    credentialsDescription: 'Manage API credentials for authentication',
     addCredential: 'Add Credential',
     editCredential: 'Edit Credential',
     deleteCredential: 'Delete Credential',

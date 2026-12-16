@@ -36,4 +36,10 @@ Centro de Gerenciamento Inteligente de Contatos
 Sincronize e categorize contatos do WhatsApp, gerencie-os com um CRM simples e aproveite bases de conhecimento de respostas automatizadas e listas de tarefas para comunicação simplificada e gerenciamento de clientes.
 Motor de Processamento Inteligente de Mensagens
 Capture e processe registros de mensagens para cenários de múltiplos departamentos. Inclui resposta automática, tradução em tempo real e capturas inteligentes, permitindo um manuseio eficiente e inteligente de mensagens do WhatsApp.`,
+  editTodo: "Editar tarefa",
+  customMessage: "Mensagem personalizada",
+  enterCustomMessage: "Digite sua mensagem...",
+  executed: "Executado",
+  executedAt: "Executado em",
+  openMessage: "Abrir mensagem",
 };

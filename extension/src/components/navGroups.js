@@ -59,7 +59,7 @@ export const SETTINGS_GROUP = {
   labelKey: 'navSettings',
   pages: [
     { id: 'settings', labelKey: 'tabGeneral' },
-    { id: 'credentials', labelKey: 'tabConnections' },
+    { id: 'credentials', labelKey: 'spConnections' },
     { id: 'plugins', labelKey: 'tabPlugins' },
   ],
 };

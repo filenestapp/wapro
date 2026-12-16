@@ -1,68 +1,53 @@
 import React from 'react';
-import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video, Clock, ShieldCheck } from 'lucide-react';
+import { PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { formatCallDuration, outcomeKey } from '../utils/callFormat';
 
-const formatDate = (date?: Date) => {
-  if (!date) return '-';
-  try {
-    return new Date(date).toLocaleString();
-  } catch {
-    return '-';
-  }
+const formatTime = (date?: Date) => {
+  if (!date) return '';
+  const value = new Date(date);
+  return Number.isNaN(value.getTime()) ? '' : value.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 interface Props {
   log: any;
-  fromName: string;
-  toName: string;
+  /** The other person on the call. */
+  name: string;
+  outgoing: boolean;
 }
 
-const CallLogCard: React.FC<Props> = ({ log, fromName, toName }) => {
+/** One call as a list row: who, what kind of call, how it ended, and when. */
+const CallLogCard: React.FC<Props> = ({ log, name, outgoing }) => {
   const { t } = useTranslation();
-  const TypeIcon = log.isVideoCall ? Video : Phone;
-  const DirectionIcon = log.fromMe ? PhoneOutgoing : PhoneIncoming;
   const isMissed = (log.callOutcome || '').toLowerCase() === 'missed';
-  const OutcomeIcon = isMissed ? PhoneMissed : ShieldCheck;
-  const outcome = log.callOutcome || '-';
+  const Icon = isMissed ? PhoneMissed : outgoing ? PhoneOutgoing : PhoneIncoming;
+  const kind = log.isVideoCall ? t('clVideo') : t('clVoice');
+  const direction = outgoing ? t('clOutgoing', { kind }) : t('clIncoming', { kind });
+  const key = outcomeKey(log.callOutcome);
+  const duration = isMissed ? '' : formatCallDuration(log.callDuration);
+  const details = [direction, key ? t(key) : log.callOutcome, duration, log.isCallLink ? t('callLink') : ''].filter(Boolean);
 
   return (
-    <div className="flex items-center justify-between rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className={`w-10 h-10 rounded-full flex items-center justify-center ${isMissed ? 'bg-red-50 text-red-700 dark:bg-red-900 dark:text-red-200' : 'bg-blue-50 text-blue-700 dark:bg-blue-900 dark:text-blue-200'}`}>
-          <DirectionIcon size={18} />
-        </div>
-        <div className="flex flex-col">
-          <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
-            {fromName} <span className="text-gray-400">→</span> {toName}
-          </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {log.fromMe ? (t('outgoing') || 'Outgoing') : (t('incoming') || 'Incoming')}
-          </div>
-          <div className="flex items-center gap-2 mt-1 text-xs text-gray-600 dark:text-gray-300 flex-wrap">
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${isMissed ? 'bg-red-50 text-red-700 dark:bg-red-900 dark:text-red-200' : 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200'}`}>
-              <OutcomeIcon size={12} />
-              <span className={isMissed ? 'font-semibold' : ''}>{outcome}</span>
-            </span>
-            {log.callDuration !== undefined && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200">
-                <Clock size={12} />
-                {log.callDuration}s
-              </span>
-            )}
-            {log.isCallLink && (
-              <span className="text-blue-600 dark:text-blue-300">{t('callLink') || 'Call link'}</span>
-            )}
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200">
-              <TypeIcon size={12} />
-              {log.isVideoCall ? (t('videoCall') || 'Video') : (t('voiceCall') || 'Voice')}
-            </span>
-          </div>
-        </div>
-      </div>
-      <div className="text-right text-xs text-gray-500 dark:text-gray-400 max-w-[35%] break-all">
-        {formatDate(log.timestamp)}
-      </div>
-    </div>
+    <li className="flex items-center gap-3 px-5 py-3">
+      <span
+        className={`flex h-9 w-9 flex-none items-center justify-center rounded-full ${
+          isMissed ? 'bg-red-50 text-[#B42318] dark:bg-red-900/30 dark:text-red-300' : 'bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
+        }`}
+        aria-hidden="true"
+      >
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={`flex items-center gap-1.5 truncate text-sm font-medium ${isMissed ? 'text-[#B42318] dark:text-red-300' : 'text-[#16132B] dark:text-gray-100'}`}>
+          <span className="truncate">{name}</span>
+          {log.isVideoCall && <Video className="h-3.5 w-3.5 flex-none text-gray-400" aria-label={t('clVideo')} />}
+        </span>
+        <span className="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400">{details.join(' · ')}</span>
+      </span>
+      <time className="flex-none text-xs tabular-nums text-gray-500 dark:text-gray-400" dateTime={log.timestamp ? new Date(log.timestamp).toISOString() : undefined}>
+        {formatTime(log.timestamp)}
+      </time>
+    </li>
   );
 };
 

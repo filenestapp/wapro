@@ -155,7 +155,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
     };
 
     loadContactResults();
-  }, [campaign.id, phoneSearch, showFailedFirst]);
+  }, [campaign.id, campaign.contactResultsPage, phoneSearch, showFailedFirst]);
 
   return (
     <div>

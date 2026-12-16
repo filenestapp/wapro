@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { History, RefreshCw } from 'lucide-react';
 import { debugLogger } from '../../utils/debug';
-import { History, BarChart3, X, RefreshCw, FileIcon, ImageIcon, PlayCircle } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
+import { useNotification } from '../../contexts/NotificationContext';
 import { useCampaignStats } from './hooks/useCampaignStats';
 import { useCampaigns } from './hooks/useCampaigns';
 import Modal from '../../components/ui/Modal';
@@ -9,396 +10,83 @@ import Pagination from '../../components/ui/Pagination';
 import CampaignCard from './components/CampaignCard';
 import { convertArrayToMapFormat, convertContactIdFromKey } from '../../utils/common';
 import { campaignService } from '../../services/campaignService';
-import UnifiedTabs from '../../components/ui/UnifiedTabs';
 
-/**
- * StatsHistoryPage Component
- * Unified page for campaign statistics and message history
- */
+const PAGE_SIZE = 10;
+const PERIODS = ['daily', 'weekly', 'monthly'];
+const FILTERS = ['all', 'completed', 'failed', 'paused', 'running', 'scheduled', 'cancelled'];
+const COUNTED_FILTERS = ['paused', 'scheduled'];
+const EMPTY_KEYS = {
+  all: 'noCampaignsYet',
+  failed: 'noFailedCampaigns',
+  paused: 'noPausedCampaigns',
+  completed: 'noCompletedCampaigns',
+  running: 'noRunningCampaigns',
+  scheduled: 'noScheduledCampaigns',
+  cancelled: 'noCancelledCampaigns',
+};
+
+/** Per-contact send results keyed by contact ID, whichever format the campaign was stored in. */
+const contactResultsMap = (campaign) => {
+  if (!campaign.contactResults) return {};
+  if (campaign.contactResultsMap) return campaign.contactResultsMap;
+  if (typeof campaign.contactResults === 'object' && !Array.isArray(campaign.contactResults)) {
+    const normalized = {};
+    Object.entries(campaign.contactResults).forEach(([key, results]) => {
+      normalized[key.includes('_$_') ? convertContactIdFromKey(key) : key] = results;
+    });
+    return normalized;
+  }
+  return convertArrayToMapFormat(campaign.contactResults, campaign.messageCount ? 1 : 0, campaign.messageMedia?.length || 0);
+};
+
+const hasFailures = (campaign) => {
+  if (campaign.status === 'failed' || campaign.failedCount > 0) return true;
+  if (!campaign.contactResults) return false;
+  return Object.values(contactResultsMap(campaign)).some((results) =>
+    Array.isArray(results) ? results.some((result) => result.status === 'failed') : results?.status === 'failed');
+};
+
+// Paused first, then scheduled, then everything else; newest first within each.
+const sortRank = (campaign) => (campaign.status === 'paused' ? 0 : campaign.status === 'scheduled' ? 1 : 2);
+
+const Segmented = ({ label, options, value, onChange, renderLabel }) => (
+  <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+    {options.map((option) => (
+      <button
+        key={option}
+        type="button"
+        role="radio"
+        aria-checked={value === option}
+        onClick={() => onChange(option)}
+        className={`h-8 whitespace-nowrap rounded-lg px-3 text-sm ${
+          value === option
+            ? 'bg-white font-medium text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+            : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+        }`}
+      >
+        {renderLabel(option)}
+      </button>
+    ))}
+  </div>
+);
+
 const StatsHistoryPage = () => {
   const { t } = useTranslation();
+  const { showAlert } = useNotification();
+  const { campaigns, loadCampaigns } = useCampaigns();
+  const [period, setPeriod] = useState('daily');
+  const { currentStats, loadCampaignStats } = useCampaignStats(period);
 
-  // Campaigns hook
-  const campaignsHook = useCampaigns();
-  const { campaigns, loadCampaigns } = campaignsHook;
-
-  // Stats hook
-  const [historyPeriod, setHistoryPeriod] = useState('daily');
-  const statsHook = useCampaignStats(historyPeriod);
-  const {
-    currentStats,
-    loadCampaignStats
-  } = statsHook;
-
-  // History state
-  const [historyPage, setHistoryPage] = useState(1);
-  const [selectedCampaignForHistory, setSelectedCampaignForHistory] = useState(null);
-  const [historyFilter, setHistoryFilter] = useState('all'); // 'all', 'failed', 'paused', 'completed', 'running', 'scheduled'
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState('all');
+  const [openCampaign, setOpenCampaign] = useState(null);
   const [phoneSearch, setPhoneSearch] = useState('');
   const [showFailedFirst, setShowFailedFirst] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [resultPages, setResultPages] = useState({}); // campaignId -> page of its recipient results
 
-  // Image preview states
-  const [showImagePreview, setShowImagePreview] = useState(false);
-  const [previewImageUrl, setPreviewImageUrl] = useState(null);
-
-  // Contact Results pagination states
-  const [contactResultsPages, setContactResultsPages] = useState({});
-  const CONTACT_RESULTS_PAGE_SIZE = 10;
-  const historyPageSize = 10;
-
-  // Load campaigns on mount
-  useEffect(() => {
-    const initialize = async () => {
-      setIsLoading(true);
-      try {
-        await loadCampaigns();
-        await loadCampaignStats();
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    initialize();
-  }, [loadCampaigns, loadCampaignStats]);
-
-  // Load stats when period changes
-  useEffect(() => {
-    loadCampaignStats();
-  }, [historyPeriod, loadCampaignStats]);
-
-  // Helper function to convert array format to map format
-  // const convertArrayToMapFormat = (contactResults) => {
-  //   if (!contactResults || !Array.isArray(contactResults)) {
-  //     return {};
-  //   }
-
-  //   const mapFormat = {};
-  //   contactResults.forEach(result => {
-  //     if (result && result.contactId) {
-  //       if (!mapFormat[result.contactId]) {
-  //         mapFormat[result.contactId] = [];
-  //       }
-  //       mapFormat[result.contactId].push({
-  //         status: result.status,
-  //         error: result.error,
-  //         sentAt: result.sentAt || result.timestamp,
-  //         mediaIndex: result.mediaIndex || 0
-  //       });
-  //     }
-  //   });
-
-  //   return mapFormat;
-  // };
-
-  // Get contact results in map format
-  const getContactResultsMap = (campaign) => {
-    if (!campaign.contactResults) {
-      return {};
-    }
-
-    // Check if contactResultsMap exists and use it
-    if (campaign.contactResultsMap) {
-      return campaign.contactResultsMap;
-    }
-
-    // If already in map format (old contactResults field), return as is
-    if (typeof campaign.contactResults === 'object' && !Array.isArray(campaign.contactResults)) {
-      // Convert keys from converted format back to original format for display
-      const normalizedMap = {};
-      Object.entries(campaign.contactResults).forEach(([key, results]) => {
-        // Try to convert key back to original format
-        const originalContactId = key.includes('_$_') ? convertContactIdFromKey(key) : key;
-        normalizedMap[originalContactId] = results;
-      });
-      return normalizedMap;
-    }
-
-    // Convert array to map using original contactId
-    return convertArrayToMapFormat(campaign.contactResults, campaign.messageCount ? 1 : 0, campaign.messageMedia.length);
-  };
-
-  // Filter campaigns based on selected filter
-  const getFilteredCampaigns = () => {
-    const allCampaigns = [...(campaigns || [])];
-
-    switch (historyFilter) {
-      case 'failed':
-        return allCampaigns.filter(campaign => {
-          if (campaign.status === 'failed') return true;
-          if (campaign.failedCount && campaign.failedCount > 0) return true;
-
-          // Check contactResults for failed status (handle both array and map formats)
-          if (campaign.contactResults) {
-            const contactResultsMap = getContactResultsMap(campaign);
-            return Object.values(contactResultsMap).some(results =>
-              Array.isArray(results) ? results.some(result => result.status === 'failed') : (results ? results.status === 'failed' : false)
-            );
-          }
-
-          return false;
-        });
-      case 'paused':
-        return allCampaigns.filter(campaign => campaign.status === 'paused');
-      case 'completed':
-        return allCampaigns.filter(campaign => campaign.status === 'completed');
-      case 'running':
-        return allCampaigns.filter(campaign => campaign.status === 'running');
-      case 'scheduled':
-        return allCampaigns.filter(campaign => campaign.status === 'scheduled');
-      case 'cancelled':
-        return allCampaigns.filter(campaign => campaign.status === 'cancelled');
-      case 'all':
-      default:
-        return allCampaigns;
-    }
-  };
-
-  // Get count of campaigns by status for badge display
-  const getCampaignCountByStatus = (status) => {
-    const allCampaigns = campaigns || [];
-    return allCampaigns.filter(campaign => campaign.status === status).length;
-  };
-
-  const filteredCampaigns = getFilteredCampaigns();
-  const totalPages = Math.max(1, Math.ceil(filteredCampaigns.length / historyPageSize));
-  const safePage = Math.min(historyPage, totalPages);
-  const start = (safePage - 1) * historyPageSize;
-
-  // Sort campaigns with priority: paused > scheduled > others, then by creation date (newest first)
-  const sortedCampaigns = filteredCampaigns.sort((a, b) => {
-    // Priority order: paused (0), scheduled (1), others (2)
-    const getPriority = (campaign) => {
-      if (campaign.status === 'paused') return 0;
-      if (campaign.status === 'scheduled') return 1;
-      return 2;
-    };
-
-    const priorityA = getPriority(a);
-    const priorityB = getPriority(b);
-
-    if (priorityA !== priorityB) {
-      return priorityA - priorityB; // Lower priority number comes first
-    }
-
-    // Within same priority, sort by creation date (newest first)
-    const dateA = new Date(a.createdAt || 0).getTime();
-    const dateB = new Date(b.createdAt || 0).getTime();
-    return dateB - dateA;
-  });
-
-  const pagedCampaigns = sortedCampaigns.slice(start, start + historyPageSize);
-
-  // Reset page when filter changes
-  useEffect(() => {
-    setHistoryPage(1);
-  }, [historyFilter]);
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'completed':
-        return 'text-green-600 bg-green-50 dark:bg-green-900/20';
-      case 'running':
-        return 'text-blue-600 bg-blue-50 dark:bg-blue-900/20';
-      case 'paused':
-        return 'text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20';
-      case 'scheduled':
-        return 'text-purple-600 bg-purple-50 dark:bg-purple-900/20';
-      case 'failed':
-        return 'text-red-600 bg-red-50 dark:bg-red-900/20';
-      default:
-        return 'text-gray-600 bg-gray-50 dark:bg-gray-700';
-    }
-  };
-
-  // Helper function to get media icon based on type
-  const getMediaIcon = (media) => {
-    if (!media || !media.type) return FileIcon;
-
-    const mimeType = media.type.toLowerCase();
-    if (mimeType.startsWith('image/')) {
-      return ImageIcon;
-    } else if (mimeType.startsWith('video/')) {
-      return PlayCircle;
-    } else if (mimeType.startsWith('audio/')) {
-      return PlayCircle;
-    } else {
-      return FileIcon;
-    }
-  };
-
-  // Function to open image preview
-  const openImagePreview = async (imageData) => {
-    // If imageData is a URL (uploaded image), fetch it through API to avoid CORS
-    if (imageData && typeof imageData === 'string' && (imageData.startsWith('http://') || imageData.startsWith('https://'))) {
-      try {
-        // Fetch the image through our API to avoid CORS issues
-        const response = await fetch(imageData);
-        const blob = await response.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        setPreviewImageUrl(objectUrl);
-        setShowImagePreview(true);
-      } catch (error) {
-        debugLogger.error('Failed to load preview image:', error);
-        // Fallback to direct URL
-        setPreviewImageUrl(imageData);
-        setShowImagePreview(true);
-      }
-    } else {
-      // For base64 or data URLs, use directly
-      setPreviewImageUrl(imageData);
-      setShowImagePreview(true);
-    }
-  };
-
-  // Function to close image preview
-  const closeImagePreview = () => {
-    // Revoke object URL if it was created
-    if (previewImageUrl && previewImageUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(previewImageUrl);
-    }
-    setPreviewImageUrl(null);
-    setShowImagePreview(false);
-  };
-
-  // Content preview rendering function
-  const renderContentPreview = (content) => {
-    if (!content) return null;
-
-    const { type: messageType, content: parsedContent } = parseContent(content);
-    if (messageType === 'list') {
-      if (!parsedContent) return (
-        <p className="text-sm text-gray-600 dark:text-gray-400 line-clamp-3">{content}</p>
-      );
-
-      return (
-        <div className="text-sm text-gray-600 dark:text-gray-400">
-          <div className="flex items-center mb-1">
-            <MessageSquare size={12} className="mr-1 text-blue-500 dark:text-blue-400" />
-            <span className="font-medium dark:text-gray-100">{t('listMessage') || 'List Message'}</span>
-          </div>
-          <div className="text-xs space-y-1">
-            {parsedContent.title && (
-              <div>
-                <span className="font-medium dark:text-gray-100">{t('title') || 'Title'}:</span> {parsedContent.title}
-              </div>
-            )}
-            {parsedContent.description && (
-              <div>
-                <span className="font-medium dark:text-gray-100">{t('description') || 'Description'}:</span> {parsedContent.description}
-              </div>
-            )}
-            <div>
-              <span className="font-medium dark:text-gray-100">{t('sections') || 'Sections'}:</span> {parsedContent.sections?.length || 0}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    // Default text message
-    return (
-      <p className="text-sm text-gray-600 dark:text-gray-400 line-clamp-3">
-        {content}
-      </p>
-    );
-  };
-
-  // Contact Results pagination handlers
-  const setContactResultsPage = (campaignId, page) => {
-    setContactResultsPages(prev => ({
-      ...prev,
-      [campaignId]: page
-    }));
-  };
-
-  const getContactResultsPage = (campaignId) => {
-    return contactResultsPages[campaignId] || 1;
-  };
-
-  const getPaginatedContactResults = (campaign) => {
-    const contactResultsMap = getContactResultsMap(campaign);
-    const contactIds = campaign.contactIds || [];
-
-    // Create contact items by iterating through contactIds and getting results
-    let contactItems = [];
-    contactIds.forEach(contactId => {
-      // Get results for this contactId (already normalized by getContactResultsMap)
-      const results = contactResultsMap[contactId] || null;
-
-      if (results && results.length > 0) {
-        // If there are results, add each result as a separate item
-        results.forEach((result, index) => {
-          contactItems.push({
-            contactId,
-            status: result.status,
-            error: result.error,
-            sentAt: result.sentAt || result.timestamp,
-            mediaIndex: result.mediaIndex || index,
-            resultIndex: index,
-            totalResults: results.length
-          });
-        });
-      } else {
-        // No results found, add as unknown status
-        contactItems.push({
-          contactId,
-          status: 'unknown',
-          error: null,
-          sentAt: null,
-          mediaIndex: 0,
-          resultIndex: 0,
-          totalResults: 0
-        });
-      }
-    });
-
-    // Apply phone number search filter
-    if (phoneSearch.trim()) {
-      const searchTerm = phoneSearch.toLowerCase().trim();
-      contactItems = contactItems.filter(item =>
-        item.contactId && item.contactId.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    // Sort results: failed first, then by contactId
-    if (showFailedFirst) {
-      contactItems.sort((a, b) => {
-        // Failed status comes first
-        if (a.status === 'failed' && b.status !== 'failed') return -1;
-        if (a.status !== 'failed' && b.status === 'failed') return 1;
-
-        // Within the same status group, sort by contactId, then by mediaIndex
-        if (a.contactId !== b.contactId) {
-          return a.contactId.localeCompare(b.contactId);
-        }
-        return (a.mediaIndex || 0) - (b.mediaIndex || 0);
-      });
-    }
-
-    const currentPage = getContactResultsPage(campaign.id);
-    const totalPages = Math.max(1, Math.ceil(contactItems.length / CONTACT_RESULTS_PAGE_SIZE));
-    const safePage = Math.min(currentPage, totalPages);
-    const startIndex = (safePage - 1) * CONTACT_RESULTS_PAGE_SIZE;
-
-    const paginatedItems = contactItems.slice(startIndex, startIndex + CONTACT_RESULTS_PAGE_SIZE);
-    const originalTotal = contactIds.length; // Count unique contacts, not individual results
-    const messageCount = ((campaign.messageContent?.trim() || '') ? 1 : 0) + ((campaign.messageMedia?.length || 0));
-
-    return {
-      items: paginatedItems,
-      currentPage: safePage,
-      totalPages,
-      startItem: startIndex + 1,
-      endItem: Math.min(startIndex + CONTACT_RESULTS_PAGE_SIZE, contactItems.length),
-      totalItems: contactItems.length,
-      filteredCount: contactItems.length,
-      originalTotal: originalTotal,
-      isFiltered: phoneSearch.trim() !== '' || contactItems.length !== originalTotal,
-      messageCount: messageCount
-    };
-  };
-
-  const handleRefresh = async () => {
+  const refresh = async () => {
     setIsLoading(true);
     try {
       await loadCampaigns();
@@ -408,197 +96,186 @@ const StatsHistoryPage = () => {
     }
   };
 
-  const handleCancelScheduledCampaign = async (campaignId) => {
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadCampaigns, loadCampaignStats]);
+
+  useEffect(() => {
+    loadCampaignStats();
+  }, [period, loadCampaignStats]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
+
+  const filtered = useMemo(() => {
+    const all = [...(campaigns || [])];
+    const list = filter === 'all' ? all : filter === 'failed' ? all.filter(hasFailures) : all.filter((c) => c.status === filter);
+    return list.sort((a, b) => sortRank(a) - sortRank(b) || new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  }, [campaigns, filter]);
+
+  const countByStatus = (status) => (campaigns || []).filter((campaign) => campaign.status === status).length;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * PAGE_SIZE;
+  const paged = filtered.slice(start, start + PAGE_SIZE);
+
+  const openImagePreview = async (imageData) => {
+    if (typeof imageData === 'string' && /^https?:\/\//.test(imageData)) {
+      try {
+        const blob = await (await fetch(imageData)).blob();
+        setPreviewUrl(URL.createObjectURL(blob));
+        return;
+      } catch (err) {
+        debugLogger.error('Failed to load preview image:', err);
+      }
+    }
+    setPreviewUrl(imageData);
+  };
+
+  const closeImagePreview = () => {
+    if (previewUrl?.startsWith?.('blob:')) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+  };
+
+  const cancelScheduled = async (campaignId) => {
     try {
       await campaignService.update(campaignId, { status: 'cancelled' });
-      await loadCampaigns(); // Refresh the campaigns list
-      await loadCampaignStats(); // Refresh the campaign stats
-      // Show success message
-      showAlert(t('campaignCancelled') || 'Campaign cancelled successfully');
-    } catch (error) {
-      debugLogger.error('Failed to cancel campaign:', error);
-      showAlert(t('failedToCancelCampaign') || 'Failed to cancel campaign');
+      await loadCampaigns();
+      await loadCampaignStats();
+      showAlert({ title: t('campaignCancelled'), message: t('hsCancelledBody'), type: 'success' });
+    } catch (err) {
+      debugLogger.error('Failed to cancel campaign:', err);
+      showAlert({ title: t('error'), message: t('failedToCancelCampaign'), type: 'error' });
     }
   };
 
-  return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
-      {/* Page Header */}
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2">
-            {t('statsAndHistory') || 'Statistics & History'}
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            {t('statsAndHistoryDescription') || 'View campaign statistics and detailed message history'}
-          </p>
-        </div>
-        <button
-          onClick={handleRefresh}
-          disabled={isLoading}
-          className="flex items-center space-x-2 px-4 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
-          <span>{t('refresh') || 'Refresh'}</span>
-        </button>
-      </div>
+  const tiles = [
+    { key: 'campaigns', label: t('hsTileSends'), value: currentStats.campaigns },
+    { key: 'messages', label: t('hsTilePeople'), value: currentStats.messages },
+    { key: 'success', label: t('hsTileDelivered'), value: currentStats.success },
+    { key: 'failed', label: t('hsTileFailed'), value: currentStats.failed, danger: currentStats.failed > 0 },
+    { key: 'scheduled', label: t('hsTileScheduled'), value: currentStats.scheduled },
+    { key: 'cancelled', label: t('hsTileCancelled'), value: currentStats.cancelled },
+  ];
 
-      {/* Campaign Statistics */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-            {t('campaignStatistics')}
-          </h3>
-          <div className="flex items-center space-x-3">
-            <UnifiedTabs
-              tabs={[
-                { key: 'daily', label: t('daily') },
-                { key: 'weekly', label: t('weekly') },
-                { key: 'monthly', label: t('monthly') }
-              ]}
-              activeTab={historyPeriod}
-              onTabChange={setHistoryPeriod}
+  return (
+    <div className="flex-1 overflow-y-auto bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="mx-auto flex max-w-4xl flex-col gap-4 px-6 py-6">
+        <header className="flex flex-wrap items-center gap-3">
+          <div className="mr-auto min-w-0">
+            <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('hsTitle')}</h1>
+            <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{t('hsSubtitle')}</p>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={isLoading}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {t('refresh')}
+          </button>
+        </header>
+
+        <section className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800" aria-labelledby="hs-summary">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 id="hs-summary" className="mr-auto text-sm font-semibold text-gray-600 dark:text-gray-300">{t('hsSummary')}</h2>
+            <Segmented label={t('hsPeriod')} options={PERIODS} value={period} onChange={setPeriod} renderLabel={(option) => t(`hsPeriod_${option}`)} />
+          </div>
+          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {tiles.map((tile) => (
+              <div key={tile.key} className="rounded-xl bg-[#FAF9FF] px-3 py-3 dark:bg-gray-900/40">
+                <dt className="text-xs text-gray-500 dark:text-gray-400">{tile.label}</dt>
+                <dd className={`mt-1 text-xl font-semibold tabular-nums ${tile.danger ? 'text-[#B42318] dark:text-red-400' : 'text-[#16132B] dark:text-gray-50'}`}>{tile.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800" aria-labelledby="hs-list">
+          <div className="space-y-3 px-5 pb-3 pt-4">
+            <h2 id="hs-list" className="text-sm font-semibold text-gray-600 dark:text-gray-300">
+              {t('hsListTitle')} <span className="font-normal text-gray-400">{(campaigns || []).length}</span>
+            </h2>
+            <Segmented
+              label={t('hsFilter')}
+              options={FILTERS}
+              value={filter}
+              onChange={setFilter}
+              renderLabel={(option) => {
+                const count = COUNTED_FILTERS.includes(option) ? countByStatus(option) : 0;
+                return (
+                  <>
+                    {t(option)}
+                    {count > 0 && <span className="ml-1.5 rounded-full bg-[#F3F0FF] px-1.5 text-xs text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">{count}</span>}
+                  </>
+                );
+              }}
             />
           </div>
-        </div>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-4 mb-6">
-          <div className="text-center">
-            <div className="text-2xl font-bold text-wa-green">{currentStats.campaigns}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('campaigns')}</div>
-          </div>
-          <div className="text-center">
-            <div className="text-2xl font-bold text-blue-600">{currentStats.messages}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('messages')}</div>
-          </div>
-          <div className="text-center">
-            <div className="text-2xl font-bold text-green-600">{currentStats.success}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('successful')}</div>
-          </div>
-          <div className="text-center">
-            <div className="text-2xl font-bold text-red-600">{currentStats.failed}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('failed')}</div>
-          </div>
-          <div className="text-center">
-            <div className="text-2xl font-bold text-yellow-600">{currentStats.scheduled}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('scheduled')}</div>
-          </div>
-          <div className="text-center">
-            <div className="text-2xl font-bold text-gray-600">{currentStats.cancelled}</div>
-            <div className="text-sm text-gray-600 dark:text-gray-400">{t('cancelled')}</div>
-          </div>
-        </div>
-
-      </div>
-
-      {/* Campaign History */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center">
-            {t('campaignHistory') || 'Campaign History'}
-          </h3>
-
-        </div>
-        <UnifiedTabs
-          tabs={[
-            { key: 'all', label: t('all') || 'All' },
-            { key: 'completed', label: t('completed') || 'Completed' },
-            { key: 'failed', label: t('failed') || 'Failed' },
-            { key: 'paused', label: t('paused') || 'Paused', showBadge: true, count: getCampaignCountByStatus('paused') },
-            { key: 'running', label: t('running') || 'Running' },
-            { key: 'scheduled', label: t('scheduled') || 'Scheduled', showBadge: true, count: getCampaignCountByStatus('scheduled') },
-            { key: 'cancelled', label: t('cancelled') || 'Cancelled' }
-          ]}
-          activeTab={historyFilter}
-          onTabChange={setHistoryFilter}
-          showCountBadges={false} // We'll handle badges manually for specific tabs
-        />
-        {/* Separate row for additional content */}
-        <div className="border-t border-gray-200 dark:border-gray-600 my-4"></div>
-
-        {isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-wa-green"></div>
-          </div>
-        ) : filteredCampaigns.length > 0 ? (
-          <div className="space-y-3">
-            {pagedCampaigns.map(campaign => (
-              <CampaignCard
-                key={campaign.id}
-                campaign={campaign}
-                selectedCampaignForHistory={selectedCampaignForHistory}
-                setSelectedCampaignForHistory={setSelectedCampaignForHistory}
-                phoneSearch={phoneSearch}
-                setPhoneSearch={setPhoneSearch}
-                showFailedFirst={showFailedFirst}
-                setShowFailedFirst={setShowFailedFirst}
-                setContactResultsPage={setContactResultsPage}
-                openImagePreview={openImagePreview}
-                onCancelScheduledCampaign={handleCancelScheduledCampaign}
-                t={t}
-              />
-            ))}
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="mt-4 pt-4 border-t">
-                <Pagination
-                  currentPage={safePage}
-                  totalPages={totalPages}
-                  startItem={start + 1}
-                  endItem={Math.min(start + historyPageSize, filteredCampaigns.length)}
-                  totalItems={filteredCampaigns.length}
-                  onPageChange={setHistoryPage}
-                  onPrevPage={() => setHistoryPage(Math.max(1, safePage - 1))}
-                  onNextPage={() => setHistoryPage(Math.min(totalPages, safePage + 1))}
-                  styleConfig={{
-                    layout: 'horizontal',
-                    theme: 'green',
-                    showItemsInfo: true
-                  }}
-                  showOnlyOnMultiplePages={false}
-                />
+          <div className="border-t border-gray-100 px-5 py-4 dark:border-gray-700/70">
+            {isLoading ? (
+              <div className="flex justify-center py-10">
+                <RefreshCw className="h-6 w-6 animate-spin text-wa-green" aria-label={t('loading')} />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="flex flex-col items-center py-10 text-center">
+                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3F0FF] dark:bg-[#7C63F7]/20">
+                  <History className="h-6 w-6 text-[#5B3BEA] dark:text-[#B9A8FF]" aria-hidden="true" />
+                </span>
+                <p className="mt-3 text-sm font-medium text-[#16132B] dark:text-gray-100">{t(EMPTY_KEYS[filter] || 'noCampaignsYet')}</p>
+                {filter === 'all' && <p className="mt-1 max-w-sm text-sm text-gray-500 dark:text-gray-400">{t('hsEmptyBody')}</p>}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {paged.map((campaign) => (
+                  <CampaignCard
+                    key={campaign.id}
+                    campaign={resultPages[campaign.id] ? { ...campaign, contactResultsPage: resultPages[campaign.id] } : campaign}
+                    selectedCampaignForHistory={openCampaign}
+                    setSelectedCampaignForHistory={setOpenCampaign}
+                    phoneSearch={phoneSearch}
+                    setPhoneSearch={setPhoneSearch}
+                    showFailedFirst={showFailedFirst}
+                    setShowFailedFirst={setShowFailedFirst}
+                    setContactResultsPage={(id, value) => setResultPages((previous) => ({ ...previous, [id]: value }))}
+                    openImagePreview={openImagePreview}
+                    onCancelScheduledCampaign={cancelScheduled}
+                    t={t}
+                  />
+                ))}
+                {totalPages > 1 && (
+                  <div className="border-t border-gray-100 pt-4 dark:border-gray-700/70">
+                    <Pagination
+                      currentPage={safePage}
+                      totalPages={totalPages}
+                      startItem={start + 1}
+                      endItem={Math.min(start + PAGE_SIZE, filtered.length)}
+                      totalItems={filtered.length}
+                      onPageChange={setPage}
+                      onPrevPage={() => setPage(Math.max(1, safePage - 1))}
+                      onNextPage={() => setPage(Math.min(totalPages, safePage + 1))}
+                      styleConfig={{ layout: 'horizontal', theme: 'green', showItemsInfo: true }}
+                      showOnlyOnMultiplePages={false}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
-        ) : (
-          <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-            {historyFilter === 'all' ? (
-              t('noCampaignsYet') || 'No campaigns yet'
-            ) : historyFilter === 'failed' ? (
-              t('noFailedCampaigns') || 'No failed campaigns found'
-            ) : historyFilter === 'paused' ? (
-              t('noPausedCampaigns') || 'No paused campaigns found'
-            ) : historyFilter === 'completed' ? (
-              t('noCompletedCampaigns') || 'No completed campaigns found'
-            ) : historyFilter === 'running' ? (
-              t('noRunningCampaigns') || 'No running campaigns found'
-            ) : historyFilter === 'scheduled' ? (
-              t('noScheduledCampaigns') || 'No scheduled campaigns found'
-            ) : historyFilter === 'cancelled' ? (
-              t('noCancelledCampaigns') || 'No cancelled campaigns found'
-            ) : (
-              t('noCampaignsYet') || 'No campaigns yet'
-            )}
-          </div>
-        )}
+        </section>
       </div>
 
-      {/* Image Preview Modal */}
-      <Modal
-        isOpen={showImagePreview}
-        onClose={closeImagePreview}
-        title={t('imagePreview') || 'Image Preview'}
-        size="xl"
-        className="p-0"
-      >
-        {previewImageUrl && (
-          <div className="flex justify-center items-center">
+      <Modal isOpen={Boolean(previewUrl)} onClose={closeImagePreview} title={t('imagePreview')} size="xl" className="p-0">
+        {previewUrl && (
+          <div className="flex items-center justify-center">
             <img
-              src={previewImageUrl}
-              alt={t('preview') || 'Preview'}
-              className="max-w-full h-auto rounded-lg shadow-lg"
+              src={previewUrl}
+              alt={t('preview')}
+              className="h-auto max-w-full rounded-lg"
               style={{ maxHeight: 'calc(90vh - 120px)' }}
               onError={(e) => {
                 debugLogger.error('Image preview failed to load:', e);

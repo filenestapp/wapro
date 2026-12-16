@@ -690,7 +690,7 @@ export class ModalManager extends Singleton<ModalManager> {
     copyAllButton.textContent = t('copyAll') || 'Copy All';
     copyAllButton.style.cssText = `
       padding: 10px 20px;
-      background: linear-gradient(135deg, #25D366 0%, #128C7E 100%);
+      background: linear-gradient(135deg, #5B3BEA 0%, #4A2BC9 100%);
       color: white;
       border: none;
       border-radius: 8px;
@@ -701,16 +701,16 @@ export class ModalManager extends Singleton<ModalManager> {
       display: block;
       margin-left: auto;
       margin-right: auto;
-      box-shadow: 0 2px 8px rgba(37, 211, 102, 0.3);
+      box-shadow: 0 2px 8px rgba(91, 59, 234, 0.3);
       transition: all 0.2s ease;
     `;
     copyAllButton.onmouseover = () => {
       copyAllButton.style.transform = 'translateY(-2px)';
-      copyAllButton.style.boxShadow = '0 4px 12px rgba(37, 211, 102, 0.4)';
+      copyAllButton.style.boxShadow = '0 4px 12px rgba(91, 59, 234, 0.4)';
     };
     copyAllButton.onmouseout = () => {
       copyAllButton.style.transform = '';
-      copyAllButton.style.boxShadow = '0 2px 8px rgba(37, 211, 102, 0.3)';
+      copyAllButton.style.boxShadow = '0 2px 8px rgba(91, 59, 234, 0.3)';
     };
 
     copyAllButton.onclick = async () => {
@@ -973,8 +973,8 @@ export class ModalManager extends Singleton<ModalManager> {
       copyButton.style.cursor = 'not-allowed';
     } else {
       copyButton.onmouseover = () => {
-        copyButton.style.background = '#25D366';
-        copyButton.style.borderColor = '#25D366';
+        copyButton.style.background = '#5B3BEA';
+        copyButton.style.borderColor = '#5B3BEA';
         copyButton.style.color = 'white';
       };
       copyButton.onmouseout = () => {
@@ -987,7 +987,7 @@ export class ModalManager extends Singleton<ModalManager> {
         try {
           await navigator.clipboard.writeText(value);
           toast.success(t('copiedToClipboard') || 'Copied');
-          copyButton.innerHTML = '<span style="color: #25D366;">✓</span>';
+          copyButton.innerHTML = '<span style="color: #5B3BEA;">✓</span>';
           setTimeout(() => {
             copyButton.innerHTML = `
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1096,7 +1096,7 @@ export class ModalManager extends Singleton<ModalManager> {
         width: 18px;
         height: 18px;
         cursor: pointer;
-        accent-color: #25D366;
+        accent-color: #5B3BEA;
       `;
 
       const checkboxLabel = document.createElement('label');
@@ -1154,7 +1154,7 @@ export class ModalManager extends Singleton<ModalManager> {
       transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
     `;
     actionTypeSelect.addEventListener('mouseenter', () => {
-      actionTypeSelect.style.borderColor = '#25D366';
+      actionTypeSelect.style.borderColor = '#5B3BEA';
     });
     actionTypeSelect.addEventListener('mouseleave', () => {
       actionTypeSelect.style.borderColor = '#ced4da';
@@ -1220,7 +1220,7 @@ export class ModalManager extends Singleton<ModalManager> {
       `;
       workflowSelect.addEventListener('mouseenter', () => {
         if (workflowSelect) {
-          workflowSelect.style.borderColor = '#25D366';
+          workflowSelect.style.borderColor = '#5B3BEA';
         }
       });
       workflowSelect.addEventListener('mouseleave', () => {
@@ -1260,7 +1260,7 @@ export class ModalManager extends Singleton<ModalManager> {
     executeButton.className = 'wa-send-btn';
     executeButton.textContent = '▶ ' + t('execute');
     executeButton.style.cssText = `
-      background: linear-gradient(135deg, #25D366 0%, #128c7e 100%);
+      background: linear-gradient(135deg, #5B3BEA 0%, #4A2BC9 100%);
       color: white;
       border: none;
       padding: 10px 24px;
@@ -1268,17 +1268,17 @@ export class ModalManager extends Singleton<ModalManager> {
       cursor: pointer;
       font-weight: 600;
       font-size: 14px;
-      box-shadow: 0 2px 4px rgba(37, 211, 102, 0.2);
+      box-shadow: 0 2px 4px rgba(91, 59, 234, 0.2);
       transition: all 0.2s ease-in-out;
       white-space: nowrap;
     `;
     executeButton.addEventListener('mouseenter', () => {
       executeButton.style.transform = 'translateY(-1px)';
-      executeButton.style.boxShadow = '0 4px 8px rgba(37, 211, 102, 0.3)';
+      executeButton.style.boxShadow = '0 4px 8px rgba(91, 59, 234, 0.3)';
     });
     executeButton.addEventListener('mouseleave', () => {
       executeButton.style.transform = 'translateY(0)';
-      executeButton.style.boxShadow = '0 2px 4px rgba(37, 211, 102, 0.2)';
+      executeButton.style.boxShadow = '0 2px 4px rgba(91, 59, 234, 0.2)';
     });
 
     controlRow.appendChild(executeButton);
@@ -1375,8 +1375,8 @@ export class ModalManager extends Singleton<ModalManager> {
           debugLogger.log('[ModalManager] ✓ Preselected workflow set successfully:', preselectedWorkflowId);
 
           // Add visual highlight to show it's preselected
-          workflowSelect.style.borderColor = '#25D366';
-          workflowSelect.style.backgroundColor = '#f0fff4';
+          workflowSelect.style.borderColor = '#5B3BEA';
+          workflowSelect.style.backgroundColor = '#F3F0FF';
           workflowSelect.style.fontWeight = '600';
         } else {
           debugLogger.warn('[ModalManager] ✗ Preselected workflow not found in options:', preselectedWorkflowId);

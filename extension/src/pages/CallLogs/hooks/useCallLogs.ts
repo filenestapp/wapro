@@ -78,7 +78,9 @@ export const useCallLogs = () => {
     setPage(1);
   };
 
+  // Show the calls already saved right away, then pull new ones from WhatsApp.
   useEffect(() => {
+    loadLogs();
     handleSync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

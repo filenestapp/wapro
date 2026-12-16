@@ -257,8 +257,8 @@ export class PluginManager extends Singleton<PluginManager> {
         font-size: 11px;
         font-weight: 500;
         border-radius: 4px;
-        background: rgba(37, 211, 102, 0.15);
-        color: #128C7E;
+        background: rgba(91, 59, 234, 0.15);
+        color: #4A2BC9;
         white-space: nowrap;
         cursor: pointer;
         pointer-events: auto !important;
@@ -281,7 +281,7 @@ export class PluginManager extends Singleton<PluginManager> {
         debugLogger.log(`[Plugins] Plugin name: ${plugin.name}, Plugin ID: ${plugin.id}`);
         debugLogger.log(`[Plugins] Plugin content:`, pluginContent);
 
-        badge.style.background = 'rgba(37, 211, 102, 0.25)';
+        badge.style.background = 'rgba(91, 59, 234, 0.25)';
         badge.style.transform = 'scale(1.05)';
         badge.style.transition = 'all 0.2s';
 
@@ -293,7 +293,7 @@ export class PluginManager extends Singleton<PluginManager> {
 
       badge.addEventListener('mouseleave', () => {
         debugLogger.log(`[Plugins] Mouse leave detected on badge`);
-        badge.style.background = 'rgba(37, 211, 102, 0.15)';
+        badge.style.background = 'rgba(91, 59, 234, 0.15)';
         badge.style.transform = 'scale(1)';
         badge.style.transition = 'all 0.2s';
 
@@ -316,7 +316,7 @@ export class PluginManager extends Singleton<PluginManager> {
       });
 
       badge.addEventListener('mouseleave', () => {
-        badge.style.background = 'rgba(37, 211, 102, 0.15)';
+        badge.style.background = 'rgba(91, 59, 234, 0.15)';
         badge.style.transform = 'scale(1)';
         badge.style.transition = 'all 0.2s';
 

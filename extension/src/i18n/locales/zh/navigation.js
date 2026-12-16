@@ -40,6 +40,5 @@ export default {
   tabMetrics: "消息指标",
   tabChatAnalysis: "聊天分析",
   tabGeneral: "通用",
-  tabConnections: "已连接的账号",
   tabPlugins: "插件",
 };

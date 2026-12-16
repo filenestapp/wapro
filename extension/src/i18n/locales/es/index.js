@@ -16,6 +16,11 @@ import automationPage from './automationPage.js';
 import reportsPage from './reportsPage.js';
 import settingsPage from './settingsPage.js';
 import flowsPage from './flowsPage.js';
+import analysisPage from './analysisPage.js';
+import callsPage from './callsPage.js';
+import todosPage from './todosPage.js';
+import historyPage from './historyPage.js';
+import forwardingPage from './forwardingPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -23,6 +28,7 @@ import errors from './errors.js';
 import knowledge from './knowledge.js';
 import languageSelector from './languageSelector.js';
 import messageTemplates from './messageTemplates.js';
+import messageStats from './messageStats.js';
 import mediaLibrary from './mediaLibrary.js';
 import messages from './messages.js';
 import messageForwarding from './messageForwarding.js';
@@ -42,6 +48,7 @@ import translationWidget from './translationWidget.js';
 import whatsapp from './whatsapp.js';
 import workflows from './workflows.js';
 import yearProgress from './yearProgress.js';
+import plugins from './plugins.js';
 
 export default {
   ...ai_analysis,
@@ -62,6 +69,11 @@ export default {
   ...reportsPage,
   ...settingsPage,
   ...flowsPage,
+  ...analysisPage,
+  ...callsPage,
+  ...todosPage,
+  ...historyPage,
+  ...forwardingPage,
   ...credentials,
   ...csv,
   ...dashboard,
@@ -69,6 +81,7 @@ export default {
   ...knowledge,
   ...languageSelector,
   ...messageTemplates,
+  ...messageStats,
   ...mediaLibrary,
   ...messages,
   ...messageForwarding,
@@ -87,5 +100,6 @@ export default {
   ...translationWidget,
   ...whatsapp,
   ...workflows,
-  ...yearProgress
+  ...yearProgress,
+  ...plugins
 };

@@ -1,9 +1,7 @@
 import React from 'react';
-import { Brain } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import Toast from '../../components/ui/Toast';
 import Prompt from '../../components/ui/Prompt';
-import UnifiedTabs from '../../components/ui/UnifiedTabs';
 import AnalysisTab from './components/AnalysisTab';
 import PromptsTab from './components/PromptsTab';
 import HistoryTab from './components/HistoryTab';
@@ -11,6 +9,8 @@ import HistoryDetailModal from './components/HistoryDetailModal';
 import PromptModal from './components/PromptModal';
 import useAIAnalysis from './hooks/useAIAnalysis';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
+
+const TABS = ['analysis', 'prompts', 'history'];
 
 const AIAnalysis = () => {
   const { t } = useTranslation();
@@ -116,27 +116,30 @@ const AIAnalysis = () => {
       )}
 
       <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
-            <Brain size={24} />
-            {t('aiAnalysis')}
-          </h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            {t('aiAnalysisDescription')}
-          </p>
-        </div>
-
-        <UnifiedTabs
-          tabs={[
-            { key: 'analysis', label: t('analysis') },
-            { key: 'prompts', label: t('prompts') },
-            { key: 'history', label: t('history') }
-          ]}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          style="underline"
-          className="mb-6"
-        />
+        <header className="mb-6 flex flex-wrap items-center gap-3">
+          <div className="mr-auto min-w-0">
+            <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('anTitle')}</h1>
+            <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{t('anSubtitle')}</p>
+          </div>
+          <div role="radiogroup" aria-label={t('anView')} className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+            {TABS.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="radio"
+                aria-checked={activeTab === tab}
+                onClick={() => setActiveTab(tab)}
+                className={`h-8 whitespace-nowrap rounded-lg px-3 text-sm ${
+                  activeTab === tab
+                    ? 'bg-white font-medium text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+                    : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+              >
+                {t(`anTab_${tab}`)}
+              </button>
+            ))}
+          </div>
+        </header>
 
         <div>
           {activeTab === 'analysis' && (
