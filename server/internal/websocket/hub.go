@@ -1,10 +1,18 @@
 package websocket
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/go-redis/redis/v8"
+	"github.com/google/uuid"
 )
 
 // PendingMessage represents a message that couldn't be sent
@@ -14,7 +22,7 @@ type PendingMessage struct {
 	RetryCount int
 }
 
-// registerRequest 携带注册确认通道，使调用方可同步等待注册完成。
+// registerRequest acknowledges registration after both client indexes are updated.
 type registerRequest struct {
 	client *Client
 	done   chan struct{}
@@ -22,7 +30,8 @@ type registerRequest struct {
 
 // Hub maintains the set of active clients and broadcasts messages
 type Hub struct {
-	// Registered clients
+	// mutex protects both client indexes, including slice backing arrays.
+	mutex   sync.RWMutex
 	clients map[*Client]bool
 
 	// Inbound messages from the clients
@@ -37,8 +46,9 @@ type Hub struct {
 	// Map of user ID to their clients (for user-specific messaging)
 	userClients map[string][]*Client
 
-	// Mutex for concurrent access to userClients
-	userClientsMutex sync.RWMutex
+	relayMutex sync.Mutex
+	instanceID string
+	relay      *hubRelay
 
 	// Pending messages for offline clients (userID -> messages)
 	pendingMessages map[string][]*PendingMessage
@@ -86,132 +96,140 @@ func (h *Hub) Run() {
 	}
 }
 
-// RegisterClientSync 同步注册客户端：返回时客户端已进入 hub 的映射，
-// 后续 SendToUser 能立即路由到该连接，避免上线即重试时事件被丢弃。
+// RegisterClientSync waits until the connection is ready for immediate delivery.
 func (h *Hub) RegisterClientSync(client *Client) {
 	done := make(chan struct{})
 	h.register <- registerRequest{client: client, done: done}
 	<-done
 }
 
-// registerClient registers a new client
 func (h *Hub) registerClient(client *Client) {
-	h.clients[client] = true
-	log.Printf("[WebSocket] Client registered: %s (User: %s)", client.ID, client.UserID)
-
-	// Add to user's client list
-	if client.UserID != "" {
-		h.userClientsMutex.Lock()
-		h.userClients[client.UserID] = append(h.userClients[client.UserID], client)
-		h.userClientsMutex.Unlock()
-	}
-}
-
-// unregisterClient unregisters a client
-func (h *Hub) unregisterClient(client *Client) {
-	if _, ok := h.clients[client]; ok {
-		delete(h.clients, client)
-
-		// Safely close the client
-		client.Close()
-
-		log.Printf("[WebSocket] Client unregistered: %s (User: %s)", client.ID, client.UserID)
-
-		// Remove from user's client list
+	h.mutex.Lock()
+	if !h.clients[client] {
+		h.clients[client] = true
 		if client.UserID != "" {
-			h.userClientsMutex.Lock()
-			clients := h.userClients[client.UserID]
-			for i, c := range clients {
-				if c == client {
-					h.userClients[client.UserID] = append(clients[:i], clients[i+1:]...)
-					break
-				}
-			}
-			if len(h.userClients[client.UserID]) == 0 {
+			h.userClients[client.UserID] = append(h.userClients[client.UserID], client)
+		}
+	}
+	h.mutex.Unlock()
+	log.Printf("[WebSocket] Client registered: %s (User: %s)", client.ID, client.UserID)
+}
+
+func (h *Hub) unregisterClient(client *Client) {
+	h.mutex.Lock()
+	if !h.clients[client] {
+		h.mutex.Unlock()
+		return
+	}
+	delete(h.clients, client)
+	if clients := h.userClients[client.UserID]; len(clients) > 0 {
+		if i := slices.Index(clients, client); i >= 0 {
+			clients = slices.Delete(clients, i, i+1)
+			if len(clients) == 0 {
 				delete(h.userClients, client.UserID)
+			} else {
+				h.userClients[client.UserID] = clients
 			}
-			h.userClientsMutex.Unlock()
 		}
+	}
+	h.mutex.Unlock()
+
+	client.Close()
+	log.Printf("[WebSocket] Client unregistered: %s (User: %s)", client.ID, client.UserID)
+}
+
+// trySend holds the same lock as Client.Close across both the check and enqueue.
+func (c *Client) trySend(message []byte) bool {
+	c.sendMutex.RLock()
+	defer c.sendMutex.RUnlock()
+	if c.closed {
+		return false
+	}
+	select {
+	case c.Send <- message:
+		return true
+	default:
+		return false
 	}
 }
 
-// broadcastMessage broadcasts a message to all clients
 func (h *Hub) broadcastMessage(message []byte) {
+	h.mutex.RLock()
+	clients := make([]*Client, 0, len(h.clients))
 	for client := range h.clients {
-		// Check if client is already closed
-		if client.IsClosed() {
-			delete(h.clients, client)
-			continue
-		}
-
-		select {
-		case client.Send <- message:
-		default:
-			// Send buffer full, skip this client
-			log.Printf("[WebSocket] Send buffer full for client %s, skipping broadcast", client.ID)
-		}
+		clients = append(clients, client)
 	}
-}
-
-// SendToUser sends a message to all clients for a specific user
-func (h *Hub) SendToUser(userID string, message []byte) {
-	h.userClientsMutex.RLock()
-	clients := h.userClients[userID]
-	h.userClientsMutex.RUnlock()
+	h.mutex.RUnlock()
 
 	for _, client := range clients {
-		// Check if client is already closed
-		if client.IsClosed() {
-			continue
+		if !client.trySend(message) {
+			if client.IsClosed() {
+				h.unregisterClient(client)
+			} else {
+				log.Printf("[WebSocket] Send buffer full for client %s, skipping broadcast", client.ID)
+			}
 		}
+	}
+}
 
-		select {
-		case client.Send <- message:
-		default:
-			// Client send buffer is full, skip this client
+func (h *Hub) userSnapshot(userID string) []*Client {
+	h.mutex.RLock()
+	defer h.mutex.RUnlock()
+	return slices.Clone(h.userClients[userID])
+}
+
+func (h *Hub) sendLocal(userID string, message []byte) {
+	for _, client := range h.userSnapshot(userID) {
+		if !client.trySend(message) && !client.IsClosed() {
 			log.Printf("[WebSocket] Send buffer full for client %s, skipping", client.ID)
 		}
 	}
 }
 
-// SendToUserNewest 只向该用户“最新的一个活跃连接”投递消息，绝不复制到多个连接。
-//
-// userClients[userID] 按连接注册顺序追加，末尾即最新连接。选择规则：
-//   - 从最新连接向旧连接回溯，跳过已关闭的连接；
-//   - 只向第一个成功入队的连接投递，投递后立即返回，不再向其它连接发送；
-//   - 没有任何可用连接（全部关闭或发送缓冲已满）时返回 false。
-//
-// 用于 sendTextMessage 这类“只能执行一次”的指令：同一账号存在多个扩展连接
-// （多个标签页/设备）时，广播会导致重复发送。
-func (h *Hub) SendToUserNewest(userID string, message []byte) bool {
-	h.userClientsMutex.RLock()
-	clients := make([]*Client, len(h.userClients[userID]))
-	copy(clients, h.userClients[userID])
-	h.userClientsMutex.RUnlock()
+// SendToUser delivers locally first, then relays even if the user is only online remotely.
+func (h *Hub) SendToUser(userID string, message []byte) {
+	h.sendLocal(userID, message)
+	h.relayMutex.Lock()
+	relay := h.relay
+	h.relayMutex.Unlock()
+	if relay == nil || relay.ctx.Err() != nil || userID == "" {
+		return
+	}
 
+	payload, err := json.Marshal(relayMessage{InstanceID: h.instanceID, UserID: userID, Message: message})
+	if err != nil {
+		log.Printf("[WebSocket] Failed to encode relay message: %v", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(relay.ctx, 2*time.Second)
+	defer cancel()
+	if err := relay.client.Publish(ctx, relayChannel, payload).Err(); err != nil && relay.ctx.Err() == nil {
+		log.Printf("[WebSocket] Failed to publish relay message: %v", err)
+	}
+}
+
+// SendToUserNewest tries local connections in reverse registration order.
+// Single-execution commands must never fan out across connections or replicas.
+func (h *Hub) SendToUserNewest(userID string, message []byte) bool {
+	clients := h.userSnapshot(userID)
 	for i := len(clients) - 1; i >= 0; i-- {
 		client := clients[i]
-		if client.IsClosed() {
-			continue
-		}
-
-		select {
-		case client.Send <- message:
+		if client.trySend(message) {
 			log.Printf("[WebSocket] Message sent to newest client %s (User: %s, connections: %d)", client.ID, userID, len(clients))
 			return true
-		default:
+		}
+		if !client.IsClosed() {
 			log.Printf("[WebSocket] Send buffer full for newest client %s (User: %s), trying older connection", client.ID, userID)
 		}
 	}
-
 	log.Printf("[WebSocket] No usable connection for user %s (connections: %d)", userID, len(clients))
 	return false
 }
 
 // GetOnlineUserIDs returns a list of all online user IDs
 func (h *Hub) GetOnlineUserIDs() []string {
-	h.userClientsMutex.RLock()
-	defer h.userClientsMutex.RUnlock()
+	h.mutex.RLock()
+	defer h.mutex.RUnlock()
 
 	userIDs := make([]string, 0, len(h.userClients))
 	for userID := range h.userClients {
@@ -222,14 +240,7 @@ func (h *Hub) GetOnlineUserIDs() []string {
 
 // GetUserClients returns all clients for a specific user
 func (h *Hub) GetUserClients(userID string) []*Client {
-	h.userClientsMutex.RLock()
-	defer h.userClientsMutex.RUnlock()
-
-	clients := h.userClients[userID]
-	if clients == nil {
-		return []*Client{}
-	}
-
+	clients := h.userSnapshot(userID)
 	result := make([]*Client, 0, len(clients))
 	for _, client := range clients {
 		if !client.IsClosed() {
@@ -241,6 +252,8 @@ func (h *Hub) GetUserClients(userID string) []*Client {
 
 // GetClientCount returns the number of connected clients
 func (h *Hub) GetClientCount() int {
+	h.mutex.RLock()
+	defer h.mutex.RUnlock()
 	return len(h.clients)
 }
 
@@ -292,4 +305,106 @@ func (h *Hub) GetPendingMessagesCount(userID string) int {
 	defer h.pendingMutex.RUnlock()
 
 	return len(h.pendingMessages[userID])
+}
+
+const relayChannel = "wapro:ws:relay"
+
+type relayMessage struct {
+	InstanceID string `json:"instanceID"`
+	UserID     string `json:"userID"`
+	Message    []byte `json:"message"`
+}
+
+type hubRelay struct {
+	client *redis.Client
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// StartPubSub enables best-effort delivery across hubs sharing a Redis deployment.
+// It waits for the subscription acknowledgement. The caller owns the Redis client
+// and can cancel ctx or call StopPubSub to close just this hub's subscription.
+func (h *Hub) StartPubSub(ctx context.Context, client *redis.Client) error {
+	if client == nil {
+		return errors.New("websocket relay requires a Redis client")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	sub := client.Subscribe(ctx, relayChannel)
+	reply, err := sub.ReceiveTimeout(ctx, 5*time.Second)
+	if err != nil {
+		sub.Close()
+		return fmt.Errorf("subscribe to websocket relay: %w", err)
+	}
+	ack, ok := reply.(*redis.Subscription)
+	if !ok || ack.Kind != "subscribe" || ack.Channel != relayChannel {
+		sub.Close()
+		return errors.New("unexpected websocket relay subscription response")
+	}
+
+	h.relayMutex.Lock()
+	defer h.relayMutex.Unlock()
+	if h.relay != nil {
+		sub.Close()
+		return errors.New("websocket relay already running")
+	}
+	// Keep the same origin across restarts so an in-flight publish cannot echo.
+	if h.instanceID == "" {
+		h.instanceID = uuid.NewString()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	relay := &hubRelay{
+		client: client,
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	h.relay = relay
+	go h.receiveRelay(relay, sub)
+	return nil
+}
+
+func (h *Hub) receiveRelay(relay *hubRelay, sub *redis.PubSub) {
+	defer func() {
+		relay.cancel()
+		sub.Close()
+		h.relayMutex.Lock()
+		h.relay = nil
+		close(relay.done)
+		h.relayMutex.Unlock()
+	}()
+
+	messages := sub.Channel()
+	for {
+		select {
+		case <-relay.ctx.Done():
+			return
+		case msg, ok := <-messages:
+			if !ok {
+				return
+			}
+			var envelope relayMessage
+			if err := json.Unmarshal([]byte(msg.Payload), &envelope); err != nil ||
+				envelope.InstanceID == "" || envelope.InstanceID == h.instanceID ||
+				envelope.UserID == "" || envelope.Message == nil {
+				continue
+			}
+			// Received messages must never be published again.
+			h.sendLocal(envelope.UserID, envelope.Message)
+		}
+	}
+}
+
+// StopPubSub waits for the subscription to close and leaves local delivery active.
+func (h *Hub) StopPubSub() {
+	h.relayMutex.Lock()
+	relay := h.relay
+	h.relayMutex.Unlock()
+	if relay != nil {
+		relay.cancel()
+		<-relay.done
+	}
 }

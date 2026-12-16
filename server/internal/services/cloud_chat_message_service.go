@@ -168,14 +168,16 @@ type CloudChatMessageService interface {
 
 type cloudChatMessageService struct {
 	repo  repositories.CloudChatMessageRepository
-	redis *redis.Client
+	redis redis.Cmdable
 }
 
 func NewCloudChatMessageService(repo repositories.CloudChatMessageRepository, redisClient *redis.Client) CloudChatMessageService {
-	return &cloudChatMessageService{
-		repo:  repo,
-		redis: redisClient,
+	service := &cloudChatMessageService{repo: repo}
+	// Keep the interface nil when Redis is disabled.
+	if redisClient != nil {
+		service.redis = redisClient
 	}
+	return service
 }
 
 // chatInfo represents information about a chat for sorting purposes
@@ -797,13 +799,44 @@ func (s *cloudChatMessageService) GetChatListByUser(ctx context.Context, user *m
 	return s.getChatListByUserFromDatabase(ctx, user, page, pageSize)
 }
 
+const chatListScanCount = 100
+
+// scanChatListKeys counts each key once even if Redis returns it in multiple
+// batches. An empty batch can still have a nonzero continuation cursor.
+func (s *cloudChatMessageService) scanChatListKeys(ctx context.Context, userID uint) ([]string, error) {
+	pattern := fmt.Sprintf("cl:%d:*", userID)
+	seen := make(map[string]struct{})
+	var keys []string
+	var cursor uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, next, err := s.redis.Scan(ctx, cursor, pattern, chatListScanCount).Result()
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range batch {
+			if _, exists := seen[key]; !exists {
+				seen[key] = struct{}{}
+				keys = append(keys, key)
+			}
+		}
+		if next == 0 {
+			return keys, nil
+		}
+		cursor = next
+	}
+}
+
 // getChatListByUserFromRedis gets chat list using Redis sorted sets
 func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context, user *models.User, page, pageSize int) ([]ChatListDTO, int64, error) {
-	// Get all chat list keys for this user
-	pattern := fmt.Sprintf("cl:%d:*", user.ID)
-	keys, err := s.redis.Keys(ctx, pattern).Result()
+	keys, err := s.scanChatListKeys(ctx, user.ID)
 	if err != nil {
-		fmt.Printf("Warning: failed to get Redis keys for user %d: %v\n", user.ID, err)
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		fmt.Printf("Warning: failed to scan Redis keys for user %d: %v\n", user.ID, err)
 		return s.getChatListByUserFromDatabase(ctx, user, page, pageSize)
 	}
 
