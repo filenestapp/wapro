@@ -1,5 +1,5 @@
 # Deployment Configuration
-# Copy this file to deploy.config and customize for your environments
+# Copy to deployment/config/deploy.config and customize for your environments.
 
 # ============================================================================
 # Production Environment
@@ -12,12 +12,17 @@ PROD_PORT="22"
 # Backend server deployment
 PROD_DIR="/opt/wa-plus"
 PROD_SERVICE="wa-plus-server"
+# APP_PORT on this host, checked via SSH after deployment.
+PROD_HEALTH_PORT="8080"
 
 # Frontend admin portal deployment
 PROD_WEB_ROOT="/var/www/wa-plus-admin"
+PROD_WEBSITE_ROOT="/www/wwwroot/wapro.ai"
+PROD_WAPRO_APP_ROOT="/www/wwwroot/chat.wapro.ai"
 
 # ============================================================================
 # Staging Environment
+# Use dedicated absolute paths without symlinks. Remote checks use GNU realpath -m.
 # ============================================================================
 
 # Server connection
@@ -27,9 +32,13 @@ STAGING_PORT="22"
 # Backend server deployment
 STAGING_DIR="/opt/wa-plus-staging"
 STAGING_SERVICE="wa-plus-server-staging"
+# APP_PORT on this host, checked via SSH after deployment.
+STAGING_HEALTH_PORT="8080"
 
 # Frontend admin portal deployment
 STAGING_WEB_ROOT="/var/www/wa-plus-admin-staging"
+STAGING_WEBSITE_ROOT="/www/wwwroot/wapro.ai-staging"
+STAGING_WAPRO_APP_ROOT="/www/wwwroot/chat.wapro.ai-staging"
 
 # ============================================================================
 # Development Environment
@@ -42,9 +51,13 @@ DEV_PORT="22"
 # Backend server deployment
 DEV_DIR="/home/user/wa-plus"
 DEV_SERVICE="wa-plus-server-dev"
+# APP_PORT on this host, checked via SSH after deployment.
+DEV_HEALTH_PORT="8080"
 
 # Frontend admin portal deployment
 DEV_WEB_ROOT="/var/www/wa-plus-admin-dev"
+DEV_WEBSITE_ROOT="/www/wwwroot/wapro.ai-dev"
+DEV_WAPRO_APP_ROOT="/www/wwwroot/chat.wapro.ai-dev"
 
 # ============================================================================
 # Default Environment (used if no -e option specified)
@@ -55,3 +68,17 @@ DEPLOY_PORT="$DEV_PORT"
 DEPLOY_DIR="$DEV_DIR"
 DEPLOY_SERVICE="$DEV_SERVICE"
 DEPLOY_WEB_ROOT="$DEV_WEB_ROOT"
+
+# MySQL backups (optional). Use a dedicated directory per environment.
+# Supply these variables via the environment or uncomment them here.
+# Set MYSQL_BACKUP_CONFIG to use a separate trusted shell config file.
+# Run deployment/scripts/backup-mysql.sh from the machine running mysqldump.
+# MYSQL_DATABASE="wapro"
+# MYSQL_DEFAULTS_FILE="/etc/mysql/backup.cnf"  # Private [client] file, mode 600.
+# MYSQL_BACKUP_DIR="/var/backups/wapro/mysql"
+# MYSQL_BACKUP_KEEP=7
+# Set both for off-host replication via SSH keys. Provision a private remote
+# directory and manage its retention separately. Verify restore regularly.
+# MYSQL_BACKUP_HOST="backup@backup.example.com"
+# MYSQL_BACKUP_REMOTE_DIR="/srv/backups/wapro/mysql"
+# MYSQL_BACKUP_SSH_PORT=22

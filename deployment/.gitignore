@@ -1,5 +1,6 @@
 # Deployment configuration (contains sensitive information)
-config/deploy.config
+deploy.config
+*.cnf
 
 # Temporary files
 *.tmp
@@ -7,4 +8,6 @@ config/deploy.config
 
 # Backup files
 *.backup
+*.sql.gz
+.mysql.*
 *~

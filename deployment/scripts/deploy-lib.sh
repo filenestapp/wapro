@@ -76,24 +76,23 @@ backup_deployment() {
     local remote_dir="$3"
     local backup_pattern="$4"
 
-    local timestamp=$(date +"%Y%m%d_%H%M%S")
-    local backup_file="backup_${timestamp}.tar.gz"
+    local backup_dir="${5:-$remote_dir/backups}"
+    local timestamp
+    timestamp=$(date -u +%Y%m%d_%H%M%S)
 
-    print_info "Checking for existing deployment..."
-    local exists=$(ssh -p "$port" "$host" "[ -e '$remote_dir/$backup_pattern' ] && echo 'yes' || echo 'no'")
-
-    if [ "$exists" = "yes" ]; then
-        print_info "Creating backup..."
-        ssh -p "$port" "$host" "cd $remote_dir && tar -czf backups/$backup_file $backup_pattern 2>/dev/null || true"
-        print_success "Backup created: $remote_dir/backups/$backup_file"
-        return 0
-    else
-        print_info "No existing deployment to backup"
-        return 0
-    fi
+    print_info "Backing up existing deployment to $backup_dir..."
+    ssh -p "$port" "$host" "set -e
+        cd '$remote_dir'
+        if [ -e '$backup_pattern' ]; then
+            umask 077
+            tmp=\$(mktemp '$backup_dir/.backup.XXXXXX')
+            trap 'rm -f \"\$tmp\"' EXIT
+            tar -czf \"\$tmp\" -- '$backup_pattern'
+            ln \"\$tmp\" '$backup_dir/backup_$timestamp.tar.gz'
+        fi"
 }
 
-# Cleanup old backups
+# Rotate only completed archives in the same directory used for backup.
 cleanup_old_backups() {
     local host="$1"
     local port="$2"
@@ -101,7 +100,14 @@ cleanup_old_backups() {
     local keep_count="${4:-5}"
 
     print_info "Cleaning up old backups (keeping last $keep_count)..."
-    ssh -p "$port" "$host" "cd $backup_dir && ls -t backup_*.tar.gz 2>/dev/null | tail -n +$((keep_count + 1)) | xargs rm -f 2>/dev/null || true"
+    ssh -p "$port" "$host" "set -e
+        cd '$backup_dir'
+        export LC_ALL=C
+        set -- backup_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz
+        while [ \"\$#\" -gt '$keep_count' ]; do
+            rm -f -- \"\$1\"
+            shift
+        done"
 }
 
 # Deploy files using rsync
@@ -189,36 +195,49 @@ load_env_config() {
     fi
 
     print_info "Loading configuration for environment: $environment"
+    # shellcheck source=/dev/null
     source "$config_file"
+    IS_STAGING=false
+
+    # Resolve legacy production defaults before staging replaces DEPLOY_* values.
+    PROD_DIR="${PROD_DIR:-$DEPLOY_DIR}"
+    PROD_SERVICE="${PROD_SERVICE:-${DEPLOY_SERVICE:-wa-plus-server}}"
+    PROD_WEB_ROOT="${PROD_WEB_ROOT:-${DEPLOY_WEB_ROOT:-/var/www/wa-plus-admin}}"
+    PROD_WEBSITE_ROOT="${PROD_WEBSITE_ROOT:-${DEPLOY_WEBSITE_ROOT:-/www/wwwroot/wapro.ai}}"
+    PROD_WAPRO_APP_ROOT="${PROD_WAPRO_APP_ROOT:-${DEPLOY_WAPRO_APP_ROOT:-/www/wwwroot/chat.wapro.ai}}"
 
     # Set environment-specific variables
     case "$environment" in
         prod|production)
+            export HEALTH_PORT="${PROD_HEALTH_PORT:-8080}"
             export DEPLOY_HOST="${PROD_HOST:-$DEPLOY_HOST}"
-            export DEPLOY_DIR="${PROD_DIR:-$DEPLOY_DIR}"
+            export DEPLOY_DIR="$PROD_DIR"
             export DEPLOY_PORT="${PROD_PORT:-$DEPLOY_PORT}"
-            export DEPLOY_SERVICE="${PROD_SERVICE:-$DEPLOY_SERVICE}"
-            export DEPLOY_WEB_ROOT="${PROD_WEB_ROOT:-$DEPLOY_WEB_ROOT}"
-            export DEPLOY_WEBSITE_ROOT="${PROD_WEBSITE_ROOT:-$DEPLOY_WEBSITE_ROOT}"
-            export DEPLOY_WAPRO_APP_ROOT="${PROD_WAPRO_APP_ROOT:-$DEPLOY_WAPRO_APP_ROOT}"
+            export DEPLOY_SERVICE="$PROD_SERVICE"
+            export DEPLOY_WEB_ROOT="$PROD_WEB_ROOT"
+            export DEPLOY_WEBSITE_ROOT="$PROD_WEBSITE_ROOT"
+            export DEPLOY_WAPRO_APP_ROOT="$PROD_WAPRO_APP_ROOT"
             ;;
         staging|stage)
-            export DEPLOY_HOST="${STAGING_HOST:-$DEPLOY_HOST}"
-            export DEPLOY_DIR="${STAGING_DIR:-$DEPLOY_DIR}"
-            export DEPLOY_PORT="${STAGING_PORT:-$DEPLOY_PORT}"
-            export DEPLOY_SERVICE="${STAGING_SERVICE:-$DEPLOY_SERVICE}"
-            export DEPLOY_WEB_ROOT="${STAGING_WEB_ROOT:-$DEPLOY_WEB_ROOT}"
-            export DEPLOY_WEBSITE_ROOT="${STAGING_WEBSITE_ROOT:-$DEPLOY_WEBSITE_ROOT}"
-            export DEPLOY_WAPRO_APP_ROOT="${STAGING_WAPRO_APP_ROOT:-$DEPLOY_WAPRO_APP_ROOT}"
+            IS_STAGING=true
+            DEPLOY_HOST="$STAGING_HOST"
+            DEPLOY_PORT="${STAGING_PORT:-22}"
+            DEPLOY_DIR="$STAGING_DIR"
+            DEPLOY_SERVICE="$STAGING_SERVICE"
+            DEPLOY_WEB_ROOT="$STAGING_WEB_ROOT"
+            DEPLOY_WEBSITE_ROOT="$STAGING_WEBSITE_ROOT"
+            DEPLOY_WAPRO_APP_ROOT="$STAGING_WAPRO_APP_ROOT"
+            export HEALTH_PORT="${STAGING_HEALTH_PORT:-8080}"
             ;;
         dev|development)
+            export HEALTH_PORT="${DEV_HEALTH_PORT:-8080}"
             export DEPLOY_HOST="${DEV_HOST:-$DEPLOY_HOST}"
             export DEPLOY_DIR="${DEV_DIR:-$DEPLOY_DIR}"
             export DEPLOY_PORT="${DEV_PORT:-$DEPLOY_PORT}"
-            export DEPLOY_SERVICE="${DEV_SERVICE:-$DEPLOY_SERVICE}"
-            export DEPLOY_WEB_ROOT="${DEV_WEB_ROOT:-$DEPLOY_WEB_ROOT}"
-            export DEPLOY_WEBSITE_ROOT="${DEV_WEBSITE_ROOT:-$DEPLOY_WEBSITE_ROOT}"
-            export DEPLOY_WAPRO_APP_ROOT="${DEV_WAPRO_APP_ROOT:-$DEPLOY_WAPRO_APP_ROOT}"
+            export DEPLOY_SERVICE="${DEV_SERVICE:-${DEPLOY_SERVICE:-wa-plus-server}}"
+            export DEPLOY_WEB_ROOT="${DEV_WEB_ROOT:-${DEPLOY_WEB_ROOT:-/var/www/wa-plus-admin}}"
+            export DEPLOY_WEBSITE_ROOT="${DEV_WEBSITE_ROOT:-${DEPLOY_WEBSITE_ROOT:-/www/wwwroot/wapro.ai}}"
+            export DEPLOY_WAPRO_APP_ROOT="${DEV_WAPRO_APP_ROOT:-${DEPLOY_WAPRO_APP_ROOT:-/www/wwwroot/chat.wapro.ai}}"
             ;;
         *)
             print_error "Unknown environment: $environment"
@@ -227,6 +246,46 @@ load_env_config() {
     esac
 
     return 0
+}
+
+# Reject ambiguous paths before invoking remote commands. Include all production
+# components because rsync --delete can also destroy a nested deployment.
+validate_staging_paths() {
+    [ "${IS_STAGING:-false}" = true ] || return 0
+    local target prod
+    local production=(
+        "${PROD_DIR:-/opt/wa-plus}"
+        "$PROD_WEB_ROOT"
+        "$PROD_WEBSITE_ROOT"
+        "$PROD_WAPRO_APP_ROOT"
+        "$(dirname -- "$PROD_WEB_ROOT")/backups/admin-portal"
+        "$(dirname -- "$PROD_WEBSITE_ROOT")/backups/website"
+    )
+    for target in "$@" "${production[@]}"; do
+        if [[ ! "$target" =~ ^(/[a-zA-Z0-9_.-]+)+$ || "$target/" == */./* || "$target/" == */../* ]]; then
+            print_error "Staging requires explicit, normalized absolute deployment paths."
+            return 1
+        fi
+    done
+    for target in "$@"; do
+        for prod in "${production[@]}"; do
+            if [[ "$target/" == "$prod/"* || "$prod/" == "$target/"* ]]; then
+                print_error "Staging path $target overlaps production path $prod."
+                return 1
+            fi
+        done
+    done
+
+    # Linux realpath -m resolves existing symlinks even on a first deployment.
+    if [ "$DRY_RUN" != true ]; then
+        local paths=("$@" "${production[@]}")
+        local resolved
+        resolved=$(ssh -p "$SSH_PORT" "$REMOTE_HOST" "realpath -m -- ${paths[*]}") || return 1
+        if [ "$resolved" != "$(printf '%s\n' "${paths[@]}")" ]; then
+            print_error "Staging requires canonical paths without symlink aliases."
+            return 1
+        fi
+    fi
 }
 
 # Validate required variables
