@@ -2,6 +2,10 @@ import {NextIntlClientProvider} from 'next-intl';
 import {getMessages, getTranslations, setRequestLocale} from 'next-intl/server';
 import {notFound} from 'next/navigation';
 import {routing} from '@/i18n/routing';
+// Fonts are bundled into the static export instead of loaded from Google Fonts,
+// which is blocked or slow in mainland China.
+import '@fontsource-variable/bricolage-grotesque/opsz.css';
+import '@fontsource-variable/onest/wght.css';
 import '../globals.css';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -111,11 +115,6 @@ export default async function LocaleLayout({
 
   return (
     <html lang={locale}>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Onest:wght@400;500;600&display=swap" rel="stylesheet" />
-      </head>
       <body className="antialiased">
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:font-semibold">
           {locale === 'zh' ? '跳到正文' : locale === 'es' ? 'Ir al contenido' : locale === 'pt' ? 'Ir para o conteúdo' : 'Skip to content'}

@@ -6,8 +6,9 @@ export const dynamic = 'force-static';
 
 const publicPages = ['', 'features', 'pricing', 'plugins', 'download', 'privacy', 'terms'];
 
-// Pages translated into every locale. Privacy and terms are English only.
-const translatedPages = new Set(['', 'features', 'pricing', 'plugins', 'download']);
+// Pages translated into every locale. Every public page is translated today;
+// drop a path from this set if a page ever ships in English only.
+const translatedPages = new Set(publicPages);
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return publicPages.flatMap((path) => {

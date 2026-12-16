@@ -2,9 +2,11 @@ import Link from 'next/link';
 import type {Metadata} from 'next';
 import {useTranslations} from 'next-intl';
 import {getTranslations, setRequestLocale} from 'next-intl/server';
-import {Check, Monitor, Plus} from 'lucide-react';
+import {Monitor, Plus} from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
-import {CHROME_WEB_STORE_URL, createPageMetadata, SITE_ORIGIN} from '@/lib/seo';
+import PricingPlans from '@/components/PricingPlans';
+import {createPageMetadata, SITE_ORIGIN} from '@/lib/seo';
+import {PLANS} from '@/lib/plans';
 
 export const dynamic = 'force-static';
 
@@ -19,13 +21,6 @@ export async function generateMetadata({params}: {params: Promise<{locale: strin
     description: t('metaDescription'),
   });
 }
-
-// Prices are set here, not in the translations, so every locale shows the same USD amounts.
-const plans = [
-  {key: 'free', price: 0, featured: false},
-  {key: 'pro', price: 19, featured: true},
-  {key: 'business', price: 49, featured: false},
-] as const;
 
 const faqs = ['1', '2', '3', '4'] as const;
 
@@ -42,13 +37,23 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Chrome, Windows, macOS',
     url: `${SITE_ORIGIN}/${locale}/pricing`,
-    offers: plans.map((plan) => ({
-      '@type': 'Offer',
-      name: t(`${plan.key}.name`),
-      price: String(plan.price),
-      priceCurrency: 'USD',
-      url: `${SITE_ORIGIN}/${locale}/pricing`,
-    })),
+    offers: PLANS.flatMap((plan) => {
+      const billing = [{price: plan.priceMonthly, duration: 'P1M', label: t('billing.monthly')}];
+      if (plan.priceYearly > 0) billing.push({price: plan.priceYearly, duration: 'P1Y', label: t('billing.yearly')});
+      return billing.map(({price, duration, label}) => ({
+        '@type': 'Offer',
+        name: plan.priceYearly > 0 ? `${t(`${plan.code}.name`)} (${label})` : t(`${plan.code}.name`),
+        price: String(price),
+        priceCurrency: 'USD',
+        priceSpecification: {
+          '@type': 'UnitPriceSpecification',
+          price: String(price),
+          priceCurrency: 'USD',
+          billingDuration: duration,
+        },
+        url: `${SITE_ORIGIN}/${locale}/pricing`,
+      }));
+    }),
   };
 
   return (
@@ -70,46 +75,7 @@ function PricingContent({locale}: {locale: string}) {
       </section>
 
       <section className="mx-auto max-w-6xl px-4 sm:px-8" aria-label={t('metaTitle')}>
-        <div className="grid items-start gap-4 lg:grid-cols-3">
-          {plans.map((plan) => (
-            <article
-              key={plan.key}
-              className={`relative flex h-full flex-col rounded-[1.75rem] bg-white p-7 sm:p-8 ${
-                plan.featured ? 'shadow-window ring-2 ring-grape-600' : 'border border-line shadow-tile'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[1.5rem] font-bold leading-tight">{t(`${plan.key}.name`)}</h2>
-                {plan.featured && (
-                  <span className="rounded-full bg-sun px-3 py-1 text-sm font-semibold text-ink">{t('popular')}</span>
-                )}
-              </div>
-              <p className="mt-2 min-h-[3.3em] text-ink-soft">{t(`${plan.key}.description`)}</p>
-              <p className="mt-6 flex items-baseline gap-1">
-                <span className="font-display text-[3.5rem] font-bold leading-none tracking-[-0.04em]">${plan.price}</span>
-                <span className="text-ink-mute">{t('perMonth')}</span>
-              </p>
-              <a
-                href={CHROME_WEB_STORE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`mt-7 w-full ${plan.featured ? 'btn-primary' : 'btn-secondary'}`}
-              >
-                {t(`${plan.key}.cta`)}
-              </a>
-              <ul className="mt-7 space-y-3 border-t border-line pt-6">
-                {t(`${plan.key}.features`)
-                  .split('|')
-                  .map((feature) => (
-                    <li key={feature} className="flex items-start gap-2.5 text-[0.9375rem]">
-                      <Check className="mt-0.5 h-5 w-5 shrink-0 text-leaf" aria-hidden="true" />
-                      {feature}
-                    </li>
-                  ))}
-              </ul>
-            </article>
-          ))}
-        </div>
+        <PricingPlans />
 
         <p className="mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-ink-soft">
           <Monitor className="h-5 w-5 text-grape-600" aria-hidden="true" />
