@@ -276,22 +276,33 @@ func (h *WhatsAppRoleHandler) UpdateRoleActions(c *gin.Context) {
 }
 
 func (h *WhatsAppRoleHandler) mustTenant(c *gin.Context) *models.Tenant {
-	// First try to get from context (if middleware is used)
+	// First try to get from extension tenant context (if middleware is used)
 	tenantValue, exists := c.Get(string(middleware.TenantContextKey))
 	if exists {
-		if tenant, ok := tenantValue.(*models.Tenant); ok {
+		if tenant, ok := tenantValue.(*models.Tenant); ok && tenant != nil {
+			if _, hasAdminScope := middleware.GetAdminScope(c); hasAdminScope && !ensureTenantAccess(c, tenant.ID) {
+				return nil
+			}
 			return tenant
 		}
 	}
 
-	// Fallback: get from query parameter
+	// Admin context: always enforce scoped tenant resolution (never trust raw tenantId)
+	if _, hasAdminScope := middleware.GetAdminScope(c); hasAdminScope {
+		tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+		if !ok {
+			return nil
+		}
+		return &models.Tenant{BaseModel: models.BaseModel{ID: tenantID}}
+	}
+
+	// Non-admin fallback
 	tenantID, err := h.getTenantIDFromQuery(c)
 	if err != nil {
 		response.BadRequestError(c, "tenantId query parameter is required")
 		return nil
 	}
 
-	// Create a minimal tenant object with just the ID
 	return &models.Tenant{BaseModel: models.BaseModel{ID: tenantID}}
 }
 

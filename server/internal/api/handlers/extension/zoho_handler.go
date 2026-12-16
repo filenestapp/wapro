@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -47,10 +48,10 @@ func (h *ZohoHandler) SyncToZoho(c *gin.Context) {
 		return
 	}
 
-	// Get Zoho client (with user-specific token if provided)
+	// Get Zoho client (user-specific token required)
 	client := h.getClient(c)
 	if client == nil {
-		response.Error(c, 502, 502, "Zoho CRM is not configured")
+		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
 		return
 	}
 
@@ -85,10 +86,10 @@ func (h *ZohoHandler) GetDealsByContact(c *gin.Context) {
 		return
 	}
 
-	// Get Zoho client
+	// Get Zoho client (user-specific token required)
 	client := h.getClient(c)
 	if client == nil {
-		response.Error(c, 502, 502, "Zoho CRM is not configured")
+		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
 		return
 	}
 
@@ -124,10 +125,10 @@ func (h *ZohoHandler) GetDealsByContactWithPagination(c *gin.Context) {
 	page := getIntQuery(c, "page", 1)
 	perPage := getIntQuery(c, "perPage", 20)
 
-	// Get Zoho client
+	// Get Zoho client (user-specific token required)
 	client := h.getClient(c)
 	if client == nil {
-		response.Error(c, 502, 502, "Zoho CRM is not configured")
+		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
 		return
 	}
 
@@ -158,26 +159,23 @@ func (h *ZohoHandler) GetDealsByContactWithPagination(c *gin.Context) {
 	response.Success(c, responseData)
 }
 
-// getClient returns the appropriate Zoho client for this request
+// getClient returns a Zoho client authenticated strictly with the caller's X-Zoho-Auth-Token.
 func (h *ZohoHandler) getClient(c *gin.Context) *zoho.Client {
-	// Check if user-specific token is provided in header
-	authToken := c.GetHeader("X-Zoho-Auth-Token")
-
-	if authToken != "" {
-		// Create a client with the user's token
-		config := &zoho.Config{
-			BaseURL:    "https://www.zohoapis.com",
-			APIVersion: "v8",
-			AuthToken:  authToken,
-		}
-		client, err := zoho.NewClient(config)
-		if err == nil {
-			return client
-		}
+	authToken := strings.TrimSpace(c.GetHeader("X-Zoho-Auth-Token"))
+	if authToken == "" {
+		return nil
 	}
 
-	// Fall back to the service's client
-	return h.zohoService.GetClient()
+	config := &zoho.Config{
+		BaseURL:    "https://www.zohoapis.com",
+		APIVersion: "v8",
+		AuthToken:  authToken,
+	}
+	client, err := zoho.NewClient(config)
+	if err != nil {
+		return nil
+	}
+	return client
 }
 
 // buildContactFromRequest converts request data to Zoho Contact struct

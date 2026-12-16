@@ -33,8 +33,16 @@ func (r *authTestUserRepo) Update(ctx context.Context, user *models.User) error 
 	return nil
 }
 
+func (r *authTestUserRepo) FindByEmail(ctx context.Context, email string) (*models.User, error) {
+	return r.user, nil
+}
+
 func (r *authTestUserRepo) ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error) {
 	return []*models.User{r.user}, nil
+}
+
+func (r *authTestUserRepo) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
+	return 1, nil
 }
 
 type authTestRoleRepo struct{}

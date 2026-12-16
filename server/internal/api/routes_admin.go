@@ -1,6 +1,9 @@
 package api
 
 import (
+	"strings"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/handlers/admin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
@@ -41,20 +44,27 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		whatsAppUserPhones = deps.Config.Messaging.DefaultSenderPhones
 	}
 	adminWhatsAppMessage := admin.NewWhatsAppMessageHandler(deps.Translator, deps.AdminContactService, deps.WhatsAppMessageTasks, whatsAppUserPhones)
+	adminBilling := admin.NewAdminBillingHandler(deps.AuthService, deps.BillingService, deps.Translator)
 
 	adminGroup := router.Group("/admin")
 	{
 		// Public admin routes
-		adminGroup.POST("/login", adminAuth.Login)
-		adminGroup.GET("/swagger", func(c *gin.Context) {
-			c.Data(200, "text/html; charset=utf-8", []byte(AdminSwaggerUIHTML()))
-		})
-		adminGroup.GET("/openapi.json", func(c *gin.Context) {
-			c.JSON(200, BuildAdminOpenAPISpec(router.Routes()))
-		})
-		adminGroup.GET("/swagger.json", func(c *gin.Context) {
-			c.JSON(200, BuildAdminOpenAPISpec(router.Routes()))
-		})
+		adminGroup.POST("/login", middleware.RateLimit("admin_login", 15, time.Minute), adminAuth.Login)
+		adminGroup.POST("/register", middleware.RateLimit("admin_register", 10, time.Minute), adminBilling.Register)
+		allowPublicSwagger := deps.Config == nil ||
+			!strings.EqualFold(deps.Config.Logging.Environment, "production") ||
+			deps.Config.App.EnablePublicSwagger
+		if allowPublicSwagger {
+			adminGroup.GET("/swagger", func(c *gin.Context) {
+				c.Data(200, "text/html; charset=utf-8", []byte(AdminSwaggerUIHTML()))
+			})
+			adminGroup.GET("/openapi.json", func(c *gin.Context) {
+				c.JSON(200, BuildAdminOpenAPISpec(router.Routes()))
+			})
+			adminGroup.GET("/swagger.json", func(c *gin.Context) {
+				c.JSON(200, BuildAdminOpenAPISpec(router.Routes()))
+			})
+		}
 
 		// Protected admin routes
 		protected := adminGroup.Group("")
@@ -168,7 +178,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			// WhatsApp 消息推送开放 API（需 X-Admin-API-Key）
 			whatsAppMessages := protected.Group("/whatsapp/messages")
 			{
-				whatsAppMessages.POST("/send", adminWhatsAppMessage.Send)
+				whatsAppMessages.POST("/send", middleware.AdminPermissionRequired(deps.AdminAuthService, "whatsapp_messages:send"), adminWhatsAppMessage.Send)
 			}
 
 			// Todo management routes (require todos:* permissions)
@@ -371,6 +381,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			}
 
 			desktopUpdates := protected.Group("/desktop-updates")
+			desktopUpdates.Use(middleware.AdminRoleRequired("super_admin"))
 			{
 				desktopUpdates.POST(
 					"/releases",
@@ -382,6 +393,14 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 					middleware.AdminPermissionRequired(deps.AdminAuthService, "desktop_updates:publish"),
 					adminDesktopUpdate.Publish,
 				)
+			}
+
+			// Self-serve tenant billing routes
+			billing := protected.Group("/billing")
+			{
+				billing.GET("/subscription", adminBilling.GetSubscription)
+				billing.POST("/checkout-session", adminBilling.CreateCheckoutSession)
+				billing.POST("/portal-session", adminBilling.CreatePortalSession)
 			}
 		}
 	}

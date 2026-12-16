@@ -1,0 +1,164 @@
+package admin
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
+
+type AdminBillingHandler struct {
+	authService    *services.AuthService
+	billingService services.BillingService
+	translator     *i18n.Manager
+}
+
+func NewAdminBillingHandler(
+	authService *services.AuthService,
+	billingService services.BillingService,
+	translator *i18n.Manager,
+) *AdminBillingHandler {
+	return &AdminBillingHandler{
+		authService:    authService,
+		billingService: billingService,
+		translator:     translator,
+	}
+}
+
+func (h *AdminBillingHandler) Register(c *gin.Context) {
+	if h.authService == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Registration unavailable")
+		return
+	}
+
+	var req services.SelfServeRegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	res, err := h.authService.RegisterSelfServe(c.Request.Context(), req)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrEmailExists):
+			response.Error(c, http.StatusConflict, http.StatusConflict, "Email is already registered")
+		case errors.Is(err, services.ErrWeakPassword):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, "Failed to register workspace", err)
+		}
+		return
+	}
+
+	token := res.AdminToken
+	if token == "" {
+		token = res.Token
+	}
+	response.Success(c, gin.H{
+		"token":        token,
+		"extensionJwt": res.Token,
+		"tenant":       res.Tenant,
+		"user": gin.H{
+			"id":          res.User.ID,
+			"email":       res.User.Email,
+			"displayName": res.User.DisplayName,
+			"role":        "admin",
+			"tenantId":    res.Tenant.ID,
+			"tenantCode":  res.Tenant.Code,
+			"tenantName":  res.Tenant.Name,
+		},
+		"subscription": res.Subscription,
+	})
+}
+
+func (h *AdminBillingHandler) GetSubscription(c *gin.Context) {
+	if h.billingService == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+
+	snapshot, err := h.billingService.GetSubscriptionSnapshot(c.Request.Context(), tenantID)
+	if err != nil {
+		response.InternalServerError(c, "Failed to load subscription", err)
+		return
+	}
+	response.Success(c, snapshot)
+}
+
+func (h *AdminBillingHandler) CreateCheckoutSession(c *gin.Context) {
+	if h.billingService == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+
+	var req services.CheckoutSessionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	checkoutURL, err := h.billingService.CreateCheckoutSession(c.Request.Context(), tenantID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrStripeNotConfigured):
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrPlanNotFound):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, "Failed to create checkout session", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{"checkoutUrl": checkoutURL})
+}
+
+func (h *AdminBillingHandler) CreatePortalSession(c *gin.Context) {
+	if h.billingService == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+
+	var req struct {
+		ReturnURL string `json:"returnUrl"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	portalURL, err := h.billingService.CreatePortalSession(c.Request.Context(), tenantID, req.ReturnURL)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrStripeNotConfigured):
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrNoStripeCustomer):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, "Failed to create billing portal session", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{"portalUrl": portalURL})
+}
+
+func (h *AdminBillingHandler) t(c *gin.Context, key string) string {
+	if h.translator == nil {
+		return key
+	}
+	locale := c.GetString(string(middleware.LocaleContextKey))
+	return h.translator.T(locale, key, nil)
+}

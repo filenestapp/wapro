@@ -1,0 +1,11 @@
+# Claude Code Project Instructions
+
+Before making any edits in this repository:
+1. Read `AGENTS.md`, `docs/COMMERCIAL_CONTRACT.md`, and `docs/EXTENSION_DESIGN_SPEC.md` completely.
+2. Confirm you are operating inside your assigned fixed slot (`../wapro-slot-claude`) on a feature branch named `<type>/issue-<N>-<slug>` linked to an open GitHub Issue assigned to `agent:claude-code`. Never modify `main` directly.
+3. **Wave 1 Scope**: Only edit files inside `admin-portal/` (Issue #B) and `website/` (Issue #C), each in its own Issue/PR. Never touch `server/`, `extension/`, `desktop/`, or `docs/COMMERCIAL_CONTRACT.md` during Wave 1.
+4. **Wave 2 Scope**: Only after Antigravity's Wave 1 `extension/` commercial PR merges into `main`, claim the Extension Stage 3 UI finish Issue (`#A2`) inside `../wapro-slot-claude`.
+5. Respect human-approval rules: wait for explicit user consent before committing, pushing (always HTTPS `filenestapp`), opening a PR, merging, or deleting branches; never print secret values.
+6. Use only `WAPro` / `WA Pro` branding in all new or updated UI copy (never `WA Plus Admin` or `WA+`).
+7. Run `npm run build` (and relevant tests) in every modified package before opening a PR with `.github/PULL_REQUEST_TEMPLATE.md` and `Closes #<N>`.
+

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -13,13 +14,15 @@ import (
 // Config groups runtime configuration for the SaaS backend.
 type Config struct {
 	App struct {
-		Port           string
-		ReadTimeout    time.Duration
-		WriteTimeout   time.Duration
-		TenantHeader   string
-		LocaleHeader   string
-		DefaultLocale  string
-		AllowedOrigins []string
+		Port                string
+		ReadTimeout         time.Duration
+		WriteTimeout        time.Duration
+		TenantHeader        string
+		LocaleHeader        string
+		DefaultLocale       string
+		AllowedOrigins      []string
+		EnablePublicSwagger bool
+		MaxBodyBytes        int64
 	}
 	Database struct {
 		DSN             string
@@ -32,6 +35,22 @@ type Config struct {
 		JWTAccessTokenExpiry  time.Duration
 		JWTRefreshTokenExpiry time.Duration
 		JWTRefreshThreshold   time.Duration // Token will be auto-refreshed when remaining time is less than this
+		AllowLegacyIdentify   bool
+	}
+	Billing struct {
+		StripeSecretKey            string
+		StripeWebhookSecret        string
+		StripePublishableKey       string
+		StripeAPIBaseURL           string
+		StripeSuccessURL           string
+		StripeCancelURL            string
+		StripePortalReturnURL      string
+		StripePriceProMonthly      string
+		StripePriceProYearly       string
+		StripePriceBusinessMonthly string
+		StripePriceBusinessYearly  string
+		DefaultTrialDays           int
+		EntitlementSigningKey      string
 	}
 	OpenAI struct {
 		APIKey  string
@@ -92,6 +111,8 @@ func Load() *Config {
 	cfg.App.LocaleHeader = getEnv("LOCALE_HEADER", "Accept-Language")
 	cfg.App.DefaultLocale = getEnv("DEFAULT_LOCALE", "en")
 	cfg.App.AllowedOrigins = splitAndTrim(getEnv("ALLOWED_ORIGINS", "*"))
+	cfg.App.EnablePublicSwagger = getEnv("ENABLE_PUBLIC_SWAGGER", "false") == "true"
+	cfg.App.MaxBodyBytes = int64(getIntEnv("APP_MAX_BODY_BYTES", 20*1024*1024))
 
 	cfg.Database.DSN = getEnv("DATABASE_DSN", "root:password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local")
 	cfg.Database.MaxIdleConns = getIntEnv("DATABASE_MAX_IDLE", 10)
@@ -102,6 +123,24 @@ func Load() *Config {
 	cfg.Security.JWTAccessTokenExpiry = getDurationEnv("JWT_ACCESS_TOKEN_EXPIRY", 7*24*time.Hour)    // Default: 7 days
 	cfg.Security.JWTRefreshTokenExpiry = getDurationEnv("JWT_REFRESH_TOKEN_EXPIRY", 30*24*time.Hour) // Default: 30 days
 	cfg.Security.JWTRefreshThreshold = getDurationEnv("JWT_REFRESH_THRESHOLD", 24*time.Hour)         // Default: refresh when < 1 day remaining
+	cfg.Security.AllowLegacyIdentify = getEnv("ALLOW_LEGACY_IDENTIFY", "false") == "true"
+
+	cfg.Billing.StripeSecretKey = getEnv("STRIPE_SECRET_KEY", "")
+	cfg.Billing.StripeWebhookSecret = getEnv("STRIPE_WEBHOOK_SECRET", "")
+	cfg.Billing.StripePublishableKey = getEnv("STRIPE_PUBLISHABLE_KEY", "")
+	cfg.Billing.StripeAPIBaseURL = getEnv("STRIPE_API_BASE_URL", "https://api.stripe.com")
+	cfg.Billing.StripeSuccessURL = getEnv("STRIPE_SUCCESS_URL", "https://admin-portal.wapro.ai/billing?checkout=success")
+	cfg.Billing.StripeCancelURL = getEnv("STRIPE_CANCEL_URL", "https://admin-portal.wapro.ai/billing?checkout=canceled")
+	cfg.Billing.StripePortalReturnURL = getEnv("STRIPE_PORTAL_RETURN_URL", "https://admin-portal.wapro.ai/billing")
+	cfg.Billing.StripePriceProMonthly = getEnv("STRIPE_PRICE_PRO_MONTHLY", "")
+	cfg.Billing.StripePriceProYearly = getEnv("STRIPE_PRICE_PRO_YEARLY", "")
+	cfg.Billing.StripePriceBusinessMonthly = getEnv("STRIPE_PRICE_BUSINESS_MONTHLY", "")
+	cfg.Billing.StripePriceBusinessYearly = getEnv("STRIPE_PRICE_BUSINESS_YEARLY", "")
+	cfg.Billing.DefaultTrialDays = getIntEnv("BILLING_DEFAULT_TRIAL_DAYS", 14)
+	cfg.Billing.EntitlementSigningKey = getEnv("ENTITLEMENT_SIGNING_KEY", "")
+	if cfg.Billing.EntitlementSigningKey == "" {
+		cfg.Billing.EntitlementSigningKey = cfg.Security.JWTSecret
+	}
 
 	cfg.OpenAI.APIKey, cfg.OpenAI.BaseURL = normalizeOpenAIConfig(
 		getEnv("OPENAI_API_KEY", ""),
@@ -132,15 +171,27 @@ func Load() *Config {
 	cfg.Logging.Level = getEnv("LOG_LEVEL", "INFO")
 	cfg.Logging.EnableFile = getEnv("LOG_ENABLE_FILE", "true") == "true"
 	cfg.Logging.LogDir = getEnv("LOG_DIR", "./logs")
-	cfg.Logging.EnableDB = getEnv("LOG_ENABLE_DB", "true") == "false"
+	cfg.Logging.EnableDB = getEnv("LOG_ENABLE_DB", "false") == "true"
 	cfg.Logging.EnableCaller = getEnv("LOG_ENABLE_CALLER", "true") == "true"
 	cfg.Logging.Environment = getEnv("ENVIRONMENT", "development")
 	cfg.Logging.RetentionDays = getIntEnv("LOG_RETENTION_DAYS", 30)
-	cfg.Logging.EnableSQL = getEnv("LOG_ENABLE_SQL", "true") == "false"
+	cfg.Logging.EnableSQL = getEnv("LOG_ENABLE_SQL", "false") == "true"
 
 	cfg.Messaging.DefaultSenderPhones = splitAndTrim(getEnv("WHATSAPP_DEFAULT_SENDER_PHONES", ""))
 
 	return cfg
+}
+
+// ValidateProduction verifies critical security settings when running in production mode.
+func (c *Config) ValidateProduction() error {
+	if c == nil || !strings.EqualFold(c.Logging.Environment, "production") {
+		return nil
+	}
+	secret := strings.TrimSpace(c.Security.JWTSecret)
+	if secret == "" || secret == "change-me" || len(secret) < 16 {
+		return fmt.Errorf("JWT_SECRET must be set to a strong secret (>= 16 chars) in production")
+	}
+	return nil
 }
 
 func splitAndTrim(value string) []string {

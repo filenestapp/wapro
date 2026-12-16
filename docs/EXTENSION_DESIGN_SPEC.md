@@ -1,0 +1,59 @@
+# WA Pro Extension UI Design & Engineering Specification
+
+> **Source**: Consolidated from Claude Code's Stage 1–3 UI redesign (PR #3–#5) in `filenestapp/wapro`.  
+> **Rule**: Every Agent touching `extension/` (including Wave 1 commercial/auth/paywall components and Wave 2 Stage 3 UI finish) MUST follow these visual, structural, and verification standards.
+
+---
+
+## 1. Visual Identity & Color Division
+
+- **Brand Color Rule**: **Grape Purple (`#5B3BEA`)** marks everything WA Pro adds; **green** is reserved exclusively for native WhatsApp Web.
+- **Tailwind Theme Tokens** (`extension/src/index.css`):
+  - Light `--wa-green`: `91 59 234` (`#5B3BEA`) — Tailwind `wa-green` classes remain named `wa-green` in code, but render Grape Purple.
+  - Dark `--wa-green`: `124 99 247`
+  - Page background: `#FAF9FF`
+  - Primary text: `#16132B`
+  - Light purple surface: `#F3F0FF`
+  - Dark mode accent text: `#B9A8FF`
+  - Danger / destructive / warning text: `#B42318`
+- **Dark Mode**: `darkMode: 'class'` in Tailwind.
+
+---
+
+## 2. UX & Layout Principles
+
+1. **Plain-Language Copy**: Speak in clear user terms. Fold technical settings (API credentials, HTTP methods, priority, raw headers) inside collapsible **"Advanced"** sections.
+2. **Do Not Touch Native WhatsApp Header Buttons**:
+   - The WA Pro entry point lives in WhatsApp Web's **left navigation rail** (`MainUI.ts`), with a fallback floating icon at bottom-left when the rail isn't found.
+   - Do not inject extra buttons into WhatsApp's native top chat header controls.
+3. **Architecture Split**:
+   - `extension/content/` — TypeScript content scripts injected into `https://web.whatsapp.com` (`MainUI.ts`, `ChatStripUI.ts`, `SlashReplyUI.ts`, `waProUI.ts`).
+   - `extension/src/` — React + Vite + Tailwind + `lucide-react` panel (`navGroups.js` for grouped navigation).
+   - Panel ↔ Content communication goes through `whatsappService.sendToContent` / `whatsappService.request`.
+4. **Shared UI Primitives**:
+   - **Right-side Drawer Editor**: `<aside>` that floats with backdrop below `xl` (`xl:static`), closes on `Esc`.
+   - **Segmented Controls**: `role="radiogroup"` pill switches.
+   - **Toggle Switches**: `src/components/ui/Switch.jsx`.
+   - **Permission Checks**: `useExtensionPermissions().hasOperation(...)` (fail-closed Free defaults in Wave 1).
+5. **Flat i18n Convention**:
+   - One flat-key module per page under `extension/src/i18n/locales/{zh,en,es,pt}/` (e.g., `today.js`, `contactsPage.js`, `libraryPage.js`, `automationPage.js`, `reportsPage.js`, `settingsPage.js`, `flowsPage.js`).
+   - New locale files must be imported and spread inside each language's `index.js`.
+
+---
+
+## 3. Known Workflows Runtime Pitfalls (Stage 3 Audit)
+
+1. **Infer flow type from content, not `actionType`**: `src/services/workflowService.ts` determines flow type in order: `workflowGraph` present → diagram flow; template or text present → send message; otherwise → webhook. Existing saved flows may omit `actionType`.
+2. **Unfiltered send-message flows**: If a send-message flow has no contact filter criteria configured, it targets all personal contacts — keep the red warning notice in the editor.
+3. **Relative `/` webhook URLs**: URLs starting with `/` are sent to WAPro's own backend via `apiClient` using the user's auth token, ignoring custom credentials/headers (`src/services/webhookService.ts`).
+4. **"Run next" behavior**: Only pre-selects the next flow inside the result modal; it does not auto-execute without user confirmation.
+
+---
+
+## 4. Real Desktop CDP Verification Rules
+
+When testing the extension inside Electron Desktop (`./node_modules/.bin/electron . --channel=development --remote-debugging-port=9333` after `npm run build:desktop:dev`):
+1. **Always ask user permission** before quitting their running `WA Pro Dev.app`, and restore it + delete temporary screenshots afterward.
+2. **Read-only inspection**: Never send real WhatsApp messages, never save/overwrite user records, and never flip persistent user switches during verification.
+3. **Avoid opening customer chats**; toggle dark mode only via DOM `dark` class rather than persisting settings.
+4. Note: `npm run build:desktop:dev` modifies `extension/version.json`; revert unintended version bumps before committing feature PRs.

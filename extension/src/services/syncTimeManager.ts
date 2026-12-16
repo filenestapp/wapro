@@ -1,7 +1,6 @@
 import { db } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { dbUtils } from '../utils/database';
-import whatsappService from './whatsapp';
 import { appStartupManager } from './appStartupManager';
 
 /**
@@ -209,17 +208,7 @@ export async function getSyncStatusSummary(): Promise<{
  */
 export async function isCloudSyncEnabled(): Promise<boolean> {
   try {
-    const currentUser = await whatsappService.getCurrentUser(false);
     const value = await dbUtils.getSetting(CLOUD_SYNC_CONFIG_KEY, null);
-
-    if (currentUser?.isBusiness) {
-      if (value !== true) {
-        await dbUtils.setSetting(CLOUD_SYNC_CONFIG_KEY, true);
-        debugLogger.log('Cloud sync enabled for the current Business account');
-      }
-      return true;
-    }
-
     return value === true;
   } catch (error) {
     debugLogger.error('Failed to get cloud sync status:', error);

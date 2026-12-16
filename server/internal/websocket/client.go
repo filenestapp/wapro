@@ -88,12 +88,31 @@ type Client struct {
 }
 
 
+var (
+	originCheckerMu sync.RWMutex
+	originChecker   = func(r *http.Request) bool { return true }
+)
+
+// SetOriginChecker configures the WebSocket origin validation callback.
+func SetOriginChecker(fn func(*http.Request) bool) {
+	originCheckerMu.Lock()
+	defer originCheckerMu.Unlock()
+	if fn == nil {
+		originChecker = func(r *http.Request) bool { return true }
+		return
+	}
+	originChecker = fn
+}
+
 // Upgrader specifies the parameters for upgrading an HTTP connection to a WebSocket connection
 var Upgrader = websocket.Upgrader{
 	ReadBufferSize:  8192, // 8KB to handle large messages (contact lists, etc.)
 	WriteBufferSize: 8192, // 8KB to handle large messages
 	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins in development; configure properly for production
+		originCheckerMu.RLock()
+		fn := originChecker
+		originCheckerMu.RUnlock()
+		return fn(r)
 	},
 }
 

@@ -1,0 +1,153 @@
+package extension
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
+
+type BillingHandler struct {
+	billing    services.BillingService
+	translator *i18n.Manager
+	AbstractHandler
+}
+
+func NewBillingHandler(billing services.BillingService, translator *i18n.Manager) *BillingHandler {
+	return &BillingHandler{
+		billing:         billing,
+		translator:      translator,
+		AbstractHandler: *NewAbstractHandler(translator),
+	}
+}
+
+func (h *BillingHandler) ListPlans(c *gin.Context) {
+	if h.billing == nil {
+		response.Success(c, []services.PlanDTO{})
+		return
+	}
+	plans, err := h.billing.ListPlans(c.Request.Context())
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	response.Success(c, plans)
+}
+
+func (h *BillingHandler) GetSubscription(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	if h.billing == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	snapshot, err := h.billing.GetSubscriptionSnapshot(c.Request.Context(), user.TenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	response.Success(c, snapshot)
+}
+
+func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	if h.billing == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	if user.TenantID == 0 {
+		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, "Please sign in to a workspace before subscribing")
+		return
+	}
+
+	var req services.CheckoutSessionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	checkoutURL, err := h.billing.CreateCheckoutSession(c.Request.Context(), user.TenantID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrStripeNotConfigured):
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrPlanNotFound):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, "Failed to create checkout session", err)
+		}
+		return
+	}
+
+	response.Success(c, gin.H{
+		"checkoutUrl": checkoutURL,
+	})
+}
+
+func (h *BillingHandler) CreatePortalSession(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	if h.billing == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	if user.TenantID == 0 {
+		response.BadRequestError(c, "Workspace account is required")
+		return
+	}
+
+	var req struct {
+		ReturnURL string `json:"returnUrl"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	portalURL, err := h.billing.CreatePortalSession(c.Request.Context(), user.TenantID, req.ReturnURL)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrStripeNotConfigured):
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrNoStripeCustomer):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, "Failed to create billing portal session", err)
+		}
+		return
+	}
+
+	response.Success(c, gin.H{
+		"portalUrl": portalURL,
+	})
+}
+
+func (h *BillingHandler) HandleStripeWebhook(c *gin.Context) {
+	if h.billing == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		response.BadRequestError(c, "Failed to read webhook body")
+		return
+	}
+
+	sigHeader := c.GetHeader("Stripe-Signature")
+	if err := h.billing.HandleStripeWebhook(c.Request.Context(), rawBody, sigHeader); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"received": true})
+}

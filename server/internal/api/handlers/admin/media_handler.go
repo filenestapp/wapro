@@ -27,7 +27,14 @@ func (h *AdminMediaHandler) ListMedia(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	search := c.Query("search")
-	tenantID := c.Query("tenantId")
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	tenantID := ""
+	if scopedTenantID != nil {
+		tenantID = strconv.FormatUint(uint64(*scopedTenantID), 10)
+	}
 	mediaType := c.Query("type") // image, video, audio, document, other
 
 	if page < 1 {
@@ -64,6 +71,9 @@ func (h *AdminMediaHandler) GetMedia(c *gin.Context) {
 		response.NotFoundError(c, h.t(c, "error.media.notFound"))
 		return
 	}
+	if !ensureTenantAccess(c, media.TenantID) {
+		return
+	}
 
 	response.Success(c, media)
 }
@@ -94,6 +104,12 @@ func (h *AdminMediaHandler) CreateMedia(c *gin.Context) {
 		response.BadRequestError(c, err.Error())
 		return
 	}
+
+	scopedTenantID, ok := requireScopedTenantID(c, payload.TenantID)
+	if !ok {
+		return
+	}
+	payload.TenantID = strconv.FormatUint(uint64(scopedTenantID), 10)
 
 	media, err := h.service.CreateMedia(c.Request.Context(), services.AdminMediaCreate{
 		Name:         payload.Name,
@@ -144,6 +160,19 @@ func (h *AdminMediaHandler) UpdateMedia(c *gin.Context) {
 		return
 	}
 
+	existingMedia, err := h.service.GetMedia(c.Request.Context(), uint(id))
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.media.getFailed"), err)
+		return
+	}
+	if existingMedia == nil {
+		response.NotFoundError(c, h.t(c, "error.media.notFound"))
+		return
+	}
+	if !ensureTenantAccess(c, existingMedia.TenantID) {
+		return
+	}
+
 	media, err := h.service.UpdateMedia(c.Request.Context(), uint(id), services.AdminMediaUpdate{
 		Name:         payload.Name,
 		Tags:         payload.Tags,
@@ -167,6 +196,19 @@ func (h *AdminMediaHandler) DeleteMedia(c *gin.Context) {
 		return
 	}
 
+	existingMedia, err := h.service.GetMedia(c.Request.Context(), uint(id))
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.media.getFailed"), err)
+		return
+	}
+	if existingMedia == nil {
+		response.NotFoundError(c, h.t(c, "error.media.notFound"))
+		return
+	}
+	if !ensureTenantAccess(c, existingMedia.TenantID) {
+		return
+	}
+
 	if err := h.service.DeleteMedia(c.Request.Context(), uint(id)); err != nil {
 		response.InternalServerError(c, h.t(c, "error.media.deleteFailed"), err)
 		return
@@ -176,7 +218,14 @@ func (h *AdminMediaHandler) DeleteMedia(c *gin.Context) {
 }
 
 func (h *AdminMediaHandler) GetMediaStats(c *gin.Context) {
-	tenantID := c.Query("tenantId")
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	tenantID := ""
+	if scopedTenantID != nil {
+		tenantID = strconv.FormatUint(uint64(*scopedTenantID), 10)
+	}
 
 	stats, err := h.service.GetMediaStats(c.Request.Context(), tenantID)
 	if err != nil {

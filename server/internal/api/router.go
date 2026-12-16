@@ -37,6 +37,7 @@ type Dependencies struct {
 	Logger                          *logger.Logger
 	TenantService                   *services.TenantService
 	AuthService                     *services.AuthService
+	BillingService                  services.BillingService
 	CloudContacts                   services.CloudContactService
 	CloudMessages                   services.CloudMessageService
 	CloudTodos                      services.CloudTodoService
@@ -97,13 +98,32 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	// Use custom logging middleware
 	router.Use(middleware.LoggingMiddleware(deps.Logger))
 
-	// CORS配置
-	config := cors.DefaultConfig()
-	config.AllowOrigins = []string{"*"}
-	config.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-	config.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Admin-API-Key", "MCP-Protocol-Version"}
-	config.AllowCredentials = true
-	router.Use(cors.New(config))
+	// CORS配置与请求体大小限制
+	var allowedOrigins []string
+	env := "development"
+	maxBodyBytes := int64(20 * 1024 * 1024)
+	if deps.Config != nil {
+		allowedOrigins = deps.Config.App.AllowedOrigins
+		env = deps.Config.Logging.Environment
+		if deps.Config.App.MaxBodyBytes > 0 {
+			maxBodyBytes = deps.Config.App.MaxBodyBytes
+		}
+	}
+
+	router.Use(middleware.MaxBodySize(maxBodyBytes))
+
+	corsConfig := cors.DefaultConfig()
+	corsConfig.AllowOriginFunc = func(origin string) bool {
+		return middleware.IsOriginAllowed(origin, allowedOrigins, env)
+	}
+	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Admin-API-Key", "MCP-Protocol-Version", "X-Zoho-Auth-Token", "X-Tenant-ID"}
+	corsConfig.AllowCredentials = true
+	router.Use(cors.New(corsConfig))
+
+	websocket.SetOriginChecker(func(r *http.Request) bool {
+		return middleware.IsOriginAllowed(r.Header.Get("Origin"), allowedOrigins, env)
+	})
 
 	// Health check endpoint with timezone debugging support
 	router.GET("/health", func(c *gin.Context) {

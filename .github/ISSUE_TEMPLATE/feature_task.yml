@@ -1,0 +1,91 @@
+name: Feature / Commercialization Task
+description: Standard scoped task for human and AI agent execution (one Issue = one PR).
+title: "[Task]: "
+labels: ["needs-review"]
+body:
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Phase
+      options:
+        - "Phase 1: Security & Compliance"
+        - "Phase 2: Billing & Entitlements"
+        - "Phase 3: Client Paywall, Web & Admin"
+        - "Phase 4: Scalability, CI/CD & QA"
+    validations:
+      required: true
+  - type: dropdown
+    id: assignee_agent
+    attributes:
+      label: Assigned Agent
+      options:
+        - "agent:antigravity"
+        - "agent:claude-code"
+        - "agent:codex"
+        - "agent:zcode"
+    validations:
+      required: true
+  - type: dropdown
+    id: reviewer_agent
+    attributes:
+      label: Designated Reviewer Agent
+      options:
+        - "agent:antigravity"
+        - "agent:claude-code"
+        - "agent:codex"
+        - "agent:zcode"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal & Context
+      description: Why are we building this and what problem does it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Allowed Directories / Scope (Exclusive Write Access)
+      description: Exact paths the assigned agent is allowed to modify.
+      placeholder: |
+        - admin-portal/
+        - website/
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of Scope (Strictly Forbidden Paths)
+      description: Directories/files the agent must NOT touch.
+      placeholder: |
+        - server/
+        - extension/
+        - desktop/
+        - docs/COMMERCIAL_CONTRACT.md
+    validations:
+      required: true
+  - type: input
+    id: contract_ref
+    attributes:
+      label: Contract Reference
+      description: Section(s) of docs/COMMERCIAL_CONTRACT.md this task implements or consumes.
+      value: "docs/COMMERCIAL_CONTRACT.md"
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete, verifiable checklist items.
+      placeholder: |
+        - [ ] Requirement 1
+        - [ ] Requirement 2
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Required Verification Commands
+      placeholder: |
+        - `cd admin-portal && npm run build`
+    validations:
+      required: true

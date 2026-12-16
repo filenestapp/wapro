@@ -2,24 +2,25 @@ package config
 
 import "testing"
 
-func TestNormalizeOpenAIConfigSwapsReversedAPIKeyAndBaseURL(t *testing.T) {
-	apiKey, baseURL := normalizeOpenAIConfig("http://localhost:18181/v1", "agk_xxx")
+func TestLoadLoggingBooleansAndValidateProduction(t *testing.T) {
+	t.Setenv("LOG_ENABLE_DB", "true")
+	t.Setenv("LOG_ENABLE_SQL", "false")
+	t.Setenv("ENVIRONMENT", "production")
+	t.Setenv("JWT_SECRET", "change-me")
 
-	if apiKey != "agk_xxx" {
-		t.Fatalf("apiKey = %q, want agk_xxx", apiKey)
+	cfg := Load()
+	if !cfg.Logging.EnableDB {
+		t.Fatalf("expected LOG_ENABLE_DB=true to set EnableDB=true")
 	}
-	if baseURL != "http://localhost:18181/v1" {
-		t.Fatalf("baseURL = %q, want http://localhost:18181/v1", baseURL)
+	if cfg.Logging.EnableSQL {
+		t.Fatalf("expected LOG_ENABLE_SQL=false to set EnableSQL=false")
 	}
-}
+	if err := cfg.ValidateProduction(); err == nil {
+		t.Fatalf("expected ValidateProduction to fail with default JWT_SECRET")
+	}
 
-func TestNormalizeOpenAIConfigKeepsCorrectConfig(t *testing.T) {
-	apiKey, baseURL := normalizeOpenAIConfig("agk_xxx", "http://localhost:18181/v1")
-
-	if apiKey != "agk_xxx" {
-		t.Fatalf("apiKey = %q, want agk_xxx", apiKey)
-	}
-	if baseURL != "http://localhost:18181/v1" {
-		t.Fatalf("baseURL = %q, want http://localhost:18181/v1", baseURL)
+	cfg.Security.JWTSecret = "a-very-strong-production-jwt-secret-key"
+	if err := cfg.ValidateProduction(); err != nil {
+		t.Fatalf("expected ValidateProduction to pass with strong secret, got: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net/http"
 	"strings"
 	"time"
 
@@ -97,7 +98,12 @@ func (h *WaproAuthHandler) SendOTP(c *gin.Context) {
 	}
 
 	// Step 4: Send OTP via WhatsApp command
-	otpCode := h.generateOTP()
+	otpCode, err := h.generateOTP()
+	if err != nil {
+		log.Printf("[WaproAuth] Failed to generate OTP for user %s: %v", userIDStr, err)
+		response.InternalServerError(c, "Failed to prepare OTP. Please try again.", err)
+		return
+	}
 	err = h.sendOTPToWhatsApp(userIDStr, user.Phone, otpCode)
 	if err != nil {
 		log.Printf("[WaproAuth] Failed to send OTP to user %s: %v", userIDStr, err)
@@ -148,7 +154,14 @@ func (h *WaproAuthHandler) VerifyOTP(c *gin.Context) {
 	}
 
 	if storedOTP != req.Code {
-		log.Printf("[WaproAuth] Invalid OTP for user %s (expected: %s, got: %s)", userIDStr, storedOTP, req.Code)
+		attempts, attemptErr := h.incrementOTPAttempts(userIDStr)
+		if attemptErr == nil && attempts >= 5 {
+			_ = h.clearOTP(userIDStr)
+			log.Printf("[WaproAuth] OTP locked after %d failed attempts for user %s", attempts, userIDStr)
+			response.Error(c, http.StatusTooManyRequests, http.StatusTooManyRequests, "Too many failed OTP attempts. Please request a new code.")
+			return
+		}
+		log.Printf("[WaproAuth] Invalid OTP for user %s", userIDStr)
 		response.BadRequestError(c, "Invalid OTP code")
 		return
 	}
@@ -161,12 +174,11 @@ func (h *WaproAuthHandler) VerifyOTP(c *gin.Context) {
 		return
 	}
 
-	// Step 4: Clear OTP after successful verification
-	err = h.clearOTP(userIDStr)
-	if err != nil {
+	// Step 4: Clear OTP and attempt counter after successful verification
+	if err := h.clearOTP(userIDStr); err != nil {
 		log.Printf("[WaproAuth] Failed to clear OTP for user %s: %v", userIDStr, err)
-		// Don't fail the request, just log the error
 	}
+	_ = h.clearOTPAttempts(userIDStr)
 
 	log.Printf("[WaproAuth] User %s verified successfully, token generated", userIDStr)
 	response.Success(c, verifyOtpResponse{
@@ -220,17 +232,14 @@ func (h *WaproAuthHandler) isUserConnected(userID string) bool {
 	return connected
 }
 
-func (h *WaproAuthHandler) generateOTP() string {
+func (h *WaproAuthHandler) generateOTP() (string, error) {
 	max := big.NewInt(1000000)
 	n, err := rand.Int(rand.Reader, max)
 	if err != nil {
-		log.Printf("[WaproAuth] Failed to generate random OTP: %v", err)
-		return fmt.Sprintf("%06d", time.Now().Unix()%1000000)
+		return "", fmt.Errorf("failed to generate cryptographic OTP: %w", err)
 	}
 
-	otp := fmt.Sprintf("%06d", n.Int64())
-	log.Printf("[WaproAuth] Generated OTP: %s", otp)
-	return otp
+	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
 func (h *WaproAuthHandler) sendOTPToWhatsApp(userID, phone, otp string) error {
@@ -246,7 +255,7 @@ func (h *WaproAuthHandler) sendOTPToWhatsApp(userID, phone, otp string) error {
 		},
 	}
 
-	log.Printf("[WaproAuth] Sending WhatsApp command (direct method): %+v", commandPayload)
+	log.Printf("[WaproAuth] Sending OTP via WhatsApp to user %s", userID)
 
 	// CRITICAL: Use direct method call instead of HTTP to avoid authentication issues
 	// Since we're in the same process, bypass HTTP layer entirely
@@ -324,6 +333,29 @@ func (h *WaproAuthHandler) clearOTP(userID string) error {
 
 	log.Printf("[WaproAuth] OTP cleared for user %s", userID)
 	return nil
+}
+
+func (h *WaproAuthHandler) incrementOTPAttempts(userID string) (int64, error) {
+	if h.redis == nil {
+		return 0, fmt.Errorf("redis not available")
+	}
+	ctx := context.Background()
+	key := fmt.Sprintf("otp_attempts:%s", userID)
+	count, err := h.redis.Incr(ctx, key).Result()
+	if err != nil {
+		return 0, err
+	}
+	if count == 1 {
+		_ = h.redis.Expire(ctx, key, 5*time.Minute).Err()
+	}
+	return count, nil
+}
+
+func (h *WaproAuthHandler) clearOTPAttempts(userID string) error {
+	if h.redis == nil {
+		return nil
+	}
+	return h.redis.Del(context.Background(), fmt.Sprintf("otp_attempts:%s", userID)).Err()
 }
 
 // t translates a key using the locale from the context

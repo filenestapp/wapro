@@ -27,7 +27,14 @@ func (h *AdminMediaTagHandler) ListMediaTags(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	search := c.Query("search")
-	tenantID := c.Query("tenantId")
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	tenantID := ""
+	if scopedTenantID != nil {
+		tenantID = strconv.FormatUint(uint64(*scopedTenantID), 10)
+	}
 
 	if page < 1 {
 		page = 1
@@ -63,6 +70,9 @@ func (h *AdminMediaTagHandler) GetMediaTag(c *gin.Context) {
 		response.NotFoundError(c, h.t(c, "error.mediaTag.notFound"))
 		return
 	}
+	if !ensureTenantAccess(c, tag.TenantID) {
+		return
+	}
 
 	response.Success(c, tag)
 }
@@ -79,6 +89,12 @@ func (h *AdminMediaTagHandler) CreateMediaTag(c *gin.Context) {
 		response.BadRequestError(c, err.Error())
 		return
 	}
+
+	scopedTenantID, ok := requireScopedTenantID(c, payload.TenantID)
+	if !ok {
+		return
+	}
+	payload.TenantID = strconv.FormatUint(uint64(scopedTenantID), 10)
 
 	tag, err := h.service.CreateMediaTag(c.Request.Context(), services.AdminMediaTagCreate{
 		Name:     payload.Name,
@@ -113,6 +129,19 @@ func (h *AdminMediaTagHandler) UpdateMediaTag(c *gin.Context) {
 		return
 	}
 
+	existingTag, err := h.service.GetMediaTag(c.Request.Context(), uint(id))
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.mediaTag.getFailed"), err)
+		return
+	}
+	if existingTag == nil {
+		response.NotFoundError(c, h.t(c, "error.mediaTag.notFound"))
+		return
+	}
+	if !ensureTenantAccess(c, existingTag.TenantID) {
+		return
+	}
+
 	tag, err := h.service.UpdateMediaTag(c.Request.Context(), uint(id), services.AdminMediaTagUpdate{
 		Name:       payload.Name,
 		Color:      payload.Color,
@@ -134,6 +163,19 @@ func (h *AdminMediaTagHandler) DeleteMediaTag(c *gin.Context) {
 		return
 	}
 
+	existingTag, err := h.service.GetMediaTag(c.Request.Context(), uint(id))
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.mediaTag.getFailed"), err)
+		return
+	}
+	if existingTag == nil {
+		response.NotFoundError(c, h.t(c, "error.mediaTag.notFound"))
+		return
+	}
+	if !ensureTenantAccess(c, existingTag.TenantID) {
+		return
+	}
+
 	if err := h.service.DeleteMediaTag(c.Request.Context(), uint(id)); err != nil {
 		response.InternalServerError(c, h.t(c, "error.mediaTag.deleteFailed"), err)
 		return
@@ -143,7 +185,14 @@ func (h *AdminMediaTagHandler) DeleteMediaTag(c *gin.Context) {
 }
 
 func (h *AdminMediaTagHandler) GetPopularMediaTags(c *gin.Context) {
-	tenantID := c.Query("tenantId")
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	tenantID := ""
+	if scopedTenantID != nil {
+		tenantID = strconv.FormatUint(uint64(*scopedTenantID), 10)
+	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 
 	if limit < 1 || limit > 100 {

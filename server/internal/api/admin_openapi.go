@@ -150,6 +150,58 @@ func adminOpenAPISchemas() gin.H {
 				"expiresAt":   gin.H{"type": "string", "format": "date-time", "example": "2026-04-25T09:00:00Z"},
 			},
 		},
+		"RegisterRequest": gin.H{
+			"type":        "object",
+			"required":    []string{"email", "password"},
+			"description": "Self-serve workspace registration payload.",
+			"properties": gin.H{
+				"email":         gin.H{"type": "string", "format": "email", "description": "Owner email address.", "example": "owner@example.com"},
+				"password":      gin.H{"type": "string", "format": "password", "description": "Account password (at least 8 characters).", "example": "StrongPassword123!"},
+				"displayName":   gin.H{"type": "string", "description": "Display name for the owner account.", "example": "Alex Chen"},
+				"workspaceName": gin.H{"type": "string", "description": "Workspace name.", "example": "Acme Sales"},
+				"locale":        gin.H{"type": "string", "description": "Preferred UI locale.", "example": "en"},
+			},
+		},
+		"BillingSubscription": gin.H{
+			"type":        "object",
+			"description": "Current workspace subscription, seat limits, AI credits usage, and entitlement lease.",
+			"properties": gin.H{
+				"tenantId":           gin.H{"type": "integer", "description": "Workspace tenant ID.", "example": 3},
+				"planCode":           gin.H{"type": "string", "description": "Stored subscription plan code.", "example": "pro"},
+				"effectivePlanCode":  gin.H{"type": "string", "description": "Active effective plan code after trial/grace evaluation.", "example": "pro"},
+				"status":             gin.H{"type": "string", "description": "Subscription status.", "example": "trialing"},
+				"seatLimit":          gin.H{"type": "integer", "description": "Maximum WhatsApp accounts allowed.", "example": 1},
+				"seatsUsed":          gin.H{"type": "integer", "description": "Currently bound WhatsApp accounts.", "example": 1},
+				"aiCreditsLimit":     gin.H{"type": "integer", "description": "Monthly AI credits limit.", "example": 2000},
+				"aiCreditsUsed":      gin.H{"type": "integer", "description": "AI credits used in current period.", "example": 120},
+				"aiCreditsRemaining": gin.H{"type": "integer", "description": "Remaining AI credits in current period.", "example": 1880},
+			},
+		},
+		"BillingCheckoutRequest": gin.H{
+			"type":        "object",
+			"required":    []string{"planCode"},
+			"description": "Payload for creating a Stripe Checkout session.",
+			"properties": gin.H{
+				"planCode": gin.H{"type": "string", "description": "Target plan code (pro or business).", "example": "pro"},
+				"interval": gin.H{"type": "string", "description": "Billing interval (month or year).", "example": "month"},
+				"quantity": gin.H{"type": "integer", "description": "Seat quantity.", "example": 1},
+			},
+		},
+		"BillingPortalRequest": gin.H{
+			"type":        "object",
+			"description": "Payload for creating a Stripe Billing Portal session.",
+			"properties": gin.H{
+				"returnUrl": gin.H{"type": "string", "description": "URL to redirect back to after leaving the portal.", "example": "https://admin-portal.wapro.ai/billing"},
+			},
+		},
+		"BillingSessionResponse": gin.H{
+			"type":        "object",
+			"description": "Stripe Checkout or Customer Portal redirect URL response.",
+			"properties": gin.H{
+				"checkoutUrl": gin.H{"type": "string", "description": "Stripe Checkout URL.", "example": "https://checkout.stripe.com/c/pay/cs_test_123"},
+				"portalUrl":   gin.H{"type": "string", "description": "Stripe Billing Portal URL.", "example": "https://billing.stripe.com/p/session/bps_test_123"},
+			},
+		},
 		"ChangePasswordRequest": gin.H{
 			"type":     "object",
 			"required": []string{"currentPassword", "newPassword"},
@@ -1187,6 +1239,12 @@ func schemaNameForPath(path string) string {
 		return "LogEntry"
 	case path == "/admin/whatsapp/messages/send":
 		return "WhatsAppMessageTask"
+	case path == "/admin/register":
+		return "LoginResponse"
+	case path == "/admin/billing/subscription":
+		return "BillingSubscription"
+	case strings.HasPrefix(path, "/admin/billing/"):
+		return "BillingSessionResponse"
 	case strings.HasPrefix(path, "/admin/tenants"):
 		return "Tenant"
 	case strings.HasPrefix(path, "/admin/tenant-public-configs"):
@@ -1210,6 +1268,12 @@ func requestSchemaName(method, path string) string {
 	switch {
 	case path == "/admin/login":
 		return "LoginRequest"
+	case path == "/admin/register":
+		return "RegisterRequest"
+	case path == "/admin/billing/checkout-session":
+		return "BillingCheckoutRequest"
+	case path == "/admin/billing/portal-session":
+		return "BillingPortalRequest"
 	case path == "/admin/mcp":
 		return "AdminMCPRequest"
 	case path == "/admin/change-password":
@@ -1218,6 +1282,12 @@ func requestSchemaName(method, path string) string {
 		return "CreateAdminUserRequest"
 	case strings.HasPrefix(path, "/admin/users"):
 		return "UserRequest"
+	case path == "/admin/register":
+		return "LoginResponse"
+	case path == "/admin/billing/subscription":
+		return "BillingSubscription"
+	case strings.HasPrefix(path, "/admin/billing/"):
+		return "BillingSessionResponse"
 	case strings.HasPrefix(path, "/admin/tenants"):
 		return "TenantRequest"
 	case strings.HasPrefix(path, "/admin/contacts"):
@@ -1256,6 +1326,8 @@ func operationDescription(method, path string) string {
 		switch path {
 		case "/admin/login":
 			return "Authenticate an admin user and create a 24-hour admin session token."
+		case "/admin/register":
+			return "Self-serve workspace registration. Creates a tenant, owner admin account, and starter trial subscription."
 		case "/admin/openapi.json", "/admin/swagger.json":
 			return "Public documentation endpoint. Returns the admin OpenAPI document without requiring admin authentication."
 		default:
@@ -1279,7 +1351,7 @@ func operationDescription(method, path string) string {
 
 func isPublicAdminOpenAPIRoute(path string) bool {
 	switch path {
-	case "/admin/login", "/admin/openapi.json", "/admin/swagger.json":
+	case "/admin/login", "/admin/register", "/admin/openapi.json", "/admin/swagger.json":
 		return true
 	default:
 		return false
@@ -1657,6 +1729,10 @@ func exampleForSchema(name string) gin.H {
 		return gin.H{"id": 12001, "level": "ERROR", "message": "GORM query error", "source": "gorm_logger.go:97", "traceId": "20260529100000-abcd1234"}
 	case "ErrorStatistics":
 		return gin.H{"totalErrors": 12, "bySource": gin.H{"gorm_logger.go": 3}, "recent": []gin.H{{"id": 12001, "level": "ERROR", "message": "GORM query error"}}}
+	case "BillingSubscription":
+		return gin.H{"tenantId": 3, "planCode": "pro", "effectivePlanCode": "pro", "status": "trialing", "seatLimit": 1, "seatsUsed": 1, "aiCreditsLimit": 2000, "aiCreditsUsed": 120, "aiCreditsRemaining": 1880}
+	case "BillingSessionResponse":
+		return gin.H{"checkoutUrl": "https://checkout.stripe.com/c/pay/cs_test_123"}
 	case "AdminMCPResponse":
 		return gin.H{"jsonrpc": "2.0", "id": 1, "result": gin.H{"tools": []gin.H{}}}
 	default:
@@ -1668,6 +1744,12 @@ func requestExample(method, path string) gin.H {
 	switch requestSchemaName(method, path) {
 	case "LoginRequest":
 		return gin.H{"username": "admin", "password": "admin123", "tenantCode": "tenant-a"}
+	case "RegisterRequest":
+		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en"}
+	case "BillingCheckoutRequest":
+		return gin.H{"planCode": "pro", "interval": "month", "quantity": 1}
+	case "BillingPortalRequest":
+		return gin.H{"returnUrl": "https://admin-portal.wapro.ai/billing"}
 	case "AdminMCPRequest":
 		return gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": gin.H{}}
 	case "ChangePasswordRequest":
@@ -1925,6 +2007,10 @@ func summaryForRoute(method, path string) string {
 func routeSummaries() map[string]string {
 	return map[string]string{
 		"POST /admin/login":                                 "Admin login",
+		"POST /admin/register":                              "Self-serve workspace registration",
+		"GET /admin/billing/subscription":                   "Get workspace subscription and usage",
+		"POST /admin/billing/checkout-session":              "Create Stripe Checkout session",
+		"POST /admin/billing/portal-session":                "Create Stripe Billing Portal session",
 		"POST /admin/logout":                                "Admin logout",
 		"GET /admin/me":                                     "Get current admin profile",
 		"POST /admin/change-password":                       "Change current admin password",

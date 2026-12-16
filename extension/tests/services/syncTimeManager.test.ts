@@ -39,20 +39,28 @@ describe('isCloudSyncEnabled', () => {
     mocks.setSetting.mockResolvedValue(true);
   });
 
-  it('enables and persists cloud sync for a new Business account', async () => {
+  it('keeps cloud sync disabled by default for Business accounts until explicitly enabled', async () => {
     mocks.getCurrentUser.mockResolvedValue({ isBusiness: true });
     mocks.getSetting.mockResolvedValue(null);
 
-    await expect(isCloudSyncEnabled()).resolves.toBe(true);
-    expect(mocks.setSetting).toHaveBeenCalledWith('cloudSyncEnabled', true);
+    await expect(isCloudSyncEnabled()).resolves.toBe(false);
+    expect(mocks.setSetting).not.toHaveBeenCalled();
   });
 
-  it('migrates a disabled Business account to the required enabled state', async () => {
+  it('respects an explicit disabled setting for Business accounts', async () => {
     mocks.getCurrentUser.mockResolvedValue({ isBusiness: true });
     mocks.getSetting.mockResolvedValue(false);
 
+    await expect(isCloudSyncEnabled()).resolves.toBe(false);
+    expect(mocks.setSetting).not.toHaveBeenCalled();
+  });
+
+  it('respects an explicit enabled setting for Business accounts', async () => {
+    mocks.getCurrentUser.mockResolvedValue({ isBusiness: true });
+    mocks.getSetting.mockResolvedValue(true);
+
     await expect(isCloudSyncEnabled()).resolves.toBe(true);
-    expect(mocks.setSetting).toHaveBeenCalledWith('cloudSyncEnabled', true);
+    expect(mocks.setSetting).not.toHaveBeenCalled();
   });
 
   it('keeps cloud sync disabled by default for a personal account', async () => {

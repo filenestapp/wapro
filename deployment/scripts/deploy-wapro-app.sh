@@ -29,17 +29,18 @@ Usage:
   ./deploy-wapro-app.sh [options]
 
 Options:
-  -h, --host HOST     Remote host (e.g., root@43.134.96.45)
+  -h, --host HOST     Remote host (e.g., user@your-server-ip)
   -p, --port PORT     SSH port (default: 22)
   -d, --dir DIR       Remote directory (default: /www/wwwroot/chat.wapro.ai)
   -e, --env ENV       Environment: prod|staging|dev
   -b, --build         Build before deployment
+  -r, --restart       Accepted for deploy.sh compatibility (no-op for static export)
   --dry-run           Show what would be deployed
   --help              Show help message
 
 Examples:
   ./deploy-wapro-app.sh -e prod -b
-  ./deploy-wapro-app.sh -h root@43.134.96.45 -b
+  ./deploy-wapro-app.sh -h user@your-server-ip -b
 EOF
 }
 
@@ -50,6 +51,7 @@ while [[ $# -gt 0 ]]; do
         -d|--dir)  REMOTE_DIR="$2"; shift 2 ;;
         -e|--env)  ENVIRONMENT="$2"; shift 2 ;;
         -b|--build) DO_BUILD=true; shift ;;
+        -r|--restart) shift ;; # No-op for static export; kept for deploy.sh all compatibility
         --dry-run)  DRY_RUN=true; shift ;;
         --help)     show_help; exit 0 ;;
         *)          print_error "Unknown option: $1"; show_help; exit 1 ;;

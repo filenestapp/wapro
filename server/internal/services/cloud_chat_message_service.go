@@ -42,8 +42,8 @@ type CloudChatMessageUpsert = CloudChatMessageDTO
 
 // Group message keyword search defaults and relation labels.
 const (
-	// DefaultGroupMessageSearchKeyword is used when the caller does not provide a keyword.
-	DefaultGroupMessageSearchKeyword = "gearbox overhaul"
+	// DefaultGroupMessageSearchKeyword is intentionally empty for generic multi-tenant SaaS deployments.
+	DefaultGroupMessageSearchKeyword = ""
 	// GroupMessageReferencingLimit caps how many messages quoting one hit message are returned.
 	GroupMessageReferencingLimit = 200
 	// groupMessagePrecedingLimit is the fallback context size when a hit has no related message.
