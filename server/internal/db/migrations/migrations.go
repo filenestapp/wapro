@@ -45,6 +45,11 @@ func Run(db *gorm.DB) error {
 		return err
 	}
 
+	// Drop legacy unique index on users.email so multiple WhatsApp-only seats with empty email can share a tenant
+	if err := dropLegacyUserEmailUniqueIndex(db); err != nil {
+		return err
+	}
+
 	// Seed admin user
 	if err := SeedAdminUser(db); err != nil {
 		return err
@@ -283,5 +288,14 @@ func ensureCloudSyncFields(db *gorm.DB) error {
 	// For now, we rely on GORM AutoMigrate to handle schema changes
 	// Future migrations can be added here as needed
 
+	return nil
+}
+
+// dropLegacyUserEmailUniqueIndex drops the unique index on users.email because empty emails ("")
+// on multi-seat WhatsApp-only users collide under MySQL unique constraints.
+func dropLegacyUserEmailUniqueIndex(db *gorm.DB) error {
+	if db.Migrator().HasIndex(&models.User{}, "idx_user_email_tenant") {
+		return db.Migrator().DropIndex(&models.User{}, "idx_user_email_tenant")
+	}
 	return nil
 }
