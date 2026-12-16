@@ -313,7 +313,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={openUpgradeModal}
+                    onClick={() => openUpgradeModal()}
                     className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
                   >
                     {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
@@ -408,7 +408,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                 <div className="flex flex-col gap-2">
                   <button
                     type="button"
-                    onClick={openUpgradeModal}
+                    onClick={() => openUpgradeModal()}
                     className="w-full rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] px-4 py-2 text-sm font-semibold text-white transition-colors"
                   >
                     {t('billingSelectPro')}
