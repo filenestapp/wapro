@@ -122,12 +122,15 @@ done
 # Load environment configuration if specified
 if [ -n "$ENVIRONMENT" ]; then
     CONFIG_FILE="$ROOT_DIR/deployment/config/deploy.config"
-    if load_env_config "$CONFIG_FILE" "$ENVIRONMENT"; then
-        REMOTE_HOST="${DEPLOY_HOST}"
-        REMOTE_DIR="${DEPLOY_DIR}/server"
-        SSH_PORT="${DEPLOY_PORT:-22}"
-        SERVICE_NAME="${DEPLOY_SERVICE:-wa-plus-server}"
+    load_env_config "$CONFIG_FILE" "$ENVIRONMENT"
+    REMOTE_HOST="${DEPLOY_HOST}"
+    if [ -z "$DEPLOY_DIR" ]; then
+        print_error "The server deployment directory is required."
+        exit 1
     fi
+    REMOTE_DIR="${DEPLOY_DIR}/server"
+    SSH_PORT="${DEPLOY_PORT:-22}"
+    SERVICE_NAME="$DEPLOY_SERVICE"
 fi
 
 # Validate required parameters
@@ -140,6 +143,21 @@ if [ -z "$REMOTE_DIR" ]; then
     print_error "Remote directory is required. Use -d or -e option."
     exit 1
 fi
+
+if [ "${IS_STAGING:-false}" = true ]; then
+    if [[ ! "$SERVICE_NAME" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_@.-]*$ || "${SERVICE_NAME%.service}" = "${PROD_SERVICE%.service}" ]]; then
+        print_error "Set STAGING_SERVICE to a dedicated staging service."
+        exit 1
+    fi
+    validate_staging_paths "$DEPLOY_DIR" "$REMOTE_DIR/build" "$REMOTE_DIR/backups"
+fi
+
+HEALTH_PORT="${HEALTH_PORT:-8080}"
+if [[ ! "$HEALTH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( HEALTH_PORT > 65535 )); then
+    print_error "Invalid health check port."
+    exit 1
+fi
+HEALTH_URL="http://localhost:$HEALTH_PORT/health"
 
 # Show deployment configuration
 print_header "Server Deployment Configuration"
@@ -216,9 +234,6 @@ if [ ! -f "$SOURCE_BINARY" ]; then
     exit 1
 fi
 
-# Test SSH connection
-test_ssh_connection "$REMOTE_HOST" "$SSH_PORT"
-
 # Dry run mode
 if [ "$DRY_RUN" = true ]; then
     print_warning "DRY RUN MODE - No actual changes will be made"
@@ -231,13 +246,20 @@ if [ "$DRY_RUN" = true ]; then
     if [ "$DO_RESTART" = true ]; then
         echo "  5. Restart service: $SERVICE_NAME"
     fi
+    if [ "$BUILD_TARGET" != migrate ]; then
+        echo "  Verify $HEALTH_URL on the remote host"
+    fi
     echo ""
     print_info "Files to be deployed:"
     ls -lh "$SOURCE_BINARY"
     exit 0
 fi
 
+# Test SSH connection
+test_ssh_connection "$REMOTE_HOST" "$SSH_PORT"
+
 # Create remote directories
+create_remote_dir "$REMOTE_HOST" "$SSH_PORT" "$REMOTE_DIR/build"
 create_remote_dir "$REMOTE_HOST" "$SSH_PORT" "$REMOTE_DIR/backups"
 
 # Backup the active binary without copying logs, PID files, or environment data.
@@ -271,6 +293,30 @@ if [ "$DO_RESTART" = true ]; then
     echo ""
     print_info "Service status:"
     check_service_status "$REMOTE_HOST" "$SSH_PORT" "$SERVICE_NAME" || true
+fi
+
+# The migration binary does not serve HTTP.
+if [ "$BUILD_TARGET" != migrate ]; then
+    if [ "$DO_RESTART" != true ]; then
+        print_warning "No restart requested. Checking the running service only."
+    fi
+    print_info "Checking $HEALTH_URL on the remote host..."
+    if ! ssh -p "$SSH_PORT" "$REMOTE_HOST" "sh -s -- '$HEALTH_URL'" <<'HEALTH'
+for attempt in 1 2 3 4 5 6; do
+    if result=$(curl -q -fsS --noproxy '*' --connect-timeout 2 --max-time 5 -w '\n%{http_code}' "$1") &&
+       [ "$(printf '%s\n' "$result" | tail -n 1)" = 200 ] &&
+       printf '%s' "$result" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+        exit 0
+    fi
+    [ "$attempt" = 6 ] || sleep 2
+done
+exit 1
+HEALTH
+    then
+        print_error "Server /health verification failed. Backups retained."
+        exit 1
+    fi
+    print_success "Server /health verified"
 fi
 
 # Display deployment summary

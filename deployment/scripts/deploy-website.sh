@@ -110,11 +110,10 @@ done
 # Load environment configuration if specified
 if [ -n "$ENVIRONMENT" ]; then
     CONFIG_FILE="$ROOT_DIR/deployment/config/deploy.config"
-    if load_env_config "$CONFIG_FILE" "$ENVIRONMENT"; then
-        REMOTE_HOST="${DEPLOY_HOST}"
-        WEB_ROOT="${DEPLOY_WEBSITE_ROOT:-/www/wwwroot/wapro.ai}"
-        SSH_PORT="${DEPLOY_PORT:-22}"
-    fi
+    load_env_config "$CONFIG_FILE" "$ENVIRONMENT"
+    REMOTE_HOST="${DEPLOY_HOST}"
+    WEB_ROOT="$DEPLOY_WEBSITE_ROOT"
+    SSH_PORT="${DEPLOY_PORT:-22}"
 fi
 
 # Validate required parameters
@@ -122,6 +121,16 @@ if [ -z "$REMOTE_HOST" ]; then
     print_error "Remote host is required. Use -h or -e option."
     exit 1
 fi
+
+BACKUP_DIR="$(dirname "$WEB_ROOT")/backups/website"
+if [ "${IS_STAGING:-false}" = true ]; then
+    BACKUP_DIR="$BACKUP_DIR-staging"
+    if [ -n "$NGINX_CONFIG" ]; then
+        print_error "Staging cannot replace the production nginx site configuration."
+        exit 1
+    fi
+fi
+validate_staging_paths "$WEB_ROOT" "$BACKUP_DIR"
 
 # Show deployment configuration
 print_header "Website Deployment Configuration"
@@ -189,17 +198,14 @@ if [ ! -d "$SOURCE_DIR" ]; then
     exit 1
 fi
 
-# Test SSH connection
-test_ssh_connection "$REMOTE_HOST" "$SSH_PORT"
-
 # Dry run mode
 if [ "$DRY_RUN" = true ]; then
     print_warning "DRY RUN MODE - No actual changes will be made"
     echo ""
     print_info "Would execute the following actions:"
-    echo "  1. Create web root directory: $WEB_ROOT"
-    echo "  2. Create backup directory: $WEB_ROOT/../backups"
-    echo "  3. Backup existing files (if any)"
+    echo "  1. Create backup directory: $BACKUP_DIR"
+    echo "  2. Back up existing files (if any)"
+    echo "  3. Create web root directory: $WEB_ROOT"
     echo "  4. Upload static files from out/ directory"
     if [ -n "$NGINX_CONFIG" ]; then
         echo "  5. Deploy nginx configuration"
@@ -214,13 +220,15 @@ if [ "$DRY_RUN" = true ]; then
     exit 0
 fi
 
+# Test SSH connection
+test_ssh_connection "$REMOTE_HOST" "$SSH_PORT"
+
 # Create remote directories
-BACKUP_DIR="$(dirname "$WEB_ROOT")/backups/website"
 create_remote_dir "$REMOTE_HOST" "$SSH_PORT" "$BACKUP_DIR"
-create_remote_dir "$REMOTE_HOST" "$SSH_PORT" "$WEB_ROOT"
 
 # Backup existing deployment
-backup_deployment "$REMOTE_HOST" "$SSH_PORT" "$(dirname "$WEB_ROOT")" "$(basename "$WEB_ROOT")"
+backup_deployment "$REMOTE_HOST" "$SSH_PORT" "$(dirname "$WEB_ROOT")" "$(basename "$WEB_ROOT")" "$BACKUP_DIR"
+create_remote_dir "$REMOTE_HOST" "$SSH_PORT" "$WEB_ROOT"
 
 # Deploy static files
 print_info "Deploying static website files..."
@@ -238,7 +246,7 @@ print_success "Static files deployed"
 # Set correct permissions
 print_info "Setting file permissions..."
 ssh -p "$SSH_PORT" "$REMOTE_HOST" \
-    "sudo find '$WEB_ROOT' -mindepth 1 ! -name '.user.ini' -exec chown wapro:wapro {} +"
+    "sudo find '$WEB_ROOT' -mindepth 1 ! -name '.user.ini' -exec chown -h wapro:wapro {} +"
 ssh -p "$SSH_PORT" "$REMOTE_HOST" \
     "sudo find '$WEB_ROOT' -type d -exec chmod 755 {} +"
 ssh -p "$SSH_PORT" "$REMOTE_HOST" \

@@ -61,17 +61,18 @@ done
 # Load environment config
 if [ -n "$ENVIRONMENT" ]; then
     CONFIG_FILE="$ROOT_DIR/deployment/config/deploy.config"
-    if load_env_config "$CONFIG_FILE" "$ENVIRONMENT"; then
-        REMOTE_HOST="${DEPLOY_HOST}"
-        REMOTE_DIR="${DEPLOY_WAPRO_APP_ROOT:-/www/wwwroot/chat.wapro.ai}"
-        SSH_PORT="${DEPLOY_PORT:-22}"
-    fi
+    load_env_config "$CONFIG_FILE" "$ENVIRONMENT"
+    REMOTE_HOST="${DEPLOY_HOST}"
+    REMOTE_DIR="$DEPLOY_WAPRO_APP_ROOT"
+    SSH_PORT="${DEPLOY_PORT:-22}"
 fi
 
 if [ -z "$REMOTE_HOST" ]; then
     print_error "Remote host is required. Use -h or -e option."
     exit 1
 fi
+
+validate_staging_paths "$REMOTE_DIR"
 
 print_header "Wapro App Deployment"
 echo "  Environment:  ${ENVIRONMENT:-manual}"
