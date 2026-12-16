@@ -9,7 +9,9 @@ import { TranslationProvider, useTranslation } from '../../src/hooks/useTranslat
 import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
 import Layout from '../../src/components/Layout';
 import { authService } from '../../src/services/authService';
+import { apiClient } from '../../src/services/apiClient';
 import * as commonUtils from '../../src/utils/common';
+import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import {
   convertActionToWorkflowGraph,
@@ -145,6 +147,18 @@ describe('desktop CDP polish fixes', () => {
     } finally {
       window.removeEventListener('billing:open-upgrade', openUpgradeSpy);
     }
+  });
+
+  it('skips chatListSyncManager cloud sync when unauthenticated', async () => {
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(false);
+    const reqSpy = vi.spyOn(apiClient, 'request');
+
+    await chatListSyncManager.syncAll();
+    await chatListSyncManager['syncChatMessages']([
+      { id: 'm1', chatId: '123@c.us', body: 'hi', timestamp: Date.now() },
+    ]);
+
+    expect(reqSpy).not.toHaveBeenCalled();
   });
 
   it('keeps compact workflow diagram nodes inside default desktop viewport bounds', () => {
