@@ -173,9 +173,10 @@ class AppStartupManager {
   private async handleOnlineInitialization(): Promise<void> {
     debugLogger.log('AppStartupManager: Starting online initialization...');
 
-    // 检查云同步是否启用
-    const cloudSyncEnabled = await isCloudSyncEnabled();
-    debugLogger.log(`AppStartupManager: Cloud sync is ${cloudSyncEnabled ? 'enabled' : 'disabled'}`);
+    // 检查云同步是否启用及用户是否已认证
+    const isAuthenticated = authService.isAuthenticated();
+    const cloudSyncEnabled = isAuthenticated && (await isCloudSyncEnabled());
+    debugLogger.log(`AppStartupManager: Cloud sync is ${cloudSyncEnabled ? 'enabled' : 'disabled'} (authenticated=${isAuthenticated})`);
 
     // 启用同步功能 - 只有在云同步开启时才启用
     if (this.options.enableSync !== false && cloudSyncEnabled) {
@@ -289,7 +290,7 @@ class AppStartupManager {
     }
 
     const userAuth = authService.getState().userAuth;
-    if (!userAuth?.token) {
+    if (!authService.isAuthenticated() || !userAuth?.token) {
       return false;
     }
 
@@ -926,6 +927,10 @@ class AppStartupManager {
    * 手动触发数据同步
    */
   async triggerSync(): Promise<void> {
+    if (!authService.isAuthenticated()) {
+      debugLogger.warn('AppStartupManager: Cannot sync - user not authenticated');
+      return;
+    }
     // 检查云同步是否启用
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
@@ -979,6 +984,11 @@ class AppStartupManager {
    */
   private async rebuildSyncQueue(): Promise<void> {
     debugLogger.log('AppStartupManager: Rebuilding sync queue...');
+
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('AppStartupManager: Skipping sync queue rebuild - user not authenticated');
+      return;
+    }
 
     // 检查云同步是否启用
     const cloudSyncEnabled = await isCloudSyncEnabled();

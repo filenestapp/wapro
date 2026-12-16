@@ -198,14 +198,14 @@ describe('createEmptyWorkflowGraph', () => {
     expect(graph.edges[0].target).toBe('end')
   })
 
-  it('start node is positioned at (80, 200)', () => {
+  it('start node is positioned at (40, 180)', () => {
     const graph = createEmptyWorkflowGraph()
-    expect(graph.nodes[0].position).toEqual({ x: 80, y: 200 })
+    expect(graph.nodes[0].position).toEqual({ x: 40, y: 180 })
   })
 
-  it('end node is positioned at (680, 200)', () => {
+  it('end node is positioned at (520, 180)', () => {
     const graph = createEmptyWorkflowGraph()
-    expect(graph.nodes[1].position).toEqual({ x: 680, y: 200 })
+    expect(graph.nodes[1].position).toEqual({ x: 520, y: 180 })
   })
 
   it('each call returns a new object (no shared references)', () => {

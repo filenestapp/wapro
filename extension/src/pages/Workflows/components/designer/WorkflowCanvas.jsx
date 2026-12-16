@@ -195,6 +195,13 @@ const WorkflowCanvas = ({
   };
 
   const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) : null;
+  const canvasMinWidth = useMemo(() => {
+    const rightmost = (graph?.nodes || []).reduce(
+      (maxX, node) => Math.max(maxX, (node.position?.x || 0) + NODE_WIDTH + 48),
+      0,
+    );
+    return Math.max(720, rightmost);
+  }, [graph?.nodes]);
 
   return (
     <section className="relative min-h-[620px] overflow-auto rounded-2xl border border-gray-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-950 shadow-inner">
@@ -225,7 +232,8 @@ const WorkflowCanvas = ({
           setSelectedEdgeId(null);
           setConnectingFrom(null);
         }}
-        className="relative min-h-[620px] min-w-[900px] bg-[radial-gradient(circle_at_1px_1px,rgba(148,163,184,0.38)_1px,transparent_0)] [background-size:24px_24px]"
+        style={{ minWidth: canvasMinWidth }}
+        className="relative min-h-[620px] bg-[radial-gradient(circle_at_1px_1px,rgba(148,163,184,0.38)_1px,transparent_0)] [background-size:24px_24px]"
       >
         <svg className="absolute inset-0 w-full h-full pointer-events-none">
           {graph.edges.map(edge => {

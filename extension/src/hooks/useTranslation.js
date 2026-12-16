@@ -89,9 +89,10 @@ export const TranslationProvider = ({ children }) => {
       debugLogger.warn("missing translation:", key, "for language:", currentLanguage);
     }
 
-    // Replace variables in the format {variableName}
+    // Replace variables in the format {{variableName}} or {variableName}
     if (typeof text === 'string' && Object.keys(variables).length > 0) {
-      return text.replace(/\{(\w+)\}/g, (match, varName) => {
+      return text.replace(/\{\{(\w+)\}\}|\{(\w+)\}/g, (match, doubleVar, singleVar) => {
+        const varName = doubleVar || singleVar;
         return variables[varName] !== undefined ? variables[varName] : match;
       });
     }

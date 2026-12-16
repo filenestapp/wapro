@@ -70,6 +70,10 @@ class SyncQueueManager {
     if (this.processing || this.queue.length === 0) {
       return;
     }
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('User is not authenticated, skipping sync queue processing');
+      return;
+    }
     const state = await authService.getState();
     if (state.isOnline === false) {
       debugLogger.warn('Network is offline, skipping queue processing');

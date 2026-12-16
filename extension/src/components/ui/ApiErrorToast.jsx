@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Toast from './Toast';
+import { authService } from '../../services/authService';
 
 /**
  * Global API Error Toast Handler
@@ -25,6 +26,14 @@ const ApiErrorToast = () => {
         code === 'UPGRADE_REQUIRED' ||
         code === 'SEAT_LIMIT_REACHED' ||
         code === 'AI_QUOTA_EXCEEDED'
+      ) {
+        return;
+      }
+
+      // Suppress unauthenticated background 401 noise in Free/guest mode
+      if (
+        status === 401 &&
+        (!authService.isAuthenticated() || message === 'error.auth.missingToken')
       ) {
         return;
       }
