@@ -61,8 +61,8 @@ export const createWorkflowNode = (type, position = { x: 260, y: 180 }, data = {
 export const createEmptyWorkflowGraph = () => ({
   version: WORKFLOW_GRAPH_VERSION,
   nodes: [
-    createWorkflowNode(WORKFLOW_NODE_TYPES.START, { x: 80, y: 200 }),
-    createWorkflowNode(WORKFLOW_NODE_TYPES.END, { x: 680, y: 200 }),
+    createWorkflowNode(WORKFLOW_NODE_TYPES.START, { x: 40, y: 180 }),
+    createWorkflowNode(WORKFLOW_NODE_TYPES.END, { x: 520, y: 180 }),
   ],
   edges: [
     {
@@ -115,7 +115,7 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
   const linkedWorkflowNode = actionConfig.nextWorkflowId
     ? createWorkflowNode(
       WORKFLOW_NODE_TYPES.WORKFLOW,
-      { x: hasMessageAction || hasWebhookAction ? 580 : 360, y: 180 },
+      { x: hasMessageAction || hasWebhookAction ? 480 : 280, y: 180 },
       {
         workflowId: actionConfig.nextWorkflowId,
         workflowName: actionConfig.nextWorkflowName || '',
@@ -130,7 +130,7 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
   const actionNode = (hasMessageAction || hasWebhookAction)
     ? createWorkflowNode(
       hasMessageAction ? WORKFLOW_NODE_TYPES.MESSAGE : WORKFLOW_NODE_TYPES.WEBHOOK,
-      { x: 360, y: 180 },
+      { x: linkedWorkflowNode ? 260 : 280, y: 180 },
       hasMessageAction
         ? {
           messageTemplateId: actionConfig.messageTemplateId || '',
@@ -148,8 +148,17 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
     : null;
 
   const startNode = graph.nodes.find(node => node.id === START_NODE_ID);
-  const endNode = graph.nodes.find(node => node.id === END_NODE_ID);
+  const baseEndNode = graph.nodes.find(node => node.id === END_NODE_ID);
   const middleNodes = [actionNode, linkedWorkflowNode].filter(Boolean);
+  const endNode = baseEndNode
+    ? {
+      ...baseEndNode,
+      position: {
+        x: middleNodes.length > 1 ? 700 : 520,
+        y: 180,
+      },
+    }
+    : null;
   const pathNodes = [startNode, ...middleNodes, endNode].filter(Boolean);
 
   graph.nodes = pathNodes;

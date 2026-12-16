@@ -75,6 +75,10 @@ export class HybridDataProvider implements DataProvider {
     entityId?: any,
     payload?: any
   ): Promise<void> {
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('User is not authenticated, skipping cloud sync', entityType, operationType, entityId);
+      return;
+    }
     const isCloudSync = await isCloudSyncEnabled();
     if (!isCloudSync) {
       debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
@@ -1049,6 +1053,10 @@ export class HybridDataProvider implements DataProvider {
      * Pull chat messages from cloud - will respect cloud sync toggle
      */
     pullFromCloud: async (since?: string) => {
+      if (!authService.isAuthenticated()) {
+        debugLogger.log('Skipping chat message pull - user not authenticated');
+        return null;
+      }
       // Check if cloud sync is enabled
       const cloudSyncEnabled = await isCloudSyncEnabled();
       if (!cloudSyncEnabled) {

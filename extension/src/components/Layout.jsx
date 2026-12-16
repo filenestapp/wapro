@@ -15,6 +15,7 @@ import {
   Crown,
   Sparkles,
   LogOut,
+  Lock,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
 import { GetTodoBadgeCount } from '../utils/functions';
@@ -163,17 +164,16 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <li key={group.id}>
         <button
           type="button"
-          onClick={() => isAllowed && openGroup(group)}
-          disabled={!isAllowed}
+          onClick={() => (isAllowed ? openGroup(group) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: group.id }))}
           aria-current={isActive ? 'page' : undefined}
           title={isSidebarCollapsed || !isAllowed ? (isAllowed ? label : t('noPermissionTitle')) : undefined}
-          className={`w-full flex items-center gap-3 rounded-lg text-sm transition-colors ${
+          className={`w-full flex items-center gap-3 rounded-lg text-sm transition-colors cursor-pointer ${
             isSidebarCollapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2'
           } ${
             isActive
               ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
               : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60'
-          } ${!isAllowed ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]`}
+          } ${!isAllowed ? 'opacity-60 hover:opacity-90' : ''} focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]`}
         >
           <span className="relative flex-shrink-0">
             <Icon size={18} aria-hidden="true" />
@@ -182,6 +182,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
             )}
           </span>
           {!isSidebarCollapsed && <span className="flex-1 text-left">{label}</span>}
+          {!isSidebarCollapsed && !isAllowed && (
+            <Lock size={13} className="text-gray-400 dark:text-gray-500 flex-shrink-0" aria-hidden="true" />
+          )}
           {!isSidebarCollapsed && showSync && (
             <Loader2 size={14} className="animate-spin text-gray-400" aria-label={t('syncingContacts')} />
           )}
@@ -207,8 +210,8 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode } }));
   };
 
-  const openUpgradeModal = () => {
-    window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: {} }));
+  const openUpgradeModal = (detail = {}) => {
+    window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail }));
   };
 
   const effectivePlan = subscription?.effectivePlanCode || 'free';
@@ -242,7 +245,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       >
         <div className={`flex items-center h-14 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#5B3BEA] flex items-center justify-center flex-shrink-0" title={versionInfo.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'}>
+            <div className="w-7 h-7 rounded-lg bg-[#5B3BEA] flex items-center justify-center flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'}>
               <span className="text-white text-[11px] font-bold">WA</span>
             </div>
             {!isSidebarCollapsed && <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">WA Pro</span>}
@@ -310,7 +313,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={openUpgradeModal}
+                    onClick={() => openUpgradeModal()}
                     className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
                   >
                     {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
@@ -364,16 +367,18 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  disabled={!allowed}
-                  onClick={() => allowed && onPageChange(page.id)}
+                  onClick={() => (allowed ? onPageChange(page.id) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: page.id }))}
                   title={allowed ? undefined : t('noPermissionTitle')}
-                  className={`relative h-11 px-3 text-sm transition-colors ${
+                  className={`relative h-11 px-3 text-sm transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
                       : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-                  } ${!allowed ? 'opacity-40 cursor-not-allowed' : ''}`}
+                  } ${!allowed ? 'opacity-60 hover:opacity-90' : ''}`}
                 >
                   {t(page.labelKey)}
+                  {!allowed && (
+                    <Lock size={12} className="inline-block ml-1 opacity-70" aria-hidden="true" />
+                  )}
                   {page.id === 'todolist' && todoText !== '' && (
                     <span className={`ml-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold ${todoIsLate ? 'bg-red-100 text-red-700' : 'bg-[#FFCB47] text-[#16132B]'}`}>
                       {todoText}
@@ -403,7 +408,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                 <div className="flex flex-col gap-2">
                   <button
                     type="button"
-                    onClick={openUpgradeModal}
+                    onClick={() => openUpgradeModal()}
                     className="w-full rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] px-4 py-2 text-sm font-semibold text-white transition-colors"
                   >
                     {t('billingSelectPro')}
