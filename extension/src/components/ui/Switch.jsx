@@ -6,6 +6,7 @@ const Switch = ({
   disabled = false,
   size = 'md',
   label,
+  ariaLabel,
   className = ''
 }) => {
   const sizeClasses = {
@@ -48,6 +49,7 @@ const Switch = ({
         onClick={() => onChange(!checked)}
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel}
       >
         <span
           className={`${

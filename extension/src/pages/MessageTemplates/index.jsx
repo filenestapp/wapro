@@ -95,6 +95,16 @@ const MessageTemplatesPage = ({ onPageChange }) => {
     handleSaveTemplate
   } = actions;
 
+  // Show only categories that hold templates (plus "All" and the one picked), with counts.
+  const categoryChips = categories
+    .map((category) => ({
+      ...category,
+      count: category.value === 'all'
+        ? allTemplates.length
+        : allTemplates.filter((template) => template.category === category.value).length
+    }))
+    .filter((category) => category.value === 'all' || category.count > 0 || category.value === selectedCategory);
+
   const openTransferDialog = (mode) => {
     setTransferDialog({ isOpen: true, mode });
   };
@@ -128,13 +138,15 @@ const MessageTemplatesPage = ({ onPageChange }) => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex flex-col gap-4 px-6 pb-4 pt-6">
       <TemplateHeader
-        title={t('messageTemplates')}
-        description={t('templateManagement')}
+        title={t('tabTemplates')}
+        count={allTemplates.length}
         ctaLabel={t('createTemplate')}
-        exportLabel={t('export')}
-        importLabel={t('import')}
+        menuLabel={t('lbImportExport')}
+        exportLabel={t('lbExport', { count: allTemplates.length })}
+        importLabel={t('lbImport')}
         onCreate={handleCreateTemplate}
         onExport={() => openTransferDialog('export')}
         onImport={() => openTransferDialog('import')}
@@ -152,7 +164,7 @@ const MessageTemplatesPage = ({ onPageChange }) => {
       />
 
       <TemplateFilters
-        categories={categories}
+        categories={categoryChips}
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
         selectedCategory={selectedCategory}
@@ -160,10 +172,12 @@ const MessageTemplatesPage = ({ onPageChange }) => {
         t={t}
       />
 
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-gray-100 dark:border-gray-800">
       <TemplateGrid
         templates={filteredTemplates}
         workflows={workflows}
-        getCategoryColor={getCategoryColor}
         getCategoryLabel={getCategoryLabel}
         t={t}
         onPreview={handlePreviewTemplate}
@@ -177,6 +191,7 @@ const MessageTemplatesPage = ({ onPageChange }) => {
         canUpdate={canUpdateTemplate}
         canDelete={canDeleteTemplate}
       />
+      </div>
 
       <TemplateEditorModal
         t={t}

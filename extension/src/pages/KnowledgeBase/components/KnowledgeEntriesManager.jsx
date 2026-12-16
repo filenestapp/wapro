@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
-import { Plus, Edit3, Trash2, Search, Download, Upload, Brain, FileText, X, MessageSquare, Workflow, Save, Book, Loader } from 'lucide-react';
+import { ChevronDown, Download, Loader, MessageSquare, Plus, Search, Trash2, Upload, Workflow, X } from 'lucide-react';
 import { knowledgeService } from '../../../services/knowledgeService';
 import { authService } from '../../../services/authService';
 import Modal from '../../../components/ui/Modal';
 import TransferFormatModal from '../../../components/ui/TransferFormatModal';
+import QuickReplyEditor from './QuickReplyEditor';
 import {
   exportRecords,
   normalizeField,
@@ -54,6 +55,17 @@ const KnowledgeEntriesManager = ({
   const [selectedImportFormat, setSelectedImportFormat] = useState('json');
   const [selectedEntryIds, setSelectedEntryIds] = useState(new Set());
   const importInputRef = useRef(null);
+  const ioMenuRef = useRef(null);
+  const [ioMenuOpen, setIoMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!ioMenuOpen) return undefined;
+    const onDown = (e) => {
+      if (ioMenuRef.current && !ioMenuRef.current.contains(e.target)) setIoMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [ioMenuOpen]);
 
   const buildPreviewData = (entries) => {
     const knownTitleKeys = new Set(
@@ -301,6 +313,7 @@ const KnowledgeEntriesManager = ({
     // Call parent's onDeleteEntry function
     const deleted = await onDeleteEntry(entryId);
     if (!deleted) return;
+    if (editingEntry?.id === entryId) setEditingEntry(null);
 
     setSelectedEntryIds((previous) => {
       const next = new Set(previous);
@@ -376,56 +389,53 @@ const KnowledgeEntriesManager = ({
     }
   };
 
+  const allVisibleSelected = filteredEntries.length > 0 && filteredEntries.every((entry) => selectedEntryIds.has(entry.id));
+  const editorOpen = showNewEntryForm || Boolean(editingEntry);
+
+  const openNewReply = () => {
+    setEditingEntry(null);
+    setNewEntry({ title: '', answer: '', answerType: 'text', workflowId: '' });
+    setShowNewEntryForm(true);
+  };
+
+  const openReply = (entry) => {
+    setShowNewEntryForm(false);
+    setEditingEntry({ ...entry, answerType: entry.answerType || 'text' });
+  };
+
+  const previewOf = (entry) => {
+    if (entry.answerType === 'workflow') {
+      const workflow = getWorkflowById(entry.workflowId);
+      return workflow ? t('lbRunsWorkflow', { name: workflow.name }) : t('lbWorkflowMissing');
+    }
+    return String(entry.answer || '').replace(/\s+/g, ' ');
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Search and Actions */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        {/* Search Bar */}
-        <div className="flex-1 min-w-0">
-          <div className="relative">
-            <Search size={18} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+    <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-wrap items-center gap-2 px-6 pb-3">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
             <input
-              type="text"
+              type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={t('searchKnowledge')}
-              className="w-full pl-10 pr-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-700 dark:text-gray-100 text-sm"
+              placeholder={t('lbSearch')}
+              aria-label={t('lbSearch')}
+              className="h-10 w-full rounded-xl border border-gray-200 bg-white pl-9 pr-9 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#B9A8FF] focus:outline-none focus:ring-2 focus:ring-[#5B3BEA]/20 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
             />
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                aria-label={t('lbClearSearch')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
               >
-                <X size={16} />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
           </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap sm:flex-nowrap gap-2">
-          {selectedEntryIds.size > 0 && (
-            <button
-              onClick={handleDeleteSelectedEntries}
-              className="btn-secondary flex items-center justify-center px-3 py-2 text-sm font-medium whitespace-nowrap text-red-600 hover:text-red-700"
-              title={t('deleteSelectedEntries')}
-            >
-              <Trash2 size={16} className="mr-2" />
-              <span>{t('deleteSelectedEntries')} ({selectedEntryIds.size})</span>
-            </button>
-          )}
-
-          {/* Export Button */}
-          <button
-            onClick={() => openTransferDialog('export')}
-            className="btn-secondary flex items-center justify-center px-3 py-2 text-sm font-medium whitespace-nowrap"
-            title={t('export')}
-            disabled={knowledgeEntries.length === 0}
-          >
-            <Download size={16} className="mr-2" />
-            <span className="hidden sm:inline">{t('export')}</span>
-            <span className="sm:hidden">{t('export')}</span>
-          </button>
 
           <input
             ref={importInputRef}
@@ -434,356 +444,207 @@ const KnowledgeEntriesManager = ({
             onChange={handleImport}
             className="hidden"
           />
-
-          <button
-            onClick={() => openTransferDialog('import')}
-            className="btn-secondary flex items-center justify-center px-3 py-2 text-sm font-medium whitespace-nowrap"
-            title={t('import')}
-          >
-            <Upload size={16} className="mr-2" />
-            <span className="hidden sm:inline">{t('import')}</span>
-            <span className="sm:hidden">{t('import')}</span>
-          </button>
-
-          {/* Add Entry Button */}
-          <button
-            onClick={() => setShowNewEntryForm(!showNewEntryForm)}
-            className="btn-primary flex items-center justify-center px-4 py-2 text-sm font-medium whitespace-nowrap"
-          >
-            <Plus size={16} className="mr-2" />
-            <span className="hidden sm:inline">{t('addEntry')}</span>
-            <span className="sm:hidden">Add</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Add New Entry Form */}
-      {showNewEntryForm && (
-        <div className="p-4 border border-gray-200 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700">
-          <div className="space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                {t('entryTitle')}
-              </label>
-              <input
-                type="text"
-                value={newEntry.title}
-                onChange={(e) => setNewEntry(prev => ({ ...prev, title: e.target.value }))}
-                placeholder={t('entryTitlePlaceholder')}
-                className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-              />
-            </div>
-
-            {/* Answer Type Selection */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Answer Type
-              </label>
-              <div className="flex space-x-4">
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="newAnswerType"
-                    value="text"
-                    checked={newEntry.answerType === 'text'}
-                    onChange={(e) => setNewEntry(prev => ({ ...prev, answerType: 'text', workflowId: '' }))}
-                    className="mr-2 rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                  />
-                  <MessageSquare size={16} className="mr-1 text-gray-600 dark:text-gray-400" />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">{t('textAnswer')}</span>
-                </label>
-                <label className="flex items-center">
-                  <input
-                    type="radio"
-                    name="newAnswerType"
-                    value="workflow"
-                    checked={newEntry.answerType === 'workflow'}
-                    onChange={(e) => setNewEntry(prev => ({ ...prev, answerType: 'workflow', answer: '' }))}
-                    className="mr-2 rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                  />
-                  <Workflow size={16} className="mr-1 text-gray-600 dark:text-gray-400" />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">Workflow</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Text Answer Field */}
-            {newEntry.answerType === 'text' && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  {t('entryAnswer')}
-                </label>
-                <textarea
-                  value={newEntry.answer}
-                  onChange={(e) => setNewEntry(prev => ({ ...prev, answer: e.target.value }))}
-                  placeholder={t('entryAnswerPlaceholder')}
-                  className="w-full h-24 p-2 border border-gray-300 dark:border-gray-600 rounded resize-none focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-                />
-              </div>
-            )}
-
-            {/* Workflow Selection */}
-            {newEntry.answerType === 'workflow' && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  {t('selectWorkflow')}
-                </label>
-                <select
-                  value={newEntry.workflowId}
-                  onChange={(e) => setNewEntry(prev => ({ ...prev, workflowId: e.target.value }))}
-                  className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
+          <div className="relative" ref={ioMenuRef}>
+            <button
+              type="button"
+              onClick={() => setIoMenuOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={ioMenuOpen}
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-3.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              {t('lbImportExport')}
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {ioMenuOpen && (
+              <div role="menu" className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-gray-100 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setIoMenuOpen(false); openTransferDialog('import'); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700"
                 >
-                  <option value="">Select a workflow...</option>
-                  {workflows.map(workflow => (
-                    <option key={workflow.id} value={workflow.id}>
-                      {workflow.name}
-                    </option>
-                  ))}
-                </select>
-                {workflows.length === 0 && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    No workflows available. Please create a workflow first.
-                  </p>
-                )}
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  {t('lbImport')}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={knowledgeEntries.length === 0}
+                  onClick={() => { setIoMenuOpen(false); openTransferDialog('export'); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-700"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {t('lbExport', { count: knowledgeEntries.length })}
+                </button>
               </div>
             )}
-
-            <div className="flex space-x-2">
-              <button
-                onClick={handleAddEntry}
-                className="btn-primary flex items-center text-sm"
-              >
-                <Save size={14} className="mr-2" />
-                {t('addEntry')}
-              </button>
-              <button
-                onClick={() => {
-                  setShowNewEntryForm(false);
-                  setNewEntry({ title: '', answer: '', answerType: 'text', workflowId: '' });
-                }}
-                className="btn-secondary flex items-center text-sm"
-              >
-                <X size={14} className="mr-2" />
-                {t('cancel')}
-              </button>
-            </div>
           </div>
+          <button
+            type="button"
+            onClick={openNewReply}
+            className="btn-primary inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-0 text-sm"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t('lbNewReply')}
+          </button>
         </div>
-      )}
 
-      {/* Knowledge Entries List */}
-      <div className="space-y-3">
         {filteredEntries.length > 0 && (
-          <div className="flex items-center justify-between px-1">
-            <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={filteredEntries.every((entry) => selectedEntryIds.has(entry.id))}
-                onChange={toggleAllVisibleEntries}
-                className="rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                aria-label={t('selectAll')}
-              />
-              {filteredEntries.every((entry) => selectedEntryIds.has(entry.id))
-                ? t('deselectAll')
-                : t('selectAll')}
-            </label>
-            {selectedEntryIds.size > 0 && (
+          <div className="flex h-11 items-center gap-3 border-y border-gray-100 px-6 dark:border-gray-800">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleAllVisibleEntries}
+              aria-label={t('lbSelectAll')}
+              className="h-4 w-4 rounded border-gray-300 accent-[#5B3BEA]"
+            />
+            {selectedEntryIds.size > 0 ? (
+              <>
+                <span className="whitespace-nowrap text-sm font-medium text-[#16132B] dark:text-gray-100">
+                  {t('lbSelectedCount', { count: selectedEntryIds.size })}
+                </span>
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  onClick={handleDeleteSelectedEntries}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm font-medium text-[#B42318] hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  {t('lbDeleteSelected')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEntryIds(new Set())}
+                  aria-label={t('lbClearSelection')}
+                  className="rounded-full p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </>
+            ) : (
               <span className="text-sm text-gray-500 dark:text-gray-400">
-                {selectedEntryIds.size} {t('selected')}
+                {searchTerm
+                  ? t('lbMatchCount', { count: filteredEntries.length })
+                  : t('lbReplyCount', { count: knowledgeEntries.length })}
               </span>
             )}
           </div>
         )}
 
-        {filteredEntries.length === 0 ? (
-          <div className="text-center py-8">
-            <Book size={48} className="mx-auto text-gray-400 mb-3" />
-            <p className="text-gray-500 dark:text-gray-400">
-              {searchTerm ? t('noMatchingEntries') : t('noKnowledgeEntries')}
-            </p>
-            {!searchTerm && (
-              <button
-                onClick={() => setShowNewEntryForm(true)}
-                className="mt-3 text-wa-green hover:text-wa-green-dark text-sm"
-              >
-                {t('addFirstEntry')}
-              </button>
-            )}
-          </div>
-        ) : (
-          filteredEntries.map(entry => (
-            <div
-              key={entry.id}
-              className={`p-4 border border-gray-200 dark:border-gray-600 rounded-lg ${
-                selectedEntryIds.has(entry.id) ? 'ring-2 ring-wa-green' : ''
-              }`}
-            >
-              {editingEntry?.id === entry.id ? (
-                <div className="space-y-3">
-                  <input
-                    type="text"
-                    value={editingEntry?.title || ''}
-                    onChange={(e) => setEditingEntry(prev => ({ ...prev, title: e.target.value }))}
-                    className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-                  />
-
-                  {/* Answer Type Selection */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Answer Type
-                    </label>
-                    <div className="flex space-x-4">
-                      <label className="flex items-center">
-                        <input
-                          type="radio"
-                          name={`editAnswerType_${entry.id}`}
-                          value="text"
-                          checked={editingEntry.answerType === 'text' || !editingEntry.answerType}
-                          onChange={(e) => setEditingEntry(prev => ({ ...prev, answerType: 'text', workflowId: '' }))}
-                          className="mr-2 rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                        />
-                        <MessageSquare size={16} className="mr-1 text-gray-600 dark:text-gray-400" />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">{t('textAnswer')}</span>
-                      </label>
-                      <label className="flex items-center">
-                        <input
-                          type="radio"
-                          name={`editAnswerType_${entry.id}`}
-                          value="workflow"
-                          checked={editingEntry.answerType === 'workflow'}
-                          onChange={(e) => setEditingEntry(prev => ({ ...prev, answerType: 'workflow', answer: '' }))}
-                          className="mr-2 rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                        />
-                        <Workflow size={16} className="mr-1 text-gray-600 dark:text-gray-400" />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">Workflow</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Text Answer Field */}
-                  {(editingEntry.answerType === 'text' || !editingEntry.answerType) && (
-                    <textarea
-                      value={editingEntry.answer}
-                      onChange={(e) => setEditingEntry(prev => ({ ...prev, answer: e.target.value }))}
-                      className="w-full h-24 p-2 border border-gray-300 dark:border-gray-600 rounded resize-none focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-                    />
-                  )}
-
-                  {/* Workflow Selection */}
-                  {editingEntry.answerType === 'workflow' && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        {t('selectWorkflow')}
-                      </label>
-                      <select
-                        value={editingEntry.workflowId || ''}
-                        onChange={(e) => setEditingEntry(prev => ({ ...prev, workflowId: e.target.value }))}
-                        className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-                      >
-                        <option value="">Select a workflow...</option>
-                        {workflows.map(workflow => (
-                          <option key={workflow.id} value={workflow.id}>
-                            {workflow.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="flex space-x-2">
-                    <button
-                      onClick={() => handleUpdateEntry(entry.id, {
-                        title: editingEntry.title,
-                        answer: editingEntry.answer,
-                        answerType: editingEntry.answerType || 'text',
-                        workflowId: editingEntry.workflowId
-                      })}
-                      className="btn-primary flex items-center text-sm"
-                    >
-                      <Save size={14} className="mr-2" />
-                      {t('save')}
-                    </button>
-                    <button
-                      onClick={() => setEditingEntry(null)}
-                      className="btn-secondary flex items-center text-sm"
-                    >
-                      <X size={14} className="mr-2" />
-                      {t('cancel')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {filteredEntries.length === 0 ? (
+            <div className="flex flex-col items-center px-6 py-16 text-center">
+              <MessageSquare className="h-10 w-10 text-[#B9A8FF]" aria-hidden="true" />
+              <p className="mt-3 text-sm font-medium text-[#16132B] dark:text-gray-100">
+                {searchTerm ? t('lbNoMatches') : t('lbEmptyTitle')}
+              </p>
+              {!searchTerm && (
                 <>
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1">
-                      <div className="flex items-center space-x-2 mb-1">
-                        <input
-                          type="checkbox"
-                          checked={selectedEntryIds.has(entry.id)}
-                          onChange={() => toggleEntrySelection(entry.id)}
-                          className="rounded border-gray-300 text-wa-green focus:ring-wa-green"
-                          aria-label={`${t('select')} ${entry.title}`}
-                        />
-                        <h4 className="font-medium text-gray-900 dark:text-gray-100">
-                          {entry.title}
-                        </h4>
-                        {entry.answerType === 'workflow' && (
-                          <span className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
-                            <Workflow size={12} className="mr-1" />
-                            Workflow
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center space-x-2 ml-4">
-                      <button
-                        onClick={() => setEditingEntry({ ...entry, answerType: entry.answerType || 'text' })}
-                        className="text-gray-400 hover:text-wa-green text-sm p-1"
-                      >
-                        <Edit3 size={14} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteEntry(entry.id)}
-                        className="text-gray-400 hover:text-red-500 text-sm p-1"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Display answer based on type */}
-                  {entry.answerType === 'workflow' ? (
-                    <div className="p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200 dark:border-purple-800">
-                      <div className="flex items-center space-x-2">
-                        <Workflow size={16} className="text-purple-600 dark:text-purple-400" />
-                        <span className="text-sm font-medium text-purple-900 dark:text-purple-100">
-                          {(() => {
-                            const workflow = getWorkflowById(entry.workflowId);
-                            return workflow ? workflow.name : 'Unknown Workflow';
-                          })()}
-                        </span>
-                      </div>
-                      {entry.workflowId && !getWorkflowById(entry.workflowId) && (
-                        <p className="text-xs text-red-600 dark:text-red-400 mt-1">
-                          Workflow not found (ID: {entry.workflowId})
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-gray-600 dark:text-gray-300 text-sm whitespace-pre-wrap">
-                      {entry.answer}
-                    </p>
-                  )}
-
-                  <div className="mt-2 text-xs text-gray-400">
-                    {t('created')}: {new Date(entry.createdAt).toLocaleString()}
-                  </div>
+                  <p className="mt-1 max-w-sm text-sm text-gray-500 dark:text-gray-400">{t('lbEmptyBody')}</p>
+                  <button
+                    type="button"
+                    onClick={openNewReply}
+                    className="btn-primary mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl px-4 py-0 text-sm"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {t('lbNewReply')}
+                  </button>
                 </>
               )}
             </div>
-          ))
-        )}
+          ) : (
+            <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+              {filteredEntries.map((entry) => {
+                const active = editingEntry?.id === entry.id;
+                const isWorkflow = entry.answerType === 'workflow';
+                return (
+                  <li
+                    key={entry.id}
+                    className={`flex items-start gap-3 px-6 py-3 transition-colors ${
+                      active ? 'bg-[#F3F0FF] dark:bg-[#7C63F7]/15' : 'hover:bg-white dark:hover:bg-gray-800/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedEntryIds.has(entry.id)}
+                      onChange={() => toggleEntrySelection(entry.id)}
+                      aria-label={t('lbSelectOne', { name: entry.title })}
+                      className="mt-1 h-4 w-4 flex-none rounded border-gray-300 accent-[#5B3BEA]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openReply(entry)}
+                      aria-current={active ? 'true' : undefined}
+                      className="min-w-0 flex-1 text-left focus:outline-none"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium text-[#16132B] dark:text-gray-100">{entry.title}</span>
+                        {isWorkflow && (
+                          <span className="inline-flex flex-none items-center gap-1 rounded-full bg-[#F3F0FF] px-2 py-0.5 text-xs font-medium text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">
+                            <Workflow className="h-3 w-3" aria-hidden="true" />
+                            {t('lbTypeWorkflow')}
+                          </span>
+                        )}
+                      </span>
+                      <span className={`mt-0.5 block truncate text-sm ${
+                        isWorkflow && !getWorkflowById(entry.workflowId)
+                          ? 'text-[#B42318] dark:text-red-400'
+                          : 'text-gray-500 dark:text-gray-400'
+                      }`}>
+                        {previewOf(entry)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
+
+      {editorOpen && (
+        <div
+          className="absolute inset-0 z-20 bg-[#16132B]/20 xl:hidden"
+          onClick={onCancelEntry}
+          aria-hidden="true"
+        />
+      )}
+      {editorOpen && (
+        <aside
+          className="absolute inset-y-0 right-0 z-30 flex w-[420px] max-w-full flex-col border-l border-gray-100 bg-white shadow-2xl xl:static xl:z-auto xl:flex-none xl:shadow-none dark:border-gray-800 dark:bg-gray-800"
+          aria-label={showNewEntryForm ? t('lbNewReply') : t('lbEditReply')}
+        >
+          {showNewEntryForm ? (
+            <QuickReplyEditor
+              isNew
+              draft={newEntry}
+              onChange={(patch) => setNewEntry((prev) => ({ ...prev, ...patch }))}
+              workflows={workflows}
+              onSave={handleAddEntry}
+              onClose={onCancelEntry}
+              closeOnEscape={!showCsvPreview && !transferDialog.isOpen}
+              t={t}
+            />
+          ) : (
+            <QuickReplyEditor
+              key={editingEntry.id}
+              draft={editingEntry}
+              onChange={(patch) => setEditingEntry((prev) => ({ ...prev, ...patch }))}
+              workflows={workflows}
+              onSave={() => handleUpdateEntry(editingEntry.id, {
+                title: editingEntry.title,
+                answer: editingEntry.answer,
+                answerType: editingEntry.answerType || 'text',
+                workflowId: editingEntry.workflowId
+              })}
+              onDelete={() => handleDeleteEntry(editingEntry.id)}
+              onClose={onCancelEntry}
+              closeOnEscape={!showCsvPreview && !transferDialog.isOpen}
+              t={t}
+            />
+          )}
+        </aside>
+      )}
 
       {/* CSV Import Preview Modal */}
       <Modal

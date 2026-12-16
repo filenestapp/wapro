@@ -1,12 +1,12 @@
 import React from 'react';
 
-import TemplateCard from './TemplateCard';
+import TemplateRow from './TemplateRow';
 import TemplateEmptyState from './TemplateEmptyState';
 
+/** The template list: one row per template, newest first as the hook sorts them. */
 const TemplateGrid = ({
   templates,
   workflows,
-  getCategoryColor,
   getCategoryLabel,
   t,
   onPreview,
@@ -23,7 +23,7 @@ const TemplateGrid = ({
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500" />
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#5B3BEA] border-t-transparent" />
       </div>
     );
   }
@@ -33,17 +33,16 @@ const TemplateGrid = ({
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-      {templates.map(template => (
-        <TemplateCard
+    <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+      {templates.map((template) => (
+        <TemplateRow
           key={template.id}
           template={template}
           workflows={workflows}
-          getCategoryColor={getCategoryColor}
-          getCategoryLabel={getCategoryLabel}
+          categoryLabel={template.category ? getCategoryLabel(template.category) : ''}
           t={t}
+          onOpen={canUpdate ? onEdit : onPreview}
           onPreview={onPreview}
-          onEdit={onEdit}
           onDuplicate={onDuplicate}
           onBulkMessage={onBulkMessage}
           onDelete={onDelete}
@@ -51,7 +50,7 @@ const TemplateGrid = ({
           canDelete={canDelete}
         />
       ))}
-    </div>
+    </ul>
   );
 };
 

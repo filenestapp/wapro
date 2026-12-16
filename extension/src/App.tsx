@@ -19,11 +19,12 @@ import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvide
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
 import TodoList from './pages/TodoList/index';
-import Dashboard from './pages/Dashboard/index';
+import Today from './pages/Today/index';
 import Contacts from './pages/Contacts/index';
 import BulkMessage from './pages/BulkMessage/index';
 import Settings from './pages/Settings/index';
 import KnowledgeBase from './pages/KnowledgeBase/index';
+import AutoReply from './pages/AutoReply/index';
 import MessageTemplates from './pages/MessageTemplates/index';
 import LoadingScreen from './components/LoadingScreen';
 import { PostMessage } from './types/whatsapp';
@@ -59,6 +60,7 @@ type PageType =
 'message-forwarding' |
 'settings' |
 'knowledge-base' |
+'auto-reply' |
 'todolist' |
 'workflow' |
 'credentials' |
@@ -535,23 +537,25 @@ function AppContent(): JSX.Element {
   const renderCurrentPage = (): JSX.Element => {
     switch (currentPage) {
       case 'dashboard':
-        return <Dashboard onPageChange={setCurrentPage} />;
+        return <Today onPageChange={setCurrentPage} />;
       case 'contacts':
-        return <Contacts />;
+        return <Contacts onPageChange={setCurrentPage} />;
       case 'bulk-message':
         return <BulkMessage />;
       case 'stats-history':
         return <StatsHistory />;
       case 'message-stats':
-        return <MessageStats />;
+        return <MessageStats onPageChange={setCurrentPage} />;
       case 'message-templates':
         return <MessageTemplates onPageChange={setCurrentPage} />;
       case 'message-forwarding':
         return <MessageForwarding />;
       case 'settings':
-        return <Settings />;
+        return <Settings onPageChange={setCurrentPage} />;
       case 'knowledge-base':
         return <KnowledgeBase />;
+      case 'auto-reply':
+        return <AutoReply onPageChange={setCurrentPage} />;
       case 'todolist':
         return <TodoList
           pendingTodoData={pendingTodoData}

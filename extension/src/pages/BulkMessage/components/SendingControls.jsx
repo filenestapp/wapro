@@ -5,11 +5,72 @@ import Switch from '../../../components/ui/Switch';
 import CampaignProgressBar from './CampaignProgressBar';
 import { getMediaCaptionText, hasMediaCaptionText } from '../utils/mediaCaption';
 
+/** Sent / succeeded / failed counts with a bar; shown while a campaign is sending. */
+export const SendingProgress = ({ progress, className = 'mb-3 pb-3 border-b border-gray-200 dark:border-gray-700' }) => {
+  const percent = progress.total > 0 ? (progress.sent / progress.total) * 100 : 0;
+  return (
+    <div className={className}>
+      <div className="flex items-center gap-4">
+        <div className="whitespace-nowrap text-sm font-medium tabular-nums text-gray-700 dark:text-gray-300">
+          <span className="mr-3">{progress.sent}/{progress.total}</span>
+          {progress.success > 0 && (
+            <span className="mr-3 inline-flex items-center text-green-600 dark:text-green-400">
+              <span className="mr-1">✓</span>{progress.success}
+            </span>
+          )}
+          {progress.failed > 0 && (
+            <span className="inline-flex items-center text-red-600 dark:text-red-400">
+              <span className="mr-1">✗</span>{progress.failed}
+            </span>
+          )}
+        </div>
+        <div className="h-2 flex-1 rounded-full bg-gray-200 dark:bg-gray-700">
+          <div className="h-2 rounded-full bg-wa-green transition-all duration-300" style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** Warns about recipients who are not saved contacts, have no chat history or cannot be sent to. */
+export const RecipientSafetyNotice = ({ summary, className = '' }) => {
+  const { t } = useTranslation();
+  if (!summary || (summary.highRiskCount <= 0 && summary.hardBlockedCount <= 0)) return null;
+  const blocked = summary.hardBlockedCount > 0;
+  return (
+    <div className={`rounded-lg border p-3 ${
+      blocked
+        ? 'border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20'
+        : 'border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20'
+    } ${className}`}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle className={`mt-0.5 h-4 w-4 flex-shrink-0 ${blocked ? 'text-red-600 dark:text-red-400' : 'text-yellow-600 dark:text-yellow-400'}`} />
+        <div className={`text-xs ${blocked ? 'text-red-800 dark:text-red-200' : 'text-yellow-800 dark:text-yellow-200'}`}>
+          <p className="font-medium">
+            {t('recipientSafetyNotice', {
+              highRisk: summary.highRiskCount,
+              manual: summary.manualCount,
+              nonContact: summary.nonContactCount,
+              noChat: summary.noChatCount,
+              hardBlocked: summary.hardBlockedCount
+            })}
+          </p>
+          <p className="mt-1 opacity-90">
+            {blocked ? t('recipientSafetyHardBlockedInline') : t('recipientSafetyGuidance')}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 /**
  * SendingControls Component
- * Handles sending, scheduling, and pause controls
+ * variant "bar": schedule, delay and test switches plus the send button (the old one-row layout).
+ * variant "actions": only the send / resume / pause buttons and the confirmation dialog.
  */
 const SendingControls = ({
+  variant = 'bar',
   // Sending state
   isSending,
   sendingProgress,
@@ -72,71 +133,17 @@ const SendingControls = ({
 
   return (
     <>
-      {/* Progress Bar - shown above controls when sending */}
-      {isSending && (
-        <div className="mb-3 pb-3 border-b border-gray-200 dark:border-gray-700">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              <span className="mr-3">{sendingProgress.sent}/{sendingProgress.total}</span>
-              {sendingProgress.success > 0 && (
-                <span className="inline-flex items-center text-green-600 dark:text-green-400 mr-3">
-                  <span className="mr-1">✓</span>{sendingProgress.success}
-                </span>
-              )}
-              {sendingProgress.failed > 0 && (
-                <span className="inline-flex items-center text-red-600 dark:text-red-400">
-                  <span className="mr-1">✗</span>{sendingProgress.failed}
-                </span>
-              )}
-            </div>
-            {/* Progress percentage bar */}
-            <div className="flex-1 mx-4 bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-              <div
-                className="bg-wa-green h-2 rounded-full transition-all duration-300"
-                style={{ width: `${sendingProgress.total > 0 ? (sendingProgress.sent / sendingProgress.total) * 100 : 0}%` }}
-              />
-            </div>
-          </div>
-        </div>
+      {isSending && variant === 'bar' && <SendingProgress progress={sendingProgress} />}
+
+      {hasRecipientRisk && variant === 'bar' && (
+        <RecipientSafetyNotice summary={recipientSafetySummary} className="mb-3" />
       )}
 
-      {hasRecipientRisk && (
-        <div className={`mb-3 rounded-lg border p-3 ${
-          hasHardBlockedRecipients
-            ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-            : 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800'
-        }`}>
-          <div className="flex items-start gap-2">
-            <AlertTriangle className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
-              hasHardBlockedRecipients
-                ? 'text-red-600 dark:text-red-400'
-                : 'text-yellow-600 dark:text-yellow-400'
-            }`} />
-            <div className={`text-xs ${
-              hasHardBlockedRecipients
-                ? 'text-red-800 dark:text-red-200'
-                : 'text-yellow-800 dark:text-yellow-200'
-            }`}>
-              <p className="font-medium">
-                {t('recipientSafetyNotice', {
-                  highRisk: recipientSafetySummary.highRiskCount,
-                  manual: recipientSafetySummary.manualCount,
-                  nonContact: recipientSafetySummary.nonContactCount,
-                  noChat: recipientSafetySummary.noChatCount,
-                  hardBlocked: recipientSafetySummary.hardBlockedCount
-                })}
-              </p>
-              <p className="mt-1 opacity-90">
-                {hasHardBlockedRecipients ? t('recipientSafetyHardBlockedInline') : t('recipientSafetyGuidance')}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Control Buttons */}
-      <div ref={controlsRef} className="flex items-center justify-between gap-3">
+      <div ref={controlsRef} className={variant === 'bar' ? 'flex items-center justify-between gap-3' : 'flex items-center gap-2'}>
         {/* Left: Schedule and Delay Controls */}
+        {variant === 'bar' && (
         <div className="flex items-center gap-3 flex-wrap flex-1">
           {/* Scheduling Switch */}
           <Switch
@@ -198,6 +205,7 @@ const SendingControls = ({
             />
           )}
         </div>
+        )}
 
         {/* Right: Action Buttons */}
         <div className="flex items-center gap-2">
@@ -219,7 +227,7 @@ const SendingControls = ({
               ref={sendButtonRef}
               onClick={handleSendClick}
               disabled={!canSend || isSending || selectedContactsCount === 0}
-              className="btn-primary flex items-center px-4 py-1.5 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`btn-primary flex items-center whitespace-nowrap text-sm disabled:cursor-not-allowed disabled:opacity-50 ${variant === 'actions' ? 'h-10 rounded-xl px-5' : 'px-4 py-1.5'}`}
             >
               {isSending ? (
                 <>
@@ -229,7 +237,9 @@ const SendingControls = ({
               ) : (
                 <>
                   {isScheduled ? <Calendar size={14} className="mr-2" /> : <Send size={14} className="mr-2" />}
-                  {isScheduled ? t('schedule') : t('send')}
+                  {variant === 'actions'
+                    ? (isScheduled ? t('bsScheduleSend') : t('bsStartSend'))
+                    : (isScheduled ? t('schedule') : t('send'))}
                 </>
               )}
             </button>

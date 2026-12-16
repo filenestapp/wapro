@@ -6,7 +6,7 @@ export const NAV_GROUPS = [
     id: 'today',
     labelKey: 'navToday',
     pages: [
-      { id: 'dashboard', labelKey: 'tabOverview' },
+      { id: 'dashboard', labelKey: 'tabToday' },
       { id: 'todolist', labelKey: 'tabTodos' },
     ],
   },
@@ -39,6 +39,7 @@ export const NAV_GROUPS = [
     id: 'automation',
     labelKey: 'navAutomation',
     pages: [
+      { id: 'auto-reply', labelKey: 'tabRules' },
       { id: 'workflow', labelKey: 'tabFlows' },
       { id: 'message-forwarding', labelKey: 'tabForwarding' },
     ],
@@ -69,8 +70,14 @@ export function findGroupForPage(pageId) {
   return ALL_NAV_GROUPS.find((group) => group.pages.some((page) => page.id === pageId)) || null;
 }
 
+// Pages split out of an older page keep that page's permission, so a team
+// member who was kept out of the old page stays out of the new one.
+const PERMISSION_SOURCE = {
+  'auto-reply': 'knowledge-base',
+};
+
 export function isPageAllowed(pagePermissions, pageId) {
-  return (pagePermissions || {})[pageId] !== false;
+  return (pagePermissions || {})[PERMISSION_SOURCE[pageId] || pageId] !== false;
 }
 
 /**

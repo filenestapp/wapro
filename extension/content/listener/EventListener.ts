@@ -315,6 +315,10 @@ export class EventListener {
           response = await this.WAPro.getContact(payload.contactId);
           break;
 
+        case 'GET_WAITING_CHATS':
+          response = await this.WAPro.getWaitingChats(payload?.limit);
+          break;
+
         case 'GET_ALL_CONTACTS':
           response = await this.WAPro.getAllContacts();
           break;

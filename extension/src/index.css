@@ -43,6 +43,16 @@ html:not(.dark) {
   --scrollbar-corner: #111827;
 }
 
+/* Brand colour. The wa-green utilities keep their old name but now draw grape purple everywhere. */
+:root {
+  --wa-green: 91 59 234;
+  --wa-green-dark: 74 43 201;
+}
+.dark {
+  --wa-green: 124 99 247;
+  --wa-green-dark: 91 59 234;
+}
+
 @layer components {
   .btn-primary {
     @apply bg-wa-green hover:bg-wa-green-dark text-white font-medium py-2 px-4 rounded-lg transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-wa-green focus:ring-opacity-50;
@@ -201,4 +211,12 @@ html:not(.dark) {
   .nav-item.active {
     @apply bg-wa-green text-white hover:bg-wa-green-dark;
   }
+}
+
+/* Horizontal chip and tab rows scroll without showing a scrollbar. */
+.wa-pro-no-scrollbar {
+  scrollbar-width: none;
+}
+.wa-pro-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

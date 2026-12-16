@@ -67,7 +67,7 @@ const EmptyState = ({ searchTerm, selectedType, onAddMedia, onFileUpload }) => {
 
         <button
           onClick={onFileUpload}
-          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
+          className="px-4 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark transition-colors flex items-center gap-2"
         >
           <svg
             className="w-4 h-4"

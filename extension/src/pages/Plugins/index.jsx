@@ -420,7 +420,7 @@ const Plugins = () => {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
       <PluginHeader
         title={t('plugins')}
         description={t('pluginsDescription')}

@@ -55,7 +55,7 @@ const LoadingScreen = ({
               
               <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3 shadow-inner">
                 <div 
-                  className="bg-gradient-to-r from-wa-green via-green-500 to-green-600 h-3 rounded-full transition-all duration-300 ease-out shadow-sm"
+                  className="bg-gradient-to-r from-wa-green to-wa-green-dark h-3 rounded-full transition-all duration-300 ease-out shadow-sm"
                   style={{ width: `${progress}%` }}
                 >
                   <div className="h-full rounded-full bg-gradient-to-r from-transparent via-white/20 to-transparent animate-pulse"></div>

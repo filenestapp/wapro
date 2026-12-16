@@ -8,6 +8,12 @@ import calendarModule from './calendarModule.js';
 import chatButton from './chatButton.js';
 import common from './common.js';
 import contacts from './contacts.js';
+import contactsPage from './contactsPage.js';
+import bulkSend from './bulkSend.js';
+import libraryPage from './libraryPage.js';
+import automationPage from './automationPage.js';
+import reportsPage from './reportsPage.js';
+import settingsPage from './settingsPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -28,6 +34,7 @@ import sync from './sync.js';
 import tenant from './tenant.js';
 import timeBasedReply from './timeBasedReply.js';
 import todos from './todos.js';
+import today from './today.js';
 import translationManagement from './translationManagement.js';
 import translationWidget from './translationWidget.js';
 import whatsapp from './whatsapp.js';
@@ -45,6 +52,12 @@ export default {
   ...chatButton,
   ...common,
   ...contacts,
+  ...contactsPage,
+  ...bulkSend,
+  ...libraryPage,
+  ...automationPage,
+  ...reportsPage,
+  ...settingsPage,
   ...credentials,
   ...csv,
   ...dashboard,
@@ -65,6 +78,7 @@ export default {
   ...tenant,
   ...timeBasedReply,
   ...todos,
+  ...today,
   ...translationManagement,
   ...translationWidget,
   ...whatsapp,

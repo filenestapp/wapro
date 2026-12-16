@@ -237,7 +237,7 @@ const MediaLibrary = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
       {/* Header */}
       <MediaLibraryHeader
         stats={stats}
@@ -270,14 +270,13 @@ const MediaLibrary = () => {
         onTagDelete={tagManagerHook.deleteTag}
         onTagsChanged={loadTags}
         showClearButton={true}
-        className="mb-4"
       />
 
       {/* Actions Bar (Search, Filter, Sort, Batch Operations) */}
       <ActionsBar
         searchTerm={searchTerm}
         selectedCount={selectedMedia.size}
-        showTypeFilter={true}
+        showTypeFilter={false}
         showSortOptions={true}
         types={types}
         sortOptions={sortOptions}

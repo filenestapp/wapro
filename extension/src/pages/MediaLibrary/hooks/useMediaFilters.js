@@ -12,7 +12,9 @@ export const useMediaFilters = (mediaFiles, searchTerm, selectedType, selectedTa
       { value: 'all', label: t('allTypes'), count: mediaFiles.length },
       ...uniqueTypes.map(type => ({
         value: type,
-        label: type.charAt(0).toUpperCase() + type.slice(1),
+        label: ['image', 'video', 'audio', 'document', 'other'].includes(type)
+          ? t(`mlType_${type}`)
+          : type.charAt(0).toUpperCase() + type.slice(1),
         count: mediaFiles.filter(file => file.type === type).length
       }))
     ];

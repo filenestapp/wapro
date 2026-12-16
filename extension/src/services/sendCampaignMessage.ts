@@ -7,11 +7,13 @@ import { contactService } from "./contactService";
 import whatsappService from "./whatsapp";
 import messageIndexService from "./messageIndexService";
 
-const MIN_MESSAGE_DELAY_SECONDS = 10;
-const MAX_DELAY_JITTER_SECONDS = 30;
-const DELAY_JITTER_RATIO = 0.5;
-const BATCH_REST_SIZE = 25;
-const BATCH_REST_SECONDS = 90;
+import {
+    MIN_MESSAGE_DELAY_SECONDS,
+    MAX_DELAY_JITTER_SECONDS,
+    DELAY_JITTER_RATIO,
+    BATCH_REST_SIZE,
+    BATCH_REST_SECONDS,
+} from "./campaignPacing";
 const FAILURE_RATE_SAMPLE_SIZE = 10;
 const FAILURE_RATE_PAUSE_THRESHOLD = 0.4;
 

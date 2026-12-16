@@ -1,119 +1,38 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { debugLogger } from '../../utils/debug';
-import {
-  Plus,
-  Trash2,
-  Edit3,
-  Save,
-  X,
-  MessageSquare,
-  Book,
-  Search,
-  Power,
-  PowerOff,
-  Upload,
-  Download,
-  Clock,
-  Calendar,
-  Workflow,
-  Loader
-} from 'lucide-react';
+import { Loader } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
-import { settingService } from '../../services/settingService';
-import { timeBasedReplyService } from '../../services/timeBasedReplyService';
 import { knowledgeService } from '../../services/knowledgeService';
 import whatsappService from '../../services/whatsapp';
+import { settingService } from '../../services/settingService';
+import { timeBasedReplyService } from '../../services/timeBasedReplyService';
 import knowledgeTranslationService from '../../services/knowledgeTranslationService';
 import { authService } from '../../services/authService';
 import { LANGUAGES } from '../../config/languageConfig';
 import { Constants } from '../../constants/Contants';
 import { getDataProvider } from '../../services/dataProvider';
 import LanguageSelector from '../../components/ui/LanguageSelector';
-import Switch from '../../components/ui/Switch';
 import { useNotification } from '../../contexts/NotificationContext';
 
 // Import utils
-import { checkTimeRulesOverlap, formatDaysOfWeek, formatTimeRange } from './utils/timeUtils';
 import { exportToCSV, parseCSV, handleCSVImport } from './utils/csvUtils';
 
 // Import components
-import Header from './components/Header';
 import SettingSection from './components/SettingSection';
-import AutoReplySettings from './components/AutoReplySettings';
-import TimeRulesManager from './components/TimeRulesManager';
 import KnowledgeEntriesManager from './components/KnowledgeEntriesManager';
 import TranslationManagement from './components/TranslationManagement';
-import UnifiedTabs from '../../components/ui/UnifiedTabs';
 
-const DEFAULT_CALL_AUTO_REPLY_SETTINGS = {
-  missed: {
-    enabled: false,
-    source: 'knowledge',
-    customMessage: ''
-  },
-  rejected: {
-    enabled: false,
-    source: 'knowledge',
-    customMessage: ''
-  }
-};
-
-const normalizeCallAutoReplySettings = (settings = {}) => {
-  const parsedSettings = typeof settings === 'string'
-    ? (() => {
-      try {
-        return JSON.parse(settings);
-      } catch (_error) {
-        return {};
-      }
-    })()
-    : settings;
-
-  return {
-    missed: {
-      ...DEFAULT_CALL_AUTO_REPLY_SETTINGS.missed,
-      ...(parsedSettings?.missed || {})
-    },
-    rejected: {
-      ...DEFAULT_CALL_AUTO_REPLY_SETTINGS.rejected,
-      ...(parsedSettings?.rejected || {})
-    }
-  };
-};
-
-/**
- * Check if two time-based rules have overlapping time ranges
- * @param {Object} rule1 - First rule with startTime, endTime, daysOfWeek
- * @param {Object} rule2 - Second rule with startTime, endTime, daysOfWeek
- * @returns {boolean} - True if rules overlap, false otherwise
- */
 const KnowledgeBase = () => {
   const { t, language, changeLanguage } = useTranslation();
   const { showToast, showConfirm } = useNotification();
 
   // UI state
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState('autoreply');
+  const [activeTab, setActiveTab] = useState('knowledge');
 
-  // Auto-reply state
-  const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
+  // Read-only here: the Automation page edits these; translations include them.
   const [autoReplyMessage, setAutoReplyMessage] = useState('');
-  const [editingAutoReply, setEditingAutoReply] = useState(false);
-  const [callAutoReplySettings, setCallAutoReplySettings] = useState(DEFAULT_CALL_AUTO_REPLY_SETTINGS);
-
-  // Time-based replies state
   const [timeBasedReplies, setTimeBasedReplies] = useState([]);
-  const [editingTimeRule, setEditingTimeRule] = useState(null);
-  const [showNewTimeRuleForm, setShowNewTimeRuleForm] = useState(false);
-  const [allowOverlap, setAllowOverlap] = useState(false);
-  const [newTimeRule, setNewTimeRule] = useState({
-    name: '',
-    startTime: '09:00',
-    endTime: '17:00',
-    message: '',
-    daysOfWeek: [1, 2, 3, 4, 5] // Monday to Friday
-  });
 
   // Knowledge entries state
   const [knowledgeEntries, setKnowledgeEntries] = useState([]);
@@ -149,17 +68,12 @@ const KnowledgeBase = () => {
     try {
       setLoading(true);
 
-      // Load auto-reply settings
-      const autoReplyEnabledSetting = await settingService.getSetting('autoReplyEnabled', false);
-      const autoReplyMessageSetting = await settingService.getSetting('autoReplyMessage', '');
-      const callAutoReplySetting = await settingService.getSetting('callAutoReplySettings', DEFAULT_CALL_AUTO_REPLY_SETTINGS);
-      setAutoReplyEnabled(autoReplyEnabledSetting === true || autoReplyEnabledSetting === 'true');
-      setAutoReplyMessage(autoReplyMessageSetting);
-      setCallAutoReplySettings(normalizeCallAutoReplySettings(callAutoReplySetting));
-
-      // Load time-based replies
-      const timeRules = await timeBasedReplyService.list();
-      setTimeBasedReplies(timeRules);
+      const [fallbackMessage, timeRules] = await Promise.all([
+        settingService.getSetting('autoReplyMessage', ''),
+        timeBasedReplyService.list(),
+      ]);
+      setAutoReplyMessage(fallbackMessage || '');
+      setTimeBasedReplies(timeRules || []);
 
       // Load knowledge entries
       const entries = await knowledgeService.list();
@@ -184,171 +98,6 @@ const KnowledgeBase = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  // Auto-reply functions
-  const handleAutoReplyToggle = async (e) => {
-    const newEnabled = e.target.checked;
-    setAutoReplyEnabled(newEnabled);
-
-    try {
-      await settingService.setSetting('autoReplyEnabled', newEnabled.toString());
-      whatsappService.sendToContent('AUTO_REPLY_STATE_CHANGED', {
-        autoReplyEnabled: newEnabled
-      });
-    } catch (err) {
-      debugLogger.error('Failed to save auto-reply state:', err);
-      setAutoReplyEnabled(!newEnabled);
-      showToast({
-        type: 'error',
-        title: 'Error',
-        message: t('failedToSaveSettings')
-      });
-    }
-  };
-
-  const saveAutoReplySettings = async () => {
-    setSaving(true);
-    try {
-      await Promise.all([
-        settingService.setSetting('autoReplyEnabled', autoReplyEnabled.toString()),
-        settingService.setSetting('autoReplyMessage', autoReplyMessage)
-      ]);
-
-      setEditingAutoReply(false);
-      whatsappService.sendToContent('AUTO_REPLY_STATE_CHANGED', {
-        autoReplyEnabled,
-        autoReplyMessage
-      });
-
-      showToast({
-        type: 'success',
-        title: 'Success',
-        message: t('autoReplySettingsSaved')
-      });
-    } catch (err) {
-      debugLogger.error('Failed to save auto-reply settings:', err);
-      showToast({
-        type: 'error',
-        title: 'Error',
-        message: t('failedToSaveSettings')
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Time rules functions
-  const addTimeRule = async () => {
-    if (!newTimeRule.name.trim() || !newTimeRule.message.trim()) {
-      showToast({
-        type: 'warning',
-        title: 'Warning',
-        message: t('pleaseProvideTimeRuleDetails')
-      });
-      return;
-    }
-
-    const rule = {
-      name: newTimeRule.name.trim(),
-      startTime: newTimeRule.startTime,
-      endTime: newTimeRule.endTime,
-      message: newTimeRule.message.trim(),
-      daysOfWeek: newTimeRule.daysOfWeek,
-      enabled: true
-    };
-
-    if (!allowOverlap) {
-      const conflictingRules = timeBasedReplies.filter(existingRule =>
-        checkTimeRulesOverlap(rule, existingRule)
-      );
-
-      if (conflictingRules.length > 0) {
-        showConfirm({
-          title: t('timeConflictDetected'),
-          message: t('timeConflictMessage').replace('{0}', conflictingRules.map(r => `"${r.name}"`).join(', ')),
-          type: 'warning',
-          onConfirm: async () => {
-            await saveTimeRule(rule);
-          }
-        });
-        return;
-      }
-    }
-
-    await saveTimeRule(rule);
-  };
-
-  const saveTimeRule = async (rule) => {
-    try {
-      const id = await timeBasedReplyService.addTimeBasedReply(rule);
-      const newRule = { ...rule, id };
-      setTimeBasedReplies([...timeBasedReplies, newRule]);
-      setNewTimeRule({
-        name: '',
-        startTime: '09:00',
-        endTime: '17:00',
-        message: '',
-        daysOfWeek: [1, 2, 3, 4, 5]
-      });
-      setShowNewTimeRuleForm(false);
-
-      showToast({
-        type: 'success',
-        message: t('timeRuleAdded')
-      });
-    } catch (err) {
-      showToast({
-        type: 'error',
-        message: t('failedToAddTimeRule')
-      });
-    }
-  };
-
-  const updateTimeRule = async (ruleId, updatedData) => {
-    try {
-      await timeBasedReplyService.updateTimeBasedReply(ruleId, updatedData);
-      const updatedRules = timeBasedReplies.map(rule =>
-        rule.id === ruleId ? { ...rule, ...updatedData } : rule
-      );
-      setTimeBasedReplies(updatedRules);
-      setEditingTimeRule(null);
-
-      showToast({
-        type: 'success',
-        message: t('timeRuleUpdated')
-      });
-    } catch (err) {
-      showToast({
-        type: 'error',
-        message: t('failedToUpdateTimeRule')
-      });
-    }
-  };
-
-  const deleteTimeRule = async (ruleId) => {
-    showConfirm({
-      title: t('deleteTimeRule'),
-      message: t('confirmDeleteTimeRule'),
-      type: 'danger',
-      onConfirm: async () => {
-        try {
-          await timeBasedReplyService.deleteTimeBasedReply(ruleId);
-          const updatedRules = timeBasedReplies.filter(rule => rule.id !== ruleId);
-          setTimeBasedReplies(updatedRules);
-
-          showToast({
-            type: 'success',
-            message: t('timeRuleDeleted')
-          });
-        } catch (err) {
-          showToast({
-            type: 'error',
-            message: t('failedToDeleteTimeRule')
-          });
-        }
-      }
-    });
   };
 
   // Knowledge entries functions
@@ -764,15 +513,6 @@ const KnowledgeBase = () => {
     entry.answer.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const dayNames = [
-    t('sunday'),
-    t('monday'),
-    t('tuesday'),
-    t('wednesday'),
-    t('thursday'),
-    t('friday'),
-    t('saturday')
-  ];
 
   
   if (loading) {
@@ -783,124 +523,73 @@ const KnowledgeBase = () => {
     );
   }
 
-  // Tab configuration
   const tabs = [
-    {
-      key: 'autoreply',
-      label: t('autoReply'),
-      icon: <MessageSquare size={16} />
-    },
-    {
-      key: 'knowledge',
-      label: t('knowledgeEntries'),
-      icon: <Book size={16} />
-    },
-    {
-      key: 'translation',
-      label: t('translationManagement'),
-      icon: <Workflow size={16} />
-    }
+    { key: 'knowledge', label: t('lbTabReplies') },
+    { key: 'translation', label: t('lbTabLanguages') }
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      <Header t={t} />
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 pb-4 pt-6">
+        <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
+          {t('lbTitle')}
+          <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{knowledgeEntries.length}</span>
+        </h1>
+        <div role="tablist" aria-label={t('lbTitle')} className="ml-auto flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+          {tabs.map((tab) => {
+            const on = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setActiveTab(tab.key)}
+                className={`h-8 whitespace-nowrap rounded-lg px-3 text-sm transition-colors ${
+                  on
+                    ? 'bg-white font-medium text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+                    : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-      <div className="max-w-4xl">
-        {/* Unified Tabs */}
-        <UnifiedTabs
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          style="underline"
-          className="mb-6"
+      {activeTab === 'knowledge' ? (
+        <KnowledgeEntriesManager
+          filteredEntries={filteredEntries}
+          searchTerm={searchTerm}
+          setSearchTerm={setSearchTerm}
+          showNewEntryForm={showNewEntryForm}
+          editingEntry={editingEntry}
+          newEntry={newEntry}
+          setNewEntry={setNewEntry}
+          workflows={workflows}
+          onSaveEntry={addKnowledgeEntry}
+          onUpdateEntry={updateKnowledgeEntry}
+          onDeleteEntry={deleteKnowledgeEntry}
+          onDeleteEntries={deleteKnowledgeEntries}
+          onCancelEntry={() => {
+            setEditingEntry(null);
+            setShowNewEntryForm(false);
+          }}
+          setShowNewEntryForm={setShowNewEntryForm}
+          setEditingEntry={setEditingEntry}
+          showToast={showToast}
+          showConfirm={showConfirm}
+          t={t}
+          getWorkflowById={getWorkflowById}
+          knowledgeEntries={knowledgeEntries}
+          setKnowledgeEntries={setKnowledgeEntries}
         />
-
+      ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+      <div className="max-w-4xl">
         {/* Tab Content */}
         <div className="space-y-6">
-          {/* Auto Reply Tab */}
-          {activeTab === 'autoreply' && (
-            <>
-              <SettingSection
-                title={t('autoReply')}
-                description={t('autoReplyDescription')}
-              >
-                <AutoReplySettings
-                  autoReplyEnabled={autoReplyEnabled}
-                  setAutoReplyEnabled={setAutoReplyEnabled}
-                  autoReplyMessage={autoReplyMessage}
-                  setAutoReplyMessage={setAutoReplyMessage}
-                  callAutoReplySettings={callAutoReplySettings}
-                  setCallAutoReplySettings={setCallAutoReplySettings}
-                  saving={saving}
-                  setSaving={setSaving}
-                  onAutoReplyStateChange={() => {}}
-                  showToast={showToast}
-                  t={t}
-                />
-              </SettingSection>
-
-              <SettingSection
-                title={t('timeBasedAutoReply')}
-                description={t('timeBasedAutoReplyDescription')}
-              >
-                <TimeRulesManager
-                  timeBasedReplies={timeBasedReplies}
-                  editingTimeRule={editingTimeRule}
-                  showNewTimeRuleForm={showNewTimeRuleForm}
-                  allowOverlap={allowOverlap}
-                  newTimeRule={newTimeRule}
-                  setNewTimeRule={setNewTimeRule}
-                  setAllowOverlap={setAllowOverlap}
-                  setEditingTimeRule={setEditingTimeRule}
-                  setShowNewTimeRuleForm={setShowNewTimeRuleForm}
-                  addTimeRule={addTimeRule}
-                  updateTimeRule={updateTimeRule}
-                  deleteTimeRule={deleteTimeRule}
-                  dayNames={dayNames}
-                  showToast={showToast}
-                  showConfirm={showConfirm}
-                  t={t}
-                />
-              </SettingSection>
-            </>
-          )}
-
-          {/* Knowledge Base Tab */}
-          {activeTab === 'knowledge' && (
-            <SettingSection
-              title={t('knowledgeEntries')}
-              description={t('knowledgeEntriesDescription')}
-            >
-              <KnowledgeEntriesManager
-                filteredEntries={filteredEntries}
-                searchTerm={searchTerm}
-                setSearchTerm={setSearchTerm}
-                showNewEntryForm={showNewEntryForm}
-                editingEntry={editingEntry}
-                newEntry={newEntry}
-                setNewEntry={setNewEntry}
-                workflows={workflows}
-                onSaveEntry={addKnowledgeEntry}
-                onUpdateEntry={updateKnowledgeEntry}
-                onDeleteEntry={deleteKnowledgeEntry}
-                onDeleteEntries={deleteKnowledgeEntries}
-                onCancelEntry={() => {
-                  setEditingEntry(null);
-                  setShowNewEntryForm(false);
-                }}
-                setShowNewEntryForm={setShowNewEntryForm}
-                setEditingEntry={setEditingEntry}
-                showToast={showToast}
-                showConfirm={showConfirm}
-                t={t}
-                getWorkflowById={getWorkflowById}
-                knowledgeEntries={knowledgeEntries}
-                setKnowledgeEntries={setKnowledgeEntries}
-              />
-            </SettingSection>
-          )}
-
           {/* Translation Management Tab */}
           {activeTab === 'translation' && (
             <SettingSection
@@ -935,6 +624,8 @@ const KnowledgeBase = () => {
           )}
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 };

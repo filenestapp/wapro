@@ -33,7 +33,7 @@ const LoadingSpinner = ({
   const themeClasses = {
     green: {
       icon: 'animate-spin w-12 h-12 border-3 border-wa-green border-t-transparent',
-      progress: 'bg-gradient-to-r from-wa-green via-green-500 to-green-600',
+      progress: 'bg-gradient-to-r from-wa-green to-wa-green-dark',
       text: 'text-wa-green dark:text-green-400'
     },
     blue: {

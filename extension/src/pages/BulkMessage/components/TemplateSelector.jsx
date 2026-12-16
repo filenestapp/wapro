@@ -1,6 +1,5 @@
 import React from 'react';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { Users, Eye } from 'lucide-react';
 
 /**
  * TemplateSelector Component
@@ -11,17 +10,12 @@ const TemplateSelector = ({
   selectedTemplate,
   messageTemplates,
   onCampaignNameChange,
-  onTemplateSelect,
-  onToggleContactSelector,
-  showContactSelector
+  onTemplateSelect
 }) => {
   const { t } = useTranslation();
 
   return (
     <div className="mb-4">
-      {/* Select Contacts Button - Top Right */}
-      
-
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">

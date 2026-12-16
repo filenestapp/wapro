@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { ChevronDown, Download, RefreshCw, Send, Tags, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { debugLogger } from '../../utils/debug';
 import { useTranslation } from '../../hooks/useTranslation';
 import { contactService } from '../../services/contactService';
@@ -19,12 +20,11 @@ import { useGroupMembers } from './hooks/useGroupMembers';
 import { useContactMessageSync } from './hooks/useContactMessageSync';
 
 // Import child components
-import ContactCard from './components/ContactCard';
-import ContactsHeader from './components/ContactsHeader';
-import ContactsTabs from './components/ContactsTabs';
+import ContactRow from './components/ContactRow';
+import ContactDetail from './components/ContactDetail';
+import ContactsToolbar from './components/ContactsToolbar';
 import TagManager from './components/TagManager';
 import LabelManager from './components/LabelManager';
-import ActionsBar from './components/ActionsBar';
 import LoadingSpinner from './components/LoadingSpinner';
 import EmptyState from './components/EmptyState';
 import Pagination from './components/Pagination';
@@ -33,6 +33,9 @@ import BatchOperationsPanel from './components/BatchOperationsPanel';
 import GroupMembersModal from './components/GroupMembersModal';
 import CsvUploadModal from './components/CsvUploadModal';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
+import { todoService } from '../../services/todoService';
+import { callLogService } from '../../services/callLogService';
+import { BULK_PRESELECT_KEY, callsFor, todosFor } from './contactsModel';
 
 /**
  * Refactored Contacts Page
@@ -43,7 +46,7 @@ import { useExtensionPermissions } from '../../contexts/ExtensionPermissionConte
  *
  * @component
  */
-const Contacts = () => {
+const Contacts = ({ onPageChange }) => {
   const { t } = useTranslation();
   const { showAlert, showConfirm } = useNotification();
   const { hasOperation } = useExtensionPermissions();
@@ -161,7 +164,7 @@ const Contacts = () => {
     filterContacts,
   } = filtersHook;
 
-  const paginationHook = usePagination(filteredContacts, 10);
+  const paginationHook = usePagination(filteredContacts, 25);
   const {
     currentPage,
     totalPages,
@@ -503,192 +506,370 @@ const Contacts = () => {
     }
   };
 
+
+  // The contact shown on the right, and its history.
+  const [activeId, setActiveId] = useState(null);
+  const [showTagTools, setShowTagTools] = useState(false);
+  const [showIoMenu, setShowIoMenu] = useState(false);
+  const [history, setHistory] = useState({ todos: [], calls: [] });
+  const ioMenuRef = useRef(null);
+
+  const activeContact = useMemo(
+    () => contacts.find((c) => c.id === activeId) || null,
+    [contacts, activeId]
+  );
+
+  useEffect(() => {
+    if (!activeId) return undefined;
+    let cancelled = false;
+    Promise.all([
+      todoService.list().catch(() => []),
+      callLogService.list({ limit: 500 }).catch(() => []),
+    ]).then(([todoRows, callRows]) => {
+      if (cancelled) return;
+      setHistory({ todos: todosFor(todoRows, activeId), calls: callsFor(callRows, activeId) });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
+
+  useEffect(() => {
+    if (!showIoMenu) return undefined;
+    const close = (e) => {
+      if (ioMenuRef.current && !ioMenuRef.current.contains(e.target)) setShowIoMenu(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [showIoMenu]);
+
+  const handleAddToBulk = (ids) => {
+    if (!ids.length) return;
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify(ids));
+    onPageChange?.('bulk-message');
+  };
+
+  const filterState = {
+    selectedLabel,
+    birthdayFilter,
+    enableCedFilter,
+    cedFilterDays,
+    showManualOnly,
+    showSpamOnly,
+    showSelectedOnly,
+  };
+  const filterSetters = {
+    setSelectedLabel,
+    setBirthdayFilter,
+    setEnableCedFilter,
+    setCedFilterDays,
+    setShowManualOnly,
+    setShowSpamOnly,
+    setShowSelectedOnly,
+  };
+  const serverTabs = Object.keys(contactsByServer);
+  const allFilteredSelected = filteredContacts.length > 0 && filteredContacts.every((c) => selectedContacts.has(c.id));
+
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      {/* Header */}
-      <ContactsHeader onAddContact={() => setShowAddModal(true)} canAddContact={canCreateContact} />
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-col gap-4 border-b border-gray-100 px-6 pb-4 pt-6 dark:border-gray-800">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
+              {t('ctTitle')}
+              <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{contacts.length.toLocaleString()}</span>
+            </h1>
+            <div className="ml-auto flex flex-none items-center gap-2">
+              <div className="relative" ref={ioMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowIoMenu((v) => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={showIoMenu}
+                  className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:border-[#5B3BEA] dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
+                >
+                  {t('ctImportExport')}
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                </button>
+                {showIoMenu && (
+                  <div role="menu" className="absolute right-0 top-11 z-20 w-60 overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-600 dark:bg-gray-800">
+                    {(canCreateContact || canUpdateContact) && (
+                      <button type="button" role="menuitem" disabled={csvUploading} onClick={() => { setShowIoMenu(false); csvInputRef.current?.click(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-700">
+                        <Upload className="h-4 w-4" aria-hidden="true" />
+                        {t('ctImportCsv')}
+                      </button>
+                    )}
+                    <button type="button" role="menuitem" onClick={() => { setShowIoMenu(false); handleExportContacts(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700">
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      {t('ctExportCsv', { count: filteredContacts.length })}
+                    </button>
+                    {canSyncContacts && (
+                      <button type="button" role="menuitem" onClick={() => { setShowIoMenu(false); syncWhatsAppContacts(); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700">
+                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                        {t('ctSyncFromWhatsApp')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {canCreateContact && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#5B3BEA] px-4 py-2 text-sm font-medium text-white hover:bg-[#4A2BC9]"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  {t('ctAddContact')}
+                </button>
+              )}
+            </div>
+          </header>
 
-      {/* Server Tabs */}
-      <ContactsTabs
-        contactsByServer={contactsByServer}
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-      />
+          {serverTabs.length > 1 && (
+            <div role="tablist" aria-label={t('ctTitle')} className="wa-pro-no-scrollbar flex max-w-full gap-1 self-start overflow-x-auto rounded-full bg-gray-100 p-1 dark:bg-gray-800">
+              {serverTabs.map((server) => (
+                <button
+                  key={server}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === server}
+                  onClick={() => setActiveTab(server)}
+                  className={`flex-none whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-medium ${
+                    activeTab === server
+                      ? 'bg-white text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400'
+                  }`}
+                >
+                  {t(server)}
+                  <span className="ml-1.5 tabular-nums text-gray-400">{(contactsByServer[server] || []).length}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
-      {/* Custom Tags Management */}
-      <TagManager
-        customTags={customTags}
-        tagColors={tagColors}
-        selectedTag={selectedTag}
-        showTagManager={showTagManager}
-        showTagSection={showTagSection}
-        loadingTags={loadingTags}
-        editingTag={editingTag}
-        contactsByServer={contactsByServer}
-        activeTab={activeTab}
-        contacts={contacts}
-        onAddTag={handleAddTag}
-        onRenameTag={renameTag}
-        onSetTagColor={setTagColor}
-        onSelectTag={setSelectedTag}
-        onToggleManager={() => setShowTagManager(!showTagManager)}
-        onToggleSection={() => setShowTagSection(!showTagSection)}
-        onLoadTags={loadCustomTags}
-        setEditingTag={setEditingTag}
-        setCustomTags={setCustomTags}
-        setTagColors={setTagColors}
-        setSelectedTag={setSelectedTag}
-        setContacts={setContacts}
-      />
+          <ContactsToolbar
+            searchTerm={searchTerm}
+            onSearchChange={setSearchTerm}
+            customTags={customTags}
+            selectedTag={selectedTag}
+            onSelectTag={setSelectedTag}
+            onManageTags={() => setShowTagTools((v) => !v)}
+            showTagTools={showTagTools}
+            whatsappLabels={whatsappLabels}
+            filters={filterState}
+            setters={filterSetters}
+            t={t}
+          />
 
-      {/* WhatsApp Labels Management */}
-      <LabelManager
-        whatsappLabels={whatsappLabels}
-        selectedLabel={selectedLabel}
-        showLabelManager={showLabelManager}
-        showLabelSection={showLabelSection}
-        loadingLabels={loadingLabels}
-        editingLabel={editingLabel}
-        contactsByServer={contactsByServer}
-        activeTab={activeTab}
-        onAddLabel={handleAddWhatsappLabel}
-        onEditLabel={editWhatsappLabel}
-        onSelectLabel={setSelectedLabel}
-        onToggleManager={() => setShowLabelManager(!showLabelManager)}
-        onToggleSection={() => setShowLabelSection(!showLabelSection)}
-        onLoadLabels={loadWhatsappLabels}
-        setEditingLabel={setEditingLabel}
-        setSelectedLabel={setSelectedLabel}
-      />
+          {showTagTools && (
+            <div className="flex flex-col gap-3">
+              <TagManager
+                customTags={customTags}
+                tagColors={tagColors}
+                selectedTag={selectedTag}
+                showTagManager={showTagManager}
+                showTagSection
+                loadingTags={loadingTags}
+                editingTag={editingTag}
+                contactsByServer={contactsByServer}
+                activeTab={activeTab}
+                contacts={contacts}
+                onAddTag={handleAddTag}
+                onRenameTag={renameTag}
+                onSetTagColor={setTagColor}
+                onSelectTag={setSelectedTag}
+                onToggleManager={() => setShowTagManager(!showTagManager)}
+                onToggleSection={() => setShowTagTools(false)}
+                onLoadTags={loadCustomTags}
+                setEditingTag={setEditingTag}
+                setCustomTags={setCustomTags}
+                setTagColors={setTagColors}
+                setSelectedTag={setSelectedTag}
+                setContacts={setContacts}
+              />
+              <LabelManager
+                whatsappLabels={whatsappLabels}
+                selectedLabel={selectedLabel}
+                showLabelManager={showLabelManager}
+                showLabelSection={showLabelSection}
+                loadingLabels={loadingLabels}
+                editingLabel={editingLabel}
+                contactsByServer={contactsByServer}
+                activeTab={activeTab}
+                onAddLabel={handleAddWhatsappLabel}
+                onEditLabel={editWhatsappLabel}
+                onSelectLabel={setSelectedLabel}
+                onToggleManager={() => setShowLabelManager(!showLabelManager)}
+                onToggleSection={() => setShowLabelSection(!showLabelSection)}
+                onLoadLabels={loadWhatsappLabels}
+                setEditingLabel={setEditingLabel}
+                setSelectedLabel={setSelectedLabel}
+              />
+            </div>
+          )}
+        </div>
 
-      {/* Actions Bar (Search, Import/Export, Batch Operations) */}
-      <ActionsBar
-        searchTerm={searchTerm}
-        activeTab={activeTab}
-        selectedCount={selectedContacts.size}
-        showSelectedOnly={showSelectedOnly}
-        showManualOnly={showManualOnly}
-        showSpamOnly={showSpamOnly}
-        birthdayFilter={birthdayFilter}
-        csvUploading={csvUploading}
-        allSelected={selectedContacts.size === filteredContacts.length && filteredContacts.length > 0}
-        enableCedFilter={enableCedFilter}
-        cedFilterDays={cedFilterDays}
-        onSearchChange={setSearchTerm}
-        onExport={handleExportContacts}
-        onCsvUpload={handleCsvUpload}
-        onSync={syncWhatsAppContacts}
-        onSelectAll={handleSelectAll}
-        onClearSelection={clearSelection}
-        onToggleBatchOps={() => setShowBatchOperations(!showBatchOperations)}
-        onToggleShowSelected={() => setShowSelectedOnly(!showSelectedOnly)}
-        onToggleShowManual={() => setShowManualOnly(!showManualOnly)}
-        onToggleShowSpam={() => setShowSpamOnly(!showSpamOnly)}
-        onSetBirthdayFilter={setBirthdayFilter}
-        onToggleEnableCedFilter={() => setEnableCedFilter(!enableCedFilter)}
-        onSetCedFilterDays={setCedFilterDays}
-        canImport={canCreateContact || canUpdateContact}
-        canSync={canSyncContacts}
-        canBatchUpdate={canUpdateContact}
-      />
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv"
+          onChange={handleCsvUpload}
+          className="hidden"
+          disabled={csvUploading}
+        />
 
-      {/* Hidden CSV input reference */}
-      <input
-        ref={csvInputRef}
-        type="file"
-        accept=".csv"
-        onChange={handleCsvUpload}
-        className="hidden"
-        disabled={csvUploading}
-      />
+        <div className="flex min-h-[44px] items-center gap-3 px-6 py-2 text-xs text-gray-500 dark:text-gray-400">
+          <label className="inline-flex flex-none cursor-pointer items-center gap-2 whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={handleSelectAll}
+              className="h-4 w-4 rounded accent-[#5B3BEA]"
+            />
+            {selectedContacts.size > 0
+              ? t('ctSelectedCount', { count: selectedContacts.size })
+              : t('ctSelectHint')}
+          </label>
+          {selectedContacts.size > 0 && (
+            <div className="ml-auto flex flex-none items-center gap-1.5 whitespace-nowrap">
+              <button type="button" onClick={() => handleAddToBulk(Array.from(selectedContacts))} className="inline-flex items-center gap-1 rounded-full bg-[#5B3BEA] px-3 py-1 font-medium text-white hover:bg-[#4A2BC9]">
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('ctAddToBulk')}
+              </button>
+              {canUpdateContact && (
+                <button type="button" onClick={() => setShowBatchOperations(true)} className="inline-flex items-center gap-1 rounded-full border border-gray-200 px-3 py-1 font-medium text-gray-700 hover:border-[#5B3BEA] dark:border-gray-600 dark:text-gray-200">
+                  <Tags className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('ctTagSelected')}
+                </button>
+              )}
+              {canDeleteContact && (
+                <button type="button" onClick={handleDeleteSelectedContacts} aria-label={t('ctDeleteSelected')} title={t('ctDeleteSelected')} className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-full border border-gray-200 text-[#B42318] hover:border-red-300 dark:border-gray-600 dark:text-red-300">
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+              <button type="button" onClick={clearSelection} aria-label={t('ctClearSelection')} className="rounded-full p-1 hover:bg-gray-100 dark:hover:bg-gray-700">
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
 
-      {/* Batch Operations Panel */}
-      {showBatchOperations && (
-        <BatchOperationsPanel
-          selectedCount={selectedContacts.size}
-          customTags={customTags}
-          tagColors={tagColors}
-          whatsappLabels={whatsappLabels}
-          batchOperationType={batchOperationType}
-          batchOperationMode={batchOperationMode}
-          batchSelectedTags={batchSelectedTags}
-          batchSelectedLabels={batchSelectedLabels}
-          batchProcessing={batchProcessing}
-          onClose={() => setShowBatchOperations(false)}
-          onTypeChange={(type) => {
-            setBatchOperationType(type);
-            setBatchSelectedTags([]);
-            setBatchSelectedLabels([]);
-          }}
-          onModeChange={setBatchOperationMode}
-          onTagToggle={(tag) => {
-            if (batchSelectedTags.includes(tag)) {
-              setBatchSelectedTags(batchSelectedTags.filter(t => t !== tag));
-            } else {
-              setBatchSelectedTags([...batchSelectedTags, tag]);
-            }
-          }}
-          onLabelToggle={(labelId) => {
-            if (batchSelectedLabels.includes(labelId)) {
-              setBatchSelectedLabels(batchSelectedLabels.filter(id => id !== labelId));
-            } else {
-              setBatchSelectedLabels([...batchSelectedLabels, labelId]);
-            }
-          }}
-          onExecute={handleBatchOperation}
+        {showBatchOperations && (
+          <div className="px-6 pb-2">
+            <BatchOperationsPanel
+              selectedCount={selectedContacts.size}
+              customTags={customTags}
+              tagColors={tagColors}
+              whatsappLabels={whatsappLabels}
+              batchOperationType={batchOperationType}
+              batchOperationMode={batchOperationMode}
+              batchSelectedTags={batchSelectedTags}
+              batchSelectedLabels={batchSelectedLabels}
+              batchProcessing={batchProcessing}
+              onClose={() => setShowBatchOperations(false)}
+              onTypeChange={(type) => {
+                setBatchOperationType(type);
+                setBatchSelectedTags([]);
+                setBatchSelectedLabels([]);
+              }}
+              onModeChange={setBatchOperationMode}
+              onTagToggle={(tag) => {
+                if (batchSelectedTags.includes(tag)) {
+                  setBatchSelectedTags(batchSelectedTags.filter(x => x !== tag));
+                } else {
+                  setBatchSelectedTags([...batchSelectedTags, tag]);
+                }
+              }}
+              onLabelToggle={(labelId) => {
+                if (batchSelectedLabels.includes(labelId)) {
+                  setBatchSelectedLabels(batchSelectedLabels.filter(id => id !== labelId));
+                } else {
+                  setBatchSelectedLabels([...batchSelectedLabels, labelId]);
+                }
+              }}
+              onExecute={handleBatchOperation}
+            />
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+          {loading ? (
+            <LoadingSpinner progress={syncProgress} status={syncStatus} />
+          ) : filteredContacts.length > 0 ? (
+            <>
+              <ul>
+                {paginatedItems.map(contact => (
+                  <ContactRow
+                    key={contact.id}
+                    contact={contact}
+                    active={contact.id === activeId}
+                    selected={selectedContacts.has(contact.id)}
+                    tagColors={tagColors}
+                    onOpen={(c) => setActiveId(c.id)}
+                    onToggleSelect={(c) => selectContact(c.contactInfo?.isManual, c.id)}
+                    t={t}
+                  />
+                ))}
+              </ul>
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                startItem={startItem}
+                endItem={endItem}
+                totalItems={filteredContacts.length}
+                onPageChange={goToPage}
+                onPrevPage={prevPage}
+                onNextPage={nextPage}
+              />
+            </>
+          ) : (
+            <EmptyState
+              searchTerm={searchTerm}
+              onAddContact={canCreateContact ? () => setShowAddModal(true) : undefined}
+              t={t}
+            />
+          )}
+        </div>
+      </div>
+
+      {activeContact && (
+        <div
+          className="absolute inset-0 z-20 bg-[#16132B]/20 xl:hidden"
+          onClick={() => setActiveId(null)}
+          aria-hidden="true"
         />
       )}
-
-      {/* Contacts Grid */}
-      {loading ? (
-        <LoadingSpinner progress={syncProgress} status={syncStatus} />
-      ) : filteredContacts.length > 0 ? (
-        <>
-          {/* Contact Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {paginatedItems.map(contact => (
-              <ContactCard
-                key={contact.id}
-                contact={contact}
-                isSelected={selectedContacts.has(contact.id)}
-                tagColors={tagColors}
-                onSelect={selectContact}
-                onEdit={(contact) => setEditingContact(contact)}
-                onSendMessage={handleSendMessage}
-                onViewGroupMembers={handleViewGroupMembers}
-                onDelete={handleDeleteContact}
-                onTogglePin={handleTogglePin}
-                syncState={messageSyncHook.getSyncState(contact.id)}
-                onSyncMessages={messageSyncHook.startSync}
-                onCancelSync={messageSyncHook.cancelSync}
-                canUpdate={canUpdateContact}
-                canDelete={canDeleteContact}
-                canSyncMessages={canSyncContacts}
-              />
-            ))}
-          </div>
-
-          {/* Pagination */}
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            startItem={startItem}
-            endItem={endItem}
-            totalItems={filteredContacts.length}
-            onPageChange={goToPage}
-            onPrevPage={prevPage}
-            onNextPage={nextPage}
-          />
-        </>
-      ) : (
-        <EmptyState
-          searchTerm={searchTerm}
-          onAddContact={canCreateContact ? () => setShowAddModal(true) : undefined}
+      {activeContact && (
+      <aside
+        className="absolute inset-y-0 right-0 z-30 flex w-[400px] max-w-full flex-col border-l border-gray-100 bg-white shadow-2xl xl:static xl:z-auto xl:flex-none xl:shadow-none dark:border-gray-800 dark:bg-gray-800"
+        aria-label={t('ctDetails')}
+      >
+        <ContactDetail
+          contact={activeContact}
+          tagColors={tagColors}
+          calls={history.calls}
+          todos={history.todos}
+          syncState={activeContact ? messageSyncHook.getSyncState(activeContact.id) : null}
+          canUpdate={canUpdateContact}
+          canDelete={canDeleteContact}
+          canSyncMessages={canSyncContacts}
+          onClose={() => setActiveId(null)}
+          closeOnEscape={!editingContact && !showAddModal && !showGroupMembersModal && !showCsvConfirm}
+          onOpenChat={(c) => handleSendMessage(c)}
+          onAddToBulk={handleAddToBulk}
+          onEdit={(c) => setEditingContact(c)}
+          onTogglePin={handleTogglePin}
+          onViewGroupMembers={handleViewGroupMembers}
+          onSyncMessages={messageSyncHook.startSync}
+          onCancelSync={messageSyncHook.cancelSync}
+          onDelete={async (c) => {
+            await handleDeleteContact(c);
+          }}
           t={t}
         />
+      </aside>
       )}
 
-      {/* CSV Upload Modal */}
       <CsvUploadModal
         isOpen={showCsvConfirm}
         csvData={csvData}
@@ -698,7 +879,6 @@ const Contacts = () => {
         onConfirm={confirmCsvUpload}
       />
 
-      {/* Contact Add/Edit Modals */}
       {showAddModal && (
         <ContactModal
           contact={null}
@@ -735,7 +915,6 @@ const Contacts = () => {
         />
       )}
 
-      {/* Group Members Modal */}
       <GroupMembersModal
         isOpen={showGroupMembersModal}
         groupContact={selectedGroupContact}
