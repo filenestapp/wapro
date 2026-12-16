@@ -161,7 +161,7 @@ const HistoryDetailModal = ({ t, isOpen, onClose, historyItem }) => {
             {t('close') || 'Close'}
           </button>
           <button
-            className="px-4 py-2 rounded-md bg-wa-green text-white hover:bg-green-600 transition-colors flex items-center gap-2"
+            className="px-4 py-2 rounded-md bg-wa-green text-white hover:bg-wa-green-dark transition-colors flex items-center gap-2"
           >
             <Download size={16} />
             {t('export') || 'Export'}

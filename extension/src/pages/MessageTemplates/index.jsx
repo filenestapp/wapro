@@ -138,7 +138,7 @@ const MessageTemplatesPage = ({ onPageChange }) => {
   };
 
   return (
-    <div className="theme-grape flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
       <div className="flex flex-col gap-4 px-6 pb-4 pt-6">
       <TemplateHeader
         title={t('tabTemplates')}

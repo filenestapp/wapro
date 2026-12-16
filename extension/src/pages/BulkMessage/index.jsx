@@ -1454,7 +1454,7 @@ const BulkMessage = () => {
   }
 
   return (
-    <div className="theme-grape flex h-full flex-col bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="flex h-full flex-col bg-[#FAF9FF] dark:bg-gray-900">
       <div id="bulk-message-container" className="flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-6">
         <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('bsTitle')}</h1>
 

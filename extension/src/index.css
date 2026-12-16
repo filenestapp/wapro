@@ -43,12 +43,12 @@ html:not(.dark) {
   --scrollbar-corner: #111827;
 }
 
-/* Pages already moved to the new brand set .theme-grape; every wa-green utility inside follows it. */
-.theme-grape {
+/* Brand colour. The wa-green utilities keep their old name but now draw grape purple everywhere. */
+:root {
   --wa-green: 91 59 234;
   --wa-green-dark: 74 43 201;
 }
-.dark .theme-grape {
+.dark {
   --wa-green: 124 99 247;
   --wa-green-dark: 91 59 234;
 }

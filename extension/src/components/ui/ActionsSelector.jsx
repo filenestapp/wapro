@@ -161,7 +161,7 @@ const ActionsSelector = ({
                         : 'cursor-pointer'
                     } ${
                       isChecked
-                        ? 'bg-green-500 border-green-500 hover:bg-green-600 dark:hover:bg-green-700'
+                        ? 'bg-wa-green border-wa-green hover:bg-wa-green-dark'
                         : 'border-gray-300 dark:border-gray-600 hover:border-green-500 hover:bg-green-50 dark:hover:bg-green-900/20'
                     }`}
                   >

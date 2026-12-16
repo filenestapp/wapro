@@ -529,7 +529,7 @@ const KnowledgeBase = () => {
   ];
 
   return (
-    <div className="theme-grape flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9FF] dark:bg-gray-900">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 pb-4 pt-6">
         <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
           {t('lbTitle')}

@@ -184,14 +184,14 @@ class ErrorBoundary extends React.Component {
                   fontSize: '14px',
                   fontWeight: 500,
                   color: '#fff',
-                  background: '#25d366',
+                  background: '#5B3BEA',
                   border: 'none',
                   borderRadius: '8px',
                   cursor: 'pointer',
                   transition: 'background 0.15s',
                 }}
-                onMouseOver={(e) => e.target.style.background = '#1ebe5d'}
-                onMouseOut={(e) => e.target.style.background = '#25d366'}
+                onMouseOver={(e) => e.target.style.background = '#4A2BC9'}
+                onMouseOut={(e) => e.target.style.background = '#5B3BEA'}
               >
                 Reload Page
               </button>

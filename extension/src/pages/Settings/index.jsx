@@ -86,14 +86,14 @@ const Settings = ({ onPageChange }) => {
 
   if (settings.loading) {
     return (
-      <div className="theme-grape flex flex-1 items-center justify-center bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex flex-1 items-center justify-center bg-[#FAF9FF] dark:bg-gray-900">
         <Loader className="h-6 w-6 animate-spin text-wa-green" aria-label={t('loading')} />
       </div>
     );
   }
 
   return (
-    <div className="theme-grape relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6">
           <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('spTitle')}</h1>

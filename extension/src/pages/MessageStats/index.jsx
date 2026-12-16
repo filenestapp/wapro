@@ -87,7 +87,7 @@ const MessageStats = ({ onPageChange }) => {
   };
 
   return (
-    <div className="theme-grape min-h-0 flex-1 overflow-y-auto bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="min-h-0 flex-1 overflow-y-auto bg-[#FAF9FF] dark:bg-gray-900">
       <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-6">
         <header className="flex flex-wrap items-center gap-3">
           <h1 className="mr-auto text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('rpTitle')}</h1>

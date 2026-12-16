@@ -237,7 +237,7 @@ const MediaLibrary = () => {
   };
 
   return (
-    <div className="theme-grape min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
       {/* Header */}
       <MediaLibraryHeader
         stats={stats}

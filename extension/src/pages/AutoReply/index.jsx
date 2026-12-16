@@ -126,14 +126,14 @@ const AutoReply = ({ onPageChange }) => {
 
   if (rules.loading) {
     return (
-      <div className="theme-grape flex flex-1 items-center justify-center bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="flex flex-1 items-center justify-center bg-[#FAF9FF] dark:bg-gray-900">
         <Loader className="h-6 w-6 animate-spin text-wa-green" aria-label={t('loading')} />
       </div>
     );
   }
 
   return (
-    <div className="theme-grape relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-4xl flex-col gap-4 px-6 py-6">
           <header className="flex flex-wrap items-end gap-3">

@@ -335,7 +335,7 @@ const TemplateEditorModal = ({
                     <button
                       type="button"
                       onClick={() => addListRow(sectionIndex)}
-                      className="px-2 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700 transition-colors"
+                      className="px-2 py-1 text-xs bg-wa-green text-white rounded hover:bg-wa-green-dark transition-colors"
                     >
                       {t('addRow') || '+ Add Row'}
                     </button>
