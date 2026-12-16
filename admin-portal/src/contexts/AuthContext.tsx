@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import apiService from '../services/api';
+import apiService, { type RegisterWorkspaceRequest, type RegisterWorkspaceResponse } from '../services/api';
 
 interface User {
   id: number;
@@ -21,6 +21,7 @@ interface AuthContextType {
   permissions: string[];
   loading: boolean;
   login: (username: string, password: string, tenantCode?: string) => Promise<void>;
+  registerWorkspace: (data: RegisterWorkspaceRequest) => Promise<RegisterWorkspaceResponse>;
   logout: () => Promise<void>;
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
@@ -77,6 +78,24 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setPermissions(result.permissions);
   };
 
+  const registerWorkspace = async (data: RegisterWorkspaceRequest) => {
+    const result = await apiService.registerWorkspace(data);
+    apiService.setAuthToken(result.token);
+    // Remember the new workspace code so the next sign-in pre-fills it.
+    localStorage.setItem('admin_last_tenant_code', result.tenant.code);
+    try {
+      // The register response carries a reduced user object; load the full
+      // admin profile and permissions the same way a session restore does.
+      const session = await apiService.me();
+      setUser(session.user);
+      setPermissions(session.permissions);
+    } catch (error) {
+      apiService.clearAuth();
+      throw new Error('Your workspace was created, but signing in failed. Please sign in with your email and password.');
+    }
+    return result;
+  };
+
   const logout = async () => {
     try {
       await apiService.logout();
@@ -101,6 +120,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     permissions,
     loading,
     login,
+    registerWorkspace,
     logout,
     isAuthenticated: !!user,
     isSuperAdmin: !!user?.isSuperAdmin,
