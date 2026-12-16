@@ -112,14 +112,12 @@ func (s *aiAssistantService) AnalyzeAndDecide(ctx context.Context, req AIAssista
 		MaxTokens: openai.Int(int64(prompts.AIAssistantMaxTokens)),
 	}
 
-	// Debug logging
+	// Debug logging (metadata only; never log customer chat content or system prompts)
 	logger.Info("AI Assistant request params", map[string]interface{}{
 		"model":              s.model,
 		"maxTokens":          prompts.AIAssistantMaxTokens,
 		"systemPromptLength": len(systemPrompt),
 		"userMessageLength":  len(userMessage),
-		"systemPrompt":       systemPrompt,
-		"userMessage":        userMessage,
 	})
 
 	resp, err := s.client.Chat.Completions.New(ctx, params)

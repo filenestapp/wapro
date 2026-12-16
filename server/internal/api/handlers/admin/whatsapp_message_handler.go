@@ -3,6 +3,8 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -95,9 +97,13 @@ func (h *WhatsAppMessageHandler) Send(c *gin.Context) {
 		return
 	}
 
-	// 解析发送账号：请求指定优先，否则回退系统配置的默认发送账号
-	senderUserID, alternateUserIDs, err := h.resolveSender(c, req.UserID)
+	// 解析发送账号：请求指定优先，否则回退当前租户（或全局）配置的默认发送账号
+	senderUserID, alternateUserIDs, err := h.resolveSender(c, tenantID, req.UserID)
 	if err != nil {
+		if strings.Contains(err.Error(), "access denied") {
+			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Tenant access denied")
+			return
+		}
 		response.BadRequestError(c, err.Error())
 		return
 	}
@@ -117,9 +123,22 @@ func (h *WhatsAppMessageHandler) Send(c *gin.Context) {
 
 // resolveSender 解析发送账号：请求指定 userId 时直接使用，并以全部配置手机号查询出的
 // 账号作为备用；否则使用配置手机号中第一个能匹配到账号的手机号作为主账号，其余账号作为备用。
-func (h *WhatsAppMessageHandler) resolveSender(c *gin.Context, requestedUserID string) (string, string, error) {
-	configuredUserIDs := h.resolveConfiguredUserIDs(c)
+func (h *WhatsAppMessageHandler) resolveSender(c *gin.Context, tenantID *uint, requestedUserID string) (string, string, error) {
+	configuredUserIDs := h.resolveConfiguredUserIDs(c, tenantID)
 	if requestedUserID != "" {
+		if tenantID != nil {
+			parsedID, err := strconv.ParseUint(requestedUserID, 10, 64)
+			if err != nil || parsedID == 0 {
+				return "", "", errors.New("invalid userId")
+			}
+			belongs, err := h.adminContactService.WhatsAppUserBelongsToTenant(c.Request.Context(), uint(parsedID), *tenantID)
+			if err != nil {
+				return "", "", err
+			}
+			if !belongs {
+				return "", "", errors.New("tenant access denied for userId")
+			}
+		}
 		return requestedUserID, strings.Join(configuredUserIDs, ","), nil
 	}
 	if len(configuredUserIDs) == 0 {
@@ -138,11 +157,11 @@ func (h *WhatsAppMessageHandler) resolveSender(c *gin.Context, requestedUserID s
 
 // resolveConfiguredUserIDs 按配置顺序把 WHATSAPP_DEFAULT_SENDER_PHONES 中的手机号解析成账号 id，
 // 跳过未匹配到账号的手机号并按账号去重。
-func (h *WhatsAppMessageHandler) resolveConfiguredUserIDs(c *gin.Context) []string {
+func (h *WhatsAppMessageHandler) resolveConfiguredUserIDs(c *gin.Context, tenantID *uint) []string {
 	userIDs := make([]string, 0, len(h.whatsAppUserPhones))
 	seen := make(map[string]struct{}, len(h.whatsAppUserPhones))
 	for _, phone := range h.whatsAppUserPhones {
-		senderID, err := h.adminContactService.FindWhatsAppUserIDByPhone(c.Request.Context(), nil, phone)
+		senderID, err := h.adminContactService.FindWhatsAppUserIDByPhone(c.Request.Context(), tenantID, phone)
 		if err != nil {
 			continue
 		}

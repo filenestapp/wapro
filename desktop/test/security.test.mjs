@@ -19,7 +19,8 @@ test('remote WhatsApp content uses isolated and sandboxed preferences', async ()
   assert.match(mainSource, /webSecurity:\s*true/);
   assert.match(mainSource, /allowRunningInsecureContent:\s*false/);
   assert.match(mainSource, /setUserAgent\(CHROME_USER_AGENT\)/);
-  assert.match(mainSource, /devTools:\s*true/);
+  assert.match(mainSource, /function shouldAllowDevTools\(/);
+  assert.match(mainSource, /devTools:\s*shouldAllowDevTools\(\)/);
   assert.match(mainSource, /Toggle Developer Tools/);
   assert.match(mainSource, /Log WA Pro Panel Diagnostics/);
   assert.match(mainSource, /Toggle WA Pro Panel Developer Tools/);
@@ -77,9 +78,9 @@ test('automatic updates are production-only and use the bundled extension versio
   assert.match(updaterSource, /autoUpdater\.quitAndInstall/);
   assert.match(updaterSource, /bundled extension/i);
   assert.match(updaterSource, /UPDATE_REMINDER_INTERVAL_MS/);
-  assert.match(updaterSource, /Important WA Pro Update/);
-  assert.match(updaterSource, /WA Pro Update Required/);
-  assert.match(updaterSource, /Remind Me in 10 Minutes/);
+  assert.match(updaterSource, /WA Pro Update Available/);
+  assert.match(updaterSource, /WA Pro Update Ready/);
+  assert.match(updaterSource, /Later/);
   assert.match(updaterSource, /scheduleRestartReminder/);
   assert.match(updaterSource, /microsoft-store/);
   assert.match(updaterSource, /Updates for this build are installed by Microsoft Store/);

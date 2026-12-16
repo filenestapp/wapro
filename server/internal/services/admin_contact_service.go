@@ -59,6 +59,7 @@ type AdminContactPaginatedResult struct {
 type AdminContactService interface {
 	ListContacts(ctx context.Context, filter AdminContactFilter) (*AdminContactPaginatedResult, error)
 	FindWhatsAppUserIDByPhone(ctx context.Context, tenantID *uint, phone string) (*uint, error)
+	WhatsAppUserBelongsToTenant(ctx context.Context, userID uint, tenantID uint) (bool, error)
 	FindChatContactsByPhone(ctx context.Context, tenantID *uint, phone string) ([]models.CloudContact, error)
 	GetContactsByChatID(ctx context.Context, tenantID *uint, chatID string) ([]AdminContactContact, error)
 	GetContactByChatIDAndUserID(ctx context.Context, tenantID *uint, userID uint, chatID string) (*AdminContactContact, error)
@@ -299,6 +300,14 @@ func (s *adminContactService) FindWhatsAppUserIDByPhone(ctx context.Context, ten
 		return nil, err
 	}
 	return &user.ID, nil
+}
+
+func (s *adminContactService) WhatsAppUserBelongsToTenant(ctx context.Context, userID uint, tenantID uint) (bool, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND tenant_id = ?", userID, tenantID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (s *adminContactService) FindChatContactsByPhone(ctx context.Context, tenantID *uint, phone string) ([]models.CloudContact, error) {

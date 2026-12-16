@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const UPDATE_CHECK_DELAY_MS = 15_000;
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const UPDATE_REMINDER_INTERVAL_MS = 10 * 60 * 1000;
+const UPDATE_REMINDER_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 let mainWindowProvider = () => null;
 let updateChannel = 'development';
@@ -107,13 +107,13 @@ function scheduleRestartReminder() {
 function promptForUpdateRestart(info) {
   void queueUpdateDialog(async () => {
     const result = await showMessageWithResult({
-      type: 'warning',
-      title: 'WA Pro Update Required',
+      type: 'info',
+      title: 'WA Pro Update Ready',
       message: `WA Pro ${info.version} is ready to install.`,
       detail:
-        'This update includes the latest WA Pro extension. Restart now to ' +
-        'keep WA Pro compatible and up to date.',
-      buttons: ['Restart and Update Now', 'Remind Me in 10 Minutes'],
+        'This update includes the latest WA Pro extension and will be ' +
+        'installed automatically the next time you quit WA Pro.',
+      buttons: ['Restart and Update Now', 'Later'],
       defaultId: 0,
       cancelId: 1,
       noLink: true,
@@ -216,19 +216,19 @@ function initializeAutoUpdates({
   });
 
   autoUpdater.on('update-available', (info) => {
-    console.info(`WA Pro update ${info.version} is available.`);
+    console.info(`WA Pro update ${info.version} is available; downloading in background.`);
+    const wasManualCheck = manualCheckPending;
     manualCheckPending = false;
-    if (notifiedVersion !== info.version) {
+    if (wasManualCheck && notifiedVersion !== info.version) {
       notifiedVersion = info.version;
       void queueUpdateDialog(() =>
         showMessage({
-          type: 'warning',
-          title: 'Important WA Pro Update',
-          message: `A new WA Pro version ${info.version} is available.`,
+          type: 'info',
+          title: 'WA Pro Update Available',
+          message: `WA Pro ${info.version} is downloading in the background.`,
           detail:
-            'The update is downloading automatically. Keep WA Pro open; ' +
-            'you will be prompted to restart as soon as it is ready.',
-          buttons: ['Continue Download'],
+            'You can continue working; you will be prompted once the update is ready to install.',
+          buttons: ['OK'],
           defaultId: 0,
           noLink: true,
         })

@@ -4,23 +4,18 @@
 import { ExtensionMessage } from '../src/types/whatsapp';
 
 class WAPlusServiceWorker {
-  private keepAliveInterval: NodeJS.Timeout | null = null;
-
   constructor() {
     this.init();
   }
 
   private init(): void {
     this.setupEventListeners();
-    this.setupKeepAlive();
   }
 
   private setupEventListeners(): void {
     chrome.runtime.onInstalled.addListener(this.handleInstalled.bind(this));
-    chrome.action.onClicked.addListener(this.handleActionClick.bind(this));
     chrome.runtime.onMessage.addListener(this.handleMessage.bind(this));
     chrome.storage.onChanged.addListener(this.handleStorageChange.bind(this));
-    chrome.runtime.onStartup.addListener(this.handleStartup.bind(this));
   }
 
   private handleInstalled(details: chrome.runtime.InstalledDetails): void {
@@ -37,21 +32,6 @@ class WAPlusServiceWorker {
         }
       });
     }
-  }
-
-  private handleActionClick(tab: chrome.tabs.Tab): void {
-    if (!tab.id) return;
-    
-    // Send message to content script to toggle drawer
-    chrome.tabs.sendMessage(tab.id, {
-      type: 'TOGGLE_DRAWER'
-    }).catch(() => {
-      // If content script not loaded, inject it
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id! },
-        files: ['content/content.js']
-      });
-    });
   }
 
   private handleMessage = (
@@ -71,13 +51,6 @@ class WAPlusServiceWorker {
         
       case 'GET_TAB_INFO':
         this.handleGetTabInfo(sender, sendResponse);
-        break;
-        
-      case 'INJECT_SCRIPT':
-        return this.handleInjectScript(message, sender, sendResponse);
-        
-      case 'NOTIFY':
-        this.handleNotification(message);
         break;
         
       case 'CAPTURE_SCREENSHOT':
@@ -117,31 +90,6 @@ class WAPlusServiceWorker {
         id: sender.tab.id
       });
     }
-  }
-
-  private handleInjectScript(
-    message: ExtensionMessage, 
-    sender: chrome.runtime.MessageSender, 
-    sendResponse: (response: any) => void
-  ): boolean | void {
-    if (message.script && sender.tab && sender.tab.id !== undefined) {
-      chrome.scripting.executeScript({
-        target: { tabId: sender.tab.id },
-        func: message.script
-      }, (results) => {
-        sendResponse({ results });
-      });
-      return true;
-    }
-  }
-
-  private handleNotification(message: ExtensionMessage): void {
-    chrome.notifications.create({
-      type: 'basic',
-      iconUrl: 'assets/icon48.png',
-      title: message.title || 'WA Pro',
-      message: message.message || ''
-    });
   }
 
   private handleCaptureScreenshot(
@@ -198,22 +146,6 @@ class WAPlusServiceWorker {
         // No listeners, ignore
       });
     }
-  }
-
-  private handleStartup(): void {
-    this.setupKeepAlive();
-  }
-
-  private setupKeepAlive(): void {
-    // Clear existing interval if any
-    if (this.keepAliveInterval) {
-      clearInterval(this.keepAliveInterval);
-    }
-    
-    // Keep service worker alive
-    this.keepAliveInterval = setInterval(() => {
-      chrome.runtime.getPlatformInfo();
-    }, 20e3);
   }
 }
 

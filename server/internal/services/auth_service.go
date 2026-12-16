@@ -6,9 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -16,7 +20,10 @@ import (
 )
 
 var (
-	ErrInvalidToken = errors.New("invalid token")
+	ErrInvalidToken    = errors.New("invalid token")
+	ErrEmailExists     = errors.New("email already registered")
+	ErrWeakPassword    = errors.New("password must be at least 8 characters")
+	ErrTenantInactive  = errors.New("workspace is inactive")
 )
 
 type IdentifyUserRequest struct {
@@ -44,10 +51,63 @@ type AuthService struct {
 	userRepo           repositories.UserRepository
 	tenantRepo         repositories.TenantRepository
 	roleRepo           repositories.WhatsAppRoleRepository
+	adminUserRepo      *repositories.AdminUserRepository
+	adminSessionRepo   *repositories.AdminSessionRepository
+	billingService     BillingService
+	allowLegacyIdentify bool
 	jwtSecret          []byte
 	accessTokenExpiry  time.Duration
 	refreshTokenExpiry time.Duration
 	refreshThreshold   time.Duration
+}
+
+type SelfServeRegisterRequest struct {
+	Email         string `json:"email" binding:"required,email"`
+	Password      string `json:"password" binding:"required"`
+	DisplayName   string `json:"displayName"`
+	WorkspaceName string `json:"workspaceName"`
+	Locale        string `json:"locale"`
+}
+
+type SelfServeLoginRequest struct {
+	Email    string `json:"email" binding:"required,email"`
+	Password string `json:"password" binding:"required"`
+}
+
+type BindWhatsAppRequest struct {
+	ExternalID   string `json:"externalId" binding:"required"`
+	DisplayName  string `json:"displayName"`
+	Phone        string `json:"phone"`
+	Locale       string `json:"locale"`
+	ProfileImage string `json:"profileImage"`
+}
+
+type SelfServeAuthResult struct {
+	User         *models.User          `json:"user"`
+	Tenant       *models.Tenant        `json:"tenant"`
+	Token        string                `json:"token"`
+	RefreshToken string                `json:"refreshToken,omitempty"`
+	AdminToken   string                `json:"adminToken,omitempty"`
+	ExpiresAt    int64                 `json:"expiresAt"`
+	Permissions  *ExtensionPermissionSet `json:"permissions,omitempty"`
+	Subscription *SubscriptionSnapshot `json:"subscription,omitempty"`
+}
+
+func (s *AuthService) SetAdminRepositories(adminUserRepo *repositories.AdminUserRepository, adminSessionRepo *repositories.AdminSessionRepository) {
+	s.adminUserRepo = adminUserRepo
+	s.adminSessionRepo = adminSessionRepo
+}
+
+func (s *AuthService) SetBillingService(billing BillingService) {
+	s.billingService = billing
+}
+
+func (s *AuthService) SetAllowLegacyIdentify(allow bool) {
+	s.allowLegacyIdentify = allow
+}
+
+func (s *AuthService) AllowLegacyIdentify() bool {
+	return s.allowLegacyIdentify
 }
 
 func NewAuthService(userRepo repositories.UserRepository, tenantRepo repositories.TenantRepository, roleRepo repositories.WhatsAppRoleRepository, jwtSecret string, accessTokenExpiry, refreshTokenExpiry, refreshThreshold time.Duration) *AuthService {
@@ -184,6 +244,24 @@ func (s *AuthService) RefreshToken(tokenString string) (string, int64, bool, err
 		return "", 0, false, err
 	}
 
+	ctx := context.Background()
+	user, err := s.userRepo.FindByID(ctx, claims.UserID)
+	if err != nil {
+		return "", 0, false, ErrInvalidToken
+	}
+	if user.Status != "" && !strings.EqualFold(user.Status, "active") {
+		return "", 0, false, ErrInvalidToken
+	}
+	if claims.TenantID != user.TenantID {
+		return "", 0, false, ErrInvalidToken
+	}
+	if user.TenantID != 0 {
+		tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
+		if err != nil || !tenant.IsActive {
+			return "", 0, false, ErrInvalidToken
+		}
+	}
+
 	// Check if token should be refreshed
 	if !s.ShouldRefreshToken(claims) {
 		// Get original token expiry
@@ -239,13 +317,18 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, tokenString string)
 		return nil, nil, err
 	}
 
+	if user.Status != "" && !strings.EqualFold(user.Status, "active") {
+		return nil, nil, ErrInvalidToken
+	}
+
+	// Always enforce token/DB tenant consistency before allowing tenant_id == 0 unbound users
+	if claims.TenantID != user.TenantID {
+		return nil, nil, ErrInvalidToken
+	}
+
 	// 如果 tenantID 为 0，直接返回 nil tenant，不进行租户查找
 	if claims.TenantID == 0 {
 		return user, nil, nil
-	}
-
-	if claims.TenantID != user.TenantID {
-		return nil, nil, ErrInvalidToken
 	}
 
 	tenant, err := s.tenantRepo.FindByID(ctx, claims.TenantID)
@@ -254,6 +337,9 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, tokenString string)
 			return nil, nil, ErrInvalidToken
 		}
 		return nil, nil, err
+	}
+	if !tenant.IsActive {
+		return nil, nil, ErrInvalidToken
 	}
 
 	return user, tenant, nil
@@ -330,16 +416,346 @@ func (s *AuthService) PermissionsForUser(ctx context.Context, userID uint) (*Ext
 				}
 			}
 
-			return permissionSet, nil
+			return s.applySubscriptionEntitlements(ctx, user.TenantID, permissionSet), nil
 		}
 	}
 
 	// WhatsApp extension RBAC is role-based. If no WhatsApp role is assigned,
 	// legacy users.permissions must not restrict extension pages or operations.
-	return &ExtensionPermissionSet{
+	base := &ExtensionPermissionSet{
 		Pages:      defaultExtensionPages(),
 		Operations: defaultExtensionOperations(),
+	}
+	return s.applySubscriptionEntitlements(ctx, user.TenantID, base), nil
+}
+
+func (s *AuthService) applySubscriptionEntitlements(ctx context.Context, tenantID uint, perms *ExtensionPermissionSet) *ExtensionPermissionSet {
+	if perms == nil {
+		perms = &ExtensionPermissionSet{
+			Pages:      defaultExtensionPages(),
+			Operations: defaultExtensionOperations(),
+		}
+	}
+	if s.billingService == nil {
+		return perms
+	}
+	if tenantID == 0 {
+		guest := FreeGuestPermissionSet()
+		return &guest
+	}
+	snapshot, err := s.billingService.GetSubscriptionSnapshot(ctx, tenantID)
+	if err != nil || snapshot == nil {
+		return perms
+	}
+	filteredPages := make(map[string]bool, len(snapshot.Pages))
+	for k, allowedByPlan := range snapshot.Pages {
+		roleAllowed, hasRoleKey := perms.Pages[k]
+		if !hasRoleKey {
+			roleAllowed = true
+		}
+		filteredPages[k] = allowedByPlan && roleAllowed
+	}
+	filteredOps := make(map[string]bool, len(snapshot.Operations))
+	for k, allowedByPlan := range snapshot.Operations {
+		roleAllowed, hasRoleKey := perms.Operations[k]
+		if !hasRoleKey {
+			roleAllowed = true
+		}
+		filteredOps[k] = allowedByPlan && roleAllowed
+	}
+	return &ExtensionPermissionSet{
+		Pages:      filteredPages,
+		Operations: filteredOps,
+	}
+}
+
+// RegisterSelfServe creates a new workspace tenant, owner admin account, user account, and trial subscription.
+func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegisterRequest) (*SelfServeAuthResult, error) {
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if email == "" {
+		return nil, errors.New("email is required")
+	}
+	if len(req.Password) < 8 {
+		return nil, ErrWeakPassword
+	}
+
+	if existing, err := s.userRepo.FindByEmail(ctx, email); err == nil && existing != nil {
+		return nil, ErrEmailExists
+	}
+	if s.adminUserRepo != nil {
+		if existingAdmin, err := s.adminUserRepo.FindByEmail(ctx, email); err == nil && existingAdmin != nil {
+			return nil, ErrEmailExists
+		}
+		if existingAdminByUsername, err := s.adminUserRepo.FindByUsername(ctx, email); err == nil && existingAdminByUsername != nil {
+			return nil, ErrEmailExists
+		}
+	}
+
+	passwordHashBytes, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	passwordHash := string(passwordHashBytes)
+
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == "" {
+		displayName = strings.Split(email, "@")[0]
+	}
+	workspaceName := strings.TrimSpace(req.WorkspaceName)
+	if workspaceName == "" {
+		workspaceName = displayName + "'s Workspace"
+	}
+	locale := strings.TrimSpace(req.Locale)
+	if locale == "" {
+		locale = "en"
+	}
+
+	tenantCode, err := s.generateUniqueTenantCode(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	tenant := &models.Tenant{
+		ExternalID:   "ws-" + tenantCode,
+		Code:         tenantCode,
+		Name:         workspaceName,
+		Locale:       locale,
+		IsActive:     true,
+		BillingEmail: email,
+	}
+	if err := s.tenantRepo.Create(ctx, tenant); err != nil {
+		return nil, err
+	}
+
+	var adminToken string
+	if s.adminUserRepo != nil {
+		adminUser := &models.AdminUser{
+			TenantID:     &tenant.ID,
+			Username:     email,
+			Email:        email,
+			PasswordHash: passwordHash,
+			DisplayName:  displayName,
+			Role:         "admin",
+			IsSuperAdmin: false,
+			IsActive:     true,
+		}
+		if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
+			return nil, err
+		}
+		tenant.AdminUserID = &adminUser.ID
+		_ = s.tenantRepo.Update(ctx, tenant)
+
+		if s.adminSessionRepo != nil {
+			if tok, tokErr := s.GenerateRandomToken(); tokErr == nil {
+				session := &models.AdminSession{
+					AdminUserID: adminUser.ID,
+					Token:       tok,
+					ExpiresAt:   time.Now().Add(24 * time.Hour),
+					IsActive:    true,
+				}
+				if s.adminSessionRepo.Create(ctx, session) == nil {
+					adminToken = tok
+				}
+			}
+		}
+	}
+
+	now := time.Now().UTC()
+	user := &models.User{
+		TenantID:    tenant.ID,
+		ExternalID:  "acct:" + uuid.NewString(),
+		Email:       email,
+		Password:    passwordHash,
+		Role:        "owner",
+		DisplayName: displayName,
+		Locale:      locale,
+		Status:      "active",
+		LastLoginAt: &now,
+	}
+	if err := s.userRepo.Create(ctx, user); err != nil {
+		return nil, err
+	}
+
+	if s.billingService != nil {
+		if _, err := s.billingService.EnsureTenantSubscription(ctx, tenant.ID, true); err != nil {
+			return nil, err
+		}
+	}
+
+	res, err := s.buildSelfServeAuthResult(ctx, user, tenant)
+	if err != nil {
+		return nil, err
+	}
+	res.AdminToken = adminToken
+	return res, nil
+}
+
+// LoginWithEmail authenticates a workspace user via email & password.
+func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string) (*SelfServeAuthResult, error) {
+	normalized := strings.ToLower(strings.TrimSpace(email))
+	if normalized == "" || password == "" {
+		return nil, ErrInvalidCredentials
+	}
+	user, err := s.userRepo.FindByEmail(ctx, normalized)
+	if err != nil || user == nil {
+		return nil, ErrInvalidCredentials
+	}
+	if user.Status != "" && !strings.EqualFold(user.Status, "active") {
+		return nil, ErrInvalidCredentials
+	}
+	if user.Password == "" || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if user.TenantID == 0 {
+		return nil, ErrInvalidCredentials
+	}
+	tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
+	if err != nil || tenant == nil || !tenant.IsActive {
+		return nil, ErrTenantInactive
+	}
+
+	now := time.Now().UTC()
+	user.LastLoginAt = &now
+	_ = s.userRepo.Update(ctx, user)
+
+	return s.buildSelfServeAuthResult(ctx, user, tenant)
+}
+
+// BindWhatsAppAccount binds a WhatsApp identity to the authenticated user's workspace within seat limits.
+func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req BindWhatsAppRequest) (*SelfServeAuthResult, error) {
+	extID := strings.TrimSpace(req.ExternalID)
+	if extID == "" {
+		return nil, errors.New("externalId is required")
+	}
+
+	user, err := s.userRepo.FindByID(ctx, userID)
+	if err != nil || user == nil {
+		return nil, ErrUserNotFound
+	}
+	if user.TenantID == 0 {
+		return nil, errors.New("please sign in to a workspace first")
+	}
+	tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
+	if err != nil || tenant == nil || !tenant.IsActive {
+		return nil, ErrTenantInactive
+	}
+
+	// Case 1: Already bound to this WhatsApp JID
+	if user.ExternalID == extID {
+		s.applyWhatsAppProfileUpdates(user, req)
+		if err := s.userRepo.Update(ctx, user); err != nil {
+			return nil, err
+		}
+		return s.buildSelfServeAuthResult(ctx, user, tenant)
+	}
+
+	// Check if this WhatsApp JID already exists as a seat in the same tenant
+	if existingSeat, findErr := s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID); findErr == nil && existingSeat != nil {
+		s.applyWhatsAppProfileUpdates(existingSeat, req)
+		if err := s.userRepo.Update(ctx, existingSeat); err != nil {
+			return nil, err
+		}
+		return s.buildSelfServeAuthResult(ctx, existingSeat, tenant)
+	}
+
+	// Check seat limit before binding a new WhatsApp number
+	if s.billingService != nil {
+		snapshot, snapErr := s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID)
+		if snapErr == nil && snapshot != nil {
+			if snapshot.SeatsUsed >= int64(snapshot.SeatLimit) {
+				return nil, ErrSeatLimitReached
+			}
+		}
+	}
+
+	// Case 2: Account placeholder (acct:...) claims its first WhatsApp seat directly
+	if strings.HasPrefix(user.ExternalID, "acct:") || user.ExternalID == "" {
+		user.ExternalID = extID
+		s.applyWhatsAppProfileUpdates(user, req)
+		if err := s.userRepo.Update(ctx, user); err != nil {
+			return nil, err
+		}
+		return s.buildSelfServeAuthResult(ctx, user, tenant)
+	}
+
+	// Case 3: Multi-seat workspace user binds an additional WhatsApp account
+	seatUser := &models.User{
+		TenantID:     tenant.ID,
+		ExternalID:   extID,
+		Role:         "user",
+		DisplayName:  strings.TrimSpace(req.DisplayName),
+		Phone:        strings.TrimSpace(req.Phone),
+		Locale:       strings.TrimSpace(req.Locale),
+		ProfileImage: strings.TrimSpace(req.ProfileImage),
+		Status:       "active",
+	}
+	if err := s.userRepo.Create(ctx, seatUser); err != nil {
+		return nil, err
+	}
+	return s.buildSelfServeAuthResult(ctx, seatUser, tenant)
+}
+
+func (s *AuthService) applyWhatsAppProfileUpdates(user *models.User, req BindWhatsAppRequest) {
+	if v := strings.TrimSpace(req.DisplayName); v != "" {
+		user.DisplayName = v
+	}
+	if v := strings.TrimSpace(req.Phone); v != "" {
+		user.Phone = v
+	}
+	if v := strings.TrimSpace(req.Locale); v != "" {
+		user.Locale = v
+	}
+	if v := strings.TrimSpace(req.ProfileImage); v != "" {
+		user.ProfileImage = v
+	}
+}
+
+func (s *AuthService) buildSelfServeAuthResult(ctx context.Context, user *models.User, tenant *models.Tenant) (*SelfServeAuthResult, error) {
+	token, expiresAt, err := s.GenerateTokenWithExpiry(user.ID, tenant.ID)
+	if err != nil {
+		return nil, err
+	}
+	refreshToken, err := s.GenerateRefreshToken(user.ID, tenant.ID)
+	if err != nil {
+		return nil, err
+	}
+	perms, err := s.PermissionsForUser(ctx, user.ID)
+	if err != nil {
+		guest := FreeGuestPermissionSet()
+		perms = &guest
+	}
+	var snapshot *SubscriptionSnapshot
+	if s.billingService != nil {
+		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID)
+	}
+	return &SelfServeAuthResult{
+		User:         user,
+		Tenant:       tenant,
+		Token:        token,
+		RefreshToken: refreshToken,
+		ExpiresAt:    expiresAt,
+		Permissions:  perms,
+		Subscription: snapshot,
 	}, nil
+}
+
+func (s *AuthService) generateUniqueTenantCode(ctx context.Context) (string, error) {
+	const maxAttempts = 5
+	for i := 0; i < maxAttempts; i++ {
+		buf := make([]byte, 4)
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		code := hex.EncodeToString(buf)
+		_, err := s.tenantRepo.FindByCode(ctx, code)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return code, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("failed to generate unique tenant code after %d attempts", maxAttempts)
 }
 
 // GetUserByID 根据ID获取用户
@@ -387,6 +803,9 @@ func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode 
 	tenant, err := s.tenantRepo.FindByCode(ctx, tenantCode)
 	if err != nil {
 		return nil, errors.New("tenant not found")
+	}
+	if !tenant.IsActive {
+		return nil, errors.New("tenant is inactive")
 	}
 
 	// 查找用户

@@ -53,11 +53,12 @@ func (h *LogHandler) ListLogs(c *gin.Context) {
 		Keyword: c.Query("keyword"),
 	}
 
-	// Parse tenantId
-	if tenantIDStr := c.Query("tenantId"); tenantIDStr != "" {
-		if tenantID, err := strconv.ParseUint(tenantIDStr, 10, 32); err == nil {
-			filter.TenantID = uint(tenantID)
-		}
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	if scopedTenantID != nil {
+		filter.TenantID = *scopedTenantID
 	}
 
 	// Parse userId
@@ -135,6 +136,9 @@ func (h *LogHandler) GetLog(c *gin.Context) {
 		response.Error(c, http.StatusNotFound, http.StatusNotFound, err.Error())
 		return
 	}
+	if !ensureTenantAccess(c, log.TenantID) {
+		return
+	}
 
 	response.Success(c, log)
 }
@@ -156,26 +160,8 @@ func (h *LogHandler) GetLog(c *gin.Context) {
 func (h *LogHandler) GetErrorStatistics(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	// Parse tenantId
-	tenantIDStr := c.Query("tenantId")
-	if tenantIDStr == "" {
-		// If no tenantId is provided, try to get from context
-		if tenantID, exists := c.Get(string(middleware.TenantContextKey)); exists {
-			if tid, ok := tenantID.(uint); ok {
-				// Use tenant ID from context
-				tenantIDStr = strconv.FormatUint(uint64(tid), 10)
-			}
-		}
-	}
-
-	if tenantIDStr == "" {
-		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, "Tenant ID is required")
-		return
-	}
-
-	tenantID, err := strconv.ParseUint(tenantIDStr, 10, 32)
-	if err != nil {
-		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, err.Error())
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
 		return
 	}
 
@@ -183,7 +169,7 @@ func (h *LogHandler) GetErrorStatistics(c *gin.Context) {
 	hours, _ := strconv.Atoi(c.DefaultQuery("hours", "24"))
 
 	// Get statistics
-	stats, err := h.logService.GetErrorStatistics(ctx, uint(tenantID), hours)
+	stats, err := h.logService.GetErrorStatistics(ctx, tenantID, hours)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, err.Error())
 		return
@@ -206,6 +192,10 @@ func (h *LogHandler) GetErrorStatistics(c *gin.Context) {
 // @Security BearerAuth
 // @Router /admin/logs/cleanup [post]
 func (h *LogHandler) CleanupOldLogs(c *gin.Context) {
+	if scope, ok := middleware.GetAdminScope(c); !ok || !scope.IsSuperAdmin {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Only super admin can cleanup logs")
+		return
+	}
 	ctx := c.Request.Context()
 
 	// Parse retention days

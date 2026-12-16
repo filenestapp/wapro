@@ -114,8 +114,14 @@ func CanAdminAccessTenant(c *gin.Context, tenantID uint) bool {
 
 func ApplyAdminTenantScope(c *gin.Context, query *gorm.DB, column string) *gorm.DB {
 	scope, ok := GetAdminScope(c)
-	if !ok || scope.IsSuperAdmin || scope.TenantID == nil {
+	if !ok {
+		return query.Where("1 = 0")
+	}
+	if scope.IsSuperAdmin {
 		return query
+	}
+	if scope.TenantID == nil {
+		return query.Where("1 = 0")
 	}
 	return query.Where(column+" = ?", *scope.TenantID)
 }

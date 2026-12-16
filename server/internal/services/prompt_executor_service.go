@@ -78,7 +78,7 @@ func (s *PromptExecutorServiceImpl) ExecutePrompt(ctx context.Context, promptNam
 			"error":      err.Error(),
 		}))
 		if prompts.IsNoPromptTextError(err) {
-			return nil, fmt.Errorf("no_data: No accident or driver data found in text")
+			return nil, fmt.Errorf("no_data: No matching data found in text")
 		}
 		return nil, fmt.Errorf("prompt execution failed: %w", err)
 	}
@@ -86,14 +86,12 @@ func (s *PromptExecutorServiceImpl) ExecutePrompt(ctx context.Context, promptNam
 		"durationMs":         time.Since(stepStartedAt).Milliseconds(),
 		"systemPromptLength": len(systemPrompt),
 		"userPromptLength":   len(userPrompt),
-		"userPromptPreview":  truncateForLog(userPrompt, 500),
 	}))
 
 	stepStartedAt = time.Now()
 	logger.WithContext(ctx).Info("Calling AI for prompt execution", mergeLogFields(fields, map[string]interface{}{
 		"systemPromptLength": len(systemPrompt),
 		"userPromptLength":   len(userPrompt),
-		"userPromptPreview":  truncateForLog(userPrompt, 500),
 	}))
 	result, err := s.aiPromptService.ExecutePromptWithMessagesStream(ctx, systemPrompt, userPrompt)
 	if err != nil {

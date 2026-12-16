@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/google/uuid"
 )
 
 // S3StorageService handles file uploads to S3-compatible storage
@@ -137,10 +138,16 @@ func (s *S3StorageService) UploadFile(ctx context.Context, file *multipart.FileH
 	}
 	defer src.Close()
 
-	// Generate unique file key
-	fileExt := filepath.Ext(file.Filename)
-	fileName := file.Filename
-	fileKey := fmt.Sprintf("%s/%s%s", folder, fileName, fileExt)
+	// Generate unique file key without duplicating extension
+	fileName := filepath.Base(file.Filename)
+	if fileName == "." || fileName == "/" || fileName == "" {
+		fileName = "upload"
+	}
+	cleanFolder := strings.Trim(folder, "/")
+	if cleanFolder == "" {
+		cleanFolder = "uploads"
+	}
+	fileKey := fmt.Sprintf("%s/%s-%s", cleanFolder, uuid.NewString()[:8], fileName)
 
 	// Get file content type
 	contentType := file.Header.Get("Content-Type")

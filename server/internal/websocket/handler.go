@@ -616,6 +616,13 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		return
 	}
 
+	targetUserID := strings.TrimSpace(request.UserID)
+	authenticatedUserID := fmt.Sprintf("%d", adminUser.ID)
+	if targetUserID != authenticatedUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: cannot send commands to another user"})
+		return
+	}
+
 	// CRITICAL: Normalize chatId if present in params to decode URL-encoded characters
 	// This handles cases where chatId comes in as "6586424504%40c.us" instead of "6586424504@c.us"
 	if request.Params != nil {
@@ -633,10 +640,6 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		}
 	}
 
-	// Log raw request body for debugging
-	rawBody, _ := c.GetRawData()
-	log.Printf("[WebSocket] Raw request body: %s", string(rawBody))
-
 	// Construct WebSocket request for bidirectional communication
 	action := "POST:/whatsapp/cmd"
 	params := map[string]interface{}{
@@ -645,12 +648,8 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		"params":    request.Params,
 	}
 
-	// Log params with detail for debugging
-	paramsJSON, _ := json.Marshal(params)
-	log.Printf("[WebSocket] Params being sent to extension: %s", string(paramsJSON))
-
-	log.Printf("[WebSocket] Admin %d sending WhatsApp command to user %s: %s.%s (params: %d keys)",
-		adminUser.ID, request.UserID, request.Namespace, request.Function, len(request.Params))
+	log.Printf("[WebSocket] User %d sending WhatsApp command to self (%s): %s.%s (params: %d keys)",
+		adminUser.ID, targetUserID, request.Namespace, request.Function, len(request.Params))
 
 	// CRITICAL: Check if user has active WebSocket connection before sending command
 	// This prevents 30-second timeout when user is offline
@@ -715,8 +714,12 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	}
 
 	targetUserID := strings.TrimSpace(request.UserID)
+	authenticatedUserID := fmt.Sprintf("%d", requestingUser.ID)
 	if targetUserID == "" {
-		targetUserID = fmt.Sprintf("%d", requestingUser.ID)
+		targetUserID = authenticatedUserID
+	} else if targetUserID != authenticatedUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: cannot push tasks to another user"})
+		return
 	}
 
 	title, _ := request.Task["title"].(string)

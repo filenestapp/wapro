@@ -13,6 +13,7 @@ type TenantRepository interface {
 	FindByCode(ctx context.Context, code string) (*models.Tenant, error)
 	FindByID(ctx context.Context, id uint) (*models.Tenant, error)
 	Create(ctx context.Context, tenant *models.Tenant) error
+	Update(ctx context.Context, tenant *models.Tenant) error
 }
 
 type tenantRepository struct {
@@ -52,4 +53,8 @@ func (r *tenantRepository) FindByID(ctx context.Context, id uint) (*models.Tenan
 
 func (r *tenantRepository) Create(ctx context.Context, tenant *models.Tenant) error {
 	return r.db.WithContext(ctx).Create(tenant).Error
+}
+
+func (r *tenantRepository) Update(ctx context.Context, tenant *models.Tenant) error {
+	return r.db.WithContext(ctx).Save(tenant).Error
 }

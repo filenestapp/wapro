@@ -55,6 +55,13 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.WhatsAppMessageTask{},
 		&models.WhatsAppMessageTaskFailure{},
 
+		// Commercialization & Stripe billing models
+		&models.Plan{},
+		&models.Subscription{},
+		&models.UsagePeriod{},
+		&models.UsageLedger{},
+		&models.BillingEvent{},
+
 		// Legacy models
 		&models.Log{},
 		&models.CustomTag{},

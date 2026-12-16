@@ -27,7 +27,14 @@ func (h *AdminSettingHandler) ListSettings(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
 	search := c.Query("search")
-	tenantID := c.Query("tenantId")
+	scopedTenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	tenantID := ""
+	if scopedTenantID != nil {
+		tenantID = strconv.FormatUint(uint64(*scopedTenantID), 10)
+	}
 
 	if page < 1 {
 		page = 1
@@ -58,12 +65,28 @@ func (h *AdminSettingHandler) GetSetting(c *gin.Context) {
 		response.NotFoundError(c, h.t(c, "error.setting.notFound"))
 		return
 	}
+	if !ensureTenantAccess(c, setting.TenantID) {
+		return
+	}
 
 	response.Success(c, setting)
 }
 
 func (h *AdminSettingHandler) DeleteSetting(c *gin.Context) {
 	key := c.Param("key")
+
+	setting, err := h.service.GetSetting(c.Request.Context(), key)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.setting.getFailed"), err)
+		return
+	}
+	if setting == nil {
+		response.NotFoundError(c, h.t(c, "error.setting.notFound"))
+		return
+	}
+	if !ensureTenantAccess(c, setting.TenantID) {
+		return
+	}
 
 	if err := h.service.DeleteSetting(c.Request.Context(), key); err != nil {
 		response.InternalServerError(c, h.t(c, "error.setting.deleteFailed"), err)

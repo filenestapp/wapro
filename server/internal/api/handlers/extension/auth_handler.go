@@ -1,6 +1,9 @@
 package extension
 
 import (
+	"errors"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
@@ -59,6 +62,30 @@ func (h *AuthHandler) Identify(c *gin.Context) {
 		return
 	}
 
+	if h.auth == nil || !h.auth.AllowLegacyIdentify() {
+		guest := services.FreeGuestPermissionSet()
+		response.Success(c, gin.H{
+			"guest":        true,
+			"requiresAuth": true,
+			"plan":         services.PlanCodeFree,
+			"user": identifyUserResponse{
+				ExternalID:  payload.User.ID,
+				ID:          0,
+				DisplayName: payload.User.Name,
+				Phone:       payload.User.Phone,
+				Locale:      payload.User.Locale,
+				Role:        "guest",
+			},
+			"permissions": map[string]any{
+				"pages":      guest.Pages,
+				"operations": guest.Operations,
+			},
+			"token":     "",
+			"expiresAt": 0,
+		})
+		return
+	}
+
 	result, err := h.auth.IdentifyUser(c.Request.Context(), services.IdentifyUserRequest{
 		ExternalID:   payload.User.ID,
 		DisplayName:  payload.User.Name,
@@ -97,6 +124,118 @@ func (h *AuthHandler) Identify(c *gin.Context) {
 	}
 
 	response.Success(c, resp)
+}
+
+func (h *AuthHandler) Register(c *gin.Context) {
+	var req services.SelfServeRegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	res, err := h.auth.RegisterSelfServe(c.Request.Context(), req)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrEmailExists):
+			response.Error(c, http.StatusConflict, http.StatusConflict, "Email is already registered")
+		case errors.Is(err, services.ErrWeakPassword):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
+		}
+		return
+	}
+
+	response.Success(c, formatSelfServeAuthResponse(res))
+}
+
+func (h *AuthHandler) Login(c *gin.Context) {
+	var req services.SelfServeLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	res, err := h.auth.LoginWithEmail(c.Request.Context(), req.Email, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrInvalidCredentials):
+			response.UnauthorizedError(c, "Invalid email or password")
+		case errors.Is(err, services.ErrTenantInactive):
+			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Workspace is inactive")
+		default:
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
+		}
+		return
+	}
+
+	response.Success(c, formatSelfServeAuthResponse(res))
+}
+
+func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
+	var req services.BindWhatsAppRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	res, err := h.auth.BindWhatsAppAccount(c.Request.Context(), user.ID, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrSeatLimitReached):
+			c.JSON(http.StatusPaymentRequired, gin.H{
+				"code":    "SEAT_LIMIT_REACHED",
+				"message": "WhatsApp seat limit reached for your current plan. Please upgrade to add more accounts.",
+			})
+		case errors.Is(err, services.ErrTenantInactive):
+			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Workspace is inactive")
+		default:
+			response.BadRequestError(c, err.Error())
+		}
+		return
+	}
+
+	response.Success(c, formatSelfServeAuthResponse(res))
+}
+
+func formatSelfServeAuthResponse(res *services.SelfServeAuthResult) gin.H {
+	payload := gin.H{
+		"user": gin.H{
+			"id":          res.User.ID,
+			"externalId":  res.User.ExternalID,
+			"email":       res.User.Email,
+			"displayName": res.User.DisplayName,
+			"phone":       res.User.Phone,
+			"locale":      res.User.Locale,
+			"role":        res.User.Role,
+		},
+		"tenant": tenantResponse{
+			ID:   res.Tenant.ID,
+			Code: res.Tenant.Code,
+			Name: res.Tenant.Name,
+		},
+		"token":        res.Token,
+		"refreshToken": res.RefreshToken,
+		"expiresAt":    res.ExpiresAt,
+	}
+	if res.AdminToken != "" {
+		payload["adminToken"] = res.AdminToken
+	}
+	if res.Permissions != nil {
+		payload["permissions"] = map[string]any{
+			"pages":      res.Permissions.Pages,
+			"operations": res.Permissions.Operations,
+		}
+	}
+	if res.Subscription != nil {
+		payload["subscription"] = res.Subscription
+	}
+	return payload
 }
 
 func (h *AuthHandler) Permissions(c *gin.Context) {

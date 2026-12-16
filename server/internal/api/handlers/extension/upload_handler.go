@@ -1,15 +1,25 @@
 package extension
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+	"gorm.io/gorm"
+)
+
+const (
+	maxUploadFileSizeBytes   int64 = 50 * 1024 * 1024 // 50 MiB
+	maxPresignedExpirySecond int   = 24 * 3600        // 24 hours
 )
 
 // UploadHandler handles file upload operations
@@ -67,6 +77,10 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, "error.upload.noFile")
 		return
 	}
+	if file.Size > maxUploadFileSizeBytes {
+		response.Error(c, http.StatusRequestEntityTooLarge, http.StatusRequestEntityTooLarge, "File exceeds maximum allowed size")
+		return
+	}
 
 	// Calculate checksum if not provided
 	var checksum string
@@ -80,25 +94,20 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 		}
 	}
 
-	// Set default folder if not provided
-	folder := req.Folder
-	if folder == "" {
-		folder = "uploads"
+	// Scope folder to tenant & user and block traversal / protected prefixes
+	folder, err := buildScopedUploadFolder(user, req.Folder)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, err.Error())
+		return
 	}
-
-	// Upload file with deduplication
-	fmt.Printf("DEBUG UPLOAD: Starting upload - UserID: %d, FileName: %s, Checksum: %s, Folder: %s\n", user.ID, file.Filename, checksum, folder)
 
 	result, err := h.fileUploadService.UploadFileWithChecksum(c.Request.Context(), user, file, checksum, folder)
 	if err != nil {
-		// Log detailed error for debugging
-		fmt.Printf("DEBUG UPLOAD: Upload failed - Error: %v\n", err)
 		log.Printf("Upload with checksum failed - User: %d, File: %s, Error: %v", user.ID, file.Filename, err)
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.failed")
 		return
 	}
 
-	fmt.Printf("DEBUG UPLOAD: Upload successful - FileKey: %s, URL: %s\n", result.FileKey, result.FileURL)
 	response.Success(c, result)
 }
 
@@ -115,6 +124,11 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /api/upload/multiple [post]
 func (h *UploadHandler) UploadMultipleFiles(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
 	var req UploadRequest
 	if err := c.ShouldBind(&req); err != nil {
 		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, "error.validation.failed")
@@ -134,20 +148,24 @@ func (h *UploadHandler) UploadMultipleFiles(c *gin.Context) {
 		return
 	}
 
-	// Set default folder if not provided
-	folder := req.Folder
-	if folder == "" {
-		folder = "uploads"
+	folder, err := buildScopedUploadFolder(user, req.Folder)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	// Upload all files
 	results := make([]*services.UploadFileResponse, 0, len(files))
-	errors := make([]string, 0)
+	uploadErrors := make([]string, 0)
 
 	for _, file := range files {
+		if file.Size > maxUploadFileSizeBytes {
+			uploadErrors = append(uploadErrors, fmt.Sprintf("%s: exceeds maximum file size", file.Filename))
+			continue
+		}
 		result, err := h.storageService.UploadFile(c.Request.Context(), file, folder)
 		if err != nil {
-			errors = append(errors, err.Error())
+			uploadErrors = append(uploadErrors, err.Error())
 			continue
 		}
 		results = append(results, result)
@@ -157,8 +175,8 @@ func (h *UploadHandler) UploadMultipleFiles(c *gin.Context) {
 		"files":   results,
 		"total":   len(files),
 		"success": len(results),
-		"failed":  len(errors),
-		"errors":  errors,
+		"failed":  len(uploadErrors),
+		"errors":  uploadErrors,
 	})
 }
 
@@ -174,6 +192,11 @@ func (h *UploadHandler) UploadMultipleFiles(c *gin.Context) {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /api/upload [delete]
 func (h *UploadHandler) DeleteFile(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
 	var req struct {
 		FileKey string `json:"fileKey" binding:"required"`
 	}
@@ -183,8 +206,33 @@ func (h *UploadHandler) DeleteFile(c *gin.Context) {
 		return
 	}
 
-	err := h.storageService.DeleteFile(c.Request.Context(), req.FileKey)
-	if err != nil {
+	cleanKey, ok := sanitizeFileKey(req.FileKey)
+	if !ok {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Forbidden file key")
+		return
+	}
+
+	// Prefer DB-tracked ownership deletion; allow prefix-owned files (e.g. /multiple) when owned by this user.
+	if h.fileUploadService != nil {
+		err := h.fileUploadService.DeleteFile(c.Request.Context(), user.ID, cleanKey)
+		if err == nil {
+			response.Success(c, gin.H{
+				"message": "File deleted successfully",
+			})
+			return
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.deleteFailed")
+			return
+		}
+	}
+
+	if !isScopedUserFileKey(user, cleanKey) {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Forbidden: you do not own this file")
+		return
+	}
+
+	if err := h.storageService.DeleteFile(c.Request.Context(), cleanKey); err != nil {
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.deleteFailed")
 		return
 	}
@@ -206,9 +254,14 @@ func (h *UploadHandler) DeleteFile(c *gin.Context) {
 // @Failure 500 {object} response.ErrorResponse
 // @Router /api/upload/presigned-url [post]
 func (h *UploadHandler) GetPresignedURL(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+
 	var req struct {
 		FileKey    string `json:"fileKey" binding:"required"`
-		Expiration int    `json:"expiration"` // in seconds, default 3600 (1 hour)
+		Expiration int    `json:"expiration"` // in seconds, default 3600 (1 hour), max 86400
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -216,12 +269,32 @@ func (h *UploadHandler) GetPresignedURL(c *gin.Context) {
 		return
 	}
 
+	cleanKey, ok := sanitizeFileKey(req.FileKey)
+	if !ok {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Forbidden: you do not own this file")
+		return
+	}
+
+	owned := isScopedUserFileKey(user, cleanKey)
+	if !owned && h.fileUploadService != nil {
+		if hasFile, lookupErr := h.fileUploadService.HasUserFile(c.Request.Context(), user.ID, cleanKey); lookupErr == nil && hasFile {
+			owned = true
+		}
+	}
+	if !owned {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Forbidden: you do not own this file")
+		return
+	}
+
 	if req.Expiration <= 0 {
 		req.Expiration = 3600 // default 1 hour
 	}
+	if req.Expiration > maxPresignedExpirySecond {
+		req.Expiration = maxPresignedExpirySecond
+	}
 
 	// Generate presigned URL
-	url, err := h.storageService.GetPresignedURL(c.Request.Context(), req.FileKey,
+	url, err := h.storageService.GetPresignedURL(c.Request.Context(), cleanKey,
 		time.Duration(req.Expiration)*time.Second)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.presignedURLFailed")
@@ -273,4 +346,54 @@ func (h *UploadHandler) GetFileByChecksum(c *gin.Context) {
 	}
 
 	response.Success(c, file)
+}
+
+func buildScopedUploadFolder(user *models.User, rawFolder string) (string, error) {
+	if user == nil {
+		return "", errors.New("user is required")
+	}
+	trimmed := strings.TrimSpace(strings.ReplaceAll(rawFolder, "\\", "/"))
+	if trimmed == "" {
+		trimmed = "uploads"
+	}
+	trimmed = strings.Trim(trimmed, "/")
+	if strings.Contains(trimmed, "..") || strings.HasPrefix(strings.ToLower(trimmed), "desktop-updates") {
+		return "", errors.New("invalid upload folder")
+	}
+
+	clean := path.Clean("/" + trimmed)
+	clean = strings.TrimPrefix(clean, "/")
+	if clean == "" || clean == "." {
+		clean = "uploads"
+	}
+	if strings.HasPrefix(strings.ToLower(clean), "desktop-updates") {
+		return "", errors.New("invalid upload folder")
+	}
+
+	return fmt.Sprintf("tenants/%d/users/%d/%s", user.TenantID, user.ID, clean), nil
+}
+
+func sanitizeFileKey(rawKey string) (string, bool) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(rawKey, "\\", "/"))
+	trimmed = strings.TrimPrefix(trimmed, "/")
+	if trimmed == "" || strings.Contains(trimmed, "..") {
+		return "", false
+	}
+	clean := path.Clean("/" + trimmed)
+	clean = strings.TrimPrefix(clean, "/")
+	if clean == "" || clean == "." {
+		return "", false
+	}
+	if strings.HasPrefix(strings.ToLower(clean), "desktop-updates/") || strings.EqualFold(clean, "desktop-updates") {
+		return "", false
+	}
+	return clean, true
+}
+
+func isScopedUserFileKey(user *models.User, cleanKey string) bool {
+	if user == nil || cleanKey == "" {
+		return false
+	}
+	prefix := fmt.Sprintf("tenants/%d/users/%d/", user.TenantID, user.ID)
+	return strings.HasPrefix(cleanKey, prefix)
 }

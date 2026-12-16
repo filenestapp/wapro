@@ -68,7 +68,7 @@ Options:
 ## Deployment Environments
 
 ### Production
-- **Host**: root@43.134.96.45 (from config)
+- **Host**: <deploy-user>@<server-host> (from config)
 - **Directory**: /var/www/wapro-app
 - **Port**: 3002
 - **PM2 App**: wapro-app
@@ -101,18 +101,18 @@ Options:
 
 ### Verify PM2 Status
 ```bash
-ssh root@43.134.96.45 'pm2 status'
-ssh root@43.134.96.45 'pm2 logs wapro-app'
+ssh <deploy-user>@<server-host> 'pm2 status'
+ssh <deploy-user>@<server-host> 'pm2 logs wapro-app'
 ```
 
 ### Restart Application
 ```bash
-ssh root@43.134.96.45 'pm2 restart wapro-app'
+ssh <deploy-user>@<server-host> 'pm2 restart wapro-app'
 ```
 
 ### Monitor Application
 ```bash
-ssh root@43.134.96.45 'pm2 monit'
+ssh <deploy-user>@<server-host> 'pm2 monit'
 ```
 
 ## Nginx Configuration
@@ -156,25 +156,25 @@ npm run build
 ### Deployment Fails
 ```bash
 # Test SSH connection
-ssh -p 22 root@43.134.96.45
+ssh -p 22 <deploy-user>@<server-host>
 
 # Check remote disk space
-ssh root@43.134.96.45 'df -h'
+ssh <deploy-user>@<server-host> 'df -h'
 
 # Check PM2 logs on remote
-ssh root@43.134.96.45 'pm2 logs wapro-app --lines 100'
+ssh <deploy-user>@<server-host> 'pm2 logs wapro-app --lines 100'
 ```
 
 ### Application Not Accessible
 ```bash
 # Check if PM2 is running
-ssh root@43.134.96.45 'pm2 status'
+ssh <deploy-user>@<server-host> 'pm2 status'
 
 # Check if port 3002 is listening
-ssh root@43.134.96.45 'netstat -tlnp | grep 3002'
+ssh <deploy-user>@<server-host> 'netstat -tlnp | grep 3002'
 
 # Check firewall rules
-ssh root@43.134.96.45 'iptables -L -n | grep 3002'
+ssh <deploy-user>@<server-host> 'iptables -L -n | grep 3002'
 ```
 
 ## Performance Optimization

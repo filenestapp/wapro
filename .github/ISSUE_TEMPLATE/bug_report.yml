@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a bug with strict module scope and regression test requirements.
+title: "[Bug]: "
+labels: ["bug", "needs-review"]
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      options:
+        - "server/"
+        - "extension/"
+        - "desktop/"
+        - "admin-portal/"
+        - "website/"
+        - "wapro-app/"
+        - "deployment/"
+    validations:
+      required: true
+  - type: dropdown
+    id: assignee_agent
+    attributes:
+      label: Assigned Agent
+      options:
+        - "agent:antigravity"
+        - "agent:claude-code"
+        - "agent:codex"
+        - "agent:zcode"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the bug, file/line references, and expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Allowed Directories / Scope
+      placeholder: |
+        - admin-portal/src/pages/
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Regression Test & Verification
+      placeholder: |
+        - [ ] Add unit/integration test reproducing the bug
+        - [ ] Run module build and test suite
+    validations:
+      required: true

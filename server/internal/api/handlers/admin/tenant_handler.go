@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -143,9 +146,16 @@ func (h *AdminTenantHandler) CreateTenant(c *gin.Context) {
 		isActive = *req.IsActive
 	}
 
+	code, err := h.generateUniqueTenantCode()
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+
 	tenant := models.Tenant{
 		AdminUserID:  req.AdminUserID,
 		ExternalID:   req.ExternalID,
+		Code:         code,
 		Name:         req.Name,
 		Locale:       req.Locale,
 		BillingEmail: req.BillingEmail,
@@ -234,11 +244,30 @@ func (h *AdminTenantHandler) DeleteTenant(c *gin.Context) {
 		return
 	}
 
-	// Soft delete
-	if err := h.db.Delete(&tenant).Error; err != nil {
+	// Deactivate tenant instead of hard-deleting relational history
+	if err := h.db.Model(&tenant).Update("is_active", false).Error; err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 
 	response.Ok(c)
+}
+
+func (h *AdminTenantHandler) generateUniqueTenantCode() (string, error) {
+	const maxAttempts = 5
+	for i := 0; i < maxAttempts; i++ {
+		buf := make([]byte, 4)
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		code := hex.EncodeToString(buf)
+		var count int64
+		if err := h.db.Model(&models.Tenant{}).Where("code = ?", code).Count(&count).Error; err != nil {
+			return "", err
+		}
+		if count == 0 {
+			return code, nil
+		}
+	}
+	return "", fmt.Errorf("failed to generate unique tenant code after %d attempts", maxAttempts)
 }

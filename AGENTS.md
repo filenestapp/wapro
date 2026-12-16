@@ -1,0 +1,67 @@
+# WAPro Multi-Agent Engineering Governance
+
+This repository is developed in parallel by **4 AI coding agents** coordinated around **GitHub Issues & Pull Requests** as the single source of truth.
+
+---
+
+## 1. Roles & Ownership
+
+| Role / Agent | Fixed Directory Slot | Primary Ownership (Exclusive Scope) | Primary Reviewer |
+| --- | --- | --- | --- |
+| **Repository Owner (Human)** | — | Approves priorities & merges PRs to `main` | — |
+| **Antigravity (Coordinator + Clients)** | `wapro-commercial/` (main checkout) | Governance, `docs/COMMERCIAL_CONTRACT.md`, `extension/` (Wave 1 commercial logic), `desktop/`, Stripe/`server/` billing adjustments | Claude Code / ZCode |
+| **Claude Code** | `../wapro-slot-claude` | Wave 1: `admin-portal/`, `website/`; Wave 2 (after Issue #A1 merges): `extension/` Stage 3 UI finish | Antigravity / ZCode |
+| **Codex** | `../wapro-slot-codex` | `.github/`, `deployment/`, `server/internal/websocket/hub.go`, `server/internal/services/cloud_chat_message_service.go` | Antigravity |
+| **ZCode** | `../wapro-slot-zcode` | `e2e/`, `wapro-app/`, cross-PR verification & QA | Codex / Antigravity |
+
+---
+
+## 2. Non-Negotiable Rules
+
+1. **No Issue, No Branch, No Code**
+   - Every change must correspond to an open GitHub Issue `#N`.
+   - Never commit directly to `main`. Branch naming is strictly `<feat|fix|chore|docs|test>/issue-<N>-<short-slug>`.
+   - PR titles and descriptions must reference `Closes #<N>`.
+
+2. **Explicit Human Approval & Git Hygiene**
+   - Commit, push, open PR, merge, and branch deletion require explicit owner approval (one approval covers one action).
+   - Always push via **HTTPS** (`https://github.com/filenestapp/wapro` using `gh auth git-credential` as `filenestapp`); do **not** switch remote URLs to SSH.
+   - Never print secret values in logs, commits, or chat; never import git history from the legacy `wa-plus-extension` repository.
+   - Revert unintended version bumps in `extension/version.json` / `manifest*.json` created by local test builds before committing.
+
+3. **Fixed 4-Slot Worktree Pool (Zero Branch/Worktree Sprawl)**
+   - **Never** create ad-hoc `git worktree add` directories per task.
+   - Always claim and reset work inside your fixed slot using `./scripts/worktree-pool.sh`:
+     - Start work: `./scripts/worktree-pool.sh start <slot> <issue-number> <slug> [type]`
+     - After PR Squash-Merge: `./scripts/worktree-pool.sh reset <slot>`
+     - Check hygiene: `./scripts/worktree-pool.sh status`
+   - Maximum allowed local worktrees: `4` (main + 3 slots). Branches must be Squash-Merged and deleted immediately upon merge.
+
+4. **Strict Scope Isolation**
+   - Only create/modify/delete files inside the **Allowed Directories (Scope)** declared in your assigned GitHub Issue.
+   - Never touch files in **Out of Scope**. If a task genuinely requires a cross-directory change, stop and ask the Coordinator (**Antigravity**) to split or coordinate a follow-up Issue.
+
+5. **Contract & Design Spec First**
+   - Read `docs/COMMERCIAL_CONTRACT.md` before coding any API call, error handler, or cross-app link. Treat it as **read-only** unless your Issue carries the `contract-change` label approved by the Coordinator.
+   - Read `docs/EXTENSION_DESIGN_SPEC.md` before modifying any `extension/` UI or injected content script.
+
+6. **Mandatory Verification & Cross-Review**
+   - Run the module's build and test commands locally before opening a PR and paste exact results in the PR body.
+   - **No self-approval**: The authoring agent must never approve its own PR. A designated Reviewer agent must check:
+     1. Scope compliance (no out-of-scope edits)
+     2. Contract & design spec alignment (`docs/COMMERCIAL_CONTRACT.md`, `docs/EXTENSION_DESIGN_SPEC.md`)
+     3. Build & tests pass cleanly
+     4. No hardcoded secrets, private IPs, mock stubs, or legacy `WA Plus` branding
+
+---
+
+## 3. Standard Verification Commands
+
+| Module | Verification Command |
+| --- | --- |
+| `server/` | `cd server && go build ./... && go test ./...` |
+| `extension/` | `cd extension && npm test && npm run build:prod` |
+| `desktop/` | `cd desktop && npm test` |
+| `admin-portal/` | `cd admin-portal && npm run build` |
+| `website/` | `cd website && npm run build` |
+| `wapro-app/` | `cd wapro-app && npm run build` |

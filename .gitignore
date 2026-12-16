@@ -91,7 +91,10 @@ amplify/
 # 🗂️ Documentation and resources
 # ======================================
 
-docs/
+docs/*
+!docs/COMMERCIAL_CONTRACT.md
+!docs/EXTENSION_DESIGN_SPEC.md
+!docs/ISSUE_BACKLOG.md
 build/
 out/
 coverage/

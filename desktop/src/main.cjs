@@ -159,6 +159,14 @@ function shouldEnableDebug() {
   return desktopSettings.debugEnabled || hasDebugOverride();
 }
 
+function shouldAllowDevTools() {
+  return (
+    getBuildChannel() === 'development' ||
+    shouldAutoOpenDevTools() ||
+    shouldEnableDebug()
+  );
+}
+
 function setDebugEnabled(enabled) {
   desktopSettings = saveDesktopSettings(app.getPath('userData'), {
     ...desktopSettings,
@@ -651,39 +659,45 @@ function installApplicationMenu() {
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
-        { type: 'separator' },
-        {
-          label: 'Toggle Developer Tools',
-          accelerator:
-            process.platform === 'darwin' ? 'Alt+Command+I' : 'Ctrl+Shift+I',
-          click: () => toggleDevTools(BrowserWindow.getFocusedWindow()),
-        },
-        {
-          label: 'Log WA Pro Panel Diagnostics',
-          click: () => {
-            void collectPanelDiagnostics(
-              BrowserWindow.getFocusedWindow(),
-              'application-menu'
-            );
-          },
-        },
-        {
-          label: 'Toggle WA Pro Panel Developer Tools',
-          accelerator:
-            process.platform === 'darwin'
-              ? 'Alt+Shift+Command+I'
-              : 'Ctrl+Shift+Alt+I',
-          click: () => togglePanelDevTools(),
-        },
-        {
-          label: 'Enable WA Pro Debug Logging',
-          type: 'checkbox',
-          checked: shouldEnableDebug(),
-          enabled: !hasDebugOverride(),
-          click: (menuItem) => {
-            setDebugEnabled(menuItem.checked);
-          },
-        },
+        ...(shouldAllowDevTools()
+          ? [
+              { type: 'separator' },
+              {
+                label: 'Toggle Developer Tools',
+                accelerator:
+                  process.platform === 'darwin'
+                    ? 'Alt+Command+I'
+                    : 'Ctrl+Shift+I',
+                click: () => toggleDevTools(BrowserWindow.getFocusedWindow()),
+              },
+              {
+                label: 'Log WA Pro Panel Diagnostics',
+                click: () => {
+                  void collectPanelDiagnostics(
+                    BrowserWindow.getFocusedWindow(),
+                    'application-menu'
+                  );
+                },
+              },
+              {
+                label: 'Toggle WA Pro Panel Developer Tools',
+                accelerator:
+                  process.platform === 'darwin'
+                    ? 'Alt+Shift+Command+I'
+                    : 'Ctrl+Shift+Alt+I',
+                click: () => togglePanelDevTools(),
+              },
+              {
+                label: 'Enable WA Pro Debug Logging',
+                type: 'checkbox',
+                checked: shouldEnableDebug(),
+                enabled: !hasDebugOverride(),
+                click: (menuItem) => {
+                  setDebugEnabled(menuItem.checked);
+                },
+              },
+            ]
+          : []),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
@@ -1163,7 +1177,7 @@ function createPanelView(window, targetSession, loadedExtension) {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      devTools: true,
+      devTools: shouldAllowDevTools(),
     },
   });
 
@@ -1281,7 +1295,7 @@ function createMainWindow(targetSession) {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      devTools: true,
+      devTools: shouldAllowDevTools(),
     },
   });
 

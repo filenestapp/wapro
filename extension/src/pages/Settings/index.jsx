@@ -186,7 +186,7 @@ const Settings = ({ onPageChange }) => {
               <ul className="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700/70 dark:border-gray-700/70">
                 <LinkRow label={t('spConnections')} hint={t('spConnectionsHint')} onClick={() => onPageChange?.('credentials')} />
                 <LinkRow label={t('spPlugins')} hint={t('spPluginsHint')} onClick={() => onPageChange?.('plugins')} />
-                {!settings.isBusinessAccount && canUpdate && (
+                {canUpdate && (
                   <li>
                     <button
                       type="button"

@@ -16,6 +16,7 @@ import (
 type FileUploadService interface {
 	UploadFileWithChecksum(ctx context.Context, user *models.User, file *multipart.FileHeader, checksum, folder string) (*models.FileUpload, error)
 	GetFileByChecksum(ctx context.Context, userID uint, checksum string) (*models.FileUpload, error)
+	HasUserFile(ctx context.Context, userID uint, fileKey string) (bool, error)
 	ListUserFiles(ctx context.Context, userID uint, page, limit int) ([]models.FileUpload, int64, error)
 	DeleteFile(ctx context.Context, userID uint, fileKey string) error
 }
@@ -87,6 +88,14 @@ func (s *fileUploadService) UploadFileWithChecksum(ctx context.Context, user *mo
 
 func (s *fileUploadService) GetFileByChecksum(ctx context.Context, userID uint, checksum string) (*models.FileUpload, error) {
 	return s.repo.FindByChecksum(ctx, userID, checksum)
+}
+
+func (s *fileUploadService) HasUserFile(ctx context.Context, userID uint, fileKey string) (bool, error) {
+	fileInfo, err := s.repo.FindByFileKey(ctx, userID, fileKey)
+	if err != nil {
+		return false, err
+	}
+	return fileInfo != nil, nil
 }
 
 func (s *fileUploadService) ListUserFiles(ctx context.Context, userID uint, page, limit int) ([]models.FileUpload, int64, error) {

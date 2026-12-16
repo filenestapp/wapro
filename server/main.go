@@ -69,6 +69,9 @@ func (app *App) initialize() {
 	defer app.mu.Unlock()
 
 	app.cfg = config.Load()
+	if err := app.cfg.ValidateProduction(); err != nil {
+		log.Fatalf("invalid production configuration: %v", err)
+	}
 
 	// Initialize logger
 	app.logger = logger.Initialize(logger.Config{
@@ -142,8 +145,15 @@ func (app *App) initialize() {
 	cloudAIAnalysisReportRepo := repositories.NewCloudAIAnalysisReportRepository(app.database)
 	fileUploadRepo := repositories.NewFileUploadRepository(app.database)
 	whatsAppMessageTaskRepo := repositories.NewWhatsAppMessageTaskRepository(app.database)
+	billingRepo := repositories.NewBillingRepository(app.database)
 
 	tenantService := services.NewTenantService(tenantRepo)
+	stripeClient := services.NewHTTPStripeClient(app.cfg.Billing.StripeSecretKey, app.cfg.Billing.StripeAPIBaseURL)
+	billingService := services.NewBillingService(billingRepo, tenantRepo, userRepo, stripeClient, app.cfg)
+	if err := billingService.SeedDefaultPlans(context.Background()); err != nil {
+		log.Printf("Warning: Failed to seed default billing plans: %v", err)
+	}
+
 	authService := services.NewAuthService(
 		userRepo,
 		tenantRepo,
@@ -153,6 +163,9 @@ func (app *App) initialize() {
 		app.cfg.Security.JWTRefreshTokenExpiry,
 		app.cfg.Security.JWTRefreshThreshold,
 	)
+	authService.SetAdminRepositories(adminUserRepo, adminSessionRepo)
+	authService.SetBillingService(billingService)
+	authService.SetAllowLegacyIdentify(app.cfg.Security.AllowLegacyIdentify)
 	cloudContactService := services.NewCloudContactService(cloudContactRepo)
 	cloudMessageService := services.NewCloudMessageService(cloudMessageRepo)
 	cloudTodoService := services.NewCloudTodoService(cloudTodoRepo)
@@ -262,6 +275,7 @@ func (app *App) initialize() {
 		Logger:                          app.logger,
 		TenantService:                   tenantService,                // *TenantService
 		AuthService:                     authService,                  // *AuthService
+		BillingService:                  billingService,               // BillingService interface
 		CloudContacts:                   cloudContactService,          // CloudContactService interface
 		CloudMessages:                   cloudMessageService,          // CloudMessageService interface
 		CloudTodos:                      cloudTodoService,             // CloudTodoService interface
