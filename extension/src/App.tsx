@@ -545,7 +545,7 @@ function AppContent(): JSX.Element {
       case 'stats-history':
         return <StatsHistory />;
       case 'message-stats':
-        return <MessageStats />;
+        return <MessageStats onPageChange={setCurrentPage} />;
       case 'message-templates':
         return <MessageTemplates onPageChange={setCurrentPage} />;
       case 'message-forwarding':
