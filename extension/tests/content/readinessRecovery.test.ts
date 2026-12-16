@@ -10,6 +10,7 @@ function createRuntime(lastReloadAt?: number) {
   return {
     values,
     runtime: {
+      notify: vi.fn(),
       alert: vi.fn(),
       location: {
         reload: vi.fn(),
@@ -25,20 +26,22 @@ function createRuntime(lastReloadAt?: number) {
 }
 
 describe('recoverFromReadinessFailure', () => {
-  it('alerts the user and reloads the full page after the first failure', () => {
+  it('shows a non-blocking notification (never window.alert) and reloads on first failure', () => {
     const { runtime, values } = createRuntime();
 
     expect(recoverFromReadinessFailure(runtime, 100_000)).toBe(true);
-    expect(runtime.alert).toHaveBeenCalledOnce();
+    expect(runtime.notify).toHaveBeenCalledOnce();
+    expect(runtime.alert).not.toHaveBeenCalled();
     expect(runtime.location.reload).toHaveBeenCalledOnce();
     expect(values.get('wa-pro-readiness-reload-at')).toBe('100000');
   });
 
-  it('prevents an automatic reload loop during the cooldown', () => {
+  it('prevents an automatic reload loop during the cooldown without blocking alerts', () => {
     const { runtime } = createRuntime(100_000);
 
     expect(recoverFromReadinessFailure(runtime, 120_000)).toBe(false);
-    expect(runtime.alert).toHaveBeenCalledOnce();
+    expect(runtime.notify).toHaveBeenCalledOnce();
+    expect(runtime.alert).not.toHaveBeenCalled();
     expect(runtime.location.reload).not.toHaveBeenCalled();
   });
 

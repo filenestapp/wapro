@@ -11,8 +11,8 @@ type ExtensionPermissionContextValue = {
 const ExtensionPermissionContext = createContext<ExtensionPermissionContextValue>({
   pagePermissions: defaultExtensionPages,
   operationPermissions: defaultExtensionOperations,
-  hasPage: (pageKey) => defaultExtensionPages[pageKey] !== false,
-  hasOperation: (operationKey) => defaultExtensionOperations[operationKey] !== false,
+  hasPage: (pageKey) => defaultExtensionPages[pageKey] === true,
+  hasOperation: (operationKey) => defaultExtensionOperations[operationKey] === true,
 });
 
 type ExtensionPermissionProviderProps = {
@@ -40,8 +40,8 @@ export function ExtensionPermissionProvider({
       value={{
         pagePermissions: normalizedPages,
         operationPermissions: normalizedOperations,
-        hasPage: (pageKey) => normalizedPages[pageKey] !== false,
-        hasOperation: (operationKey) => normalizedOperations[operationKey] !== false,
+        hasPage: (pageKey) => normalizedPages[pageKey] === true,
+        hasOperation: (operationKey) => normalizedOperations[operationKey] === true,
       }}
     >
       {children}

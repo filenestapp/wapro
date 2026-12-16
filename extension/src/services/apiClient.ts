@@ -28,11 +28,21 @@ export function sanitizeApiPath(path: string): string {
   return pathWithoutQuery.slice(0, 512);
 }
 
+const PAYWALL_ERROR_CODES = new Set([
+  'UPGRADE_REQUIRED',
+  'SEAT_LIMIT_REACHED',
+  'AI_QUOTA_EXCEEDED',
+]);
+
+export function isPaywallErrorCode(code: unknown): code is 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED' {
+  return typeof code === 'string' && PAYWALL_ERROR_CODES.has(code);
+}
+
 function getSafeErrorDetails(error: unknown): {
   name: string;
   message: string;
   status?: number;
-  code?: number;
+  code?: number | string;
 } {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const message = rawMessage
@@ -49,10 +59,10 @@ function getSafeErrorDetails(error: unknown): {
 
 export class APIError extends Error {
   status: number;
-  code: number;
+  code: number | string;
   data?: any;
 
-  constructor(message: string, status: number, code: number, data?: any, dispatchError = true) {
+  constructor(message: string, status: number, code: number | string, data?: any, dispatchError = true) {
     super(message);
     this.name = 'APIError';
     this.status = status;
@@ -66,21 +76,41 @@ export class APIError extends Error {
   }
 
   dispatchErrorEvent() {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('api:error', {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const isPaywall =
+      (this.status === 402 || this.status === 429) && isPaywallErrorCode(this.code);
+
+    if (isPaywall) {
+      window.dispatchEvent(new CustomEvent('billing:paywall-required', {
         detail: {
-          message: this.message,
           status: this.status,
           code: this.code,
+          message: this.message,
+          feature: this.data?.feature,
+          remaining: this.data?.remaining,
+          limit: this.data?.limit,
           data: this.data,
-        }
+        },
       }));
     }
+
+    window.dispatchEvent(new CustomEvent('api:error', {
+      detail: {
+        message: this.message,
+        status: this.status,
+        code: this.code,
+        data: this.data,
+        isPaywall,
+      },
+    }));
   }
 
   toApiResponse<T>(): ApiResponse<T> {
     return {
-      code: this.code,
+      code: typeof this.code === 'number' ? this.code : this.status,
       data: this.data,
       message: this.message,
     };
@@ -523,12 +553,24 @@ class APIClient {
         clearTimeout(timeoutId);
       }
 
+      const remainingHeader = response.headers.get('X-AI-Credits-Remaining');
+      const limitHeader = response.headers.get('X-AI-Credits-Limit');
+      if (typeof window !== 'undefined' && remainingHeader !== null && limitHeader !== null) {
+        const remaining = Number.parseInt(remainingHeader, 10);
+        const limit = Number.parseInt(limitHeader, 10);
+        if (Number.isFinite(remaining) && Number.isFinite(limit)) {
+          window.dispatchEvent(new CustomEvent('billing:credits-updated', {
+            detail: { remaining, limit },
+          }));
+        }
+      }
+
       const contentType = response.headers.get('content-type');
       const isJson = contentType?.includes('application/json');
 
       if (!response.ok) {
         let errorMessage = 'Request failed';
-        let errorCode = response.status;
+        let errorCode: number | string = response.status;
         let errorData: any = null;
 
         if (isJson) {
@@ -536,7 +578,12 @@ class APIClient {
             const errorPayload: ServerErrorResponse = await response.json();
             errorMessage = errorPayload.message || errorMessage;
             errorCode = errorPayload.code || errorCode;
-            errorData = errorPayload.data;
+            errorData = {
+              ...(typeof errorPayload.data === 'object' && errorPayload.data !== null ? errorPayload.data : { rawData: errorPayload.data }),
+              ...(errorPayload.feature !== undefined ? { feature: errorPayload.feature } : {}),
+              ...(errorPayload.remaining !== undefined ? { remaining: errorPayload.remaining } : {}),
+              ...(errorPayload.limit !== undefined ? { limit: errorPayload.limit } : {}),
+            };
           } catch {
             // If parsing JSON fails, use default message
           }

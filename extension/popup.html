@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WA Pro - WhatsApp Enhancement</title>
+  <title>WA Pro - WhatsApp Productivity</title>
   <style>
     * {
       margin: 0;
@@ -12,10 +12,10 @@
     }
 
     body {
-      width: 400px;
-      min-height: 300px;
+      width: 380px;
+      min-height: 280px;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-      background: linear-gradient(135deg, #00D85C 0%, #008F47 100%);
+      background: linear-gradient(135deg, #5B3BEA 0%, #4A2BC9 100%);
       color: #fff;
     }
 
@@ -28,75 +28,76 @@
     }
 
     .logo {
-      width: 64px;
-      height: 64px;
+      width: 60px;
+      height: 60px;
       background: white;
       border-radius: 16px;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 16px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      margin-bottom: 14px;
+      box-shadow: 0 4px 12px rgba(22, 19, 43, 0.2);
     }
 
-    .logo svg {
-      width: 40px;
-      height: 40px;
+    .logo img {
+      width: 44px;
+      height: 44px;
     }
 
     h1 {
-      font-size: 24px;
-      font-weight: 600;
-      margin-bottom: 8px;
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 6px;
     }
 
     .subtitle {
-      font-size: 14px;
-      opacity: 0.9;
-      margin-bottom: 24px;
+      font-size: 13px;
+      opacity: 0.92;
+      margin-bottom: 18px;
     }
 
     .features {
       width: 100%;
-      background: rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(10px);
       border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 20px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
       text-align: left;
     }
 
     .feature-item {
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 8px 0;
-      font-size: 14px;
+      gap: 10px;
+      padding: 6px 0;
+      font-size: 13px;
     }
 
     .feature-icon {
-      width: 20px;
-      height: 20px;
+      width: 18px;
+      height: 18px;
       flex-shrink: 0;
     }
 
     .button {
       width: 100%;
-      padding: 12px 24px;
+      padding: 12px 20px;
       background: white;
-      color: #00D85C;
+      color: #4A2BC9;
       border: none;
-      border-radius: 8px;
+      border-radius: 10px;
       font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s ease;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 8px rgba(22, 19, 43, 0.18);
     }
 
     .button:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      transform: translateY(-1px);
+      background: #FAF9FF;
+      box-shadow: 0 4px 14px rgba(22, 19, 43, 0.22);
     }
 
     .button:active {
@@ -104,38 +105,33 @@
     }
 
     .warning {
-      background: rgba(255, 152, 0, 0.2);
-      border: 1px solid rgba(255, 152, 0, 0.4);
+      width: 100%;
+      background: rgba(255, 203, 71, 0.2);
+      border: 1px solid rgba(255, 203, 71, 0.55);
       border-radius: 8px;
-      padding: 12px;
-      margin-bottom: 16px;
-      font-size: 13px;
-    }
-
-    .warning-icon {
-      display: inline-block;
-      margin-right: 8px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 12px;
     }
 
     .footer {
-      margin-top: 20px;
+      margin-top: 16px;
       font-size: 12px;
-      opacity: 0.8;
+      opacity: 0.85;
     }
   </style>
 </head>
 <body>
   <div class="container">
     <div class="logo">
-      <img src="assets/icon.svg" width="64"/>
+      <img src="assets/icon.svg" alt="WA Pro"/>
     </div>
 
     <h1>WA Pro</h1>
-    <p class="subtitle">Enhance your WhatsApp experience</p>
+    <p class="subtitle">Organize chats, templates, and AI replies in WhatsApp Web</p>
 
     <div id="whatsapp-warning" class="warning" style="display: none;">
-      <span class="warning-icon">⚠️</span>
-      Please visit web.whatsapp.com to use this extension
+      Open web.whatsapp.com to launch the WA Pro panel.
     </div>
 
     <div class="features">
@@ -146,13 +142,13 @@
           <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
           <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
         </svg>
-        <span>Contact Management</span>
+        <span>Contact CRM &amp; Tags</span>
       </div>
       <div class="feature-item">
         <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
         </svg>
-        <span>Smart Quick Replies</span>
+        <span>Smart Quick Replies &amp; AI</span>
       </div>
       <div class="feature-item">
         <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -160,21 +156,14 @@
           <polyline points="14 2 14 8 20 8"></polyline>
           <line x1="16" y1="13" x2="8" y2="13"></line>
           <line x1="16" y1="17" x2="8" y2="17"></line>
-          <polyline points="10 9 9 9 8 9"></polyline>
         </svg>
-        <span>Bulk Messaging</span>
-      </div>
-      <div class="feature-item">
-        <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-        </svg>
-        <span>AI-Powered Features</span>
+        <span>Campaigns &amp; Workflows</span>
       </div>
     </div>
 
     <button id="action-button" class="button">Open WhatsApp Web</button>
 
-    <div class="footer">Version 1.0.0</div>
+    <div id="popup-version" class="footer">WA Pro</div>
   </div>
 
   <script src="popup.js"></script>

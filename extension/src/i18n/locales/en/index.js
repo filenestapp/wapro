@@ -1,5 +1,6 @@
 import ai_analysis from './ai_analysis.js';
 import batchOperations from './batchOperations.js';
+import billing from './billing.js';
 import birthday from './birthday.js';
 import bulkMessage from './bulkMessage.js';
 import callLogs from './callLogs.js';
@@ -47,6 +48,7 @@ import plugins from './plugins.js';
 export default {
   ...ai_analysis,
   ...batchOperations,
+  ...billing,
   ...birthday,
   ...bulkMessage,
   ...callLogs,

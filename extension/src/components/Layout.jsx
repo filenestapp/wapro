@@ -12,10 +12,17 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Loader2,
+  Crown,
+  Sparkles,
+  LogOut,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
 import { GetTodoBadgeCount } from '../utils/functions';
 import ApiErrorToast from './ui/ApiErrorToast';
+import AuthModal from './billing/AuthModal';
+import UpgradeModal from './billing/UpgradeModal';
+import { authService } from '../services/authService';
+import { getCachedSubscriptionSnapshot } from '../services/billingService';
 import { loadVersionInfo } from '../utils/common';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
 import {
@@ -49,6 +56,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   const [badgeCounts, setBadgeCounts] = useState({ pendingCount: 0, overdueCount: 0 });
   const [versionInfo, setVersionInfo] = useState({});
   const [isContactsSyncing, setIsContactsSyncing] = useState(false);
+  const [subscription, setSubscription] = useState(() => getCachedSubscriptionSnapshot());
+  const [creditsMeter, setCreditsMeter] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => authService.isAuthenticated());
   // Last page visited in each group, so returning to a group reopens the same tab.
   const lastVisitedRef = useRef({});
 
@@ -94,12 +104,35 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     };
     window.addEventListener('contacts-sync-status', handleContactsSyncStatus);
 
+    const handleSubscriptionUpdated = (event) => {
+      const snap = event?.detail || null;
+      setSubscription(snap);
+      if (snap && Number.isFinite(snap.aiCreditsRemaining) && Number.isFinite(snap.aiCreditsLimit)) {
+        setCreditsMeter({ remaining: snap.aiCreditsRemaining, limit: snap.aiCreditsLimit });
+      }
+    };
+    const handleCreditsUpdated = (event) => {
+      const { remaining, limit } = event?.detail || {};
+      if (Number.isFinite(remaining) && Number.isFinite(limit)) {
+        setCreditsMeter({ remaining, limit });
+      }
+    };
+    const handleSessionChanged = (event) => {
+      setIsAuthenticated(Boolean(event?.detail?.isAuthenticated ?? authService.isAuthenticated()));
+    };
+    window.addEventListener('billing:subscription-updated', handleSubscriptionUpdated);
+    window.addEventListener('billing:credits-updated', handleCreditsUpdated);
+    window.addEventListener('auth:session-changed', handleSessionChanged);
+
     return () => {
       mounted = false;
       clearInterval(id);
       window.removeEventListener('message', onMsg);
       window.removeEventListener('navigateToContact', handleNavigateToContact);
       window.removeEventListener('contacts-sync-status', handleContactsSyncStatus);
+      window.removeEventListener('billing:subscription-updated', handleSubscriptionUpdated);
+      window.removeEventListener('billing:credits-updated', handleCreditsUpdated);
+      window.removeEventListener('auth:session-changed', handleSessionChanged);
     };
   }, [onPageChange]);
 
@@ -170,10 +203,37 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
 
   const tabs = activeGroup && activeGroup.pages.length > 1 ? activeGroup.pages : null;
 
+  const openAuthModal = (mode = 'login') => {
+    window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode } }));
+  };
+
+  const openUpgradeModal = () => {
+    window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: {} }));
+  };
+
+  const effectivePlan = subscription?.effectivePlanCode || 'free';
+  const planBadgeLabel =
+    effectivePlan === 'business'
+      ? t('billingBusinessPlan')
+      : effectivePlan === 'pro'
+        ? t('billingProPlan')
+        : t('billingFreePlan');
+  const trialDaysLeft = (() => {
+    if (subscription?.status !== 'trialing' || !subscription?.trialEndsAt) return null;
+    const diffMs = new Date(subscription.trialEndsAt).getTime() - Date.now();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+    return Math.max(1, Math.ceil(diffMs / 86_400_000));
+  })();
+  const creditsRemaining = creditsMeter?.remaining ?? subscription?.aiCreditsRemaining ?? 50;
+  const creditsLimit = creditsMeter?.limit ?? subscription?.aiCreditsLimit ?? 50;
+  const creditsPercent = creditsLimit > 0 ? Math.min(100, Math.max(0, Math.round((creditsRemaining / creditsLimit) * 100))) : 0;
+
   return (
     <div className="flex h-screen bg-gray-50 dark:bg-gray-900">
-      {/* Global API Error Toast */}
+      {/* Global API Error Toast & Billing Modals */}
       <ApiErrorToast />
+      <AuthModal />
+      <UpgradeModal subscription={subscription} />
 
       {/* Sidebar */}
       <nav
@@ -204,7 +264,79 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           <ul className="space-y-0.5">{NAV_GROUPS.map(renderNavItem)}</ul>
         </div>
 
-        <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-0.5">
+        <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
+          {isSidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={() => (isAuthenticated ? openUpgradeModal() : openAuthModal('register'))}
+              title={isAuthenticated ? `${planBadgeLabel} · ${creditsRemaining}/${creditsLimit}` : t('billingSignInCta')}
+              aria-label={isAuthenticated ? t('billingUpgradeCta') : t('billingSignInCta')}
+              className="w-full flex items-center justify-center py-2 rounded-lg bg-[#F3F0FF] text-[#5B3BEA] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] transition-colors"
+            >
+              {isAuthenticated ? <Crown size={16} /> : <Sparkles size={16} />}
+            </button>
+          ) : (
+            <div className="rounded-xl border border-[#5B3BEA]/20 bg-[#FAF9FF] dark:bg-[#7C63F7]/10 dark:border-[#7C63F7]/30 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Crown size={13} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
+                  <span className="text-xs font-semibold text-[#16132B] dark:text-gray-100 truncate">
+                    {planBadgeLabel}
+                  </span>
+                </div>
+                {trialDaysLeft !== null && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
+                    {t('billingTrialBadge', { days: trialDaysLeft })}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
+                  <span>{t('billingCreditsLabel')}</span>
+                  <span className="font-medium tabular-nums">
+                    {t('billingCreditsCount', { remaining: creditsRemaining, limit: creditsLimit })}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#5B3BEA] dark:bg-[#7C63F7] transition-all"
+                    style={{ width: `${creditsPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              {isAuthenticated ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openUpgradeModal}
+                    className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                  >
+                    {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => authService.logout()}
+                    title={t('billingSignOut')}
+                    aria-label={t('billingSignOut')}
+                    className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:bg-gray-700"
+                  >
+                    <LogOut size={13} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('register')}
+                  className="w-full rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                >
+                  {t('billingSignInCta')}
+                </button>
+              )}
+            </div>
+          )}
+
           <ul>{renderNavItem(SETTINGS_GROUP)}</ul>
           <button
             type="button"
@@ -258,9 +390,34 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           {/* Permission overlay only for page content (navigation remains usable) */}
           {!isCurrentAllowed && (
             <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] z-50 flex items-center justify-center">
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 max-w-sm mx-4 text-center border border-gray-200 dark:border-gray-700">
-                <div className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{t('noPermissionTitle')}</div>
-                <div className="text-sm text-gray-600 dark:text-gray-300">{t('noPermissionDesc')}</div>
+              <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 max-w-sm mx-4 text-center border border-gray-200 dark:border-gray-700">
+                <div className="w-10 h-10 rounded-xl bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] flex items-center justify-center mx-auto mb-3">
+                  <Crown size={20} />
+                </div>
+                <div className="text-lg font-semibold text-[#16132B] dark:text-gray-100 mb-1.5">
+                  {t('billingLockedOverlayTitle')}
+                </div>
+                <div className="text-sm text-gray-600 dark:text-gray-300 mb-5">
+                  {t('billingLockedOverlayDesc')}
+                </div>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={openUpgradeModal}
+                    className="w-full rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] px-4 py-2 text-sm font-semibold text-white transition-colors"
+                  >
+                    {t('billingSelectPro')}
+                  </button>
+                  {!isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('login')}
+                      className="w-full rounded-xl bg-[#F3F0FF] hover:bg-[#E7E0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] px-4 py-2 text-xs font-semibold transition-colors"
+                    >
+                      {t('billingAuthSignInTab')}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}

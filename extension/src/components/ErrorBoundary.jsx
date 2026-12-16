@@ -9,22 +9,16 @@ let globalErrorHandler = null;
  * Bridges window.onerror / unhandledrejection → ErrorBoundary.
  */
 export function setupGlobalErrorBridge() {
-  const push = (error) => {
-    if (globalErrorHandler) {
-      globalErrorHandler(error);
-    }
-  };
-
   window.addEventListener('error', (event) => {
-    // Skip trivial cross-origin / resource-load errors
     if (!event.error && !event.message) return;
-    push(event.error || new Error(event.message));
+    console.error('[GlobalErrorBridge] Unhandled error:', event.error || event.message);
   });
 
   window.addEventListener('unhandledrejection', (event) => {
     const reason = event.reason;
     const error = reason instanceof Error ? reason : new Error(typeof reason === 'string' ? reason : JSON.stringify(reason));
-    push(error);
+    // Paywall 402/429 APIErrors are handled via UpgradeModal; log silently without crashing the UI.
+    console.error('[GlobalErrorBridge] Unhandled promise rejection:', error);
   });
 }
 
@@ -219,14 +213,14 @@ class ErrorBoundary extends React.Component {
             <div style={{
               marginTop: '24px',
               padding: '12px 16px',
-              background: '#f0fdf4',
-              border: '1px solid #bbf7d0',
+              background: '#F3F0FF',
+              border: '1px solid #DDD6FE',
               borderRadius: '8px',
               textAlign: 'left',
             }}>
               <p style={{
                 fontSize: '12px',
-                color: '#166534',
+                color: '#4A2BC9',
                 margin: 0,
                 lineHeight: 1.6,
               }}>

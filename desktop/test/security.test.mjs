@@ -105,3 +105,15 @@ test('native screenshot bridge is restricted to WhatsApp Web', async () => {
   assert.doesNotMatch(preloadSource, /TITLE_BAR_CONFIG_CHANNEL/);
   assert.doesNotMatch(preloadSource, /TITLE_BAR_MENU_CHANNEL/);
 });
+
+test('external Stripe and portal URLs require valid https scheme before shell.openExternal', async () => {
+  const mainSource = await readFile(
+    path.join(desktopDirectory, 'src/main.cjs'),
+    'utf8'
+  );
+
+  assert.match(mainSource, /function isAllowedExternalUrl\(/);
+  assert.match(mainSource, /parsed\.protocol === 'https:'/);
+  assert.match(mainSource, /if \(isAllowedExternalUrl\(url\)\) \{\s*void shell\.openExternal\(url\);/);
+  assert.match(mainSource, /if \(isAllowedExternalUrl\(navigationUrl\)\) \{\s*void shell\.openExternal\(navigationUrl\);/);
+});

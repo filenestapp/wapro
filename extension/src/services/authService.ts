@@ -9,6 +9,16 @@ import {
   normalizeExtensionPermissions,
   type ExtensionPermissionSet,
 } from '../config/extensionPermissions';
+import {
+  billingService,
+  cacheSubscriptionSnapshot,
+  getValidOfflineEntitlementLease,
+  type SubscriptionSnapshot,
+} from './billingService';
+
+const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
+const REFRESH_TOKEN_KEY = 'wapro-refresh-token';
+const SESSION_USER_KEY = 'wapro-auth-session';
 
 interface IdentifyUserPayload {
   user: {
@@ -21,9 +31,13 @@ interface IdentifyUserPayload {
 }
 
 interface IdentifyUserResponse {
+  guest?: boolean;
+  requiresAuth?: boolean;
+  plan?: string;
   user: {
     id: number;
     externalId: string;
+    email?: string;
     displayName: string;
     phone: string;
     locale: string;
@@ -38,6 +52,28 @@ interface IdentifyUserResponse {
     code: string;
     name: string;
   };
+  subscription?: SubscriptionSnapshot;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  displayName?: string;
+  workspaceName?: string;
+  locale?: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+interface BindWhatsAppPayload {
+  externalId: string;
+  displayName?: string;
+  phone?: string;
+  locale?: string;
+  profileImage?: string;
 }
 
 interface TenantInfo {
@@ -72,7 +108,7 @@ interface BindToTenantResponse {
 const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => ({
   user: {
     id: user.id,
-    name: user.displayName,
+    name: user.displayName || user.name,
     phone: user.phone,
     locale,
     profilePicUrl: user.profilePicThumb,
@@ -81,6 +117,7 @@ const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => 
 
 interface AuthServiceState {
   isOnline: boolean;
+  isAuthenticated: boolean;
   lastIdentifyResult: IdentifyUserResponse | null;
   lastPermissions: ExtensionPermissionSet | null;
   permissionsUpdateInterval: NodeJS.Timeout | null;
@@ -94,9 +131,9 @@ interface AuthServiceState {
 }
 
 export const authService = {
-  // Internal state.
   _state: {
     isOnline: true,
+    isAuthenticated: false,
     lastIdentifyResult: null,
     lastPermissions: null,
     permissionsUpdateInterval: null,
@@ -109,14 +146,226 @@ export const authService = {
     boundHandleTokenRefreshed: null,
   } as AuthServiceState,
 
+  _emitSessionChanged(): void {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:session-changed', {
+        detail: {
+          isAuthenticated: this._state.isAuthenticated,
+          userAuth: this._state.userAuth,
+        },
+      }));
+    }
+  },
+
+  _emitPermissionsUpdated(permissions: ExtensionPermissionSet): void {
+    this._state.lastPermissions = permissions;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
+    }
+  },
+
+  _applyAuthenticatedSession(data: IdentifyUserResponse): IdentifyUserResponse {
+    const normalizedPerms = normalizeExtensionPermissions(data.permissions);
+    data.permissions = normalizedPerms;
+
+    if (data.token) {
+      apiClient.setAuthToken(data.token);
+      if (data.refreshToken) {
+        apiClient.setRefreshToken(data.refreshToken);
+      }
+      if (data.expiresAt) {
+        apiClient.setTokenExpiresAt(data.expiresAt);
+      }
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        if (data.refreshToken) {
+          localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
+        }
+        localStorage.setItem(SESSION_USER_KEY, JSON.stringify({
+          user: data.user,
+          tenant: data.tenant,
+          expiresAt: data.expiresAt,
+        }));
+      } catch (storageError) {
+        debugLogger.warn('AuthService: Failed to persist auth session:', storageError);
+      }
+
+      websocketService.connect(data.token, true)
+        .then(() => {
+          initializeWebSocketEvents();
+        })
+        .catch((error) => {
+          debugLogger.error('AuthService: Failed to connect WebSocket:', error);
+        });
+    }
+
+    if (data.subscription) {
+      cacheSubscriptionSnapshot(data.subscription);
+    }
+
+    this._state.lastIdentifyResult = data;
+    this._state.userAuth = data;
+    this._state.userId = data.user?.id || 0;
+    this._state.isOnline = true;
+    this._state.isAuthenticated = Boolean(data.token && !data.guest);
+
+    this._emitPermissionsUpdated(normalizedPerms);
+    this._emitSessionChanged();
+
+    if (data.token) {
+      this.startPermissionsUpdate();
+    }
+    return data;
+  },
+
+  _buildGuestFallback(currentUser: WAContact, locale?: string): IdentifyUserResponse {
+    const lease = getValidOfflineEntitlementLease();
+    const permissions = lease ? lease.permissions : this.getDefaultPermissionSet();
+
+    const guestResponse: IdentifyUserResponse = {
+      guest: true,
+      requiresAuth: true,
+      plan: lease?.planCode || 'free',
+      user: {
+        id: 0,
+        externalId: currentUser.id,
+        displayName: currentUser.displayName || currentUser.name || 'User',
+        phone: currentUser.phone || '',
+        locale: locale || 'en',
+        role: 'guest',
+      },
+      permissions,
+      token: '',
+      expiresAt: 0,
+    };
+
+    this._state.lastIdentifyResult = guestResponse;
+    this._state.userAuth = guestResponse;
+    this._state.userId = 0;
+    this._state.isAuthenticated = false;
+    this._emitPermissionsUpdated(permissions);
+    this._emitSessionChanged();
+    return guestResponse;
+  },
+
+  isAuthenticated(): boolean {
+    return this._state.isAuthenticated && Boolean(apiClient.getAuthToken());
+  },
+
+  restoreSession(): boolean {
+    try {
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
+      if (!token) {
+        return false;
+      }
+      apiClient.setAuthToken(token);
+      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+      if (refreshToken) {
+        apiClient.setRefreshToken(refreshToken);
+      }
+      const rawSession = localStorage.getItem(SESSION_USER_KEY);
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession);
+        if (parsed?.expiresAt) {
+          apiClient.setTokenExpiresAt(parsed.expiresAt);
+        }
+        const lease = getValidOfflineEntitlementLease();
+        const permissions = lease?.permissions || this.getDefaultPermissionSet();
+        this._state.userAuth = {
+          user: parsed.user,
+          tenant: parsed.tenant,
+          token,
+          refreshToken: refreshToken || undefined,
+          expiresAt: parsed.expiresAt || 0,
+          permissions,
+        };
+        this._state.lastIdentifyResult = this._state.userAuth;
+        this._state.userId = parsed?.user?.id || 0;
+        this._state.isAuthenticated = true;
+        this._emitPermissionsUpdated(permissions);
+        this._emitSessionChanged();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async register(payload: RegisterPayload): Promise<IdentifyUserResponse> {
+    this.startNetworkMonitoring();
+    const response = await apiClient.request<IdentifyUserResponse, RegisterPayload>('/auth/register', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    if (!response.data) {
+      throw new Error('Registration response was empty');
+    }
+    return this._applyAuthenticatedSession(response.data);
+  },
+
+  async login(payload: LoginPayload): Promise<IdentifyUserResponse> {
+    this.startNetworkMonitoring();
+    const response = await apiClient.request<IdentifyUserResponse, LoginPayload>('/auth/login', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    if (!response.data) {
+      throw new Error('Login response was empty');
+    }
+    return this._applyAuthenticatedSession(response.data);
+  },
+
+  async bindWhatsApp(currentUser: WAContact, locale?: string): Promise<IdentifyUserResponse> {
+    const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
+      method: 'POST',
+      skipWebSocket: true,
+      body: {
+        externalId: currentUser.id,
+        displayName: currentUser.displayName || currentUser.name,
+        phone: currentUser.phone,
+        locale,
+        profileImage: currentUser.profilePicThumb,
+      },
+    });
+    if (!response.data) {
+      throw new Error('WhatsApp binding response was empty');
+    }
+    return this._applyAuthenticatedSession(response.data);
+  },
+
+  logout(): void {
+    this.stopPermissionsUpdate();
+    apiClient.setAuthToken(null);
+    apiClient.setRefreshToken(null);
+    websocketService.disconnect();
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      localStorage.removeItem(SESSION_USER_KEY);
+    } catch {}
+    cacheSubscriptionSnapshot(null);
+
+    const defaults = this.getDefaultPermissionSet();
+    this._state.isAuthenticated = false;
+    this._state.userId = 0;
+    this._state.userAuth = null;
+    this._state.lastIdentifyResult = null;
+    this._emitPermissionsUpdated(defaults);
+    this._emitSessionChanged();
+  },
+
   /**
-   * Identify the user with network fallback support.
+   * Identify the user (guest Free mode when ALLOW_LEGACY_IDENTIFY=false or offline).
+   * Respects 24h signed offline entitlementToken lease when available; never issues an offline-token.
    */
   async identify(currentUser: WAContact, locale?: string, catchNetworkError?: boolean): Promise<IdentifyUserResponse> {
     const payload = buildPayload(currentUser, locale);
 
     try {
-      // Start network status monitoring.
       this.startNetworkMonitoring();
       const response = await apiClient.request<IdentifyUserResponse, IdentifyUserPayload>('/auth/identify', {
         method: 'POST',
@@ -124,129 +373,81 @@ export const authService = {
         skipTokenRefresh: true,
         skipWebSocket: true,
       });
-      if (response.data) {
-        response.data.permissions = normalizeExtensionPermissions(response.data.permissions);
+
+      const data = response.data;
+      if (data?.token) {
+        return this._applyAuthenticatedSession(data);
       }
 
-      if (response.data?.token) {
-        apiClient.setAuthToken(response.data.token);
-        try {
-          localStorage.setItem('wa-plus-auth-token', response.data.token);
-        } catch (storageError) {
-          debugLogger.warn('AuthService: Failed to persist auth token:', storageError);
-        }
-
-        // Save the refresh token and expiration time.
-        if (response.data.refreshToken) {
-          apiClient.setRefreshToken(response.data.refreshToken);
-        }
-        if (response.data.expiresAt) {
-          apiClient.setTokenExpiresAt(response.data.expiresAt);
-        }
-
-        // Connect to WebSocket after authentication
-        const token = response.data.token;
-        debugLogger.log('AuthService: ===== WEBSOCKET CONNECTION INITIATED =====');
-        debugLogger.log('AuthService: Token available:', !!token);
-        debugLogger.log('AuthService: Token length:', token?.length || 0);
-        debugLogger.log('AuthService: Connecting to WebSocket...');
-        websocketService.connect(token, true)
-          .then(() => {
-            debugLogger.log('AuthService: ===== WEBSOCKET CONNECTED SUCCESSFULLY =====');
-            debugLogger.log('AuthService: WebSocket connected successfully');
-
-            // Initialize all configured WebSocket events
-            debugLogger.log('AuthService: Initializing WebSocket events...');
-            initializeWebSocketEvents();
-            debugLogger.log('AuthService: WebSocket events initialized');
-          })
-          .catch((error) => {
-            debugLogger.error('AuthService: ===== WEBSOCKET CONNECTION FAILED =====');
-            debugLogger.error('AuthService: Failed to connect WebSocket:', error);
-            debugLogger.error('AuthService: Error details:', {
-              message: error?.message,
-              stack: error?.stack
-            });
-            // WebSocket connection is optional, don't block app initialization
-          });
-
-        this._state.lastIdentifyResult = response.data;
-        this._state.isOnline = true;
-        this._state.userId = response.data.user.id;
-        this._state.userAuth = response.data;
-        // Start periodic permission updates after success; do not proactively refresh the token.
-        this.startPermissionsUpdate();
-      }
-      this._state.userAuth = response.data || null;
-      return response.data as IdentifyUserResponse;
+      // Guest Free mode returned by backend (requiresAuth=true, token="")
+      const permissions = normalizeExtensionPermissions(data?.permissions);
+      const guestResult: IdentifyUserResponse = {
+        guest: true,
+        requiresAuth: data?.requiresAuth ?? true,
+        plan: data?.plan || 'free',
+        user: data?.user || {
+          id: 0,
+          externalId: currentUser.id,
+          displayName: currentUser.displayName || currentUser.name || 'User',
+          phone: currentUser.phone || '',
+          locale: locale || 'en',
+          role: 'guest',
+        },
+        permissions,
+        token: '',
+        expiresAt: 0,
+      };
+      this._state.lastIdentifyResult = guestResult;
+      this._state.userAuth = guestResult;
+      this._state.userId = 0;
+      this._state.isOnline = true;
+      this._state.isAuthenticated = false;
+      this._emitPermissionsUpdated(permissions);
+      this._emitSessionChanged();
+      return guestResult;
     } catch (error) {
       if (catchNetworkError) {
         throw error;
       }
-      debugLogger.warn('AuthService: Network identify failed, entering offline mode:', error);
+      debugLogger.warn('AuthService: Network identify failed, applying fail-closed/leased permissions:', error);
       this._state.isOnline = false;
-
-      // Return a default response after a network failure to support offline mode.
-      const offlineResponse: IdentifyUserResponse = {
-        user: {
-          id: 0,
-          externalId: currentUser.id,
-          displayName: currentUser.name || 'User',
-          phone: currentUser.phone || '',
-          locale: locale || 'en',
-          role: 'user',
-        },
-        permissions: this.getDefaultPermissionSet(),
-        token: 'offline-token',
-        expiresAt: Date.now() + 3600 * 1000 * 24 * 30, // 30 days from now
-      };
-
-      // Start network recovery monitoring.
-      this._state.lastIdentifyResult = offlineResponse;
-
-      // Start network recovery monitoring.
       this.startNetworkRecovery(currentUser, locale);
-
-      // Return the default response.
-      this._state.userAuth = offlineResponse;
-      return offlineResponse;
+      return this._buildGuestFallback(currentUser, locale);
     }
   },
 
   /**
-   * Get permissions with cached fallback support.
+   * Get permissions with 24h signed lease fallback or fail-closed Free defaults.
    */
   async getPermissions(): Promise<ExtensionPermissionSet> {
+    if (!apiClient.getAuthToken()) {
+      const lease = getValidOfflineEntitlementLease();
+      const permissions = lease ? lease.permissions : this.getDefaultPermissionSet();
+      this._emitPermissionsUpdated(permissions);
+      return permissions;
+    }
+
     try {
       const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
       const permissions = normalizeExtensionPermissions(response.data);
-    this._state.lastPermissions = permissions;
-    this._state.isOnline = true;
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
-    }
-    return permissions;
+      this._state.isOnline = true;
+      this._emitPermissionsUpdated(permissions);
+      return permissions;
     } catch (error) {
-      debugLogger.warn('AuthService: Failed to get permissions, using cached/default:', error);
+      debugLogger.warn('AuthService: Failed to get permissions, checking offline entitlement lease:', error);
       this._state.isOnline = false;
-
-      // Use cached or default permissions.
-      const fallbackPermissions = this._state.lastPermissions || this.getDefaultPermissionSet();
+      const lease = getValidOfflineEntitlementLease();
+      const fallbackPermissions = lease ? lease.permissions : this.getDefaultPermissionSet();
+      this._emitPermissionsUpdated(fallbackPermissions);
       return fallbackPermissions;
     }
   },
 
-  /**
-   * Get tenant information.
-   */
   async getTenantInfo(tenantCode: string): Promise<TenantInfo> {
     const response = await apiClient.request<TenantInfo>(`/auth/tenant/${tenantCode}`);
     return response.data!;
   },
 
-  /**
-   * Bind the user to a tenant.
-   */
   async bindToTenant(tenantCode: string): Promise<BindToTenantResponse> {
     const payload: BindToTenantPayload = { tenantCode };
     const response = await apiClient.request<BindToTenantResponse, BindToTenantPayload>('/auth/bind-tenant', {
@@ -258,8 +459,6 @@ export const authService = {
     }
     if (response.data?.token) {
       apiClient.setAuthToken(response.data.token);
-
-        // Save the refresh token and expiration time.
       if (response.data.refreshToken) {
         apiClient.setRefreshToken(response.data.refreshToken);
       }
@@ -270,9 +469,6 @@ export const authService = {
     return response.data!;
   },
 
-  /**
-   * Get default permissions.
-   */
   getDefaultPermissions(): Record<string, boolean> {
     return { ...defaultExtensionPages };
   },
@@ -284,30 +480,24 @@ export const authService = {
     };
   },
 
-  /**
-   * Start the periodic permission update mechanism.
-   */
   startPermissionsUpdate() {
-    // Clear the existing timer.
     if (this._state.permissionsUpdateInterval) {
       clearInterval(this._state.permissionsUpdateInterval);
     }
 
-    // Update permissions once per minute.
     this._state.permissionsUpdateInterval = setInterval(async () => {
       try {
-        // Update permissions.
         await this.getPermissions();
+        if (this.isAuthenticated()) {
+          await billingService.getSubscription().catch(() => null);
+        }
         debugLogger.log('AuthService: Permissions updated successfully');
       } catch (error) {
         debugLogger.warn('AuthService: Failed to update permissions:', error);
       }
-    }, 60000); // 60 seconds.
+    }, 60000);
   },
 
-  /**
-   * Stop periodic permission updates.
-   */
   stopPermissionsUpdate() {
     if (this._state.permissionsUpdateInterval) {
       clearInterval(this._state.permissionsUpdateInterval);
@@ -315,9 +505,6 @@ export const authService = {
     }
   },
 
-  /**
-   * Start network status monitoring.
-   */
   startNetworkMonitoring() {
     if (this._state.networkMonitoringStarted) {
       return;
@@ -334,98 +521,69 @@ export const authService = {
     }
   },
 
-  /**
-   * Handle a token refresh event.
-   */
-  handleTokenRefreshed(event: CustomEvent<{ token: string }>) {
+  handleTokenRefreshed(_event: CustomEvent<{ token: string }>) {
     debugLogger.log('AuthService: Token refreshed event received');
-    // The API client already updated the token; this only records the event.
-    // Trigger any additional updates here if needed.
   },
 
-  /**
-   * Start network recovery monitoring.
-   */
   startNetworkRecovery(currentUser: WAContact, locale?: string) {
     if (this._state.networkCheckInterval) {
       clearInterval(this._state.networkCheckInterval);
     }
 
-    // Check every 30 seconds for network recovery.
     this._state.networkCheckInterval = setInterval(async () => {
       if (!this._state.isOnline) {
         try {
-          // Use identify to check whether the connection has recovered.
           await this.identify(currentUser, locale, true);
           if (this._state.isOnline) {
             this.handleNetworkRecovery();
-          } else {
-            debugLogger.log('AuthService: Network still offline');
           }
         } catch (error) {
           debugLogger.warn('AuthService: Failed to check network recovery:', error);
         }
       }
-    }, 30000); // 30 seconds.
+    }, 30000);
   },
 
-  /**
-   * Handle the network online event.
-   */
   handleNetworkOnline(): void {
     debugLogger.log('AuthService: Network came online');
     this._state.isOnline = true;
     this.handleNetworkRecovery();
   },
 
-  /**
-   * Handle the network offline event.
-   */
   handleNetworkOffline(): void {
     debugLogger.log('AuthService: Network went offline');
     this._state.isOnline = false;
   },
 
-  /**
-   * Handle network recovery.
-   */
   handleNetworkRecovery(): void {
     if (this._state.isOnline) {
-      // Stop the network check timer.
       if (this._state.networkCheckInterval) {
         clearInterval(this._state.networkCheckInterval);
         this._state.networkCheckInterval = null;
       }
 
-      // Restart permission updates.
-      this.startPermissionsUpdate();
+      if (apiClient.getAuthToken()) {
+        this.startPermissionsUpdate();
+      }
 
-      // Dispatch the network recovery event.
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('auth:network-recovered'));
       }
     }
   },
 
-  /**
-   * Get the current state.
-   */
   getState(): AuthServiceState {
     return this._state;
   },
 
-  getUserId(): number  {
+  getUserId(): number {
     const userId = this._state.userId;
     if (!userId) {
-      debugLogger.warn('AuthService: User ID not found');
       return 0;
     }
     return userId;
   },
 
-  /**
-   * Clean up resources.
-   */
   cleanup(): void {
     this.stopPermissionsUpdate();
 
@@ -448,9 +606,9 @@ export const authService = {
     }
   },
 
-  generateUniqueId(prefix: string = ''): string  {
+  generateUniqueId(prefix: string = ''): string {
     return `${this._state.userId}_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, -1)}`;
-  }
+  },
 };
 
 export type { IdentifyUserResponse };
