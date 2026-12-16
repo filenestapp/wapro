@@ -30,6 +30,8 @@ type App struct {
 	database             *gorm.DB
 	redis                *redis.Client
 	logger               *logger.Logger
+	wsHandler            *websocket.Handler
+	wsPubSubCancel       context.CancelFunc
 	whatsAppWorkerCancel context.CancelFunc
 	mu                   sync.RWMutex
 }
@@ -105,7 +107,9 @@ func (app *App) initialize() {
 
 	// Test Redis connection
 	ctx := context.Background()
+	redisReady := true
 	if _, err := app.redis.Ping(ctx).Result(); err != nil {
+		redisReady = false
 		log.Printf("Warning: Failed to connect to Redis: %v", err)
 		log.Printf("Redis features will be disabled. Chat message service will fall back to database only.")
 	}
@@ -260,6 +264,17 @@ func (app *App) initialize() {
 
 	// 提前创建 WebSocket Handler，供路由和消息任务服务共享同一个实例（共享 Hub 连接）
 	wsHandler := websocket.NewHandler(authService, nil)
+	app.wsHandler = wsHandler
+	if redisReady && app.redis != nil {
+		pubSubCtx, pubSubCancel := context.WithCancel(context.Background())
+		if err := wsHandler.StartPubSub(pubSubCtx, app.redis); err != nil {
+			pubSubCancel()
+			log.Printf("Warning: Failed to start WebSocket Redis Pub/Sub relay: %v", err)
+		} else {
+			app.wsPubSubCancel = pubSubCancel
+			log.Println("WebSocket Redis Pub/Sub relay enabled")
+		}
+	}
 	whatsAppMessageTaskService := services.NewWhatsAppMessageTaskService(whatsAppMessageTaskRepo, wsHandler)
 	// 账号上线时立即重试因不在线而发送失败的消息
 	wsHandler.SetUserOnlineListener(func(userID string) {
@@ -366,6 +381,14 @@ func (app *App) shutdown() {
 	// Stop background workers
 	if app.whatsAppWorkerCancel != nil {
 		app.whatsAppWorkerCancel()
+	}
+
+	// Stop WebSocket Redis Pub/Sub relay before closing Redis
+	if app.wsPubSubCancel != nil {
+		app.wsPubSubCancel()
+	}
+	if app.wsHandler != nil {
+		app.wsHandler.StopPubSub()
 	}
 
 	log.Println("Closing database connections...")

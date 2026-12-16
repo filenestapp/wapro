@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -85,6 +87,22 @@ func (h *Handler) SetGinEngine(ginEngine *gin.Engine) {
 	if h != nil {
 		h.ginEngine = ginEngine
 	}
+}
+
+// StartPubSub enables cross-instance WebSocket message relay via Redis Pub/Sub.
+func (h *Handler) StartPubSub(ctx context.Context, client *redis.Client) error {
+	if h == nil || h.hub == nil {
+		return errors.New("websocket hub not initialized")
+	}
+	return h.hub.StartPubSub(ctx, client)
+}
+
+// StopPubSub stops the Redis Pub/Sub relay subscription without closing local hub delivery.
+func (h *Handler) StopPubSub() {
+	if h == nil || h.hub == nil {
+		return
+	}
+	h.hub.StopPubSub()
 }
 
 // GetUserConnectionCount returns the number of active extension WebSocket connections for a user.

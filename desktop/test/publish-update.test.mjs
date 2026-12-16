@@ -119,10 +119,12 @@ test('release publisher uploads artifacts and finalizes the release', async () =
         `http://127.0.0.1:${address.port}/admin/desktop-updates`,
       WA_PRO_UPDATE_API_KEY: 'test-api-key',
       WA_PRO_UPDATE_RELEASE_DIR: releaseDirectory,
+      WA_PRO_UPDATE_PLATFORM: 'mac',
     });
 
     assert.equal(result.code, 0, result.stderr);
     assert.ok(result.stdout.includes(`Published WA Pro ${version}`));
+    assert.equal(publishedRelease.platform, 'mac');
     assert.deepEqual(
       [...uploads.keys()].sort(),
       [blockmapName, dmgName, zipName].sort()
