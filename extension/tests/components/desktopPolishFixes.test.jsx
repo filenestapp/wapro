@@ -7,9 +7,12 @@ import esBilling from '../../src/i18n/locales/es/billing';
 import ptBilling from '../../src/i18n/locales/pt/billing';
 import { TranslationProvider, useTranslation } from '../../src/hooks/useTranslation';
 import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
+import AuthModal from '../../src/components/billing/AuthModal';
 import Layout from '../../src/components/Layout';
 import { authService } from '../../src/services/authService';
 import { apiClient } from '../../src/services/apiClient';
+import { billingService } from '../../src/services/billingService';
+import { whatsappService } from '../../src/services/whatsapp';
 import * as commonUtils from '../../src/utils/common';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
@@ -159,6 +162,35 @@ describe('desktop CDP polish fixes', () => {
     ]);
 
     expect(reqSpy).not.toHaveBeenCalled();
+  });
+
+  it('closes AuthModal promptly when WhatsApp lookup hangs past 2500ms timeout', async () => {
+    vi.spyOn(authService, 'login').mockResolvedValue({ token: 'tok' });
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null);
+    const getUserSpy = vi.spyOn(whatsappService, 'getCurrentUser').mockImplementation(() => new Promise(() => {}));
+
+    render(
+      <TranslationProvider>
+        <AuthModal />
+      </TranslationProvider>,
+    );
+
+    window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login' } }));
+    const emailInput = await screen.findByPlaceholderText('you@company.com');
+    const passInput = screen.getByPlaceholderText('••••••••');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(emailInput, { target: { value: 'team@wapro.local' } });
+      fireEvent.change(passInput, { target: { value: 'TeamPass123!' } });
+      fireEvent.submit(emailInput.closest('form'));
+
+      await vi.advanceTimersByTimeAsync(2600);
+      expect(getUserSpy).toHaveBeenCalledWith(false);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps compact workflow diagram nodes inside default desktop viewport bounds', () => {

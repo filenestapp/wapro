@@ -44,12 +44,13 @@ const AuthModal = () => {
   if (!isOpen) return null;
 
   const resolveActiveWhatsAppUser = async () => {
+    let timer = null;
     try {
-      const cachedUser = await whatsappService.getCurrentUser(false);
-      if (cachedUser?.id) {
-        return cachedUser;
-      }
       const lookupPromise = (async () => {
+        const cachedUser = await whatsappService.getCurrentUser(false);
+        if (cachedUser?.id) {
+          return cachedUser;
+        }
         const status = await whatsappService.checkStatus();
         if (status?.ready && status.user?.id) {
           return status.user;
@@ -58,11 +59,13 @@ const AuthModal = () => {
         return user?.id ? user : null;
       })();
       const timeoutPromise = new Promise((resolve) => {
-        setTimeout(() => resolve(null), 2500);
+        timer = setTimeout(() => resolve(null), 2500);
       });
       return await Promise.race([lookupPromise, timeoutPromise]);
     } catch {
       return null;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   };
 
