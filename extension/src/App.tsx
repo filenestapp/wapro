@@ -240,8 +240,16 @@ function AppContent(): JSX.Element {
         if (!latestUser) {
           return false;
         }
+        if (authService.isAuthenticated()) {
+          try {
+            const boundResult = await authService.bindWhatsApp(latestUser, currentLanguage);
+            return Boolean(boundResult?.token);
+          } catch {
+            return false;
+          }
+        }
         const authResult = await authService.identify(latestUser, currentLanguage, true);
-        return Boolean(authResult?.token && authResult.token !== 'offline-token');
+        return Boolean(authResult?.token);
       });
 
       // Initialize user-specific database
@@ -482,6 +490,24 @@ function AppContent(): JSX.Element {
 
     return undefined;
   }, [appStartupState?.isInitialized]);
+
+  useEffect(() => {
+    const handlePermissionsUpdated = (event: Event) => {
+      const customEvent = event as CustomEvent<ExtensionPermissionSet>;
+      const normalized = normalizeExtensionPermissions(customEvent?.detail);
+      latestPermissionsRef.current = normalized;
+      setPagePermissions(normalized.pages);
+      setOperationPermissions(normalized.operations);
+      whatsappService.sendToContent('APP_READY', {
+        permissions: normalized,
+      });
+    };
+
+    window.addEventListener('auth:permissions-updated', handlePermissionsUpdated);
+    return () => {
+      window.removeEventListener('auth:permissions-updated', handlePermissionsUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     const handleDrawerOpened = (message: PostMessage) => {

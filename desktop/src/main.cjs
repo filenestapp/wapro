@@ -200,6 +200,15 @@ function isAllowedWhatsAppUrl(rawUrl) {
   }
 }
 
+function isAllowedExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function getStartUrl() {
   const configuredUrl = process.env.WA_PRO_DESKTOP_URL;
   const startUrl = configuredUrl || DEFAULT_START_URL;
@@ -320,14 +329,14 @@ function installNavigationGuards(window) {
     if (!isAllowedWhatsAppUrl(navigationUrl)) {
       event.preventDefault();
 
-      if (navigationUrl.startsWith('https://')) {
+      if (isAllowedExternalUrl(navigationUrl)) {
         void shell.openExternal(navigationUrl);
       }
     }
   });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
     }
 
@@ -1191,7 +1200,7 @@ function createPanelView(window, targetSession, loadedExtension) {
   installEditContextMenu(view.webContents);
 
   view.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) {
+    if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
@@ -1200,7 +1209,7 @@ function createPanelView(window, targetSession, loadedExtension) {
   view.webContents.on('will-navigate', (event, navigationUrl) => {
     if (!navigationUrl.startsWith(loadedExtension.url)) {
       event.preventDefault();
-      if (navigationUrl.startsWith('https://')) {
+      if (isAllowedExternalUrl(navigationUrl)) {
         void shell.openExternal(navigationUrl);
       }
     }

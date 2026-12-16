@@ -1,4 +1,8 @@
 import { Singleton } from '../utils/Singleton';
+import {
+  defaultExtensionOperations,
+  defaultExtensionPages,
+} from '../../src/config/extensionPermissions';
 
 export type PermissionMap = {
   // feature permissions in content UI
@@ -10,16 +14,16 @@ export type PermissionMap = {
   email?: boolean;
   contactSettings?: boolean;
   // panel pages
-  pages?: Record<string, boolean>; // e.g., { 'dashboard': true, 'contacts': false }
+  pages?: Record<string, boolean>;
   operations?: Record<string, boolean>;
 };
 
 /**
  * Centralized permission manager. Source of truth is chrome.storage.local 'userPermissions'.
- * If empty, defaults to allow all features.
+ * Fail-closed: defaults to the Free plan entitlement baseline when empty or unknown.
  */
 export class PermissionService extends Singleton<PermissionService> {
-  private permissions: PermissionMap = {};
+  private permissions: PermissionMap = this.withDefaults({});
   private user: any = null;
 
   public setUser(user: any) {
@@ -35,23 +39,22 @@ export class PermissionService extends Singleton<PermissionService> {
   }
 
   public has(feature: keyof PermissionMap | string, subKey?: string): boolean {
-    if (!feature) return true;
-    // page permission
+    if (!feature) return false;
+    // page permission (fail-closed on unknown keys)
     if (feature === 'pages') {
-      if (!subKey) return true;
-      return this.permissions.pages?.[subKey] ?? true;
+      if (!subKey) return false;
+      return this.permissions.pages?.[subKey] === true;
     }
     if (feature === 'operations') {
-      if (!subKey) return true;
-      return this.permissions.operations?.[subKey] ?? true;
+      if (!subKey) return false;
+      return this.permissions.operations?.[subKey] === true;
     }
     if (this.permissions.operations && feature in this.permissions.operations) {
-      return this.permissions.operations[feature] ?? true;
+      return this.permissions.operations[feature] === true;
     }
-    // feature permission
+    // feature permission (fail-closed on unknown keys)
     const key = feature as keyof PermissionMap;
-    const val = this.permissions[key];
-    return val === undefined ? true : !!val;
+    return this.permissions[key] === true;
   }
 
   public hasOperation(operationKey: string): boolean {
@@ -60,20 +63,18 @@ export class PermissionService extends Singleton<PermissionService> {
 
   /**
    * Load permissions from chrome.storage.local. Key: 'userPermissions'.
-   * If not present, initializes default all-true.
+   * If not present, initializes fail-closed Free plan defaults.
    */
   public async load(): Promise<PermissionMap> {
     try {
       const result = await chrome.storage.local.get(['userPermissions']);
       const perms = (result?.userPermissions || {}) as PermissionMap;
       this.permissions = this.withDefaults(perms);
-      // Also persist to localStorage for panel fallback reads
       try {
         localStorage.setItem('wa-plus-permissions', JSON.stringify(this.permissions));
       } catch {}
       return this.permissions;
-    } catch (e) {
-      // Fallback to defaults on error
+    } catch {
       this.permissions = this.withDefaults({});
       return this.permissions;
     }
@@ -90,86 +91,36 @@ export class PermissionService extends Singleton<PermissionService> {
     } catch {}
   }
 
-  private withDefaults(perms: PermissionMap): PermissionMap {
-    const defaultPages = {
-      'dashboard': true,
-      'contacts': true,
-      'bulk-message': true,
-      'message-templates': true,
-      'media-library': true,
-      'call-logs': true,
-      'stats-history': true,
-      'message-stats': true,
-      'knowledge-base': true,
-      'todolist': true,
-      'workflow': true,
-      'ai-analysis': true,
-      'credentials': true,
-      'plugins': true,
-      'settings': true,
-    } as Record<string, boolean>;
+  public withDefaults(perms: PermissionMap): PermissionMap {
+    const safePerms = perms || {};
+    const operations: Record<string, boolean> = {
+      ...defaultExtensionOperations,
+      ...(safePerms.operations || {}),
+      ...(safePerms.smartReply !== undefined ? { smartReply: safePerms.smartReply } : {}),
+      ...(safePerms.translate !== undefined ? { translate: safePerms.translate } : {}),
+      ...(safePerms.screenshot !== undefined ? { screenshot: safePerms.screenshot } : {}),
+      ...(safePerms.quickReply !== undefined ? { quickReply: safePerms.quickReply } : {}),
+      ...(safePerms.contactSettings !== undefined ? { contactSettings: safePerms.contactSettings } : {}),
+      ...(safePerms.email !== undefined ? { email: safePerms.email } : {}),
+      ...(safePerms.messageFunctions !== undefined ? { messageFunctions: safePerms.messageFunctions } : {}),
+    };
 
-    const defaultOperations = {
-      'contacts:sync': true,
-      'contacts:create': true,
-      'contacts:update': true,
-      'contacts:delete': true,
-      'bulk-message:send': true,
-      'bulk-message:create': true,
-      'message-templates:create': true,
-      'message-templates:update': true,
-      'message-templates:delete': true,
-      'media-library:upload': true,
-      'media-library:delete': true,
-      'call-logs:delete': true,
-      'analytics:export': true,
-      'knowledge-base:create': true,
-      'knowledge-base:update': true,
-      'knowledge-base:delete': true,
-      'todolist:create': true,
-      'todolist:update': true,
-      'todolist:delete': true,
-      'workflow:create': true,
-      'workflow:update': true,
-      'workflow:delete': true,
-      'ai-analysis:run': true,
-      'settings:update': true,
-      'credentials:update': true,
-      'plugins:create': true,
-      'plugins:update': true,
-      'plugins:delete': true,
-      smartReply: true,
-      translate: true,
-      screenshot: true,
-      quickReply: true,
-      contactSettings: true,
-      email: true,
-      messageFunctions: true,
-    } as Record<string, boolean>;
-
-    const operations = {
-      ...defaultOperations,
-      ...(perms.operations || {}),
-      ...(perms.smartReply !== undefined ? { smartReply: perms.smartReply } : {}),
-      ...(perms.translate !== undefined ? { translate: perms.translate } : {}),
-      ...(perms.screenshot !== undefined ? { screenshot: perms.screenshot } : {}),
-      ...(perms.quickReply !== undefined ? { quickReply: perms.quickReply } : {}),
-      ...(perms.contactSettings !== undefined ? { contactSettings: perms.contactSettings } : {}),
-      ...(perms.email !== undefined ? { email: perms.email } : {}),
-      ...(perms.messageFunctions !== undefined ? { messageFunctions: perms.messageFunctions } : {}),
+    const pages: Record<string, boolean> = {
+      ...defaultExtensionPages,
+      ...(safePerms.pages || {}),
     };
 
     return {
-      smartReply: operations.smartReply,
-      translate: operations.translate,
-      screenshot: operations.screenshot,
-      quickReply: operations.quickReply,
-      contactSettings: operations.contactSettings,
-      email: operations.email,
-      messageFunctions: operations.messageFunctions,
-      pages: { ...defaultPages, ...(perms.pages || {}) },
+      ...safePerms,
+      smartReply: operations.smartReply === true,
+      translate: operations.translate === true,
+      screenshot: operations.screenshot === true,
+      quickReply: operations.quickReply === true,
+      contactSettings: operations.contactSettings === true,
+      email: operations.email === true,
+      messageFunctions: operations.messageFunctions === true,
+      pages,
       operations,
-      ...perms,
     };
   }
 }

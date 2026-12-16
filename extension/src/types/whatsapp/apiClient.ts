@@ -21,9 +21,12 @@ export interface RequestOptions<TBody> {
 // }
 
 export interface ServerErrorResponse {
-  code: number;
-  data: any;
+  code: number | string;
+  data?: any;
   message: string;
+  feature?: string;
+  remaining?: number;
+  limit?: number;
 }
 
 export interface ServerPagination {

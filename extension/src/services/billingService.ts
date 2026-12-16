@@ -1,0 +1,241 @@
+import { apiClient } from './apiClient';
+import {
+  normalizeExtensionPermissions,
+  type ExtensionPermissionSet,
+} from '../config/extensionPermissions';
+
+export type PlanCode = 'free' | 'pro' | 'business';
+export type BillingInterval = 'month' | 'year';
+
+export interface PlanDTO {
+  code: PlanCode | string;
+  name: string;
+  description: string;
+  currency: string;
+  priceMonthlyCents: number;
+  priceYearlyCents: number;
+  seatLimit: number;
+  aiCreditsMonthly: number;
+  storageLimitMb: number;
+  features: Record<string, boolean>;
+  stripeConfigured: boolean;
+}
+
+export interface SubscriptionSnapshot {
+  tenantId: number;
+  planCode: PlanCode | string;
+  effectivePlanCode: PlanCode | string;
+  planName: string;
+  status: string;
+  billingInterval: BillingInterval | string;
+  seatLimit: number;
+  seatsUsed: number;
+  aiCreditsLimit: number;
+  aiCreditsUsed: number;
+  aiCreditsRemaining: number;
+  storageLimitMb: number;
+  periodKey: string;
+  trialEndsAt?: string | null;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd: boolean;
+  hasStripeCustomer: boolean;
+  features: Record<string, boolean>;
+  pages: Record<string, boolean>;
+  operations: Record<string, boolean>;
+  entitlementToken?: string;
+  entitlementExpiresAt?: number;
+}
+
+export interface PaywallErrorDetail {
+  status: number;
+  code: 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED';
+  message: string;
+  feature?: string;
+  remaining?: number;
+  limit?: number;
+}
+
+export interface OfflineEntitlementLease {
+  planCode: string;
+  status: string;
+  expiresAt: number;
+  permissions: ExtensionPermissionSet;
+}
+
+export const SUBSCRIPTION_STORAGE_KEY = 'wapro-subscription-snapshot';
+export const DEFAULT_CHECKOUT_SUCCESS_URL = 'https://admin-portal.wapro.ai/billing?checkout=success';
+export const DEFAULT_CHECKOUT_CANCEL_URL = 'https://admin-portal.wapro.ai/billing?checkout=canceled';
+export const DEFAULT_PORTAL_RETURN_URL = 'https://admin-portal.wapro.ai/billing';
+
+export function parseJwtPayload(token: string): Record<string, any> | null {
+  if (!token || typeof token !== 'string') {
+    return null;
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    return null;
+  }
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
+    const decoded =
+      typeof atob === 'function'
+        ? atob(padded)
+        : Buffer.from(padded, 'base64').toString('utf8');
+    const parsed = JSON.parse(decoded);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedSubscriptionSnapshot(): SubscriptionSnapshot | null {
+  try {
+    const raw = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as SubscriptionSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cacheSubscriptionSnapshot(snapshot: SubscriptionSnapshot | null): void {
+  try {
+    if (!snapshot) {
+      localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(snapshot));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
+      const permissions = normalizeExtensionPermissions({
+        pages: snapshot.pages,
+        operations: snapshot.operations,
+      });
+      window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
+    }
+  } catch {
+    // Ignore storage quota errors in restricted contexts.
+  }
+}
+
+/**
+ * Validate the locally cached 24h signed entitlementToken lease when offline.
+ * Returns null if missing, malformed, or expired — forcing Free fail-closed defaults.
+ */
+export function getValidOfflineEntitlementLease(
+  nowSec: number = Math.floor(Date.now() / 1000)
+): OfflineEntitlementLease | null {
+  const snapshot = getCachedSubscriptionSnapshot();
+  if (!snapshot?.entitlementToken) {
+    return null;
+  }
+
+  const claims = parseJwtPayload(snapshot.entitlementToken);
+  if (!claims || typeof claims.exp !== 'number' || claims.exp <= nowSec) {
+    return null;
+  }
+
+  if (
+    typeof snapshot.entitlementExpiresAt === 'number' &&
+    snapshot.entitlementExpiresAt <= nowSec
+  ) {
+    return null;
+  }
+
+  return {
+    planCode: String(claims.plan || snapshot.effectivePlanCode || 'free'),
+    status: String(claims.status || snapshot.status || 'active'),
+    expiresAt: Math.min(claims.exp, snapshot.entitlementExpiresAt || claims.exp),
+    permissions: normalizeExtensionPermissions({
+      pages: claims.pages || snapshot.pages,
+      operations: claims.operations || snapshot.operations,
+    }),
+  };
+}
+
+export const billingService = {
+  async listPlans(): Promise<PlanDTO[]> {
+    const response = await apiClient.request<PlanDTO[]>('/billing/plans', {
+      method: 'GET',
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    return Array.isArray(response.data) ? response.data : [];
+  },
+
+  async getSubscription(): Promise<SubscriptionSnapshot | null> {
+    const response = await apiClient.request<SubscriptionSnapshot>('/billing/subscription', {
+      method: 'GET',
+      skipWebSocket: true,
+    });
+    if (response.data) {
+      cacheSubscriptionSnapshot(response.data);
+      return response.data;
+    }
+    return null;
+  },
+
+  async createCheckoutSession(params: {
+    planCode: 'pro' | 'business';
+    interval: BillingInterval;
+    quantity?: number;
+    successUrl?: string;
+    cancelUrl?: string;
+  }): Promise<string> {
+    const response = await apiClient.request<{ checkoutUrl: string }>(
+      '/billing/checkout-session',
+      {
+        method: 'POST',
+        skipWebSocket: true,
+        body: {
+          planCode: params.planCode,
+          interval: params.interval,
+          quantity: params.quantity ?? 1,
+          successUrl: params.successUrl || DEFAULT_CHECKOUT_SUCCESS_URL,
+          cancelUrl: params.cancelUrl || DEFAULT_CHECKOUT_CANCEL_URL,
+        },
+      }
+    );
+    const url = response.data?.checkoutUrl;
+    if (!url) {
+      throw new Error('Checkout URL was not returned by the server');
+    }
+    return url;
+  },
+
+  async createPortalSession(returnUrl?: string): Promise<string> {
+    const response = await apiClient.request<{ portalUrl: string }>(
+      '/billing/portal-session',
+      {
+        method: 'POST',
+        skipWebSocket: true,
+        body: {
+          returnUrl: returnUrl || DEFAULT_PORTAL_RETURN_URL,
+        },
+      }
+    );
+    const url = response.data?.portalUrl;
+    if (!url) {
+      throw new Error('Billing portal URL was not returned by the server');
+    }
+    return url;
+  },
+
+  openExternalUrl(url: string): void {
+    if (!url || !url.startsWith('https://')) {
+      throw new Error('Blocked unsafe redirect URL');
+    }
+    const chromeTabs = (globalThis as any)?.chrome?.tabs;
+    if (chromeTabs?.create) {
+      chromeTabs.create({ url });
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  },
+};

@@ -16,7 +16,18 @@ const ApiErrorToast = () => {
 
   useEffect(() => {
     const handleApiError = (event) => {
-      const { message, status, code } = event.detail;
+      const { message, status, code, isPaywall } = event.detail || {};
+
+      // Commercial paywall gates (402 UPGRADE_REQUIRED / SEAT_LIMIT_REACHED / 429 AI_QUOTA_EXCEEDED)
+      // are presented via UpgradeModal rather than a raw error toast.
+      if (
+        isPaywall ||
+        code === 'UPGRADE_REQUIRED' ||
+        code === 'SEAT_LIMIT_REACHED' ||
+        code === 'AI_QUOTA_EXCEEDED'
+      ) {
+        return;
+      }
 
       // Format error message
       let title = 'API Error';

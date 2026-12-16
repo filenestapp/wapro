@@ -1,4 +1,5 @@
 import { authService } from './authService';
+import { billingService } from './billingService';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
 import { apiClient } from './apiClient';
@@ -121,25 +122,47 @@ class AppStartupManager {
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
 
+      const hasStoredSession = authService.restoreSession();
+      if (hasStoredSession) {
+        try {
+          const boundResult = await authService.bindWhatsApp(currentUser, locale);
+          if (boundResult?.token) {
+            this.updateState({
+              authStatus: 'online',
+              networkStatus: 'online',
+            });
+            debugLogger.log('AppStartupManager: Restored commercial session and bound WhatsApp seat');
+            return;
+          }
+        } catch (bindError: any) {
+          if (bindError?.code === 'SEAT_LIMIT_REACHED') {
+            debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
+          } else {
+            debugLogger.warn('AppStartupManager: Stored session bind failed, falling back to identify:', bindError);
+            authService.logout();
+          }
+        }
+      }
+
       const identifyResult = await authService.identify(currentUser, locale, false);
 
-      if (identifyResult.token && identifyResult.token !== 'offline-token') {
+      if (identifyResult.token) {
         this.updateState({
           authStatus: 'online',
           networkStatus: 'online'
         });
         debugLogger.log('AppStartupManager: Online authentication successful');
       } else {
-        throw new Error('Offline mode detected');
+        throw new Error('Guest or offline mode active');
       }
     } catch (error) {
-      debugLogger.warn('AppStartupManager: Authentication failed, entering offline mode:', error);
+      debugLogger.warn('AppStartupManager: Unauthenticated/offline mode active:', error);
       this.updateState({
         authStatus: 'offline',
-        networkStatus: 'offline'
+        networkStatus: authService.getState().isOnline ? 'online' : 'offline'
       });
 
-      // 设置数据提供者为离线模式
+      // Disable cloud sync when running in guest/offline Free mode
       setNetworkStatus(false);
     }
   }
@@ -178,6 +201,9 @@ class AppStartupManager {
       callLogSyncManager.setDeviceLogFetcher(null);
       callLogSyncManager.stopInterval();
     }
+
+    // Refresh subscription snapshot & 24h entitlement lease in background
+    void billingService.getSubscription().catch(() => null);
 
     // 启动权限定时更新 - Always enabled for auth and permission checks
     if (this.options.enablePermissionsUpdate !== false) {
@@ -263,7 +289,7 @@ class AppStartupManager {
     }
 
     const userAuth = authService.getState().userAuth;
-    if (!userAuth?.token || userAuth.token === 'offline-token') {
+    if (!userAuth?.token) {
       return false;
     }
 
