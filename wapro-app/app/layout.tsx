@@ -4,8 +4,8 @@ import { I18nProvider } from '@/components/I18nProvider'
 import ExtensionErrorHandler from '@/components/ExtensionErrorHandler'
 
 export const metadata = {
-  title: 'Wapro - WhatsApp Web Plus',
-  description: 'WhatsApp Web Plus Application',
+  title: 'WAPro - WhatsApp Web Pro',
+  description: 'WAPro WhatsApp Web Workspace Application',
   viewport: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no',
 }
 

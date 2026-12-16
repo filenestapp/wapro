@@ -35,7 +35,7 @@ export default function LoginPage() {
         setStep('otp');
         setTimeout(() => inputRefs.current[0]?.focus(), 100);
       } else {
-        setError(response.message || 'Failed to send OTP');
+        setError(response.message || t('login.sendOtpFailed'));
       }
     } catch {
       setError(t('login.networkError'));
@@ -191,10 +191,10 @@ export default function LoginPage() {
               ) : (
                 <>
                   <h2 className="text-xl font-semibold text-gray-800 mb-2" style={{ fontFamily: 'Poppins, sans-serif' }}>
-                    Verify your number
+                    {t('login.otpSubtitle')}
                   </h2>
                   <p className="text-gray-600 text-sm mb-6" style={{ fontFamily: 'Open Sans, sans-serif' }}>
-                    Enter the 6-digit code sent to<br />
+                    {t('login.otpSentTo')}<br />
                     <span className="font-semibold">{phone}</span>
                   </p>
 
@@ -268,7 +268,7 @@ export default function LoginPage() {
 
         <footer className="py-6 text-center">
           <p className="text-white/80 text-sm px-6" style={{ fontFamily: 'Open Sans, sans-serif' }}>
-            By continuing, you agree to our Terms of Service and Privacy Policy
+            {t('login.termsNotice')}
           </p>
         </footer>
       </div>
