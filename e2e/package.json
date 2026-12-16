@@ -1,0 +1,13 @@
+{
+  "name": "wapro-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WAPro commercial API contract, lifecycle, and Playwright smoke verification suite",
+  "type": "module",
+  "scripts": {
+    "test:unit": "node --test contract.test.mjs",
+    "test:lifecycle": "node api-commercial-lifecycle.mjs",
+    "test:lifecycle:dry-run": "node api-commercial-lifecycle.mjs --dry-run",
+    "test:smoke": "node smoke.playwright.mjs"
+  }
+}
