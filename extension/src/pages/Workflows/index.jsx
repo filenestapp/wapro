@@ -1,120 +1,59 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Download, Loader, MoreHorizontal, Plus, Search, Upload, Workflow as WorkflowIcon } from 'lucide-react';
 import { debugLogger } from '../../utils/debug';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useToast } from '../../hooks/useToast';
 import ToastContainer from '../../components/ui/ToastContainer';
 import Confirm from '../../components/ui/Confirm';
-import WorkflowHeader from './components/WorkflowHeader';
-import WorkflowTabs from './components/WorkflowTabs';
-import WorkflowToolbar from './components/WorkflowToolbar';
-import WorkflowList from './components/WorkflowList';
-import WorkflowModal from './components/WorkflowModal';
-import CredentialModal from './components/CredentialModal';
-import ScheduleConfigModal from './components/ScheduleConfigModal';
-import { useWorkflows } from './hooks/useWorkflows';
-import { useWorkflowFilters } from './hooks/useWorkflowFilters';
-import { useWorkflowModal } from './hooks/useWorkflowModal';
-import { useCredentialManager } from './hooks/useCredentialManager';
-import { useWorkflowExpansion } from './hooks/useWorkflowExpansion';
-import { parseActionData, buildActionData } from './utils/workflowHelpers';
-import { getDataProvider } from '../../services/dataProvider';
+import TransferFormatModal from '../../components/ui/TransferFormatModal';
+import { normalizeField, parseNumber, readCsvFile, readJsonFile } from '../../utils/configTransfer';
+import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import whatsappService from '../../services/whatsapp';
 import { customTagService } from '../../services/customTagService';
 import { messageService } from '../../services/messageService';
 import workflowSchedulerService from '../../services/workflowSchedulerService';
-import TransferFormatModal from '../../components/ui/TransferFormatModal';
-import { normalizeField, parseNumber, readCsvFile, readJsonFile } from '../../utils/configTransfer';
-import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
+import CredentialModal from './components/CredentialModal';
+import FlowEditor from './components/FlowEditor';
+import FlowRow from './components/FlowRow';
 import WorkflowDesigner from './components/designer/WorkflowDesigner';
+import { useWorkflows } from './hooks/useWorkflows';
+import { useCredentialManager } from './hooks/useCredentialManager';
+import { buildWorkflowPayload, initialWorkflowState, parseActionData } from './utils/workflowHelpers';
 import { getTerminalLinkedWorkflowId } from './utils/workflowGraph';
+import { flowSentence, flowType, groupFlows } from './utils/flowSentences';
+
+const GROUPS = ['schedule', 'chat', 'backend'];
+
+/** The editor's form for a stored flow. */
+const toForm = (workflow) => {
+  const action = parseActionData(workflow.action);
+  return {
+    ...workflow,
+    actionType: flowType(workflow, action),
+    webhookUrl: action.webhookUrl || '',
+    credentialId: action.credentialId || '',
+    manualToken: action.token || '',
+    method: action.method || 'POST',
+    contextCount: action.contextCount ?? 0,
+    messageTemplateId: action.messageTemplateId || '',
+    customMessage: action.customMessage || '',
+    contactFilters: action.contactFilters || null,
+    autoExecute: Boolean(action.autoExecute),
+    nextWorkflowId: action.nextWorkflowId || '',
+    schedule: action.schedule || { ...initialWorkflowState.schedule },
+  };
+};
 
 const Workflows = () => {
   const { t } = useTranslation();
   const { toasts, hideToast, success, error, warning } = useToast();
   const { hasOperation } = useExtensionPermissions();
-  const canCreateWorkflow = hasOperation('workflow:create');
-  const canUpdateWorkflow = hasOperation('workflow:update');
-  const canDeleteWorkflow = hasOperation('workflow:delete');
+  const canCreate = hasOperation('workflow:create');
+  const canUpdate = hasOperation('workflow:update');
+  const canDelete = hasOperation('workflow:delete');
 
-  const workflowsHook = useWorkflows(t, { success, error, warning });
-  const filtersHook = useWorkflowFilters(workflowsHook.workflows);
-  const modalHook = useWorkflowModal(t, { warning });
-  const credentialHook = useCredentialManager(t, { success, error, warning });
-  const expansionHook = useWorkflowExpansion();
-
-  // Message templates state
-  const [messageTemplates, setMessageTemplates] = useState([]);
-
-  // Contact labels and custom tags state
-  const [availableLabels, setAvailableLabels] = useState([]);
-  const [availableCustomTags, setAvailableCustomTags] = useState([]);
-
-  const [confirmDialog, setConfirmDialog] = useState({
-    isOpen: false,
-    title: '',
-    message: '',
-    onConfirm: () => {},
-    type: 'warning',
-    confirmText: t('confirm'),
-    cancelText: t('cancel'),
-  });
-
-  // Schedule modal state
-  const [showScheduleModal, setShowScheduleModal] = useState(false);
-  const [selectedWorkflowForSchedule, setSelectedWorkflowForSchedule] = useState(null);
-  const [transferDialog, setTransferDialog] = useState({ isOpen: false, mode: 'export' });
-  const [selectedImportFormat, setSelectedImportFormat] = useState('json');
-  const [workflowView, setWorkflowView] = useState('list');
-  const importInputRef = useRef(null);
-
-  const {
-    loading,
-    workflows,
-    createWorkflow,
-    updateWorkflow,
-    deleteWorkflow,
-    changePriority,
-    exportWorkflows,
-    importWorkflows,
-  } = workflowsHook;
-
-  const {
-    filteredWorkflows,
-    searchTerm,
-    setSearchTerm,
-    activeTab,
-    setActiveTab,
-    autoExecuteFilter,
-    setAutoExecuteFilter,
-    customCount,
-    defaultCount,
-    periodicCount,
-  } = filtersHook;
-
-  // Expose function to switch tabs globally
-  useEffect(() => {
-    window.setWorkflowActiveTab = setActiveTab;
-    return () => {
-      delete window.setWorkflowActiveTab;
-    };
-  }, [setActiveTab]);
-
-  const {
-    showWorkflowModal,
-    workflowModalMode,
-    newWorkflow,
-    setNewWorkflow,
-    editingWorkflow,
-    setEditingWorkflow,
-    showIconPicker,
-    setShowIconPicker,
-    isSubmitting,
-    openCreateModal,
-    openEditModal,
-    closeWorkflowModal,
-    handleSubmit,
-  } = modalHook;
-
+  const { loading, workflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
+    useWorkflows(t, { success, error, warning });
   const {
     credentials,
     showCredentialModal,
@@ -123,53 +62,139 @@ const Workflows = () => {
     setCredentialFormData,
     createCredential,
     resetCredentialForm,
-  } = credentialHook;
+  } = useCredentialManager(t, { success, error, warning });
 
-  const { toggleWorkflowExpansion, isExpanded } = expansionHook;
+  const [messageTemplates, setMessageTemplates] = useState([]);
+  const [labels, setLabels] = useState([]);
+  const [tags, setTags] = useState([]);
+  const [view, setView] = useState('list');
+  const [search, setSearch] = useState('');
+  const [builtInOpen, setBuiltInOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editor, setEditor] = useState(null); // { mode, form }
+  const [saving, setSaving] = useState(false);
+  const [confirm, setConfirm] = useState({ isOpen: false });
+  const [transfer, setTransfer] = useState({ isOpen: false, mode: 'export' });
+  const [importFormat, setImportFormat] = useState('json');
+  const importRef = useRef(null);
+  const menuRef = useRef(null);
 
-  const currentWorkflow = workflowModalMode === 'create' ? newWorkflow : editingWorkflow;
-  const setCurrentWorkflow = workflowModalMode === 'create' ? setNewWorkflow : setEditingWorkflow;
+  useEffect(() => {
+    messageService.list()
+      .then((list) => setMessageTemplates(list || []))
+      .catch((err) => debugLogger.error('[Flows] Failed to load templates:', err));
+    (async () => {
+      try {
+        setLabels((await whatsappService.request('GET_ALL_LABELS')) || []);
+        await customTagService.migrateFromSettings();
+        setTags((await customTagService.list()).map((tag) => tag.name));
+      } catch (err) {
+        debugLogger.error('[Flows] Failed to load labels and tags:', err);
+      }
+    })();
+  }, []);
 
-  const handleDeleteWorkflow = (id) => {
-    if (!canDeleteWorkflow) {
-      error(t('error'), 'No permission');
+  useEffect(() => {
+    if (view !== 'designer') return;
+    const width = Math.max(window.screen?.availWidth || 0, window.screen?.width || 0, window.innerWidth) * 0.9;
+    whatsappService.sendToContent('RESIZE_DRAWER', { width });
+  }, [view]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onDown = (e) => {
+      if (!menuRef.current?.contains(e.target)) setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  const templateName = useCallback(
+    (id) => {
+      const template = messageTemplates.find((item) => item.id === id);
+      return template?.template || template?.name || '';
+    },
+    [messageTemplates],
+  );
+  const labelName = useCallback((id) => labels.find((label) => label.id === id)?.name || id, [labels]);
+  const flowName = useCallback((id) => workflows.find((workflow) => workflow.id === id)?.name || '', [workflows]);
+
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return workflows;
+    return workflows.filter((workflow) => [workflow.name, workflow.description].some((text) => text?.toLowerCase().includes(term)));
+  }, [workflows, search]);
+  const groups = useMemo(() => groupFlows(visible), [visible]);
+  const ownCount = workflows.filter((workflow) => !workflow.isDefault).length;
+
+  const refreshScheduler = async () => {
+    try {
+      await workflowSchedulerService.refreshCache();
+    } catch (err) {
+      debugLogger.error('[Flows] Failed to refresh scheduler cache:', err);
+    }
+  };
+
+  const openNew = () => setEditor({ mode: 'create', form: { ...initialWorkflowState, schedule: { ...initialWorkflowState.schedule } } });
+  const openEdit = (workflow) => setEditor({ mode: 'edit', form: toForm(workflow), original: workflow });
+  const closeEditor = useCallback(() => setEditor(null), []);
+  const setForm = useCallback((update) => setEditor((current) => (current ? { ...current, form: update(current.form) } : current)), []);
+
+  const saveFlow = async (draft) => {
+    if (!(editor.mode === 'create' ? canCreate : canUpdate)) {
+      warning(t('warning'), t('fpNoPermission'));
       return;
     }
-    setConfirmDialog({
-      isOpen: true,
-      title: t('deleteWorkflow'),
-      message: t('confirmDeleteWorkflow'),
-      type: 'danger',
-      confirmText: t('delete'),
-      cancelText: t('cancel'),
-      onConfirm: async () => {
-        setConfirmDialog(prev => ({ ...prev, isOpen: false }));
-        await deleteWorkflow(id);
+    setSaving(true);
+    try {
+      const payload = buildWorkflowPayload({ ...draft, label: draft.label || 'frontend', description: draft.description || '' }, editor.original?.action || null);
+      const ok = editor.mode === 'create' ? await createWorkflow(payload) : await updateWorkflow(draft.id, payload);
+      if (ok) {
+        setEditor(null);
+        await refreshScheduler();
       }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const askDelete = (workflow) => {
+    if (!canDelete) {
+      error(t('error'), t('fpNoPermission'));
+      return;
+    }
+    setConfirm({
+      isOpen: true,
+      title: t('fpDeleteTitle', { name: workflow.name }),
+      message: t('fpDeleteBody'),
+      type: 'danger',
+      confirmText: t('lbDelete'),
+      onConfirm: async () => {
+        setConfirm({ isOpen: false });
+        await deleteWorkflow(workflow.id);
+        setEditor((current) => (current?.form?.id === workflow.id ? null : current));
+        await refreshScheduler();
+      },
     });
   };
 
+  const newCredential = async () => {
+    const created = await createCredential();
+    if (created) setForm((form) => ({ ...form, credentialId: created.id }));
+  };
+
   const handleImportChange = async (event) => {
-    if (!canCreateWorkflow && !canUpdateWorkflow) {
-      event.target.value = '';
-      error(t('error'), 'No permission');
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!canCreate && !canUpdate) {
+      error(t('error'), t('fpNoPermission'));
       return;
     }
-    const file = event.target.files[0];
-    if (!file) return;
-
     try {
-      const importedWorkflows = selectedImportFormat === 'csv'
-        ? await readCsvFile(file)
-        : await readJsonFile(file);
-
-      if (!Array.isArray(importedWorkflows)) {
-        error(t('error'), t('invalidWorkflowFile'));
-        event.target.value = '';
-        return;
-      }
-
-      const normalizedWorkflows = importedWorkflows
+      const imported = importFormat === 'csv' ? await readCsvFile(file) : await readJsonFile(file);
+      if (!Array.isArray(imported)) throw new Error('not a list');
+      const normalized = imported
         .map((workflow) => ({
           id: normalizeField(workflow, ['id', 'ID']) || undefined,
           name: normalizeField(workflow, ['name', 'Name']) || '',
@@ -183,218 +208,63 @@ const Workflows = () => {
           version: parseNumber(normalizeField(workflow, ['version', 'Version']), 1),
         }))
         .filter((workflow) => workflow.name || workflow.action);
-
-      event.target.value = '';
-
-      if (normalizedWorkflows.length === 0) {
-        error(t('error'), t('invalidWorkflowFile'));
-        return;
-      }
-
-      setConfirmDialog({
+      if (!normalized.length) throw new Error('empty');
+      setConfirm({
         isOpen: true,
         title: t('importWorkflows'),
-        message: t('confirmImportWorkflows').replace('{count}', normalizedWorkflows.length),
+        message: t('confirmImportWorkflows').replace('{count}', normalized.length),
         type: 'warning',
         confirmText: t('import'),
-        cancelText: t('cancel'),
         onConfirm: async () => {
-          setConfirmDialog(prev => ({ ...prev, isOpen: false }));
-          await importWorkflows(normalizedWorkflows.map(workflow => ({ ...workflow })));
-        }
+          setConfirm({ isOpen: false });
+          await importWorkflows(normalized);
+        },
       });
     } catch (err) {
-      debugLogger.error('Failed to parse workflow file:', err);
+      debugLogger.error('[Flows] Failed to read import file:', err);
       error(t('error'), t('invalidWorkflowFile'));
-      event.target.value = '';
     }
   };
 
-  const openTransferDialog = (mode) => {
-    setTransferDialog({ isOpen: true, mode });
-  };
-
-  const closeTransferDialog = () => {
-    setTransferDialog({ isOpen: false, mode: 'export' });
-  };
-
-  const handleTransferFormatSelect = (format) => {
-    if (transferDialog.mode === 'export') {
-      closeTransferDialog();
+  const chooseTransferFormat = (format) => {
+    const { mode } = transfer;
+    setTransfer({ isOpen: false, mode: 'export' });
+    if (mode === 'export') {
       exportWorkflows(format);
       return;
     }
-
-    setSelectedImportFormat(format);
-    closeTransferDialog();
-    if (importInputRef.current) {
-      importInputRef.current.value = '';
-      importInputRef.current.click();
-    }
+    setImportFormat(format);
+    setTimeout(() => importRef.current?.click(), 0);
   };
 
-  const handleWorkflowSubmit = async () => {
-    if (workflowModalMode === 'create' && !canCreateWorkflow) {
-      warning(t('warning'), 'No permission');
-      return;
-    }
-    if (workflowModalMode === 'edit' && !canUpdateWorkflow) {
-      warning(t('warning'), 'No permission');
-      return;
-    }
-    await handleSubmit(createWorkflow, updateWorkflow);
-
-    // Refresh scheduler cache to pick up any schedule changes
-    try {
-      await workflowSchedulerService.refreshCache();
-    } catch (err) {
-      debugLogger.error('[Workflows] Failed to refresh scheduler cache:', err);
-    }
+  const graphActionData = (actionData, graph) => {
+    const next = { ...actionData, workflowGraph: graph };
+    const linked = getTerminalLinkedWorkflowId(graph);
+    if (linked) next.nextWorkflowId = linked;
+    else delete next.nextWorkflowId;
+    return next;
   };
 
-  const handleCredentialModalClose = () => {
-    setShowCredentialModal(false);
-    resetCredentialForm();
-  };
-
-  const handleCredentialCreate = async () => {
-    const newCredential = await createCredential();
-    if (newCredential) {
-      if (workflowModalMode === 'edit') {
-        setEditingWorkflow(prev => prev ? ({ ...prev, credentialId: newCredential.id }) : prev);
-      } else {
-        setNewWorkflow(prev => ({ ...prev, credentialId: newCredential.id }));
-      }
-    }
-  };
-
-  const loadMessageTemplates = async () => {
-    try {
-      const templates = await messageService.list();
-      debugLogger.log('[Workflows] Loaded message templates:', templates);
-      setMessageTemplates(templates || []);
-    } catch (err) {
-      debugLogger.error('[Workflows] Failed to load message templates:', err);
-    }
-  };
-
-  const loadContactLabelsAndTags = async () => {
-    try {
-      // Load WhatsApp labels using the correct service
-      const whatsappLabelsResult = await whatsappService.request('GET_ALL_LABELS');
-      debugLogger.log('[Workflows] Loaded WhatsApp labels:', whatsappLabelsResult);
-      setAvailableLabels(whatsappLabelsResult || []);
-
-      // Load custom tags using the correct service
-      await customTagService.migrateFromSettings();
-      const customTagsResult = await customTagService.list();
-      const tagNames = customTagsResult.map(tag => tag.name);
-      debugLogger.log('[Workflows] Loaded custom tags:', tagNames);
-      setAvailableCustomTags(tagNames);
-    } catch (err) {
-      debugLogger.error('[Workflows] Failed to load contact labels and tags:', err);
-    }
-  };
-
-  // Load message templates and contact data on mount
-  useEffect(() => {
-    loadMessageTemplates();
-    loadContactLabelsAndTags();
-  }, []);
-
-  useEffect(() => {
-    if (workflowView !== 'designer') return;
-    const fullDrawerWidth = Math.max(
-      window.screen?.availWidth || 0,
-      window.screen?.width || 0,
-      window.innerWidth
-    ) * 0.9;
-    whatsappService.sendToContent('RESIZE_DRAWER', { width: fullDrawerWidth });
-  }, [workflowView]);
-
-  const handleConfigureSchedule = (workflow) => {
-    setSelectedWorkflowForSchedule(workflow);
-    setShowScheduleModal(true);
-  };
-
-  const handleSaveSchedule = async (scheduleConfig) => {
-    if (!canUpdateWorkflow) {
-      warning(t('warning'), 'No permission');
+  const saveGraph = async (workflow, graph) => {
+    if (!canUpdate) {
+      warning(t('warning'), t('fpNoPermission'));
       return;
     }
     try {
-      const actionData = parseActionData(selectedWorkflowForSchedule.action);
-
-      // Merge schedule configuration
-      const mergedSchedule = {
-        ...actionData.schedule,
-        ...scheduleConfig
-      };
-
-      // Calculate nextRunAt if schedule is enabled
-      if (mergedSchedule.enabled) {
-        mergedSchedule.nextRunAt = workflowSchedulerService.calculateNextRun(mergedSchedule);
-      }
-
-      actionData.schedule = mergedSchedule;
-
-      await updateWorkflow(selectedWorkflowForSchedule.id, {
-        action: JSON.stringify(actionData)
-      });
-
-      success(t('success'), t('scheduleSaved'));
-
-      // Refresh scheduler cache to pick up the new schedule
-      await workflowSchedulerService.refreshCache();
+      await updateWorkflow(workflow.id, { action: JSON.stringify(graphActionData(parseActionData(workflow.action), graph)) });
+      await refreshScheduler();
     } catch (err) {
-      debugLogger.error('Failed to save schedule:', err);
-      error(t('error'), t('failedToSaveSchedule'));
+      debugLogger.error('[Flows] Failed to save flow chart:', err);
+      error(t('error'), t('failedToSaveWorkflowGraph'));
     }
   };
 
-  const handleSaveWorkflowGraph = async (workflow, workflowGraph) => {
-    if (!canUpdateWorkflow) {
-      warning(t('warning'), 'No permission');
-      return;
-    }
-
-    try {
-      const actionData = parseActionData(workflow.action);
-      actionData.workflowGraph = workflowGraph;
-      const terminalLinkedWorkflowId = getTerminalLinkedWorkflowId(workflowGraph);
-      if (terminalLinkedWorkflowId) {
-        actionData.nextWorkflowId = terminalLinkedWorkflowId;
-      } else {
-        delete actionData.nextWorkflowId;
-      }
-
-      await updateWorkflow(workflow.id, {
-        action: JSON.stringify(actionData),
-      });
-
-      await workflowSchedulerService.refreshCache();
-    } catch (err) {
-      debugLogger.error('[Workflows] Failed to save workflow graph:', err);
-      error(t('error'), t('failedToSaveWorkflowGraph') || 'Failed to save workflow graph');
-    }
-  };
-
-  const buildWorkflowGraphActionData = (workflowGraph) => {
-    const actionData = { workflowGraph };
-    const terminalLinkedWorkflowId = getTerminalLinkedWorkflowId(workflowGraph);
-    if (terminalLinkedWorkflowId) {
-      actionData.nextWorkflowId = terminalLinkedWorkflowId;
-    }
-    return actionData;
-  };
-
-  const handleCreateWorkflowGraph = async (workflow, workflowGraph) => {
-    if (!canCreateWorkflow) {
-      warning(t('warning'), 'No permission');
+  const createGraph = async (workflow, graph) => {
+    if (!canCreate) {
+      warning(t('warning'), t('fpNoPermission'));
       return null;
     }
-
-    const createdWorkflow = await createWorkflow({
+    const created = await createWorkflow({
       name: workflow.name.trim(),
       label: workflow.label || 'frontend',
       description: workflow.description?.trim() || '',
@@ -402,181 +272,244 @@ const Workflows = () => {
       isDefault: false,
       priority: workflow.priority || 0,
       checked: 0,
-      action: buildWorkflowGraphActionData(workflowGraph),
+      action: graphActionData({}, graph),
       actionType: 'workflowGraph',
     });
-
-    try {
-      await workflowSchedulerService.refreshCache();
-    } catch (err) {
-      debugLogger.error('[Workflows] Failed to refresh scheduler cache:', err);
-    }
-
-    return createdWorkflow;
+    await refreshScheduler();
+    return created;
   };
+
+  const renderRows = (list, { builtIn = false } = {}) => (
+    <ul className="divide-y divide-gray-100 py-1 dark:divide-gray-700/70">
+      {list.map((workflow, index) => {
+        const sentence = builtIn ? null : flowSentence(workflow, t, { templateName, labelName });
+        return (
+          <FlowRow
+            key={workflow.id}
+            workflow={workflow}
+            sentence={sentence}
+            nextName={sentence?.nextWorkflowId ? flowName(sentence.nextWorkflowId) || t('fpMissingFlow') : ''}
+            onOpen={() => openEdit(workflow)}
+            onMoveUp={canUpdate && index > 0 ? () => changePriority(workflow.id, 'up') : null}
+            onMoveDown={canUpdate && index < list.length - 1 ? () => changePriority(workflow.id, 'down') : null}
+            onDelete={!builtIn && canDelete ? () => askDelete(workflow) : null}
+            t={t}
+          />
+        );
+      })}
+    </ul>
+  );
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="animate-spin w-8 h-8 border-2 border-wa-green border-t-transparent rounded-full" />
+      <div className="flex flex-1 items-center justify-center bg-[#FAF9FF] dark:bg-gray-900">
+        <Loader className="h-6 w-6 animate-spin text-wa-green" aria-label={t('loading')} />
       </div>
     );
   }
 
   return (
-    <div className={`flex-1 overflow-y-auto ${workflowView === 'designer' ? 'p-4 md:p-6' : 'p-6'}`}>
-      <WorkflowHeader
-        title={t('workflows')}
-        description={t('workflowsDescription')}
-        canAddWorkflow={canCreateWorkflow && (activeTab === 'custom' || activeTab === 'periodic')}
-        onAddWorkflow={openCreateModal}
-        t={t}
-      />
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        <div className={`mx-auto flex flex-col gap-4 py-6 ${view === 'designer' ? 'max-w-none px-4 md:px-6' : 'max-w-4xl px-6'}`}>
+          <header className="flex flex-wrap items-center gap-3">
+            <div className="mr-auto min-w-0">
+              <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('fpTitle')}</h1>
+              <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{t('fpSubtitle')}</p>
+            </div>
 
-      <WorkflowTabs
-        activeTab={activeTab}
-        onChange={setActiveTab}
-        customCount={customCount}
-        defaultCount={defaultCount}
-        periodicCount={periodicCount}
-        t={t}
-      />
+            <div role="radiogroup" aria-label={t('fpView')} className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800">
+              {['list', 'designer'].map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={view === option}
+                  onClick={() => setView(option)}
+                  className={`h-8 whitespace-nowrap rounded-lg px-3 text-sm ${
+                    view === option
+                      ? 'bg-white font-medium text-[#16132B] shadow-sm dark:bg-gray-700 dark:text-gray-50'
+                      : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {t(`fpView_${option}`)}
+                </button>
+              ))}
+            </div>
 
-      <div className="mb-5 inline-flex rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-1 shadow-sm">
-        {[
-          { key: 'list', label: t('list') || 'List' },
-          { key: 'designer', label: t('designer') || 'Designer' },
-        ].map(view => (
-          <button
-            key={view.key}
-            type="button"
-            onClick={() => setWorkflowView(view.key)}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${workflowView === view.key
-              ? 'bg-wa-green text-white'
-              : 'text-gray-600 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-          >
-            {view.label}
-          </button>
-        ))}
-      </div>
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((open) => !open)}
+                aria-label={t('fpMore')}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {menuOpen && (
+                <div role="menu" className="absolute right-0 z-30 mt-2 w-48 rounded-2xl border border-gray-100 bg-white p-1.5 shadow-xl dark:border-gray-700 dark:bg-gray-800">
+                  {(canCreate || canUpdate) && (
+                    <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setTransfer({ isOpen: true, mode: 'import' }); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700">
+                      <Upload className="h-4 w-4 text-gray-500" aria-hidden="true" />
+                      {t('fpImport')}
+                    </button>
+                  )}
+                  <button type="button" role="menuitem" disabled={!ownCount} onClick={() => { setMenuOpen(false); setTransfer({ isOpen: true, mode: 'export' }); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-700">
+                    <Download className="h-4 w-4 text-gray-500" aria-hidden="true" />
+                    {t('fpExport')}
+                  </button>
+                </div>
+              )}
+            </div>
 
-      <div className={workflowView === 'designer' ? 'max-w-none space-y-6' : 'max-w-6xl space-y-6'}>
-        {workflowView === 'list' ? (
-          <>
-            <WorkflowToolbar
+            {canCreate && view === 'list' && (
+              <button type="button" onClick={openNew} className="btn-primary inline-flex h-10 items-center gap-2 rounded-xl px-4 py-0 text-sm">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {t('fpNewFlow')}
+              </button>
+            )}
+          </header>
+
+          <input ref={importRef} type="file" accept={importFormat === 'csv' ? '.csv,text/csv' : '.json,application/json'} className="hidden" onChange={handleImportChange} />
+
+          {view === 'designer' ? (
+            <WorkflowDesigner
               t={t}
-              searchTerm={searchTerm}
-              onSearchChange={setSearchTerm}
-              onClearSearch={() => setSearchTerm('')}
-              autoExecuteFilter={autoExecuteFilter}
-              onAutoExecuteChange={setAutoExecuteFilter}
-              onExportClick={() => openTransferDialog('export')}
-              onImportClick={() => openTransferDialog('import')}
-              disableExport={workflows.filter(workflow => !workflow.isDefault).length === 0}
-              canImport={canCreateWorkflow || canUpdateWorkflow}
-            />
-
-            <input
-              ref={importInputRef}
-              type="file"
-              accept={selectedImportFormat === 'csv' ? '.csv,text/csv' : '.json,application/json'}
-              className="hidden"
-              onChange={handleImportChange}
-            />
-
-            <WorkflowList
-              t={t}
-              filteredWorkflows={filteredWorkflows}
-              searchTerm={searchTerm}
-              activeTab={activeTab}
-              onAddWorkflow={openCreateModal}
-              onEditWorkflow={openEditModal}
-              onDeleteWorkflow={handleDeleteWorkflow}
-              onChangePriority={changePriority}
-              toggleWorkflowExpansion={toggleWorkflowExpansion}
-              isExpanded={isExpanded}
+              workflows={workflows}
+              canUpdate={canUpdate}
+              canCreate={canCreate}
+              onSaveGraph={saveGraph}
+              onCreateGraph={createGraph}
               credentials={credentials}
-              onConfigureSchedule={handleConfigureSchedule}
-              availableWorkflows={workflows}
-              canAddWorkflow={canCreateWorkflow}
-              canUpdate={canUpdateWorkflow}
-              canDelete={canDeleteWorkflow}
+              messageTemplates={messageTemplates}
+              availableLabels={labels}
+              availableCustomTags={tags}
             />
-          </>
-        ) : (
-          <WorkflowDesigner
-            t={t}
-            workflows={workflows}
-            canUpdate={canUpdateWorkflow}
-            canCreate={canCreateWorkflow}
-            onSaveGraph={handleSaveWorkflowGraph}
-            onCreateGraph={handleCreateWorkflowGraph}
-            credentials={credentials}
-            messageTemplates={messageTemplates}
-            availableLabels={availableLabels}
-            availableCustomTags={availableCustomTags}
-          />
-        )}
+          ) : (
+            <>
+              {ownCount > 6 && (
+                <label className="relative block">
+                  <span className="sr-only">{t('fpSearch')}</span>
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('fpSearch')} className="input-field h-10 pl-9" />
+                </label>
+              )}
+
+              {ownCount === 0 ? (
+                <section className="flex flex-col items-center rounded-2xl border border-gray-200 bg-white px-6 py-12 text-center dark:border-gray-700 dark:bg-gray-800">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3F0FF] dark:bg-[#7C63F7]/20">
+                    <WorkflowIcon className="h-6 w-6 text-[#5B3BEA] dark:text-[#B9A8FF]" aria-hidden="true" />
+                  </span>
+                  <h2 className="mt-4 text-base font-semibold text-[#16132B] dark:text-gray-50">{t('fpEmptyTitle')}</h2>
+                  <p className="mt-1 max-w-md text-sm text-gray-500 dark:text-gray-400">{t('fpEmptyBody')}</p>
+                  {canCreate && (
+                    <button type="button" onClick={openNew} className="btn-primary mt-5 inline-flex h-10 items-center gap-2 rounded-xl px-4 py-0 text-sm">
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      {t('fpNewFlow')}
+                    </button>
+                  )}
+                </section>
+              ) : (
+                GROUPS.filter((group) => groups[group].length).map((group) => (
+                  <section key={group} className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800" aria-labelledby={`fp-group-${group}`}>
+                    <div className="px-5 pb-1 pt-4">
+                      <h2 id={`fp-group-${group}`} className="text-sm font-semibold text-gray-600 dark:text-gray-300">
+                        {t(`fpGroup_${group}`)} <span className="font-normal text-gray-400">{groups[group].length}</span>
+                      </h2>
+                      <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{t(`fpGroupHint_${group}`)}</p>
+                    </div>
+                    {renderRows(groups[group])}
+                  </section>
+                ))
+              )}
+
+              {search.trim() && ownCount > 0 && !GROUPS.some((group) => groups[group].length) && (
+                <p className="text-sm text-gray-500 dark:text-gray-400">{t('fpNoMatch')}</p>
+              )}
+
+              {groups.builtIn.length > 0 && (
+                <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+                  <button type="button" onClick={() => setBuiltInOpen((open) => !open)} aria-expanded={builtInOpen} className="flex w-full items-center gap-3 px-5 py-4 text-left">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-gray-600 dark:text-gray-300">
+                        {t('fpGroup_builtIn')} <span className="font-normal text-gray-400">{groups.builtIn.length}</span>
+                      </span>
+                      <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('fpGroupHint_builtIn')}</span>
+                    </span>
+                    <ChevronDown className={`h-4 w-4 text-gray-400 transition-transform ${builtInOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  {builtInOpen && <div className="border-t border-gray-100 dark:border-gray-700/70">{renderRows(groups.builtIn, { builtIn: true })}</div>}
+                </section>
+              )}
+            </>
+          )}
+        </div>
       </div>
+
+      {editor && (
+        <>
+          <div className="absolute inset-0 z-20 bg-[#16132B]/20 xl:hidden" onClick={closeEditor} aria-hidden="true" />
+          <aside
+            aria-label={editor.mode === 'create' ? t('fpNewFlow') : t('fpEditFlow')}
+            className="absolute inset-y-0 right-0 z-30 flex w-[460px] max-w-full flex-col border-l border-gray-100 bg-white shadow-2xl xl:static xl:z-auto xl:flex-none xl:shadow-none dark:border-gray-800 dark:bg-gray-800"
+          >
+            <FlowEditor
+              key={editor.form.id || 'new'}
+              mode={editor.mode}
+              form={editor.form}
+              setForm={setForm}
+              saving={saving}
+              canUpdate={editor.mode === 'create' ? canCreate : canUpdate}
+              workflows={workflows}
+              messageTemplates={messageTemplates}
+              labels={labels}
+              tags={tags}
+              credentials={credentials}
+              onNewCredential={() => setShowCredentialModal(true)}
+              onOpenChart={() => {
+                setEditor(null);
+                setView('designer');
+              }}
+              onSave={saveFlow}
+              onDelete={editor.mode === 'edit' && canDelete ? () => askDelete(editor.original) : null}
+              onClose={closeEditor}
+              t={t}
+            />
+          </aside>
+        </>
+      )}
 
       <ToastContainer toasts={toasts} onHideToast={hideToast} />
-
       <Confirm
-        isOpen={confirmDialog.isOpen}
-        onClose={() => setConfirmDialog(prev => ({ ...prev, isOpen: false }))}
-        onConfirm={confirmDialog.onConfirm}
-        title={confirmDialog.title}
-        message={confirmDialog.message}
-        confirmText={confirmDialog.confirmText}
-        cancelText={confirmDialog.cancelText}
-        type={confirmDialog.type}
+        isOpen={confirm.isOpen}
+        onClose={() => setConfirm({ isOpen: false })}
+        onConfirm={confirm.onConfirm}
+        title={confirm.title}
+        message={confirm.message}
+        confirmText={confirm.confirmText}
+        cancelText={t('cancel')}
+        type={confirm.type}
       />
-
-      <WorkflowModal
-        t={t}
-        isOpen={showWorkflowModal}
-        mode={workflowModalMode}
-        workflow={currentWorkflow}
-        setWorkflow={setCurrentWorkflow}
-        onClose={closeWorkflowModal}
-        onSubmit={handleWorkflowSubmit}
-        isSubmitting={isSubmitting}
-        showIconPicker={showIconPicker}
-        setShowIconPicker={setShowIconPicker}
-        credentials={credentials}
-        onOpenCredentialModal={() => setShowCredentialModal(true)}
-        messageTemplates={messageTemplates}
-        availableLabels={availableLabels}
-        availableCustomTags={availableCustomTags}
-        availableWorkflows={workflows}
-      />
-
       <CredentialModal
         t={t}
         isOpen={showCredentialModal}
-        onClose={handleCredentialModalClose}
-        onSubmit={handleCredentialCreate}
+        onClose={() => {
+          setShowCredentialModal(false);
+          resetCredentialForm();
+        }}
+        onSubmit={newCredential}
         credentialFormData={credentialFormData}
         setCredentialFormData={setCredentialFormData}
       />
-
-      <ScheduleConfigModal
-        t={t}
-        isOpen={showScheduleModal}
-        onClose={() => setShowScheduleModal(false)}
-        workflow={selectedWorkflowForSchedule}
-        onSave={handleSaveSchedule}
-      />
-
       <TransferFormatModal
-        isOpen={transferDialog.isOpen}
-        mode={transferDialog.mode}
-        title={transferDialog.mode === 'export' ? (t('export') || 'Export') : (t('import') || 'Import')}
-        description={transferDialog.mode === 'export'
-          ? 'Choose the format to export custom workflows.'
-          : 'Choose the format of the workflow file you want to import.'}
-        onClose={closeTransferDialog}
-        onSelect={handleTransferFormatSelect}
+        isOpen={transfer.isOpen}
+        mode={transfer.mode}
+        title={transfer.mode === 'export' ? t('fpExport') : t('fpImport')}
+        description={transfer.mode === 'export' ? t('fpExportHint') : t('fpImportHint')}
+        onClose={() => setTransfer({ isOpen: false, mode: 'export' })}
+        onSelect={chooseTransferFormat}
       />
     </div>
   );

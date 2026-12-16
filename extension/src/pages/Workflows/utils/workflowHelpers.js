@@ -48,7 +48,12 @@ export const buildActionData = (workflow, currentAction = null) => {
   };
 
   // Handle action type specific configuration
-  if (workflow.actionType === 'message') {
+  if (workflow.actionType === 'workflowGraph') {
+    // Steps live in the flow chart; keep them when other fields are saved here.
+    const current = currentAction ? parseActionData(currentAction) : {};
+    if (current.workflowGraph) actionData.workflowGraph = current.workflowGraph;
+    if (current.nextWorkflowId) actionData.nextWorkflowId = current.nextWorkflowId;
+  } else if (workflow.actionType === 'message') {
     // Message type configuration
     if (workflow.messageTemplateId) {
       actionData.messageTemplateId = workflow.messageTemplateId;
