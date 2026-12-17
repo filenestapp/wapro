@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { IoAlertCircleOutline } from 'react-icons/io5';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { useI18n } from '@/components/I18nProvider';
 
 /**
@@ -15,13 +15,10 @@ export default function ExtensionErrorHandler() {
 
   useEffect(() => {
     const handleExtensionDisconnected = () => {
-      console.log('[ExtensionErrorHandler] Extension disconnected event received');
       setShowExtensionError(true);
     };
 
-    // Listen for extension disconnection event from API client
     window.addEventListener('wapro-extension-disconnected', handleExtensionDisconnected);
-
     return () => {
       window.removeEventListener('wapro-extension-disconnected', handleExtensionDisconnected);
     };
@@ -32,24 +29,30 @@ export default function ExtensionErrorHandler() {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
+    <div
+      className="fixed inset-0 bg-[#16132B]/50 backdrop-blur-[2px] z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="extension-error-title"
+    >
+      <div className="bg-white rounded-2xl border border-[#E8E6F2] shadow-xl max-w-md w-full p-6">
         <div className="flex items-start gap-4">
-          <div className="flex-shrink-0">
-            <IoAlertCircleOutline className="w-12 h-12 text-red-500" />
+          <div className="flex-shrink-0 w-11 h-11 rounded-xl bg-[#FEE2E2] flex items-center justify-center text-[#DC2626]">
+            <AlertCircle className="w-6 h-6" />
           </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
+          <div className="flex-1 min-w-0">
+            <h3 id="extension-error-title" className="text-base font-semibold text-[#16132B] mb-1.5">
               {t('error.extensionTitle')}
             </h3>
-            <p className="text-sm text-gray-600 mb-4 leading-relaxed">
+            <p className="text-sm text-[#46435C] mb-5 leading-relaxed">
               {t('error.extensionMessage')}
             </p>
             <div className="flex justify-end">
               <button
                 onClick={() => window.location.reload()}
-                className="bg-whatsapp-green text-white px-4 py-2 rounded-lg hover:bg-whatsapp-darkgreen transition-colors font-medium"
+                className="inline-flex items-center gap-2 bg-[#5B3BEA] hover:bg-[#4A2BC9] active:bg-[#3C20B0] text-white px-4 py-2 rounded-lg transition-colors text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
               >
+                <RefreshCw className="w-4 h-4" />
                 {t('error.refreshButton')}
               </button>
             </div>

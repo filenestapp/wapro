@@ -3,18 +3,38 @@
 @tailwind utilities;
 
 :root {
-  --whatsapp-green: #25D366;
-  --whatsapp-darkgreen: #128C7E;
-  --whatsapp-lightgreen: #DCF8C6;
-  --whatsapp-gray: #ECE5DD;
-  --whatsapp-darkgray: #8696A0;
-  --font-inter: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-poppins: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-opensans: 'Open Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --wapro-primary: #5B3BEA;
+  --wapro-primary-hover: #4A2BC9;
+  --wapro-primary-active: #3C20B0;
+  --wapro-primary-soft: #F3F0FF;
+  --wapro-primary-text: #5B3BEA;
+  --wapro-bg-canvas: #FAF9FF;
+  --wapro-bg-surface: #FFFFFF;
+  --wapro-bg-subtle: #F5F3FC;
+  --wapro-border: #E8E6F2;
+  --wapro-ink-primary: #16132B;
+  --wapro-ink-secondary: #46435C;
+  --wapro-ink-muted: #6B6882;
+  --wapro-success: #16A34A;
+  --wapro-danger: #DC2626;
+  --wapro-warning: #D97706;
+  --font-sans: 'Onest', 'Inter', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Fira Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Helvetica', 'Arial', sans-serif;
+  font-family: var(--font-sans);
+  color: var(--wapro-ink-primary);
+  background-color: var(--wapro-bg-canvas);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: #E5DEFF;
+  color: #16132B;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
