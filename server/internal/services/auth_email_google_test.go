@@ -210,38 +210,40 @@ func (r *memIdentityRepo) ResetCredentials(ctx context.Context, reset repositori
 	return nil
 }
 
-func (r *memIdentityRepo) LinkGoogle(ctx context.Context, link repositories.GoogleLink) error {
+func (r *memIdentityRepo) LinkGoogle(ctx context.Context, link repositories.GoogleLink) (*models.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	u, ok := r.users.users[link.UserID]
 	if !ok || u.TenantID != link.TenantID || NormalizeEmail(u.Email) != NormalizeEmail(link.Email) {
-		return repositories.ErrLinkIdentityChanged
+		return nil, repositories.ErrLinkIdentityChanged
 	}
 	if u.GoogleSub != nil && *u.GoogleSub != link.Subject {
-		return repositories.ErrLinkIdentityChanged
+		return nil, repositories.ErrLinkIdentityChanged
 	}
 	if !strings.EqualFold(u.Status, "active") {
-		return repositories.ErrLinkAccountInactive
+		return nil, repositories.ErrLinkAccountInactive
 	}
 	for _, other := range r.users.users {
 		if other.ID != u.ID && other.Email != "" && NormalizeEmail(other.Email) == NormalizeEmail(link.Email) {
-			return repositories.ErrLinkAmbiguous
+			return nil, repositories.ErrLinkAmbiguous
 		}
 	}
 	if r.tenants != nil {
 		if t, ok := r.tenants.tenants[link.TenantID]; !ok || !t.IsActive {
-			return repositories.ErrLinkAccountInactive
+			return nil, repositories.ErrLinkAccountInactive
 		}
 	}
 	if u.GoogleSub != nil {
-		return nil
+		snap := *u
+		return &snap, nil
 	}
 	clear := !u.EmailVerified
 	sub := link.Subject
 	u.GoogleSub = &sub
 	u.EmailVerified = true
 	if !clear {
-		return nil
+		snap := *u
+		return &snap, nil
 	}
 	u.Password = ""
 	for _, other := range r.users.users {
@@ -255,14 +257,18 @@ func (r *memIdentityRepo) LinkGoogle(ctx context.Context, link repositories.Goog
 			r.revokedFor = append(r.revokedFor, a.ID)
 		}
 	}
-	return nil
+	snap := *u
+	return &snap, nil
 }
 
 func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repositories.AdminSessionGrant, session *models.AdminSession) (bool, error) {
 	adminUserID, tenantID, email := grant.AdminUserID, grant.TenantID, grant.Email
 	u, ok := r.users.users[grant.UserID]
 	if !ok || !strings.EqualFold(u.Status, "active") || u.TenantID != tenantID || NormalizeEmail(u.Email) != NormalizeEmail(email) ||
-		u.GoogleSub == nil || *u.GoogleSub != grant.Subject || u.CredentialVersion != grant.CredentialVersion {
+		u.CredentialVersion != grant.CredentialVersion {
+		return false, nil
+	}
+	if grant.Subject != "" && (u.GoogleSub == nil || *u.GoogleSub != grant.Subject) {
 		return false, nil
 	}
 	for _, a := range r.admins {
@@ -1265,5 +1271,37 @@ func TestGoogleAdminSessionIsNotIssuedForAStaleSignIn(t *testing.T) {
 	}, &models.AdminSession{})
 	if err != nil || created {
 		t.Fatalf("a grant from before the reset must not create a session: created=%v err=%v", created, err)
+	}
+}
+
+// resetAfterLinkRepo simulates a password reset that commits right after a Google link.
+type resetAfterLinkRepo struct{ *memIdentityRepo }
+
+func (r resetAfterLinkRepo) LinkGoogle(ctx context.Context, link repositories.GoogleLink) (*models.User, error) {
+	linked, err := r.memIdentityRepo.LinkGoogle(ctx, link)
+	if err == nil {
+		r.users.users[link.UserID].CredentialVersion++
+	}
+	return linked, err
+}
+
+func TestGoogleLinkSignsWithTheLinkedSnapshotNotALaterReset(t *testing.T) {
+	ctx := context.Background()
+	user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1, Email: "race@gmail.com", EmailVerified: true, Status: "active", Role: "owner"}
+	f := newAuthFixture(t, true, user)
+	f.identity.admins = []*models.AdminUser{{BaseModel: models.BaseModel{ID: 4}, Email: "race@gmail.com", TenantID: uintPtr(1), IsActive: true}}
+	f.svc.SetIdentityRepository(resetAfterLinkRepo{f.identity})
+	f.svc.SetGoogleAuth(&fakeGoogleVerifier{identities: map[string]*GoogleIdentity{
+		"tok": {Subject: "g-17", Email: "race@gmail.com"},
+	}}, nil)
+	res, err := f.svc.SignInWithGoogle(ctx, GoogleSignInRequest{IDToken: "tok"})
+	if err != nil {
+		t.Fatalf("sign-in: %v", err)
+	}
+	if _, _, err := f.svc.AuthenticateToken(ctx, res.Token); !errors.Is(err, ErrInvalidToken) {
+		t.Fatal("the access token must carry the pre-reset credential version and be rejected after the reset")
+	}
+	if res.AdminToken != "" || len(f.identity.sessions) != 0 {
+		t.Fatalf("no admin session may be issued across the reset: token=%q sessions=%v", res.AdminToken, f.identity.sessions)
 	}
 }

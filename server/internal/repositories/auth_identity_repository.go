@@ -47,7 +47,8 @@ type CredentialReset struct {
 	PasswordHash string
 }
 
-// AdminSessionGrant identifies the Google sign-in an admin session is issued for.
+// AdminSessionGrant identifies the sign-in an admin session is issued for. Subject is the
+// Google subject for a Google sign-in, empty otherwise.
 type AdminSessionGrant struct {
 	UserID            uint
 	Subject           string
@@ -112,12 +113,14 @@ type AuthIdentityRepository interface {
 	// LinkGoogle locks and revalidates the user (same email, workspace, active, no other Google
 	// link) and links the subject; linking the same subject again is a no-op success. It returns
 	// ErrLinkIdentityChanged, ErrLinkAmbiguous or ErrLinkAccountInactive without writing anything.
-	LinkGoogle(ctx context.Context, link GoogleLink) error
+	// On success it returns the user as committed by the link transaction.
+	LinkGoogle(ctx context.Context, link GoogleLink) (*models.User, error)
 	TouchLastLogin(ctx context.Context, userID uint, at time.Time) error
-	// CreateAdminSessionFor inserts an admin session for a Google sign-in. In one transaction it
-	// locks the workspace user and the admin and inserts only if the user is still active, linked
-	// to the subject, uses email in tenantID at credential version cv, the workspace is active,
-	// and the admin is an active RecoverableAdmin for email in tenantID. It reports whether it did.
+	// CreateAdminSessionFor inserts an admin session for a sign-in. In one transaction it locks
+	// the workspace user and the admin and inserts only if the user is still active, uses email in
+	// tenantID at the grant's credential version (and is linked to the grant's Google subject,
+	// when one is given), the workspace is active, and the admin is an active RecoverableAdmin for
+	// email in tenantID. It reports whether it did.
 	CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error)
 }
 
@@ -431,8 +434,19 @@ func (r *authIdentityRepository) ResetCredentials(ctx context.Context, reset Cre
 	})
 }
 
-func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink) error {
-	return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink) (*models.User, error) {
+	var linked *models.User
+	err := r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		// snapshot reads the linked user back inside the transaction, so the caller signs tokens
+		// with the credential version this link produced and not one a later reset set.
+		snapshot := func() error {
+			var u models.User
+			if err := tx.Where("id = ?", link.UserID).Take(&u).Error; err != nil {
+				return err
+			}
+			linked = &u
+			return nil
+		}
 		var user models.User
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", link.UserID).Take(&user).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -472,7 +486,7 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 			return ErrLinkAccountInactive
 		}
 		if user.GoogleSub != nil && *user.GoogleSub == link.Subject {
-			return nil
+			return snapshot()
 		}
 
 		clear := !user.EmailVerified
@@ -491,7 +505,7 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 			return err
 		}
 		if !clear {
-			return nil
+			return snapshot()
 		}
 		// The previous holder may have created seats or issued tokens: invalidate every JWT in
 		// the workspace, not just the owner's.
@@ -515,8 +529,15 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 				return err
 			}
 		}
-		return revokeAdminCredentials(tx, adminIDs)
+		if err := revokeAdminCredentials(tx, adminIDs); err != nil {
+			return err
+		}
+		return snapshot()
 	})
+	if err != nil {
+		return nil, err
+	}
+	return linked, nil
 }
 
 func (r *authIdentityRepository) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
@@ -537,7 +558,10 @@ func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, gran
 			return err
 		}
 		if !strings.EqualFold(user.Status, "active") || user.TenantID != tenantID || !sameEmail(user.Email, email) ||
-			user.GoogleSub == nil || *user.GoogleSub != grant.Subject || user.CredentialVersion != grant.CredentialVersion {
+			user.CredentialVersion != grant.CredentialVersion {
+			return nil
+		}
+		if grant.Subject != "" && (user.GoogleSub == nil || *user.GoogleSub != grant.Subject) {
 			return nil
 		}
 		var tenant models.Tenant

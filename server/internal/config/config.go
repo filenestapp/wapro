@@ -214,7 +214,7 @@ func Load() *Config {
 	cfg.Logging.LogDir = getEnv("LOG_DIR", "./logs")
 	cfg.Logging.EnableDB = getEnv("LOG_ENABLE_DB", "false") == "true"
 	cfg.Logging.EnableCaller = getEnv("LOG_ENABLE_CALLER", "true") == "true"
-	cfg.Logging.Environment = getEnv("ENVIRONMENT", "development")
+	cfg.Logging.Environment = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("ENVIRONMENT", "development")), `"'`)))
 	cfg.Logging.RetentionDays = getIntEnv("LOG_RETENTION_DAYS", 30)
 	cfg.Logging.EnableSQL = getEnv("LOG_ENABLE_SQL", "false") == "true"
 

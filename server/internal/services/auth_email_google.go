@@ -239,20 +239,11 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 				// linked; the account keeps signing in with email and password.
 				return nil, ErrGoogleLinkRequiresLogin
 			}
-			if err := s.linkGoogle(ctx, existing, identity); err != nil {
-				return nil, err
-			}
-			user, err = s.userRepo.FindByID(ctx, existing.ID)
-			if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && user == nil) {
-				// Deactivated after the link committed.
-				return nil, ErrTenantInactive
-			}
+			// The link returns the user as it committed, so tokens below carry that credential
+			// version even if a reset commits right after.
+			user, err = s.linkGoogle(ctx, existing, identity)
 			if err != nil {
 				return nil, err
-			}
-			if user.GoogleSub == nil || *user.GoogleSub != identity.Subject {
-				// Changed after the link committed.
-				return nil, ErrGoogleAccountConflict
 			}
 		case len(users) > 1:
 			// The email is used by several workspaces; we cannot tell which one to link.
@@ -338,28 +329,16 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 	}
 	for _, admin := range admins {
 		if admin.IsActive && repositories.RecoverableAdmin(admin, user.Email) && *admin.TenantID == user.TenantID {
-			tok, err := s.GenerateRandomToken()
-			if err != nil {
-				return nil, err
-			}
-			// The admin row is locked and re-checked in the same transaction as the insert.
-			created, err := s.identityRepo.CreateAdminSessionFor(ctx, repositories.AdminSessionGrant{
+			res.AdminToken, err = s.guardedAdminSession(ctx, repositories.AdminSessionGrant{
 				UserID:            user.ID,
 				Subject:           identity.Subject,
 				CredentialVersion: user.CredentialVersion,
 				AdminUserID:       admin.ID,
 				TenantID:          user.TenantID,
 				Email:             user.Email,
-			}, &models.AdminSession{
-				Token:     tok,
-				ExpiresAt: time.Now().Add(24 * time.Hour),
-				IsActive:  true,
 			})
 			if err != nil {
 				return nil, err
-			}
-			if created {
-				res.AdminToken = tok
 			}
 			break
 		}
@@ -367,17 +346,35 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 	return res, nil
 }
 
+// guardedAdminSession issues an admin session only if the grant still holds when the session is
+// inserted (see CreateAdminSessionFor); it returns "" when it no longer does.
+func (s *AuthService) guardedAdminSession(ctx context.Context, grant repositories.AdminSessionGrant) (string, error) {
+	tok, err := s.GenerateRandomToken()
+	if err != nil {
+		return "", err
+	}
+	created, err := s.identityRepo.CreateAdminSessionFor(ctx, grant, &models.AdminSession{
+		Token:     tok,
+		ExpiresAt: time.Now().Add(24 * time.Hour),
+		IsActive:  true,
+	})
+	if err != nil || !created {
+		return "", err
+	}
+	return tok, nil
+}
+
 // linkGoogle attaches a Google identity to an existing account with the same email. The
 // repository locks and revalidates the account; if its email is still unverified when the link
 // commits, someone else may have registered it first, so its password is cleared, the
 // workspace's same-email admin passwords are replaced, their sessions and API keys revoked and
 // the workspace's extension JWTs invalidated, all in the same transaction as the link.
-func (s *AuthService) linkGoogle(ctx context.Context, user *models.User, identity *GoogleIdentity) error {
+func (s *AuthService) linkGoogle(ctx context.Context, user *models.User, identity *GoogleIdentity) (*models.User, error) {
 	adminHash, err := randomPasswordHash()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	err = s.identityRepo.LinkGoogle(ctx, repositories.GoogleLink{
+	linked, err := s.identityRepo.LinkGoogle(ctx, repositories.GoogleLink{
 		UserID:            user.ID,
 		TenantID:          user.TenantID,
 		Email:             identity.Email,
@@ -387,13 +384,15 @@ func (s *AuthService) linkGoogle(ctx context.Context, user *models.User, identit
 	switch {
 	case errors.Is(err, repositories.ErrLinkIdentityChanged):
 		// Another request linked a different Google account, or the account changed.
-		return ErrGoogleAccountConflict
+		return nil, ErrGoogleAccountConflict
 	case errors.Is(err, repositories.ErrLinkAccountInactive):
-		return ErrTenantInactive
+		return nil, ErrTenantInactive
 	case errors.Is(err, repositories.ErrLinkAmbiguous):
-		return ErrGoogleLinkRequiresLogin
+		return nil, ErrGoogleLinkRequiresLogin
+	case err != nil:
+		return nil, err
 	}
-	return err
+	return linked, nil
 }
 
 // AuthErrorPayload maps auth errors to an HTTP status and contract error code.

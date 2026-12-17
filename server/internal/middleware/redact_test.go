@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -53,5 +54,12 @@ func TestSanitizedPathDropsCredentialQueries(t *testing.T) {
 	}
 	if got := sanitizedPath("/api/contacts?page=2"); got != "/api/contacts?page=2" {
 		t.Fatalf("non-credential paths are unchanged, got %q", got)
+	}
+}
+
+func TestRedactQueryValuesMasksSensitiveKeys(t *testing.T) {
+	out := RedactQueryValues(url.Values{"emailCode": {"123456"}, "page": {"2"}})
+	if strings.Contains(out, "123456") || !strings.Contains(out, "page=2") {
+		t.Fatalf("got %s", out)
 	}
 }

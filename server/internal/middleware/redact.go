@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 )
 
@@ -82,4 +83,17 @@ func redactValue(v interface{}, keepCode bool) interface{} {
 	default:
 		return v
 	}
+}
+
+// RedactQueryValues encodes query values for logging with sensitive keys masked.
+func RedactQueryValues(values url.Values) string {
+	out := make(url.Values, len(values))
+	for key, v := range values {
+		if _, ok := sensitiveBodyKeys[strings.ToLower(key)]; ok {
+			out[key] = []string{redactedValue}
+			continue
+		}
+		out[key] = v
+	}
+	return out.Encode()
 }

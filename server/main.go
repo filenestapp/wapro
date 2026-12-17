@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api"
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
@@ -174,6 +175,11 @@ func (app *App) initialize() {
 	authIdentityRepo := repositories.NewAuthIdentityRepository(app.database)
 	authService.SetIdentityRepository(authIdentityRepo)
 	isProduction := strings.EqualFold(app.cfg.Logging.Environment, "production")
+	if isProduction {
+		// Gin's debug mode prints redirect targets, including credential queries, before the
+		// application's redacting logger runs.
+		gin.SetMode(gin.ReleaseMode)
+	}
 	var mailer services.Mailer
 	switch {
 	case app.cfg.Mail.ResendAPIKey != "":

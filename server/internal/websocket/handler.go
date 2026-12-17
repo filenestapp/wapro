@@ -287,12 +287,21 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 
 	// Bodies, queries and responses of auth/credential routes carry passwords, codes and tokens:
 	// never log them.
-	credentialRoute := middleware.IsCredentialPath(strings.SplitN(path, "?", 2)[0])
+	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
+	var inlineQuery url.Values
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		inlineQuery, _ = url.ParseQuery(path[i+1:])
+		path = path[:i]
+	}
+	credentialRoute := middleware.IsCredentialPath(path)
 	log.Printf("[WebSocket] Routing: %s %s", method, loggablePath(path))
 
 	// Prepare request body and query parameters
 	var body io.Reader
 	var queryParams url.Values = make(url.Values)
+	for key, values := range inlineQuery {
+		queryParams[key] = values
+	}
 
 	if msg.Params != nil {
 		if method == "GET" {
@@ -305,7 +314,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 					}
 				}
 				if !credentialRoute {
-					log.Printf("[WebSocket] Unwrapped body field as query params: %v", queryParams)
+					log.Printf("[WebSocket] Unwrapped body field as query params: %s", middleware.RedactQueryValues(queryParams))
 				}
 			} else {
 				// Direct format - convert all params to query string
@@ -313,7 +322,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
 				if !credentialRoute {
-					log.Printf("[WebSocket] Converted params to query params: %v", queryParams)
+					log.Printf("[WebSocket] Converted params to query params: %s", middleware.RedactQueryValues(queryParams))
 				}
 			}
 		} else {
@@ -331,7 +340,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 			if bodyData != nil {
 				bodyBytes, _ := json.Marshal(bodyData)
 				if !credentialRoute {
-					log.Printf("[WebSocket] Request body: %s", string(bodyBytes))
+					log.Printf("[WebSocket] Request body: %s", middleware.RedactRequestBody(bodyBytes))
 				}
 				body = bytes.NewReader(bodyBytes)
 			}

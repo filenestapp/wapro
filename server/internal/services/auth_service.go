@@ -641,7 +641,7 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		return nil, err
 	}
 
-	var adminToken string
+	var adminUser *models.AdminUser
 	if s.adminUserRepo != nil {
 		adminPasswordHash := passwordHash
 		if adminPasswordHash == "" {
@@ -651,7 +651,7 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 				return nil, err
 			}
 		}
-		adminUser := &models.AdminUser{
+		adminUser = &models.AdminUser{
 			TenantID:     &tenant.ID,
 			Username:     email,
 			Email:        email,
@@ -666,10 +666,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		}
 		tenant.AdminUserID = &adminUser.ID
 		_ = s.tenantRepo.Update(ctx, tenant)
-		adminToken, err = s.createAdminSession(ctx, adminUser.ID)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	now := time.Now().UTC()
@@ -689,6 +685,30 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 	}
 	if err := s.userRepo.Create(ctx, user); err != nil {
 		return nil, err
+	}
+
+	// The admin session is issued after the owner user exists, under the same locks a password
+	// reset takes, so a reset that commits during signup also covers (or prevents) this session.
+	var adminToken string
+	if adminUser != nil {
+		if s.identityRepo != nil {
+			grant := repositories.AdminSessionGrant{
+				UserID:            user.ID,
+				CredentialVersion: user.CredentialVersion,
+				AdminUserID:       adminUser.ID,
+				TenantID:          tenant.ID,
+				Email:             email,
+			}
+			if user.GoogleSub != nil {
+				grant.Subject = *user.GoogleSub
+			}
+			adminToken, err = s.guardedAdminSession(ctx, grant)
+		} else {
+			adminToken, err = s.createAdminSession(ctx, adminUser.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if s.billingService != nil {
