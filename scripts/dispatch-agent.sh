@@ -171,22 +171,27 @@ engine, rc, out_path, err_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys
 # (a model named "quota-probe", "Requested 429 tokens") do not.
 APOS = "(\x27|\u2019)"
 QUOTA_DIAG_RE = re.compile(
-    r"^\s*(error:\s*)?(you" + APOS + r"ve|you have) hit your (\w+ )?limit|"
-    r"^\s*(error:\s*)?claude ai usage limit reached|"
-    r"^\s*(error:\s*)?(5-hour|weekly|session|usage|opus|sonnet) limit reached|"
-    r"^\s*(error:\s*)?credit balance is too low|"
-    r"^\s*(error:\s*)?quota exceeded\. check your plan and billing details|"
-    r"\b(unexpected status|last status:?) 429 too many requests\b|"
-    r"\"(type|code)\"\s*:\s*\"(insufficient_quota|rate_limit_exceeded|rate_limit_error|usage_limit_reached)\"",
-    re.I | re.M)
+    r"^\s*(error:\s*)?((you" + APOS + r"ve|you have) hit your (\w+ )?limit|"
+    r"claude ai usage limit reached|"
+    r"(5-hour|weekly|session|usage|opus|sonnet) limit reached|"
+    r"credit balance is too low|"
+    r"quota exceeded\. check your plan and billing details)",
+    re.I)
 AUTH_DIAG_RE = re.compile(
-    r"^\s*(error:\s*)?not logged in\b|"
-    r"\b(run|use) .?(claude auth login|claude /login|codex login)\b|please run /login\b|"
-    r"^\s*(api error:\s*|error:\s*)?401 unauthorized\b|\b(unexpected status|last status:?) 401 unauthorized\b|"
-    r"\binvalid api key\b|"
-    r"\"(type|code)\"\s*:\s*\"(authentication_error|invalid_api_key)\"|"
-    r"\baccess token could not be refreshed\b",
-    re.I | re.M)
+    r"^\s*(error:\s*)?(not logged in\b|invalid api key\b|401 unauthorized\b|"
+    r"access token could not be refreshed\b)|"
+    r"\b(run|use) .?(claude auth login|claude /login|codex login)\b|please run /login\b",
+    re.I)
+# The outer HTTP status of a CLI diagnostic, read from its head only, so a
+# response body that quotes a downstream error cannot change the verdict.
+OUTER_STATUS_RE = re.compile(
+    r"^\s*(?:api error:\s*([1-5][0-9][0-9])\b|"
+    r"(?:stream error:\s*)?(?:exceeded retry limit, )?(?:unexpected status|last status:?)\s+([1-5][0-9][0-9])\b|"
+    r"(?:http(?:/[0-9.]+)?\s+)?([1-5][0-9][0-9])\s+(?:too many requests|unauthorized|forbidden|bad request|"
+    r"not found|internal server error|bad gateway|service unavailable|gateway timeout)\b)",
+    re.I)
+OUTER_QUOTA_CODES = ("insufficient_quota", "rate_limit_exceeded", "rate_limit_error", "usage_limit_reached")
+OUTER_AUTH_CODES = ("authentication_error", "invalid_api_key")
 # A terminal failure in the same diagnostic vetoes a text-based quota verdict.
 TERMINAL_RE = re.compile(
     r"sandbox denied|permission denied|operation not permitted|enoent|"
@@ -233,8 +238,7 @@ def stderr_auth():
             lines = handle.read().splitlines()
     except OSError:
         return False
-    actionable = "\n".join(l for l in lines if not LOG_LINE_RE.search(l))
-    return bool(AUTH_DIAG_RE.search(actionable))
+    return any(AUTH_DIAG_RE.search(l) for l in lines if not LOG_LINE_RE.search(l))
 
 
 def done(status, reason, final_message=None):
@@ -244,7 +248,40 @@ def done(status, reason, final_message=None):
     sys.exit(0)
 
 
+def by_status(status, where):
+    if status in (401, 403):
+        done("AUTH_REQUIRED", "%s status=%s" % (where, status))
+    if status == 429:
+        done("QUOTA_EXHAUSTED", "%s status=429" % where)
+    done("FAILED", "%s status=%s" % (where, status))
+
+
 def classify_text(text, where):
+    """Classify one terminal CLI diagnostic. Returns only when it is neither
+    quota nor auth. The outer status or outer error object decides first;
+    nested text is never interpreted once an outer status is known."""
+    head = text.lstrip()
+    if head.startswith("{"):
+        try:
+            outer = json.loads(head)
+        except ValueError:
+            outer = None
+        if isinstance(outer, dict):
+            status = outer.get("status")
+            if isinstance(status, int):
+                by_status(status, where)
+            error = outer.get("error")
+            codes = [outer.get("type"), outer.get("code")]
+            if isinstance(error, dict):
+                codes += [error.get("type"), error.get("code")]
+            if any(c in OUTER_AUTH_CODES for c in codes):
+                done("AUTH_REQUIRED", "%s error code" % where)
+            if any(c in OUTER_QUOTA_CODES for c in codes):
+                done("QUOTA_EXHAUSTED", "%s error code" % where)
+            done("FAILED", "%s error object" % where)
+    match = OUTER_STATUS_RE.match(text)
+    if match:
+        by_status(int([g for g in match.groups() if g][0]), where)
     if AUTH_DIAG_RE.search(text):
         done("AUTH_REQUIRED", where)
     if QUOTA_DIAG_RE.search(text) and not TERMINAL_RE.search(text):
@@ -268,30 +305,30 @@ if engine == "claude":
         done("OK", "claude result success", text_of(result.get("result")))
     if not is_error:
         done("FAILED", "claude exited %d after a successful result" % rc)
+    # The final result is authoritative. An explicit API status decides
+    # alone; a runtime failure (error_* subtype) is classified from its own
+    # errors and is never overridden by an earlier assistant event.
     status = result.get("api_error_status")
-    if status in (401, 403):
-        done("AUTH_REQUIRED", "claude result api_error_status=%s" % status)
-    if status == 429:
-        done("QUOTA_EXHAUSTED", "claude result api_error_status=429")
-    assistant_errors = [
-        e.get("error") for e in all_events
+    if isinstance(status, int):
+        by_status(status, "claude result api_error_status")
+    if subtype != "success":
+        classify_text(text_of(result.get("errors")), "claude %s" % subtype)
+        done("FAILED", "claude result subtype=%s" % subtype)
+    # An API-error result without a status: use the category Claude Code put
+    # on the final main-thread assistant message, else the result text.
+    main_assistant = [
+        e for e in all_events
         if e.get("type") == "assistant" and e.get("parent_tool_use_id") is None
-        and isinstance(e.get("error"), str)
     ]
-    if assistant_errors:
-        category = assistant_errors[-1]
+    category = main_assistant[-1].get("error") if main_assistant else None
+    if isinstance(category, str):
         if category in CLAUDE_AUTH_ERRORS:
             done("AUTH_REQUIRED", "claude assistant error=%s" % category)
         if category in CLAUDE_QUOTA_ERRORS:
             done("QUOTA_EXHAUSTED", "claude assistant error=%s" % category)
         done("FAILED", "claude assistant error=%s" % category)
-    if status is None:
-        # An error result with no API status: its text is the CLI diagnostic.
-        if subtype == "success":
-            classify_text(text_of(result.get("result")), "claude error result")
-        else:
-            classify_text(text_of(result.get("errors")), "claude %s" % subtype)
-    done("FAILED", "claude result subtype=%s api_error_status=%s" % (subtype, status))
+    classify_text(text_of(result.get("result")), "claude error result")
+    done("FAILED", "claude error result")
 
 # codex
 failed = [e for e in all_events if e.get("type") == "turn.failed"]

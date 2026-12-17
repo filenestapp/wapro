@@ -141,6 +141,19 @@ case "${MOCK_MODE:-ok}" in
     ev "$init"
     ev '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your usage limit.\nENOENT: no such file or directory"}'
     exit 1 ;;
+  rate_limit_event_then_enoent)
+    ev "$init"
+    ev '{"type":"assistant","parent_tool_use_id":null,"error":"rate_limit","message":{"content":[]}}'
+    ev '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["ENOENT: no such file or directory, open /tmp/x"]}'
+    exit 1 ;;
+  api_400_quotes_429)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 {\"error\":{\"message\":\"downstream unexpected status 429 Too Many Requests\",\"code\":\"rate_limit_exceeded\"}}"}'
+    exit 1 ;;
+  runtime_errors_limit_notice)
+    ev "$init"
+    ev '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["You'"'"'ve hit your limit · resets 2pm"]}'
+    exit 1 ;;
   stderr_quota_only)
     echo "You've hit your limit · resets 2pm" >&2
     exit 1 ;;
@@ -278,6 +291,26 @@ case "${MOCK_MODE:-ok}" in
   mcp_auth_warn_and_not_logged_in)
     echo "2026-12-17T06:20:00.000Z  WARN codex_mcp_startup: MCP client for openseo failed to start: authentication required" >&2
     echo 'Error: Not logged in. Run `codex login` to continue.' >&2
+    exit 1 ;;
+  outer_400_quotes_429)
+    start
+    failed 'unexpected status 400 Bad Request: upstream said unexpected status 429 Too Many Requests {\"code\":\"rate_limit_exceeded\"}'
+    exit 1 ;;
+  mcp_startup_failure_rate_limit_code)
+    start
+    failed 'MCP client for openseo failed to start: {\"error\":{\"code\":\"rate_limit_exceeded\"}}'
+    exit 1 ;;
+  outer_json_429)
+    start
+    failed '{\"type\":\"error\",\"status\":429,\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\"}}'
+    exit 1 ;;
+  outer_json_400_nested_429)
+    start
+    failed '{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"upstream returned 429 rate_limit_exceeded\"}}'
+    exit 1 ;;
+  message_starts_with_429_count)
+    start
+    failed '429 tests were skipped before the crash'
     exit 1 ;;
   fake_turn_failed_in_cmd_output)
     start
@@ -451,6 +484,16 @@ expect codex quota_with_enoent 1 FAILED "usage limit plus ENOENT in turn.failed"
 expect codex mcp_auth_warn_then_429 75 QUOTA_EXHAUSTED "MCP auth WARN does not mask provider 429"
 expect codex mcp_auth_warn_no_terminal_event 1 FAILED "MCP auth WARN alone is not AUTH_REQUIRED"
 expect codex mcp_auth_warn_and_not_logged_in 76 AUTH_REQUIRED "real Not logged in still detected next to MCP WARN"
+
+# 15. Codex review round 5: the outer status and the final result decide
+expect codex outer_400_quotes_429 1 FAILED "outer 400 quoting a downstream 429"
+expect codex mcp_startup_failure_rate_limit_code 1 FAILED "MCP startup failure quoting rate_limit_exceeded"
+expect codex outer_json_429 75 QUOTA_EXHAUSTED "outer JSON error status 429"
+expect codex outer_json_400_nested_429 1 FAILED "outer JSON status 400 with nested 429 text"
+expect codex message_starts_with_429_count 1 FAILED "message that starts with the number 429"
+expect claude rate_limit_event_then_enoent 1 FAILED "earlier rate_limit event, final runtime ENOENT"
+expect claude api_400_quotes_429 1 FAILED "API Error 400 quoting a downstream 429"
+expect claude runtime_errors_limit_notice 75 QUOTA_EXHAUSTED "runtime errors that are the limit notice"
 
 # 9. without a JSON parser nothing is classified as quota
 NO_PY="$TMP_DIR/no-python"
