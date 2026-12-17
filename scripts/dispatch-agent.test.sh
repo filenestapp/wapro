@@ -187,6 +187,26 @@ case "${MOCK_MODE:-ok}" in
     echo "You've hit your usage limit. Try again in 2 hours." >&2
     exit 1
     ;;
+  echo_denial)
+    printf 'HTTP 429\nuser\n' >&2
+    cat >&2
+    printf 'sandbox denied\n' >&2
+    exit 1
+    ;;
+  echo_quota)
+    printf 'user\n' >&2
+    cat >&2
+    printf 'HTTP 429\n' >&2
+    exit 1
+    ;;
+  fixture_indented_rate_limit)
+    printf 'error: failed parsing fixtures/usage-limit-exceeded.json\n  "error": "rate_limit_exceeded"\n' >&2
+    exit 1
+    ;;
+  api_error_multiline_json)
+    printf 'API Error: 429 {\n  "error": "rate_limit_exceeded"\n}\n' >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -446,5 +466,22 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then Te
 MOCK_MODE=quota_sentence_period run_case "codex positive quota followed by period" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota followed by period"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota followed by period"
+
+# 19. round-6 regression cases: orphaned user marker after prompt strip + indented fixture continuations
+MOCK_MODE=echo_denial run_case "codex stale 429 + user + exact prompt + sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + user + exact prompt + sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + user + exact prompt + sandbox denied"
+
+MOCK_MODE=echo_quota run_case "codex user + exact prompt + HTTP 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex user + exact prompt + HTTP 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex user + exact prompt + HTTP 429"
+
+MOCK_MODE=fixture_indented_rate_limit run_case "codex indented fixture rate_limit_exceeded snippet" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex indented fixture rate_limit_exceeded snippet"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex indented fixture rate_limit_exceeded snippet"
+
+MOCK_MODE=api_error_multiline_json run_case "codex multiline JSON API Error 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex multiline JSON API Error 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex multiline JSON API Error 429"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

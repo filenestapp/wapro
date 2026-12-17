@@ -159,19 +159,20 @@ classify_failure() {
           }
         }
         num = split(raw, arr, "\n")
-        in_user = 0
         m = 0
         for (i = 1; i <= num; i++) {
           line = arr[i]
-          if (in_user == 1) {
-            if (line ~ /^(codex|thinking|exec|mcp startup:|tokens used|ERROR:|error:|API Error:|Error|fatal:)/) {
-              in_user = 0
-            } else {
-              continue
-            }
-          }
           if (line ~ /^[[:space:]]*user[[:space:]]*$/) {
-            in_user = 1
+            close_idx = 0
+            for (k = i + 1; k <= num; k++) {
+              if (arr[k] ~ /^(codex|thinking|exec|mcp startup:|tokens used|ERROR:|error:|API Error:|Error|fatal:)/) {
+                close_idx = k
+                break
+              }
+            }
+            if (close_idx > 0) {
+              i = close_idx - 1
+            }
             continue
           }
           if (line ~ /[^[:space:]]/) {
@@ -188,7 +189,7 @@ classify_failure() {
           if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
             block_start = i
             in_fail_block = 1
-          } else if (line ~ /^[[:space:]]+/ || line ~ /^[\}\]\)]/) {
+          } else if (line ~ /^[[:space:]]+/ || line ~ /^[}\])]/) {
             # Indented continuation or closing JSON/bracket line belongs to current block
           } else if (in_fail_block == 1 && (lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
             # Unindented assertion/traceback continuation stays inside the FAIL block
@@ -199,7 +200,16 @@ classify_failure() {
           }
         }
         if (in_fail_block == 1) exit
-        for (i = block_start; i <= m; i++) {
+        head_line = raw_lines[block_start]
+        lower_head = tolower(head_line)
+        allow_continuations = 0
+        if (lower_head ~ /^[[:space:]]*(api[[:space:]]+error|http(\/[0-9.]+)?[[:space:]]+429|error[[:space:]:]+429|fatal[[:space:]:]+429|unexpected[[:space:]]+status[[:space:]]+429)/ ||
+            head_line ~ /^[[:space:]]*[{[][[:space:]]*$/ ||
+            (head_line ~ /[{[][[:space:]]*$/ && lower_head !~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/)) {
+          allow_continuations = 1
+        }
+        end_idx = (allow_continuations == 1 ? m : block_start)
+        for (i = block_start; i <= end_idx; i++) {
           line = raw_lines[i]
           lower = tolower(line)
           if (lower ~ /^[[:space:]]*(expected|received|actual|got|want|diff)[[:space:]:=]/ ||
