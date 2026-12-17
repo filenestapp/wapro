@@ -173,8 +173,8 @@ func Load() *Config {
 	for _, id := range splitAndTrim(getEnv("GOOGLE_OAUTH_CLIENT_IDS", "")) {
 		cfg.Auth.GoogleClientIDs = appendUnique(cfg.Auth.GoogleClientIDs, id)
 	}
-	cfg.Auth.GoogleDesktopClientID = getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_ID", "")
-	cfg.Auth.GoogleDesktopClientSecret = getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET", "")
+	cfg.Auth.GoogleDesktopClientID = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_ID", "")), `"'`))
+	cfg.Auth.GoogleDesktopClientSecret = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET", "")), `"'`))
 	cfg.Auth.GoogleClientIDs = appendUnique(cfg.Auth.GoogleClientIDs, cfg.Auth.GoogleDesktopClientID)
 
 	cfg.Mail.ResendAPIKey = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("RESEND_API_KEY", "")), `"'`))

@@ -112,7 +112,23 @@ func (s *AuthService) registrationBlocked(ctx context.Context, email string) (bo
 	if len(users) > 0 {
 		return true, nil
 	}
+	if taken, err := s.passwordLoginCollision(ctx, email); err != nil || taken {
+		return taken, err
+	}
 	return s.identityRepo.AdminIdentityTaken(ctx, email)
+}
+
+// passwordLoginCollision reports whether password login would resolve this email to an existing
+// active user (it matches under the database collation, not exactly), until #65 aligns the two.
+func (s *AuthService) passwordLoginCollision(ctx context.Context, email string) (bool, error) {
+	existing, err := s.userRepo.FindByEmail(ctx, email)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return existing != nil, nil
 }
 
 // SendEmailCode issues a code. The response does not reveal whether the email is registered:
@@ -265,6 +281,12 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 			if taken {
 				// Equivalent under the database's collation; creating the admin would collide.
 				return nil, ErrEmailExists
+			}
+			if collides, err := s.passwordLoginCollision(ctx, identity.Email); err != nil {
+				return nil, err
+			} else if collides {
+				// Password login would resolve this address to an existing account.
+				return nil, ErrGoogleLinkRequiresLogin
 			}
 			if !identity.EmailOwnershipCurrent() {
 				// Google cannot vouch for current ownership of this address, so require the same
