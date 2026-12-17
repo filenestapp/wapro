@@ -22,7 +22,7 @@ export async function generateMetadata({params}: {params: Promise<{locale: strin
   });
 }
 
-const faqs = ['1', '2', '3', '4'] as const;
+const faqs = ['1', '2', '3', '4', '5', '6', '7'] as const;
 
 export default async function PricingPage({params}: {params: Promise<{locale: string}>}) {
   const {locale} = await params;

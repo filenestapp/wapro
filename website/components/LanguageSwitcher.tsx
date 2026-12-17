@@ -11,7 +11,7 @@ const languages = [
   {code: 'pt', name: 'Português'},
 ];
 
-export default function LanguageSwitcher() {
+export default function LanguageSwitcher({align = 'right'}: {align?: 'left' | 'right'}) {
   const locale = useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -38,21 +38,23 @@ export default function LanguageSwitcher() {
   }, []);
 
   const handleLanguageChange = (newLocale: string) => {
-    // 获取当前路径，移除现有的语言前缀，然后添加新的语言前缀
-    const pathname = window.location.pathname;
+    const {pathname, search, hash} = window.location;
 
-    // 移除开头的 /en, /zh, /es, /pt
+    // Remove the existing /en, /zh, /es, /pt prefix before applying the new locale.
     const pathWithoutLocale = pathname.replace(/^\/(en|zh|es|pt)(\/|$)/, '/');
+    const basePath = `/${newLocale}${pathWithoutLocale === '/' ? '' : pathWithoutLocale}`;
 
-    // 构建新路径：/新语言/路径
-    const newPath = `/${newLocale}${pathWithoutLocale === '/' ? '' : pathWithoutLocale}`;
-
-    // 使用原生导航
-    window.location.href = newPath;
+    // Preserve query parameters and hash anchors across locale switches.
+    window.location.href = `${basePath}${search}${hash}`;
   };
 
+  const menuAlignment =
+    align === 'left'
+      ? 'left-0 right-auto lg:left-auto lg:right-0'
+      : 'right-0 max-w-[calc(100vw-2rem)]';
+
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative inline-block" ref={dropdownRef}>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
@@ -66,7 +68,7 @@ export default function LanguageSwitcher() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 z-50 mt-2 w-48 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-window">
+        <div className={`absolute z-50 mt-2 w-48 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-window ${menuAlignment}`}>
           <div role="menu">
             {languages.map((language) => (
               <button

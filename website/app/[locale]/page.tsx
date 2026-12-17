@@ -59,6 +59,36 @@ function HomeContent({locale}: {locale: string}) {
         </div>
       </section>
 
+      {/* Product demo walkthrough */}
+      <section className="bg-paper pt-16 lg:pt-24" aria-labelledby="demo-title">
+        <div className="mx-auto max-w-6xl px-4 sm:px-8">
+          <div className="mx-auto max-w-2xl text-center">
+            <h2 id="demo-title" className="text-h3 font-bold tracking-[-0.02em] text-ink sm:text-[1.75rem]">
+              {t('demo.title')}
+            </h2>
+            <p className="mt-2 text-ink-soft">{t('demo.subtitle')}</p>
+          </div>
+          <div className="mt-8 overflow-hidden rounded-[1.5rem] border border-line bg-white shadow-window">
+            <div className="flex h-10 items-center gap-2 border-b border-line bg-paper px-4" aria-hidden="true">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
+              <span className="ml-2 text-xs font-medium text-ink-mute">{t('demo.caption')}</span>
+            </div>
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              poster="/demo/wa-pro-whatsapp-demo-poster.png"
+              aria-label={t('demo.label')}
+              className="block aspect-video w-full bg-ink object-cover"
+            >
+              <source src="/demo/wa-pro-whatsapp-demo.mp4" type="video/mp4" />
+            </video>
+          </div>
+        </div>
+      </section>
+
       {/* Features */}
       <section className="bg-paper pb-24 pt-20 lg:pb-32 lg:pt-28" aria-labelledby="features-title">
         <div className="mx-auto max-w-6xl px-5 sm:px-8">

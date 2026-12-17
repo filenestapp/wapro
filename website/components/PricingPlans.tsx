@@ -3,13 +3,13 @@
 import Link from 'next/link';
 import {useLocale, useTranslations} from 'next-intl';
 import {useState} from 'react';
-import {Check, HardDrive, Sparkles, Users} from 'lucide-react';
+import {Check, HardDrive, Minus, Sparkles, Users} from 'lucide-react';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
 import {PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
 
 export default function PricingPlans() {
   const t = useTranslations('pricing');
-  const [interval, setBillingInterval] = useState<BillingInterval>('month');
+  const [interval, setBillingInterval] = useState<BillingInterval>('year');
 
   return (
     <>
@@ -48,6 +48,8 @@ export default function PricingPlans() {
           <PlanCard key={plan.code} plan={plan} interval={interval} />
         ))}
       </div>
+
+      <ComparisonMatrix interval={interval} />
     </>
   );
 }
@@ -57,11 +59,11 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
   const locale = useLocale();
   const isFree = plan.code === 'free';
   const yearly = interval === 'year' && !isFree;
-  const price = yearly ? plan.priceYearly : plan.priceMonthly;
+  const displayPrice = yearly ? (plan.priceYearly / 12).toFixed(2) : String(plan.priceMonthly);
 
   let billingNote: string;
   if (isFree) billingNote = t('freeNote');
-  else if (yearly) billingNote = t('yearlyNote', {price: `$${(plan.priceYearly / 12).toFixed(2)}`});
+  else if (yearly) billingNote = t('yearlyNote', {total: `$${plan.priceYearly}`});
   else billingNote = t('monthlyNote');
 
   const limits = [
@@ -89,11 +91,14 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
       </div>
       <p className="mt-2 min-h-[3.3em] text-ink-soft">{t(`${plan.code}.description`)}</p>
 
-      <p className="mt-6 flex items-baseline gap-1">
-        <span className="font-display text-[3.5rem] font-bold leading-none tracking-[-0.04em]">${price}</span>
-        <span className="text-ink-mute">{yearly ? t('perYear') : t('perMonth')}</span>
+      <p className="mt-6 flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+        <span className="font-display text-[3.25rem] font-bold leading-none tracking-[-0.04em]">${displayPrice}</span>
+        <span className="text-ink-mute">{t('perMonth')}</span>
+        {yearly && (
+          <span className="text-sm font-medium text-ink-mute line-through">${plan.priceMonthly}</span>
+        )}
       </p>
-      <p className="mt-2 text-[0.9375rem] text-ink-mute">{billingNote}</p>
+      <p className="mt-2 text-[0.9375rem] font-medium text-ink-soft tabular-nums">{billingNote}</p>
 
       {plan.code === 'free' ? (
         <>
@@ -128,7 +133,7 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
         </>
       )}
 
-      <ul aria-label={t('limitsLabel')} className="mt-7 space-y-3 rounded-[1.25rem] bg-paper p-5">
+      <ul aria-label={t('limitsLabel')} className="mt-7 space-y-3 rounded-[1.25rem] bg-paper p-5 tabular-nums">
         {limits.map(({icon: Icon, text}) => (
           <li key={text} className="flex items-start gap-2.5 text-[0.9375rem] font-semibold">
             <Icon className="mt-0.5 h-5 w-5 shrink-0 text-grape-600" aria-hidden="true" />
@@ -148,5 +153,145 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
           ))}
       </ul>
     </article>
+  );
+}
+
+type CellValue = {kind: 'bool'; value: boolean} | {kind: 'text'; text: string};
+
+function ComparisonMatrix({interval}: {interval: BillingInterval}) {
+  const t = useTranslations('pricing');
+  const tComp = useTranslations('pricing.comparison');
+
+  const proPrice =
+    interval === 'year'
+      ? tComp('yearlyCell', {total: '$182', monthly: '$15.17'})
+      : tComp('monthlyCell', {price: '$19'});
+  const businessPrice =
+    interval === 'year'
+      ? tComp('yearlyCell', {total: '$470', monthly: '$39.17'})
+      : tComp('monthlyCell', {price: '$49'});
+
+  const rows: Array<{label: string; free: CellValue; pro: CellValue; business: CellValue}> = [
+    {
+      label: tComp('rows.price'),
+      free: {kind: 'text', text: '$0'},
+      pro: {kind: 'text', text: proPrice},
+      business: {kind: 'text', text: businessPrice},
+    },
+    {
+      label: tComp('rows.trial'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'text', text: tComp('values.trial14')},
+      business: {kind: 'bool', value: false},
+    },
+    {
+      label: tComp('rows.seats'),
+      free: {kind: 'text', text: '1'},
+      pro: {kind: 'text', text: '1'},
+      business: {kind: 'text', text: tComp('values.businessSeats')},
+    },
+    {
+      label: tComp('rows.aiCredits'),
+      free: {kind: 'text', text: '50 / mo'},
+      pro: {kind: 'text', text: '2,000 / mo'},
+      business: {kind: 'text', text: '10,000 / mo'},
+    },
+    {
+      label: tComp('rows.storage'),
+      free: {kind: 'text', text: '100 MB'},
+      pro: {kind: 'text', text: '2 GB'},
+      business: {kind: 'text', text: '10 GB'},
+    },
+    {
+      label: tComp('rows.localProductivity'),
+      free: {kind: 'bool', value: true},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.cloudSync'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.bulkCampaigns'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.teamPortal'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.pluginsWebhooks'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: false},
+      business: {kind: 'bool', value: true},
+    },
+  ];
+
+  const renderCell = (cell: CellValue) => {
+    if (cell.kind === 'bool') {
+      return cell.value ? (
+        <span className="inline-flex items-center justify-center text-leaf">
+          <Check className="h-5 w-5" aria-hidden="true" />
+          <span className="sr-only">{tComp('included')}</span>
+        </span>
+      ) : (
+        <span className="inline-flex items-center justify-center text-ink-mute/60">
+          <Minus className="h-4 w-4" aria-hidden="true" />
+          <span className="sr-only">{tComp('notIncluded')}</span>
+        </span>
+      );
+    }
+    return <span className="font-semibold text-ink tabular-nums">{cell.text}</span>;
+  };
+
+  return (
+    <section className="mt-16 sm:mt-20" aria-labelledby="compare-plans-title">
+      <div className="text-center">
+        <h2 id="compare-plans-title" className="text-h3 font-bold tracking-[-0.02em] sm:text-[1.75rem]">
+          {tComp('title')}
+        </h2>
+        <p className="mt-2 text-ink-soft">{tComp('subtitle')}</p>
+      </div>
+
+      <div className="mt-8 overflow-x-auto rounded-[1.75rem] border border-line bg-white shadow-tile">
+        <table className="w-full min-w-[38rem] border-collapse text-left text-[0.9375rem]">
+          <thead>
+            <tr className="border-b border-line bg-paper/70">
+              <th scope="col" className="w-[40%] px-5 py-4 font-display text-sm font-bold text-ink-soft sm:px-6">
+                {tComp('featureCol')}
+              </th>
+              <th scope="col" className="w-[20%] px-4 py-4 text-center font-display text-base font-bold text-ink">
+                {t('free.name')}
+              </th>
+              <th scope="col" className="w-[20%] bg-grape-50/70 px-4 py-4 text-center font-display text-base font-bold text-grape-700">
+                {t('pro.name')}
+              </th>
+              <th scope="col" className="w-[20%] px-4 py-4 text-center font-display text-base font-bold text-ink">
+                {t('business.name')}
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((row) => (
+              <tr key={row.label} className="transition-colors hover:bg-paper/40">
+                <th scope="row" className="px-5 py-3.5 font-medium text-ink-soft sm:px-6">
+                  {row.label}
+                </th>
+                <td className="px-4 py-3.5 text-center">{renderCell(row.free)}</td>
+                <td className="bg-grape-50/35 px-4 py-3.5 text-center">{renderCell(row.pro)}</td>
+                <td className="px-4 py-3.5 text-center">{renderCell(row.business)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

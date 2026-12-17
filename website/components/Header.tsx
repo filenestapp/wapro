@@ -43,8 +43,8 @@ export default function Header() {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`whitespace-nowrap rounded-full px-3 py-2 text-[0.9375rem] font-medium transition-colors xl:px-4 hover:bg-grape-50 hover:text-grape-700 ${
-                  active ? 'bg-paper text-ink' : 'text-ink-soft'
+                className={`whitespace-nowrap rounded-full px-3 py-2 text-[0.9375rem] font-medium transition-colors xl:px-4 hover:bg-[#F3F0FF] hover:text-grape-700 ${
+                  active ? 'bg-[#F3F0FF] text-grape-700' : 'text-ink-soft'
                 }`}
               >
                 {item.name}
@@ -83,19 +83,27 @@ export default function Header() {
       {mobileMenuOpen && (
         <div id="mobile-menu" className="border-t border-line/70 bg-white px-5 pb-6 pt-3 lg:hidden">
           <ul className="space-y-1">
-            {navigation.map((item) => (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  className="block rounded-2xl px-4 py-3 font-display text-lg font-bold text-ink hover:bg-white"
-                >
-                  {item.name}
-                </Link>
-              </li>
-            ))}
+            {navigation.map((item) => {
+              const active = pathname?.startsWith(item.href);
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    aria-current={active ? 'page' : undefined}
+                    className={`block rounded-2xl px-4 py-3 font-display text-lg font-bold transition-colors ${
+                      active
+                        ? 'bg-[#F3F0FF] text-grape-600'
+                        : 'text-ink hover:bg-[#F3F0FF] hover:text-grape-700'
+                    }`}
+                  >
+                    {item.name}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
           <div className="mt-3 px-2">
-            <LanguageSwitcher />
+            <LanguageSwitcher align="left" />
           </div>
           <div className="mt-4 grid gap-3">
             <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary">

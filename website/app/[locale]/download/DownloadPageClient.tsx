@@ -198,36 +198,36 @@ export default function DownloadPageClient() {
 
       <section className="px-4 pb-24 sm:px-8 lg:pb-32">
         <div className="mx-auto max-w-6xl">
-          <div className="grid items-stretch gap-8 lg:grid-cols-[0.64fr_0.36fr]">
-            <div id="recommended-download" className="scroll-mt-24">
-              <div
-                className="inline-flex rounded-full bg-paper p-1"
-                role="tablist"
-                aria-label={t('choosePlatform')}
-              >
-                {platformOptions.map(({value, icon: Icon}) => {
-                  const selected = value === selectedPlatform;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setSelectedPlatform(value)}
-                      className={`inline-flex h-11 items-center gap-2 rounded-full px-5 text-[0.9375rem] font-semibold transition ${
-                        selected
-                          ? 'bg-white text-ink shadow-tile ring-1 ring-line'
-                          : 'text-ink-soft hover:text-ink'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      {t(`platform.${value}`)}
-                    </button>
-                  );
-                })}
-              </div>
+          <div id="recommended-download" className="scroll-mt-24">
+            <div
+              className="inline-flex rounded-full bg-paper p-1"
+              role="tablist"
+              aria-label={t('choosePlatform')}
+            >
+              {platformOptions.map(({value, icon: Icon}) => {
+                const selected = value === selectedPlatform;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setSelectedPlatform(value)}
+                    className={`inline-flex h-11 items-center gap-2 rounded-full px-5 text-[0.9375rem] font-semibold transition ${
+                      selected
+                        ? 'bg-white text-ink shadow-tile ring-1 ring-line'
+                        : 'text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {t(`platform.${value}`)}
+                  </button>
+                );
+              })}
+            </div>
 
-              <div className="mt-5 overflow-hidden rounded-[1.75rem] border border-line bg-white shadow-tile">
+            <div className="mt-5 grid items-stretch gap-8 lg:grid-cols-[0.64fr_0.36fr]">
+              <div className="overflow-hidden rounded-[1.75rem] border border-line bg-white shadow-tile">
                 {loading ? (
                   <StatusPanel
                     icon={LoaderCircle}
@@ -265,24 +265,24 @@ export default function DownloadPageClient() {
                   />
                 )}
               </div>
-            </div>
 
-            <aside className="h-full rounded-[1.75rem] bg-ink p-7 text-white sm:p-8 lg:mt-16">
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-mint-strong">
-                <ShieldCheck className="h-5 w-5" />
-              </span>
-              <h2 className="mt-5 text-[1.375rem] font-bold leading-tight">{t('includedTitle')}</h2>
-              <ul className="mt-5 space-y-4">
-                {(['includedExtension', 'includedUpdates', 'includedProfiles'] as const).map(
-                  (key) => (
-                    <li key={key} className="flex gap-3 text-[0.9375rem] leading-6 text-white/80">
-                      <Check className="mt-0.5 h-5 w-5 shrink-0 text-mint-strong" />
-                      {t(key)}
-                    </li>
-                  ),
-                )}
-              </ul>
-            </aside>
+              <aside className="flex flex-col rounded-[1.75rem] bg-ink p-7 text-white sm:p-8">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-mint-strong">
+                  <ShieldCheck className="h-5 w-5" />
+                </span>
+                <h2 className="mt-5 text-[1.375rem] font-bold leading-tight">{t('includedTitle')}</h2>
+                <ul className="mt-5 space-y-4">
+                  {(['includedExtension', 'includedUpdates', 'includedProfiles'] as const).map(
+                    (key) => (
+                      <li key={key} className="flex gap-3 text-[0.9375rem] leading-6 text-white/80">
+                        <Check className="mt-0.5 h-5 w-5 shrink-0 text-mint-strong" />
+                        {t(key)}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </aside>
+            </div>
           </div>
 
           {selectedPlatform === 'windows' && <WindowsInstallGuide />}
