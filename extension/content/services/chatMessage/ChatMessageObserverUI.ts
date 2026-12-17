@@ -214,9 +214,10 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   private async updateMessageFunctions(container?: HTMLElement | null): Promise<void> {
     try {
-      // Permissions: if message functions not allowed, skip entirely
+      // Permissions: if message functions not allowed, clear queued candidates and skip
       const perms = PermissionService.getInstance();
       if (!perms.has('messageFunctions')) {
+        this.pendingMessageCandidates.clear();
         debugLogger.log('Permissions: message functions disabled');
         return;
       }
@@ -224,6 +225,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       const hasCustomFunctions = !!this.customData?.functions && this.customData.functions.length > 0;
       const shouldShowAIAutoReply = !!this.currentChatId;
       if (!hasCustomFunctions && !shouldShowAIAutoReply) {
+        this.pendingMessageCandidates.clear();
         debugLogger.log('No functions to display for current chat');
         return;
       }
@@ -232,6 +234,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         container = getChatContainer();
       }
       if (!container) {
+        this.pendingMessageCandidates.clear();
         debugLogger.log('Chat container not found');
         return;
       }
@@ -267,6 +270,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       debugLogger.log(`Message processing complete: ${processedCount} processed, ${skippedCount} skipped`);
       // this.scrollChatToBottom(container);
     } catch (error) {
+      this.pendingMessageCandidates.clear();
       debugLogger.error('Error updating message functions:', error);
     }
   }
