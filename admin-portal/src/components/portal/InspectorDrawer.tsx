@@ -5,15 +5,26 @@ interface InspectorDrawerProps {
   title: string;
   open: boolean;
   onClose: () => void;
+  width?: number;
+  extra?: React.ReactNode;
   children: React.ReactNode;
 }
 
-const InspectorDrawer: React.FC<InspectorDrawerProps> = ({ title, open, onClose, children }) => (
+const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
+  title,
+  open,
+  onClose,
+  width = 560,
+  extra,
+  children,
+}) => (
   <Drawer
     title={title}
     open={open}
     onClose={onClose}
-    width={440}
+    width={width}
+    extra={extra}
+    keyboard
     className="portal-inspector-drawer"
   >
     {children}

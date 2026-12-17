@@ -41,6 +41,12 @@ interface Session {
   adminUser: AdminUser;
 }
 
+const maskSessionToken = (token?: string) => {
+  if (!token) return 'No token';
+  if (token.length <= 12) return `••••${token.slice(-4)}`;
+  return `${token.slice(0, 6)}••••${token.slice(-4)}`;
+};
+
 const SessionManagement: React.FC = () => {
   const intl = useIntl();
   const { hasPermission } = useAuth();
@@ -217,7 +223,7 @@ const SessionManagement: React.FC = () => {
       render: (record: Session) => (
         <div>
           <div><strong>{record.adminUser?.username || 'Unknown'}</strong></div>
-          <div style={{ fontSize: '12px', color: '#666' }}>
+          <div style={{ fontSize: '12px', color: 'var(--portal-muted)' }}>
             {record.adminUser?.email || 'No email'}
           </div>
         </div>
@@ -231,8 +237,8 @@ const SessionManagement: React.FC = () => {
         showTitle: false,
       },
       render: (token: string) => (
-        <Tooltip placement="topLeft" title={token}>
-          <Tag color="blue">{token ? token.substring(0, 16) + '...' : 'No token'}</Tag>
+        <Tooltip placement="topLeft" title="Masked for security">
+          <Tag color="purple" className="portal-code">{maskSessionToken(token)}</Tag>
         </Tooltip>
       ),
     },
@@ -262,7 +268,7 @@ const SessionManagement: React.FC = () => {
         const now = new Date();
         const isExpired = expiresAt < now;
         return (
-          <div style={{ color: isExpired ? '#ff4d4f' : 'inherit' }}>
+          <div style={{ color: isExpired ? 'var(--portal-danger)' : 'inherit' }}>
             {expiresAt.toLocaleString()}
           </div>
         );
@@ -291,6 +297,8 @@ const SessionManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 140,
       render: (_: unknown, record: Session) => renderSessionActions(record),
     },
   ];
@@ -392,10 +400,10 @@ const SessionManagement: React.FC = () => {
 
       <style>{`
         .row-inactive {
-          background-color: #fff2f0 !important;
+          background-color: var(--portal-row-danger-bg) !important;
         }
         .row-expired {
-          background-color: #fff7e6 !important;
+          background-color: var(--portal-row-warning-bg) !important;
         }
       `}</style>
     </div>

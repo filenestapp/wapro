@@ -4,6 +4,7 @@ import {
   Button,
   Tag,
   Modal,
+  Descriptions,
   Form,
   message,
   Space,
@@ -34,6 +35,7 @@ import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 import {
   type MessageBodyKind,
   getRenderableBodyUrl,
@@ -217,13 +219,6 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       params.set('previewMessageId', contact.previewMessageId);
     }
     const chatUrl = `/chat/${contact.userId}/${contact.externalId}?${params.toString()}`;
-    console.log('🔍 Contact Debug: Navigating to chat', {
-      contact,
-      externalId: contact.externalId,
-      userId: contact.userId,
-      tenantId: contact.tenantId,
-      chatUrl
-    });
     navigate(chatUrl);
   };
 
@@ -369,7 +364,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       size={size}
       src={contact.avatar || undefined}
       icon={<UserOutlined />}
-      style={{ backgroundColor: contact.avatar ? undefined : '#25D366' }}
+      style={{ backgroundColor: contact.avatar ? undefined : 'var(--portal-primary)' }}
     />
   );
 
@@ -382,7 +377,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
             type="text"
             icon={<MessageOutlined />}
             onClick={() => handleViewChat(record)}
-            style={{ color: '#25D366' }}
+            style={{ color: 'var(--portal-primary)' }}
           />
         </Tooltip>
       )}
@@ -498,7 +493,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         <div>
           {renderContactStatus(record)}
           <div style={{ marginTop: '4px' }}>
-            <Tag color={record.locale === 'en' ? 'blue' : 'green'} style={{ fontSize: '10px' }}>
+            <Tag color={record.locale === 'en' ? 'purple' : 'green'} style={{ fontSize: '10px' }}>
               {record.locale?.toUpperCase() || 'N/A'}
             </Tag>
           </div>
@@ -508,6 +503,8 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 165,
       render: renderContactActions,
     },
   ];
@@ -580,7 +577,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1400 }}
+        scroll={{ x: 'max-content' }}
         size="middle"
         mobileCard={renderMobileCard}
       />
@@ -767,54 +764,45 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         </Form>
       </Modal>
 
-      {/* View Contact Modal */}
-      <Modal
+      {/* View Contact Drawer */}
+      <InspectorDrawer
         title="Contact Details"
         open={viewModalVisible}
-        onCancel={() => {
+        onClose={() => {
           setViewModalVisible(false);
           setSelectedContact(null);
         }}
-        footer={null}
-        width={800}
       >
         {selectedContact && (
-          <div>
-            <div style={{ marginBottom: '16px' }}>
-              <strong>Basic Information</strong>
-            </div>
-            <div style={{ marginBottom: '24px', paddingLeft: '16px' }}>
-              <p><strong>ID:</strong> {selectedContact.id}</p>
-              <p><strong>Tenant ID:</strong> {selectedContact.tenantId}</p>
-              <p><strong>External ID:</strong> {selectedContact.externalId}</p>
-              <p><strong>Display Name:</strong> {selectedContact.displayName}</p>
-              <p><strong>Phone:</strong> {selectedContact.phoneNumber}</p>
-              <p><strong>Email:</strong> {selectedContact.email || 'N/A'}</p>
-              <p><strong>Tags:</strong>
-                <span style={{ marginLeft: '8px' }}>
-                  {selectedContact.tags ? selectedContact.tags.split(',').filter(tag => tag.trim()).map(tag => (
-                    <Tag key={tag.trim()}>{tag.trim()}</Tag>
-                  )) : 'No tags'}
-                </span>
-              </p>
-              <p><strong>Locale:</strong>
-                <Tag color={selectedContact.locale === 'en' ? 'blue' : 'green'} style={{ marginLeft: '8px' }}>
-                  {selectedContact.locale.toUpperCase()}
-                </Tag>
-              </p>
-              <p><strong>Status:</strong>
-                <Tag color={selectedContact.isActive ? 'green' : 'red'} style={{ marginLeft: '8px' }}>
-                  {selectedContact.isActive ? 'Active' : 'Inactive'}
-                </Tag>
-              </p>
-              <p><strong>Notes:</strong> {selectedContact.notes || 'No notes'}</p>
-              <p><strong>Last Seen:</strong> {selectedContact.lastSeenAt ? new Date(selectedContact.lastSeenAt).toLocaleString() : 'Never'}</p>
-              <p><strong>Created At:</strong> {new Date(selectedContact.createdAt).toLocaleString()}</p>
-              <p><strong>Updated At:</strong> {new Date(selectedContact.updatedAt).toLocaleString()}</p>
-            </div>
-          </div>
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="ID">{selectedContact.id}</Descriptions.Item>
+            <Descriptions.Item label="Tenant ID">{selectedContact.tenantId}</Descriptions.Item>
+            <Descriptions.Item label="External ID"><span className="portal-code">{selectedContact.externalId}</span></Descriptions.Item>
+            <Descriptions.Item label="Display Name">{selectedContact.displayName}</Descriptions.Item>
+            <Descriptions.Item label="Phone">{selectedContact.phoneNumber}</Descriptions.Item>
+            <Descriptions.Item label="Email">{selectedContact.email || 'N/A'}</Descriptions.Item>
+            <Descriptions.Item label="Tags">
+              {selectedContact.tags ? selectedContact.tags.split(',').filter(tag => tag.trim()).map(tag => (
+                <Tag key={tag.trim()}>{tag.trim()}</Tag>
+              )) : 'No tags'}
+            </Descriptions.Item>
+            <Descriptions.Item label="Locale">
+              <Tag color={selectedContact.locale === 'en' ? 'purple' : 'green'}>
+                {selectedContact.locale.toUpperCase()}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="Status">
+              {renderContactStatus(selectedContact)}
+            </Descriptions.Item>
+            <Descriptions.Item label="Notes">{selectedContact.notes || 'No notes'}</Descriptions.Item>
+            <Descriptions.Item label="Last Seen">
+              {selectedContact.lastSeenAt ? new Date(selectedContact.lastSeenAt).toLocaleString() : 'Never'}
+            </Descriptions.Item>
+            <Descriptions.Item label="Created At">{new Date(selectedContact.createdAt).toLocaleString()}</Descriptions.Item>
+            <Descriptions.Item label="Updated At">{new Date(selectedContact.updatedAt).toLocaleString()}</Descriptions.Item>
+          </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Table,
   Button,
@@ -18,14 +18,16 @@ import {
   Row,
   Col,
   Divider,
+  Descriptions,
 } from 'antd';
-import { EditOutlined, EyeOutlined, DeleteOutlined, PlusOutlined, SafetyOutlined, AppstoreOutlined, UserOutlined, SettingOutlined, ReloadOutlined } from '@ant-design/icons';
+import { EditOutlined, EyeOutlined, DeleteOutlined, PlusOutlined, SafetyOutlined, AppstoreOutlined, UserOutlined, SettingOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useIntl } from 'react-intl';
 import apiService from '../services/api';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 const { Option } = Select;
 
@@ -91,6 +93,8 @@ const TenantManagement: React.FC = () => {
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
   // WhatsApp Role states
   const [rolesModalVisible, setRolesModalVisible] = useState(false);
@@ -123,14 +127,12 @@ const TenantManagement: React.FC = () => {
   };
 
   const loadTenants = async () => {
-    console.log('🏢 Loading tenants...');
     setLoading(true);
     try {
       const response = await apiService.getTenants(pagination.page, pagination.pageSize);
       setTenants(response.data || []);
       setPagination(prev => ({ ...prev, total: response.pagination.total }));
     } catch (error: any) {
-      console.error('❌ Failed to load tenants:', error);
       message.error(error.message || 'Failed to load tenants');
     } finally {
       setLoading(false);
@@ -138,7 +140,6 @@ const TenantManagement: React.FC = () => {
   };
 
   const handleCreateTenant = async (values: any) => {
-    console.log('🏢 Creating tenant:', values);
     try {
       await apiService.createTenant(values);
       message.success('Tenant created successfully');
@@ -146,7 +147,6 @@ const TenantManagement: React.FC = () => {
       createForm.resetFields();
       loadTenants();
     } catch (error: any) {
-      console.error('❌ Failed to create tenant:', error);
       message.error(error.message || 'Failed to create tenant');
     }
   };
@@ -154,7 +154,6 @@ const TenantManagement: React.FC = () => {
   const handleUpdateTenant = async (values: any) => {
     if (!selectedTenant) return;
 
-    console.log('🏢 Updating tenant:', selectedTenant.id, values);
     try {
       await apiService.updateTenant(selectedTenant.id.toString(), values);
       message.success('Tenant updated successfully');
@@ -163,19 +162,16 @@ const TenantManagement: React.FC = () => {
       editForm.resetFields();
       loadTenants();
     } catch (error: any) {
-      console.error('❌ Failed to update tenant:', error);
       message.error(error.message || 'Failed to update tenant');
     }
   };
 
   const handleDeleteTenant = async (tenantId: number) => {
-    console.log('🏢 Deleting tenant:', tenantId);
     try {
       await apiService.deleteTenant(tenantId.toString());
       message.success('Tenant deleted successfully');
       loadTenants();
     } catch (error: any) {
-      console.error('❌ Failed to delete tenant:', error);
       message.error(error.message || 'Failed to delete tenant');
     }
   };
@@ -230,12 +226,8 @@ const TenantManagement: React.FC = () => {
   const loadActions = async (tenantId: number) => {
     try {
       const response = await apiService.getActions(tenantId, 1, 1000);
-      console.log('Actions API response:', response);
-      console.log('Actions data:', response.data);
-      console.log('Loaded actions count:', response.data?.length || 0);
       setActions(response.data || []);
     } catch (error: any) {
-      console.error('Failed to load actions:', error);
       message.error(error.message || 'Failed to load actions');
     }
   };
@@ -307,9 +299,6 @@ const TenantManagement: React.FC = () => {
     const checkedActionIds = roleActionsData
       .filter(ra => ra.checked === 1)
       .map(ra => ra.actionId);
-
-    console.log('Checked action IDs:', checkedActionIds);
-    console.log('All actions available:', actions.length);
 
     configForm.setFieldsValue({
       smartReply: permissionsData?.smartReply ?? true,
@@ -414,6 +403,40 @@ const TenantManagement: React.FC = () => {
     </Space>
   );
 
+  const filteredTenants = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    return tenants.filter((tenant) => {
+      if (statusFilter === 'active' && !tenant.isActive) return false;
+      if (statusFilter === 'inactive' && tenant.isActive) return false;
+      if (!query) return true;
+      return [tenant.name, tenant.code, tenant.externalId, tenant.billingEmail]
+        .some((field) => String(field || '').toLowerCase().includes(query));
+    });
+  }, [tenants, searchText, statusFilter]);
+
+  const filterControls = (
+    <>
+      <Input
+        prefix={<SearchOutlined />}
+        placeholder="Search name, code, or billing email..."
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        style={{ width: 280 }}
+        allowClear
+      />
+      <Select
+        value={statusFilter}
+        onChange={setStatusFilter}
+        style={{ width: 150 }}
+        options={[
+          { label: 'All statuses', value: 'all' },
+          { label: 'Active', value: 'active' },
+          { label: 'Inactive', value: 'inactive' },
+        ]}
+      />
+    </>
+  );
+
   const columns = [
     {
       title: 'ID',
@@ -447,7 +470,7 @@ const TenantManagement: React.FC = () => {
       dataIndex: 'locale',
       key: 'locale',
       render: (locale: string) => (
-        <Tag color={locale === 'en' ? 'blue' : 'green'}>
+        <Tag color={locale === 'en' ? 'purple' : 'green'}>
           {locale.toUpperCase()}
         </Tag>
       ),
@@ -482,6 +505,8 @@ const TenantManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 165,
       render: renderTenantActions,
     },
   ];
@@ -503,12 +528,13 @@ const TenantManagement: React.FC = () => {
         )}
       />
       <FilterToolbar
-        controls={<span style={{ color: 'var(--portal-muted)' }}>Review tenant status, owner, user count, and role setup entry points.</span>}
+        controls={filterControls}
+        mobileControls={filterControls}
         actions={<Button icon={<ReloadOutlined />} onClick={loadTenants} loading={loading}>Refresh</Button>}
       />
       <DataTableFrame
         columns={columns}
-        dataSource={tenants}
+        dataSource={filteredTenants}
         rowKey="id"
         loading={loading}
         pagination={false}
@@ -687,44 +713,36 @@ const TenantManagement: React.FC = () => {
         </Form>
       </Modal>
 
-      {/* View Tenant Modal */}
-      <Modal
+      {/* View Tenant Drawer */}
+      <InspectorDrawer
         title="Tenant Details"
         open={viewModalVisible}
-        onCancel={() => {
+        onClose={() => {
           setViewModalVisible(false);
           setSelectedTenant(null);
         }}
-        footer={null}
-        width={800}
       >
         {selectedTenant && (
-          <div>
-            <div style={{ marginBottom: '16px' }}>
-              <strong>Basic Information</strong>
-            </div>
-            <div style={{ marginBottom: '24px', paddingLeft: '16px' }}>
-              <p><strong>ID:</strong> {selectedTenant.id}</p>
-              <p><strong>Admin User:</strong> {getAdminUserName(selectedTenant.adminUserId)}</p>
-              <p><strong>External ID:</strong> {selectedTenant.externalId}</p>
-              <p><strong>Name:</strong> {selectedTenant.name}</p>
-              <p><strong>Locale:</strong>
-                <Tag color={selectedTenant.locale === 'en' ? 'blue' : 'green'} style={{ marginLeft: '8px' }}>
-                  {selectedTenant.locale.toUpperCase()}
-                </Tag>
-              </p>
-              <p><strong>Status:</strong>
-                <Tag color={selectedTenant.isActive ? 'green' : 'red'} style={{ marginLeft: '8px' }}>
-                  {selectedTenant.isActive ? 'Active' : 'Inactive'}
-                </Tag>
-              </p>
-              <p><strong>Billing Email:</strong> {selectedTenant.billingEmail}</p>
-              <p><strong>Created At:</strong> {new Date(selectedTenant.createdAt).toLocaleString()}</p>
-              <p><strong>Updated At:</strong> {new Date(selectedTenant.updatedAt).toLocaleString()}</p>
-            </div>
-          </div>
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="ID">{selectedTenant.id}</Descriptions.Item>
+            <Descriptions.Item label="Admin User">{getAdminUserName(selectedTenant.adminUserId)}</Descriptions.Item>
+            <Descriptions.Item label="External ID"><span className="portal-code">{selectedTenant.externalId}</span></Descriptions.Item>
+            <Descriptions.Item label="Name">{selectedTenant.name}</Descriptions.Item>
+            <Descriptions.Item label="Code"><span className="portal-code">{selectedTenant.code}</span></Descriptions.Item>
+            <Descriptions.Item label="Locale">
+              <Tag color={selectedTenant.locale === 'en' ? 'purple' : 'green'}>
+                {selectedTenant.locale.toUpperCase()}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="Status">
+              {renderTenantStatus(selectedTenant.isActive)}
+            </Descriptions.Item>
+            <Descriptions.Item label="Billing Email">{selectedTenant.billingEmail}</Descriptions.Item>
+            <Descriptions.Item label="Created At">{new Date(selectedTenant.createdAt).toLocaleString()}</Descriptions.Item>
+            <Descriptions.Item label="Updated At">{new Date(selectedTenant.updatedAt).toLocaleString()}</Descriptions.Item>
+          </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
 
       {/* WhatsApp Roles Management Modal */}
       <Modal

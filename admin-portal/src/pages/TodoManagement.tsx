@@ -17,6 +17,7 @@ import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 const { Option } = Select;
 
@@ -180,6 +181,8 @@ const TodoManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUser
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_, record) => renderTodoActions(record),
     },
   ];
@@ -245,7 +248,7 @@ const TodoManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUser
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1200 }}
+        scroll={{ x: 'max-content' }}
         mobileCard={renderMobileCard}
       />
       <div className="portal-pagination-footer">
@@ -265,22 +268,16 @@ const TodoManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUser
         />
       </div>
 
-      {/* View Todo Modal */}
-      <Modal
+      {/* View Todo Drawer */}
+      <InspectorDrawer
         title="Todo Details"
         open={viewModalVisible}
-        onCancel={() => setViewModalVisible(false)}
-        footer={[
-          <Button key="close" onClick={() => setViewModalVisible(false)}>
-            Close
-          </Button>
-        ]}
-        width={800}
+        onClose={() => setViewModalVisible(false)}
       >
         {selectedTodo && (
-          <Descriptions column={2} bordered>
-            <Descriptions.Item label="Todo ID" span={2}>
-              {selectedTodo.todoId}
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Todo ID">
+              <span className="portal-code">{selectedTodo.todoId}</span>
             </Descriptions.Item>
             <Descriptions.Item label="Tenant">
               {selectedTodo.tenantName || `ID: ${selectedTodo.tenantId}`}
@@ -294,13 +291,13 @@ const TodoManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUser
             <Descriptions.Item label="Active">
               <StatusBadge label={selectedTodo.isActive ? 'Yes' : 'No'} tone={selectedTodo.isActive ? 'success' : 'default'} />
             </Descriptions.Item>
-            <Descriptions.Item label="Title" span={2}>
+            <Descriptions.Item label="Title">
               {selectedTodo.title}
             </Descriptions.Item>
-            <Descriptions.Item label="Description" span={2}>
+            <Descriptions.Item label="Description">
               {selectedTodo.description || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="Contact IDs" span={2}>
+            <Descriptions.Item label="Contact IDs">
               {selectedTodo.contactIds.length > 0 ? selectedTodo.contactIds.join(', ') : '-'}
             </Descriptions.Item>
             <Descriptions.Item label="Created">
@@ -311,7 +308,7 @@ const TodoManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUser
             </Descriptions.Item>
           </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
 
       {/* Delete Confirmation Modal */}
       <Modal

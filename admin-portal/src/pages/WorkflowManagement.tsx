@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Button,
   Descriptions,
-  Empty,
   Form,
   Input,
   InputNumber,
@@ -19,6 +18,7 @@ import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import EmptyState from '../components/portal/EmptyState';
 import PageHeader from '../components/portal/PageHeader';
 import StatusBadge from '../components/portal/StatusBadge';
 
@@ -210,6 +210,7 @@ const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId })
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right',
       width: 140,
       render: (_, record) => (
         <Space>
@@ -235,9 +236,9 @@ const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId })
 
   if (!filterUserId) {
     return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="Select a WhatsApp user to manage that user's workflows."
+      <EmptyState
+        title="No WhatsApp user selected"
+        description="Select a WhatsApp user from the left panel to manage that user's workflows."
       />
     );
   }

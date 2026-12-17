@@ -6,10 +6,17 @@ interface EmptyStateProps {
   description: string;
   actionLabel?: string;
   onAction?: () => void;
+  variant?: 'card' | 'inline';
 }
 
-const EmptyState: React.FC<EmptyStateProps> = ({ title, description, actionLabel, onAction }) => (
-  <div className="portal-card portal-empty-state">
+const EmptyState: React.FC<EmptyStateProps> = ({
+  title,
+  description,
+  actionLabel,
+  onAction,
+  variant = 'card',
+}) => (
+  <div className={variant === 'inline' ? 'portal-empty-state--inline' : 'portal-card portal-empty-state'}>
     <Empty description={<span>{title}</span>} />
     <p>{description}</p>
     {actionLabel && (

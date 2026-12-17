@@ -17,6 +17,7 @@ import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 const { Option } = Select;
 
@@ -203,6 +204,8 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_, record) => renderReplyActions(record),
     },
   ];
@@ -268,7 +271,7 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1300 }}
+        scroll={{ x: 'max-content' }}
         mobileCard={renderMobileCard}
       />
       <div className="portal-pagination-footer">
@@ -288,21 +291,15 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
         />
       </div>
 
-      {/* View Reply Modal */}
-      <Modal
+      {/* View Reply Drawer */}
+      <InspectorDrawer
         title="Time-Based Reply Details"
         open={viewModalVisible}
-        onCancel={() => setViewModalVisible(false)}
-        footer={[
-          <Button key="close" onClick={() => setViewModalVisible(false)}>
-            Close
-          </Button>
-        ]}
-        width={800}
+        onClose={() => setViewModalVisible(false)}
       >
         {selectedReply && (
-          <Descriptions column={2} bordered>
-            <Descriptions.Item label="Name" span={2}>
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Name">
               {selectedReply.name}
             </Descriptions.Item>
             <Descriptions.Item label="Tenant">
@@ -317,10 +314,10 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
             <Descriptions.Item label="End Time">
               {formatTime(selectedReply.endTime)}
             </Descriptions.Item>
-            <Descriptions.Item label="Days of Week" span={2}>
+            <Descriptions.Item label="Days of Week">
               <Space wrap>
                 {selectedReply.daysOfWeek.map(day => (
-                  <Tag key={day} color="blue">
+                  <Tag key={day} color="purple">
                     {dayNames[day] || `Day ${day}`}
                   </Tag>
                 ))}
@@ -329,13 +326,14 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
             <Descriptions.Item label="Status">
               {renderReplyStatus(selectedReply)}
             </Descriptions.Item>
-            <Descriptions.Item label="Message" span={2}>
+            <Descriptions.Item label="Message">
               <div style={{
                 maxHeight: '200px',
                 overflow: 'auto',
                 padding: '8px',
-                backgroundColor: '#f5f5f5',
-                borderRadius: '4px'
+                backgroundColor: 'var(--portal-canvas-soft)',
+                border: '1px solid var(--portal-border)',
+                borderRadius: '6px'
               }}>
                 {selectedReply.message}
               </div>
@@ -348,7 +346,7 @@ const TimeBasedReplyManagement: React.FC<{ filterUserId?: string | null }> = ({ 
             </Descriptions.Item>
           </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
 
       {/* Delete Confirmation Modal */}
       <Modal

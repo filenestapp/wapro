@@ -121,17 +121,11 @@ const WhatsAppRoleManagement: React.FC = () => {
     if (!tenantId) return;
     setLoading(true);
     try {
-      console.log('Loading roles for tenantId:', tenantId);
       const response = await apiService.getWhatsAppRoles(tenantId);
-      console.log('Roles response:', response);
-      console.log('Roles data:', response.roles);
-
       const rolesData = response.roles || [];
-      console.log('Setting roles:', rolesData);
       setRoles(rolesData);
       setPagination(prev => ({ ...prev, total: rolesData.length }));
     } catch (error: any) {
-      console.error('Load WhatsApp roles error:', error);
       message.error(error.message || 'Failed to load WhatsApp roles');
     } finally {
       setLoading(false);
@@ -288,9 +282,6 @@ const WhatsAppRoleManagement: React.FC = () => {
       .filter(ra => ra.checked === 1)
       .map(ra => ra.actionId);
 
-    console.log('Role actions data:', roleActionsData);
-    console.log('Checked action IDs:', checkedActionIds);
-
     // Set form values immediately with the loaded data
     configForm.setFieldsValue({
       pages: {
@@ -369,6 +360,8 @@ const WhatsAppRoleManagement: React.FC = () => {
     {
       title: 'Operations',
       key: 'operations',
+      fixed: 'right' as const,
+      width: 140,
       render: (record: WhatsAppRole) => (
         <Space>
           <Tooltip title="Configure Permissions & Actions">
@@ -446,6 +439,8 @@ const WhatsAppRoleManagement: React.FC = () => {
           dataSource={roles}
           rowKey="id"
           loading={loading}
+          scroll={{ x: 'max-content' }}
+          sticky
           pagination={{
             current: pagination.page,
             pageSize: pagination.pageSize,

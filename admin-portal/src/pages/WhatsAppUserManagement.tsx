@@ -344,6 +344,8 @@ const WhatsAppUserManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (record: WhatsAppUser) => (
         <Space>
           <Tooltip title="Edit WhatsApp User">
@@ -422,6 +424,8 @@ const WhatsAppUserManagement: React.FC = () => {
           dataSource={users}
           rowKey="id"
           loading={loading}
+          scroll={{ x: 'max-content' }}
+          sticky
           pagination={{
             current: pagination.page,
             pageSize: pagination.pageSize,

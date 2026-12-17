@@ -50,7 +50,6 @@ const DashboardPage: React.FC = () => {
   }, []);
 
   const loadDashboardData = async () => {
-    console.log('📊 Loading dashboard data...');
     setLoading(true);
     setError(null);
 
@@ -61,12 +60,10 @@ const DashboardPage: React.FC = () => {
         canViewTopTenants ? apiService.getTopTenants(5) : Promise.resolve([]),
       ]);
 
-      console.log('📊 Dashboard data loaded:', { statsData, healthData, tenantsData });
       setStats(statsData);
       setHealth(healthData);
       setTopTenants(Array.isArray(tenantsData) ? tenantsData : []);
     } catch (err: any) {
-      console.error('❌ Dashboard load failed:', err);
       setError(err.message || 'Failed to load dashboard data');
     } finally {
       setLoading(false);
@@ -165,7 +162,7 @@ const DashboardPage: React.FC = () => {
         actions={headerAction}
       />
 
-      <div className="portal-dashboard-grid">
+      <div className={`portal-dashboard-grid ${isSuperAdmin ? 'portal-dashboard-grid--5' : 'portal-dashboard-grid--4'}`}>
         {isSuperAdmin && <MetricCard label="Tenants" value={stats?.totalTenants || 0} helper={`${stats?.activeTenants || 0} active`} />}
         <MetricCard label="Active Users" value={stats?.activeUsers || 0} helper={`${stats?.totalUsers || 0} total`} />
         <MetricCard label="Messages" value={stats?.totalMessages || 0} helper="Current scope" />

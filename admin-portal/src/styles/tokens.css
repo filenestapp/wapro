@@ -1,57 +1,112 @@
-@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Lexend:wght@500;600;700;800&family=Source+Sans+3:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Onest:wght@400;500;600;700;800&display=swap');
 
 :root {
-  --portal-font-heading: "Lexend", sans-serif;
-  --portal-font-body: "Source Sans 3", sans-serif;
-  --portal-font-code: "Fira Code", monospace;
-  --portal-radius-xs: 8px;
-  --portal-radius-sm: 12px;
-  --portal-radius-md: 18px;
-  --portal-radius-lg: 26px;
-  --portal-shadow-soft: 0 18px 48px rgba(16, 32, 51, 0.08);
-  --portal-focus: 0 0 0 3px rgba(37, 99, 235, 0.22);
-  --portal-success: #16a34a;
-  --portal-warning: #d97706;
-  --portal-danger: #dc2626;
-  --portal-info: #0891b2;
+  --wapro-primary: #5B3BEA;
+  --wapro-primary-hover: #4A2BC9;
+  --wapro-primary-active: #3C20B0;
+  --wapro-primary-soft: #F3F0FF;
+  --wapro-primary-text: #5B3BEA;
+
+  --portal-font-heading: 'Onest', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --portal-font-body: 'Onest', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --portal-font-code: 'Fira Code', ui-monospace, monospace;
+
+  --portal-radius-xs: 6px;
+  --portal-radius-sm: 8px;
+  --portal-radius-md: 12px;
+  --portal-radius-lg: 16px;
+
+  --portal-canvas: #FAF9FF;
+  --portal-canvas-soft: #F5F3FC;
+  --portal-surface: #FFFFFF;
+  --portal-surface-strong: #FFFFFF;
+  --portal-border: #E8E6F2;
+  --portal-text: #16132B;
+  --portal-text-secondary: #46435C;
+  --portal-text-muted: #6B6882;
+  --portal-muted: #6B6882;
+
+  --portal-primary: #5B3BEA;
+  --portal-primary-hover: #4A2BC9;
+  --portal-primary-active: #3C20B0;
+  --portal-primary-soft: #F3F0FF;
+  --portal-primary-text: #5B3BEA;
+
+  --portal-success: #16A34A;
+  --portal-success-soft: #ECFDF5;
+  --portal-warning: #D97706;
+  --portal-warning-soft: #FEF3C7;
+  --portal-danger: #DC2626;
+  --portal-danger-soft: #FEE2E2;
+  --portal-info: #5B3BEA;
+  --portal-risk: #FEF3C7;
+  --portal-row-danger-bg: #FFF2F0;
+  --portal-row-warning-bg: #FFF7E6;
+
+  --portal-shadow: 0 20px 48px rgba(22, 19, 43, 0.08);
+  --portal-shadow-soft: 0 12px 32px rgba(22, 19, 43, 0.06);
+  --portal-focus: 0 0 0 3px rgba(91, 59, 234, 0.22);
+
+  --portal-scrollbar-track: transparent;
+  --portal-scrollbar-thumb: #D4D0E5;
+  --portal-scrollbar-thumb-hover: #A69EC6;
+  --portal-scrollbar-corner: transparent;
 }
 
-.portal-theme-workspace {
-  --portal-canvas: #fffaf3;
-  --portal-canvas-soft: #fff7ed;
-  --portal-surface: #ffffff;
-  --portal-border: #ead8bd;
-  --portal-text: #431407;
-  --portal-muted: #78716c;
-  --portal-primary: #ea580c;
-  --portal-primary-soft: #ffedd5;
-  --portal-risk: #fef3c7;
-}
-
+.portal-theme-workspace,
 .portal-theme-control {
-  --portal-canvas: #f6f8fb;
-  --portal-canvas-soft: #f1f5f9;
-  --portal-surface: #ffffff;
-  --portal-border: #dbe3ef;
-  --portal-text: #102033;
-  --portal-muted: #667085;
-  --portal-primary: #2563eb;
-  --portal-primary-soft: #eff6ff;
-  --portal-risk: #fff7ed;
+  --portal-canvas: var(--portal-canvas);
+  --portal-canvas-soft: var(--portal-canvas-soft);
+  --portal-surface: var(--portal-surface);
+  --portal-border: var(--portal-border);
+  --portal-text: var(--portal-text);
+  --portal-muted: var(--portal-muted);
+  --portal-primary: var(--portal-primary);
+  --portal-primary-soft: var(--portal-primary-soft);
 }
 
-[data-portal-theme="dark"] .portal-theme-workspace,
-[data-portal-theme="dark"] .portal-theme-control {
-  --portal-canvas: #0b1120;
-  --portal-canvas-soft: #111827;
-  --portal-surface: #121a2a;
-  --portal-border: #253044;
-  --portal-text: #e5ecf7;
-  --portal-muted: #9aa7bd;
-  --portal-primary: #60a5fa;
-  --portal-primary-soft: rgba(96, 165, 250, 0.16);
-  --portal-risk: rgba(251, 191, 36, 0.13);
-  --portal-shadow-soft: 0 20px 56px rgba(0, 0, 0, 0.36);
+[data-portal-theme="dark"] {
+  --wapro-primary: #7C63F7;
+  --wapro-primary-hover: #8E78FA;
+  --wapro-primary-active: #6B52E8;
+  --wapro-primary-soft: rgba(124, 99, 247, 0.16);
+  --wapro-primary-text: #B9A8FF;
+
+  --portal-canvas: #111827;
+  --portal-canvas-soft: #273244;
+  --portal-surface: #1F2937;
+  --portal-surface-strong: #1F2937;
+  --portal-border: #374151;
+  --portal-text: #F9FAFB;
+  --portal-text-secondary: #D1D5DB;
+  --portal-text-muted: #9CA3AF;
+  --portal-muted: #9CA3AF;
+
+  --portal-primary: #7C63F7;
+  --portal-primary-hover: #8E78FA;
+  --portal-primary-active: #6B52E8;
+  --portal-primary-soft: rgba(124, 99, 247, 0.16);
+  --portal-primary-text: #B9A8FF;
+
+  --portal-success: #34D399;
+  --portal-success-soft: rgba(52, 211, 153, 0.16);
+  --portal-warning: #FBBF24;
+  --portal-warning-soft: rgba(251, 191, 36, 0.16);
+  --portal-danger: #F87171;
+  --portal-danger-soft: rgba(248, 113, 113, 0.16);
+  --portal-info: #B9A8FF;
+  --portal-risk: rgba(251, 191, 36, 0.14);
+  --portal-row-danger-bg: rgba(248, 113, 113, 0.14);
+  --portal-row-warning-bg: rgba(251, 191, 36, 0.14);
+
+  --portal-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+  --portal-shadow-soft: 0 18px 44px rgba(0, 0, 0, 0.34);
+  --portal-focus: 0 0 0 3px rgba(124, 99, 247, 0.32);
+
+  --portal-scrollbar-track: #111827;
+  --portal-scrollbar-thumb: #374151;
+  --portal-scrollbar-thumb-hover: #6B7280;
+  --portal-scrollbar-corner: #111827;
 }
 
 body {
@@ -60,4 +115,8 @@ body {
 
 .portal-code {
   font-family: var(--portal-font-code);
+}
+
+.portal-tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

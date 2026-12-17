@@ -18,7 +18,7 @@ import {
   Tooltip,
   message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -153,6 +153,8 @@ const RoleManagement: React.FC = () => {
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const canCreateRole = hasPermission('roles:create');
   const canUpdateRole = hasPermission('roles:update');
   const canDeleteRole = hasPermission('roles:delete');
@@ -411,6 +413,40 @@ const RoleManagement: React.FC = () => {
     </Space>
   );
 
+  const filteredRoles = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    return roles.filter((role) => {
+      if (statusFilter === 'active' && !role.isActive) return false;
+      if (statusFilter === 'inactive' && role.isActive) return false;
+      if (!query) return true;
+      return [role.name, role.displayName, role.description, role.permissions, role.tenantName, role.tenantCode]
+        .some((field) => String(field || '').toLowerCase().includes(query));
+    });
+  }, [roles, searchText, statusFilter]);
+
+  const filterControls = (
+    <>
+      <Input
+        prefix={<SearchOutlined />}
+        placeholder="Search role name or permission..."
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        style={{ width: 260 }}
+        allowClear
+      />
+      <Select
+        value={statusFilter}
+        onChange={setStatusFilter}
+        style={{ width: 140 }}
+        options={[
+          { label: 'All statuses', value: 'all' },
+          { label: 'Active', value: 'active' },
+          { label: 'Inactive', value: 'inactive' },
+        ]}
+      />
+    </>
+  );
+
   const columns = [
     {
       title: 'Scope',
@@ -451,6 +487,8 @@ const RoleManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_: unknown, record: Role) => renderRoleActions(record),
     },
   ];
@@ -470,13 +508,14 @@ const RoleManagement: React.FC = () => {
         )}
       />
       <FilterToolbar
-        controls={<span style={{ color: 'var(--portal-muted)' }}>Role Builder connects tenant scope with module permissions and active status.</span>}
+        controls={filterControls}
+        mobileControls={filterControls}
         actions={<Button icon={<ReloadOutlined />} onClick={loadRoles} loading={loading}>Refresh</Button>}
       />
       <DataTableFrame
         rowKey="id"
         columns={columns}
-        dataSource={roles}
+        dataSource={filteredRoles}
         loading={loading}
         pagination={false}
         mobileCard={(record: Role) => {

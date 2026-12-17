@@ -17,6 +17,7 @@ import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 interface CallLogContact {
   externalId: string;
@@ -280,6 +281,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right',
       width: 110,
       render: (_, record) => (
         <Space>
@@ -385,7 +387,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
         rowKey="callId"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1400 }}
+        scroll={{ x: 'max-content' }}
         mobileCard={renderMobileCard}
       />
       <div className="portal-pagination-footer">
@@ -403,25 +405,23 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
         />
       </div>
 
-      <Modal
+      <InspectorDrawer
         title="Call Log Details"
         open={viewModalVisible}
-        onCancel={() => setViewModalVisible(false)}
-        footer={<Button onClick={() => setViewModalVisible(false)}>Close</Button>}
-        width={820}
+        onClose={() => setViewModalVisible(false)}
       >
         {selectedRecord && (() => {
           const direction = resolveCallLogDirection(selectedRecord);
           return (
-            <Descriptions column={2} bordered>
-              <Descriptions.Item label="Call ID" span={2}>{selectedRecord.callId}</Descriptions.Item>
+            <Descriptions column={1} bordered size="small">
+              <Descriptions.Item label="Call ID"><span className="portal-code">{selectedRecord.callId}</span></Descriptions.Item>
               <Descriptions.Item label="Tenant">{selectedRecord.tenantId}</Descriptions.Item>
               <Descriptions.Item label="User">{selectedRecord.userId}</Descriptions.Item>
-              <Descriptions.Item label="Remote" span={2}>{selectedRecord.remote || '-'}</Descriptions.Item>
-              <Descriptions.Item label="Main Contact" span={2}>
+              <Descriptions.Item label="Remote">{selectedRecord.remote || '-'}</Descriptions.Item>
+              <Descriptions.Item label="Main Contact">
                 {renderContactSummary(primaryCallContact(selectedRecord), selectedRecord.remote)}
               </Descriptions.Item>
-              <Descriptions.Item label="Receiver Contact" span={2}>
+              <Descriptions.Item label="Receiver Contact">
                 {renderContactSummary(selectedRecord.remoteContact, selectedRecord.remote)}
               </Descriptions.Item>
               <Descriptions.Item label="From">{participantLabel(direction.fromContact, direction.fromFallback)}</Descriptions.Item>
@@ -433,7 +433,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
                 {direction.receiverIsSelf ? selfParticipantLabel(selectedRecord) : contactDisplayName(direction.receiverContact)}
               </Descriptions.Item>
               <Descriptions.Item label="Direction">
-                <Tag color={selectedRecord.fromMe ? 'blue' : 'green'}>
+                <Tag color={selectedRecord.fromMe ? 'purple' : 'green'}>
                   {selectedRecord.fromMe ? 'Outgoing' : 'Incoming'}
                 </Tag>
               </Descriptions.Item>
@@ -446,7 +446,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
               <Descriptions.Item label="Message Range">{selectedRecord.messageRangeIndex || '-'}</Descriptions.Item>
               <Descriptions.Item label="Source">{selectedRecord.source || '-'}</Descriptions.Item>
               <Descriptions.Item label="Version">{selectedRecord.version}</Descriptions.Item>
-              <Descriptions.Item label="Flags" span={2}>
+              <Descriptions.Item label="Flags">
                 <Space wrap>
                   {selectedRecord.isVideoCall && <Tag color="purple">Video</Tag>}
                   {selectedRecord.isMdHistoryMsg && <Tag>MD History</Tag>}
@@ -460,7 +460,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
             </Descriptions>
           );
         })()}
-      </Modal>
+      </InspectorDrawer>
 
       <Modal
         title="Confirm Delete"
