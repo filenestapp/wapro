@@ -8,6 +8,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARENT_DIR="$(dirname "$ROOT_DIR")"
+DISPATCH_TMP_LOG=""
+DISPATCH_CLEAN_LOG=""
 
 usage() {
   cat <<'EOF'
@@ -121,16 +123,41 @@ classify_failure() {
   local engine="$1"
   local orig_rc="$2"
   local log_file="$3"
+  local prompt_file="${4:-}"
 
-  local auth_pattern='claude auth login|not logged in|authentication required|invalid_api_key|unauthorized|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired'
-  local quota_pattern='hit your limit|usage limit|rate[ -]?limit|quota[ -]?exceeded|insufficient_quota|resource_exhausted|too many requests|(^|[^[:alnum:]_])429([^[:alnum:]_]|$)|credit balance is too low|billing hard limit|spend limit|spending cap|out of (extra )?usage|limit reached|resets (in|at) '
+  DISPATCH_CLEAN_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-clean.XXXXXX")"
+  if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
+    awk '
+      NR == FNR {
+        prompt = (FNR == 1 ? $0 : prompt "\n" $0)
+        next
+      }
+      {
+        logtxt = (FNR == 1 ? $0 : logtxt "\n" $0)
+      }
+      END {
+        if (length(prompt) > 0) {
+          idx = index(logtxt, prompt)
+          if (idx > 0) {
+            logtxt = substr(logtxt, 1, idx - 1) substr(logtxt, idx + length(prompt))
+          }
+        }
+        printf "%s\n", logtxt
+      }
+    ' "$prompt_file" "$log_file" > "$DISPATCH_CLEAN_LOG"
+  else
+    cp "$log_file" "$DISPATCH_CLEAN_LOG"
+  fi
 
-  if grep -Eiq "$auth_pattern" "$log_file"; then
+  local auth_pattern='claude auth login|codex login|not logged in|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired'
+  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|too many requests|((http|status([[:space:]]+code)?|error|code)[[:space:]:=]+429([^[:digit:]]|$)|(^|[^[:digit:]])429[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests)|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets'
+
+  if grep -Eiq "$auth_pattern" "$DISPATCH_CLEAN_LOG"; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
     return 76
   fi
 
-  if grep -Eiq "$quota_pattern" "$log_file"; then
+  if grep -Eiq "$quota_pattern" "$DISPATCH_CLEAN_LOG"; then
     echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
     return 75
   fi
@@ -189,10 +216,6 @@ main() {
         echo "[dispatch-agent] STATUS=FAILED ENGINE=$engine EXIT=127 FALLBACK_ALLOWED=false (claude binary not found)" >&2
         exit 127
       fi
-      cmd=("$bin_path" "-p" "--permission-mode" "bypassPermissions")
-      if [ -n "${AGENT_MODEL:-}" ]; then
-        cmd+=("--model" "$AGENT_MODEL")
-      fi
       ;;
     codex)
       engine="codex-cli"
@@ -203,11 +226,6 @@ main() {
         echo "[dispatch-agent] STATUS=FAILED ENGINE=$engine EXIT=127 FALLBACK_ALLOWED=false (codex binary not found)" >&2
         exit 127
       fi
-      cmd=("$bin_path" "exec" "-C" "$workdir" "--dangerously-bypass-approvals-and-sandbox")
-      if [ -n "${AGENT_MODEL:-}" ]; then
-        cmd+=("-m" "$AGENT_MODEL")
-      fi
-      cmd+=("-")
       ;;
     *)
       echo "Error: unknown agent '$agent' (expected 'claude' or 'codex')" >&2
@@ -226,6 +244,22 @@ main() {
     exit 1
   fi
 
+  prompt_file="$(cd "$(dirname "$prompt_file")" && pwd)/$(basename "$prompt_file")"
+  workdir="$(cd "$workdir" && pwd)"
+
+  if [ "$agent" = "claude" ]; then
+    cmd=("$bin_path" "-p" "--permission-mode" "bypassPermissions")
+    if [ -n "${AGENT_MODEL:-}" ]; then
+      cmd+=("--model" "$AGENT_MODEL")
+    fi
+  else
+    cmd=("$bin_path" "exec" "-C" "$workdir" "--dangerously-bypass-approvals-and-sandbox")
+    if [ -n "${AGENT_MODEL:-}" ]; then
+      cmd+=("-m" "$AGENT_MODEL")
+    fi
+    cmd+=("-")
+  fi
+
   if [ "$dry_run" -eq 1 ]; then
     echo "[dispatch-agent] DRY_RUN ENGINE=$engine BIN=$bin_path WORKDIR=$workdir PROMPT=$prompt_file"
     if [ "$agent" = "claude" ]; then
@@ -240,9 +274,8 @@ main() {
     exit 0
   fi
 
-  local tmp_log
-  tmp_log="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent.XXXXXX")"
-  trap 'rm -f "${tmp_log:-}"' EXIT
+  DISPATCH_TMP_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent.XXXXXX")"
+  trap 'rm -f "${DISPATCH_TMP_LOG:-}" "${DISPATCH_CLEAN_LOG:-}"' EXIT
 
   local orig_rc=0
   set +e
@@ -250,10 +283,10 @@ main() {
     (
       cd "$workdir"
       "${cmd[@]}" < "$prompt_file"
-    ) 2>&1 | tee "$tmp_log"
+    ) 2>&1 | tee "$DISPATCH_TMP_LOG"
     orig_rc="${PIPESTATUS[0]}"
   else
-    "${cmd[@]}" < "$prompt_file" 2>&1 | tee "$tmp_log"
+    "${cmd[@]}" < "$prompt_file" 2>&1 | tee "$DISPATCH_TMP_LOG"
     orig_rc="${PIPESTATUS[0]}"
   fi
   set -e
@@ -263,7 +296,7 @@ main() {
     exit 0
   fi
 
-  classify_failure "$engine" "$orig_rc" "$tmp_log"
+  classify_failure "$engine" "$orig_rc" "$DISPATCH_TMP_LOG" "$prompt_file"
 }
 
 main "$@"

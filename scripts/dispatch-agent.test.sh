@@ -20,12 +20,20 @@ cat > "$MOCK_CLAUDE" <<'EOF'
 set -euo pipefail
 case "${MOCK_MODE:-ok}" in
   ok)
-    echo "claude mock ok (cwd=$(pwd), args=$*)"
-    cat >/dev/null
+    stdin_payload="$(cat)"
+    echo "claude mock ok (cwd=$(pwd), args=$*, stdin=$stdin_payload)"
     exit 0
     ;;
   quota)
     echo "You've hit your limit · resets 2pm" >&2
+    exit 1
+    ;;
+  quota_usage)
+    echo "You've hit your usage limit" >&2
+    exit 1
+    ;;
+  quota_5h)
+    echo "5-hour limit reached · resets 3pm" >&2
     exit 1
     ;;
   auth)
@@ -35,6 +43,10 @@ case "${MOCK_MODE:-ok}" in
   exit75_nonquota)
     echo "unexpected internal error without quota" >&2
     exit 75
+    ;;
+  exit76_nonauth)
+    echo "unexpected error with code 76" >&2
+    exit 76
     ;;
   *)
     echo "unexpected runtime failure" >&2
@@ -56,6 +68,30 @@ case "${MOCK_MODE:-ok}" in
     echo "Error 429: insufficient_quota / rate limit exceeded" >&2
     exit 1
     ;;
+  quota_http429)
+    echo "HTTP 429" >&2
+    exit 1
+    ;;
+  false_429)
+    echo "Review issue #429"
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  false_retry_limit)
+    echo "tests failed: maximum retry limit reached" >&2
+    exit 1
+    ;;
+  false_rate_limit_ident)
+    echo "FAIL: server/middleware/rate_limit_test.go:42" >&2
+    exit 1
+    ;;
+  echo_prompt_then_fail)
+    echo "user"
+    cat
+    echo "codex"
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -63,6 +99,10 @@ case "${MOCK_MODE:-ok}" in
   exit75_nonquota)
     echo "non-quota crash with exit 75" >&2
     exit 75
+    ;;
+  exit76_nonauth)
+    echo "unexpected error with code 76" >&2
+    exit 76
     ;;
   *)
     echo "unexpected mode" >&2
@@ -159,5 +199,60 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude remap exit 75"
 MOCK_MODE=exit75_nonquota run_case "codex remap exit 75" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex remap exit 75"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex remap exit 75"
+
+# 9. relative prompt and relative workdir for claude (execution + dry-run canonicalization)
+CANON_TMP="$(cd "$TMP_DIR" && pwd)"
+(
+  cd "$TMP_DIR"
+  MOCK_MODE=ok run_case "claude relative paths" 0 "$DISPATCH" claude prompt.txt workdir
+  assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=claude-cli" "claude relative paths"
+  assert_contains "$LAST_OUTPUT" "stdin=Test prompt payload" "claude relative paths"
+
+  run_case "dry-run claude relative paths" 0 "$DISPATCH" --dry-run claude prompt.txt workdir
+  assert_contains "$LAST_OUTPUT" "WORKDIR=$CANON_TMP/workdir" "dry-run claude relative workdir"
+  assert_contains "$LAST_OUTPUT" "PROMPT=$CANON_TMP/prompt.txt" "dry-run claude relative prompt"
+)
+
+# 10. false-positive quota guards (#429, retry limit reached, rate_limit identifier)
+MOCK_MODE=false_429 run_case "codex false-positive issue #429" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive issue #429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive issue #429"
+
+MOCK_MODE=false_retry_limit run_case "codex false-positive retry limit" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive retry limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive retry limit"
+
+MOCK_MODE=false_rate_limit_ident run_case "codex false-positive rate_limit identifier" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive rate_limit identifier"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive rate_limit identifier"
+
+# 11. non-auth exit 76 remapped to 1
+MOCK_MODE=exit76_nonauth run_case "claude remap exit 76" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude remap exit 76"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude remap exit 76"
+
+MOCK_MODE=exit76_nonauth run_case "codex remap exit 76" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex remap exit 76"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex remap exit 76"
+
+# 12. codex echoed prompt containing quota keywords must not trigger fallback on non-quota fail
+QUOTA_PROMPT="$TMP_DIR/quota-topic-prompt.txt"
+printf 'Investigate HTTP 429 Too Many Requests and insufficient_quota handling\n' > "$QUOTA_PROMPT"
+MOCK_MODE=echo_prompt_then_fail run_case "codex echoed prompt with quota terms" 1 "$DISPATCH" codex "$QUOTA_PROMPT" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex echoed prompt with quota terms"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex echoed prompt with quota terms"
+
+# 13. positive quota variants still map to exit 75
+MOCK_MODE=quota_http429 run_case "codex positive HTTP 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive HTTP 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive HTTP 429"
+
+MOCK_MODE=quota_5h run_case "claude positive 5-hour limit" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude positive 5-hour limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive 5-hour limit"
+
+MOCK_MODE=quota_usage run_case "claude positive usage limit" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude positive usage limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive usage limit"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
