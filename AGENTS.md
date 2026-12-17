@@ -39,7 +39,7 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
 
 4. **Strict Scope Isolation**
    - Only create/modify/delete files inside the **Allowed Directories (Scope)** declared in your assigned GitHub Issue.
-   - Never touch files in **Out of Scope**. If a task genuinely requires a cross-directory change, stop and ask the Coordinator (**Antigravity**) to split or coordinate a follow-up Issue.
+   - Never touch files in **Out of Scope**. If a task genuinely requires a cross-directory change, stop and ask the current Coordinator (the lease holder under Rule 8; normally **Antigravity**) to split or coordinate a follow-up Issue.
 
 5. **Contract & Design Spec First**
    - Read `docs/COMMERCIAL_CONTRACT.md` before coding any API call, error handler, or cross-app link. Treat it as **read-only** unless your Issue carries the `contract-change` label approved by the Coordinator.
@@ -66,11 +66,12 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
    - Antigravity is the Primary Coordinator; Claude Code is the Backup Coordinator. Failover applies only when Antigravity is out of, or about to run out of, quota/rate limit, or is otherwise unavailable (outage).
    - **Lease**: the current coordinator is whoever holds the `coordinator:<agent>` label on the pinned `🧭 Coordinator Lease & Handoff Log` Issue. Only the lease holder performs coordinator actions.
    - **Who may transfer the lease**: a transfer is authorized only by (a) the current holder releasing it in a Handoff / Hand-Back Note, or (b) an explicit instruction from the Repository Owner (`Claude 接管` / `交还`). The receiving agent then moves the label as its first act; moving the label is how it accepts the lease.
-   - **Hand-back is two-phase**: Claude Code posts a Hand-Back Note but keeps the lease until Antigravity posts an ack and moves the label itself. If Antigravity is still unavailable, Claude Code stays lease holder (`hand-back pending`). Frozen branches resume only after the ack.
+   - **No gap, no overlap**: authority moves only at the label move. Between a release note and the label move, the releasing agent remains lease holder but starts no new coordinator actions; agents continue only work already assigned.
+   - **Hand-back is two-phase**: Claude Code posts a Hand-Back Note but keeps the lease until Antigravity moves the label itself. If Antigravity is still unavailable, Claude Code stays lease holder (`hand-back pending`). Antigravity's ratification of failover decisions and the resumption of frozen branches take effect only after the label is on `coordinator:antigravity`.
    - **Limits while Claude Code holds the lease**: no `contract-change` approval, no governance changes, no taking over Antigravity's in-flight `extension/` / `desktop/` branches. Owner approval rules (Rule 2) are unchanged.
    - **Independent review**: no agent reviews its own PR. During failover, Claude Code-authored PRs are reviewed by Codex, and Codex-authored PRs by Claude Code. Antigravity-authored PRs wait for hand-back. If no independent reviewer is available, review is deferred; it is never self-approved.
-   - **Dispatch under Rule 7**: Claude Code, as Coordinator, dispatches Codex via `./scripts/dispatch-agent.sh codex`. If Codex returns `75` (or `76` / any failure) while Antigravity is unavailable, there is no subagent substitute for Codex work: Claude Code stops that task, records it as blocked on the lease Issue and reports to the Repository Owner.
-   - **ZCode QA**: ZCode (an Antigravity subagent) is unavailable during failover. QA is paused, or run by a Claude Code subagent recorded as `Execution Engine: claude-subagent (fallback: coordinator_failover)`. That subagent is limited to ZCode QA scope (`e2e/`, cross-PR verification) and never reviews a PR authored by Claude Code.
+   - **Dispatch under Rule 7**: Claude Code, as Coordinator, dispatches Codex via `./scripts/dispatch-agent.sh codex`. For as long as Claude Code holds the lease, if Codex returns `75` (or `76` / any failure) there is no subagent substitute for Codex work: Claude Code stops that task, records it as blocked on the lease Issue and reports to the Repository Owner.
+   - **ZCode QA**: if the owner has enabled `zcode-cli`, ZCode keeps its QA role and is dispatched by the lease holder. Otherwise ZCode (an Antigravity subagent) is unavailable during failover, and QA is paused, or run by a Claude Code subagent recorded as `Execution Engine: claude-subagent (fallback: coordinator_failover)`. That subagent is limited to ZCode QA scope (`e2e/`, cross-PR verification) and never reviews a PR authored by Claude Code.
    - Full procedure and templates: `docs/COORDINATION_FAILOVER.md`.
 
 ---

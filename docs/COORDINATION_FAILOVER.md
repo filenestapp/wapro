@@ -1,6 +1,6 @@
 # Coordinator Failover & Hand-Back Procedure
 
-Antigravity is the **Primary Coordinator**. Claude Code is the **Backup Coordinator**: it takes over when Antigravity cannot work (quota or rate-limit exhaustion, outage) and hands coordination back once Antigravity recovers.
+Antigravity is the **Primary Coordinator**. Claude Code is the **Backup Coordinator**: it takes over when Antigravity is out of, or about to run out of, quota/rate limit, or is unavailable (outage), and hands coordination back once Antigravity recovers.
 
 GitHub stays the single source of truth. No coordination state lives only in an agent's local memory.
 
@@ -30,11 +30,13 @@ Failover applies only when Antigravity is out of, or about to run out of, quota/
 | **Graceful** | Antigravity sees quota running low and can still write | Antigravity posts a **Handoff Note** that explicitly releases the lease to `agent:claude-code`, then stops coordinating |
 | **Hard** | Antigravity is out of quota or unavailable (outage) and could not write a note | Repository Owner tells Claude Code: `Claude 接管` |
 
+**Between release and acceptance** (graceful path): Antigravity stays lease holder but starts no new coordinator actions; agents continue only work already assigned. Claude Code accepts promptly, so the gap is short.
+
 Once one of these authorizes the transfer, Claude Code:
 
-1. Reads the latest Handoff Note (if any).
-2. Rebuilds state from GitHub: open Issues by `agent:*` label, open PRs (review status, CI status, mergeability), the merge-train order in `docs/ISSUE_BACKLOG.md`, and `./scripts/worktree-pool.sh status` when run on the owner's machine.
-3. Accepts the lease: moves the label from `coordinator:antigravity` to `coordinator:claude-code` (citing the Handoff Note or the owner's instruction), rewrites the Issue body, and posts a **Take-Over Note** comment.
+1. Accepts the lease first: moves the label from `coordinator:antigravity` to `coordinator:claude-code`, citing the Handoff Note or the owner's instruction. Authority transfers at this label move.
+2. Reads the latest Handoff Note (if any) and rebuilds state from GitHub: open Issues by `agent:*` label, open PRs (review status, CI status, mergeability), the merge-train order in `docs/ISSUE_BACKLOG.md`, and `./scripts/worktree-pool.sh status` when run on the owner's machine.
+3. Rewrites the Issue body and posts a **Take-Over Note** comment.
 4. Tells the Repository Owner what is in flight and what needs their approval next.
 
 ---
@@ -55,7 +57,7 @@ Once one of these authorizes the transfer, Claude Code:
 
   If no independent reviewer is available, review is deferred; nothing is self-approved.
 - Following CI and asking authoring agents for fixes.
-- Dispatching Codex tasks via `./scripts/dispatch-agent.sh codex` on the owner's machine (Rule 7). If Codex returns `75` (quota exhausted), `76` or any other failure, there is no subagent substitute for Codex work: the task stops, is listed as blocked in the lease Issue, and is reported to the owner.
+- Dispatching Codex tasks via `./scripts/dispatch-agent.sh codex` on the owner's machine (Rule 7). For as long as Claude Code holds the lease, if Codex returns `75` (quota exhausted), `76` or any other failure, there is no subagent substitute for Codex work: the task stops, is listed as blocked in the lease Issue, and is reported to the owner.
 
 **Not allowed (wait for Antigravity or the owner)**
 
@@ -64,7 +66,7 @@ Once one of these authorizes the transfer, Claude Code:
 - Taking over Antigravity's in-flight branches in `extension/` / `desktop/`. They are **frozen** until hand-back unless the owner opens a new Issue assigning the work elsewhere.
 - Reviewing or approving its own PRs.
 
-**ZCode during failover**: ZCode runs as an Antigravity subagent, so it is unavailable too. QA is either paused or done by a Claude Code subagent, recorded honestly as `Execution Engine: claude-subagent (fallback: coordinator_failover)`. That subagent is limited to ZCode's QA scope (`e2e/`, cross-PR verification) and never reviews a PR authored by Claude Code.
+**ZCode during failover**: if the owner has enabled `zcode-cli`, ZCode keeps its QA role and the lease holder dispatches it. Otherwise ZCode runs as an Antigravity subagent and is unavailable too; QA is either paused or done by a Claude Code subagent, recorded honestly as `Execution Engine: claude-subagent (fallback: coordinator_failover)`. That subagent is limited to ZCode's QA scope (`e2e/`, cross-PR verification) and never reviews a PR authored by Claude Code.
 
 **Unchanged**: every commit, push, PR, merge and branch deletion still needs explicit Repository Owner approval.
 
@@ -77,10 +79,10 @@ Triggers: the Repository Owner says `交还`, or Antigravity resumes and asks fo
 Hand-back is two-phase, so there is never a moment with no coordinator:
 
 1. Claude Code posts a **Hand-Back Note**: decisions made during failover (each marked *pending ratification*), in-flight Issues/PRs, frozen branches, open risks. **Claude Code still holds the lease** and marks the Issue body `hand-back pending`.
-2. Antigravity reads the note, posts an **Ack** comment ratifying or reversing each pending decision, then moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
-3. Frozen `extension/` / `desktop/` branches resume only after the Ack.
+2. Antigravity reads the note, moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
+3. Only after the label move succeeds, Antigravity posts an **Ack** comment ratifying or reversing each pending decision. Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that point.
 
-If the owner says `交还` while Antigravity is still unavailable, Claude Code posts the Hand-Back Note and keeps coordinating until Antigravity acks.
+If the owner says `交还` while Antigravity is still unavailable, Claude Code posts the Hand-Back Note and keeps coordinating until Antigravity moves the label.
 
 If a decision is reversed, Antigravity opens a follow-up Issue; nothing is reverted silently.
 
