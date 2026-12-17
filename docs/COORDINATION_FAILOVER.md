@@ -15,7 +15,7 @@ GitHub stays the single source of truth. No coordination state lives only in an 
 - The **Issue body** holds the current state only (template in §5). The coordinator keeps it up to date.
 - Every take-over and hand-back is a **comment** on that Issue (templates in §5). The comment history is the audit log.
 - Before any coordination action, an agent checks the lease label. An agent that does not hold the lease must not perform coordinator actions.
-- **Who may transfer the lease**: only (a) the current holder, by releasing it in a Handoff or Hand-Back Note, or (b) the Repository Owner, by explicit instruction (`Claude 接管` / `交还`). The receiving agent moves the label as its first act; that move is its acceptance of the lease. No agent takes the lease on its own judgment.
+- **Who may transfer the lease**: only (a) the current holder, by releasing it in a Handoff or Hand-Back Note, or (b) the Repository Owner, by explicit instruction (`Claude 接管` / `交还`). The receiving agent moves the label as its first act; that move is its acceptance of the lease and the only point at which authority transfers. Sole exception: on hand-back, Antigravity posts a **Claim** comment before moving the label (§4); the Claim does not transfer authority. No agent takes the lease on its own judgment.
 
 Updating the lease Issue (label, body, comments) is not a code change and needs no PR.
 
@@ -80,11 +80,11 @@ Hand-back is two-phase, so there is never a moment with no coordinator:
 
 1. Claude Code posts a **Hand-Back Note**: decisions made during failover (each marked *pending ratification*), in-flight Issues/PRs, frozen branches, open risks. **Claude Code still holds the lease** and marks the Issue body `hand-back pending`.
 2. Whatever the trigger, and however long Antigravity takes to return, Claude Code keeps coordinating. It posts **every** decision made after the Hand-Back Note as a **Hand-Back Addendum** comment on the lease Issue, marked *pending ratification*, **before** acting on it. A decision with no posted addendum is not made.
-3. When Antigravity is ready, it posts a **Claim** comment. From the Claim on, Claude Code makes no new decisions and posts a final addendum: either `no further decisions` or the last ones it made.
+3. When Antigravity is ready, it posts a **Claim** comment (the one pre-transfer exception to "label move first"; the Claim itself transfers no authority). From the Claim on, Claude Code makes no new decisions and posts a final addendum: either `no further decisions` or the last ones it made.
 4. Antigravity moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
-5. Only after the label move succeeds, Antigravity posts an **Ack** that ratifies or reverses every item in the Hand-Back Note and in every addendum, including any posted after the label move. Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that Ack.
+5. Only after the label move succeeds, Antigravity posts its first **Ack**, which ratifies or reverses every item in the Hand-Back Note and in every addendum posted before that Ack (including any posted after the label move). Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that Ack.
 
-**Reconciliation**: if any addendum appears after the Ack (for example, a comment that crossed the transfer), Antigravity posts a follow-up Ack covering it. Until that follow-up Ack, the decision is treated as reversed.
+**Reconciliation**: the first Ack is the cutoff. If any addendum appears after the first Ack, Antigravity posts a follow-up Ack covering it. Until that follow-up Ack, the decision is treated as reversed.
 
 If a decision is reversed, Antigravity opens a follow-up Issue; nothing is reverted silently.
 
