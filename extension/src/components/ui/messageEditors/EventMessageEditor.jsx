@@ -86,7 +86,7 @@ const EventMessageEditor = ({
             type="button"
             className={`px-4 py-2 text-sm font-medium transition-colors ${
               startTimeMode === 'absolute'
-                ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                 : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
             }`}
             onClick={() => onStartTimeModeChange('absolute')}
@@ -97,7 +97,7 @@ const EventMessageEditor = ({
             type="button"
             className={`px-4 py-2 text-sm font-medium transition-colors ${
               startTimeMode === 'relative'
-                ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                 : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
             }`}
             onClick={() => onStartTimeModeChange('relative')}
@@ -124,7 +124,7 @@ const EventMessageEditor = ({
               <select
                 value={startTimeRelative.base || 'TODAY'}
                 onChange={(e) => onStartTimeRelativeChange('base', e.target.value)}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="TODAY">TODAY</option>
                 <option value="NOW">NOW</option>
@@ -134,13 +134,13 @@ const EventMessageEditor = ({
                 type="number"
                 value={startTimeRelative.offset || '0'}
                 onChange={(e) => onStartTimeRelativeChange('offset', e.target.value)}
-                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                 placeholder="+3"
               />
               <select
                 value={startTimeRelative.unit || 'H'}
                 onChange={(e) => onStartTimeRelativeChange('unit', e.target.value)}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="D">{t('days')}</option>
                 <option value="H">{t('hours')}</option>
@@ -184,7 +184,7 @@ const EventMessageEditor = ({
             type="button"
             className={`px-4 py-2 text-sm font-medium transition-colors ${
               endTimeMode === 'absolute'
-                ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                 : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
             }`}
             onClick={() => onEndTimeModeChange('absolute')}
@@ -195,7 +195,7 @@ const EventMessageEditor = ({
             type="button"
             className={`px-4 py-2 text-sm font-medium transition-colors ${
               endTimeMode === 'relative'
-                ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                 : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
             }`}
             onClick={() => onEndTimeModeChange('relative')}
@@ -221,7 +221,7 @@ const EventMessageEditor = ({
               <select
                 value={endTimeRelative.base || 'TODAY'}
                 onChange={(e) => onEndTimeRelativeChange('base', e.target.value)}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="TODAY">{t('today')}</option>
                 <option value="NOW">{t('now')}</option>
@@ -232,13 +232,13 @@ const EventMessageEditor = ({
                 type="number"
                 value={endTimeRelative.offset || '0'}
                 onChange={(e) => onEndTimeRelativeChange('offset', e.target.value)}
-                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                 placeholder="+3"
               />
               <select
                 value={endTimeRelative.unit || 'D'}
                 onChange={(e) => onEndTimeRelativeChange('unit', e.target.value)}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="D">{t('days')}</option>
                 <option value="H">{t('hours')}</option>

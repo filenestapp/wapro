@@ -94,7 +94,7 @@ const ListMessageEditor = ({
           <button
             type="button"
             onClick={onAddSection}
-            className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+            className="px-3 py-1 text-xs bg-wa-green text-white rounded-md hover:bg-wa-green-dark transition-colors"
           >
             {t('addSection')}
           </button>

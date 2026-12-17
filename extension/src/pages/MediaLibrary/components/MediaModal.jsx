@@ -214,7 +214,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
         type="submit"
         form="media-form"
         disabled={isSubmitting}
-        className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        className="flex-1 px-4 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {isSubmitting ? t('saving') : (isEdit ? t('update') : t('add'))}
       </button>
@@ -247,7 +247,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                className="btn-primary"
               >
                 {t('clickToUpload')}
               </button>
@@ -267,7 +267,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
             id="name"
             value={formData.name}
             onChange={(e) => handleInputChange('name', e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent"
             placeholder={t('enterMediaName')}
             required
           />
@@ -282,7 +282,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
             value={formData.description}
             onChange={(e) => handleInputChange('description', e.target.value)}
             rows={3}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent resize-none"
             placeholder={t('enterMediaDescriptionOptional')}
           />
         </div>
@@ -321,7 +321,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
                   <button
                     type="button"
                     onClick={handleOpenChat}
-                    className="text-blue-600 dark:text-blue-300 underline decoration-dotted"
+                    className="text-wa-green dark:text-[#B9A8FF] underline decoration-dotted"
                   >
                     {contactName || media.chatId}
                   </button>

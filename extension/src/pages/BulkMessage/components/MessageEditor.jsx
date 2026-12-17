@@ -164,7 +164,7 @@ const MessageEditor = ({
                   {/* Preview Button moved here */}
                   <button
                     onClick={onPreview}
-                    className="flex items-center space-x-1 px-2 py-1 text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
+                    className="flex items-center space-x-1 px-2 py-1 text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] dark:hover:text-white transition-colors"
                     title={t('previewMessage')}
                   >
                     <Eye size={14} />
@@ -246,7 +246,7 @@ const MessageEditor = ({
                   type="button"
                   onClick={onGenerateVariations}
                   disabled={isGeneratingVariations}
-                  className="ml-2 inline-flex items-center px-3 py-2 text-sm bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
+                  className="ml-2 inline-flex items-center px-3 py-2 text-sm bg-wa-green text-white rounded-lg hover:bg-wa-green-dark disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
                 >
                   {isGeneratingVariations ? (
                     <>

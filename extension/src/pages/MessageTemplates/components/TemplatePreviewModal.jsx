@@ -27,7 +27,7 @@ const TemplatePreviewModal = ({
       return (
         <div className="space-y-3">
           <div className="flex items-center mb-2">
-            <List size={16} className="mr-2 text-blue-500" />
+            <List size={16} className="mr-2 text-wa-green dark:text-[#B9A8FF]" />
             <span className="font-medium text-gray-900 dark:text-gray-100">
               {t('listMessage') || 'List Message'}
             </span>
@@ -103,7 +103,7 @@ const TemplatePreviewModal = ({
       return (
         <div className="space-y-3">
           <div className="flex items-center mb-2">
-            <Calendar size={16} className="mr-2 text-green-500" />
+            <Calendar size={16} className="mr-2 text-wa-green dark:text-[#B9A8FF]" />
             <span className="font-medium text-gray-900 dark:text-gray-100">
               {t('eventMessage') || 'Event Message'}
             </span>
@@ -141,7 +141,7 @@ const TemplatePreviewModal = ({
       return (
         <div className="space-y-3">
           <div className="flex items-center mb-2">
-            <Image size={16} className="mr-2 text-green-500" />
+            <Image size={16} className="mr-2 text-wa-green dark:text-[#B9A8FF]" />
             <span className="font-medium text-gray-900 dark:text-gray-100">
               {t('mediaMessage') || 'Media Message'}
             </span>
@@ -253,7 +253,7 @@ const TemplatePreviewModal = ({
                 onClose();
                 onEdit(template);
               }}
-              className="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              className="btn-primary inline-flex items-center"
             >
               <Edit size={16} className="mr-2" />
               {t('editTemplate')}

@@ -104,7 +104,7 @@ const TemplateEditorModal = ({
               onChange={(e) => handleRandomToggle(e.target.checked)}
               className="sr-only"
             />
-            <div className={`block w-10 h-6 rounded-full transition-colors ${isRandomTextMode ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'}`} />
+            <div className={`block w-10 h-6 rounded-full transition-colors ${isRandomTextMode ? 'bg-wa-green' : 'bg-gray-300 dark:bg-gray-600'}`} />
             <div className={`absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform ${isRandomTextMode ? 'translate-x-4' : ''}`} />
           </div>
         </label>
@@ -137,7 +137,7 @@ const TemplateEditorModal = ({
             onChange={(e) => setFormData(prev => ({ ...prev, content: e.target.value }))}
             placeholder={t('templateContentPlaceholder')}
             rows={6}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
           />
           <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">
             {t('templateUsageHint')}
@@ -157,7 +157,7 @@ const TemplateEditorModal = ({
                   onChange={(e) => updateRandomText(index, e.target.value)}
                   placeholder={`${t('textVariation') || 'Text variation'} ${index + 1}`}
                   rows={3}
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                 />
               </div>
               {randomTexts.length > 1 && (
@@ -187,7 +187,7 @@ const TemplateEditorModal = ({
               type="button"
               onClick={handleGenerateVariations}
               disabled={isGeneratingVariations}
-              className="inline-flex items-center px-3 py-2 text-sm bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center px-3 py-2 text-sm bg-wa-green text-white rounded-lg hover:bg-wa-green-dark disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
             >
               {isGeneratingVariations ? (
                 <>
@@ -226,7 +226,7 @@ const TemplateEditorModal = ({
                 ...prev,
                 listConfig: { ...prev.listConfig, buttonText: e.target.value }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               placeholder={t('enterButtonText') || 'e.g., View Options'}
               required
             />
@@ -242,7 +242,7 @@ const TemplateEditorModal = ({
                 ...prev,
                 listConfig: { ...prev.listConfig, title: e.target.value }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               placeholder={t('enterListTitle') || 'e.g., Our Services'}
             />
           </div>
@@ -258,7 +258,7 @@ const TemplateEditorModal = ({
               ...prev,
               listConfig: { ...prev.listConfig, description: e.target.value }
             }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             rows="2"
             placeholder={t('enterDescription') || 'e.g., Please select from the options below'}
             required
@@ -276,7 +276,7 @@ const TemplateEditorModal = ({
               ...prev,
               listConfig: { ...prev.listConfig, footer: e.target.value }
             }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             placeholder={t('enterFooter') || 'e.g., Terms and conditions apply'}
             required
           />
@@ -322,7 +322,7 @@ const TemplateEditorModal = ({
                     type="text"
                     value={section.title}
                     onChange={(e) => updateListSection(sectionIndex, 'title', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
                     placeholder={t('enterSectionTitle') || 'e.g., Products'}
                   />
                 </div>
@@ -349,7 +349,7 @@ const TemplateEditorModal = ({
                             type="text"
                             value={row.title}
                             onChange={(e) => handleRowTitleChange(sectionIndex, rowIndex, e.target.value)}
-                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
+                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
                             placeholder={t('rowTitle') || 'e.g., Basic Plan'}
                             required
                           />
@@ -359,7 +359,7 @@ const TemplateEditorModal = ({
                             type="text"
                             value={row.description}
                             onChange={(e) => updateListRow(sectionIndex, rowIndex, 'description', e.target.value)}
-                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
+                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
                             placeholder={t('rowDescription') || 'e.g., $10/month'}
                           />
                         </div>
@@ -402,7 +402,7 @@ const TemplateEditorModal = ({
               ...prev,
               eventConfig: { ...prev.eventConfig, name: e.target.value }
             }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             placeholder={t('enterEventName') || 'e.g., Team Meeting'}
             required
           />
@@ -418,7 +418,7 @@ const TemplateEditorModal = ({
               type="button"
               className={`px-4 py-2 text-sm font-medium transition-colors ${
                 startTimeMode === 'absolute'
-                  ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                  ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                   : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
               }`}
               onClick={() => setStartTimeMode('absolute')}
@@ -429,7 +429,7 @@ const TemplateEditorModal = ({
               type="button"
               className={`px-4 py-2 text-sm font-medium transition-colors ${
                 startTimeMode === 'relative'
-                  ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                  ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                   : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
               }`}
               onClick={() => setStartTimeMode('relative')}
@@ -446,7 +446,7 @@ const TemplateEditorModal = ({
                 ...prev,
                 eventConfig: { ...prev.eventConfig, startTime: e.target.value }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               required
             />
           ) : (
@@ -454,7 +454,7 @@ const TemplateEditorModal = ({
               <select
                 value={startTimeRelative.base}
                 onChange={(e) => setStartTimeRelative(prev => ({ ...prev, base: e.target.value }))}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="TODAY">TODAY</option>
                 <option value="NOW">NOW</option>
@@ -464,13 +464,13 @@ const TemplateEditorModal = ({
                 type="number"
                 value={startTimeRelative.offset}
                 onChange={(e) => setStartTimeRelative(prev => ({ ...prev, offset: e.target.value }))}
-                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                 placeholder="+3"
               />
               <select
                 value={startTimeRelative.unit}
                 onChange={(e) => setStartTimeRelative(prev => ({ ...prev, unit: e.target.value }))}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="D">{t('days') || 'Days'}</option>
                 <option value="H">{t('hours') || 'Hours'}</option>
@@ -490,7 +490,7 @@ const TemplateEditorModal = ({
               ...prev,
               eventConfig: { ...prev.eventConfig, description: e.target.value }
             }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             rows="3"
             placeholder={t('enterEventDescription') || 'e.g., Monthly team sync to discuss progress'}
             required
@@ -507,7 +507,7 @@ const TemplateEditorModal = ({
               type="button"
               className={`px-4 py-2 text-sm font-medium transition-colors ${
                 endTimeMode === 'absolute'
-                  ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                  ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                   : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
               }`}
               onClick={() => setEndTimeMode('absolute')}
@@ -518,7 +518,7 @@ const TemplateEditorModal = ({
               type="button"
               className={`px-4 py-2 text-sm font-medium transition-colors ${
                 endTimeMode === 'relative'
-                  ? 'text-blue-600 border-b-2 border-blue-600 dark:text-blue-400 dark:border-blue-400'
+                  ? 'text-wa-green border-b-2 border-wa-green dark:text-[#B9A8FF] dark:border-[#7C63F7]'
                   : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
               }`}
               onClick={() => setEndTimeMode('relative')}
@@ -535,14 +535,14 @@ const TemplateEditorModal = ({
                 ...prev,
                 eventConfig: { ...prev.eventConfig, endTime: e.target.value }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             />
           ) : (
             <div className="flex space-x-2">
               <select
                 value={endTimeRelative.base}
                 onChange={(e) => setEndTimeRelative(prev => ({ ...prev, base: e.target.value }))}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="TODAY">{t('today') || 'Today'}</option>
                 <option value="NOW">{t('now') || 'Now'}</option>
@@ -553,13 +553,13 @@ const TemplateEditorModal = ({
                 type="number"
                 value={endTimeRelative.offset}
                 onChange={(e) => setEndTimeRelative(prev => ({ ...prev, offset: e.target.value }))}
-                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="w-24 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                 placeholder="+3"
               />
               <select
                 value={endTimeRelative.unit}
                 onChange={(e) => setEndTimeRelative(prev => ({ ...prev, unit: e.target.value }))}
-                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
                 <option value="D">{t('days') || 'Days'}</option>
                 <option value="H">{t('hours') || 'Hours'}</option>
@@ -583,7 +583,7 @@ const TemplateEditorModal = ({
                 location: { ...prev.eventConfig.location, name: e.target.value }
               }
             }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 mb-3"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 mb-3"
             placeholder={t('locationName') || 'e.g., Conference Room A'}
           />
           <div className="grid grid-cols-2 gap-3">
@@ -598,7 +598,7 @@ const TemplateEditorModal = ({
                   location: { ...prev.eventConfig.location, degreesLatitude: e.target.value }
                 }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               placeholder={t('latitude') || 'Latitude'}
             />
             <input
@@ -612,7 +612,7 @@ const TemplateEditorModal = ({
                   location: { ...prev.eventConfig.location, degreesLongitude: e.target.value }
                 }
               }))}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               placeholder={t('longitude') || 'Longitude'}
             />
           </div>
@@ -724,7 +724,7 @@ const TemplateEditorModal = ({
             value={formData.name}
             onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
             placeholder={t('templateNamePlaceholder')}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
           />
         </div>
 
@@ -735,7 +735,7 @@ const TemplateEditorModal = ({
           <select
             value={formData.category}
             onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
           >
             {categoryOptions.map(category => (
               <option key={category.value} value={category.value}>
@@ -759,7 +759,7 @@ const TemplateEditorModal = ({
                 onChange={(e) => setFormData(prev => ({ ...prev, messageType: e.target.value }))}
                 className="mr-2"
               />
-              <MessageSquare size={16} className="mr-1 text-blue-500 dark:text-blue-400" />
+              <MessageSquare size={16} className="mr-1 text-wa-green dark:text-[#B9A8FF]" />
               <span className="dark:text-gray-100">{t('textMessage') || 'Text Message'}</span>
             </label>
             <label className="flex items-center">
@@ -771,7 +771,7 @@ const TemplateEditorModal = ({
                 onChange={(e) => setFormData(prev => ({ ...prev, messageType: e.target.value }))}
                 className="mr-2"
               />
-              <List size={16} className="mr-1 text-blue-500 dark:text-blue-400" />
+              <List size={16} className="mr-1 text-wa-green dark:text-[#B9A8FF]" />
               <span className="dark:text-gray-100">{t('listMessage') || 'List Message'}</span>
             </label>
             <label className="flex items-center">
@@ -783,7 +783,7 @@ const TemplateEditorModal = ({
                 onChange={(e) => setFormData(prev => ({ ...prev, messageType: e.target.value }))}
                 className="mr-2"
               />
-              <Calendar size={16} className="mr-1 text-blue-500 dark:text-blue-400" />
+              <Calendar size={16} className="mr-1 text-wa-green dark:text-[#B9A8FF]" />
               <span className="dark:text-gray-100">{t('eventMessage') || 'Event Message'}</span>
             </label>
             <label className="flex items-center">
@@ -795,7 +795,7 @@ const TemplateEditorModal = ({
                 onChange={(e) => setFormData(prev => ({ ...prev, messageType: e.target.value }))}
                 className="mr-2"
               />
-              <Image size={16} className="mr-1 text-green-500 dark:text-green-400" />
+              <Image size={16} className="mr-1 text-wa-green dark:text-[#B9A8FF]" />
               <span className="dark:text-gray-100">{t('mediaMessage') || 'Media Message'}</span>
             </label>
           </div>
@@ -808,7 +808,7 @@ const TemplateEditorModal = ({
           <select
             value={formData.workflowId}
             onChange={(e) => setFormData(prev => ({ ...prev, workflowId: e.target.value }))}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
           >
             <option value="">{t('templateSelectWorkflow')}</option>
             {workflows.map(workflow => (
@@ -835,11 +835,11 @@ const TemplateEditorModal = ({
           />
         </div>
 
-        <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3">
-          <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+        <div className="bg-[#F3F0FF] dark:bg-[#7C63F7]/15 border border-[#E8E6F2] dark:border-[#7C63F7]/30 rounded-xl p-3">
+          <h4 className="text-sm font-medium text-[#16132B] dark:text-[#B9A8FF] mb-2">
             {t('templateVariables')}
           </h4>
-          <p className="text-xs text-blue-800 dark:text-blue-200">
+          <p className="text-xs text-[#46435C] dark:text-gray-300">
             {t('templateVariablesHelp')}
           </p>
         </div>

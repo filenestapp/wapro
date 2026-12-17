@@ -68,14 +68,14 @@ const CsvUploadModal = ({
           <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
             {t('csvContactsFoundSummary', { count: csvData.length })}
           </p>
-          <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg">
-            <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+          <div className="bg-[#F3F0FF] dark:bg-[#7C63F7]/15 border border-[#E8E6F2] dark:border-[#7C63F7]/30 p-4 rounded-xl">
+            <h4 className="text-sm font-medium text-[#16132B] dark:text-[#B9A8FF] mb-2">
               {t('csvFormatExpected')}
             </h4>
-            <div className="text-xs text-blue-800 dark:text-blue-200 font-mono">
+            <div className="text-xs text-[#5B3BEA] dark:text-[#B9A8FF] font-mono">
               Name, Phone, Email, Link ID, Tags, Birthday, Notes, WhatsApp ID, Server
             </div>
-            <ul className="text-xs text-blue-700 dark:text-blue-300 mt-2 space-y-1">
+            <ul className="text-xs text-[#46435C] dark:text-gray-300 mt-2 space-y-1">
               <li>• <strong>Name</strong> - {t('csvNameHint')}</li>
               <li>• <strong>WhatsApp ID</strong> - {t('csvWhatsappIdHint')}</li>
               <li>• <strong>Phone</strong> - {t('csvPhoneHint')}</li>
@@ -131,7 +131,7 @@ const CsvUploadModal = ({
             </div>
             <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
               <div
-                className="bg-blue-500 h-2 rounded-full transition-all duration-300"
+                className="bg-wa-green h-2 rounded-full transition-all duration-300"
                 style={{
                   width: `${((csvUploadProgress.updated + csvUploadProgress.failed) / csvUploadProgress.total) * 100}%`
                 }}

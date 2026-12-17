@@ -165,7 +165,7 @@ const TagSelector = ({
                   }
                 }}
                 placeholder="Tag name"
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-wa-green focus:border-transparent"
                 autoFocus
               />
 
@@ -198,7 +198,7 @@ const TagSelector = ({
                     handleCreateTag();
                   }}
                   disabled={!newTagName.trim()}
-                  className="px-3 py-1 text-sm bg-blue-500 text-white rounded hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-3 py-1 text-sm bg-wa-green text-white rounded-md hover:bg-wa-green-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   type="button"
                 >
                   Create
@@ -209,7 +209,7 @@ const TagSelector = ({
                     e.stopPropagation();
                     setShowCreateForm(false);
                     setNewTagName('');
-                    setNewTagColor('#3b82f6');
+                    setNewTagColor('#5B3BEA');
                   }}
                   className="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600"
                   type="button"
