@@ -1,5 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import apiService, { type RegisterWorkspaceRequest, type RegisterWorkspaceResponse } from '../services/api';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import apiService, {
+  ApiError,
+  type GoogleSignInRequest,
+  type RegisterWorkspaceRequest,
+} from '../services/api';
 
 interface User {
   id: number;
@@ -20,14 +24,23 @@ interface AuthContextType {
   user: User | null;
   permissions: string[];
   loading: boolean;
-  login: (username: string, password: string, tenantCode?: string) => Promise<void>;
-  registerWorkspace: (data: RegisterWorkspaceRequest) => Promise<RegisterWorkspaceResponse>;
+  // Sign-in calls resolve true when they set the session, false when the attempt was cancelled
+  // (cancelPendingSignIn or a newer sign-in); errors of a cancelled attempt are dropped.
+  login: (username: string, password: string, tenantCode?: string) => Promise<boolean>;
+  registerWorkspace: (data: RegisterWorkspaceRequest) => Promise<boolean>;
+  loginWithGoogle: (data: GoogleSignInRequest) => Promise<boolean>;
+  cancelPendingSignIn: () => void;
+  // A marker that changes whenever a sign-in starts or is cancelled.
+  currentAttempt: () => number;
   logout: () => Promise<void>;
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
   tenantScopeId?: number;
   hasPermission: (permission: string) => boolean;
 }
+
+// Client-side error code: Google sign-in succeeded but returned no Admin Portal session.
+export const NO_ADMIN_ACCESS = 'NO_ADMIN_ACCESS';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -39,6 +52,52 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  // Every sign-in attempt takes a number; only the latest attempt may set the session.
+  const attemptRef = useRef(0);
+  const beginAttempt = () => {
+    attemptRef.current += 1;
+    const attempt = attemptRef.current;
+    return () => attempt === attemptRef.current;
+  };
+  const cancelPendingSignIn = () => {
+    attemptRef.current += 1;
+  };
+  const currentAttempt = () => attemptRef.current;
+
+  // Loads the profile for a token a sign-in just received and keeps the token only if that
+  // succeeds and the attempt is still the latest; a stale attempt changes nothing. A 401 here is
+  // handled by the caller, not by the global session-expired redirect.
+  const establishSession = async (token: string, isCurrent: () => boolean): Promise<boolean> => {
+    if (!isCurrent()) return false;
+    const session = await apiService.me({ skipAuthRedirect: true, token });
+    if (!isCurrent()) return false;
+    commitSession(token, session.user, session.permissions);
+    return true;
+  };
+
+  const commitSession = (token: string, nextUser: User, nextPermissions: string[]) => {
+    apiService.setAuthToken(token);
+    setUser(nextUser);
+    setPermissions(nextPermissions);
+    // Pre-fill the workspace the user actually signed in to next time; a tenantless profile
+    // (super admin) forgets it, so a stale code cannot block a later email sign-in.
+    if (nextUser?.tenantCode) {
+      localStorage.setItem('admin_last_tenant_code', nextUser.tenantCode);
+    } else {
+      localStorage.removeItem('admin_last_tenant_code');
+    }
+  };
+
+  // Runs a sign-in attempt; a stale attempt's result and errors are dropped (resolves false).
+  const runAttempt = async (work: (isCurrent: () => boolean) => Promise<boolean>): Promise<boolean> => {
+    const isCurrent = beginAttempt();
+    try {
+      return (await work(isCurrent)) && isCurrent();
+    } catch (error) {
+      if (!isCurrent()) return false;
+      throw error;
+    }
+  };
 
   useEffect(() => {
     // Check if user is already logged in
@@ -66,30 +125,39 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     }
   };
 
-  const login = async (username: string, password: string, tenantCode?: string) => {
-    const result = await apiService.login({ username, password, tenantCode });
-    apiService.setAuthToken(result.token);
-    setUser(result.user);
-    setPermissions(result.permissions);
-  };
+  const login = (username: string, password: string, tenantCode?: string) =>
+    runAttempt(async (isCurrent) => {
+      const result = await apiService.login({ username, password, tenantCode });
+      if (!isCurrent()) return false;
+      commitSession(result.token, result.user, result.permissions);
+      return true;
+    });
 
-  const registerWorkspace = async (data: RegisterWorkspaceRequest) => {
-    const result = await apiService.registerWorkspace(data);
-    apiService.setAuthToken(result.token);
-    // Remember the new workspace code so the next sign-in pre-fills it.
-    localStorage.setItem('admin_last_tenant_code', result.tenant.code);
-    try {
-      // The register response carries a reduced user object; load the full
-      // admin profile and permissions the same way a session restore does.
-      const session = await apiService.me();
-      setUser(session.user);
-      setPermissions(session.permissions);
-    } catch (error) {
-      apiService.clearAuth();
-      throw new Error('Your workspace was created, but signing in failed. Please sign in with your email and password.');
-    }
-    return result;
-  };
+  const registerWorkspace = (data: RegisterWorkspaceRequest) =>
+    runAttempt(async (isCurrent) => {
+      const result = await apiService.registerWorkspace(data);
+      // The new workspace code is remembered when the session commits (commitSession).
+      try {
+        // The register response carries a reduced user object; load the full
+        // admin profile and permissions the same way a session restore does.
+        return await establishSession(result.token, isCurrent);
+      } catch {
+        // The workspace exists; the user signs in with the new credentials.
+        throw new ApiError('Your workspace was created. Sign in to continue.', 'SIGN_IN_REQUIRED');
+      }
+    });
+
+  // Google sign-in (contract §4.1 item 8). The Admin Portal session is the response's
+  // `adminToken`; an account without workspace admin access gets no session here.
+  const loginWithGoogle = (data: GoogleSignInRequest) =>
+    runAttempt(async (isCurrent) => {
+      const result = await apiService.googleSignIn(data);
+      if (!isCurrent()) return false;
+      if (!result.adminToken) {
+        throw new ApiError('This Google account has no Admin Portal access.', NO_ADMIN_ACCESS);
+      }
+      return establishSession(result.adminToken, isCurrent);
+    });
 
   const logout = async () => {
     try {
@@ -116,6 +184,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     loading,
     login,
     registerWorkspace,
+    loginWithGoogle,
+    cancelPendingSignIn,
+    currentAttempt,
     logout,
     isAuthenticated: !!user,
     isSuperAdmin: !!user?.isSuperAdmin,

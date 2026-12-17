@@ -5,6 +5,7 @@ declare global {
     __WAPRO_RUNTIME_CONFIG__?: {
       VITE_API_URL?: string;
       VITE_ENV?: string;
+      VITE_GOOGLE_CLIENT_ID?: string;
     };
   }
 }
@@ -16,6 +17,23 @@ export const getApiBaseUrl = () => {
 
   return import.meta.env.VITE_API_URL || 'http://localhost:8080';
 };
+
+// Google OAuth web client ID for "Continue with Google"; empty hides the button. A runtime value
+// (container start) wins even when empty, so a deployment can turn the button off.
+export const getGoogleClientId = (): string => {
+  const runtime = typeof window !== 'undefined' ? window.__WAPRO_RUNTIME_CONFIG__ : undefined;
+  if (runtime && 'VITE_GOOGLE_CLIENT_ID' in runtime) {
+    return (runtime.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+  }
+  return String(import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+};
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    // Handle a 401 in the caller instead of the global session-expired redirect.
+    skipAuthRedirect?: boolean;
+  }
+}
 
 // TypeScript interfaces based on server response format
 interface ApiSuccessResponse<T = any> {
@@ -71,6 +89,30 @@ export interface RegisterWorkspaceRequest {
   displayName: string;
   workspaceName: string;
   locale: string;
+  // `register` code from POST /api/auth/email/send-code (contract §4.1 item 2).
+  code: string;
+}
+
+export type EmailCodePurpose = 'register' | 'reset_password';
+
+export interface SendEmailCodeResponse {
+  sent: boolean;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+}
+
+export interface GoogleSignInRequest {
+  idToken: string;
+  emailCode?: string;
+  workspaceName?: string;
+  locale: string;
+}
+
+export interface GoogleSignInResponse {
+  token: string;
+  adminToken?: string;
+  tenant: { id: number; code: string; name: string };
+  user: { id: number; email: string; displayName: string };
 }
 
 export interface RegisterWorkspaceResponse {
@@ -100,17 +142,48 @@ export interface CheckoutSessionRequest {
   cancelUrl: string;
 }
 
-// Custom error class for API errors
-class ApiError extends Error {
+// Custom error class for API errors. `code` is numeric for the generic envelope and a string
+// for the auth errors of contract §4.1.1 (for example `INVALID_CODE`).
+export class ApiError extends Error {
   constructor(
     message: string,
-    public code: number,
-    public data?: any
+    public code: number | string,
+    public data?: any,
+    public status?: number
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
+
+// Client-side code for a success status whose body is not the expected API response.
+export const UNEXPECTED_RESPONSE = 'UNEXPECTED_RESPONSE';
+
+const isRecord = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isPositiveNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+// The admin profile fields the portal reads, and permissions as strings (permission checks
+// assume strings).
+const isAdminProfile = (user: unknown): boolean =>
+  isRecord(user) && typeof user.id === 'number' && typeof user.role === 'string';
+const isPermissionList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+// Throws UNEXPECTED_RESPONSE unless a success body has the expected shape: a proxy or SPA
+// fallback can answer 200 with something else, and no session may be built from it.
+const expectShape = <T,>(value: T, ok: boolean): T => {
+  if (!ok) {
+    throw new ApiError('Unexpected response', UNEXPECTED_RESPONSE);
+  }
+  return value;
+};
+
+// Sign-in and recovery requests answer 401 for bad credentials; those must surface as form
+// errors instead of the session-expired redirect.
+const isAuthRequest = (url?: string) =>
+  !!url && (url.startsWith('/api/auth/') || url === '/admin/login' || url === '/admin/register');
 
 
 class ApiService {
@@ -132,7 +205,8 @@ class ApiService {
     // 请求拦截器 - 添加认证token
     this.instance.interceptors.request.use(
       (config) => {
-        if (this.authToken) {
+        // A request may carry its own token (a sign-in checking a new session before keeping it).
+        if (this.authToken && !config.headers.Authorization) {
           config.headers.Authorization = `Bearer ${this.authToken}`;
         }
         return config;
@@ -148,7 +222,7 @@ class ApiService {
         return response;
       },
       (error) => {
-        if (error.response?.status === 401) {
+        if (error.response?.status === 401 && !isAuthRequest(error.config?.url) && !error.config?.skipAuthRedirect) {
           // Token过期或无效，清除token并重定向到登录页
           this.clearAuth();
           window.location.href = '/login';
@@ -158,7 +232,13 @@ class ApiService {
         if (error.response?.data) {
           const errorData = error.response.data as ApiErrorResponse;
           if (errorData.message) {
-            return Promise.reject(new ApiError(errorData.message, errorData.code || error.response.status, errorData.data));
+            const retryAfterHeader = Number(error.response.headers?.['retry-after']);
+            // String-code auth errors carry extra fields (retryAfterSeconds) at the top level.
+            const data = errorData.data ?? {
+              ...(errorData as unknown as Record<string, unknown>),
+              ...(Number.isFinite(retryAfterHeader) && !('retryAfterSeconds' in errorData) ? { retryAfterSeconds: retryAfterHeader } : {}),
+            };
+            return Promise.reject(new ApiError(errorData.message, errorData.code || error.response.status, data, error.response.status));
           }
         }
 
@@ -286,19 +366,68 @@ class ApiService {
 
   // 认证相关
   async login(credentials: { username: string; password: string; tenantCode?: string }) {
-    return this.request<{ token: string; user: any; permissions: string[]; expiresAt: string }>({
+    const res = await this.request<{ token: string; user: any; permissions: string[]; expiresAt: string }>({
       method: 'POST',
       url: '/admin/login',
       data: credentials,
     });
+    return expectShape(res, isRecord(res) && isNonEmptyString(res.token) && isAdminProfile(res.user) && isPermissionList(res.permissions));
   }
 
   async registerWorkspace(data: RegisterWorkspaceRequest) {
-    return this.request<RegisterWorkspaceResponse>({
+    const res = await this.request<RegisterWorkspaceResponse>({
       method: 'POST',
       url: '/admin/register',
       data,
     });
+    return expectShape(res, isRecord(res) && isNonEmptyString(res.token) && isRecord(res.tenant) && typeof res.tenant.code === 'string');
+  }
+
+  async sendEmailCode(data: { email: string; purpose: EmailCodePurpose; locale: string }) {
+    const res = await this.request<SendEmailCodeResponse>({
+      method: 'POST',
+      url: '/api/auth/email/send-code',
+      data,
+    });
+    return expectShape(
+      res,
+      isRecord(res) && res.sent === true && isPositiveNumber(res.resendAfterSeconds) && isPositiveNumber(res.expiresInSeconds),
+    );
+  }
+
+  async resetPassword(data: { email: string; code: string; newPassword: string }) {
+    const res = await this.request<{ reset: boolean }>({
+      method: 'POST',
+      url: '/api/auth/password/reset',
+      data,
+    });
+    return expectShape(res, isRecord(res) && res.reset === true);
+  }
+
+  async googleSignIn(data: GoogleSignInRequest) {
+    let res: GoogleSignInResponse;
+    try {
+      res = await this.request<GoogleSignInResponse>({
+        method: 'POST',
+        url: '/api/auth/google',
+        data,
+      });
+    } catch (error) {
+      // The server answers an inactive linked account with the numeric 401 envelope.
+      if (error instanceof ApiError && error.status === 401 && typeof error.code === 'number') {
+        throw new ApiError(error.message, 'ACCOUNT_INACTIVE', error.data, error.status);
+      }
+      throw error;
+    }
+    return expectShape(
+      res,
+      isRecord(res) &&
+        isNonEmptyString(res.token) &&
+        isRecord(res.user) &&
+        typeof res.user.id === 'number' &&
+        (res.tenant === undefined || res.tenant === null || isRecord(res.tenant)) &&
+        (res.adminToken === undefined || res.adminToken === '' || isNonEmptyString(res.adminToken)),
+    );
   }
 
   // Self-serve tenant billing
@@ -333,11 +462,15 @@ class ApiService {
     });
   }
 
-  async me() {
-    return this.request<{ user: any; permissions: string[] }>({
+  // token: check a session token without keeping it (the caller stores it only on success).
+  async me(options: { skipAuthRedirect?: boolean; token?: string } = {}) {
+    const res = await this.request<{ user: any; permissions: string[] }>({
       method: 'GET',
       url: '/admin/me',
+      skipAuthRedirect: options.skipAuthRedirect,
+      headers: options.token ? { Authorization: `Bearer ${options.token}` } : undefined,
     });
+    return expectShape(res, isRecord(res) && isAdminProfile(res.user) && isPermissionList(res.permissions));
   }
 
   // Admin用户管理 (管理员账户)

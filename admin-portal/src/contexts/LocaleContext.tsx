@@ -5,13 +5,31 @@ interface LocaleContextValue {
   setLocale: (locale: string) => void;
 }
 
+const LOCALE_KEY = 'admin_locale';
+
+// The saved choice, else the browser language (zh or en).
+const initialLocale = (): string => {
+  try {
+    const saved = localStorage.getItem(LOCALE_KEY);
+    if (saved === 'en' || saved === 'zh') return saved;
+  } catch {
+    // ignore
+  }
+  return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+};
+
 const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
 export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
-  const [locale, setLocale] = useState('en');
+  const [locale, setLocale] = useState(initialLocale);
 
   useEffect(() => {
     document.documentElement.lang = locale;
+    try {
+      localStorage.setItem(LOCALE_KEY, locale);
+    } catch {
+      // Storage unavailable (private mode): keep the choice for this visit only.
+    }
   }, [locale]);
 
   const value = useMemo(() => ({ locale, setLocale }), [locale]);

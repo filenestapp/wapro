@@ -199,3 +199,19 @@ rsync dist/ remote-server:/var/www/...
 - [Vite 环境变量文档](https://vitejs.dev/guide/env-and-mode.html)
 - [部署文档](../deployment/README.md)
 - [快速开始](../deployment/QUICKSTART.md)
+
+## Google 登录 (VITE_GOOGLE_CLIENT_ID)
+
+`VITE_GOOGLE_CLIENT_ID` is the Google OAuth **web** client ID used by "Continue with Google" on the login and register pages. Leave it empty to hide the button. It can be set at build time (`.env.*`) or at container start (runtime config, written to `runtime-config.js`).
+
+- The same ID must be in the server's `GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_OAUTH_CLIENT_IDS`, or the server rejects the token (`GOOGLE_TOKEN_INVALID`).
+- Add the portal's origin (for example `https://admin-portal.wapro.ai`; for `npm run dev` add both `http://localhost` and `http://localhost:5175`, as Google requires) to the client's **Authorized JavaScript origins** in Google Cloud Console.
+- In the container, an empty `VITE_GOOGLE_CLIENT_ID` hides the button even if a build-time value exists; leave the variable unset to keep the build-time value.
+
+## 登录与找回密码接口 (auth API routing)
+
+Sign-in, registration codes and password reset call the server's public `/api/auth/*` endpoints as well as `/admin/*`.
+
+- `npm run dev` proxies both `/admin` and `/api/` to `http://localhost:8080` (see `vite.config.ts`).
+- The container serves only the SPA. Set `VITE_API_URL` on the container to the API origin (for example `https://api.wapro.ai`), or put a reverse proxy in front that forwards `/admin` and `/api/` to the server. An empty `VITE_API_URL` means "same origin" and only works behind such a proxy.
+- The API URL is read from `runtime-config.js` first. The shipped `public/runtime-config.js` sets it to empty, which overrides a build-time `VITE_API_URL`. A static deployment without the container's start script must therefore either edit `runtime-config.js` to the API origin or serve the SPA behind a proxy for `/admin` and `/api/`.

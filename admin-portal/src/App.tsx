@@ -22,6 +22,7 @@ import LoginPage from './pages/Login';
 import MessageManagement from './pages/MessageManagement';
 import PermissionManagement from './pages/PermissionManagement';
 import RegisterPage from './pages/Register';
+import ForgotPasswordPage from './pages/ForgotPassword';
 import RoleManagement from './pages/RoleManagement';
 import SettingsManagement from './pages/SettingsManagement';
 import SessionManagement from './pages/SessionManagement';
@@ -212,7 +213,10 @@ const App: React.FC = () => {
   }
 
   if (!isAuthenticated) {
-    return location.pathname === '/register' ? <RegisterPage /> : <LoginPage />;
+    const authPath = location.pathname.replace(/\/+$/, '');
+    if (authPath === '/register') return <RegisterPage />;
+    if (authPath === '/forgot-password') return <ForgotPasswordPage />;
+    return <LoginPage />;
   }
 
   return (
