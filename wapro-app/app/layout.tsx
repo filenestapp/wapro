@@ -1,12 +1,18 @@
+import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { ContactsProvider } from '@/lib/contactsContext'
 import { I18nProvider } from '@/components/I18nProvider'
 import ExtensionErrorHandler from '@/components/ExtensionErrorHandler'
 
-export const metadata = {
+export const metadata: Metadata = {
   title: 'WAPro - WhatsApp Web Pro',
   description: 'WAPro WhatsApp Web Workspace Application',
-  viewport: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no',
+}
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#5B3BEA',
 }
 
 export default function RootLayout({
@@ -15,22 +21,18 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="zh">
+    <html lang="en" suppressHydrationWarning>
       <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-        <meta name="theme-color" content="#25D366" />
         <script src="/runtime-config.js" />
       </head>
-      <body>
-        <div className="min-h-screen bg-whatsapp-gray">
-          <I18nProvider>
-            <ContactsProvider>
-              {children}
-            </ContactsProvider>
-            {/* Global extension error handler */}
-            <ExtensionErrorHandler />
-          </I18nProvider>
-        </div>
+      <body className="min-h-screen bg-[#FAF9FF] text-[#16132B]">
+        <I18nProvider>
+          <ContactsProvider>
+            {children}
+          </ContactsProvider>
+          {/* Global extension error handler */}
+          <ExtensionErrorHandler />
+        </I18nProvider>
       </body>
     </html>
   )

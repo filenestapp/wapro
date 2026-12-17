@@ -9,17 +9,29 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        whatsapp: {
-          green: '#25D366',
-          darkgreen: '#128C7E',
-          lightgreen: '#DCF8C6',
-          gray: '#ECE5DD',
-          darkgray: '#8696A0',
-        }
+        wapro: {
+          primary: '#5B3BEA',
+          primaryHover: '#4A2BC9',
+          primaryActive: '#3C20B0',
+          primarySoft: '#F3F0FF',
+          canvas: '#FAF9FF',
+          surface: '#FFFFFF',
+          subtle: '#F5F3FC',
+          border: '#E8E6F2',
+          inkPrimary: '#16132B',
+          inkSecondary: '#46435C',
+          inkMuted: '#6B6882',
+          success: '#16A34A',
+          successSoft: '#ECFDF5',
+          warning: '#D97706',
+          warningSoft: '#FEF3C7',
+          danger: '#DC2626',
+          dangerSoft: '#FEE2E2',
+        },
       },
       fontFamily: {
-        sans: ['var(--font-opensans)', 'var(--font-inter)', 'sans-serif'],
-        heading: ['var(--font-poppins)', 'var(--font-opensans)', 'sans-serif'],
+        sans: ['var(--font-sans)'],
+        mono: ['var(--font-mono)'],
       },
     },
   },

@@ -2,19 +2,16 @@ import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 
-const SUPPORTED_LANGUAGES = ['zh', 'en'];
-
-// Initialize i18n at module load time (singleton)
 const i18n = i18next
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-      resources: {
-        zh: {
-          translation: {
+    resources: {
+      zh: {
+        translation: {
           // LoginPage
           'app.title': 'WAPro',
-          'app.subtitle': 'WhatsApp Web Pro',
+          'app.subtitle': 'WhatsApp Web 专业工作台',
           'login.welcome': '欢迎使用 WAPro',
           'login.subtitle': '请输入您的手机号以继续',
           'login.phoneLabel': '手机号',
@@ -23,67 +20,120 @@ const i18n = i18next
           'login.otpSubtitle': '验证您的手机号',
           'login.otpSentTo': '请输入发送至以下号码的 6 位验证码',
           'login.continue': '继续',
-          'login.verify': '验证',
-          'login.wrongNumber': '号码有误？',
+          'login.verify': '验证并登录',
+          'login.wrongNumber': '更换手机号',
+          'login.resendCode': '重新发送验证码',
+          'login.resendIn': '{{seconds}}秒后可重新发送',
           'login.sending': '发送中...',
           'login.verifying': '验证中...',
           'login.networkError': '网络错误，请重试。',
-          'login.invalidOtp': '验证码无效',
+          'login.invalidOtp': '验证码无效，请重新输入。',
           'login.sendOtpFailed': '发送验证码失败',
-          'login.termsNotice': '继续即表示您同意我们的服务条款和隐私政策',
+          'login.termsPrefix': '继续即表示您同意我们的',
+          'login.termsLink': '服务条款',
+          'login.termsAnd': '和',
+          'login.privacyLink': '隐私政策',
 
-          // ChatsPage
+          // ChatsPage & Sidebar
           'chats.title': 'WAPro',
-          'chats.searchPlaceholder': 'Search contacts...',
-          'chats.loading': 'Loading chats...',
-          'chats.noChats': 'No chats yet',
-          'chats.startConversation': 'Start a conversation!',
-          'chats.noMessages': 'No messages yet',
-          'chats.loadingMore': 'Loading more...',
-          'chats.showingContacts': 'Showing {{count}} of {{total}} contacts',
-          'chats.noMoreContacts': 'No more contacts',
-          'chats.groupChat': 'Group Chat',
-          'chats.unreadMessages': '{{count}} 个联系人有未读消息',
-          'chats.searchCountry': 'Search country...',
-          'country.notFound': 'No countries found',
+          'chats.searchPlaceholder': '搜索联系人或会话...',
+          'chats.clearSearch': '清除搜索',
+          'chats.loading': '正在加载会话...',
+          'chats.noChats': '暂无会话',
+          'chats.startConversation': '在 WhatsApp 开始对话后，联系人将显示在这里。',
+          'chats.noSearchResults': '未找到匹配的联系人',
+          'chats.tryAnotherSearch': '请尝试更换关键词或清除搜索条件。',
+          'chats.loadError': '加载会话列表失败',
+          'chats.retry': '重试',
+          'chats.refresh': '刷新列表',
+          'chats.logout': '退出登录',
+          'chats.noMessages': '暂无消息',
+          'chats.loadingMore': '正在加载更多...',
+          'chats.showingContacts': '已显示 {{count}} / {{total}} 位联系人',
+          'chats.noMoreContacts': '已显示全部联系人',
+          'chats.groupChat': '群聊',
+          'chats.unreadMessages': '{{count}} 个会话有未读消息',
+          'chats.searchCountry': '搜索国家或区号...',
+          'chats.selectPromptTitle': '选择一个会话开始沟通',
+          'chats.selectPromptDesc': '从左侧列表中选择联系人或群组，即可查看消息、发送文件并使用 AI 实时翻译。',
+          'country.notFound': '未找到匹配的国家',
 
-          // ChatDetailPage
-          'chat.sendButton': 'Send message',
-          'chat.typePlaceholder': 'Type a message',
-          'chat.translate': 'Translate',
-          'chat.translating': 'Translating...',
-          'chat.failedToLoad': 'Failed to load messages',
-          'chat.translationFailed': 'Translation failed. Please try again.',
-          'chat.failedToSend': 'Failed to send message',
-          'chat.startConversation': 'Start the conversation!',
-          'chat.noMessagesYet': 'No messages yet',
-          'chat.loadMore': 'Load more messages',
-          'chat.noMoreMessages': 'No more messages',
+          // ChatDetail / ChatPanel
+          'chat.back': '返回列表',
+          'chat.sendButton': '发送消息',
+          'chat.attachFile': '发送附件',
+          'chat.typePlaceholder': '输入消息...',
+          'chat.translate': '翻译',
+          'chat.translateInput': '翻译输入框内容',
+          'chat.targetLanguage': '目标翻译语言',
+          'chat.translating': '翻译中...',
+          'chat.failedToLoad': '加载消息失败',
+          'chat.translationFailed': '翻译失败，请重试。',
+          'chat.failedToSend': '发送失败',
+          'chat.messageFailed': '发送失败',
+          'chat.retrySend': '重试',
+          'chat.fileTooLarge': '文件过大（最大支持 20MB）',
+          'chat.startConversation': '发送第一条消息开始对话！',
+          'chat.noMessagesYet': '暂无消息记录',
+          'chat.loadMore': '加载更早消息',
+          'chat.noMoreMessages': '没有更多历史消息了',
+          'chat.moreActions': '更多操作',
+          'chat.refreshMessages': '刷新消息',
+          'chat.scrollToBottom': '回到底部',
+          'chat.copyChatId': '复制会话 ID',
+          'chat.copiedChatId': '已复制会话 ID',
+          'chat.downloadImage': '下载图片',
+          'chat.closePreview': '关闭预览 (Esc)',
 
-          // Media types
-          'media.image': 'Image',
-          'media.video': 'Video',
-          'media.audio': 'Audio',
-          'media.document': 'Document',
-          'media.contact': 'Contact',
-          'media.location': 'Location',
-          'media.voiceNote': 'Voice Note',
+          // Commercial Paywall / Quota
+          'commercial.upgradeTitle': '需要升级套餐以继续使用',
+          'commercial.quotaTitle': '本月 AI 翻译额度已用完',
+          'commercial.quotaDetails': '本月 AI 额度已耗尽（剩余 {{remaining}} / {{limit}}）。升级套餐即可获得更多 AI 翻译额度。',
+          'commercial.upgradeCta': '升级套餐',
+          'commercial.manageBilling': '管理账单',
+          'commercial.dismiss': '关闭',
+
+          // Media types & Calls
+          'media.image': '图片',
+          'media.video': '视频',
+          'media.audio': '音频',
+          'media.document': '文档',
+          'media.contact': '联系人名片',
+          'media.location': '位置',
+          'media.voiceNote': '语音消息',
+          'call.missed': '未接来电',
+          'call.rejected': '已拒接',
+          'call.acceptedElsewhere': '已在其他设备接听',
+          'call.completed': '通话已结束',
+          'call.inProgress': '通话中',
+          'call.failed': '呼叫失败',
+          'call.default': '通话',
+          'call.videoCall': '视频通话',
+          'call.voiceCall': '语音通话',
 
           // ExtensionErrorHandler
           'error.extensionTitle': '扩展连接失败',
-          'error.extensionMessage': '浏览器的 WAPro 扩展没有运行，请确保电脑端的 WhatsApp Web 已打开且 WAPro 扩展正常工作，然后刷新页面',
+          'error.extensionMessage': '浏览器的 WAPro 扩展没有运行，请确保电脑端的 WhatsApp Web 已打开且 WAPro 扩展正常工作，然后刷新页面。',
           'error.refreshButton': '刷新页面',
 
           // Time formats
-          'time.today': 'Today',
-          'time.yesterday': 'Yesterday',
+          'time.today': '今天',
+          'time.yesterday': '昨天',
+
+          // Not found
+          'notFound.title': '页面未找到',
+          'notFound.description': '您访问的页面不存在或已被移除。',
+          'notFound.backToChats': '返回聊天列表',
+
+          // Language switcher
+          'language.switch': '切换界面语言',
         },
       },
       en: {
         translation: {
           // LoginPage
           'app.title': 'WAPro',
-          'app.subtitle': 'WhatsApp Web Pro',
+          'app.subtitle': 'WhatsApp Web Pro Workspace',
           'login.welcome': 'Welcome to WAPro',
           'login.subtitle': 'Enter your phone number to continue',
           'login.phoneLabel': 'Phone Number',
@@ -92,44 +142,80 @@ const i18n = i18next
           'login.otpSubtitle': 'Verify your number',
           'login.otpSentTo': 'Enter the 6-digit code sent to',
           'login.continue': 'Continue',
-          'login.verify': 'Verify',
+          'login.verify': 'Verify & Sign In',
           'login.wrongNumber': 'Wrong number?',
+          'login.resendCode': 'Resend code',
+          'login.resendIn': 'Resend in {{seconds}}s',
           'login.sending': 'Sending...',
           'login.verifying': 'Verifying...',
           'login.networkError': 'Network error. Please try again.',
-          'login.invalidOtp': 'Invalid OTP',
+          'login.invalidOtp': 'Invalid OTP. Please check and try again.',
           'login.sendOtpFailed': 'Failed to send OTP',
-          'login.termsNotice': 'By continuing, you agree to our Terms of Service and Privacy Policy',
+          'login.termsPrefix': 'By continuing, you agree to our',
+          'login.termsLink': 'Terms of Service',
+          'login.termsAnd': 'and',
+          'login.privacyLink': 'Privacy Policy',
 
-          // ChatsPage
+          // ChatsPage & Sidebar
           'chats.title': 'WAPro',
-          'chats.searchPlaceholder': 'Search contacts...',
+          'chats.searchPlaceholder': 'Search contacts or chats...',
+          'chats.clearSearch': 'Clear search',
           'chats.loading': 'Loading chats...',
           'chats.noChats': 'No chats yet',
-          'chats.startConversation': 'Start a conversation!',
+          'chats.startConversation': 'Contacts will appear here once you start chatting on WhatsApp.',
+          'chats.noSearchResults': 'No matching contacts',
+          'chats.tryAnotherSearch': 'Try a different keyword or clear your search filter.',
+          'chats.loadError': 'Failed to load chats',
+          'chats.retry': 'Retry',
+          'chats.refresh': 'Refresh',
+          'chats.logout': 'Log out',
           'chats.noMessages': 'No messages yet',
           'chats.loadingMore': 'Loading more...',
           'chats.showingContacts': 'Showing {{count}} of {{total}} contacts',
-          'chats.noMoreContacts': 'No more contacts',
+          'chats.noMoreContacts': 'All contacts loaded',
           'chats.groupChat': 'Group Chat',
           'chats.unreadMessages': '{{count}} chats with unread messages',
           'chats.searchCountry': 'Search country...',
+          'chats.selectPromptTitle': 'Select a conversation',
+          'chats.selectPromptDesc': 'Choose a contact or group from the sidebar to read messages, send media, and translate in real time.',
           'country.notFound': 'No countries found',
 
-          // ChatDetailPage
+          // ChatDetail / ChatPanel
+          'chat.back': 'Back to chats',
           'chat.sendButton': 'Send message',
-          'chat.typePlaceholder': 'Type a message',
+          'chat.attachFile': 'Attach file',
+          'chat.typePlaceholder': 'Type a message...',
           'chat.translate': 'Translate',
+          'chat.translateInput': 'Translate message draft',
+          'chat.targetLanguage': 'Target translation language',
           'chat.translating': 'Translating...',
           'chat.failedToLoad': 'Failed to load messages',
           'chat.translationFailed': 'Translation failed. Please try again.',
           'chat.failedToSend': 'Failed to send message',
-          'chat.startConversation': 'Start the conversation!',
+          'chat.messageFailed': 'Failed to send',
+          'chat.retrySend': 'Retry',
+          'chat.fileTooLarge': 'File too large (max 20MB)',
+          'chat.startConversation': 'Send a message to start the conversation.',
           'chat.noMessagesYet': 'No messages yet',
-          'chat.loadMore': 'Load more messages',
+          'chat.loadMore': 'Load older messages',
           'chat.noMoreMessages': 'No more messages',
+          'chat.moreActions': 'More actions',
+          'chat.refreshMessages': 'Refresh messages',
+          'chat.scrollToBottom': 'Scroll to bottom',
+          'chat.copyChatId': 'Copy chat ID',
+          'chat.copiedChatId': 'Chat ID copied',
+          'chat.downloadImage': 'Download image',
+          'chat.closePreview': 'Close preview (Esc)',
 
-          // Media types
+          // Commercial Paywall / Quota
+          'commercial.upgradeTitle': 'Upgrade Required',
+          'commercial.quotaTitle': 'Monthly AI Credits Exhausted',
+          'commercial.quotaDetails': 'AI credits limit reached ({{remaining}} / {{limit}} remaining). Upgrade your plan for higher monthly credits.',
+          'commercial.upgradeCta': 'Upgrade Plan',
+          'commercial.manageBilling': 'Manage Billing',
+          'commercial.dismiss': 'Dismiss',
+
+          // Media types & Calls
           'media.image': 'Image',
           'media.video': 'Video',
           'media.audio': 'Audio',
@@ -137,6 +223,15 @@ const i18n = i18next
           'media.contact': 'Contact',
           'media.location': 'Location',
           'media.voiceNote': 'Voice Note',
+          'call.missed': 'Missed',
+          'call.rejected': 'Rejected',
+          'call.acceptedElsewhere': 'Accepted Elsewhere',
+          'call.completed': 'Completed',
+          'call.inProgress': 'In Progress',
+          'call.failed': 'Failed',
+          'call.default': 'Call',
+          'call.videoCall': 'Video call',
+          'call.voiceCall': 'Voice call',
 
           // ExtensionErrorHandler
           'error.extensionTitle': 'Extension Connection Failed',
@@ -146,20 +241,26 @@ const i18n = i18next
           // Time formats
           'time.today': 'Today',
           'time.yesterday': 'Yesterday',
+
+          // Not found
+          'notFound.title': 'Page not found',
+          'notFound.description': 'The page you are looking for does not exist or has been moved.',
+          'notFound.backToChats': 'Back to Chats',
+
+          // Language switcher
+          'language.switch': 'Switch language',
         },
       },
     },
-    lng: 'en', // 默认语言，会被 detector 覆盖
+    lng: 'en',
     fallbackLng: 'en',
+    supportedLngs: ['zh', 'en'],
     interpolation: { escapeValue: false },
-
     detection: {
-      // 浏览器语言检测
-      order: ['querystring', 'cookie', 'navigator'],
-      caches: ['cookie'],
+      order: ['querystring', 'cookie', 'localStorage', 'navigator'],
+      caches: ['cookie', 'localStorage'],
     },
   });
 
-// Export the i18n instance (init returns a promise, but the instance is usable immediately)
 export default i18next;
 export { i18next as i18n };

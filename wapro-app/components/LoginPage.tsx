@@ -1,11 +1,15 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { apiClient } from '@/lib/api';
+import { apiClient, ApiError } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/components/I18nProvider';
+import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { MessageSquare, Loader2, ArrowLeft, RotateCw } from 'lucide-react';
 import PhoneInput from 'react-phone-input-2';
 import 'react-phone-input-2/lib/style.css';
+
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
 
 export default function LoginPage() {
   const { t } = useI18n();
@@ -13,6 +17,8 @@ export default function LoginPage() {
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [error, setError] = useState('');
   const router = useRouter();
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -23,25 +29,53 @@ export default function LoginPage() {
     }
   }, [router]);
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const sendOtpRequest = async (isResend = false) => {
     if (!phone) return;
-    setLoading(true);
+    if (isResend) {
+      setResending(true);
+    } else {
+      setLoading(true);
+    }
     setError('');
 
     try {
       const response = await apiClient.sendOtp(phone);
       if (response.code === 0) {
         setStep('otp');
+        setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
         setTimeout(() => inputRefs.current[0]?.focus(), 100);
       } else {
         setError(response.message || t('login.sendOtpFailed'));
       }
-    } catch {
-      setError(t('login.networkError'));
+    } catch (err) {
+      if (err instanceof ApiError && err.message) {
+        setError(err.message);
+      } else {
+        setError(t('login.networkError'));
+      }
     } finally {
       setLoading(false);
+      setResending(false);
     }
+  };
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendOtpRequest(false);
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || resending || loading) return;
+    setOtp(['', '', '', '', '', '']);
+    await sendOtpRequest(true);
   };
 
   const handleOtpChange = (index: number, value: string) => {
@@ -86,167 +120,173 @@ export default function LoginPage() {
       } else {
         setError(response.message || t('login.invalidOtp'));
       }
-    } catch {
-      setError(t('login.networkError'));
+    } catch (err) {
+      if (err instanceof ApiError && err.message) {
+        setError(err.message);
+      } else {
+        setError(t('login.networkError'));
+      }
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <>
-      <div className="min-h-screen flex flex-col bg-whatsapp-green">
-        <main className="flex-1 flex flex-col items-center justify-center px-4 py-12">
-          <div className="mb-8">
-            <svg className="w-24 h-24 text-white" viewBox="0 0 100 100" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <path d="M50 10C27.9 10 10 27.9 10 50c0 8.9 2.9 17.1 7.8 23.8L12.5 88l14.3-6.6C33.1 85.4 41.3 88 50 88c22.1 0 40-17.9 40-40S72.1 10 50 10z" opacity="0.3" />
-              <path d="M68.1 31.7c-.7-.3-4.2-2-4.9-2.5-.7-.3-1.2-.1-1.6.4-.4.5-1.6 1.6-2.1 2-.5.4-.9.6-1.6.3-.7-.3-2.8-.9-4.3-1.8-1.6-1-2.8-.7-3.2-.6-.4 0-1 .3-1.5.8-.5.5-1.2 1.3-1.2 1.3s-1.9 3-2.4 3.6c-.5.6-.1 1.6.3 2.2.4.6.8 1.5 3.2 3.8 2.6 4.7 5.1 5.6 5.8 6 .7.4 1.2.2 1.7-.3.5-.5 1.9-1.6 2.4-2.1.5-.5.9-.3 1.6-.6z" fill="white" />
-            </svg>
-          </div>
+    <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#F3F0FF] via-[#FAF9FF] to-[#FAF9FF] text-[#16132B]">
+      {/* Top Bar */}
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 flex items-center justify-end">
+        <LanguageSwitcher />
+      </header>
 
-          <h1 className="text-white text-3xl font-semibold mb-1" style={{ fontFamily: 'Poppins, sans-serif' }}>
+      <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12">
+        {/* Brand Emblem */}
+        <div className="mb-5 flex flex-col items-center text-center">
+          <div className="w-14 h-14 rounded-2xl bg-[#5B3BEA] text-white shadow-md shadow-[#5B3BEA]/25 flex items-center justify-center mb-4">
+            <MessageSquare className="w-7 h-7" strokeWidth={2.2} />
+          </div>
+          <h1 className="text-[#16132B] text-2xl sm:text-3xl font-bold tracking-tight mb-1">
             {t('app.title')}
           </h1>
-          <p className="text-white/90 text-sm mb-12" style={{ fontFamily: 'Open Sans, sans-serif' }}>
+          <p className="text-[#46435C] text-sm">
             {t('app.subtitle')}
           </p>
+        </div>
 
-          <div className="w-full max-w-md">
-            <div className="bg-white rounded-t-3xl shadow-2xl p-8">
-              {step === 'phone' ? (
-                <>
-                  <h2 className="text-xl font-semibold text-gray-800 mb-2" style={{ fontFamily: 'Poppins, sans-serif' }}>
-                    {t('login.welcome')}
-                  </h2>
-                  <p className="text-gray-600 text-sm mb-6" style={{ fontFamily: 'Open Sans, sans-serif' }}>
-                    {t('login.subtitle')}
-                  </p>
+        {/* Floating Card */}
+        <div className="w-full max-w-md">
+          <div className="bg-white rounded-2xl shadow-lg border border-[#E8E6F2] p-6 sm:p-8">
+            {step === 'phone' ? (
+              <>
+                <h2 className="text-xl font-semibold text-[#16132B] mb-1.5">
+                  {t('login.welcome')}
+                </h2>
+                <p className="text-[#46435C] text-sm mb-6">
+                  {t('login.subtitle')}
+                </p>
 
-                  <form onSubmit={handleSendOtp} className="space-y-4">
-                    <div>
-                      <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('login.phoneLabel')}
-                      </label>
-                      <PhoneInput
-                        value={phone}
-                        onChange={(value) => setPhone(value || '')}
-                        country="sg"
-                        preferredCountries={['sg', 'cn', 'my', 'us', 'gb']}
-                        inputProps={{
-                          id: 'phone',
-                          name: 'phone',
-                          required: true,
-                          autoFocus: true,
-                          placeholder: t('login.phonePlaceholder'),
-                        }}
-                        enableSearch
-                        searchPlaceholder={t('chats.searchCountry')}
-                        searchNotFound={t('country.notFound')}
-                        disabled={loading}
-                        containerStyle={{ width: '100%' }}
-                        inputStyle={{
-                          width: '100%',
-                          height: '40px',
-                          fontSize: '16px',
-                          fontFamily: 'Open Sans, sans-serif',
-                          border: '1px solid #d1d5db',
-                          borderRadius: '0.5rem',
-                          paddingLeft: '48px',
-                        }}
-                        buttonStyle={{
-                          border: '1px solid #d1d5db',
-                          borderTopLeftRadius: '0.5rem',
-                          borderBottomLeftRadius: '0.5rem',
-                          backgroundColor: '#f9fafb',
-                        }}
-                        dropdownStyle={{ width: '300px', maxHeight: '200px', overflow: 'auto' }}
-                        searchStyle={{ width: '100%', fontSize: '14px', fontFamily: 'Open Sans, sans-serif' }}
-                      />
-                    </div>
+                <form onSubmit={handleSendOtp} className="space-y-4">
+                  <div>
+                    <label htmlFor="phone" className="block text-sm font-medium text-[#16132B] mb-2">
+                      {t('login.phoneLabel')}
+                    </label>
+                    <PhoneInput
+                      value={phone}
+                      onChange={(value) => setPhone(value || '')}
+                      country="sg"
+                      preferredCountries={['sg', 'cn', 'my', 'us', 'gb']}
+                      inputProps={{
+                        id: 'phone',
+                        name: 'phone',
+                        required: true,
+                        autoFocus: true,
+                        placeholder: t('login.phonePlaceholder'),
+                      }}
+                      enableSearch
+                      searchPlaceholder={t('chats.searchCountry')}
+                      searchNotFound={t('country.notFound')}
+                      disabled={loading}
+                      containerStyle={{ width: '100%' }}
+                      inputStyle={{
+                        width: '100%',
+                        height: '42px',
+                        fontSize: '15px',
+                        color: '#16132B',
+                        border: '1px solid #E8E6F2',
+                        borderRadius: '0.5rem',
+                        paddingLeft: '48px',
+                      }}
+                      buttonStyle={{
+                        border: '1px solid #E8E6F2',
+                        borderTopLeftRadius: '0.5rem',
+                        borderBottomLeftRadius: '0.5rem',
+                        backgroundColor: '#F5F3FC',
+                      }}
+                      dropdownStyle={{ width: '300px', maxHeight: '200px', overflow: 'auto' }}
+                      searchStyle={{ width: '100%', fontSize: '14px' }}
+                    />
+                  </div>
 
-                    {error && (
-                      <p className="text-red-500 text-sm bg-red-50 p-3 rounded-lg" role="alert">
-                        {error}
-                      </p>
+                  {error && (
+                    <p className="text-[#B42318] text-sm bg-[#FEE2E2] border border-[#FECACA] p-3 rounded-lg" role="alert">
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loading || !phone}
+                    className="w-full h-10 bg-[#5B3BEA] hover:bg-[#4A2BC9] active:bg-[#3C20B0] text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
+                  >
+                    {loading ? (
+                      <span className="flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        {t('login.sending')}
+                      </span>
+                    ) : (
+                      t('login.continue')
                     )}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <h2 className="text-xl font-semibold text-[#16132B] mb-1.5">
+                  {t('login.otpSubtitle')}
+                </h2>
+                <p className="text-[#46435C] text-sm mb-6">
+                  {t('login.otpSentTo')}{' '}
+                  <span className="font-semibold text-[#16132B] tabular-nums">+{phone.replace(/^\+/, '')}</span>
+                </p>
 
-                    <button
-                      type="submit"
-                      disabled={loading || !phone}
-                      className="w-full h-10 text-white font-medium rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2"
-                      style={{ backgroundColor: '#25D366', fontFamily: 'Poppins, sans-serif' }}
-                    >
-                      {loading ? (
-                        <span className="flex items-center justify-center">
-                          <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                          </svg>
-                          {t('login.sending')}
-                        </span>
-                      ) : t('login.continue')}
-                    </button>
-                  </form>
-                </>
-              ) : (
-                <>
-                  <h2 className="text-xl font-semibold text-gray-800 mb-2" style={{ fontFamily: 'Poppins, sans-serif' }}>
-                    {t('login.otpSubtitle')}
-                  </h2>
-                  <p className="text-gray-600 text-sm mb-6" style={{ fontFamily: 'Open Sans, sans-serif' }}>
-                    {t('login.otpSentTo')}<br />
-                    <span className="font-semibold">{phone}</span>
-                  </p>
-
-                  <form onSubmit={handleVerifyOtp} className="space-y-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        {t('login.otpLabel')}
-                      </label>
-                      <div className="flex justify-center gap-2">
-                        {otp.map((digit, index) => (
-                          <input
-                            key={index}
-                            ref={(el) => { inputRefs.current[index] = el; }}
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={1}
-                            value={digit}
-                            onChange={(e) => handleOtpChange(index, e.target.value)}
-                            onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                            onPaste={handleOtpPaste}
-                            className="w-12 h-12 text-center text-xl font-semibold border border-gray-300 rounded-lg focus:outline-none focus-visible:ring-2 focus:ring-green-500 transition-colors duration-200"
-                            style={{ fontFamily: 'Open Sans, sans-serif' }}
-                            aria-label={`OTP digit ${index + 1}`}
-                          />
-                        ))}
-                      </div>
+                <form onSubmit={handleVerifyOtp} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-[#16132B] mb-2">
+                      {t('login.otpLabel')}
+                    </label>
+                    <div className="flex justify-between sm:justify-center gap-1.5 sm:gap-2">
+                      {otp.map((digit, index) => (
+                        <input
+                          key={index}
+                          ref={(el) => {
+                            inputRefs.current[index] = el;
+                          }}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={1}
+                          value={digit}
+                          onChange={(e) => handleOtpChange(index, e.target.value)}
+                          onKeyDown={(e) => handleOtpKeyDown(index, e)}
+                          onPaste={handleOtpPaste}
+                          className="w-10 h-11 sm:w-12 sm:h-12 text-center text-lg sm:text-xl font-semibold text-[#16132B] bg-[#FAF9FF] border border-[#E8E6F2] rounded-lg tabular-nums focus:outline-none focus:bg-white focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus:border-[#5B3BEA] transition-colors"
+                          aria-label={`OTP digit ${index + 1}`}
+                        />
+                      ))}
                     </div>
+                  </div>
 
-                    {error && (
-                      <p className="text-red-500 text-sm bg-red-50 p-3 rounded-lg text-center" role="alert">
-                        {error}
-                      </p>
+                  {error && (
+                    <p className="text-[#B42318] text-sm bg-[#FEE2E2] border border-[#FECACA] p-3 rounded-lg text-center" role="alert">
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={loading || otp.join('').length !== 6}
+                    className="w-full h-10 bg-[#5B3BEA] hover:bg-[#4A2BC9] active:bg-[#3C20B0] text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
+                  >
+                    {loading ? (
+                      <span className="flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        {t('login.verifying')}
+                      </span>
+                    ) : (
+                      t('login.verify')
                     )}
+                  </button>
 
-                    <button
-                      type="submit"
-                      disabled={loading || otp.join('').length !== 6}
-                      className="w-full h-10 text-white font-medium rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2"
-                      style={{ backgroundColor: '#25D366', fontFamily: 'Poppins, sans-serif' }}
-                    >
-                      {loading ? (
-                        <span className="flex items-center justify-center">
-                          <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                          </svg>
-                          {t('login.verifying')}
-                        </span>
-                      ) : t('login.verify')}
-                    </button>
-
+                  <div className="flex items-center justify-between pt-1 gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -254,24 +294,53 @@ export default function LoginPage() {
                         setOtp(['', '', '', '', '', '']);
                         setError('');
                       }}
-                      className="w-full text-gray-600 py-2 text-sm hover:text-gray-800 transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2 rounded"
-                      style={{ fontFamily: 'Open Sans, sans-serif' }}
+                      className="inline-flex items-center gap-1.5 text-[#46435C] py-1.5 px-2 text-sm hover:text-[#16132B] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] rounded-lg"
                     >
+                      <ArrowLeft className="w-3.5 h-3.5" />
                       {t('login.wrongNumber')}
                     </button>
-                  </form>
-                </>
-              )}
-            </div>
-          </div>
-        </main>
 
-        <footer className="py-6 text-center">
-          <p className="text-white/80 text-sm px-6" style={{ fontFamily: 'Open Sans, sans-serif' }}>
-            {t('login.termsNotice')}
-          </p>
-        </footer>
-      </div>
-    </>
+                    <button
+                      type="button"
+                      onClick={handleResendOtp}
+                      disabled={resendCooldown > 0 || resending || loading}
+                      className="inline-flex items-center gap-1.5 py-1.5 px-2 text-sm font-medium text-[#5B3BEA] hover:text-[#4A2BC9] disabled:text-[#6B6882] disabled:cursor-not-allowed transition-colors tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] rounded-lg"
+                    >
+                      <RotateCw className={`w-3.5 h-3.5 ${resending ? 'animate-spin' : ''}`} />
+                      {resendCooldown > 0
+                        ? t('login.resendIn', { seconds: resendCooldown })
+                        : t('login.resendCode')}
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      </main>
+
+      <footer className="py-6 text-center px-6">
+        <p className="text-[#6B6882] text-xs sm:text-sm">
+          {t('login.termsPrefix')}{' '}
+          <a
+            href="https://wapro.ai/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium"
+          >
+            {t('login.termsLink')}
+          </a>{' '}
+          {t('login.termsAnd')}{' '}
+          <a
+            href="https://wapro.ai/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium"
+          >
+            {t('login.privacyLink')}
+          </a>
+        </p>
+      </footer>
+    </div>
   );
 }

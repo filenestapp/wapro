@@ -20,11 +20,62 @@ const getApiBaseUrl = () => {
 };
 
 export interface WaproResponse<T = any> {
-  code: number;
+  code: number | string;
   message: string;
   data: T;
   error?: string;
   details?: string;
+  feature?: string;
+  remaining?: number;
+  limit?: number;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string | number;
+  feature?: string;
+  remaining?: number;
+  limit?: number;
+
+  constructor(
+    message: string,
+    options: {
+      status: number;
+      code: string | number;
+      feature?: string;
+      remaining?: number;
+      limit?: number;
+    }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = options.status;
+    this.code = options.code;
+    this.feature = options.feature;
+    this.remaining = options.remaining;
+    this.limit = options.limit;
+  }
+
+  get isCommercialGate(): boolean {
+    return (
+      this.status === 402 ||
+      this.status === 429 ||
+      this.code === 'UPGRADE_REQUIRED' ||
+      this.code === 'SEAT_LIMIT_REACHED' ||
+      this.code === 'AI_QUOTA_EXCEEDED'
+    );
+  }
+}
+
+async function parseJsonSafely(response: Response): Promise<any> {
+  try {
+    return await response.json();
+  } catch {
+    return {
+      code: response.status,
+      message: response.statusText || 'Request failed',
+    };
+  }
 }
 
 /**
@@ -37,7 +88,6 @@ export class ApiClient {
 
   constructor(baseUrl: string = getApiBaseUrl()) {
     this.baseUrl = baseUrl;
-    // Load token from localStorage
     if (typeof window !== 'undefined') {
       this.token = localStorage.getItem('wapro_token');
     }
@@ -51,7 +101,7 @@ export class ApiClient {
     if (!this.token) return true;
     try {
       const payload = JSON.parse(atob(this.token.split('.')[1]));
-      const expiresAt = payload.exp * 1000; // Convert to ms
+      const expiresAt = payload.exp * 1000;
       const twentyFourHours = 24 * 60 * 60 * 1000;
       return Date.now() > expiresAt - twentyFourHours;
     } catch {
@@ -78,13 +128,11 @@ export class ApiClient {
    * Deduplicates concurrent refresh calls.
    */
   private async refreshToken(): Promise<string | null> {
-    // Deduplicate: if already refreshing, reuse the same promise
     if (this.refreshing) return this.refreshing;
 
     this.refreshing = (async () => {
       if (!this.token) return null;
       try {
-        console.log('[API] Refreshing token...');
         const res = await fetch(this.buildUrl('/api/auth/refresh-token'), {
           method: 'POST',
           headers: {
@@ -92,13 +140,11 @@ export class ApiClient {
             'Authorization': `Bearer ${this.token}`,
           },
         });
-        const data = await res.json();
+        const data = await parseJsonSafely(res);
         if ((data.code === 0 || data.code === 200) && data.data?.token) {
           this.setToken(data.data.token);
-          console.log('[API] Token refreshed successfully');
           return data.data.token;
         }
-        console.warn('[API] Refresh failed:', data.message);
         return null;
       } catch (err) {
         console.error('[API] Refresh error:', err);
@@ -117,11 +163,9 @@ export class ApiClient {
    */
   private normalizeChatId(chatId: string): string {
     if (!chatId) return chatId;
-    // Decode URL-encoded characters (e.g., %40 → @)
     try {
       return decodeURIComponent(chatId);
-    } catch (e) {
-      // If decoding fails, return original
+    } catch {
       return chatId;
     }
   }
@@ -135,7 +179,6 @@ export class ApiClient {
     this.token = token;
     if (typeof window !== 'undefined') {
       localStorage.setItem('wapro_token', token);
-      // Extract userId from JWT token
       try {
         const payload = JSON.parse(atob(token.split('.')[1]));
         const userId = payload.user_id || payload.sub;
@@ -177,15 +220,11 @@ export class ApiClient {
       ...(options.headers as Record<string, string>),
     };
 
-    // Proactive refresh: if token is nearing expiry (within 24h), refresh BEFORE the request
-    // This is critical because the backend refresh endpoint requires a VALID (non-expired) token
     if (this.token && this.isTokenExpiring() && !this.isTokenExpired()) {
-      console.log('[API] Token nearing expiry, proactively refreshing...');
       const newToken = await this.refreshToken();
       if (newToken) {
         headers['Authorization'] = `Bearer ${newToken}`;
       } else {
-        // Refresh failed but token still valid — use current token and let request proceed
         headers['Authorization'] = `Bearer ${this.token}`;
       }
     } else if (this.token) {
@@ -193,37 +232,64 @@ export class ApiClient {
     }
 
     let response = await fetch(url, { ...options, headers });
-    let data = await response.json();
+    let data = await parseJsonSafely(response);
 
-    // Reactive fallback: if server still rejects token, try one more refresh
-    if ((data.message === 'error.auth.invalidToken' || data.code === 401) && this.token) {
-      console.log('[API] Server rejected token, attempting reactive refresh...');
+    if (
+      (response.status === 401 || data.message === 'error.auth.invalidToken' || data.code === 401) &&
+      this.token
+    ) {
       const newToken = await this.refreshToken();
       if (newToken) {
         headers['Authorization'] = `Bearer ${newToken}`;
         response = await fetch(url, { ...options, headers });
-        data = await response.json();
+        data = await parseJsonSafely(response);
       } else {
-        // Refresh failed — clear token but do NOT redirect here.
-        // Let the page-level auth guard handle navigation to avoid redirect loops.
-        console.warn('[API] Token refresh failed, clearing token');
         this.clearToken();
-        throw new Error('Session expired. Please log in again.');
+        throw new ApiError('Session expired. Please log in again.', {
+          status: 401,
+          code: 401,
+        });
       }
     }
 
-    // Handle WebSocket connection errors
     if (data.error === 'EXTENSION_NOT_CONNECTED') {
-      console.error('[API] WhatsApp extension not connected');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('wapro-extension-disconnected'));
       }
-      throw new Error('WhatsApp extension is not connected. Please ensure the extension is active and refresh the page.');
+      throw new ApiError(
+        'WhatsApp extension is not connected. Please ensure the extension is active and refresh the page.',
+        {
+          status: response.status || 503,
+          code: 'EXTENSION_NOT_CONNECTED',
+        }
+      );
     }
 
-    if (data.code !== 0 && data.code !== 200) {
-      console.error('[API] Request failed:', data);
-      throw new Error(data.details || data.message || 'Request failed');
+    if (
+      response.status === 402 ||
+      response.status === 429 ||
+      data.code === 'UPGRADE_REQUIRED' ||
+      data.code === 'SEAT_LIMIT_REACHED' ||
+      data.code === 'AI_QUOTA_EXCEEDED'
+    ) {
+      throw new ApiError(
+        data.details || data.message || 'Upgrade required to continue.',
+        {
+          status: response.status || (data.code === 'AI_QUOTA_EXCEEDED' ? 429 : 402),
+          code: data.code || (response.status === 429 ? 'AI_QUOTA_EXCEEDED' : 'UPGRADE_REQUIRED'),
+          feature: data.feature,
+          remaining: typeof data.remaining === 'number' ? data.remaining : undefined,
+          limit: typeof data.limit === 'number' ? data.limit : undefined,
+        }
+      );
+    }
+
+    if (!response.ok || (data.code !== 0 && data.code !== 200)) {
+      throw new ApiError(data.details || data.message || 'Request failed', {
+        status: response.status || 500,
+        code: data.code ?? response.status ?? 500,
+        feature: data.feature,
+      });
     }
 
     return data;
@@ -251,8 +317,6 @@ export class ApiClient {
 
   /**
    * Get contact list via WebSocket command
-   * Based on docs/wa-cmd/contact-list.md
-   * Note: contact.list does not require params
    */
   async getContacts(): Promise<WaproResponse<any[]>> {
     return this.request('/api/ws/whatsapp-command', {
@@ -268,10 +332,8 @@ export class ApiClient {
 
   /**
    * Get chat messages
-   * Based on docs/wa-cmd/getMessages.md
    */
   async getChatMessages(chatId: string, count: number = 20, messageId?: string, direction?: 'before' | 'after'): Promise<WaproResponse<any[]>> {
-    // Ensure chatId is not URL-encoded
     const normalizedChatId = this.normalizeChatId(chatId);
 
     const options: any = { count };
@@ -292,11 +354,6 @@ export class ApiClient {
       },
     };
 
-    // Log request details for debugging
-    console.log('[getChatMessages] Original chatId:', chatId);
-    console.log('[getChatMessages] Normalized chatId:', normalizedChatId);
-    console.log('[getChatMessages] Load more:', !!messageId, 'Direction:', direction || 'none');
-
     return this.request('/api/ws/whatsapp-command', {
       method: 'POST',
       body: JSON.stringify(requestBody),
@@ -304,8 +361,7 @@ export class ApiClient {
   }
 
   /**
-   * Get recent device call logs for reconciling call messages whose final outcome
-   * may arrive after the chat message was initially created.
+   * Get recent device call logs for reconciling call messages
    */
   async getCallLogs(count: number = 200): Promise<WaproResponse<any[]>> {
     return this.request('/api/ws/whatsapp-command', {
@@ -321,10 +377,8 @@ export class ApiClient {
 
   /**
    * Send text message
-   * Based on docs/wa-cmd/sendMessage.md
    */
   async sendTextMessage(chatId: string, text: string): Promise<WaproResponse<any>> {
-    // Ensure chatId is not URL-encoded
     const normalizedChatId = this.normalizeChatId(chatId);
 
     return this.request('/api/ws/whatsapp-command', {
@@ -343,12 +397,10 @@ export class ApiClient {
 
   /**
    * Send file message (image, video, audio, document)
-   * File is sent as base64 data URL to the extension
    */
   async sendFileMessage(chatId: string, file: File, caption?: string): Promise<WaproResponse<any>> {
     const normalizedChatId = this.normalizeChatId(chatId);
 
-    // Read file as base64 data URL
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
@@ -377,11 +429,6 @@ export class ApiClient {
 
   /**
    * Get media URL for downloading/viewing media messages
-   * Calls message.getMedia via WebSocket command
-   * Uses MediaCacheService with R2 caching
-   *
-   * @param message - Message object or messageId string
-   * @param options - Download options
    */
   async getMedia(
     messageId: string,
@@ -434,14 +481,12 @@ export class ApiClient {
   }
 
   private getUserId(): string {
-    // Get userId from localStorage (extracted from JWT token)
     if (typeof window !== 'undefined') {
       const userId = localStorage.getItem('wapro_user_id');
       if (userId) {
         return userId;
       }
     }
-    // Fallback: try to extract from current token
     if (this.token) {
       try {
         const payload = JSON.parse(atob(this.token.split('.')[1]));
