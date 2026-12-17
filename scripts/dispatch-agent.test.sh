@@ -296,6 +296,21 @@ case "${MOCK_MODE:-ok}" in
     echo '{"type":"turn.failed","error":{"message":"test command timed out while validating rate_limit_exceeded"}}'
     exit 1
     ;;
+  stderr_429_stdout_fail_json_with_summary)
+    echo "HTTP 429" >&2
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\nTests: 1 failed, 1 total\nTime: 1.23 s\n'
+    exit 1
+    ;;
+  stderr_429_stdout_summary_only)
+    echo "HTTP 429" >&2
+    printf 'Tests: 1 failed, 1 total\nTime: 1.23 s\n'
+    exit 1
+    ;;
+  fail_summary_then_real_quota)
+    printf 'FAIL retry_spec\n  Expected: 200\n  Received: 500\nTests: 1 failed, 1 total\n' >&2
+    echo "ERROR: You've hit your usage limit" >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -662,5 +677,18 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked
 MOCK_MODE=stderr_429_stdout_turn_failed_timeout run_case "codex stderr 429 masked by stdout turn.failed timeout" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout turn.failed timeout"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout turn.failed timeout"
+
+# 26. round-13 regression cases: trailing test runner summaries after FAIL block
+MOCK_MODE=stderr_429_stdout_fail_json_with_summary run_case "codex stderr 429 with stdout FAIL JSON + runner summary" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout FAIL JSON + runner summary"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout FAIL JSON + runner summary"
+
+MOCK_MODE=stderr_429_stdout_summary_only run_case "codex stderr 429 with stdout summary only" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout summary only"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout summary only"
+
+MOCK_MODE=fail_summary_then_real_quota run_case "codex FAIL + summary then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL + summary then real ERROR usage limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL + summary then real ERROR usage limit"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
