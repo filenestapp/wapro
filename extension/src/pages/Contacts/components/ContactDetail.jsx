@@ -57,9 +57,11 @@ const ContactDetail = ({
   onCancelSync,
   onDelete,
   closeOnEscape = true,
+  initialHistoryTab = 'todos',
+  historyTabKey,
   t,
 }) => {
-  const [historyTab, setHistoryTab] = useState('todos');
+  const [historyTab, setHistoryTab] = useState(initialHistoryTab);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -82,6 +84,11 @@ const ContactDetail = ({
   useEffect(() => {
     setMenuOpen(false);
   }, [contact?.id]);
+
+  // Opening a contact (or asking for its calls) picks the history tab to show.
+  useEffect(() => {
+    setHistoryTab(initialHistoryTab);
+  }, [contact?.id, initialHistoryTab, historyTabKey]);
 
   // Escape closes the actions menu first, then the details.
   useEffect(() => {

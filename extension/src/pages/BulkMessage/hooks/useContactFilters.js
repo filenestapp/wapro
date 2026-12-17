@@ -1,9 +1,10 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { sortContactsByPriority, filterContactsByCED } from '../../../utils/contactSortFilter';
+import { sortContactsByPriority } from '../../../utils/contactSortFilter';
+import { hasAnyLabel } from '../utils/recipientFilters';
 
 /**
  * Custom hook for managing contact filters and pagination
- * Handles tags, labels, birthday filters, CED filters, search, and pagination
+ * Handles tags, labels, birthday filters, search, and pagination
  * PERFORMANCE: Includes 300ms search debouncing to reduce filter operations
  */
 export const useContactFilters = (contacts, groups, activeTab) => {
@@ -17,8 +18,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
   const [selectedTags, setSelectedTags] = useState(['ALL']);
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [selectedBirthdayFilter, setSelectedBirthdayFilter] = useState(null);
-  const [enableCedFilter, setEnableCedFilter] = useState(false);
-  const [cedFilterDays, setCedFilterDays] = useState(90);
   const [isTagsFilterExpanded, setIsTagsFilterExpanded] = useState(true);
   const [isLabelsFilterExpanded, setIsLabelsFilterExpanded] = useState(true);
   const [isBirthdayFilterExpanded, setIsBirthdayFilterExpanded] = useState(true);
@@ -91,31 +90,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
     return diffDays;
   }, []);
 
-  // Get available tags and labels
-  const availableTags = useMemo(() => {
-    const currentContacts = activeTab === 'personal' ? contacts : groups;
-    const tags = new Set();
-    currentContacts.forEach(contact => {
-      contact.customData?.customTags?.forEach(tag => tags.add(tag));
-    });
-    return Array.from(tags);
-  }, [contacts.length, groups.length, activeTab]); // Optimize: use lengths instead of array references
-
-  const availableLabels = useMemo(() => {
-    const currentContacts = activeTab === 'personal' ? contacts : groups;
-    const labelMap = new Map(); // Use Map to avoid duplicates and preserve original objects
-
-    currentContacts.forEach(contact => {
-      contact.contactInfo?.labels?.forEach(label => {
-        const labelId = label.id || label;
-        if (!labelMap.has(labelId)) {
-          labelMap.set(labelId, label);
-        }
-      });
-    });
-    return Array.from(labelMap.values());
-  }, [contacts.length, groups.length, activeTab]); // Optimize: use lengths instead of array references
-
   // Filter contacts
   const filteredContacts = useMemo(() => {
     let currentContacts = activeTab === 'personal'
@@ -145,12 +119,7 @@ export const useContactFilters = (contacts, groups, activeTab) => {
 
     // Apply label filter
     if (selectedLabels.length > 0) {
-      currentContacts = currentContacts.filter(contact =>
-        contact.contactInfo?.labels?.some(label => {
-          const labelId = label.id || label;
-          return selectedLabels.includes(labelId);
-        })
-      );
+      currentContacts = currentContacts.filter(contact => hasAnyLabel(contact, selectedLabels));
     }
 
     // Apply birthday filter
@@ -177,12 +146,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
       );
     }
 
-    // Apply CED filter
-    currentContacts = filterContactsByCED(currentContacts, {
-      enableCedFilter,
-      cedFilterDays
-    });
-
     // Sort by priority: pin > ced (asc) > preview timestamp (desc) > hasChat > others
     currentContacts = sortContactsByPriority(currentContacts);
 
@@ -196,8 +159,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
     selectedLabels,
     selectedBirthdayFilter,
     showSelectedOnly,
-    enableCedFilter,
-    cedFilterDays,
     selectedContacts
   ]);
 
@@ -260,10 +221,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
     selectedTags,
     selectedLabels,
     selectedBirthdayFilter,
-    enableCedFilter,
-    setEnableCedFilter,
-    cedFilterDays,
-    setCedFilterDays,
     isTagsFilterExpanded,
     isLabelsFilterExpanded,
     isBirthdayFilterExpanded,
@@ -273,10 +230,6 @@ export const useContactFilters = (contacts, groups, activeTab) => {
     setIsTagsFilterExpanded,
     setIsLabelsFilterExpanded,
     setIsBirthdayFilterExpanded,
-
-    // Available options
-    availableTags,
-    availableLabels,
 
     // Filtered and paginated data
     filteredContacts,

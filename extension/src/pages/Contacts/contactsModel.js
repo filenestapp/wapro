@@ -52,13 +52,83 @@ export function todosFor(todos, contactId) {
 /** Number of filters in the "More filters" menu that are switched on. */
 export function countActiveFilters(filters) {
   let count = 0;
-  if (filters.selectedLabel != null) count += 1;
   if (filters.birthdayFilter) count += 1;
   if (filters.enableCedFilter) count += 1;
   if (filters.showManualOnly) count += 1;
   if (filters.showSpamOnly) count += 1;
   if (filters.showSelectedOnly) count += 1;
   return count;
+}
+
+/** WhatsApp labels on a contact appear as bare ids or as { id, name, colorHex } objects. */
+export function labelIdOf(label) {
+  if (label == null) return '';
+  return String(typeof label === 'object' ? label.id ?? '' : label);
+}
+
+/**
+ * The WhatsApp labels on a contact, resolved against the full label list so each
+ * has a name and colour. Labels missing from the list fall back to whatever the
+ * contact itself carries.
+ */
+export function contactLabels(contact, labelsById) {
+  const raw = contact?.contactInfo?.labels;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const label of raw) {
+    const id = labelIdOf(label);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const known = labelsById?.get(id);
+    const own = typeof label === 'object' ? label : {};
+    result.push({
+      id,
+      name: known?.name || own.name || id,
+      colorHex: known?.colorHex || own.colorHex || null,
+    });
+  }
+  return result;
+}
+
+/** Map of label id (as a string) to label, for quick lookup. */
+export function labelsByIdOf(labels) {
+  const map = new Map();
+  (labels || []).forEach((label) => {
+    const id = labelIdOf(label);
+    if (id) map.set(id, label);
+  });
+  return map;
+}
+
+/**
+ * Every WhatsApp label worth filtering by, with how many of `contacts` carry it.
+ * Starts from the full WhatsApp list (in WhatsApp's order, including labels no
+ * contact has yet), then adds labels only seen on contacts so none go missing.
+ */
+export function buildLabelCatalog(labels, contacts) {
+  const byId = labelsByIdOf(labels);
+  const entries = new Map();
+  (labels || []).forEach((label) => {
+    const id = labelIdOf(label);
+    if (!id || entries.has(id)) return;
+    entries.set(id, { id: label.id, name: label.name || id, colorHex: label.colorHex || null, count: 0 });
+  });
+  const extras = [];
+  (contacts || []).forEach((contact) => {
+    contactLabels(contact, byId).forEach((label) => {
+      let entry = entries.get(label.id);
+      if (!entry) {
+        entry = { ...label, count: 0 };
+        entries.set(label.id, entry);
+        extras.push(entry);
+      }
+      entry.count += 1;
+    });
+  });
+  const known = Array.from(entries.values()).filter((entry) => !extras.includes(entry));
+  extras.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  return [...known, ...extras];
 }
 
 export function initialOf(name) {

@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
 import { getFilteredContact } from '../../../utils/common';
-import { sortContactsByPriority, filterContactsByCED, getCedFilterOptions } from '../../../utils/contactSortFilter';
+import { sortContactsByPriority, filterContactsByCED } from '../../../utils/contactSortFilter';
+import { labelIdOf } from '../contactsModel';
 
 /**
  * Custom hook for filtering and searching contacts
@@ -48,13 +49,11 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
     }
 
     // Apply WhatsApp label filter
-    if (selectedLabel) {
+    if (selectedLabel != null && selectedLabel !== '') {
+      const wanted = labelIdOf(selectedLabel);
       currentTabContacts = currentTabContacts.filter(contact => {
         const contactLabels = contact.contactInfo?.labels || [];
-        return contactLabels.some(label => {
-          const labelId = typeof label === 'object' ? label.id : label;
-          return labelId === selectedLabel;
-        });
+        return contactLabels.some(label => labelIdOf(label) === wanted);
       });
     }
 

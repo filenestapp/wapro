@@ -46,16 +46,6 @@ export const useContacts = (showAlert, t) => {
         }
       });
       setAvailableTags([...tags]);
-
-      // Load WhatsApp labels from WhatsApp service
-      try {
-        const whatsappLabelsData = await whatsappService.request('GET_ALL_LABELS');
-        debugLogger.log('Loaded WhatsApp labels:', whatsappLabelsData);
-        setWhatsappLabels(whatsappLabelsData || []);
-      } catch (labelError) {
-        debugLogger.warn('Failed to load WhatsApp labels:', labelError);
-        setWhatsappLabels([]);
-      }
     } catch (error) {
       debugLogger.error('Failed to load contacts:', error);
       showAlert({
@@ -65,6 +55,17 @@ export const useContacts = (showAlert, t) => {
       });
     } finally {
       setLoading(false);
+    }
+
+    // The full WhatsApp label list (names and colours), loaded even if contacts failed,
+    // so the label filter is not limited to labels cached on some contacts.
+    try {
+      const whatsappLabelsData = await whatsappService.request('GET_ALL_LABELS');
+      debugLogger.log('Loaded WhatsApp labels:', whatsappLabelsData);
+      setWhatsappLabels(Array.isArray(whatsappLabelsData) ? whatsappLabelsData : []);
+    } catch (labelError) {
+      debugLogger.warn('Failed to load WhatsApp labels:', labelError);
+      setWhatsappLabels([]);
     }
   }, [showAlert, t]);
 
