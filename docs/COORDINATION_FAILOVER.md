@@ -28,6 +28,7 @@ This document is the normative procedure behind `AGENTS.md` Rule 8. GitHub stays
    - **Exception: transfer-protocol comments and the label transfer.** A non-holder may post these, but only as this procedure allows:
      - the Owner Instruction record (§2.1);
      - a Claim (§4.3);
+     - an Acceptance (rule 4a);
      - a Suspension (rule 5);
      - the label transfer itself (rule 2).
 
@@ -42,10 +43,22 @@ This document is the normative procedure behind `AGENTS.md` Rule 8. GitHub stays
    | Both, neither, or the Issue is unreadable | **Transfer suspended**: see rule 5. |
 
 4. **Authority transfers only at a verified label change.** The receiving agent makes the label change its first coordinator write. On hand-back there is one exception: Antigravity first posts a **Claim** (§4), which transfers no authority.
+
+   4a. **Acceptance serializes the transfer against Withdrawal and Claim Expiry.** All transfer races are settled by the order of comments on the Lease Issue.
+   - **Receiving agent, immediately before the label replacement:**
+     - Re-read the Lease Issue.
+     - If a Withdrawal (§2.4) or Claim Expiry (§4.4) has been posted for the record it relies on, abort.
+     - Otherwise, post an **Acceptance** comment that links that record, then do the replacement.
+   - **Releasing side:**
+     - A Withdrawal or Claim Expiry is valid only if no Acceptance for the same record was posted before it.
+     - Once an Acceptance exists, the releasing side may not withdraw or expire. It stays paused until the label shows the outcome. An unresolved replacement counts as **in flight**.
+     - If the receiver posted an Acceptance but the label has not changed within 30 minutes, apply rule 5.
+   - **Ties:** if an Acceptance and a Withdrawal or Claim Expiry both exist, the earlier comment wins. Earlier means lower comment id. The other side aborts. A label state that contradicts the winner is an anomaly under rule 5.
 5. **Anomaly rule.** Any of the following puts the lease in **Transfer suspended**: an invalid label state, a dispute over which records are valid, or a required participant becoming unavailable mid-transfer when §2.4 or §4.4 gives no path. While suspended:
    - **Both agents** stop all coordinator writes. Implementation work continues.
-   - The agent that noticed posts a **Suspension** comment describing the problem and links the latest valid transfer record.
-   - The **Repository Owner** decides how to repair the state, for example which label to set. The repair is logged as an owner comment.
+   - The agent that noticed posts a **Suspension** comment describing the problem and links the latest valid transfer record. If the Lease Issue cannot be read or written, it reports the same content to the Repository Owner directly, in the owner's chat or project thread, and keeps retrying the Issue.
+   - The **Repository Owner** repairs the state. The owner sets the lease label (or has an agent set it on the owner's explicit instruction). The owner then posts a **Repair** comment naming the lease holder and the new period `P<k+1>`. The Repair consumes every pending transfer record, Claim and Acceptance.
+   - Agents resume coordinator writes only after reading the Repair comment and verifying that the label matches it. A participant that has disappeared is simply not named as holder. When it returns, it follows the Repair.
 6. Editing the Lease Issue (labels, body, comments) is not a code change and needs no PR.
 
 ---
@@ -66,7 +79,13 @@ The Repository Owner starts Claude Code in its fixed slot `../wapro-slot-claude`
 Before it holds the lease, Claude Code may only:
 - read GitHub and the repo;
 - record the Owner Instruction on the Lease Issue;
+- post an Acceptance or a Suspension (§1 rules 4a and 5);
 - perform the label transfer.
+
+**Where Claude Code runs (Rule 7).**
+- **Local**: Claude Code runs on the owner's machine in `../wapro-slot-claude`. It runs `./scripts/dispatch-agent.sh codex` itself.
+- **Cloud**: the coordinator is the project's Claude cloud thread. It performs coordinator writes on GitHub directly. Anything that must run on the owner's machine goes through a Remote Control session the owner approves on that machine, opened in `../wapro-slot-claude`. That covers Codex dispatch, ZCode launch and `worktree-pool.sh`. If no such session is available, those tasks are listed under *Blocked*.
+- **Claude Code's own work in the cloud**: implementation and review use a branch named under Rule 1, with Rule 2 approvals. The PR records `Worktree Slot: cloud (claude-code)` and `Execution Engine: claude-cli`.
 
 ### 2.3 Releasing side (graceful path)
 
@@ -74,7 +93,7 @@ Before posting the Handoff Note, Antigravity **drains** its coordinator writes. 
 
 ### 2.4 Receiving side
 
-1. **Accept**: transfer the label to `coordinator:claude-code` (§1 rules 2–3). The new period `P<k+1>` starts.
+1. **Accept**: post an Acceptance and transfer the label to `coordinator:claude-code` (§1 rules 2–4a). The new period `P<k+1>` starts.
 2. **Reconcile**: for every *Uncertain write* in the Handoff Note, check GitHub for the actual outcome before issuing any conflicting action. On the hard path, also check Antigravity's recent coordinator writes (assignments, reviewer changes, dispatches) for ones that may have landed late.
 3. **Rebuild state** from GitHub:
    - open Issues by `agent:*` label;
@@ -84,7 +103,7 @@ Before posting the Handoff Note, Antigravity **drains** its coordinator writes. 
 4. **Reassign reviewers** (§3.3), update the Lease Issue body, and post a **Take-Over Note**. The note links the transfer record it consumed, the reconciliation result and the reviewer changes.
 5. Report to the owner what is in flight and what needs their approval next.
 
-**Interrupted release**: if Claude Code has not accepted within **2 hours** of a Handoff Note, Antigravity may post a **Withdrawal**. It first verifies that `coordinator:antigravity` is still the label. The Withdrawal consumes the note, and Antigravity then resumes coordinator writes. If Antigravity cannot withdraw and Claude Code cannot accept, apply §1 rule 5.
+**Interrupted release**: if Claude Code has not accepted within **2 hours** of a Handoff Note, Antigravity may post a **Withdrawal**. It first verifies that `coordinator:antigravity` is still the label and that no Acceptance precedes it (§1 rule 4a). The Withdrawal consumes the note, and Antigravity then resumes coordinator writes. If Antigravity cannot withdraw and Claude Code cannot accept, apply §1 rule 5.
 
 **Partially completed acceptance**: the label move succeeded but a later step (body update, Take-Over Note) failed. The new holder finishes the remaining steps; each can be re-run safely. It does not redo the transfer.
 
@@ -105,7 +124,7 @@ Before posting the Handoff Note, Antigravity **drains** its coordinator writes. 
 
 - Approving `contract-change` Issues or editing `docs/COMMERCIAL_CONTRACT.md`.
 - Changing governance rules (`AGENTS.md`, this file, PR/Issue templates) beyond keeping the Lease Issue current.
-- **Antigravity's in-flight branches and PRs (`extension/`, `desktop/`) are frozen** until Antigravity's first Ack (§4). No agent pushes to, rebases, resets, reviews, merges, closes or deletes them.
+- **All of Antigravity's in-flight branches and PRs are frozen**, in any directory (typically `extension/` and `desktop/`), until Antigravity's first Ack (§4). No agent pushes to, rebases, resets, reviews, merges, closes or deletes them.
   - The owner may reassign that work only through a **new scoped Issue**. It is carried out in the assignee's own fixed slot, on a **new branch**, under Rule 2 and the current Wave restrictions. The original branch and PR stay frozen.
 - Reviewing or approving its own PRs.
 
@@ -118,11 +137,13 @@ No agent reviews its own PR. On take-over, the lease holder updates the **Design
 | Claude Code | Codex |
 | Codex | Claude Code |
 | ZCode (any engine) | Codex |
-| Antigravity | Frozen; review deferred until the first Ack |
+| Antigravity | Frozen (§3.2); no reviewer change, review deferred until the first Ack |
 
 - An existing formal sign-off (Rule 6) on the PR's **current head** stays valid. A new push requires a new sign-off from the reviewer currently designated.
 - If no independent reviewer is available, review is deferred. Nothing is self-approved.
-- At the first Ack, Antigravity restores the standard reviewer assignments (`AGENTS.md` §1) on PRs that are still open and resumes the deferred reviews.
+- **At the first Ack**, Antigravity goes through every open PR and posts a Designated Reviewer comment restoring the standard reviewer from `AGENTS.md` §1. One exception: a PR that already carries a valid failover sign-off on its current head keeps it until its next push.
+- Deferred reviews of Antigravity's own PRs then proceed with their standard reviewers.
+- The Ack lists each PR whose reviewer changed.
 
 ### 3.4 ZCode QA during failover
 
@@ -159,12 +180,12 @@ Claude Code keeps full coordinator authority, however long Antigravity takes. Be
 
 1. When ready, Antigravity posts a **Claim** for `P<k>`. The Claim transfers no authority.
 2. Claude Code then drains its coordinator writes (§2.3) and stops making new decisions. It posts a **Closing Addendum** `A<n> (FINAL)`, which lists the addendum numbers `A1…A<n>` and any Uncertain writes. The Closing Addendum closes the decision list.
-3. Antigravity transfers the label to `coordinator:antigravity` (§1 rules 2–3) **only after** it has verified that `A<n> (FINAL)` exists and that `A1…A<n>` are all present. Period `P<k+1>` starts at the verified label change.
+3. Antigravity posts an Acceptance and transfers the label to `coordinator:antigravity` (§1 rules 2–4a) **only after** it has verified that `A<n> (FINAL)` exists and that `A1…A<n>` are all present. Period `P<k+1>` starts at the verified label change.
 4. Antigravity updates the body and posts its **first Ack**. The Ack ratifies or reverses every item in the Hand-Back Note and in `A1…A<n>`. Ratifications, reversals, resumed deferred reviews (§3.3) and unfreezing of branches take effect from the first Ack.
 
 ### 4.4 Failures and reconciliation
 
-- **Interrupted Claim**: Antigravity may disappear after its Claim and before the label change. If so, after **2 hours** Claude Code may post a **Claim Expiry**, after first verifying that `coordinator:claude-code` is still the label. The expiry consumes the Claim, and Claude Code resumes decisions with addenda continuing from `A<n+1>`. A new Claim then requires a new Closing Addendum.
+- **Interrupted Claim**: Antigravity may disappear after its Claim and before the label change. If so, after **2 hours** Claude Code may post a **Claim Expiry**, after first verifying that `coordinator:claude-code` is still the label and that no Acceptance precedes it (§1 rule 4a). The expiry consumes the Claim, and Claude Code resumes decisions with addenda continuing from `A<n+1>`. A new Claim then requires a new Closing Addendum.
 - **Partially completed hand-back**: the label change succeeded but the body update or Ack failed. Antigravity finishes the remaining steps; each can be re-run safely. Until the first Ack is posted, nothing pending is ratified and frozen branches stay frozen. Antigravity's other coordinator writes may proceed.
 - **Protocol violations found later**: one example is an addendum that is missing from `A1…A<n>` or was posted after `A<n> (FINAL)`, whether it is dated before or after the first Ack. Any decision found this way is treated as **reversed** until Antigravity covers it in a follow-up Ack. If the agents disagree, apply §1 rule 5; the owner decides.
 - If a decision is reversed, Antigravity opens a follow-up Issue. Nothing is reverted silently.
@@ -227,10 +248,10 @@ Claude Code keeps full coordinator authority, however long Antigravity takes. Be
 - **Uncertain writes**: …
 ```
 
-**Claim / Withdrawal / Claim Expiry / Suspension**
+**Claim / Acceptance / Withdrawal / Claim Expiry / Suspension / Repair** (Repair is posted by the Repository Owner)
 
 ```markdown
-### <Claim | Withdrawal | Claim Expiry | Suspension> · P<k>: agent:<name>
+### <Claim | Acceptance | Withdrawal | Claim Expiry | Suspension | Repair> · P<k>: <agent:name | owner>
 - **Time**: <YYYY-MM-DD HH:MM UTC>
 - **Verified label**: <coordinator:…>
 - **Refers to**: <link>
