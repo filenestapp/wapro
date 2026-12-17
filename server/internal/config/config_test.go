@@ -100,8 +100,27 @@ func TestValidateProductionChecksMailTransport(t *testing.T) {
 }
 
 func TestResendKeyIsTrimmed(t *testing.T) {
-	t.Setenv("RESEND_API_KEY", "   ")
-	if got := Load().Mail.ResendAPIKey; got != "" {
-		t.Fatalf("whitespace-only key must load as empty, got %q", got)
+	for _, raw := range []string{"   ", `"  "`, `'  '`} {
+		t.Setenv("RESEND_API_KEY", raw)
+		if got := Load().Mail.ResendAPIKey; got != "" {
+			t.Fatalf("key %q must load as empty, got %q", raw, got)
+		}
+	}
+}
+
+func TestValidateProductionRejectsWeakEmailCodeSecret(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "production")
+	t.Setenv("JWT_SECRET", "a-very-strong-production-jwt-secret-key")
+	t.Setenv("AUTH_EMAIL_CODE_SECRET", "short")
+	if err := Load().ValidateProduction(); err == nil {
+		t.Fatal("expected a weak AUTH_EMAIL_CODE_SECRET to be rejected in production")
+	}
+	t.Setenv("AUTH_EMAIL_CODE_SECRET", `"  "`)
+	cfg := Load()
+	if cfg.Auth.EmailCodeSecret != cfg.Security.JWTSecret {
+		t.Fatal("a blank AUTH_EMAIL_CODE_SECRET must fall back to JWT_SECRET")
+	}
+	if err := cfg.ValidateProduction(); err != nil {
+		t.Fatalf("fallback to the JWT secret should pass, got %v", err)
 	}
 }

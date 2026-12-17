@@ -91,6 +91,7 @@ func DropTables(db *gorm.DB) error {
 	return db.Migrator().DropTable(
 		// New models first (to handle FK constraints)
 		&models.ExtensionPermission{},
+		&models.EmailVerificationCode{},
 		&models.CustomTag{},
 		&models.UserAction{},
 		&models.WhatsAppMessageTask{},

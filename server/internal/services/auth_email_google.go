@@ -102,11 +102,6 @@ func (s *AuthService) SetGoogleAuth(verifier GoogleTokenVerifier, exchanger Goog
 	s.googleExchanger = exchanger
 }
 
-// EmailCodeRequired reports whether registration requires an email code.
-func (s *AuthService) EmailCodeRequired() bool {
-	return s.requireEmailCode
-}
-
 // registrationBlocked reports whether registering this email would fail: a workspace user has
 // it, or an admin identity (email or username, active or not) collides with it.
 func (s *AuthService) registrationBlocked(ctx context.Context, email string) (bool, error) {
@@ -255,6 +250,10 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 			if err != nil {
 				return nil, err
 			}
+			if user.GoogleSub == nil || *user.GoogleSub != identity.Subject {
+				// Changed after the link committed.
+				return nil, ErrGoogleAccountConflict
+			}
 		case len(users) > 1:
 			// The email is used by several workspaces; we cannot tell which one to link.
 			return nil, ErrGoogleLinkRequiresLogin
@@ -344,7 +343,14 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 				return nil, err
 			}
 			// The admin row is locked and re-checked in the same transaction as the insert.
-			created, err := s.identityRepo.CreateAdminSessionFor(ctx, admin.ID, user.TenantID, user.Email, &models.AdminSession{
+			created, err := s.identityRepo.CreateAdminSessionFor(ctx, repositories.AdminSessionGrant{
+				UserID:            user.ID,
+				Subject:           identity.Subject,
+				CredentialVersion: user.CredentialVersion,
+				AdminUserID:       admin.ID,
+				TenantID:          user.TenantID,
+				Email:             user.Email,
+			}, &models.AdminSession{
 				Token:     tok,
 				ExpiresAt: time.Now().Add(24 * time.Hour),
 				IsActive:  true,

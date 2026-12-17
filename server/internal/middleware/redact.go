@@ -67,10 +67,9 @@ func redactValue(v interface{}, keepCode bool) interface{} {
 		for k, inner := range val {
 			lower := strings.ToLower(k)
 			if _, ok := sensitiveBodyKeys[lower]; ok && !(keepCode && lower == "code") {
-				if _, isString := inner.(string); isString {
-					val[k] = redactedValue
-					continue
-				}
+				// Redact whatever the value is: a code or token can arrive as a number.
+				val[k] = redactedValue
+				continue
 			}
 			val[k] = redactValue(inner, keepCode)
 		}

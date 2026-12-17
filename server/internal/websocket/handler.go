@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -165,6 +166,9 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 
 	client := NewClient(h.hub, conn, userIDStr, clientConfig)
 	client.SetMetadata("tenantID", tenantID)
+	// Bridged HTTP requests inherit the upgrade request's client IP, so per-IP rate limits apply
+	// per WebSocket client instead of to one shared empty-IP bucket.
+	client.SetMetadata("clientIP", c.ClientIP())
 	if token != "" {
 		client.SetMetadata("token", token)
 	}
@@ -347,6 +351,11 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		URL:    parsedURL,
 		Header: http.Header{},
 		Body:   nil,
+	}
+	if ip, ok := client.GetMetadata("clientIP"); ok {
+		if s, ok := ip.(string); ok && s != "" {
+			req.RemoteAddr = net.JoinHostPort(s, "0")
+		}
 	}
 
 	if body != nil {

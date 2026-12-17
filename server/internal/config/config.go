@@ -55,8 +55,10 @@ type Config struct {
 		EntitlementSigningKey      string
 	}
 	Auth struct {
-		EmailCodeRequired         bool
-		EmailCodeSecret           string
+		EmailCodeRequired bool
+		EmailCodeSecret   string
+		// emailCodeSecretSet records that AUTH_EMAIL_CODE_SECRET was given (not the JWT fallback).
+		emailCodeSecretSet        bool
 		GoogleClientIDs           []string
 		GoogleDesktopClientID     string
 		GoogleDesktopClientSecret string
@@ -161,8 +163,9 @@ func Load() *Config {
 	}
 
 	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
-	cfg.Auth.EmailCodeSecret = getEnv("AUTH_EMAIL_CODE_SECRET", "")
-	if cfg.Auth.EmailCodeSecret == "" {
+	cfg.Auth.EmailCodeSecret = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("AUTH_EMAIL_CODE_SECRET", "")), `"'`))
+	cfg.Auth.emailCodeSecretSet = cfg.Auth.EmailCodeSecret != ""
+	if !cfg.Auth.emailCodeSecretSet {
 		cfg.Auth.EmailCodeSecret = cfg.Security.JWTSecret
 	}
 	// Accepted ID token audiences: the web client, any extra clients, and the desktop client.
@@ -174,7 +177,7 @@ func Load() *Config {
 	cfg.Auth.GoogleDesktopClientSecret = getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET", "")
 	cfg.Auth.GoogleClientIDs = appendUnique(cfg.Auth.GoogleClientIDs, cfg.Auth.GoogleDesktopClientID)
 
-	cfg.Mail.ResendAPIKey = strings.TrimSpace(getEnv("RESEND_API_KEY", ""))
+	cfg.Mail.ResendAPIKey = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("RESEND_API_KEY", "")), `"'`))
 	cfg.Mail.ResendAPIBaseURL = getEnv("RESEND_API_BASE_URL", "https://api.resend.com")
 	cfg.Mail.From = getEnv("MAIL_FROM", "WAPro <no-reply@wapro.ai>")
 	cfg.Mail.ReplyTo = getEnv("MAIL_REPLY_TO", "")
@@ -228,6 +231,9 @@ func (c *Config) ValidateProduction() error {
 	secret := strings.TrimSpace(c.Security.JWTSecret)
 	if secret == "" || secret == "change-me" || len(secret) < 16 {
 		return fmt.Errorf("JWT_SECRET must be set to a strong secret (>= 16 chars) in production")
+	}
+	if s := c.Auth.EmailCodeSecret; c.Auth.emailCodeSecretSet && (len(s) < 16 || s == "change-me") {
+		return fmt.Errorf("AUTH_EMAIL_CODE_SECRET must be a strong secret (>= 16 chars) in production, or unset to use JWT_SECRET")
 	}
 	if c.Auth.EmailCodeRequired && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
 		return fmt.Errorf("RESEND_API_KEY must be set in production when AUTH_EMAIL_CODE_REQUIRED=true")

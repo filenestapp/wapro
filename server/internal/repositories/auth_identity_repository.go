@@ -47,6 +47,16 @@ type CredentialReset struct {
 	PasswordHash string
 }
 
+// AdminSessionGrant identifies the Google sign-in an admin session is issued for.
+type AdminSessionGrant struct {
+	UserID            uint
+	Subject           string
+	CredentialVersion uint
+	AdminUserID       uint
+	TenantID          uint
+	Email             string
+}
+
 // GoogleLink describes an atomic Google link of a workspace user that was looked up by Email in
 // TenantID. If the account's email is still unverified when the link commits, the credentials of
 // the account (and the tokens of every seat in its workspace) are replaced: AdminPasswordHash is
@@ -104,9 +114,11 @@ type AuthIdentityRepository interface {
 	// ErrLinkIdentityChanged, ErrLinkAmbiguous or ErrLinkAccountInactive without writing anything.
 	LinkGoogle(ctx context.Context, link GoogleLink) error
 	TouchLastLogin(ctx context.Context, userID uint, at time.Time) error
-	// CreateAdminSessionFor locks the admin row and inserts the session only if the admin is still
-	// active, a RecoverableAdmin for email and in tenantID; it reports whether it did.
-	CreateAdminSessionFor(ctx context.Context, adminUserID, tenantID uint, email string, session *models.AdminSession) (bool, error)
+	// CreateAdminSessionFor inserts an admin session for a Google sign-in. In one transaction it
+	// locks the workspace user and the admin and inserts only if the user is still active, linked
+	// to the subject, uses email in tenantID at credential version cv, the workspace is active,
+	// and the admin is an active RecoverableAdmin for email in tenantID. It reports whether it did.
+	CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error)
 }
 
 type authIdentityRepository struct {
@@ -511,11 +523,36 @@ func (r *authIdentityRepository) TouchLastLogin(ctx context.Context, userID uint
 	return r.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).UpdateColumn("last_login_at", at).Error
 }
 
-func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, adminUserID, tenantID uint, email string, session *models.AdminSession) (bool, error) {
+func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error) {
+	adminUserID, tenantID, email := grant.AdminUserID, grant.TenantID, grant.Email
 	created := false
 	err := r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		// Same lock order as reset and link: user rows, then the tenant, then admin rows.
+		var user models.User
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", grant.UserID).Take(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(user.Status, "active") || user.TenantID != tenantID || !sameEmail(user.Email, email) ||
+			user.GoogleSub == nil || *user.GoogleSub != grant.Subject || user.CredentialVersion != grant.CredentialVersion {
+			return nil
+		}
+		var tenant models.Tenant
+		err = tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", tenantID).Take(&tenant).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !tenant.IsActive {
+			return nil
+		}
 		var admin models.AdminUser
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", adminUserID).Take(&admin).Error
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", adminUserID).Take(&admin).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}

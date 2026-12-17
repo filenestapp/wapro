@@ -64,7 +64,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 			c.Request.Body = io.NopCloser(bytes.NewBuffer(requestBody))
 			// Store request body in context for error logging (limit size to 10KB).
 			// Credentials, codes and tokens are redacted before anything is logged.
-			if len(requestBody) > 0 && len(requestBody) < 10240 && !IsCredentialPath(c.Request.URL.Path) {
+			if len(requestBody) > 0 && len(requestBody) < 10240 {
 				c.Set("requestBody", RedactRequestBody(requestBody))
 			}
 		}
@@ -118,19 +118,19 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		}
 
 		// Add request body for POST/PUT/PATCH (limit size)
-		if len(requestBody) > 0 && len(requestBody) < 1024 && !IsCredentialPath(c.Request.URL.Path) {
+		if len(requestBody) > 0 && len(requestBody) < 1024 && !credentialRoute {
 			if c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH" {
 				fields["requestBody"] = RedactRequestBody(requestBody)
 			}
 		}
 
 		// Add response body for errors (limit size)
-		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 && !IsCredentialPath(c.Request.URL.Path) {
+		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 && !credentialRoute {
 			fields["responseBody"] = RedactResponseBody(writer.body.Bytes())
 		}
 
 		// Log based on status code
-		message := c.Request.Method + " " + c.Request.URL.Path
+		message := c.Request.Method + " " + loggedPath(c.Request.URL.Path, routePath, credentialRoute)
 
 		if writer.statusCode >= 500 {
 			log.Error(message, fields)
@@ -194,7 +194,7 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 				fields := map[string]interface{}{
 					"method": c.Request.Method,
-					"path":   c.Request.URL.Path,
+					"path":   sanitizedPath(c.Request.URL.Path),
 					"ip":     c.ClientIP(),
 					"panic":  err,
 				}
@@ -240,4 +240,10 @@ func loggedPath(path, routePath string, credentialRoute bool) string {
 		return routePath
 	}
 	return path
+}
+
+// sanitizedPath applies loggedPath to a raw request path.
+func sanitizedPath(path string) string {
+	route := strings.SplitN(path, "?", 2)[0]
+	return loggedPath(path, route, IsCredentialPath(route))
 }

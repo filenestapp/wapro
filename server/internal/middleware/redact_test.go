@@ -39,3 +39,19 @@ func TestIsCredentialPath(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactRequestBodyMasksNumericCodes(t *testing.T) {
+	out := RedactRequestBody([]byte(`{"emailCode":123456,"code":654321,"name":"x"}`))
+	if strings.Contains(out, "123456") || strings.Contains(out, "654321") || !strings.Contains(out, `"name":"x"`) {
+		t.Fatalf("numeric codes must be masked: %s", out)
+	}
+}
+
+func TestSanitizedPathDropsCredentialQueries(t *testing.T) {
+	if got := sanitizedPath("/api/auth/password/reset?code=123456"); got != "/api/auth/password/reset" {
+		t.Fatalf("got %q", got)
+	}
+	if got := sanitizedPath("/api/contacts?page=2"); got != "/api/contacts?page=2" {
+		t.Fatalf("non-credential paths are unchanged, got %q", got)
+	}
+}

@@ -135,7 +135,7 @@ func (v *JWTGoogleVerifier) Verify(ctx context.Context, idToken string) (*Google
 	if !audOK {
 		return nil, fmt.Errorf("%w: audience", ErrGoogleTokenInvalid)
 	}
-	if claims.Subject == "" || strings.TrimSpace(claims.Email) == "" {
+	if !validGoogleSubject(claims.Subject) || strings.TrimSpace(claims.Email) == "" {
 		return nil, fmt.Errorf("%w: missing subject or email", ErrGoogleTokenInvalid)
 	}
 	verified := false
@@ -352,4 +352,19 @@ func (e *HTTPGoogleCodeExchanger) Exchange(ctx context.Context, code, codeVerifi
 		return "", fmt.Errorf("%w: code exchange failed (%d %s)", ErrGoogleTokenInvalid, resp.StatusCode, body.Error)
 	}
 	return body.IDToken, nil
+}
+
+// validGoogleSubject accepts Google's subject format: 1-255 printable ASCII characters with no
+// spaces (Google issues numeric strings). Spaces are rejected because MySQL PAD SPACE collations
+// ignore trailing spaces when comparing.
+func validGoogleSubject(sub string) bool {
+	if sub == "" || len(sub) > 255 {
+		return false
+	}
+	for i := 0; i < len(sub); i++ {
+		if sub[i] <= 0x20 || sub[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }

@@ -258,7 +258,13 @@ func (r *memIdentityRepo) LinkGoogle(ctx context.Context, link repositories.Goog
 	return nil
 }
 
-func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, adminUserID, tenantID uint, email string, session *models.AdminSession) (bool, error) {
+func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repositories.AdminSessionGrant, session *models.AdminSession) (bool, error) {
+	adminUserID, tenantID, email := grant.AdminUserID, grant.TenantID, grant.Email
+	u, ok := r.users.users[grant.UserID]
+	if !ok || !strings.EqualFold(u.Status, "active") || u.TenantID != tenantID || NormalizeEmail(u.Email) != NormalizeEmail(email) ||
+		u.GoogleSub == nil || *u.GoogleSub != grant.Subject || u.CredentialVersion != grant.CredentialVersion {
+		return false, nil
+	}
 	for _, a := range r.admins {
 		if a.ID == adminUserID && a.IsActive && repositories.RecoverableAdmin(a, email) && *a.TenantID == tenantID {
 			r.sessions = append(r.sessions, adminUserID)
@@ -718,6 +724,16 @@ func TestJWTGoogleVerifierChecks(t *testing.T) {
 		}
 	}
 
+	withAzp := base()
+	withAzp["azp"] = "desktop-client"
+	if _, err := v.Verify(context.Background(), signGoogleToken(t, key, "k1", withAzp)); err != nil {
+		t.Fatalf("a trusted azp must be accepted: %v", err)
+	}
+	spaced := base()
+	spaced["sub"] = "12345 "
+	if _, err := v.Verify(context.Background(), signGoogleToken(t, key, "k1", spaced)); !errors.Is(err, ErrGoogleTokenInvalid) {
+		t.Fatalf("a subject with spaces must be rejected, got %v", err)
+	}
 	id, err := v.Verify(context.Background(), signGoogleToken(t, key, "k1", base()))
 	if err != nil {
 		t.Fatalf("valid token rejected: %v", err)
@@ -1077,7 +1093,7 @@ func TestSendEmailCodeLooksUpAccountsOnlyInTheDispatchedWorker(t *testing.T) {
 		}
 	}
 	if f.identity.lookups != 0 || len(f.mailer.sent) != 0 {
-		t.Fatalf("no account lookup or mail may happen before the response (lookups=%d sent=%d)", f.identity.lookups, len(f.mailer.sent))
+		t.Fatalf("account lookups and mail must run only in the dispatched worker, not in the request (lookups=%d sent=%d)", f.identity.lookups, len(f.mailer.sent))
 	}
 	for _, fn := range pending {
 		fn()
@@ -1227,5 +1243,27 @@ func TestGoogleSignInIssuesAdminSessionOnlyForTheCheckedAdmin(t *testing.T) {
 	}
 	if res.AdminToken == "" || len(f.identity.sessions) != 1 || f.identity.sessions[0] != 4 {
 		t.Fatalf("expected one session for admin 4, got token=%q sessions=%v", res.AdminToken, f.identity.sessions)
+	}
+}
+
+func TestGoogleAdminSessionIsNotIssuedForAStaleSignIn(t *testing.T) {
+	ctx := context.Background()
+	sub := "g-16"
+	user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1, Email: "stale@gmail.com", GoogleSub: &sub, EmailVerified: true, Status: "active", Role: "owner"}
+	f := newAuthFixture(t, true, user)
+	f.identity.admins = []*models.AdminUser{{BaseModel: models.BaseModel{ID: 4}, Email: "stale@gmail.com", TenantID: uintPtr(1), IsActive: true}}
+	// A reset commits between the sign-in's checks and the session insert.
+	created, err := f.identity.CreateAdminSessionFor(ctx, repositories.AdminSessionGrant{
+		UserID: 1, Subject: sub, CredentialVersion: 0, AdminUserID: 4, TenantID: 1, Email: "stale@gmail.com",
+	}, &models.AdminSession{})
+	if err != nil || !created {
+		t.Fatalf("a current grant should create a session: created=%v err=%v", created, err)
+	}
+	f.users.users[1].CredentialVersion++
+	created, err = f.identity.CreateAdminSessionFor(ctx, repositories.AdminSessionGrant{
+		UserID: 1, Subject: sub, CredentialVersion: 0, AdminUserID: 4, TenantID: 1, Email: "stale@gmail.com",
+	}, &models.AdminSession{})
+	if err != nil || created {
+		t.Fatalf("a grant from before the reset must not create a session: created=%v err=%v", created, err)
 	}
 }
