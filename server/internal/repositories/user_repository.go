@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -68,12 +69,18 @@ func (r *userRepository) FindByID(ctx context.Context, id uint) (*models.User, e
 	return &user, nil
 }
 
+// The insert can carry a password hash and Google subject, so its SQL is never logged.
 func (r *userRepository) Create(ctx context.Context, user *models.User) error {
-	return r.db.WithContext(ctx).Create(user).Error
+	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Create(user).Error
 }
 
+// credentialColumns are only written through AuthIdentityRepository's conditional updates, so a
+// stale full-row save (e.g. a concurrent last-login update) cannot restore an old password or erase
+// a Google link.
+var credentialColumns = []string{"password", "google_sub", "email_verified", "credential_version"}
+
 func (r *userRepository) Update(ctx context.Context, user *models.User) error {
-	return r.db.WithContext(ctx).Save(user).Error
+	return r.db.WithContext(ctx).Omit(credentialColumns...).Save(user).Error
 }
 
 func (r *userRepository) ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error) {

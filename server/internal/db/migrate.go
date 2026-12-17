@@ -16,6 +16,7 @@ func AutoMigrate(db *gorm.DB) error {
 		// Core models
 		&models.Tenant{},
 		&models.User{},
+		&models.EmailVerificationCode{},
 
 		// Cloud sync models
 		&models.CloudContact{},
@@ -90,6 +91,7 @@ func DropTables(db *gorm.DB) error {
 	return db.Migrator().DropTable(
 		// New models first (to handle FK constraints)
 		&models.ExtensionPermission{},
+		&models.EmailVerificationCode{},
 		&models.CustomTag{},
 		&models.UserAction{},
 		&models.WhatsAppMessageTask{},

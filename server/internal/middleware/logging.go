@@ -5,6 +5,8 @@ import (
 	"context"
 	"io"
 	"math/rand"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,15 +18,21 @@ type responseWriter struct {
 	gin.ResponseWriter
 	body       *bytes.Buffer
 	statusCode int
+	// skipBody disables capturing the response (credential routes are never logged).
+	skipBody bool
 }
 
 func (w *responseWriter) Write(b []byte) (int, error) {
-	w.body.Write(b)
+	if !w.skipBody {
+		w.body.Write(b)
+	}
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *responseWriter) WriteString(s string) (int, error) {
-	w.body.WriteString(s)
+	if !w.skipBody {
+		w.body.WriteString(s)
+	}
 	return w.ResponseWriter.WriteString(s)
 }
 
@@ -47,15 +55,18 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		ctx := context.WithValue(c.Request.Context(), "traceId", traceID)
 		c.Request = c.Request.WithContext(ctx)
 
-		// Read request body (for logging)
+		// Read request body (for logging). Credential routes are never buffered or logged.
+		routePath := strings.SplitN(c.Request.URL.Path, "?", 2)[0]
+		credentialRoute := IsCredentialPath(routePath)
 		var requestBody []byte
-		if c.Request.Body != nil {
+		if c.Request.Body != nil && !credentialRoute {
 			requestBody, _ = io.ReadAll(c.Request.Body)
 			// Restore body for further processing
 			c.Request.Body = io.NopCloser(bytes.NewBuffer(requestBody))
-			// Store request body in context for error logging (limit size to 10KB)
+			// Store request body in context for error logging (limit size to 10KB).
+			// Credentials, codes and tokens are redacted before anything is logged.
 			if len(requestBody) > 0 && len(requestBody) < 10240 {
-				c.Set("requestBody", string(requestBody))
+				c.Set("requestBody", RedactRequestBody(requestBody))
 			}
 		}
 
@@ -64,6 +75,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 			ResponseWriter: c.Writer,
 			body:           bytes.NewBufferString(""),
 			statusCode:     200,
+			skipBody:       credentialRoute,
 		}
 		c.Writer = writer
 
@@ -90,8 +102,8 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		// Prepare log fields
 		fields := map[string]interface{}{
 			"method":     c.Request.Method,
-			"path":       c.Request.URL.Path,
-			"query":      c.Request.URL.RawQuery,
+			"path":       routePath,
+			"query":      loggedQuery(c.Request.URL.RawQuery, credentialRoute),
 			"ip":         c.ClientIP(),
 			"userAgent":  c.Request.UserAgent(),
 			"statusCode": writer.statusCode,
@@ -107,19 +119,19 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		}
 
 		// Add request body for POST/PUT/PATCH (limit size)
-		if len(requestBody) > 0 && len(requestBody) < 1024 {
+		if len(requestBody) > 0 && len(requestBody) < 1024 && !credentialRoute {
 			if c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH" {
-				fields["requestBody"] = string(requestBody)
+				fields["requestBody"] = RedactRequestBody(requestBody)
 			}
 		}
 
 		// Add response body for errors (limit size)
-		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 {
-			fields["responseBody"] = writer.body.String()
+		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 && !credentialRoute {
+			fields["responseBody"] = RedactResponseBody(writer.body.Bytes())
 		}
 
 		// Log based on status code
-		message := c.Request.Method + " " + c.Request.URL.Path
+		message := c.Request.Method + " " + routePath
 
 		if writer.statusCode >= 500 {
 			log.Error(message, fields)
@@ -183,7 +195,7 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 				fields := map[string]interface{}{
 					"method": c.Request.Method,
-					"path":   c.Request.URL.Path,
+					"path":   sanitizedPath(c.Request.URL.Path),
 					"ip":     c.ClientIP(),
 					"panic":  err,
 				}
@@ -212,4 +224,26 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// loggedQuery omits the query string of credential routes, which may carry codes or tokens.
+func loggedQuery(rawQuery string, credentialRoute bool) string {
+	if rawQuery == "" {
+		return ""
+	}
+	if credentialRoute {
+		return "[REDACTED]"
+	}
+	// Any route can receive a misrouted credential: mask sensitive keys everywhere.
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "[REDACTED]"
+	}
+	return RedactQueryValues(values)
+}
+
+// sanitizedPath drops anything after '?' from a path (the WebSocket bridge can put a query
+// into the path); queries are logged separately through loggedQuery.
+func sanitizedPath(path string) string {
+	return strings.SplitN(path, "?", 2)[0]
 }

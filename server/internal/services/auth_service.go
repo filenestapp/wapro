@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -55,6 +56,11 @@ type AuthService struct {
 	adminSessionRepo   *repositories.AdminSessionRepository
 	billingService     BillingService
 	allowLegacyIdentify bool
+	identityRepo       repositories.AuthIdentityRepository
+	emailCodes         *EmailCodeService
+	requireEmailCode   bool
+	googleVerifier     GoogleTokenVerifier
+	googleExchanger    GoogleCodeExchanger
 	jwtSecret          []byte
 	accessTokenExpiry  time.Duration
 	refreshTokenExpiry time.Duration
@@ -67,6 +73,7 @@ type SelfServeRegisterRequest struct {
 	DisplayName   string `json:"displayName"`
 	WorkspaceName string `json:"workspaceName"`
 	Locale        string `json:"locale"`
+	Code          string `json:"code"`
 }
 
 type SelfServeLoginRequest struct {
@@ -125,6 +132,8 @@ func NewAuthService(userRepo repositories.UserRepository, tenantRepo repositorie
 type JWTClaims struct {
 	UserID   uint `json:"user_id"`
 	TenantID uint `json:"tenant_id"`
+	// CredentialVersion must equal the user's current CredentialVersion.
+	CredentialVersion uint `json:"cv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -183,33 +192,66 @@ func (s *AuthService) FindOrCreateUser(tenantID uint, externalID, phone, name, l
 
 // GenerateToken 生成JWT access token
 func (s *AuthService) GenerateToken(userID, tenantID uint) (string, error) {
-	return s.generateTokenWithExpiry(userID, tenantID, s.accessTokenExpiry)
+	cv, err := s.currentCredentialVersion(userID)
+	if err != nil {
+		return "", err
+	}
+	return s.signToken(userID, tenantID, cv, s.accessTokenExpiry)
 }
 
 // GenerateTokenWithExpiry 生成JWT token并返回过期时间
 func (s *AuthService) GenerateTokenWithExpiry(userID, tenantID uint) (string, int64, error) {
-	expirationTime := time.Now().Add(s.accessTokenExpiry)
-
-	token, err := s.generateTokenWithExpiry(userID, tenantID, s.accessTokenExpiry)
+	cv, err := s.currentCredentialVersion(userID)
 	if err != nil {
 		return "", 0, err
 	}
-
-	return token, expirationTime.Unix(), nil
+	return s.signAccessToken(userID, tenantID, cv)
 }
 
 // GenerateRefreshToken 生成JWT refresh token
 func (s *AuthService) GenerateRefreshToken(userID, tenantID uint) (string, error) {
-	return s.generateTokenWithExpiry(userID, tenantID, s.refreshTokenExpiry)
+	cv, err := s.currentCredentialVersion(userID)
+	if err != nil {
+		return "", err
+	}
+	return s.signToken(userID, tenantID, cv, s.refreshTokenExpiry)
 }
 
-// generateTokenWithExpiry 生成指定过期时间的JWT token
-func (s *AuthService) generateTokenWithExpiry(userID, tenantID uint, expiry time.Duration) (string, error) {
+// currentCredentialVersion reads the user's credential version for callers that did not
+// authenticate a user snapshot themselves. A lookup failure is an error, never version 0.
+func (s *AuthService) currentCredentialVersion(userID uint) (uint, error) {
+	if s.userRepo == nil || userID == 0 {
+		return 0, nil
+	}
+	user, err := s.userRepo.FindByID(context.Background(), userID)
+	if err != nil {
+		return 0, err
+	}
+	if user == nil {
+		return 0, ErrInvalidToken
+	}
+	return user.CredentialVersion, nil
+}
+
+// signAccessToken signs an access token for the credential version the caller authenticated.
+func (s *AuthService) signAccessToken(userID, tenantID, credentialVersion uint) (string, int64, error) {
+	expirationTime := time.Now().Add(s.accessTokenExpiry)
+	token, err := s.signToken(userID, tenantID, credentialVersion, s.accessTokenExpiry)
+	if err != nil {
+		return "", 0, err
+	}
+	return token, expirationTime.Unix(), nil
+}
+
+// signToken signs a JWT with the given lifetime. credentialVersion must come from the same user
+// snapshot whose credential was checked, so a concurrent reset or claim cannot be carried over.
+func (s *AuthService) signToken(userID, tenantID, credentialVersion uint, expiry time.Duration) (string, error) {
 	expirationTime := time.Now().Add(expiry)
 
 	claims := &JWTClaims{
-		UserID:   userID,
-		TenantID: tenantID,
+		UserID:            userID,
+		TenantID:          tenantID,
+		CredentialVersion: credentialVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expirationTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -255,6 +297,9 @@ func (s *AuthService) RefreshToken(tokenString string) (string, int64, bool, err
 	if claims.TenantID != user.TenantID {
 		return "", 0, false, ErrInvalidToken
 	}
+	if tokenPredatesCredentialChange(claims, user) {
+		return "", 0, false, ErrInvalidToken
+	}
 	if user.TenantID != 0 {
 		tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
 		if err != nil || !tenant.IsActive {
@@ -272,13 +317,19 @@ func (s *AuthService) RefreshToken(tokenString string) (string, int64, bool, err
 		return tokenString, expiresAt, false, nil // Return original token, no refresh needed
 	}
 
-	// Generate new token with expiry
-	newToken, expiresAt, err := s.GenerateTokenWithExpiry(claims.UserID, claims.TenantID)
+	// Generate new token with expiry, keeping the credential version the old token proved.
+	newToken, expiresAt, err := s.signAccessToken(claims.UserID, claims.TenantID, claims.CredentialVersion)
 	if err != nil {
 		return "", 0, false, err
 	}
 
 	return newToken, expiresAt, true, nil
+}
+
+// tokenPredatesCredentialChange reports whether a token was issued for an earlier credential
+// version (before a password reset or account claim).
+func tokenPredatesCredentialChange(claims *JWTClaims, user *models.User) bool {
+	return claims.CredentialVersion != user.CredentialVersion
 }
 
 // ValidateToken 验证JWT token
@@ -323,6 +374,9 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, tokenString string)
 
 	// Always enforce token/DB tenant consistency before allowing tenant_id == 0 unbound users
 	if claims.TenantID != user.TenantID {
+		return nil, nil, ErrInvalidToken
+	}
+	if tokenPredatesCredentialChange(claims, user) {
 		return nil, nil, ErrInvalidToken
 	}
 
@@ -475,37 +529,97 @@ func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegist
 	if email == "" {
 		return nil, errors.New("email is required")
 	}
-	if len(req.Password) < 8 {
-		return nil, ErrWeakPassword
+	if err := validateNewPassword(req.Password); err != nil {
+		return nil, err
+	}
+	if err := validateEmailLength(email); err != nil {
+		return nil, err
 	}
 
-	if existing, err := s.userRepo.FindByEmail(ctx, email); err == nil && existing != nil {
-		return nil, ErrEmailExists
+	if utf8.RuneCountInString(strings.TrimSpace(req.DisplayName)) > maxNameLength || utf8.RuneCountInString(strings.TrimSpace(req.WorkspaceName)) > maxNameLength {
+		return nil, ErrNameTooLong
 	}
-	if s.adminUserRepo != nil {
-		if existingAdmin, err := s.adminUserRepo.FindByEmail(ctx, email); err == nil && existingAdmin != nil {
+
+	if s.identityRepo != nil {
+		// Same collision rule as send-code uses to decide whether to mail a register code.
+		blocked, err := s.registrationBlocked(ctx, email)
+		if err != nil {
+			return nil, err
+		}
+		if blocked {
 			return nil, ErrEmailExists
 		}
-		if existingAdminByUsername, err := s.adminUserRepo.FindByUsername(ctx, email); err == nil && existingAdminByUsername != nil {
+	} else {
+		if existing, err := s.userRepo.FindByEmail(ctx, email); err == nil && existing != nil {
 			return nil, ErrEmailExists
+		}
+		if s.adminUserRepo != nil {
+			if existingAdmin, err := s.adminUserRepo.FindByEmail(ctx, email); err == nil && existingAdmin != nil {
+				return nil, ErrEmailExists
+			}
+			if existingAdminByUsername, err := s.adminUserRepo.FindByUsername(ctx, email); err == nil && existingAdminByUsername != nil {
+				return nil, ErrEmailExists
+			}
 		}
 	}
 
+	// Check the code before the (expensive) password hash, and consume it only after every
+	// input check, so a rejected request neither costs bcrypt time nor burns the mailbox proof.
+	var codeRef repositories.CodeRef
+	if s.requireEmailCode {
+		if s.emailCodes == nil {
+			return nil, ErrEmailCodeUnavailable
+		}
+		ref, err := s.emailCodes.Check(ctx, email, models.EmailCodePurposeRegister, req.Code)
+		if err != nil {
+			return nil, err
+		}
+		codeRef = ref
+	}
 	passwordHashBytes, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
-	passwordHash := string(passwordHashBytes)
+	if s.requireEmailCode {
+		if err := s.emailCodes.Consume(ctx, codeRef); err != nil {
+			return nil, err
+		}
+	}
+	return s.createWorkspaceOwner(ctx, newOwnerParams{
+		Email:         email,
+		PasswordHash:  string(passwordHashBytes),
+		DisplayName:   req.DisplayName,
+		WorkspaceName: req.WorkspaceName,
+		Locale:        req.Locale,
+		EmailVerified: s.requireEmailCode,
+	})
+}
 
-	displayName := strings.TrimSpace(req.DisplayName)
+type newOwnerParams struct {
+	Email         string
+	PasswordHash  string
+	DisplayName   string
+	WorkspaceName string
+	Locale        string
+	EmailVerified bool
+	GoogleSub     *string
+	ProfileImage  string
+}
+
+// createWorkspaceOwner creates a tenant, its admin user (when admin repositories are wired),
+// the owner user, and the trial subscription.
+func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams) (*SelfServeAuthResult, error) {
+	email := p.Email
+	passwordHash := p.PasswordHash
+	displayName := strings.TrimSpace(p.DisplayName)
 	if displayName == "" {
 		displayName = strings.Split(email, "@")[0]
 	}
-	workspaceName := strings.TrimSpace(req.WorkspaceName)
+	workspaceName := strings.TrimSpace(p.WorkspaceName)
 	if workspaceName == "" {
 		workspaceName = displayName + "'s Workspace"
 	}
-	locale := strings.TrimSpace(req.Locale)
+	locale := strings.TrimSpace(p.Locale)
 	if locale == "" {
 		locale = "en"
 	}
@@ -527,53 +641,86 @@ func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegist
 		return nil, err
 	}
 
-	var adminToken string
+	var adminUser *models.AdminUser
 	if s.adminUserRepo != nil {
-		adminUser := &models.AdminUser{
+		adminPasswordHash := passwordHash
+		if adminPasswordHash == "" {
+			// Google-only accounts get an unguessable admin password until they reset it.
+			adminPasswordHash, err = randomPasswordHash()
+			if err != nil {
+				return nil, err
+			}
+		}
+		adminUser = &models.AdminUser{
 			TenantID:     &tenant.ID,
 			Username:     email,
 			Email:        email,
-			PasswordHash: passwordHash,
+			PasswordHash: adminPasswordHash,
 			DisplayName:  displayName,
 			Role:         "admin",
 			IsSuperAdmin: false,
 			IsActive:     true,
 		}
-		if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
-			return nil, err
-		}
-		tenant.AdminUserID = &adminUser.ID
-		_ = s.tenantRepo.Update(ctx, tenant)
-
-		if s.adminSessionRepo != nil {
-			if tok, tokErr := s.GenerateRandomToken(); tokErr == nil {
-				session := &models.AdminSession{
-					AdminUserID: adminUser.ID,
-					Token:       tok,
-					ExpiresAt:   time.Now().Add(24 * time.Hour),
-					IsActive:    true,
-				}
-				if s.adminSessionRepo.Create(ctx, session) == nil {
-					adminToken = tok
-				}
-			}
-		}
 	}
 
 	now := time.Now().UTC()
 	user := &models.User{
-		TenantID:    tenant.ID,
-		ExternalID:  "acct:" + uuid.NewString(),
-		Email:       email,
-		Password:    passwordHash,
-		Role:        "owner",
-		DisplayName: displayName,
-		Locale:      locale,
-		Status:      "active",
-		LastLoginAt: &now,
+		TenantID:      tenant.ID,
+		ExternalID:    "acct:" + uuid.NewString(),
+		Email:         email,
+		Password:      passwordHash,
+		EmailVerified: p.EmailVerified,
+		GoogleSub:     p.GoogleSub,
+		Role:          "owner",
+		DisplayName:   displayName,
+		Locale:        locale,
+		Status:        "active",
+		LastLoginAt:   &now,
+		ProfileImage:  p.ProfileImage,
 	}
-	if err := s.userRepo.Create(ctx, user); err != nil {
-		return nil, err
+	if s.identityRepo != nil {
+		// Admin and owner become visible together, so a password reset racing this signup either
+		// sees neither (and fails) or changes both and bumps the owner's credential version.
+		if err := s.identityRepo.CreateOwnerIdentities(ctx, adminUser, user); err != nil {
+			return nil, err
+		}
+	} else {
+		if adminUser != nil {
+			if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.userRepo.Create(ctx, user); err != nil {
+			return nil, err
+		}
+	}
+	if adminUser != nil {
+		tenant.AdminUserID = &adminUser.ID
+		_ = s.tenantRepo.Update(ctx, tenant)
+	}
+
+	// The admin session is issued under the same locks a password reset takes, at the credential
+	// version the owner was created with, so a reset that commits during signup prevents it.
+	var adminToken string
+	if adminUser != nil {
+		if s.identityRepo != nil {
+			grant := repositories.AdminSessionGrant{
+				UserID:            user.ID,
+				CredentialVersion: user.CredentialVersion,
+				AdminUserID:       adminUser.ID,
+				TenantID:          tenant.ID,
+				Email:             email,
+			}
+			if user.GoogleSub != nil {
+				grant.Subject = *user.GoogleSub
+			}
+			adminToken, err = s.guardedAdminSession(ctx, grant)
+		} else {
+			adminToken, err = s.createAdminSession(ctx, adminUser.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if s.billingService != nil {
@@ -588,6 +735,40 @@ func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegist
 	}
 	res.AdminToken = adminToken
 	return res, nil
+}
+
+// createAdminSession issues an Admin Portal session; an empty token with a nil error means no
+// session repository is wired.
+func (s *AuthService) createAdminSession(ctx context.Context, adminUserID uint) (string, error) {
+	if s.adminSessionRepo == nil {
+		return "", nil
+	}
+	tok, err := s.GenerateRandomToken()
+	if err != nil {
+		return "", err
+	}
+	session := &models.AdminSession{
+		AdminUserID: adminUserID,
+		Token:       tok,
+		ExpiresAt:   time.Now().Add(24 * time.Hour),
+		IsActive:    true,
+	}
+	if err := s.adminSessionRepo.Create(ctx, session); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+func randomPasswordHash() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(hex.EncodeToString(buf)[:64]), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
 }
 
 // LoginWithEmail authenticates a workspace user via email & password.
@@ -616,7 +797,11 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 
 	now := time.Now().UTC()
 	user.LastLoginAt = &now
-	_ = s.userRepo.Update(ctx, user)
+	if s.identityRepo != nil {
+		_ = s.identityRepo.TouchLastLogin(ctx, user.ID, now)
+	} else {
+		_ = s.userRepo.Update(ctx, user)
+	}
 
 	return s.buildSelfServeAuthResult(ctx, user, tenant)
 }
@@ -710,12 +895,14 @@ func (s *AuthService) applyWhatsAppProfileUpdates(user *models.User, req BindWha
 	}
 }
 
+// buildSelfServeAuthResult signs tokens for the credential version of the user snapshot the caller
+// authenticated (password checked, Google subject matched, or account just created).
 func (s *AuthService) buildSelfServeAuthResult(ctx context.Context, user *models.User, tenant *models.Tenant) (*SelfServeAuthResult, error) {
-	token, expiresAt, err := s.GenerateTokenWithExpiry(user.ID, tenant.ID)
+	token, expiresAt, err := s.signAccessToken(user.ID, tenant.ID, user.CredentialVersion)
 	if err != nil {
 		return nil, err
 	}
-	refreshToken, err := s.GenerateRefreshToken(user.ID, tenant.ID)
+	refreshToken, err := s.signToken(user.ID, tenant.ID, user.CredentialVersion, s.refreshTokenExpiry)
 	if err != nil {
 		return nil, err
 	}

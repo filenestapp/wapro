@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -165,6 +167,9 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 
 	client := NewClient(h.hub, conn, userIDStr, clientConfig)
 	client.SetMetadata("tenantID", tenantID)
+	// Bridged HTTP requests inherit the upgrade request's client IP, so per-IP rate limits apply
+	// per WebSocket client instead of to one shared empty-IP bucket.
+	client.SetMetadata("clientIP", c.ClientIP())
 	if token != "" {
 		client.SetMetadata("token", token)
 	}
@@ -239,7 +244,7 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 		return
 	}
 
-	log.Printf("[WebSocket] Received: %s %s (starting async processing)", msg.Action, msg.ID)
+	log.Printf("[WebSocket] Received: %s %s (starting async processing)", loggableAction(msg.Action), msg.ID)
 
 	// Check if this is a response to a pending HTTP request
 	if msg.Type == "response" {
@@ -255,7 +260,7 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	response := h.routeToHTTPHandler(client, msg)
 
-	log.Printf("[WebSocket] Completed: %s %s", msg.Action, msg.ID)
+	log.Printf("[WebSocket] Completed: %s %s", loggableAction(msg.Action), msg.ID)
 	client.SendMessage(response)
 }
 
@@ -281,11 +286,23 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		path = "/api" + path
 	}
 
-	log.Printf("[WebSocket] Routing: %s %s", method, path)
+	// Bodies, queries and responses of auth/credential routes carry passwords, codes and tokens:
+	// never log them.
+	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
+	var inlineQuery url.Values
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		inlineQuery, _ = url.ParseQuery(path[i+1:])
+		path = path[:i]
+	}
+	credentialRoute := middleware.IsCredentialPath(path)
+	log.Printf("[WebSocket] Routing: %s %s", method, loggablePath(path))
 
 	// Prepare request body and query parameters
 	var body io.Reader
 	var queryParams url.Values = make(url.Values)
+	for key, values := range inlineQuery {
+		queryParams[key] = values
+	}
 
 	if msg.Params != nil {
 		if method == "GET" {
@@ -297,13 +314,17 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 						queryParams.Set(key, fmt.Sprintf("%v", value))
 					}
 				}
-				log.Printf("[WebSocket] Unwrapped body field as query params: %v", queryParams)
+				if !credentialRoute {
+					log.Printf("[WebSocket] Unwrapped body field as query params: %v", paramKeys(queryParams))
+				}
 			} else {
 				// Direct format - convert all params to query string
 				for key, value := range msg.Params {
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
-				log.Printf("[WebSocket] Converted params to query params: %v", queryParams)
+				if !credentialRoute {
+					log.Printf("[WebSocket] Converted params to query params: %v", paramKeys(queryParams))
+				}
 			}
 		} else {
 			// For POST/PUT/PATCH requests, put params in body
@@ -319,7 +340,9 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 
 			if bodyData != nil {
 				bodyBytes, _ := json.Marshal(bodyData)
-				log.Printf("[WebSocket] Request body: %s", string(bodyBytes))
+				if !credentialRoute {
+					log.Printf("[WebSocket] Request body: %s", middleware.RedactRequestBody(bodyBytes))
+				}
 				body = bytes.NewReader(bodyBytes)
 			}
 		}
@@ -338,6 +361,11 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		URL:    parsedURL,
 		Header: http.Header{},
 		Body:   nil,
+	}
+	if ip, ok := client.GetMetadata("clientIP"); ok {
+		if s, ok := ip.(string); ok && s != "" {
+			req.RemoteAddr = net.JoinHostPort(s, "0")
+		}
 	}
 
 	if body != nil {
@@ -366,18 +394,44 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Serve through Gin
 	h.ginEngine.ServeHTTP(w, req)
 
-	log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
+	if credentialRoute {
+		log.Printf("[WebSocket] Response: %d", w.Code)
+	} else {
+		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
+	}
 
 	return h.convertHTTPResponse(w, msg.ID)
 }
 
 // parseAction extracts HTTP method and path from WebSocket action
 func (h *Handler) parseAction(action string) (method, path string) {
-	if strings.Contains(action, ":") && !strings.HasPrefix(action, "/") {
-		parts := strings.SplitN(action, ":", 2)
-		return parts[0], parts[1]
+	if m, p, ok := splitMethod(action); ok {
+		return m, p
 	}
 	return "GET", action
+}
+
+// splitMethod splits "METHOD:path" when the prefix is an HTTP method.
+func splitMethod(action string) (method, path string, ok bool) {
+	i := strings.Index(action, ":")
+	if i <= 0 || strings.HasPrefix(action, "/") {
+		return "", "", false
+	}
+	switch m := strings.ToUpper(action[:i]); m {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return m, action[i+1:], true
+	}
+	return "", "", false
+}
+
+// paramKeys lists parameter names for diagnostics; values are never logged.
+func paramKeys(values url.Values) []string {
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // convertHTTPResponse converts HTTP response to WebSocket message
@@ -777,4 +831,18 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 		"message": "Task pushed successfully",
 		"data":    result,
 	})
+}
+
+// loggablePath drops the query string of credential routes.
+func loggablePath(path string) string {
+	// Queries are never logged: a misrouted action can carry a credential in one.
+	return strings.SplitN(path, "?", 2)[0]
+}
+
+// loggableAction keeps the method and route of an action and drops any query.
+func loggableAction(action string) string {
+	if m, p, ok := splitMethod(action); ok {
+		return m + ":" + loggablePath(p)
+	}
+	return loggablePath(action)
 }

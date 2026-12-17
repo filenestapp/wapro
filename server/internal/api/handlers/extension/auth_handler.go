@@ -135,6 +135,9 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	res, err := h.auth.RegisterSelfServe(c.Request.Context(), req)
 	if err != nil {
+		if writeAuthContractError(c, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, services.ErrEmailExists):
 			response.Error(c, http.StatusConflict, http.StatusConflict, "Email is already registered")
@@ -206,13 +209,14 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 func formatSelfServeAuthResponse(res *services.SelfServeAuthResult) gin.H {
 	payload := gin.H{
 		"user": gin.H{
-			"id":          res.User.ID,
-			"externalId":  res.User.ExternalID,
-			"email":       res.User.Email,
-			"displayName": res.User.DisplayName,
-			"phone":       res.User.Phone,
-			"locale":      res.User.Locale,
-			"role":        res.User.Role,
+			"id":            res.User.ID,
+			"externalId":    res.User.ExternalID,
+			"email":         res.User.Email,
+			"displayName":   res.User.DisplayName,
+			"phone":         res.User.Phone,
+			"locale":        res.User.Locale,
+			"role":          res.User.Role,
+			"emailVerified": res.User.EmailVerified,
 		},
 		"tenant": tenantResponse{
 			ID:   res.Tenant.ID,
