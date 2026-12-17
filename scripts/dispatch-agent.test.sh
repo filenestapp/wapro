@@ -121,6 +121,26 @@ case "${MOCK_MODE:-ok}" in
     printf '401 Unauthorized\nRun claude --help for usage\n' >&2
     ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429"}'
     exit 1 ;;
+  model_name_quota_probe)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"model: quota-probe not found\"}}"}'
+    exit 1 ;;
+  requested_429_tokens)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":400,"result":"API Error: 400 prompt is too long: Requested 429 tokens over the limit"}'
+    exit 1 ;;
+  requested_429_tokens_no_status)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 prompt is too long: Requested 429 tokens over the limit"}'
+    exit 1 ;;
+  notice_with_sandbox_denied)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your usage limit.\nPlease try again after fixing the sandbox denied error."}'
+    exit 1 ;;
+  notice_with_enoent)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your usage limit.\nENOENT: no such file or directory"}'
+    exit 1 ;;
   stderr_quota_only)
     echo "You've hit your limit · resets 2pm" >&2
     exit 1 ;;
@@ -226,6 +246,38 @@ case "${MOCK_MODE:-ok}" in
     exit 1 ;;
   stderr_quota_only)
     echo "ERROR: You've hit your usage limit" >&2
+    exit 1 ;;
+  real_fail_quota_probe_model)
+    ev '{"type":"item.completed","item":{"id":"item_0","type":"error","severity":"warning","message":"Model metadata for quota-probe not found; defaulting to fallback metadata."}}'
+    start
+    ev '{"type":"error","message":"{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The quota-probe model is not supported when using Codex with a ChatGPT account.\"}}"}'
+    failed '{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The quota-probe model is not supported when using Codex with a ChatGPT account.\"}}'
+    exit 1 ;;
+  requested_429_tokens)
+    start
+    failed 'unexpected status 400 Bad Request: Requested 429 tokens exceeds the context window'
+    exit 1 ;;
+  quota_with_sandbox_denied)
+    start
+    failed "You've hit your usage limit.\\nPlease try again after fixing the sandbox denied error."
+    exit 1 ;;
+  quota_with_enoent)
+    start
+    failed "You've hit your usage limit.\\nENOENT: no such file or directory"
+    exit 1 ;;
+  mcp_auth_warn_then_429)
+    echo "2026-12-17T06:20:00.000Z  WARN codex_mcp_startup: MCP client for openseo failed to start: authentication required" >&2
+    ev '{"type":"item.completed","item":{"id":"item_0","type":"error","severity":"warning","message":"MCP client for openseo failed to start"}}'
+    start
+    failed 'exceeded retry limit, last status: 429 Too Many Requests'
+    exit 1 ;;
+  mcp_auth_warn_no_terminal_event)
+    echo "2026-12-17T06:20:00.000Z  WARN codex_mcp_startup: MCP client for openseo failed to start: authentication required" >&2
+    start
+    exit 1 ;;
+  mcp_auth_warn_and_not_logged_in)
+    echo "2026-12-17T06:20:00.000Z  WARN codex_mcp_startup: MCP client for openseo failed to start: authentication required" >&2
+    echo 'Error: Not logged in. Run `codex login` to continue.' >&2
     exit 1 ;;
   fake_turn_failed_in_cmd_output)
     start
@@ -367,7 +419,7 @@ expect claude auth_api_401 76 AUTH_REQUIRED "result api_error_status=401"
 expect claude auth_not_logged_in 76 AUTH_REQUIRED "error result Not logged in"
 expect claude auth_category 76 AUTH_REQUIRED "assistant error=authentication_failed"
 expect claude auth_stderr_401_help 76 AUTH_REQUIRED "bare 401 Unauthorized + help line on stderr"
-expect claude quota_result_stderr_401 76 AUTH_REQUIRED "CLI stderr 401 outranks a quota result"
+expect claude quota_result_stderr_401 75 QUOTA_EXHAUSTED "structured provider 429 is authoritative over stderr text"
 expect codex auth_401 76 AUTH_REQUIRED "turn.failed 401 Unauthorized"
 expect codex auth_stderr_not_logged_in 76 AUTH_REQUIRED "stderr Not logged in before session"
 expect codex cmd_401_then_cli_429 75 QUOTA_EXHAUSTED "command output 401 does not override CLI 429"
@@ -383,6 +435,22 @@ expect claude exit75_nonquota 1 FAILED "non-quota exit 75 remapped"
 expect codex exit75_nonquota 1 FAILED "non-quota exit 75 remapped"
 expect claude exit76_nonauth 1 FAILED "non-auth exit 76 remapped"
 expect codex exit76_nonauth 1 FAILED "non-auth exit 76 remapped"
+
+# 13. Codex review round 4: only explicit codes / fixed CLI diagnostics count
+expect claude model_name_quota_probe 1 FAILED "model named quota-probe in an error result"
+expect claude requested_429_tokens 1 FAILED "status 400 with Requested 429 tokens"
+expect claude requested_429_tokens_no_status 1 FAILED "Requested 429 tokens without a status"
+expect claude notice_with_sandbox_denied 1 FAILED "limit notice plus sandbox denied in the same error"
+expect claude notice_with_enoent 1 FAILED "limit notice plus ENOENT in the same error"
+expect codex real_fail_quota_probe_model 1 FAILED "real failure shape (warning item, error, turn.failed) with quota-probe model"
+expect codex requested_429_tokens 1 FAILED "status 400 with Requested 429 tokens"
+expect codex quota_with_sandbox_denied 1 FAILED "usage limit plus sandbox denied in turn.failed"
+expect codex quota_with_enoent 1 FAILED "usage limit plus ENOENT in turn.failed"
+
+# 14. Codex review round 4: MCP startup warnings are not the CLI login state
+expect codex mcp_auth_warn_then_429 75 QUOTA_EXHAUSTED "MCP auth WARN does not mask provider 429"
+expect codex mcp_auth_warn_no_terminal_event 1 FAILED "MCP auth WARN alone is not AUTH_REQUIRED"
+expect codex mcp_auth_warn_and_not_logged_in 76 AUTH_REQUIRED "real Not logged in still detected next to MCP WARN"
 
 # 9. without a JSON parser nothing is classified as quota
 NO_PY="$TMP_DIR/no-python"

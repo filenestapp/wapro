@@ -166,16 +166,35 @@ import json, re, sys
 
 engine, rc, out_path, err_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 
-AUTH_RE = re.compile(
-    r"\b40[13]\b|unauthori[sz]ed|authentication|not logged in|please (run )?/?log ?in|"
-    r"(run|use) .?(claude auth login|claude /login|codex login)|invalid[ _]api[ _]key|"
-    r"access token could not be refreshed|refresh token|token (has )?expired|re-?authenticate",
+# Only explicit status codes, error codes, and the fixed quota or
+# login diagnostics of the CLI itself count. Incidental words or numbers in an error message
+# (a model named "quota-probe", "Requested 429 tokens") do not.
+APOS = "(\x27|\u2019)"
+QUOTA_DIAG_RE = re.compile(
+    r"^\s*(error:\s*)?(you" + APOS + r"ve|you have) hit your (\w+ )?limit|"
+    r"^\s*(error:\s*)?claude ai usage limit reached|"
+    r"^\s*(error:\s*)?(5-hour|weekly|session|usage|opus|sonnet) limit reached|"
+    r"^\s*(error:\s*)?credit balance is too low|"
+    r"^\s*(error:\s*)?quota exceeded\. check your plan and billing details|"
+    r"\b(unexpected status|last status:?) 429 too many requests\b|"
+    r"\"(type|code)\"\s*:\s*\"(insufficient_quota|rate_limit_exceeded|rate_limit_error|usage_limit_reached)\"",
+    re.I | re.M)
+AUTH_DIAG_RE = re.compile(
+    r"^\s*(error:\s*)?not logged in\b|"
+    r"\b(run|use) .?(claude auth login|claude /login|codex login)\b|please run /login\b|"
+    r"^\s*(api error:\s*|error:\s*)?401 unauthorized\b|\b(unexpected status|last status:?) 401 unauthorized\b|"
+    r"\binvalid api key\b|"
+    r"\"(type|code)\"\s*:\s*\"(authentication_error|invalid_api_key)\"|"
+    r"\baccess token could not be refreshed\b",
+    re.I | re.M)
+# A terminal failure in the same diagnostic vetoes a text-based quota verdict.
+TERMINAL_RE = re.compile(
+    r"sandbox denied|permission denied|operation not permitted|enoent|"
+    r"no such file or directory|command not found|segmentation fault|timed out",
     re.I)
-QUOTA_RE = re.compile(
-    r"\b429\b|too many requests|rate[ _-]?limit|usage limit|hit your (\w+ )?limit|"
-    r"limit reached|quota|insufficient_quota|credit balance|resource_exhausted|"
-    r"out of (extra )?usage",
-    re.I)
+# Log lines (e.g. "WARN codex_mcp_startup ... authentication required") and
+# anything about MCP servers are not the login state of the CLI.
+LOG_LINE_RE = re.compile(r"^\S*\s*(TRACE|DEBUG|INFO|WARN|WARNING)\b|\bmcp\b", re.I)
 CLAUDE_AUTH_ERRORS = ("authentication_failed", "oauth_org_not_allowed", "cloud_credential_error")
 CLAUDE_QUOTA_ERRORS = ("rate_limit", "billing_error")
 
@@ -211,16 +230,14 @@ def text_of(value):
 def stderr_auth():
     try:
         with open(err_path, "r", encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
+            lines = handle.read().splitlines()
     except OSError:
         return False
-    return bool(AUTH_RE.search(text))
+    actionable = "\n".join(l for l in lines if not LOG_LINE_RE.search(l))
+    return bool(AUTH_DIAG_RE.search(actionable))
 
 
 def done(status, reason, final_message=None):
-    # A CLI authentication failure on stderr outranks any quota verdict.
-    if status == "QUOTA_EXHAUSTED" and stderr_auth():
-        status, reason = "AUTH_REQUIRED", "CLI stderr auth failure (over %s)" % reason
     print("%s %s" % (status, reason))
     if final_message:
         print(final_message)
@@ -228,9 +245,9 @@ def done(status, reason, final_message=None):
 
 
 def classify_text(text, where):
-    if AUTH_RE.search(text):
+    if AUTH_DIAG_RE.search(text):
         done("AUTH_REQUIRED", where)
-    if QUOTA_RE.search(text):
+    if QUOTA_DIAG_RE.search(text) and not TERMINAL_RE.search(text):
         done("QUOTA_EXHAUSTED", where)
 
 
