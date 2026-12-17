@@ -28,6 +28,16 @@ case "${MOCK_MODE:-ok}" in
     echo "You've hit your limit · resets 2pm" >&2
     exit 1
     ;;
+  quota_stdout)
+    echo "You've hit your limit · resets 2pm"
+    exit 1
+    ;;
+  long_stdout_429)
+    for i in $(seq 1 15); do
+      echo "line $i: debugging HTTP 429 response in tests"
+    done
+    exit 1
+    ;;
   quota_usage)
     echo "You've hit your usage limit" >&2
     exit 1
@@ -90,6 +100,26 @@ case "${MOCK_MODE:-ok}" in
     cat
     echo "codex"
     echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  repeated_prompt_http429)
+    payload="$(cat)"
+    printf '%s\n%s\n' "$payload" "$payload" >&2
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  partial_prompt_http429)
+    sed -n '2p' >&2
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  false_retry_http429_then_err)
+    echo "FAIL retry_test: expected HTTP 429, got 500" >&2
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  false_retry_http429_only)
+    echo "FAIL retry_test: expected HTTP 429, got 500" >&2
     exit 1
     ;;
   fail)
@@ -202,16 +232,16 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex remap exit 75"
 
 # 9. relative prompt and relative workdir for claude (execution + dry-run canonicalization)
 CANON_TMP="$(cd "$TMP_DIR" && pwd)"
-(
-  cd "$TMP_DIR"
-  MOCK_MODE=ok run_case "claude relative paths" 0 "$DISPATCH" claude prompt.txt workdir
-  assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=claude-cli" "claude relative paths"
-  assert_contains "$LAST_OUTPUT" "stdin=Test prompt payload" "claude relative paths"
+ORIG_PWD="$(pwd)"
+cd "$TMP_DIR"
+MOCK_MODE=ok run_case "claude relative paths" 0 "$DISPATCH" claude prompt.txt workdir
+assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=claude-cli" "claude relative paths"
+assert_contains "$LAST_OUTPUT" "stdin=Test prompt payload" "claude relative paths"
 
-  run_case "dry-run claude relative paths" 0 "$DISPATCH" --dry-run claude prompt.txt workdir
-  assert_contains "$LAST_OUTPUT" "WORKDIR=$CANON_TMP/workdir" "dry-run claude relative workdir"
-  assert_contains "$LAST_OUTPUT" "PROMPT=$CANON_TMP/prompt.txt" "dry-run claude relative prompt"
-)
+run_case "dry-run claude relative paths" 0 "$DISPATCH" --dry-run claude prompt.txt workdir
+assert_contains "$LAST_OUTPUT" "WORKDIR=$CANON_TMP/workdir" "dry-run claude relative workdir"
+assert_contains "$LAST_OUTPUT" "PROMPT=$CANON_TMP/prompt.txt" "dry-run claude relative prompt"
+cd "$ORIG_PWD"
 
 # 10. false-positive quota guards (#429, retry limit reached, rate_limit identifier)
 MOCK_MODE=false_429 run_case "codex false-positive issue #429" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
@@ -254,5 +284,35 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive 5-ho
 MOCK_MODE=quota_usage run_case "claude positive usage limit" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude positive usage limit"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive usage limit"
+
+# 14. repeated/partial prompt echoes with HTTP 429 + test output HTTP 429 must NOT trigger fallback
+HTTP429_SINGLE_PROMPT="$TMP_DIR/http429-single.txt"
+printf 'Check HTTP 429 handling\n' > "$HTTP429_SINGLE_PROMPT"
+MOCK_MODE=repeated_prompt_http429 run_case "codex repeated prompt HTTP 429" 1 "$DISPATCH" codex "$HTTP429_SINGLE_PROMPT" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex repeated prompt HTTP 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex repeated prompt HTTP 429"
+
+HTTP429_MULTI_PROMPT="$TMP_DIR/http429-multi.txt"
+printf 'Line 1 context\nInvestigate HTTP 429 backoff\nLine 3 end\n' > "$HTTP429_MULTI_PROMPT"
+MOCK_MODE=partial_prompt_http429 run_case "codex partial multiline prompt HTTP 429" 1 "$DISPATCH" codex "$HTTP429_MULTI_PROMPT" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex partial multiline prompt HTTP 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex partial multiline prompt HTTP 429"
+
+MOCK_MODE=false_retry_http429_then_err run_case "codex test fail HTTP 429 then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex test fail HTTP 429 then sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex test fail HTTP 429 then sandbox denied"
+
+MOCK_MODE=false_retry_http429_only run_case "codex test fail HTTP 429 alone" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex test fail HTTP 429 alone"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex test fail HTTP 429 alone"
+
+# 15. claude stdout-only short quota vs long stdout non-quota
+MOCK_MODE=quota_stdout run_case "claude stdout-only quota" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude stdout-only quota"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude stdout-only quota"
+
+MOCK_MODE=long_stdout_429 run_case "claude long stdout 429 non-quota" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude long stdout 429 non-quota"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude long stdout 429 non-quota"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

@@ -8,8 +8,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARENT_DIR="$(dirname "$ROOT_DIR")"
-DISPATCH_TMP_LOG=""
-DISPATCH_CLEAN_LOG=""
+DISPATCH_FIFO_DIR=""
+DISPATCH_TMP_OUT=""
+DISPATCH_TMP_ERR=""
+DISPATCH_DIAG_LOG=""
 
 usage() {
   cat <<'EOF'
@@ -122,42 +124,95 @@ cmd_check() {
 classify_failure() {
   local engine="$1"
   local orig_rc="$2"
-  local log_file="$3"
-  local prompt_file="${4:-}"
+  local out_file="$3"
+  local err_file="$4"
+  local prompt_file="${5:-}"
 
-  DISPATCH_CLEAN_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-clean.XXXXXX")"
-  if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
-    awk '
-      NR == FNR {
+  DISPATCH_DIAG_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-diag.XXXXXX")"
+
+  local source_log=""
+  if grep -q '[^[:space:]]' "$err_file"; then
+    source_log="$err_file"
+  else
+    local out_lines
+    out_lines="$(grep -c '[^[:space:]]' "$out_file" || true)"
+    if [ "$out_lines" -gt 0 ] && [ "$out_lines" -le 10 ]; then
+      source_log="$out_file"
+    fi
+  fi
+
+  if [ -n "$source_log" ]; then
+    local awk_program='
+      has_prompt == 1 && NR == FNR {
         prompt = (FNR == 1 ? $0 : prompt "\n" $0)
         next
       }
       {
-        logtxt = (FNR == 1 ? $0 : logtxt "\n" $0)
+        raw = (seen_log == 0 ? $0 : raw "\n" $0)
+        seen_log = 1
       }
       END {
-        if (length(prompt) > 0) {
-          idx = index(logtxt, prompt)
-          if (idx > 0) {
-            logtxt = substr(logtxt, 1, idx - 1) substr(logtxt, idx + length(prompt))
+        if (seen_log == 0) exit
+        if (has_prompt == 1 && length(prompt) > 0) {
+          while ((idx = index(raw, prompt)) > 0) {
+            raw = substr(raw, 1, idx - 1) substr(raw, idx + length(prompt))
           }
         }
-        printf "%s\n", logtxt
+        num = split(raw, arr, "\n")
+        in_user = 0
+        n = 0
+        for (i = 1; i <= num; i++) {
+          line = arr[i]
+          if (in_user == 1) {
+            if (line ~ /^(codex|thinking|exec|mcp startup:|tokens used|ERROR:|error:|API Error:|Error|fatal:)/) {
+              in_user = 0
+            } else {
+              continue
+            }
+          }
+          if (line ~ /^[[:space:]]*user[[:space:]]*$/) {
+            in_user = 1
+            continue
+          }
+          if (line ~ /[^[:space:]]/) {
+            n++
+            lines[n] = line
+          }
+        }
+        if (n == 0) exit
+        last_err = 0
+        for (i = 1; i <= n; i++) {
+          if (lines[i] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
+            last_err = i
+          }
+        }
+        start = (last_err > 0 ? last_err : (n > 3 ? n - 2 : 1))
+        for (i = start; i <= n; i++) {
+          if (lines[i] ~ /^[[:space:]]*(FAIL|--- FAIL|AssertionError)/) {
+            continue
+          }
+          print lines[i]
+        }
       }
-    ' "$prompt_file" "$log_file" > "$DISPATCH_CLEAN_LOG"
+    '
+    if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
+      awk -v has_prompt=1 "$awk_program" "$prompt_file" "$source_log" > "$DISPATCH_DIAG_LOG"
+    else
+      awk -v has_prompt=0 "$awk_program" "$source_log" > "$DISPATCH_DIAG_LOG"
+    fi
   else
-    cp "$log_file" "$DISPATCH_CLEAN_LOG"
+    : > "$DISPATCH_DIAG_LOG"
   fi
 
   local auth_pattern='claude auth login|codex login|not logged in|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired'
-  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|too many requests|((http|status([[:space:]]+code)?|error|code)[[:space:]:=]+429([^[:digit:]]|$)|(^|[^[:digit:]])429[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests)|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets'
+  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|too many requests|(^[[:space:]]*(api[[:space:]]+)?(error|fatal|http)[[:space:]:=]+429([^[:digit:]]|$)|(api[[:space:]]+error|status([[:space:]]+code)?|unexpected[[:space:]]+status)[[:space:]:=]+429([^[:digit:]]|$)|(^|[^[:digit:]])429[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests)|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets'
 
-  if grep -Eiq "$auth_pattern" "$DISPATCH_CLEAN_LOG"; then
+  if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG"; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
     return 76
   fi
 
-  if grep -Eiq "$quota_pattern" "$DISPATCH_CLEAN_LOG"; then
+  if grep -Eiq "$quota_pattern" "$DISPATCH_DIAG_LOG"; then
     echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
     return 75
   fi
@@ -274,8 +329,16 @@ main() {
     exit 0
   fi
 
-  DISPATCH_TMP_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent.XXXXXX")"
-  trap 'rm -f "${DISPATCH_TMP_LOG:-}" "${DISPATCH_CLEAN_LOG:-}"' EXIT
+  DISPATCH_FIFO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dispatch-agent-fifo.XXXXXX")"
+  DISPATCH_TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out.XXXXXX")"
+  DISPATCH_TMP_ERR="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-err.XXXXXX")"
+  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}"' EXIT
+
+  mkfifo "$DISPATCH_FIFO_DIR/out.pipe" "$DISPATCH_FIFO_DIR/err.pipe"
+  tee "$DISPATCH_TMP_OUT" < "$DISPATCH_FIFO_DIR/out.pipe" &
+  local tee_out_pid=$!
+  tee "$DISPATCH_TMP_ERR" < "$DISPATCH_FIFO_DIR/err.pipe" >&2 &
+  local tee_err_pid=$!
 
   local orig_rc=0
   set +e
@@ -283,20 +346,22 @@ main() {
     (
       cd "$workdir"
       "${cmd[@]}" < "$prompt_file"
-    ) 2>&1 | tee "$DISPATCH_TMP_LOG"
-    orig_rc="${PIPESTATUS[0]}"
+    ) > "$DISPATCH_FIFO_DIR/out.pipe" 2> "$DISPATCH_FIFO_DIR/err.pipe"
+    orig_rc=$?
   else
-    "${cmd[@]}" < "$prompt_file" 2>&1 | tee "$DISPATCH_TMP_LOG"
-    orig_rc="${PIPESTATUS[0]}"
+    "${cmd[@]}" < "$prompt_file" > "$DISPATCH_FIFO_DIR/out.pipe" 2> "$DISPATCH_FIFO_DIR/err.pipe"
+    orig_rc=$?
   fi
   set -e
+
+  wait "$tee_out_pid" "$tee_err_pid" || true
 
   if [ "$orig_rc" -eq 0 ]; then
     echo "[dispatch-agent] STATUS=OK ENGINE=$engine EXIT=0"
     exit 0
   fi
 
-  classify_failure "$engine" "$orig_rc" "$DISPATCH_TMP_LOG" "$prompt_file"
+  classify_failure "$engine" "$orig_rc" "$DISPATCH_TMP_OUT" "$DISPATCH_TMP_ERR" "$prompt_file"
 }
 
 main "$@"
