@@ -268,7 +268,9 @@ classify_failure() {
           allow_continuations = 1
         }
         end_idx = (allow_continuations == 1 ? m : block_start)
-        for (i = block_start; i <= end_idx; i++) {
+        # Terminal failures veto quota anywhere in the retained block, including
+        # retry-hint continuation lines that are not printed into the diag log.
+        for (i = block_start; i <= m; i++) {
           if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle)/) {
             exit
           }
@@ -328,29 +330,52 @@ classify_failure() {
   local lb='(^|[^[:alnum:]_./-])'
   local rb='([^[:alnum:]_./-]|$|\.[[:space:]]|\.$)'
   local auth_pattern="${lb}((run|use|try)[[:space:]]+[^[:space:]]?(claude auth login|claude /login|codex login|/login)|not logged in|invalid api key|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired)${rb}"
-  # Quota evidence must be attributable to the selected CLI's provider failure,
-  # not to text the task itself printed (e.g. "context token limit exceeded" or
-  # "upstream application returned status 429"). Two kinds of evidence count:
-  #   1. Provider quota vocabulary (matched case-insensitively).
-  #   2. A bare 429 only inside the selected CLI's own error header (matched
-  #      case-sensitively): Claude "API Error: 429 ..." / Codex "ERROR: ... 429".
+  # Quota evidence must come from the selected CLI's own diagnostic, never from
+  # text the task or a command it ran printed (e.g. "Error: upstream application
+  # quota exceeded", "context token limit exceeded", or rate_limit_exceeded
+  # inside a command's aggregated_output). Only these forms count:
+  #   1. A CLI limit notice at the start of a line ("You've hit your limit",
+  #      "5-hour limit reached", "Credit balance is too low", ...).
+  #   2. Quota vocabulary inside the selected CLI's own error header, matched
+  #      case-sensitively: Claude "API Error: ..." / Codex "ERROR: ...".
+  #   3. A 429 status as the head of an error line ("HTTP 429", "Error 429:",
+  #      "API Error: 429", "ERROR: unexpected status 429 ...").
+  #   4. A Codex JSON turn.failed/error event whose message starts with a notice.
   local quota_phrases='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets'
-  local quota_pattern="${lb}(${quota_phrases})${rb}"
-  local status429_tail='([[:space:]]*$|[[:space:]]*[:,({-]|[[:space:]]+Too Many Requests)'
-  local quota_429_pattern="^[[:space:]]*HTTP(/[0-9.]+)?[[:space:]]+429${status429_tail}"
+  local quota_vocab="${lb}(${quota_phrases})${rb}"
+  local quota_notice="(you('ve| have) hit your (usage |rate |session |weekly |5-hour )?limit|claude ai usage limit reached|(usage|session|weekly|5-hour|opus|sonnet)[ -]+limit[ -]+reached|credit balance is too low|you('ve| have)? (run|are) out of (extra )?usage)"
+  local quota_notice_line="^[[:space:]]*${quota_notice}"
+  local quota_json_event="\"type\"[[:space:]]*:[[:space:]]*\"(turn\\.failed|error)\".*\"message\"[[:space:]]*:[[:space:]]*\"${quota_notice}"
+  local cli_header
   if [ "$engine" = "claude-cli" ]; then
-    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*API Error:[[:space:]]*(429${status429_tail}|Request rejected \\(429\\))"
+    cli_header='^[[:space:]]*API Error:'
   else
-    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?ERROR:[[:space:]]*((unexpected status|exceeded retry limit, last status:)[[:space:]]+)?429${status429_tail}"
+    cli_header='^[[:space:]]*(\[[^]]*\][[:space:]]*)?ERROR:'
+  fi
+  local status429_tail='([[:space:]]*$|[[:space:]]*[:,({-]|[[:space:]]+Too Many Requests)'
+  local quota_429_pattern="^[[:space:]]*HTTP(/[0-9.]+)?[[:space:]]+429${status429_tail}|^[[:space:]]*(API Error|ERROR|Error|error|fatal)[[:space:]:=]+429${status429_tail}"
+  if [ "$engine" = "claude-cli" ]; then
+    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*API Error:[[:space:]]*Request rejected \\(429\\)"
+  else
+    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?ERROR:[[:space:]]*(unexpected status|exceeded retry limit, last status:)[[:space:]]+429${status429_tail}"
   fi
 
   has_quota_evidence() {
-    grep -Eiq "$quota_pattern" "$1" || grep -Eq "$quota_429_pattern" "$1"
+    grep -Eiq "$quota_notice_line" "$1" ||
+      grep -Eiq "$quota_json_event" "$1" ||
+      grep -Eq "$quota_429_pattern" "$1" ||
+      { grep -E "$cli_header" "$1" | grep -Eiq "$quota_vocab"; }
   }
 
-    local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle'
-    local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
-  if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG"; then
+  local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle'
+  local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
+
+  # Authentication failures are resolved before any quota path can return 75:
+  # an auth diagnostic anywhere in stderr (bare "401 Unauthorized" followed by
+  # a help line included), or in the final stdout block, is AUTH_REQUIRED.
+  if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG" ||
+     grep -Eiq "$auth_pattern" "$err_full" ||
+     { [ -s "$DISPATCH_OUT_DIAG" ] && grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; }; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
     return 76
   fi
@@ -358,10 +383,6 @@ classify_failure() {
   if has_quota_evidence "$DISPATCH_DIAG_LOG"; then
     local quota_vetoed=0
     if [ -s "$DISPATCH_OUT_RAW" ]; then
-      if [ -s "$DISPATCH_OUT_DIAG" ] && grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; then
-        echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
-        return 76
-      fi
       if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_RAW"; then
         quota_vetoed=1
       elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_RAW" && ! has_quota_evidence "$DISPATCH_OUT_DIAG"; then
@@ -387,13 +408,6 @@ classify_failure() {
       echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
       return 75
     fi
-  fi
-
-  # An auth failure reported in a CLI error header earlier in stderr (e.g.
-  # "API Error: 401 Unauthorized" followed by a help line) is still AUTH_REQUIRED.
-  if grep -E '^[[:space:]]*(\[[^]]*\][[:space:]]*)?(API Error|ERROR|Error|error|fatal)[[:space:]]*:' "$err_full" | grep -Eiq "$auth_pattern"; then
-    echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
-    return 76
   fi
 
   local final_rc="$orig_rc"

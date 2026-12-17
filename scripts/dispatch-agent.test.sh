@@ -84,6 +84,19 @@ case "${MOCK_MODE:-ok}" in
     printf 'API Error: 401 Unauthorized\nRun claude --help for usage\n' >&2
     exit 1
     ;;
+  task_upstream_quota_exceeded)
+    echo "Error: upstream application quota exceeded" >&2
+    exit 1
+    ;;
+  quota_hint_with_denial)
+    printf "You've hit your usage limit\nPlease try again after fixing the sandbox denied error.\n" >&2
+    exit 1
+    ;;
+  stdout_quota_stderr_bare_401)
+    echo "You've hit your limit · resets 2pm"
+    printf '401 Unauthorized\nRun claude --help for usage\n' >&2
+    exit 1
+    ;;
   exit75_nonquota)
     echo "unexpected internal error without quota" >&2
     exit 75
@@ -369,6 +382,23 @@ case "${MOCK_MODE:-ok}" in
     ;;
   login_mention_init_error)
     echo "Error: failed to initialize local config (codex login succeeded earlier)" >&2
+    exit 1
+    ;;
+  task_upstream_quota_exceeded)
+    echo "Error: upstream application quota exceeded" >&2
+    exit 1
+    ;;
+  quota_hint_with_denial)
+    printf "You've hit your usage limit\nPlease try again after fixing the sandbox denied error.\n" >&2
+    exit 1
+    ;;
+  cmd_output_rate_limit_benign_warn)
+    echo '{"type":"item.completed","item":{"type":"command_execution","command":"npm test","aggregated_output":"error: rate_limit_exceeded","exit_code":1,"status":"failed"}}'
+    echo "Warning: config key is deprecated" >&2
+    exit 1
+    ;;
+  quota_exceeded_header)
+    echo "ERROR: Quota exceeded. Check your plan and billing details." >&2
     exit 1
     ;;
   fail)
@@ -872,5 +902,24 @@ assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude 401 Unauthorized +
 
 MOCK_MODE=login_mention_init_error run_case "codex incidental login mention is not auth" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex incidental login mention is not auth"
+
+# 34. PR #40 re-review (0a96772): quota needs the selected CLI's own diagnostic
+for engine in claude codex; do
+  MOCK_MODE=task_upstream_quota_exceeded run_case "$engine task upstream quota exceeded is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
+  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task upstream quota exceeded"
+
+  MOCK_MODE=quota_hint_with_denial run_case "$engine denial inside retry hint vetoes quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
+  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine denial inside retry hint"
+done
+
+MOCK_MODE=cmd_output_rate_limit_benign_warn run_case "codex rate_limit_exceeded in command output is not quota" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex rate_limit_exceeded in command output"
+
+MOCK_MODE=quota_exceeded_header run_case "codex ERROR Quota exceeded header" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR Quota exceeded header"
+
+# 35. PR #40 re-review (0a96772): auth is resolved before any quota path
+MOCK_MODE=stdout_quota_stderr_bare_401 run_case "claude stdout quota + bare 401 on stderr is auth" 76 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude stdout quota + bare 401 on stderr"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
