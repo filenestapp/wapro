@@ -283,7 +283,7 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 	}
 	parsedToken, err := jwt.ParseWithClaims(snap.EntitlementToken, &EntitlementClaims{}, func(token *jwt.Token) (any, error) {
 		return []byte(cfg.Billing.EntitlementSigningKey), nil
-	})
+	}, jwt.WithTimeFunc(func() time.Time { return now })) // validate exp against the pinned clock, not the wall clock
 	if err != nil || !parsedToken.Valid {
 		t.Fatalf("expected valid signed entitlement token, err=%v", err)
 	}
