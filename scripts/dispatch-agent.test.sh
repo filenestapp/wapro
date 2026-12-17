@@ -247,6 +247,22 @@ case "${MOCK_MODE:-ok}" in
     echo 'error: sandbox denied while testing rate_limit_exceeded handling' >&2
     exit 1
     ;;
+  multiline_json_error_sandbox_denied)
+    printf 'HTTP 429\n{\n  "error": "sandbox denied"\n}\n' >&2
+    exit 1
+    ;;
+  multiline_json_level_sandbox_denied)
+    printf 'HTTP 429\n{\n  "level": "error",\n  "message": "sandbox denied"\n}\n' >&2
+    exit 1
+    ;;
+  multiline_json_turn_failed_sandbox_denied)
+    printf 'HTTP 429\n{\n  "type": "turn.failed",\n  "error": {\n    "message": "sandbox denied"\n  }\n}\n' >&2
+    exit 1
+    ;;
+  api_error_429_quoted_brace_then_denial)
+    printf 'API Error: 429 {"message":"unexpected token {"}\nsandbox denied\n' >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -566,5 +582,22 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then tu
 MOCK_MODE=sandbox_denied_while_testing_rate_limit run_case "codex sandbox denied while testing rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex sandbox denied while testing rate_limit_exceeded"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex sandbox denied while testing rate_limit_exceeded"
+
+# 23. round-10 regression cases: multiline standalone JSON denials + quoted brace in JSON string
+MOCK_MODE=multiline_json_error_sandbox_denied run_case "codex stale 429 then multiline JSON error sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON error sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON error sandbox denied"
+
+MOCK_MODE=multiline_json_level_sandbox_denied run_case "codex stale 429 then multiline JSON level sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON level sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON level sandbox denied"
+
+MOCK_MODE=multiline_json_turn_failed_sandbox_denied run_case "codex stale 429 then multiline JSON turn.failed sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON turn.failed sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON turn.failed sandbox denied"
+
+MOCK_MODE=api_error_429_quoted_brace_then_denial run_case "codex API Error 429 with quoted brace then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex API Error 429 with quoted brace then sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex API Error 429 with quoted brace then sandbox denied"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

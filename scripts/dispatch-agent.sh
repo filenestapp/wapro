@@ -143,11 +143,13 @@ classify_failure() {
 
   if [ -n "$source_log" ]; then
     local awk_program='
-      function brace_delta(s,   t, opens, closes) {
+      function brace_delta(s,   t, u, opens, closes) {
         t = s
+        gsub(/\\./, "", t)
+        gsub(/"[^"]*"/, "", t)
+        u = t
         opens = gsub(/[{[]/, "", t)
-        t = s
-        closes = gsub(/[]}]/, "", t)
+        closes = gsub(/[]}]/, "", u)
         return opens - closes
       }
       has_prompt == 1 && NR == FNR {
@@ -190,6 +192,7 @@ classify_failure() {
         if (m == 0) exit
         block_start = 1
         in_fail_block = 0
+        suppress_block = 0
         open_json = 0
         for (i = 1; i <= m; i++) {
           line = raw_lines[i]
@@ -202,32 +205,50 @@ classify_failure() {
           } else if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
             block_start = i
             in_fail_block = 1
+            suppress_block = 0
             open_json = 0
           } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
             # Indented or assertion/traceback continuation stays inside the FAIL block
-          } else if (line ~ /^[[:space:]]*({|\[)[[:space:]]*$/ || line ~ /^[[:space:]]+"[^"]+"[[:space:]]*:/) {
-            # Standalone opening brace/bracket or indented JSON key-value belongs to the current block
+          } else if (line ~ /^[[:space:]]*({|\[)[[:space:]]*$/) {
+            # Standalone opening brace/bracket: suppress if following a file/fixture parse header,
+            # otherwise start a fresh terminal JSON block (superseding any prior HTTP 429)
+            if (i > 1 && tolower(raw_lines[block_start]) ~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/) {
+              suppress_block = 1
+            } else {
+              block_start = i
+              in_fail_block = 0
+              suppress_block = 0
+            }
+            open_json = (delta > 0 ? delta : 0)
+          } else if (line ~ /^[[:space:]]+"[^"]+"[[:space:]]*:/) {
+            # Indented JSON key-value belongs to the current block
             open_json += delta
             if (open_json < 0) open_json = 0
           } else if (line ~ /^[[:space:]]+/ && lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
             # Indented quota reset/retry hint stays attached to the current block
           } else {
-            # Any other line — including complete single-line JSON objects like {"error":"sandbox denied"},
-            # [ERROR] lines, or indented non-JSON errors — starts a fresh terminal block and supersedes prior lines
+            # Any other line starts a fresh terminal block and supersedes prior lines
             block_start = i
             in_fail_block = 0
+            suppress_block = 0
             open_json = (delta > 0 ? delta : 0)
           }
         }
-        if (in_fail_block == 1) exit
+        if (in_fail_block == 1 || suppress_block == 1) exit
         head_line = raw_lines[block_start]
         lower_head = tolower(head_line)
         allow_continuations = 0
         if (lower_head ~ /^[[:space:]]*(api[[:space:]]+error|http(\/[0-9.]+)?[[:space:]]+429|error[[:space:]:]+429|fatal[[:space:]:]+429|unexpected[[:space:]]+status[[:space:]]+429)/ ||
-            (head_line ~ /({|\[)[[:space:]]*$/ && lower_head !~ /^[[:space:]]*({|\[)[[:space:]]*$/ && lower_head !~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/)) {
+            head_line ~ /^[[:space:]]*({|\[)[[:space:]]*$/ ||
+            (head_line ~ /({|\[)[[:space:]]*$/ && lower_head !~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/)) {
           allow_continuations = 1
         }
         end_idx = (allow_continuations == 1 ? m : block_start)
+        for (i = block_start; i <= end_idx; i++) {
+          if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault)/) {
+            exit
+          }
+        }
         for (i = block_start; i <= end_idx; i++) {
           line = raw_lines[i]
           lower = tolower(line)
