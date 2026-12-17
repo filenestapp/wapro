@@ -9,8 +9,8 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
 | Role / Agent | Fixed Directory Slot | Primary Ownership (Exclusive Scope) | Primary Reviewer |
 | --- | --- | --- | --- |
 | **Repository Owner (Human)** | — | Approves priorities & merges PRs to `main` | — |
-| **Antigravity (Coordinator + Clients)** | `wapro-commercial/` (main checkout) | Governance, `docs/COMMERCIAL_CONTRACT.md`, `extension/` (Wave 1 commercial logic), `desktop/`, Stripe/`server/` billing adjustments | Claude Code / ZCode |
-| **Claude Code** | `../wapro-slot-claude` | Wave 1: `admin-portal/`, `website/`; Wave 2 (after Issue #A1 merges): `extension/` Stage 3 UI finish | Antigravity / ZCode |
+| **Antigravity (Primary Coordinator + Clients)** | `wapro-commercial/` (main checkout) | Governance, `docs/COMMERCIAL_CONTRACT.md`, `extension/` (Wave 1 commercial logic), `desktop/`, Stripe/`server/` billing adjustments | Claude Code / ZCode |
+| **Claude Code (Backup Coordinator)** | `../wapro-slot-claude` | Wave 1: `admin-portal/`, `website/`; Wave 2 (after Issue #A1 merges): `extension/` Stage 3 UI finish | Antigravity / ZCode |
 | **Codex** | `../wapro-slot-codex` | `.github/`, `deployment/`, `server/internal/websocket/hub.go`, `server/internal/services/cloud_chat_message_service.go` | Antigravity |
 | **ZCode** | `../wapro-slot-zcode` | `e2e/`, `wapro-app/`, cross-PR verification & QA | Codex / Antigravity |
 
@@ -39,7 +39,7 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
 
 4. **Strict Scope Isolation**
    - Only create/modify/delete files inside the **Allowed Directories (Scope)** declared in your assigned GitHub Issue.
-   - Never touch files in **Out of Scope**. If a task genuinely requires a cross-directory change, stop and ask the Coordinator (**Antigravity**) to split or coordinate a follow-up Issue.
+   - Never touch files in **Out of Scope**. If a task genuinely requires a cross-directory change, stop and ask the current Coordinator (the lease holder under Rule 8; normally **Antigravity**) to split or coordinate a follow-up Issue.
 
 5. **Contract & Design Spec First**
    - Read `docs/COMMERCIAL_CONTRACT.md` before coding any API call, error handler, or cross-app link. Treat it as **read-only** unless your Issue carries the `contract-change` label approved by the Coordinator.
@@ -59,8 +59,17 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
    - **Quota-Only Fallback**: Falling back to an Antigravity internal subagent (`invoke_subagent`) is **strictly forbidden** unless `./scripts/dispatch-agent.sh` exits with code **`75`** (`STATUS=QUOTA_EXHAUSTED`, `FALLBACK_ALLOWED=subagent`).
    - **Classification Source**: The dispatcher runs the CLIs in structured mode (`claude -p --output-format stream-json --verbose`, `codex exec --json`) and decides `75` / `76` only from the CLI's own final error event (Claude `result` `api_error_status` / assistant `error` category; Codex `turn.failed` / `error`). Task and command output never authorizes fallback. `python3` is required; without it no run is classified as quota exhaustion.
    - **No Silent Fallback on Non-Quota Failures**: If the CLI fails due to missing binary, expired login (`exit 76` / `STATUS=AUTH_REQUIRED`), sandbox denial, or task/runtime error (`FALLBACK_ALLOWED=false`), the Coordinator must stop and report the error to the Repository Owner rather than silently substituting an Antigravity subagent.
-   - **Honest Execution Attribution**: Every PR description and review comment must accurately record `Execution Engine` (`antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted)`). Never attribute an Antigravity subagent execution as `claude-cli` or `codex-cli`.
+   - **Honest Execution Attribution**: Every PR description and review comment must accurately record `Execution Engine` (`antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted) | antigravity-subagent (zcode-qa) | claude-subagent (fallback: coordinator_failover) | zcode-cli`; `antigravity-subagent (zcode-qa)` is routine ZCode QA, and `claude-subagent` is only valid for ZCode QA during failover under Rule 8). Work by ZCode in any mode is attributed to `agent:zcode` with its actual engine. Never attribute an Antigravity subagent execution as `claude-cli` or `codex-cli`.
    - Note: `agent:zcode` uses an Antigravity QA Subagent in `../wapro-slot-zcode` unless the Repository Owner re-enables `zcode-cli`.
+
+8. **Coordinator Failover (Backup Coordinator)**
+   - Antigravity is the Primary Coordinator; Claude Code is the Backup Coordinator. Failover applies only when Antigravity is out of, or about to run out of, quota/rate limit, or is fully or partially unavailable (outage).
+   - **Lease**: the coordinator is the agent named by the `coordinator:<agent>` label on the pinned `🧭 Coordinator Lease & Handoff Log` Issue. Only the lease holder performs coordinator writes, and it re-checks the label before each one. Authority transfers only at a verified, atomic label change.
+   - **Transfer records** (valid only for the current lease period, consumed by the transfer): take-over is authorized by Antigravity's Handoff Note (when it can still post) or by the Repository Owner's `Claude 接管` recorded on the Lease Issue (when it cannot); hand-back is authorized only by Claude Code's Hand-Back Note, which the owner's `交还` or Antigravity's request obliges Claude Code to post promptly.
+   - **Hand-back**: Claude Code keeps full authority until Antigravity, after its Claim and Claude Code's closing addendum, moves the label. Ratification of failover decisions, deferred reviews and unfreezing of branches take effect only from Antigravity's first Ack.
+   - **Limits while Claude Code holds the lease**: no `contract-change` approval, no governance changes, and all of Antigravity's in-flight branches and PRs (any directory, typically `extension/` / `desktop/`) are frozen (reassignment only via a new scoped Issue on a new branch in the assignee's own slot). No agent reviews its own PR. Codex failures (`75`, `76` or other) have no substitute and are reported as blocked. As an exception to Rule 7's dispatcher requirement, Claude Code's own tasks may run in its own Claude Code session while it holds the lease (recorded as `claude-cli`). Rules 2 and 4 and Wave restrictions are unchanged.
+   - **Anomalies** (invalid label state, disputed records, a participant lost mid-transfer with no defined path): all coordinator writes stop, and the Repository Owner repairs the lease and logs a Repair comment; agents resume only after it.
+   - The normative procedure, including failure handling, reviewer reassignment, ZCode QA modes and templates, is `docs/COORDINATION_FAILOVER.md`. Where this summary and that document differ, the document governs.
 
 ---
 
