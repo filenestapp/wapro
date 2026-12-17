@@ -175,10 +175,11 @@ QUOTA_DIAG_RE = re.compile(
     r"claude ai usage limit reached|"
     r"(5-hour|weekly|session|usage|opus|sonnet) limit reached|"
     r"credit balance is too low|"
-    r"quota exceeded\. check your plan and billing details)",
+    r"quota exceeded\. check your plan and billing details|"
+    r"your api( \w+)* has reached its spend limit)",
     re.I)
 AUTH_DIAG_RE = re.compile(
-    r"^\s*(error:\s*)?(not logged in\b|invalid api key\b|401 unauthorized\b|"
+    r"^\s*(api error:\s*|error:\s*)?(not logged in\b|invalid api key\b|401 unauthorized\b|"
     r"access token could not be refreshed\b)|"
     r"\b(run|use) .?(claude auth login|claude /login|codex login)\b|please run /login\b",
     re.I)

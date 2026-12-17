@@ -154,6 +154,9 @@ case "${MOCK_MODE:-ok}" in
     ev "$init"
     ev '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["You'"'"'ve hit your limit · resets 2pm"]}'
     exit 1 ;;
+  api_error_401_help_no_events)
+    printf 'API Error: 401 Unauthorized\nRun claude --help for usage\n' >&2
+    exit 1 ;;
   stderr_quota_only)
     echo "You've hit your limit · resets 2pm" >&2
     exit 1 ;;
@@ -311,6 +314,18 @@ case "${MOCK_MODE:-ok}" in
   message_starts_with_429_count)
     start
     failed '429 tests were skipped before the crash'
+    exit 1 ;;
+  spend_limit_api_key)
+    start
+    ev '{"type":"error","message":"Your API key has reached its spend limit. Increase the limit or wait for it to reset."}'
+    failed 'Your API key has reached its spend limit. Increase the limit or wait for it to reset.'
+    exit 1 ;;
+  spend_limit_organization)
+    start
+    failed 'Your API organization has reached its spend limit.'
+    exit 1 ;;
+  api_error_401_help_no_events)
+    printf 'API Error: 401 Unauthorized\nRun codex --help for usage\n' >&2
     exit 1 ;;
   fake_turn_failed_in_cmd_output)
     start
@@ -494,6 +509,12 @@ expect codex message_starts_with_429_count 1 FAILED "message that starts with th
 expect claude rate_limit_event_then_enoent 1 FAILED "earlier rate_limit event, final runtime ENOENT"
 expect claude api_400_quotes_429 1 FAILED "API Error 400 quoting a downstream 429"
 expect claude runtime_errors_limit_notice 75 QUOTA_EXHAUSTED "runtime errors that are the limit notice"
+
+# 16. Codex review round 6: API spend limit, API-prefixed 401 before any event
+expect codex spend_limit_api_key 75 QUOTA_EXHAUSTED "API key spend limit reached"
+expect codex spend_limit_organization 75 QUOTA_EXHAUSTED "API organization spend limit reached"
+expect claude api_error_401_help_no_events 76 AUTH_REQUIRED "API Error 401 + help on stderr, no events"
+expect codex api_error_401_help_no_events 76 AUTH_REQUIRED "API Error 401 + help on stderr, no events"
 
 # 9. without a JSON parser nothing is classified as quota
 NO_PY="$TMP_DIR/no-python"
