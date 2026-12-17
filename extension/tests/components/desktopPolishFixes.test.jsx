@@ -16,6 +16,8 @@ import { whatsappService } from '../../src/services/whatsapp';
 import * as commonUtils from '../../src/utils/common';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
+import { webhookService } from '../../src/services/webhookService';
+import { pluginService } from '../../src/services/pluginService';
 import {
   convertActionToWorkflowGraph,
   createEmptyWorkflowGraph,
@@ -203,5 +205,60 @@ describe('desktop CDP polish fixes', () => {
     });
     const maxWebhookRight = Math.max(...webhookGraph.nodes.map((n) => n.position.x + NODE_WIDTH));
     expect(maxWebhookRight).toBeLessThanOrEqual(700);
+  });
+
+  it('aligns sidebar header and tablist heights to h-12 in Layout', () => {
+    vi.spyOn(commonUtils, 'loadVersionInfo').mockResolvedValue({});
+    const { container } = render(
+      <TranslationProvider>
+        <Layout
+          currentPage="settings"
+          onPageChange={() => {}}
+          onClose={() => {}}
+          pagePermissions={{ settings: true, credentials: true, plugins: true }}
+        >
+          <div>Settings Content</div>
+        </Layout>
+      </TranslationProvider>,
+    );
+
+    const sidebarHeader = container.querySelector('nav[aria-label="WA Pro"] > div');
+    const tablist = screen.getByRole('tablist');
+    expect(sidebarHeader?.className).toContain('h-12');
+    expect(tablist.className).toContain('h-12');
+  });
+
+  it('translates error.route.notFound cleanly and suppresses unauthenticated plugin probe requests', async () => {
+    render(<ApiErrorToast />);
+    window.dispatchEvent(
+      new CustomEvent('api:error', {
+        detail: { status: 404, code: 404, message: 'error.route.notFound' },
+      }),
+    );
+
+    expect(
+      await screen.findByText(enBilling.apiErrorRouteNotFound),
+    ).toBeTruthy();
+    expect(screen.queryByText('error.route.notFound')).toBeNull();
+
+    vi.spyOn(apiClient, 'getAuthToken').mockReturnValue(null);
+    const reqSpy = vi.spyOn(apiClient, 'request');
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+
+    await expect(
+      pluginService.callPluginWebhook(
+        { id: 'zoho', name: 'zoho', webhookUrl: '/user/plugin/zoho', enabled: true },
+        '123@c.us',
+        { suppressErrorToast: true },
+      ),
+    ).rejects.toThrow();
+
+    expect(reqSpy).not.toHaveBeenCalled();
+    expect(
+      dispatchSpy.mock.calls.some(([ev]) => ev?.type === 'api:error'),
+    ).toBe(false);
+    await expect(
+      webhookService.callWebhook({ url: '/user/plugin/zoho', method: 'GET', suppressErrorToast: true }),
+    ).rejects.toThrow();
   });
 });

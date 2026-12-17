@@ -128,7 +128,11 @@ class PluginService {
    * Call plugin webhook to get content
    * Uses the common webhook service for authentication and error handling
    */
-  async callPluginWebhook(plugin: DbPlugin, contactId?: string): Promise<
+  async callPluginWebhook(
+    plugin: DbPlugin,
+    contactId?: string,
+    options?: { suppressErrorToast?: boolean }
+  ): Promise<
     {
       name: string;
       content: string;
@@ -149,6 +153,7 @@ class PluginService {
         url,
         method: 'GET',
         credentialId: plugin.credentialId,
+        suppressErrorToast: options?.suppressErrorToast,
       });
 
       if (result.code) {

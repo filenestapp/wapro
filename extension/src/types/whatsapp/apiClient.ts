@@ -10,6 +10,7 @@ export interface RequestOptions<TBody> {
   skipTokenRefresh?: boolean; // Skip automatic token refresh for this request
   skipWebSocket?: boolean; // Skip WebSocket and use HTTP directly
   cancellableOnReconnect?: boolean; // Cancel WebSocket request on reconnect and fallback to HTTP
+  suppressErrorToast?: boolean; // Do not emit global api:error toast for background/optional requests
 }
 
 // Server response interfaces matching server/internal/api/response/response.go

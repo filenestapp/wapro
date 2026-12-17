@@ -299,7 +299,7 @@ class AppStartupManager {
     try {
       const response = await apiClient.request<PublicConfigSyncPayload>(
         '/user/sync/public-config',
-        { skipWebSocket: true }
+        { skipWebSocket: true, suppressErrorToast: true }
       );
 
       const config = response.data;

@@ -401,8 +401,10 @@ class WhatsAppService {
           // Fetch content for each enabled plugin
           const pluginsWithContent = await Promise.all(enabledPlugins.map(async (plugin: any) => {
             try {
-              // Call webhook directly using webhookService
-              const webhookResponse = await pluginService.callPluginWebhook(plugin, chatId);
+              // Call webhook silently during background chat plugin enrichment
+              const webhookResponse = await pluginService.callPluginWebhook(plugin, chatId, {
+                suppressErrorToast: true,
+              });
 
               return {
                 ...plugin,

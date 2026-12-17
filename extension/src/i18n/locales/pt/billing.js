@@ -48,4 +48,5 @@ export default {
   billingManageBillingInvoices: 'Gerenciar cobrança e faturas',
   billingSignInToUpgrade: 'Entre primeiro para iniciar o teste ou assinar',
   billingCheckoutError: 'Não foi possível abrir o checkout do Stripe.',
+  apiErrorRouteNotFound: 'O recurso solicitado não está disponível neste servidor.',
 };

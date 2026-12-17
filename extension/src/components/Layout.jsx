@@ -243,7 +243,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         aria-label="WA Pro"
         className={`${isSidebarCollapsed ? 'w-16' : 'w-52'} flex-shrink-0 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col transition-[width] duration-200 ease-out relative z-10`}
       >
-        <div className={`flex items-center h-14 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
+        <div className={`flex items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-[#5B3BEA] flex items-center justify-center flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'}>
               <span className="text-white text-[11px] font-bold">WA</span>
@@ -357,7 +357,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden relative">
         {tabs && (
-          <div role="tablist" aria-label={t(activeGroup.labelKey)} className="flex items-center gap-1 px-4 h-11 flex-shrink-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+          <div role="tablist" aria-label={t(activeGroup.labelKey)} className="flex items-center gap-1 px-4 h-12 flex-shrink-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
             {tabs.map((page) => {
               const isActive = page.id === currentPage;
               const allowed = isPageAllowed(pagePermissions, page.id);
@@ -369,7 +369,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   aria-selected={isActive}
                   onClick={() => (allowed ? onPageChange(page.id) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: page.id }))}
                   title={allowed ? undefined : t('noPermissionTitle')}
-                  className={`relative h-11 px-3 text-sm transition-colors cursor-pointer ${
+                  className={`relative h-12 px-3 text-sm transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
                       : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
