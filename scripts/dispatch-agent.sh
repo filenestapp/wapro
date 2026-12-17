@@ -143,6 +143,13 @@ classify_failure() {
 
   if [ -n "$source_log" ]; then
     local awk_program='
+      function brace_delta(s,   t, opens, closes) {
+        t = s
+        opens = gsub(/[{[]/, "", t)
+        t = s
+        closes = gsub(/[]}]/, "", t)
+        return opens - closes
+      }
       has_prompt == 1 && NR == FNR {
         prompt = (FNR == 1 ? $0 : prompt "\n" $0)
         next
@@ -183,23 +190,33 @@ classify_failure() {
         if (m == 0) exit
         block_start = 1
         in_fail_block = 0
+        open_json = 0
         for (i = 1; i <= m; i++) {
           line = raw_lines[i]
           lower = tolower(line)
-          if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
+          delta = brace_delta(line)
+          if (open_json > 0) {
+            # Inside an open multiline JSON/bracket payload
+            open_json += delta
+            if (open_json < 0) open_json = 0
+          } else if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
             block_start = i
             in_fail_block = 1
+            open_json = 0
           } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
             # Indented or assertion/traceback continuation stays inside the FAIL block
-          } else if (line ~ /^[[:space:]]*([{}()]|\[|\])[[:space:],]*$/ || line ~ /^[[:space:]]*[{][[:space:]]*"/ || line ~ /^[[:space:]]*"[^"]+"[[:space:]]*:/) {
-            # Standalone/indented JSON or bracket continuation belongs to the current block (never starts a new block header)
+          } else if (line ~ /^[[:space:]]*({|\[)[[:space:]]*$/ || line ~ /^[[:space:]]+"[^"]+"[[:space:]]*:/) {
+            # Standalone opening brace/bracket or indented JSON key-value belongs to the current block
+            open_json += delta
+            if (open_json < 0) open_json = 0
           } else if (line ~ /^[[:space:]]+/ && lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
             # Indented quota reset/retry hint stays attached to the current block
           } else {
-            # Any other line (including unindented lines AND indented non-JSON/non-hint errors like "  sandbox denied")
-            # starts a fresh terminal block and supersedes prior lines
+            # Any other line — including complete single-line JSON objects like {"error":"sandbox denied"},
+            # [ERROR] lines, or indented non-JSON errors — starts a fresh terminal block and supersedes prior lines
             block_start = i
             in_fail_block = 0
+            open_json = (delta > 0 ? delta : 0)
           }
         }
         if (in_fail_block == 1) exit
@@ -219,6 +236,7 @@ classify_failure() {
               lower ~ /(^|[^[:alnum:]_])expected[[:space:]]+(http(\/[0-9.]+)?[[:space:]]+)?(status([[:space:]]+code)?[[:space:]]+)?429([^[:digit:]]|$)/ ||
               lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/ ||
               lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access|parse|load)|file not found)/ ||
+              lower ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault)/ ||
               lower ~ /(failed[[:space:]]+(to[[:space:]]+)?(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|(parse|parsing|syntax|decode|yaml|toml|json)[[:space:]]*error|error[[:space:]]+(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|invalid[[:space:]]+(json|yaml|yml|toml|fixture|config|schema)|fixtures\/|[[:alnum:]_\/-]+\.(json|ya?ml|toml|txt|md|log|ts|tsx|js|jsx|go|py|sh)([[:space:]:]|$))/) {
             continue
           }

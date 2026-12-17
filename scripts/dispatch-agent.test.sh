@@ -231,6 +231,22 @@ case "${MOCK_MODE:-ok}" in
     echo 'error: failed parsing fixtures/usage-limit-exceeded.json: {"error":"rate_limit_exceeded"}' >&2
     exit 1
     ;;
+  json_error_sandbox_denied)
+    printf 'HTTP 429\n{"error":"sandbox denied"}\n' >&2
+    exit 1
+    ;;
+  json_level_error_sandbox_denied)
+    printf 'HTTP 429\n{"level":"error","message":"sandbox denied"}\n' >&2
+    exit 1
+    ;;
+  json_turn_failed_sandbox_denied)
+    printf 'HTTP 429\n{"type":"turn.failed","error":{"message":"sandbox denied"}}\n' >&2
+    exit 1
+    ;;
+  sandbox_denied_while_testing_rate_limit)
+    echo 'error: sandbox denied while testing rate_limit_exceeded handling' >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -533,5 +549,22 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then in
 MOCK_MODE=fixture_inline_json run_case "codex inline fixture JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex inline fixture JSON rate_limit_exceeded"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex inline fixture JSON rate_limit_exceeded"
+
+# 22. round-9 regression cases: complete single-line JSON error events + sandbox denial prose
+MOCK_MODE=json_error_sandbox_denied run_case "codex stale 429 then single-line JSON error sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then single-line JSON error sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then single-line JSON error sandbox denied"
+
+MOCK_MODE=json_level_error_sandbox_denied run_case "codex stale 429 then JSON level/message sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then JSON level/message sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then JSON level/message sandbox denied"
+
+MOCK_MODE=json_turn_failed_sandbox_denied run_case "codex stale 429 then turn.failed JSON sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then turn.failed JSON sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then turn.failed JSON sandbox denied"
+
+MOCK_MODE=sandbox_denied_while_testing_rate_limit run_case "codex sandbox denied while testing rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex sandbox denied while testing rate_limit_exceeded"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex sandbox denied while testing rate_limit_exceeded"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
