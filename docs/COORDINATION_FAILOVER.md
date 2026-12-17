@@ -15,7 +15,7 @@ GitHub stays the single source of truth. No coordination state lives only in an 
 - The **Issue body** holds the current state only (template in §5). The coordinator keeps it up to date.
 - Every take-over and hand-back is a **comment** on that Issue (templates in §5). The comment history is the audit log.
 - Before any coordination action, an agent checks the lease label. An agent that does not hold the lease must not perform coordinator actions.
-- **Who may transfer the lease**: only (a) the current holder, by releasing it in a Handoff or Hand-Back Note, or (b) the Repository Owner, by explicit instruction (`Claude 接管` / `交还`). The receiving agent moves the label as its first act; that move is its acceptance of the lease and the only point at which authority transfers. Sole exception: on hand-back, Antigravity posts a **Claim** comment before moving the label (§4); the Claim does not transfer authority. No agent takes the lease on its own judgment.
+- **Who may transfer the lease**: on take-over, only (a) Antigravity's Handoff Note or (b) the Repository Owner's explicit `Claude 接管`. On hand-back, only Claude Code's Hand-Back Note; the owner's `交还` (or Antigravity asking for the lease) obliges Claude Code to post it promptly, and Antigravity waits for it (§4). The receiving agent moves the label as its first act; that move is its acceptance of the lease and the only point at which authority transfers. Sole exception: on hand-back, Antigravity posts a **Claim** comment before moving the label (§4); the Claim does not transfer authority. No agent takes the lease on its own judgment.
 
 Updating the lease Issue (label, body, comments) is not a code change and needs no PR.
 
