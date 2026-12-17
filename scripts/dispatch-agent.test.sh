@@ -207,6 +207,18 @@ case "${MOCK_MODE:-ok}" in
     printf 'API Error: 429 {\n  "error": "rate_limit_exceeded"\n}\n' >&2
     exit 1
     ;;
+  fixture_with_braces)
+    printf 'error: failed parsing fixtures/usage-limit-exceeded.json\n{\n  "error": "rate_limit_exceeded"\n}\n' >&2
+    exit 1
+    ;;
+  stale_429_indented_sandbox_denied)
+    printf 'HTTP 429\n  sandbox denied\n' >&2
+    exit 1
+    ;;
+  quota_indented_reset_hint)
+    printf "You've hit your limit\n  resets 2pm\n" >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -483,5 +495,18 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex indented fixture 
 MOCK_MODE=api_error_multiline_json run_case "codex multiline JSON API Error 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex multiline JSON API Error 429"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex multiline JSON API Error 429"
+
+# 20. round-7 regression cases: standalone JSON brace fixture + indented non-quota denial vs quota hint
+MOCK_MODE=fixture_with_braces run_case "codex fixture parse with standalone opening brace" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex fixture parse with standalone opening brace"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex fixture parse with standalone opening brace"
+
+MOCK_MODE=stale_429_indented_sandbox_denied run_case "codex stale 429 then indented sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then indented sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then indented sandbox denied"
+
+MOCK_MODE=quota_indented_reset_hint run_case "codex positive quota with indented reset hint" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota with indented reset hint"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota with indented reset hint"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

@@ -189,12 +189,15 @@ classify_failure() {
           if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
             block_start = i
             in_fail_block = 1
-          } else if (line ~ /^[[:space:]]+/ || line ~ /^[}\])]/) {
-            # Indented continuation or closing JSON/bracket line belongs to current block
-          } else if (in_fail_block == 1 && (lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
-            # Unindented assertion/traceback continuation stays inside the FAIL block
+          } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
+            # Indented or assertion/traceback continuation stays inside the FAIL block
+          } else if (line ~ /^[[:space:]]*([{}()]|\[|\])/ || line ~ /^[[:space:]]*"[^"]+"[[:space:]]*:/) {
+            # Standalone/indented JSON or bracket continuation belongs to the current block (never starts a new block header)
+          } else if (line ~ /^[[:space:]]+/ && lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
+            # Indented quota reset/retry hint stays attached to the current block
           } else {
-            # Any new unindented top-level line starts a fresh terminal block and supersedes prior lines
+            # Any other line (including unindented lines AND indented non-JSON/non-hint errors like "  sandbox denied")
+            # starts a fresh terminal block and supersedes prior lines
             block_start = i
             in_fail_block = 0
           }
@@ -204,8 +207,7 @@ classify_failure() {
         lower_head = tolower(head_line)
         allow_continuations = 0
         if (lower_head ~ /^[[:space:]]*(api[[:space:]]+error|http(\/[0-9.]+)?[[:space:]]+429|error[[:space:]:]+429|fatal[[:space:]:]+429|unexpected[[:space:]]+status[[:space:]]+429)/ ||
-            head_line ~ /^[[:space:]]*[{[][[:space:]]*$/ ||
-            (head_line ~ /[{[][[:space:]]*$/ && lower_head !~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/)) {
+            (head_line ~ /({|\[)[[:space:]]*$/ && lower_head !~ /^[[:space:]]*({|\[)[[:space:]]*$/ && lower_head !~ /(pars(e|ing)|syntax|fixture|file|config|\.json|\.ya?ml|\.toml|read(ing)?|open(ing)?)/)) {
           allow_continuations = 1
         }
         end_idx = (allow_continuations == 1 ? m : block_start)
