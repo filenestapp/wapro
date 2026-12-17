@@ -9,8 +9,8 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
 | Role / Agent | Fixed Directory Slot | Primary Ownership (Exclusive Scope) | Primary Reviewer |
 | --- | --- | --- | --- |
 | **Repository Owner (Human)** | — | Approves priorities & merges PRs to `main` | — |
-| **Antigravity (Coordinator + Clients)** | `wapro-commercial/` (main checkout) | Governance, `docs/COMMERCIAL_CONTRACT.md`, `extension/` (Wave 1 commercial logic), `desktop/`, Stripe/`server/` billing adjustments | Claude Code / ZCode |
-| **Claude Code** | `../wapro-slot-claude` | Wave 1: `admin-portal/`, `website/`; Wave 2 (after Issue #A1 merges): `extension/` Stage 3 UI finish | Antigravity / ZCode |
+| **Antigravity (Primary Coordinator + Clients)** | `wapro-commercial/` (main checkout) | Governance, `docs/COMMERCIAL_CONTRACT.md`, `extension/` (Wave 1 commercial logic), `desktop/`, Stripe/`server/` billing adjustments | Claude Code / ZCode |
+| **Claude Code (Backup Coordinator)** | `../wapro-slot-claude` | Wave 1: `admin-portal/`, `website/`; Wave 2 (after Issue #A1 merges): `extension/` Stage 3 UI finish | Antigravity / ZCode |
 | **Codex** | `../wapro-slot-codex` | `.github/`, `deployment/`, `server/internal/websocket/hub.go`, `server/internal/services/cloud_chat_message_service.go` | Antigravity |
 | **ZCode** | `../wapro-slot-zcode` | `e2e/`, `wapro-app/`, cross-PR verification & QA | Codex / Antigravity |
 
@@ -61,6 +61,14 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
    - **No Silent Fallback on Non-Quota Failures**: If the CLI fails due to missing binary, expired login (`exit 76` / `STATUS=AUTH_REQUIRED`), sandbox denial, or task/runtime error (`FALLBACK_ALLOWED=false`), the Coordinator must stop and report the error to the Repository Owner rather than silently substituting an Antigravity subagent.
    - **Honest Execution Attribution**: Every PR description and review comment must accurately record `Execution Engine` (`antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted)`). Never attribute an Antigravity subagent execution as `claude-cli` or `codex-cli`.
    - Note: `agent:zcode` uses an Antigravity QA Subagent in `../wapro-slot-zcode` unless the Repository Owner re-enables `zcode-cli`.
+
+8. **Coordinator Failover (Backup Coordinator)**
+   - Antigravity is the Primary Coordinator; Claude Code is the Backup Coordinator and takes over only when Antigravity cannot work (quota/rate-limit exhaustion or outage).
+   - The current coordinator is whoever holds the `coordinator:<agent>` label on the pinned `🧭 Coordinator Lease & Handoff Log` Issue. Only the lease holder performs coordinator actions.
+   - Take-over is graceful (Antigravity posts a Handoff Note) or hard (Repository Owner says `Claude 接管`). Hand-back happens when the owner says `交还` or Antigravity resumes; Claude Code posts a Hand-Back Note and Antigravity acks, ratifying or reversing each decision.
+   - While holding the lease, Claude Code must not approve `contract-change`, change governance rules, take over Antigravity's in-flight `extension/` / `desktop/` branches, or review its own PRs. Owner approval rules (Rule 2) are unchanged.
+   - While Claude Code holds the lease, Rule 7 applies to it as Coordinator: it dispatches Codex via `./scripts/dispatch-agent.sh codex`. ZCode (an Antigravity subagent) is unavailable; QA is paused or run by a Claude Code subagent recorded as `Execution Engine: claude-subagent (fallback: coordinator_failover)`.
+   - Full procedure and templates: `docs/COORDINATION_FAILOVER.md`.
 
 ---
 
