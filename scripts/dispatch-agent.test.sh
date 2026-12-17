@@ -163,6 +163,30 @@ case "${MOCK_MODE:-ok}" in
     echo "error: failed parsing fixtures/rate_limit_exceeded.json" >&2
     exit 1
     ;;
+  path_usage_limit_exceeded_parse)
+    echo "error: failed parsing fixtures/usage-limit-exceeded.json" >&2
+    exit 1
+    ;;
+  path_quota_limit_reached_parse)
+    echo "error: failed parsing fixtures/quota-limit-reached.json" >&2
+    exit 1
+    ;;
+  stale_429_sandbox_denied)
+    printf 'HTTP 429\nsandbox denied\n' >&2
+    exit 1
+    ;;
+  stale_429_bash_permission_denied)
+    printf 'HTTP 429\nbash: ./run-tests: Permission denied\n' >&2
+    exit 1
+    ;;
+  stale_429_tests_failed_count)
+    printf 'HTTP 429\nTests failed: 1\n' >&2
+    exit 1
+    ;;
+  quota_sentence_period)
+    echo "You've hit your usage limit. Try again in 2 hours." >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -397,5 +421,30 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename tests/in
 MOCK_MODE=path_rate_limit_exceeded_parse run_case "codex filename fixtures/rate_limit_exceeded.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/rate_limit_exceeded.json"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/rate_limit_exceeded.json"
+
+# 18. round-5 regression cases: dashed fixture filenames + stale 429 followed by unindented non-quota lines
+MOCK_MODE=path_usage_limit_exceeded_parse run_case "codex filename fixtures/usage-limit-exceeded.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/usage-limit-exceeded.json"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/usage-limit-exceeded.json"
+
+MOCK_MODE=path_quota_limit_reached_parse run_case "codex filename fixtures/quota-limit-reached.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/quota-limit-reached.json"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/quota-limit-reached.json"
+
+MOCK_MODE=stale_429_sandbox_denied run_case "codex stale 429 then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then sandbox denied"
+
+MOCK_MODE=stale_429_bash_permission_denied run_case "codex stale 429 then bash Permission denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then bash Permission denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then bash Permission denied"
+
+MOCK_MODE=stale_429_tests_failed_count run_case "codex stale 429 then Tests failed: 1" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then Tests failed: 1"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then Tests failed: 1"
+
+MOCK_MODE=quota_sentence_period run_case "codex positive quota followed by period" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota followed by period"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota followed by period"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

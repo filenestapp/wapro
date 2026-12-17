@@ -183,23 +183,23 @@ classify_failure() {
         block_start = 1
         in_fail_block = 0
         for (i = 1; i <= m; i++) {
-          if (raw_lines[i] ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
+          line = raw_lines[i]
+          lower = tolower(line)
+          if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
             block_start = i
             in_fail_block = 1
-          } else if (raw_lines[i] ~ /^(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
+          } else if (line ~ /^[[:space:]]+/ || line ~ /^[\}\]\)]/) {
+            # Indented continuation or closing JSON/bracket line belongs to current block
+          } else if (in_fail_block == 1 && (lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
+            # Unindented assertion/traceback continuation stays inside the FAIL block
+          } else {
+            # Any new unindented top-level line starts a fresh terminal block and supersedes prior lines
             block_start = i
             in_fail_block = 0
-          } else if (in_fail_block == 0 && raw_lines[i] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
-            block_start = i
           }
         }
         if (in_fail_block == 1) exit
-        if (block_start > 1 || raw_lines[1] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
-          start = block_start
-        } else {
-          start = (m > 3 ? m - 2 : 1)
-        }
-        for (i = start; i <= m; i++) {
+        for (i = block_start; i <= m; i++) {
           line = raw_lines[i]
           lower = tolower(line)
           if (lower ~ /^[[:space:]]*(expected|received|actual|got|want|diff)[[:space:]:=]/ ||
@@ -222,8 +222,12 @@ classify_failure() {
     : > "$DISPATCH_DIAG_LOG"
   fi
 
-  local auth_pattern='claude auth login|codex login|not logged in|authentication required|(^|[^[:alnum:]_./-])(authentication_error|invalid_api_key)([^[:alnum:]_./-]|$)|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired'
-  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|(^|[^[:alnum:]_./-])rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)([^[:alnum:]_./-]|$)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|(^|[^[:alnum:]_./-])(quota[_ -]?exceeded|insufficient_quota|resource_exhausted)([^[:alnum:]_./-]|$)|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets|^[[:space:]]*http(/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*(api[[:space:]]+)?(error|fatal)[[:space:]:=]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]*[{]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|(unexpected[[:space:]]+status|returned[[:space:]]+(http[[:space:]]+)?status|http[[:space:]]+status([[:space:]]+code)?|status_code|statuscode)[[:space:]:=]+429([^[:digit:]]|$)|^[[:space:]]*((api[[:space:]]+)?(error|fatal)[[:space:]:-]+)?(http(/[0-9.]+)?[[:space:]]+)?(429[[:space:]:-]+)?too[[:space:]]+many[[:space:]]+requests|(unexpected[[:space:]]+status|returned[[:space:]]+status|status[[:space:]:=]+429)[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests'
+  local lb='(^|[^[:alnum:]_./-])'
+  local rb='([^[:alnum:]_./-]|$|\.[[:space:]]|\.$)'
+  local auth_pattern="${lb}(claude auth login|codex login|not logged in|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired)${rb}"
+  local quota_phrases='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets|(unexpected[[:space:]]+status|returned[[:space:]]+(http[[:space:]]+)?status|http[[:space:]]+status([[:space:]]+code)?|status_code|statuscode)[[:space:]:=]+429|(unexpected[[:space:]]+status|returned[[:space:]]+status|status[[:space:]:=]+429)[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests'
+  local quota_anchored='^[[:space:]]*http(/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*(api[[:space:]]+)?(error|fatal)[[:space:]:=]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]*[{]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*((api[[:space:]]+)?(error|fatal)[[:space:]:-]+)?(http(/[0-9.]+)?[[:space:]]+)?(429[[:space:]:-]+)?too[[:space:]]+many[[:space:]]+requests'
+  local quota_pattern="${lb}(${quota_phrases})${rb}|${quota_anchored}"
 
   if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG"; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
