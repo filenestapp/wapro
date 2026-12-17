@@ -219,6 +219,18 @@ case "${MOCK_MODE:-ok}" in
     printf "You've hit your limit\n  resets 2pm\n" >&2
     exit 1
     ;;
+  bracket_prefix_denial)
+    printf 'HTTP 429\n[ERROR] sandbox denied\n' >&2
+    exit 1
+    ;;
+  indented_bracket_prefix_denial)
+    printf 'HTTP 429\n  [ERROR] sandbox denied\n' >&2
+    exit 1
+    ;;
+  fixture_inline_json)
+    echo 'error: failed parsing fixtures/usage-limit-exceeded.json: {"error":"rate_limit_exceeded"}' >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -508,5 +520,18 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then in
 MOCK_MODE=quota_indented_reset_hint run_case "codex positive quota with indented reset hint" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota with indented reset hint"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota with indented reset hint"
+
+# 21. round-8 regression cases: bracket-prefixed denials + inline fixture JSON parse error
+MOCK_MODE=bracket_prefix_denial run_case "codex stale 429 then [ERROR] sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then [ERROR] sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then [ERROR] sandbox denied"
+
+MOCK_MODE=indented_bracket_prefix_denial run_case "codex stale 429 then indented [ERROR] sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then indented [ERROR] sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then indented [ERROR] sandbox denied"
+
+MOCK_MODE=fixture_inline_json run_case "codex inline fixture JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex inline fixture JSON rate_limit_exceeded"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex inline fixture JSON rate_limit_exceeded"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

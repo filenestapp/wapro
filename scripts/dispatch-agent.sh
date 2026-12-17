@@ -191,7 +191,7 @@ classify_failure() {
             in_fail_block = 1
           } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
             # Indented or assertion/traceback continuation stays inside the FAIL block
-          } else if (line ~ /^[[:space:]]*([{}()]|\[|\])/ || line ~ /^[[:space:]]*"[^"]+"[[:space:]]*:/) {
+          } else if (line ~ /^[[:space:]]*([{}()]|\[|\])[[:space:],]*$/ || line ~ /^[[:space:]]*[{][[:space:]]*"/ || line ~ /^[[:space:]]*"[^"]+"[[:space:]]*:/) {
             # Standalone/indented JSON or bracket continuation belongs to the current block (never starts a new block header)
           } else if (line ~ /^[[:space:]]+/ && lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
             # Indented quota reset/retry hint stays attached to the current block
@@ -218,7 +218,8 @@ classify_failure() {
               lower ~ /(^|[^[:alnum:]_])(expected|want|assert(ed|ion)?)[[:space:]:].*(got|received|actual|!=|==)/ ||
               lower ~ /(^|[^[:alnum:]_])expected[[:space:]]+(http(\/[0-9.]+)?[[:space:]]+)?(status([[:space:]]+code)?[[:space:]]+)?429([^[:digit:]]|$)/ ||
               lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/ ||
-              lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access)|file not found)/) {
+              lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access|parse|load)|file not found)/ ||
+              lower ~ /(failed[[:space:]]+(to[[:space:]]+)?(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|(parse|parsing|syntax|decode|yaml|toml|json)[[:space:]]*error|error[[:space:]]+(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|invalid[[:space:]]+(json|yaml|yml|toml|fixture|config|schema)|fixtures\/|[[:alnum:]_\/-]+\.(json|ya?ml|toml|txt|md|log|ts|tsx|js|jsx|go|py|sh)([[:space:]:]|$))/) {
             continue
           }
           print line
