@@ -12,8 +12,12 @@ import {
   activeCampaigns,
   describeDue,
   describeWait,
+  dismissWaitingChat,
   enabledReplies,
+  filterDismissedWaiting,
+  loadDismissedWaiting,
   pickTodayTodos,
+  saveDismissedWaiting,
 } from './todayModel';
 
 const REFRESH_MS = 30000;
@@ -83,6 +87,7 @@ const Today = ({ onPageChange }) => {
   const { t, currentLanguage } = useTranslation();
   const [now, setNow] = useState(() => new Date());
   const [waiting, setWaiting] = useState([]);
+  const [dismissedWaiting, setDismissedWaiting] = useState(() => loadDismissedWaiting());
   const [todos, setTodos] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
   const [replies, setReplies] = useState([]);
@@ -118,10 +123,11 @@ const Today = ({ onPageChange }) => {
     };
   }, [load]);
 
+  const visibleWaiting = useMemo(() => filterDismissedWaiting(waiting, dismissedWaiting), [waiting, dismissedWaiting]);
   const todayTodos = useMemo(() => pickTodayTodos(todos, now), [todos, now]);
   const running = useMemo(() => activeCampaigns(campaigns), [campaigns]);
   const autoReplies = useMemo(() => enabledReplies(replies, now), [replies, now]);
-  const pendingCount = waiting.length + todayTodos.length;
+  const pendingCount = visibleWaiting.length + todayTodos.length;
 
   const openChat = async (chatId) => {
     try {
@@ -129,6 +135,14 @@ const Today = ({ onPageChange }) => {
     } catch (error) {
       debugLogger.error('[Today] open chat failed:', error);
     }
+  };
+
+  const dismissChat = (chat) => {
+    setDismissedWaiting((prev) => {
+      const next = dismissWaitingChat(prev, chat.chatId, chat.timestamp, Math.floor(Date.now() / 1000));
+      saveDismissedWaiting(next);
+      return next;
+    });
   };
 
   const completeTodo = async (todo) => {
@@ -176,12 +190,12 @@ const Today = ({ onPageChange }) => {
           </button>
         </header>
 
-        <Section title={t('todayWaitingTitle')} count={waiting.length} aside={waiting.length > 1 ? t('todayWaitingSort') : null}>
-          {waiting.length === 0 ? (
+        <Section title={t('todayWaitingTitle')} count={visibleWaiting.length} aside={visibleWaiting.length > 1 ? t('todayWaitingSort') : null}>
+          {visibleWaiting.length === 0 ? (
             <Empty>{loaded ? t('todayWaitingEmpty') : '…'}</Empty>
           ) : (
             <ul>
-              {waiting.map((chat) => {
+              {visibleWaiting.map((chat) => {
                 const wait = describeWait(chat.timestamp, now.getTime());
                 return (
                   <li key={chat.chatId} className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50">
@@ -189,12 +203,28 @@ const Today = ({ onPageChange }) => {
                       {initialOf(chat.name)}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-[#16132B] dark:text-gray-100">{chat.name}</span>
+                      <span className="flex items-center gap-1.5 truncate text-sm font-medium text-[#16132B] dark:text-gray-100">
+                        <span className="truncate">{chat.name}</span>
+                        {chat.unreadCount > 0 && (
+                          <span className="flex-none rounded-full bg-[#5B3BEA] px-1.5 text-[11px] font-semibold leading-4 text-white">
+                            {chat.unreadCount}
+                          </span>
+                        )}
+                      </span>
                       <span className="block truncate text-[13px] text-gray-500 dark:text-gray-400">{messagePreview(chat, t)}</span>
                     </span>
                     <span className={`flex-none text-xs ${wait.late ? 'font-medium text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
                       {t(wait.key, { count: wait.value })}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => dismissChat(chat)}
+                      aria-label={t('todayDismissWaitingAria', { name: chat.name })}
+                      className="inline-flex flex-none items-center gap-1 rounded-full border border-transparent px-2.5 py-1 text-xs font-medium text-gray-500 hover:border-gray-200 hover:bg-white hover:text-[#16132B] dark:text-gray-400 dark:hover:border-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-100"
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t('todayDismissWaiting')}
+                    </button>
                     <button
                       type="button"
                       onClick={() => openChat(chat.chatId)}
