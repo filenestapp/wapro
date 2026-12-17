@@ -54,6 +54,14 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
      3. Build & tests pass cleanly
      4. No hardcoded secrets, private IPs, mock stubs, or legacy `WA Plus` branding
 
+7. **CLI-First External Agent Dispatch & Quota-Only Subagent Fallback**
+   - Every task/Issue assigned to `agent:claude-code` or `agent:codex` MUST be executed first via `./scripts/dispatch-agent.sh claude <prompt-file>` or `./scripts/dispatch-agent.sh codex <prompt-file>` (run with `BypassSandbox: true` from the Coordinator).
+   - **Quota-Only Fallback**: Falling back to an Antigravity internal subagent (`invoke_subagent`) is **strictly forbidden** unless `./scripts/dispatch-agent.sh` exits with code **`75`** (`STATUS=QUOTA_EXHAUSTED`, `FALLBACK_ALLOWED=subagent`).
+   - **Classification Source**: The dispatcher runs the CLIs in structured mode (`claude -p --output-format stream-json --verbose`, `codex exec --json`) and decides `75` / `76` only from the CLI's own final error event (Claude `result` `api_error_status` / assistant `error` category; Codex `turn.failed` / `error`). Task and command output never authorizes fallback. `python3` is required; without it no run is classified as quota exhaustion.
+   - **No Silent Fallback on Non-Quota Failures**: If the CLI fails due to missing binary, expired login (`exit 76` / `STATUS=AUTH_REQUIRED`), sandbox denial, or task/runtime error (`FALLBACK_ALLOWED=false`), the Coordinator must stop and report the error to the Repository Owner rather than silently substituting an Antigravity subagent.
+   - **Honest Execution Attribution**: Every PR description and review comment must accurately record `Execution Engine` (`antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted)`). Never attribute an Antigravity subagent execution as `claude-cli` or `codex-cli`.
+   - Note: `agent:zcode` uses an Antigravity QA Subagent in `../wapro-slot-zcode` unless the Repository Owner re-enables `zcode-cli`.
+
 ---
 
 ## 3. Standard Verification Commands
