@@ -105,10 +105,10 @@ Aligned with [`docs/COMMERCIAL_CONTRACT.md`](./COMMERCIAL_CONTRACT.md):
 1. **Never Swallow `402` / `429` Silently**: When any backend endpoint returns `402 UPGRADE_REQUIRED`, `402 SEAT_LIMIT_REACHED`, or `429 AI_QUOTA_EXCEEDED` (including inline translation in `wapro-app/` or locked navigation tabs in `extension/`):
    - Surface a clear, non-blocking inline banner or open `UpgradeModal` explaining the exact limit hit (plan lock vs. AI credits vs. storage vs. seats).
    - Provide a direct action to upgrade or manage billing (Deep-link to `/billing` or Stripe Checkout).
-2. **Plan Copy Consistency**:
-   - **Free**: Local-first core tools + `50` AI credits/month (`$0`, no multi-device cloud sync).
-   - **Pro (`$19/mo` or `$15/mo` billed `$182/yr`)**: Includes **14-day Pro trial**, cloud sync across devices, `10,000` AI credits/month, `5 GB` cloud storage, `1` seat.
-   - **Business (`$49/mo` or `$39/mo` billed `$470/yr`)**: Team collaboration, `3` base seats (`$15/seat/mo` extra), `50,000` shared AI credits/month, `50 GB` storage, role permissions & audit logs.
+2. **Plan Copy Consistency (Locked to [`docs/COMMERCIAL_CONTRACT.md`](./COMMERCIAL_CONTRACT.md) §2)**:
+   - **Free**: `$0`, `1` seat, `50` AI credits/month, `100 MB` cloud storage, local-first productivity (`cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`).
+   - **Pro**: `$19/mo` or `$182/yr` (`~20% off`), includes `14`-day trial on new workspaces, `1` seat, `2,000` AI credits/month, `2,048 MB` (`2 GB`) cloud storage; unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal` (`plugins_webhooks=false`).
+   - **Business**: `$49/mo` or `$470/yr` (`~20% off`), `3` base seats (`+ extra seats via quantity`), `10,000` AI credits/month, `10,240 MB` (`10 GB`) cloud storage; unlocks all features including `plugins_webhooks`.
 
 ---
 
