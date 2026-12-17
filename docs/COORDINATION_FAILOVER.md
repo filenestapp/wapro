@@ -34,9 +34,9 @@ Failover applies only when Antigravity is out of, or about to run out of, quota/
 
 Once one of these authorizes the transfer, Claude Code:
 
-1. Accepts the lease first: moves the label from `coordinator:antigravity` to `coordinator:claude-code`, citing the Handoff Note or the owner's instruction. Authority transfers at this label move.
+1. Accepts the lease first: moves the label from `coordinator:antigravity` to `coordinator:claude-code`. Authority transfers at this label move.
 2. Reads the latest Handoff Note (if any) and rebuilds state from GitHub: open Issues by `agent:*` label, open PRs (review status, CI status, mergeability), the merge-train order in `docs/ISSUE_BACKLOG.md`, and `./scripts/worktree-pool.sh status` when run on the owner's machine.
-3. Rewrites the Issue body and posts a **Take-Over Note** comment.
+3. Rewrites the Issue body and posts a **Take-Over Note** comment citing what authorized the transfer (the Handoff Note or the owner's instruction).
 4. Tells the Repository Owner what is in flight and what needs their approval next.
 
 ---
@@ -63,7 +63,7 @@ Once one of these authorizes the transfer, Claude Code:
 
 - Approving `contract-change` Issues or editing `docs/COMMERCIAL_CONTRACT.md`.
 - Changing governance rules (`AGENTS.md`, this file, PR/Issue templates) beyond keeping the lease Issue current.
-- Taking over Antigravity's in-flight branches in `extension/` / `desktop/`. They are **frozen** until hand-back unless the owner opens a new Issue assigning the work elsewhere.
+- Taking over Antigravity's in-flight branches in `extension/` / `desktop/`. They are **frozen** until Antigravity's first Ack (§4) unless the owner opens a new Issue assigning the work elsewhere.
 - Reviewing or approving its own PRs.
 
 **ZCode during failover**: if the owner has enabled `zcode-cli`, ZCode keeps its QA role and the lease holder dispatches it. Otherwise ZCode runs as an Antigravity subagent and is unavailable too; QA is either paused or done by a Claude Code subagent, recorded honestly as `Execution Engine: claude-subagent (fallback: coordinator_failover)`. That subagent is limited to ZCode's QA scope (`e2e/`, cross-PR verification) and never reviews a PR authored by Claude Code.
@@ -74,7 +74,7 @@ Once one of these authorizes the transfer, Claude Code:
 
 ## 4. Hand-Back (Claude Code → Antigravity)
 
-Triggers: the Repository Owner says `交还`, or Antigravity resumes and asks for the lease in a comment.
+Triggers: the Repository Owner says `交还`, or Antigravity resumes and asks for the lease in a comment. Either way, Claude Code answers by posting the Hand-Back Note, which is the release that authorizes the transfer (§1).
 
 Hand-back is two-phase, so there is never a moment with no coordinator:
 
@@ -122,10 +122,26 @@ If a decision is reversed, Antigravity opens a follow-up Issue; nothing is rever
 - **Risks / open questions**: …
 ```
 
-**Ack comment**
+**Hand-Back Addendum** (Claude Code, after the Hand-Back Note, before acting)
+
+```markdown
+### Hand-Back Addendum <n>: agent:claude-code
+- **Time**: <YYYY-MM-DD HH:MM UTC>
+- **Decision (pending ratification)**: …   <!-- or: no further decisions (final addendum after Claim) -->
+```
+
+**Claim** (Antigravity, before moving the label; transfers no authority)
+
+```markdown
+### Claim: agent:antigravity ready to resume
+- **Time**: <YYYY-MM-DD HH:MM UTC>
+```
+
+**Ack** (Antigravity, after the label move; the first Ack is the cutoff)
 
 ```markdown
 ### Ack: agent:antigravity resumes coordination
+- Covers: Hand-Back Note + Addenda 1…<n>   <!-- follow-up Ack: Addenda <n+1>… -->
 - Ratified: …
 - Reversed (follow-up Issue): …
 ```
