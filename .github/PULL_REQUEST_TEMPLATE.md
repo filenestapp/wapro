@@ -35,4 +35,6 @@ Closes #<!-- ISSUE_NUMBER -->
 - [ ] Scope verified (`git diff --stat` matches Issue Allowed Directories)
 - [ ] Contract verified against `docs/COMMERCIAL_CONTRACT.md`
 - [ ] Tests and production build verified
+- [ ] GitHub Actions CI checks are green on this PR
 - [ ] Security & code hygiene verified (`APPROVE` / `REQUEST_CHANGES`)
+- [ ] Formal PR review comment posted with explicit Reviewer Agent identity (`Reviewer Agent: agent:...`)

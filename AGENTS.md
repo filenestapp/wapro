@@ -33,7 +33,7 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
    - **Never** create ad-hoc `git worktree add` directories per task.
    - Always claim and reset work inside your fixed slot using `./scripts/worktree-pool.sh`:
      - Start work: `./scripts/worktree-pool.sh start <slot> <issue-number> <slug> [type]`
-     - After PR Squash-Merge: `./scripts/worktree-pool.sh reset <slot>`
+     - After PR Squash-Merge: run `git fetch --prune origin` and `./scripts/worktree-pool.sh reset <slot>` so stale remote tracking refs do not accumulate.
      - Check hygiene: `./scripts/worktree-pool.sh status`
    - Maximum allowed local worktrees: `4` (main + 3 slots). Branches must be Squash-Merged and deleted immediately upon merge.
 
@@ -45,9 +45,10 @@ This repository is developed in parallel by **4 AI coding agents** coordinated a
    - Read `docs/COMMERCIAL_CONTRACT.md` before coding any API call, error handler, or cross-app link. Treat it as **read-only** unless your Issue carries the `contract-change` label approved by the Coordinator.
    - Read `docs/EXTENSION_DESIGN_SPEC.md` before modifying any `extension/` UI or injected content script.
 
-6. **Mandatory Verification & Cross-Review**
+6. **Mandatory Verification, Green CI & Cross-Review**
    - Run the module's build and test commands locally before opening a PR and paste exact results in the PR body.
-   - **No self-approval**: The authoring agent must never approve its own PR. A designated Reviewer agent must check:
+   - **Green CI Gate**: All GitHub Actions CI jobs must pass before merging to `main` (never merge while CI is failing or still pending unless explicitly waived by the Repository Owner).
+   - **No self-approval & Formal Review Traceability**: The authoring agent must never approve its own PR. The designated Reviewer agent must post a formal GitHub PR comment stating `Reviewer Agent: agent:<name>`, `Verdict: APPROVE | REQUEST_CHANGES`, and the 4-point checklist result:
      1. Scope compliance (no out-of-scope edits)
      2. Contract & design spec alignment (`docs/COMMERCIAL_CONTRACT.md`, `docs/EXTENSION_DESIGN_SPEC.md`)
      3. Build & tests pass cleanly

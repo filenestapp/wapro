@@ -91,10 +91,12 @@ describe('formatDateKey', () => {
 
 describe('groupMessagesByDate', () => {
   it('groups messages by date', () => {
+    const day1 = Math.floor(new Date(2025, 0, 15, 12, 0, 0).getTime() / 1000)
+    const day2 = Math.floor(new Date(2025, 0, 16, 12, 0, 0).getTime() / 1000)
     const messages = [
-      { timestamp: 1700000000 },
-      { timestamp: 1700000000 },
-      { timestamp: 1700086400 },
+      { timestamp: day1 },
+      { timestamp: day1 },
+      { timestamp: day2 },
     ]
     const grouped = groupMessagesByDate(messages)
     const keys = Object.keys(grouped)
@@ -116,7 +118,7 @@ describe('groupMessagesByDate', () => {
   })
 
   it('puts all same-day messages in same group', () => {
-    const base = 1700000000
+    const base = Math.floor(new Date(2025, 0, 15, 9, 0, 0).getTime() / 1000)
     const messages = [
       { timestamp: base },
       { timestamp: base + 3600 },
