@@ -61,7 +61,11 @@ func (h *AdminBillingHandler) Register(c *gin.Context) {
 
 	token := res.AdminToken
 	if token == "" {
-		token = res.Token
+		// The workspace exists, but its credentials changed before an admin session could be
+		// issued (for example a concurrent password reset): never hand out the extension JWT as an
+		// Admin Portal session.
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SIGN_IN_REQUIRED", "message": "Your workspace was created. Sign in to continue."})
+		return
 	}
 	response.Success(c, gin.H{
 		"token":        token,

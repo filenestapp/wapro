@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -314,7 +315,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 					}
 				}
 				if !credentialRoute {
-					log.Printf("[WebSocket] Unwrapped body field as query params: %s", middleware.RedactQueryValues(queryParams))
+					log.Printf("[WebSocket] Unwrapped body field as query params: %v", paramKeys(queryParams))
 				}
 			} else {
 				// Direct format - convert all params to query string
@@ -322,7 +323,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
 				if !credentialRoute {
-					log.Printf("[WebSocket] Converted params to query params: %s", middleware.RedactQueryValues(queryParams))
+					log.Printf("[WebSocket] Converted params to query params: %v", paramKeys(queryParams))
 				}
 			}
 		} else {
@@ -404,11 +405,33 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 
 // parseAction extracts HTTP method and path from WebSocket action
 func (h *Handler) parseAction(action string) (method, path string) {
-	if strings.Contains(action, ":") && !strings.HasPrefix(action, "/") {
-		parts := strings.SplitN(action, ":", 2)
-		return parts[0], parts[1]
+	if m, p, ok := splitMethod(action); ok {
+		return m, p
 	}
 	return "GET", action
+}
+
+// splitMethod splits "METHOD:path" when the prefix is an HTTP method.
+func splitMethod(action string) (method, path string, ok bool) {
+	i := strings.Index(action, ":")
+	if i <= 0 || strings.HasPrefix(action, "/") {
+		return "", "", false
+	}
+	switch m := strings.ToUpper(action[:i]); m {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return m, action[i+1:], true
+	}
+	return "", "", false
+}
+
+// paramKeys lists parameter names for diagnostics; values are never logged.
+func paramKeys(values url.Values) []string {
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // convertHTTPResponse converts HTTP response to WebSocket message
@@ -816,10 +839,10 @@ func loggablePath(path string) string {
 	return strings.SplitN(path, "?", 2)[0]
 }
 
-// loggableAction keeps the method and route of an action but drops a credential route's query.
+// loggableAction keeps the method and route of an action and drops any query.
 func loggableAction(action string) string {
-	if i := strings.Index(action, ":"); i >= 0 && !strings.HasPrefix(action, "/") {
-		return action[:i+1] + loggablePath(action[i+1:])
+	if m, p, ok := splitMethod(action); ok {
+		return m + ":" + loggablePath(p)
 	}
 	return loggablePath(action)
 }

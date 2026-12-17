@@ -438,7 +438,7 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 	case errors.Is(err, ErrGoogleLinkRequiresLogin):
 		return http.StatusConflict, "GOOGLE_LINK_REQUIRES_LOGIN", "An account with this email already exists. Sign in to it with your email and password.", 0, true
 	case errors.Is(err, ErrGoogleAccountConflict):
-		return http.StatusConflict, "GOOGLE_ACCOUNT_CONFLICT", "This email is linked to a different Google account.", 0, true
+		return http.StatusConflict, "GOOGLE_ACCOUNT_CONFLICT", "This sign-in conflicts with an existing account's Google link.", 0, true
 	}
 	return 0, "", "", 0, false
 }

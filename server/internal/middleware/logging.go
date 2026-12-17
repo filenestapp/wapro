@@ -102,7 +102,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		// Prepare log fields
 		fields := map[string]interface{}{
 			"method":     c.Request.Method,
-			"path":       loggedPath(c.Request.URL.Path, routePath, credentialRoute),
+			"path":       routePath,
 			"query":      loggedQuery(c.Request.URL.RawQuery, credentialRoute),
 			"ip":         c.ClientIP(),
 			"userAgent":  c.Request.UserAgent(),
@@ -131,7 +131,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		}
 
 		// Log based on status code
-		message := c.Request.Method + " " + loggedPath(c.Request.URL.Path, routePath, credentialRoute)
+		message := c.Request.Method + " " + routePath
 
 		if writer.statusCode >= 500 {
 			log.Error(message, fields)
@@ -242,14 +242,8 @@ func loggedQuery(rawQuery string, credentialRoute bool) string {
 	return RedactQueryValues(values)
 }
 
-// loggedPath drops anything after '?' in a credential route's path (the WebSocket bridge can
-// put a query into the path).
-func loggedPath(path, routePath string, credentialRoute bool) string {
-	return routePath
-}
-
-// sanitizedPath applies loggedPath to a raw request path.
+// sanitizedPath drops anything after '?' from a path (the WebSocket bridge can put a query
+// into the path); queries are logged separately through loggedQuery.
 func sanitizedPath(path string) string {
-	route := strings.SplitN(path, "?", 2)[0]
-	return loggedPath(path, route, IsCredentialPath(route))
+	return strings.SplitN(path, "?", 2)[0]
 }
