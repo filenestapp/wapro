@@ -239,7 +239,7 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 		return
 	}
 
-	log.Printf("[WebSocket] Received: %s %s (starting async processing)", msg.Action, msg.ID)
+	log.Printf("[WebSocket] Received: %s %s (starting async processing)", loggableAction(msg.Action), msg.ID)
 
 	// Check if this is a response to a pending HTTP request
 	if msg.Type == "response" {
@@ -255,7 +255,7 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	response := h.routeToHTTPHandler(client, msg)
 
-	log.Printf("[WebSocket] Completed: %s %s", msg.Action, msg.ID)
+	log.Printf("[WebSocket] Completed: %s %s", loggableAction(msg.Action), msg.ID)
 	client.SendMessage(response)
 }
 
@@ -281,7 +281,10 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		path = "/api" + path
 	}
 
-	log.Printf("[WebSocket] Routing: %s %s", method, path)
+	// Bodies, queries and responses of auth/credential routes carry passwords, codes and tokens:
+	// never log them.
+	credentialRoute := middleware.IsCredentialPath(strings.SplitN(path, "?", 2)[0])
+	log.Printf("[WebSocket] Routing: %s %s", method, loggablePath(path))
 
 	// Prepare request body and query parameters
 	var body io.Reader
@@ -297,13 +300,17 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 						queryParams.Set(key, fmt.Sprintf("%v", value))
 					}
 				}
-				log.Printf("[WebSocket] Unwrapped body field as query params: %v", queryParams)
+				if !credentialRoute {
+					log.Printf("[WebSocket] Unwrapped body field as query params: %v", queryParams)
+				}
 			} else {
 				// Direct format - convert all params to query string
 				for key, value := range msg.Params {
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
-				log.Printf("[WebSocket] Converted params to query params: %v", queryParams)
+				if !credentialRoute {
+					log.Printf("[WebSocket] Converted params to query params: %v", queryParams)
+				}
 			}
 		} else {
 			// For POST/PUT/PATCH requests, put params in body
@@ -319,7 +326,9 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 
 			if bodyData != nil {
 				bodyBytes, _ := json.Marshal(bodyData)
-				log.Printf("[WebSocket] Request body: %s", string(bodyBytes))
+				if !credentialRoute {
+					log.Printf("[WebSocket] Request body: %s", string(bodyBytes))
+				}
 				body = bytes.NewReader(bodyBytes)
 			}
 		}
@@ -366,7 +375,11 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Serve through Gin
 	h.ginEngine.ServeHTTP(w, req)
 
-	log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
+	if credentialRoute {
+		log.Printf("[WebSocket] Response: %d", w.Code)
+	} else {
+		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
+	}
 
 	return h.convertHTTPResponse(w, msg.ID)
 }
@@ -777,4 +790,21 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 		"message": "Task pushed successfully",
 		"data":    result,
 	})
+}
+
+// loggablePath drops the query string of credential routes.
+func loggablePath(path string) string {
+	route := strings.SplitN(path, "?", 2)[0]
+	if middleware.IsCredentialPath("/" + strings.TrimPrefix(route, "/")) {
+		return route
+	}
+	return path
+}
+
+// loggableAction keeps the method and route of an action but drops a credential route's query.
+func loggableAction(action string) string {
+	if i := strings.Index(action, ":"); i >= 0 && !strings.HasPrefix(action, "/") {
+		return action[:i+1] + loggablePath(action[i+1:])
+	}
+	return loggablePath(action)
 }

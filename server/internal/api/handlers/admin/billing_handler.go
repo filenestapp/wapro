@@ -44,6 +44,10 @@ func (h *AdminBillingHandler) Register(c *gin.Context) {
 
 	res, err := h.authService.RegisterSelfServe(c.Request.Context(), req)
 	if err != nil {
+		if status, code, message, _, ok := services.AuthErrorPayload(err); ok {
+			c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+			return
+		}
 		switch {
 		case errors.Is(err, services.ErrEmailExists):
 			response.Error(c, http.StatusConflict, http.StatusConflict, "Email is already registered")

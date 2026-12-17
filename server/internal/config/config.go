@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -51,6 +53,22 @@ type Config struct {
 		StripePriceBusinessYearly  string
 		DefaultTrialDays           int
 		EntitlementSigningKey      string
+	}
+	Auth struct {
+		EmailCodeRequired         bool
+		EmailCodeSecret           string
+		GoogleClientIDs           []string
+		GoogleDesktopClientID     string
+		GoogleDesktopClientSecret string
+	}
+	Mail struct {
+		ResendAPIKey     string
+		ResendAPIBaseURL string
+		From             string
+		ReplyTo          string
+		// LogOnly writes emails (including codes) to the log instead of sending them.
+		// Development only; ignored in production.
+		LogOnly bool
 	}
 	OpenAI struct {
 		APIKey  string
@@ -142,6 +160,26 @@ func Load() *Config {
 		cfg.Billing.EntitlementSigningKey = cfg.Security.JWTSecret
 	}
 
+	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
+	cfg.Auth.EmailCodeSecret = getEnv("AUTH_EMAIL_CODE_SECRET", "")
+	if cfg.Auth.EmailCodeSecret == "" {
+		cfg.Auth.EmailCodeSecret = cfg.Security.JWTSecret
+	}
+	// Accepted ID token audiences: the web client, any extra clients, and the desktop client.
+	cfg.Auth.GoogleClientIDs = appendUnique(nil, getEnv("GOOGLE_OAUTH_CLIENT_ID", ""))
+	for _, id := range splitAndTrim(getEnv("GOOGLE_OAUTH_CLIENT_IDS", "")) {
+		cfg.Auth.GoogleClientIDs = appendUnique(cfg.Auth.GoogleClientIDs, id)
+	}
+	cfg.Auth.GoogleDesktopClientID = getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_ID", "")
+	cfg.Auth.GoogleDesktopClientSecret = getEnv("GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET", "")
+	cfg.Auth.GoogleClientIDs = appendUnique(cfg.Auth.GoogleClientIDs, cfg.Auth.GoogleDesktopClientID)
+
+	cfg.Mail.ResendAPIKey = strings.TrimSpace(getEnv("RESEND_API_KEY", ""))
+	cfg.Mail.ResendAPIBaseURL = getEnv("RESEND_API_BASE_URL", "https://api.resend.com")
+	cfg.Mail.From = getEnv("MAIL_FROM", "WAPro <no-reply@wapro.ai>")
+	cfg.Mail.ReplyTo = getEnv("MAIL_REPLY_TO", "")
+	cfg.Mail.LogOnly = getEnv("MAIL_LOG_ONLY", "false") == "true"
+
 	cfg.OpenAI.APIKey, cfg.OpenAI.BaseURL = normalizeOpenAIConfig(
 		getEnv("OPENAI_API_KEY", ""),
 		getEnv("OPENAI_BASE_URL", ""),
@@ -191,7 +229,36 @@ func (c *Config) ValidateProduction() error {
 	if secret == "" || secret == "change-me" || len(secret) < 16 {
 		return fmt.Errorf("JWT_SECRET must be set to a strong secret (>= 16 chars) in production")
 	}
+	if c.Auth.EmailCodeRequired && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
+		return fmt.Errorf("RESEND_API_KEY must be set in production when AUTH_EMAIL_CODE_REQUIRED=true")
+	}
+	if strings.TrimSpace(c.Mail.ResendAPIKey) != "" {
+		if u, err := url.Parse(c.Mail.ResendAPIBaseURL); err != nil || u.Scheme != "https" || u.Hostname() == "" || !validURLPort(u.Port()) || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(c.Mail.ResendAPIBaseURL, "#") {
+			return fmt.Errorf("RESEND_API_BASE_URL must be an https URL without user info, query or fragment in production")
+		}
+		if _, err := mail.ParseAddress(c.Mail.From); err != nil {
+			return fmt.Errorf("MAIL_FROM must be a valid address in production: %v", err)
+		}
+		if c.Mail.ReplyTo != "" {
+			if _, err := mail.ParseAddress(c.Mail.ReplyTo); err != nil {
+				return fmt.Errorf("MAIL_REPLY_TO must be a valid address in production: %v", err)
+			}
+		}
+	}
 	return nil
+}
+
+func appendUnique(list []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return list
+	}
+	for _, existing := range list {
+		if existing == value {
+			return list
+		}
+	}
+	return append(list, value)
 }
 
 func splitAndTrim(value string) []string {
@@ -256,4 +323,13 @@ func getDurationEnv(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+// validURLPort accepts an absent port or one in 1-65535.
+func validURLPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }

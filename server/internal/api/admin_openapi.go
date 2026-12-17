@@ -160,6 +160,7 @@ func adminOpenAPISchemas() gin.H {
 				"displayName":   gin.H{"type": "string", "description": "Display name for the owner account.", "example": "Alex Chen"},
 				"workspaceName": gin.H{"type": "string", "description": "Workspace name.", "example": "Acme Sales"},
 				"locale":        gin.H{"type": "string", "description": "Preferred UI locale.", "example": "en"},
+				"code":          gin.H{"type": "string", "description": "6-digit `register` code from POST /api/auth/email/send-code. Required when the server runs with AUTH_EMAIL_CODE_REQUIRED=true; code errors use a string `code` such as INVALID_CODE.", "example": "123456"},
 			},
 		},
 		"BillingSubscription": gin.H{
@@ -1745,7 +1746,7 @@ func requestExample(method, path string) gin.H {
 	case "LoginRequest":
 		return gin.H{"username": "admin", "password": "admin123", "tenantCode": "tenant-a"}
 	case "RegisterRequest":
-		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en"}
+		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en", "code": "123456"}
 	case "BillingCheckoutRequest":
 		return gin.H{"planCode": "pro", "interval": "month", "quantity": 1}
 	case "BillingPortalRequest":

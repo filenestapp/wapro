@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -170,6 +171,32 @@ func (app *App) initialize() {
 	authService.SetAdminRepositories(adminUserRepo, adminSessionRepo)
 	authService.SetBillingService(billingService)
 	authService.SetAllowLegacyIdentify(app.cfg.Security.AllowLegacyIdentify)
+	authIdentityRepo := repositories.NewAuthIdentityRepository(app.database)
+	authService.SetIdentityRepository(authIdentityRepo)
+	isProduction := strings.EqualFold(app.cfg.Logging.Environment, "production")
+	var mailer services.Mailer
+	switch {
+	case app.cfg.Mail.ResendAPIKey != "":
+		mailer = services.NewResendMailer(app.cfg.Mail.ResendAPIKey, app.cfg.Mail.From, app.cfg.Mail.ReplyTo, app.cfg.Mail.ResendAPIBaseURL)
+	case !isProduction && app.cfg.Mail.LogOnly:
+		mailer = services.NewLogMailer(true)
+		log.Printf("Warning: MAIL_LOG_ONLY=true; verification codes are written to the log, not emailed")
+	default:
+		log.Printf("Warning: RESEND_API_KEY is empty; email verification codes are disabled")
+	}
+	// The requirement is wired even without a mailer, so registration fails closed (503
+	// EMAIL_CODE_UNAVAILABLE) instead of silently skipping verification.
+	var emailCodeService *services.EmailCodeService
+	if mailer != nil {
+		emailCodeService = services.NewEmailCodeService(authIdentityRepo, mailer, app.cfg.Auth.EmailCodeSecret)
+	} else if app.cfg.Auth.EmailCodeRequired {
+		log.Printf("Warning: AUTH_EMAIL_CODE_REQUIRED=true but no mail transport; registration returns EMAIL_CODE_UNAVAILABLE")
+	}
+	authService.SetEmailCodeService(emailCodeService, app.cfg.Auth.EmailCodeRequired)
+	authService.SetGoogleAuth(
+		services.NewJWTGoogleVerifier(services.NewHTTPGoogleKeySource(), app.cfg.Auth.GoogleClientIDs),
+		services.NewHTTPGoogleCodeExchanger(app.cfg.Auth.GoogleDesktopClientID, app.cfg.Auth.GoogleDesktopClientSecret),
+	)
 	cloudContactService := services.NewCloudContactService(cloudContactRepo)
 	cloudMessageService := services.NewCloudMessageService(cloudMessageRepo)
 	cloudTodoService := services.NewCloudTodoService(cloudTodoRepo)

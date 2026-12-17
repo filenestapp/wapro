@@ -64,6 +64,10 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	auth.POST("/identify", authHandler.Identify)
 	auth.POST("/register", middleware.RateLimit("ext_register", 10, time.Minute), authHandler.Register)
 	auth.POST("/login", middleware.RateLimit("ext_login", 20, time.Minute), authHandler.Login)
+	auth.POST("/email/send-code", middleware.RateLimit("ext_email_code", 10, time.Minute), authHandler.SendEmailCode)
+	auth.POST("/password/reset", middleware.RateLimit("ext_password_reset", 10, time.Minute), authHandler.ResetPassword)
+	auth.POST("/google", middleware.RateLimit("ext_google", 30, time.Minute), authHandler.GoogleSignIn)
+	auth.POST("/google/exchange", middleware.RateLimit("ext_google_exchange", 30, time.Minute), authHandler.GoogleExchange)
 	auth.GET("/tenant/:code", authHandler.GetTenantInfo)
 
 	api.GET("/billing/plans", billingHandler.ListPlans)

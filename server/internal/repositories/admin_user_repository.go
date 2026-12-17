@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -19,8 +20,9 @@ func NewAdminUserRepository(db *gorm.DB) *AdminUserRepository {
 }
 
 // Create creates a new admin user
+// The insert carries the password hash, so its SQL is never logged.
 func (r *AdminUserRepository) Create(ctx context.Context, user *models.AdminUser) error {
-	return r.db.WithContext(ctx).Create(user).Error
+	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Create(user).Error
 }
 
 // FindByID finds an admin user by ID
@@ -168,8 +170,9 @@ func NewAdminSessionRepository(db *gorm.DB) *AdminSessionRepository {
 }
 
 // Create creates a new session
+// The insert carries the bearer token, so its SQL is never logged.
 func (r *AdminSessionRepository) Create(ctx context.Context, session *models.AdminSession) error {
-	return r.db.WithContext(ctx).Create(session).Error
+	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Create(session).Error
 }
 
 // FindByToken finds a session by token

@@ -16,6 +16,7 @@ func AutoMigrate(db *gorm.DB) error {
 		// Core models
 		&models.Tenant{},
 		&models.User{},
+		&models.EmailVerificationCode{},
 
 		// Cloud sync models
 		&models.CloudContact{},

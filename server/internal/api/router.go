@@ -119,6 +119,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Admin-API-Key", "MCP-Protocol-Version", "X-Zoho-Auth-Token", "X-Tenant-ID"}
 	corsConfig.AllowCredentials = true
+	corsConfig.ExposeHeaders = []string{"Retry-After"}
 	router.Use(cors.New(corsConfig))
 
 	websocket.SetOriginChecker(func(r *http.Request) bool {

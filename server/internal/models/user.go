@@ -19,6 +19,12 @@ type User struct {
 	LastLoginAt     *time.Time `json:"lastLoginAt"`
 	ProfileImage    string     `json:"profileImage"`
 	AuthToken       string     `gorm:"index" json:"-"`
+	EmailVerified   bool       `gorm:"not null;default:false" json:"emailVerified"`
+	// GoogleSub is compared exactly (binary collation), like the Google subject itself.
+	GoogleSub *string `gorm:"type:varchar(255) COLLATE utf8mb4_bin;uniqueIndex:idx_users_google_sub" json:"-"`
+	// CredentialVersion is embedded in extension JWTs as `cv`; bumping it (password reset,
+	// account claim) invalidates every token issued for an earlier version.
+	CredentialVersion uint `gorm:"not null;default:0" json:"-"`
 
 	// Relationships
 	WhatsAppRole *WhatsAppRole `gorm:"foreignKey:WhatsAppRoleID" json:"whatsappRole,omitempty"`
