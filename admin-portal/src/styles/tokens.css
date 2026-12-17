@@ -53,18 +53,6 @@
   --portal-scrollbar-corner: transparent;
 }
 
-.portal-theme-workspace,
-.portal-theme-control {
-  --portal-canvas: var(--portal-canvas);
-  --portal-canvas-soft: var(--portal-canvas-soft);
-  --portal-surface: var(--portal-surface);
-  --portal-border: var(--portal-border);
-  --portal-text: var(--portal-text);
-  --portal-muted: var(--portal-muted);
-  --portal-primary: var(--portal-primary);
-  --portal-primary-soft: var(--portal-primary-soft);
-}
-
 [data-portal-theme="dark"] {
   --wapro-primary: #7C63F7;
   --wapro-primary-hover: #8E78FA;
