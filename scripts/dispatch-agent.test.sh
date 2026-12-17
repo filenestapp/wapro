@@ -38,6 +38,10 @@ case "${MOCK_MODE:-ok}" in
     done
     exit 1
     ;;
+  short_stdout_429_tests_failed)
+    echo "HTTP 429 handling tests failed"
+    exit 1
+    ;;
   quota_usage)
     echo "You've hit your usage limit" >&2
     exit 1
@@ -120,6 +124,27 @@ case "${MOCK_MODE:-ok}" in
     ;;
   false_retry_http429_only)
     echo "FAIL retry_test: expected HTTP 429, got 500" >&2
+    exit 1
+    ;;
+  false_expected_http429)
+    echo "error: expected HTTP 429 Too Many Requests, got 500" >&2
+    exit 1
+    ;;
+  false_expected_status429)
+    echo "error: expected status 429, got 500" >&2
+    exit 1
+    ;;
+  false_multiline_fail_http429)
+    printf 'FAIL retry_spec\n  Expected: HTTP 429 Too Many Requests\n  Received: 500\n' >&2
+    exit 1
+    ;;
+  quota_unexpected_status429)
+    echo "ERROR: unexpected status 429 Too Many Requests" >&2
+    exit 1
+    ;;
+  fail_block_then_real_quota)
+    printf 'FAIL retry_spec\n  Expected: 200\n  Received: 500\n' >&2
+    echo "ERROR: You've hit your usage limit" >&2
     exit 1
     ;;
   fail)
@@ -314,5 +339,30 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude stdout-only q
 MOCK_MODE=long_stdout_429 run_case "claude long stdout 429 non-quota" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude long stdout 429 non-quota"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude long stdout 429 non-quota"
+
+# 16. round-3 regression cases: assertion/test phrasing around 429 vs genuine CLI quota errors
+MOCK_MODE=false_expected_http429 run_case "codex expected HTTP 429 Too Many Requests got 500" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex expected HTTP 429 Too Many Requests got 500"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex expected HTTP 429 Too Many Requests got 500"
+
+MOCK_MODE=false_expected_status429 run_case "codex expected status 429 got 500" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex expected status 429 got 500"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex expected status 429 got 500"
+
+MOCK_MODE=false_multiline_fail_http429 run_case "codex multiline FAIL Expected HTTP 429" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex multiline FAIL Expected HTTP 429"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex multiline FAIL Expected HTTP 429"
+
+MOCK_MODE=short_stdout_429_tests_failed run_case "claude short stdout HTTP 429 handling tests failed" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude short stdout HTTP 429 handling tests failed"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude short stdout HTTP 429 handling tests failed"
+
+MOCK_MODE=quota_unexpected_status429 run_case "codex ERROR unexpected status 429 Too Many Requests" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR unexpected status 429 Too Many Requests"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex ERROR unexpected status 429 Too Many Requests"
+
+MOCK_MODE=fail_block_then_real_quota run_case "codex FAIL block then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL block then real ERROR usage limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL block then real ERROR usage limit"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
