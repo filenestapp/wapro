@@ -55,6 +55,8 @@ export interface SubscriptionSnapshot {
   aiCreditsUsed: number;
   aiCreditsRemaining: number;
   storageLimitMb: number;
+  storageUsedMb?: number;
+  storageUsedBytes?: number;
   periodKey: string;
   trialEndsAt?: string | null;
   currentPeriodEnd?: string | null;
@@ -183,11 +185,7 @@ class ApiService {
   }
 
   private async request<T>(config: AxiosRequestConfig): Promise<T> {
-    console.log('🔄 API Request:', config.method?.toUpperCase(), config.url, config.data ? config.data : '');
-
     const response = await this.instance.request<ApiSuccessResponse<T>>(config);
-
-    console.log('✅ API Response:', response.status, response.data);
 
     // Check if response follows the standard format
     const apiResponse = response.data as ApiSuccessResponse<T>;
@@ -214,11 +212,7 @@ class ApiService {
 
   // Method for handling paginated responses
   private async requestWithPagination<T>(config: AxiosRequestConfig): Promise<{ data: T; pagination: ApiPagination }> {
-    console.log('🔄 API Request (Paginated):', config.method?.toUpperCase(), config.url, config.data ? config.data : '');
-
     const response = await this.instance.request<ApiSuccessResponse<T>>(config);
-
-    console.log('✅ API Response (Paginated):', response.status, response.data);
 
     const apiResponse = response.data as ApiSuccessResponse<T>;
 

@@ -18,6 +18,7 @@ import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 const { Option } = Select;
 
@@ -258,6 +259,8 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_, record) => renderCampaignActions(record),
     },
   ];
@@ -335,7 +338,7 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1400 }}
+        scroll={{ x: 'max-content' }}
         mobileCard={renderMobileCard}
       />
       <div className="portal-pagination-footer">
@@ -355,22 +358,16 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
         />
       </div>
 
-      {/* View Campaign Modal */}
-      <Modal
+      {/* View Campaign Drawer */}
+      <InspectorDrawer
         title="Campaign Details"
         open={viewModalVisible}
-        onCancel={() => setViewModalVisible(false)}
-        footer={[
-          <Button key="close" onClick={() => setViewModalVisible(false)}>
-            Close
-          </Button>
-        ]}
-        width={800}
+        onClose={() => setViewModalVisible(false)}
       >
         {selectedCampaign && (
-          <Descriptions column={2} bordered>
-            <Descriptions.Item label="Campaign ID" span={2}>
-              {selectedCampaign.campaignId}
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Campaign ID">
+              <span className="portal-code">{selectedCampaign.campaignId}</span>
             </Descriptions.Item>
             <Descriptions.Item label="Tenant">
               {selectedCampaign.tenantName || `ID: ${selectedCampaign.tenantId}`}
@@ -378,18 +375,18 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
             <Descriptions.Item label="User">
               {selectedCampaign.userEmail || `ID: ${selectedCampaign.userId}`}
             </Descriptions.Item>
-            <Descriptions.Item label="Status" span={2}>
+            <Descriptions.Item label="Status">
               <Tag color={getStatusColor(selectedCampaign.status)}>
                 {selectedCampaign.status.toUpperCase()}
               </Tag>
             </Descriptions.Item>
-            <Descriptions.Item label="Name" span={2}>
+            <Descriptions.Item label="Name">
               {selectedCampaign.name}
             </Descriptions.Item>
-            <Descriptions.Item label="Template" span={2}>
+            <Descriptions.Item label="Template">
               {selectedCampaign.template || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="Progress" span={2}>
+            <Descriptions.Item label="Progress">
               {(() => {
                 const successCount = selectedCampaign.successCount || 0;
                 const failedCount = selectedCampaign.failedCount || 0;
@@ -412,7 +409,7 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
                 );
               })()}
             </Descriptions.Item>
-            <Descriptions.Item label="Contact IDs" span={2}>
+            <Descriptions.Item label="Contact IDs">
               {selectedCampaign.contactIds?.length > 0 ? selectedCampaign.contactIds.join(', ') : '-'}
             </Descriptions.Item>
             <Descriptions.Item label="Scheduled At">
@@ -429,7 +426,7 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
             </Descriptions.Item>
           </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
 
       {/* Delete Confirmation Modal */}
       <Modal

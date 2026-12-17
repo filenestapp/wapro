@@ -223,7 +223,7 @@ const ChatView: React.FC = () => {
             loading="lazy"
           />
           {msg.caption && (
-            <div style={{ marginTop: '4px', color: '#111B21', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
+            <div style={{ marginTop: '4px', color: 'var(--portal-text)', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
               {msg.caption}
             </div>
           )}
@@ -231,7 +231,7 @@ const ChatView: React.FC = () => {
       );
     }
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#54656F', marginBottom: '14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--portal-muted)', marginBottom: '14px' }}>
         <FileImageOutlined style={{ fontSize: '20px' }} />
         <span>Image</span>
         {msg.filesize && <span style={{ fontSize: '12px' }}>({(msg.filesize / 1024).toFixed(1)} KB)</span>}
@@ -250,7 +250,7 @@ const ChatView: React.FC = () => {
         alignItems: 'center',
         gap: '6px',
         maxWidth: '280px',
-        color: '#006CFF',
+        color: 'var(--portal-primary-text)',
         fontSize: '14.2px',
         lineHeight: '19px',
         textDecoration: 'none',
@@ -302,22 +302,22 @@ const ChatView: React.FC = () => {
         gap: '10px',
         padding: '8px',
         borderRadius: '6px',
-        backgroundColor: 'rgba(0,0,0,0.04)',
-        color: '#111B21',
+        backgroundColor: 'var(--portal-canvas-soft)',
+        color: 'var(--portal-text)',
         textDecoration: 'none',
         minWidth: '220px',
         maxWidth: '330px',
       }}
       title={body}
     >
-      <div style={{ width: '42px', height: '42px', backgroundColor: '#E8E8E8', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        <FileOutlined style={{ fontSize: '22px', color: '#54656F' }} />
+      <div style={{ width: '42px', height: '42px', backgroundColor: 'var(--portal-border)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FileOutlined style={{ fontSize: '22px', color: 'var(--portal-muted)' }} />
       </div>
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: '14px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {getUrlFileName(body)}
         </div>
-        <div style={{ fontSize: '12px', color: '#667781' }}>
+        <div style={{ fontSize: '12px', color: 'var(--portal-muted)' }}>
           Document
         </div>
       </div>
@@ -364,7 +364,7 @@ const ChatView: React.FC = () => {
     }
 
     return (
-      <span style={{ color: '#111B21', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px' }}>
+      <span style={{ color: 'var(--portal-text)', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px' }}>
         {value || 'No content'}
       </span>
     );
@@ -382,7 +382,7 @@ const ChatView: React.FC = () => {
             preload="metadata"
           />
           {msg.caption && (
-            <div style={{ marginTop: '4px', color: '#111B21', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
+            <div style={{ marginTop: '4px', color: 'var(--portal-text)', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
               {msg.caption}
             </div>
           )}
@@ -398,7 +398,7 @@ const ChatView: React.FC = () => {
           <PlayCircleOutlined style={{ fontSize: '48px', color: '#fff', opacity: 0.8 }} />
         </div>
         {msg.caption && (
-          <div style={{ marginTop: '4px', color: '#111B21', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
+          <div style={{ marginTop: '4px', color: 'var(--portal-text)', fontSize: '14.2px', whiteSpace: 'pre-wrap', lineHeight: '19px', marginBottom: '14px' }}>
             {msg.caption}
           </div>
         )}
@@ -427,18 +427,18 @@ const ChatView: React.FC = () => {
     const seed = msg.id.charCodeAt(0) || 0;
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: '200px', marginBottom: '14px' }}>
-        <PlayCircleOutlined style={{ fontSize: '24px', color: '#075E54', cursor: 'pointer' }} />
+        <PlayCircleOutlined style={{ fontSize: '24px', color: 'var(--portal-primary)', cursor: 'pointer' }} />
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '2px', height: '20px' }}>
           {Array.from({ length: barCount }, (_, i) => (
             <div key={i} style={{
               width: '3px',
               height: `${Math.max(4, ((seed * (i + 1)) % 16) + 4)}px`,
-              backgroundColor: '#8696A0',
+              backgroundColor: 'var(--portal-muted)',
               borderRadius: '1.5px',
             }} />
           ))}
         </div>
-        {duration > 0 && <span style={{ fontSize: '11px', color: '#667781' }}>{durationStr}</span>}
+        {duration > 0 && <span style={{ fontSize: '11px', color: 'var(--portal-muted)' }}>{durationStr}</span>}
       </div>
     );
   };
@@ -448,17 +448,17 @@ const ChatView: React.FC = () => {
     const ext = (msg.mimetype || 'file').split('/').pop()?.toUpperCase() || '';
     return (
       <div
-        style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px', borderRadius: '6px', cursor: 'pointer', backgroundColor: 'rgba(0,0,0,0.04)', marginBottom: '14px' }}
+        style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px', borderRadius: '6px', cursor: 'pointer', backgroundColor: 'var(--portal-canvas-soft)', marginBottom: '14px' }}
         onClick={() => handleMediaClick(msg)}
       >
-        <div style={{ width: '48px', height: '48px', backgroundColor: '#E8E8E8', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <FileOutlined style={{ fontSize: '24px', color: '#54656F' }} />
+        <div style={{ width: '48px', height: '48px', backgroundColor: 'var(--portal-border)', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <FileOutlined style={{ fontSize: '24px', color: 'var(--portal-muted)' }} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: '14px', color: '#111B21', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: '14px', color: 'var(--portal-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {msg.filename || 'Document'}
           </div>
-          <div style={{ fontSize: '12px', color: '#667781' }}>
+          <div style={{ fontSize: '12px', color: 'var(--portal-muted)' }}>
             {ext} {fileSizeStr && ` - ${fileSizeStr}`}
           </div>
         </div>
@@ -467,8 +467,8 @@ const ChatView: React.FC = () => {
   };
 
   const renderContactMessage = (msg: ChatMessage) => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#111B21', marginBottom: '14px' }}>
-      <div style={{ width: '36px', height: '36px', backgroundColor: '#00A884', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--portal-text)', marginBottom: '14px' }}>
+      <div style={{ width: '36px', height: '36px', backgroundColor: 'var(--portal-primary)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <UserAddOutlined style={{ color: '#fff', fontSize: '18px' }} />
       </div>
       <span style={{ whiteSpace: 'pre-wrap' }}>{msg.body || 'Contact'}</span>
@@ -476,8 +476,8 @@ const ChatView: React.FC = () => {
   );
 
   const renderLocationMessage = (msg: ChatMessage) => (
-    <div style={{ color: '#111B21', marginBottom: '14px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#54656F', marginBottom: '4px' }}>
+    <div style={{ color: 'var(--portal-text)', marginBottom: '14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--portal-muted)', marginBottom: '4px' }}>
         <EnvironmentOutlined />
         <span>Location</span>
       </div>
@@ -488,14 +488,14 @@ const ChatView: React.FC = () => {
   );
 
   const renderRevokedMessage = () => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#8696A0', fontStyle: 'italic', marginBottom: '14px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--portal-muted)', fontStyle: 'italic', marginBottom: '14px' }}>
       <DeleteOutlined style={{ fontSize: '14px' }} />
       <span>This message was deleted</span>
     </div>
   );
 
   const renderCiphertextMessage = () => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#8696A0', marginBottom: '14px' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--portal-muted)', marginBottom: '14px' }}>
       <LockOutlined style={{ fontSize: '14px' }} />
       <span>Security code changed</span>
     </div>
@@ -512,17 +512,17 @@ const ChatView: React.FC = () => {
 
     return (
       <div style={{
-        borderLeft: '4px solid #00A884',
-        backgroundColor: 'rgba(0,0,0,0.06)',
+        borderLeft: '4px solid var(--portal-primary)',
+        backgroundColor: 'var(--portal-canvas-soft)',
         borderRadius: '4px',
         padding: '4px 8px',
         marginBottom: '4px',
         maxWidth: '280px',
       }}>
-        <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#00A884', marginBottom: '2px' }}>
+        <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--portal-primary-text)', marginBottom: '2px' }}>
           {quotedMsg.isFromMe ? 'You' : (quotedMsg.pushname || contactName)}
         </div>
-        <div style={{ fontSize: '13px', color: '#667781', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: '13px', color: 'var(--portal-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {quotedMsg.type === 'image' && <span><FileImageOutlined /> Image</span>}
           {quotedMsg.type === 'video' && <span><VideoCameraOutlined /> Video</span>}
           {(quotedMsg.type === 'audio' || quotedMsg.type === 'ptt') && <span><SoundOutlined /> Audio</span>}
@@ -575,12 +575,14 @@ const ChatView: React.FC = () => {
         padding: isFromMe ? '0 12px 0 60px' : '0 60px 0 12px',
       }}>
         <div style={{
-          backgroundColor: isFromMe ? '#DCF8C6' : '#FFFFFF',
+          backgroundColor: isFromMe ? 'var(--portal-primary-soft)' : 'var(--portal-surface)',
+          color: 'var(--portal-text)',
+          border: '1px solid var(--portal-border)',
           padding: '6px 7px 8px 9px',
-          borderRadius: '7.5px',
-          borderTopRightRadius: isFromMe ? '0' : '7.5px',
-          borderTopLeftRadius: isFromMe ? '7.5px' : '0',
-          boxShadow: '0 1px 0.5px rgba(11,20,26,0.13)',
+          borderRadius: '8px',
+          borderTopRightRadius: isFromMe ? '0' : '8px',
+          borderTopLeftRadius: isFromMe ? '8px' : '0',
+          boxShadow: 'var(--portal-shadow-soft)',
           maxWidth: '65%',
           position: 'relative',
           wordBreak: 'break-word',
@@ -588,17 +590,6 @@ const ChatView: React.FC = () => {
         }}
         onClick={msg.isMedia ? () => handleMediaClick(msg) : undefined}
         >
-          {/* Bubble tail */}
-          <span style={{
-            position: 'absolute',
-            top: '0',
-            width: '0',
-            height: '0',
-            ...(isFromMe
-              ? { right: '-8px', borderTop: '8px solid #DCF8C6', borderRight: '8px solid transparent' }
-              : { left: '-8px', borderTop: '8px solid #FFFFFF', borderLeft: '8px solid transparent' }),
-          }} />
-
           {/* Group author name */}
           {isGroupChat && !isFromMe && msg.author && (
             <div style={{ fontSize: '12.5px', fontWeight: 700, color: getAuthorColor(msg.author), marginBottom: '2px' }}>
@@ -608,7 +599,7 @@ const ChatView: React.FC = () => {
 
           {/* Forwarded label */}
           {msg.isForwarded && (
-            <div style={{ fontSize: '12px', color: '#00A884', marginBottom: '2px' }}>
+            <div style={{ fontSize: '12px', color: 'var(--portal-primary-text)', marginBottom: '2px' }}>
               <SendOutlined style={{ fontSize: '10px', marginRight: '4px', transform: 'rotate(180deg)' }} />
               Forwarded
             </div>
@@ -632,7 +623,7 @@ const ChatView: React.FC = () => {
             position: 'relative',
             bottom: '-2px',
           }}>
-            <span style={{ fontSize: '11px', color: '#667781', lineHeight: '15px', letterSpacing: '-0.2px' }}>
+            <span className="portal-tabular-nums" style={{ fontSize: '11px', color: 'var(--portal-muted)', lineHeight: '15px', letterSpacing: '-0.2px' }}>
               {formatTimeOnly(msg.timestamp)}
             </span>
             {isFromMe && renderReadReceipt(msg.ack)}
@@ -780,14 +771,11 @@ const ChatView: React.FC = () => {
     }
   }, [currentPage, hasMore, scrolledToTop, loadMessages]);
 
-  // ---- WhatsApp doodle background ----
-  const doodleBg = `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ece5dd' fill-opacity='0.4'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`;
-
   return (
-    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#ECE5DD' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--portal-canvas)' }}>
       {/* Header */}
       <div style={{
-        backgroundColor: '#075E54',
+        background: 'linear-gradient(135deg, #5B3BEA 0%, #3C20B0 100%)',
         padding: '10px 16px',
         display: 'flex',
         alignItems: 'center',
@@ -804,7 +792,7 @@ const ChatView: React.FC = () => {
           />
           <div style={{
             width: '40px', height: '40px', borderRadius: '50%',
-            backgroundColor: '#25D366', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            backgroundColor: 'rgba(255, 255, 255, 0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
             <UserOutlined style={{ color: '#fff', fontSize: '20px' }} />
           </div>
@@ -812,7 +800,7 @@ const ChatView: React.FC = () => {
             <div style={{ color: '#FFFFFF', fontSize: '16px', fontWeight: 600, lineHeight: '21px' }}>
               {contactName}
             </div>
-            <div style={{ color: '#DCF8C6', fontSize: '13px', lineHeight: '20px' }}>
+            <div style={{ color: '#E5DEFF', fontSize: '13px', lineHeight: '20px' }}>
               <PhoneOutlined style={{ marginRight: '4px', fontSize: '11px' }} />
               {externalId}
             </div>
@@ -838,8 +826,7 @@ const ChatView: React.FC = () => {
           flex: 1,
           overflowY: 'auto',
           padding: '12px 0',
-          backgroundColor: '#ECE5DD',
-          backgroundImage: doodleBg,
+          backgroundColor: 'var(--portal-canvas)',
         }}
         onScroll={handleScroll}
       >
@@ -850,8 +837,9 @@ const ChatView: React.FC = () => {
         ) : messages.length === 0 ? (
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '200px' }}>
             <div style={{
-              backgroundColor: '#FFFFFF', padding: '5px 12px', borderRadius: '7.5px',
-              boxShadow: '0 1px 0.5px rgba(11,20,26,0.13)', fontSize: '12.5px', color: '#54656F',
+              backgroundColor: 'var(--portal-surface)', padding: '5px 12px', borderRadius: '8px',
+              border: '1px solid var(--portal-border)',
+              boxShadow: 'var(--portal-shadow-soft)', fontSize: '12.5px', color: 'var(--portal-muted)',
             }}>
               No messages
             </div>
@@ -873,12 +861,13 @@ const ChatView: React.FC = () => {
                     {showDateSep && (
                       <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0' }}>
                         <span style={{
-                          backgroundColor: '#FFFFFF',
+                          backgroundColor: 'var(--portal-surface)',
                           padding: '5px 12px',
-                          borderRadius: '7.5px',
-                          boxShadow: '0 1px 0.5px rgba(11,20,26,0.13)',
+                          borderRadius: '8px',
+                          border: '1px solid var(--portal-border)',
+                          boxShadow: 'var(--portal-shadow-soft)',
                           fontSize: '12.5px',
-                          color: '#54656F',
+                          color: 'var(--portal-muted)',
                           fontWeight: 500,
                         }}>
                           {getDateLabel(msg.timestamp)}
@@ -895,23 +884,24 @@ const ChatView: React.FC = () => {
         )}
       </div>
 
-      {/* Footer - WhatsApp-style input bar (view-only) */}
+      {/* Footer - View-only input bar */}
       <div style={{
-        backgroundColor: '#F0F2F5',
-        padding: '5px 10px',
+        backgroundColor: 'var(--portal-surface)',
+        padding: '8px 12px',
         display: 'flex',
         alignItems: 'center',
         gap: '8px',
-        borderTop: '1px solid #E9EDEF',
+        borderTop: '1px solid var(--portal-border)',
         flexShrink: 0,
       }}>
         <div style={{
           flex: 1,
-          backgroundColor: '#FFFFFF',
+          backgroundColor: 'var(--portal-canvas-soft)',
+          border: '1px solid var(--portal-border)',
           borderRadius: '8px',
           padding: '9px 12px',
           fontSize: '14px',
-          color: '#8696A0',
+          color: 'var(--portal-muted)',
         }}>
           View-only mode
         </div>

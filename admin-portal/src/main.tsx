@@ -10,8 +10,8 @@ import { IntlProvider } from './i18n';
 import { LocaleProvider, useLocale } from './contexts/LocaleContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { ThemeProvider, usePortalTheme } from './contexts/ThemeContext';
-import './styles.css';
 import './styles/tokens.css';
+import './styles.css';
 import './styles/portal.css';
 
 const Root: React.FC = () => {
@@ -26,16 +26,22 @@ const Root: React.FC = () => {
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: '#2563EB',
-          colorInfo: '#2563EB',
-          colorSuccess: '#0F766E',
-          colorWarning: '#F97316',
-          borderRadius: 18,
-          fontFamily: '"Work Sans", "Segoe UI", sans-serif',
-          colorBgLayout: isDark ? '#0B1120' : '#F6F8FB',
-          colorBgContainer: isDark ? '#111827' : '#FFFFFF',
-          colorBorder: isDark ? '#253044' : '#DBE3EF',
-          colorText: isDark ? '#E5ECF7' : '#102033',
+          colorPrimary: isDark ? '#7C63F7' : '#5B3BEA',
+          colorLink: isDark ? '#B9A8FF' : '#5B3BEA',
+          colorInfo: isDark ? '#7C63F7' : '#5B3BEA',
+          colorSuccess: isDark ? '#34D399' : '#16A34A',
+          colorWarning: isDark ? '#FBBF24' : '#D97706',
+          colorError: isDark ? '#F87171' : '#DC2626',
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          fontFamily: "'Onest', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif",
+          fontFamilyCode: "'Fira Code', ui-monospace, monospace",
+          colorBgLayout: isDark ? '#111827' : '#FAF9FF',
+          colorBgContainer: isDark ? '#1F2937' : '#FFFFFF',
+          colorBgElevated: isDark ? '#273244' : '#FFFFFF',
+          colorBorder: isDark ? '#374151' : '#E8E6F2',
+          colorText: isDark ? '#F9FAFB' : '#16132B',
+          colorTextSecondary: isDark ? '#D1D5DB' : '#46435C',
         },
       }}
     >

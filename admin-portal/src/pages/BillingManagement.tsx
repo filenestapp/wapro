@@ -1,19 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Col, Empty, Progress, Row, Segmented, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Col, InputNumber, Progress, Row, Segmented, Select, Skeleton, Space, Tag, Typography } from 'antd';
 import { CheckOutlined, CreditCardOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import apiService, { type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
+import EmptyState from '../components/portal/EmptyState';
 import { findPlan, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog } from '../config/billingPlans';
 
 const { Text, Title } = Typography;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const BUSINESS_BASE_SEATS = 3;
 
 const statusPresentation: Record<string, { color: string; label: string }> = {
   active: { color: 'green', label: 'Active' },
-  trialing: { color: 'blue', label: 'Trial' },
+  trialing: { color: 'purple', label: 'Trial' },
   past_due: { color: 'orange', label: 'Past due' },
   unpaid: { color: 'red', label: 'Unpaid' },
   canceled: { color: 'default', label: 'Canceled' },
@@ -21,7 +23,7 @@ const statusPresentation: Record<string, { color: string; label: string }> = {
   incomplete_expired: { color: 'default', label: 'Expired' },
 };
 
-const planTagColor: Record<string, string> = { free: 'default', pro: 'blue', business: 'purple' };
+const planTagColor: Record<string, string> = { free: 'default', pro: 'purple', business: 'geekblue' };
 
 const formatDate = (value?: string | null) => {
   if (!value) return null;
@@ -38,6 +40,15 @@ const trialDaysLeft = (trialEndsAt?: string | null) => {
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
+const formatStorageMb = (mb: number) => {
+  if (!Number.isFinite(mb) || mb <= 0) return '0 MB';
+  if (mb >= 1024) {
+    const gb = mb / 1024;
+    return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
+  }
+  return `${Math.round(mb)} MB`;
+};
+
 const BillingManagement: React.FC = () => {
   const { isSuperAdmin, user, hasPermission } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -47,6 +58,7 @@ const BillingManagement: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>(() => parseBillingInterval(searchParams.get('interval')));
+  const [businessExtraSeats, setBusinessExtraSeats] = useState<number>(0);
   const [tenants, setTenants] = useState<{ id: number; name: string }[]>([]);
   const [tenantId, setTenantId] = useState<number | undefined>(undefined);
 
@@ -98,11 +110,12 @@ const BillingManagement: React.FC = () => {
   const startCheckout = async (planCode: PaidPlanCode) => {
     setActionError(null);
     setPendingAction(`checkout:${planCode}`);
+    const quantity = planCode === 'business' ? 1 + Math.max(0, businessExtraSeats) : 1;
     try {
       const { checkoutUrl } = await apiService.createBillingCheckoutSession({
         planCode,
         interval: billingInterval,
-        quantity: 1,
+        quantity,
         successUrl: billingUrl('?checkout=success'),
         cancelUrl: billingUrl('?checkout=canceled'),
       });
@@ -132,6 +145,13 @@ const BillingManagement: React.FC = () => {
   const status = subscription ? statusPresentation[subscription.status] || { color: 'default', label: subscription.status } : null;
   const requestedPlanEntry = requestedPlan ? findPlan(requestedPlan) : undefined;
 
+  const storageLimitMb = subscription?.storageLimitMb ?? 0;
+  const storageUsedMb = typeof subscription?.storageUsedMb === 'number'
+    ? subscription.storageUsedMb
+    : typeof subscription?.storageUsedBytes === 'number'
+      ? Math.round((subscription.storageUsedBytes / (1024 * 1024)) * 10) / 10
+      : null;
+
   const scopeLabel = useMemo(() => {
     if (isSuperAdmin) return tenantId ? tenants.find(t => t.id === tenantId)?.name || `Tenant #${tenantId}` : undefined;
     return user?.tenantName || user?.tenantCode;
@@ -157,24 +177,56 @@ const BillingManagement: React.FC = () => {
       );
     }
     return (
-      <Button
-        block
-        type="primary"
-        onClick={() => startCheckout(planCode as PaidPlanCode)}
-        loading={pendingAction === `checkout:${planCode}`}
-        disabled={!!pendingAction}
-      >
-        Upgrade to {findPlan(planCode)?.name}
-      </Button>
+      <Space direction="vertical" size="small" style={{ width: '100%' }}>
+        {planCode === 'business' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '8px 10px',
+              borderRadius: 'var(--portal-radius-sm)',
+              background: 'var(--portal-canvas-soft)',
+              border: '1px solid var(--portal-border)',
+            }}
+          >
+            <div>
+              <Text strong style={{ fontSize: 13 }}>Extra seats</Text>
+              <div className="portal-tabular-nums" style={{ fontSize: 12, color: 'var(--portal-muted)' }}>
+                Total: {BUSINESS_BASE_SEATS + businessExtraSeats} seats
+              </div>
+            </div>
+            <InputNumber
+              min={0}
+              max={50}
+              precision={0}
+              size="small"
+              aria-label="Business extra seats"
+              value={businessExtraSeats}
+              onChange={(value) => setBusinessExtraSeats(Math.max(0, Math.floor(Number(value) || 0)))}
+            />
+          </div>
+        )}
+        <Button
+          block
+          type="primary"
+          onClick={() => startCheckout(planCode as PaidPlanCode)}
+          loading={pendingAction === `checkout:${planCode}`}
+          disabled={!!pendingAction}
+        >
+          Upgrade to {findPlan(planCode)?.name}
+        </Button>
+      </Space>
     );
   };
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow={isSuperAdmin ? 'Platform Control' : 'Workspace'}
         title="Billing"
-        description="Your plan, usage, and invoices."
+        description={isSuperAdmin ? 'Inspect tenant plans, seat quotas, AI credits, and storage limits.' : 'Your plan, usage, and invoices.'}
         scopeLabel={scopeLabel}
         actions={
           <>
@@ -263,7 +315,7 @@ const BillingManagement: React.FC = () => {
         ) : subscription ? (
           <Card className="portal-card">
             <Row gutter={[24, 24]}>
-              <Col xs={24} md={8}>
+              <Col xs={24} sm={12} lg={6}>
                 <Text type="secondary">Current plan</Text>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                   <Title level={3} style={{ margin: 0 }}>{subscription.planName || findPlan(currentPlanCode)?.name}</Title>
@@ -272,7 +324,7 @@ const BillingManagement: React.FC = () => {
                 </div>
                 <Space direction="vertical" size={2} style={{ marginTop: 8 }}>
                   {daysLeft !== null && (
-                    <Text strong>
+                    <Text strong className="portal-tabular-nums">
                       {daysLeft === 0 ? 'Trial ends today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left in trial`}
                       {formatDate(subscription.trialEndsAt) && ` (ends ${formatDate(subscription.trialEndsAt)})`}
                     </Text>
@@ -281,16 +333,16 @@ const BillingManagement: React.FC = () => {
                     <Text type="secondary">Billed {subscription.billingInterval === 'year' ? 'yearly' : 'monthly'}</Text>
                   )}
                   {formatDate(subscription.currentPeriodEnd) && (
-                    <Text type="secondary">
+                    <Text type="secondary" className="portal-tabular-nums">
                       {subscription.cancelAtPeriodEnd ? 'Cancels on ' : 'Renews on '}
                       {formatDate(subscription.currentPeriodEnd)}
                     </Text>
                   )}
                 </Space>
               </Col>
-              <Col xs={24} md={8}>
+              <Col xs={24} sm={12} lg={6}>
                 <Text type="secondary">WhatsApp seats</Text>
-                <Title level={3} style={{ margin: '8px 0 4px' }}>
+                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
                   {subscription.seatsUsed} / {subscription.seatLimit}
                 </Title>
                 <Progress
@@ -299,9 +351,9 @@ const BillingManagement: React.FC = () => {
                   showInfo={false}
                 />
               </Col>
-              <Col xs={24} md={8}>
+              <Col xs={24} sm={12} lg={6}>
                 <Text type="secondary">AI credits this month</Text>
-                <Title level={3} style={{ margin: '8px 0 4px' }}>
+                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
                   {subscription.aiCreditsUsed.toLocaleString()} / {subscription.aiCreditsLimit.toLocaleString()}
                 </Title>
                 <Progress
@@ -309,14 +361,39 @@ const BillingManagement: React.FC = () => {
                   status={subscription.aiCreditsRemaining <= 0 ? 'exception' : 'normal'}
                   showInfo={false}
                 />
-                <Text type="secondary">{subscription.aiCreditsRemaining.toLocaleString()} credits remaining</Text>
+                <Text type="secondary" className="portal-tabular-nums">
+                  {subscription.aiCreditsRemaining.toLocaleString()} credits remaining
+                </Text>
+              </Col>
+              <Col xs={24} sm={12} lg={6}>
+                <Text type="secondary">Cloud storage</Text>
+                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
+                  {storageUsedMb !== null
+                    ? `${formatStorageMb(storageUsedMb)} / ${formatStorageMb(storageLimitMb)}`
+                    : formatStorageMb(storageLimitMb)}
+                </Title>
+                <Progress
+                  percent={storageUsedMb !== null ? percent(storageUsedMb, storageLimitMb) : 0}
+                  status={storageUsedMb !== null && storageLimitMb > 0 && storageUsedMb >= storageLimitMb ? 'exception' : 'normal'}
+                  showInfo={false}
+                />
+                <Text type="secondary" className="portal-tabular-nums">
+                  {storageUsedMb !== null
+                    ? `${percent(storageUsedMb, storageLimitMb)}% of ${formatStorageMb(storageLimitMb)} used`
+                    : `Quota limit: ${formatStorageMb(storageLimitMb)}`}
+                </Text>
               </Col>
             </Row>
           </Card>
         ) : !loadError ? (
-          <Card className="portal-card">
-            <Empty description={isSuperAdmin ? 'Select a tenant to view its subscription.' : 'No subscription details available.'} />
-          </Card>
+          <EmptyState
+            title={isSuperAdmin ? 'Select a tenant to inspect billing' : 'No subscription details available'}
+            description={isSuperAdmin
+              ? 'Choose a tenant from the selector above to inspect its plan, seat quota, AI credits, and storage limit.'
+              : 'We could not find an active subscription snapshot for this workspace.'}
+            actionLabel={!isSuperAdmin ? 'Refresh' : undefined}
+            onAction={!isSuperAdmin ? loadSubscription : undefined}
+          />
         ) : null}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
@@ -340,16 +417,16 @@ const BillingManagement: React.FC = () => {
               <Col xs={24} md={8} key={plan.code}>
                 <Card
                   className="portal-card"
-                  style={{ height: '100%', borderColor: isCurrent || isRequested ? '#2563EB' : undefined }}
+                  style={{ height: '100%', borderColor: isCurrent || isRequested ? 'var(--portal-primary)' : undefined }}
                   styles={{ body: { display: 'flex', flexDirection: 'column', gap: 12, height: '100%' } }}
                 >
                   <Space align="center" wrap>
                     <Title level={4} style={{ margin: 0 }}>{plan.name}</Title>
-                    {isCurrent && <Tag color="blue">Current</Tag>}
+                    {isCurrent && <Tag color="purple">Current</Tag>}
                   </Space>
                   <Text type="secondary">{plan.tagline}</Text>
                   <div>
-                    <span style={{ fontSize: 32, fontWeight: 600 }}>{price.amount}</span>
+                    <span className="portal-tabular-nums" style={{ fontSize: 32, fontWeight: 600 }}>{price.amount}</span>
                     <Text type="secondary">{price.suffix}</Text>
                   </div>
                   <ul style={{ paddingInlineStart: 18, margin: 0, flex: 1 }}>

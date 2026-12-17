@@ -12,7 +12,7 @@ import {
   Tag,
   message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -61,6 +61,9 @@ const AdminUserManagement: React.FC = () => {
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'global' | 'tenant'>('all');
   const createIsSuperAdmin = Form.useWatch('isSuperAdmin', createForm) ?? false;
   const editIsSuperAdmin = Form.useWatch('isSuperAdmin', editForm) ?? false;
   const createTenantId = Form.useWatch('tenantId', createForm);
@@ -247,6 +250,54 @@ const AdminUserManagement: React.FC = () => {
     </Space>
   );
 
+  const filteredUsers = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    return users.filter((record) => {
+      if (statusFilter === 'active' && !record.isActive) return false;
+      if (statusFilter === 'inactive' && record.isActive) return false;
+      if (scopeFilter === 'global' && !record.isSuperAdmin) return false;
+      if (scopeFilter === 'tenant' && record.isSuperAdmin) return false;
+      if (!query) return true;
+      return [record.username, record.email, record.displayName, record.role, record.tenantName, record.tenantCode]
+        .some((field) => String(field || '').toLowerCase().includes(query));
+    });
+  }, [users, searchText, statusFilter, scopeFilter]);
+
+  const filterControls = (
+    <>
+      <Input
+        prefix={<SearchOutlined />}
+        placeholder="Search username, email, or name..."
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        style={{ width: 260 }}
+        allowClear
+      />
+      <Select
+        value={statusFilter}
+        onChange={setStatusFilter}
+        style={{ width: 140 }}
+        options={[
+          { label: 'All statuses', value: 'all' },
+          { label: 'Active', value: 'active' },
+          { label: 'Inactive', value: 'inactive' },
+        ]}
+      />
+      {isSuperAdmin && (
+        <Select
+          value={scopeFilter}
+          onChange={setScopeFilter}
+          style={{ width: 150 }}
+          options={[
+            { label: 'All scopes', value: 'all' },
+            { label: 'Super Admin', value: 'global' },
+            { label: 'Tenant Scoped', value: 'tenant' },
+          ]}
+        />
+      )}
+    </>
+  );
+
   const columns = [
     {
       title: 'Scope',
@@ -298,6 +349,8 @@ const AdminUserManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_: unknown, record: AdminUser) => renderUserActions(record),
     },
   ];
@@ -316,13 +369,14 @@ const AdminUserManagement: React.FC = () => {
         )}
       />
       <FilterToolbar
-        controls={<span style={{ color: 'var(--portal-muted)' }}>Review identity, tenant scope, role, and last login activity.</span>}
+        controls={filterControls}
+        mobileControls={filterControls}
         actions={<Button icon={<ReloadOutlined />} onClick={loadUsers} loading={loading}>Refresh</Button>}
       />
       <DataTableFrame
         rowKey="id"
         columns={columns}
-        dataSource={users}
+        dataSource={filteredUsers}
         loading={loading}
         pagination={false}
         mobileCard={(record: AdminUser) => (

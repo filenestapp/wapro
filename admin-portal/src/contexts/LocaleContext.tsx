@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 interface LocaleContextValue {
   locale: string;
@@ -9,6 +9,10 @@ const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 
 export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [locale, setLocale] = useState('en');
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const value = useMemo(() => ({ locale, setLocale }), [locale]);
 

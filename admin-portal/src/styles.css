@@ -1,45 +1,15 @@
 @import "antd/dist/reset.css";
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Work+Sans:wght@400;500;600;700&display=swap');
-
-:root {
-  --portal-bg: #f4f7fb;
-  --portal-surface: rgba(255, 255, 255, 0.88);
-  --portal-surface-strong: #ffffff;
-  --portal-border: rgba(148, 163, 184, 0.28);
-  --portal-text: #0f172a;
-  --portal-text-muted: #475569;
-  --portal-primary: #2563eb;
-  --portal-primary-soft: rgba(37, 99, 235, 0.12);
-  --portal-accent: #f97316;
-  --portal-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
-  --portal-scrollbar-track: transparent;
-  --portal-scrollbar-thumb: #c7d0dc;
-  --portal-scrollbar-thumb-hover: #94a3b8;
-  --portal-scrollbar-corner: transparent;
-}
-
-[data-portal-theme="light"] {
-  --portal-scrollbar-track: transparent;
-  --portal-scrollbar-thumb: #c7d0dc;
-  --portal-scrollbar-thumb-hover: #94a3b8;
-  --portal-scrollbar-corner: transparent;
-}
-
-[data-portal-theme="dark"] {
-  --portal-scrollbar-track: #111827;
-  --portal-scrollbar-thumb: #334155;
-  --portal-scrollbar-thumb-hover: #64748b;
-  --portal-scrollbar-corner: #111827;
-}
 
 body {
   margin: 0;
-  font-family: "Work Sans", "Segoe UI", sans-serif;
-  background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 34%),
-    radial-gradient(circle at right 15%, rgba(249, 115, 22, 0.12), transparent 24%),
-    linear-gradient(180deg, #f8fbff 0%, #f4f7fb 100%);
+  font-family: var(--portal-font-body);
+  background: var(--portal-canvas);
   color: var(--portal-text);
+}
+
+::selection {
+  background: #E5DEFF;
+  color: #16132B;
 }
 
 * {
@@ -79,17 +49,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.portal-shell {
-  min-height: 100vh;
-  background: transparent;
-}
-
-.portal-sidebar.ant-layout-sider {
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(18px);
-  border-right: 1px solid var(--portal-border);
+  background: var(--portal-canvas);
 }
 
 .portal-brand {
@@ -97,8 +57,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-height: 84px;
-  padding: 22px 18px 16px;
+  min-height: 76px;
+  padding: 20px 18px 14px;
 }
 
 .portal-brand__identity {
@@ -112,55 +72,51 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #2563eb 0%, #0f172a 100%);
-  color: #fff;
-  font-family: "Outfit", sans-serif;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #5B3BEA 0%, #3C20B0 100%);
+  color: #FFFFFF;
+  font-family: var(--portal-font-heading);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
 }
 
 .portal-brand__eyebrow {
   display: block;
-  color: var(--portal-muted, var(--portal-text-muted));
+  color: var(--portal-muted);
   text-transform: uppercase;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.portal-brand__title.ant-typography {
-  margin: 2px 0 0;
-  font-family: "Outfit", sans-serif;
 }
 
 .portal-sidebar-toggle.ant-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--portal-muted, #8a8a8a);
+  color: var(--portal-muted);
   transition: background-color 180ms ease, color 180ms ease;
 }
 
 .portal-sidebar-toggle.ant-btn .anticon,
 .portal-sidebar-toggle.ant-btn svg {
-  font-size: 22px;
-  width: 22px;
-  height: 22px;
+  font-size: 20px;
+  width: 20px;
+  height: 20px;
 }
 
 .portal-sidebar-toggle.ant-btn:hover,
 .portal-sidebar-toggle.ant-btn:focus-visible {
-  background: var(--portal-primary-soft, rgba(15, 23, 42, 0.06));
-  color: var(--portal-primary, #555);
+  background: var(--portal-primary-soft);
+  color: var(--portal-primary);
 }
 
 .ant-layout-sider-collapsed .portal-brand {
@@ -171,9 +127,9 @@ body {
 }
 
 .ant-layout-sider-collapsed .portal-sidebar-toggle.ant-btn {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
 }
 
 .portal-menu.ant-menu {
@@ -182,50 +138,13 @@ body {
   padding: 0 12px 16px;
 }
 
-.portal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 28px 32px 10px;
-}
-
-.portal-header__title.ant-typography {
-  margin: 0;
-  font-family: "Outfit", sans-serif;
-}
-
-.portal-header__subtitle {
-  color: var(--portal-text-muted);
-}
-
-.portal-header__actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.portal-content {
-  padding: 0 32px 32px;
-  background: transparent;
-}
-
-.portal-page-card {
-  border-radius: 28px;
-  border: 1px solid var(--portal-border);
-  background: var(--portal-surface-strong);
-  box-shadow: var(--portal-shadow);
-  padding: 8px;
-}
-
 .portal-scope-pill,
 .portal-user-pill {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  border-radius: 999px;
+  border-radius: var(--portal-radius-sm);
   background: var(--portal-surface);
   border: 1px solid var(--portal-border);
   cursor: pointer;
@@ -234,6 +153,7 @@ body {
 .portal-user-pill__name {
   font-weight: 600;
   line-height: 1.15;
+  color: var(--portal-text);
 }
 
 .portal-user-pill__meta {
@@ -249,17 +169,25 @@ body {
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(circle at 22% 18%, rgba(37, 99, 235, 0.16), transparent 34%),
-    radial-gradient(circle at 76% 74%, rgba(14, 165, 233, 0.14), transparent 30%),
-    linear-gradient(135deg, #f8fafc 0%, #eef4ff 100%);
+    radial-gradient(circle at 20% 18%, rgba(91, 59, 234, 0.14), transparent 36%),
+    radial-gradient(circle at 80% 78%, rgba(124, 99, 247, 0.12), transparent 32%),
+    var(--portal-canvas);
+}
+
+[data-portal-theme="dark"] .auth-page {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(124, 99, 247, 0.2), transparent 38%),
+    radial-gradient(circle at 80% 78%, rgba(91, 59, 234, 0.16), transparent 34%),
+    var(--portal-canvas);
 }
 
 .auth-page__panel {
   width: min(100%, 440px);
-  border-radius: 28px;
+  border-radius: var(--portal-radius-lg);
   border: 1px solid var(--portal-border);
   box-shadow: var(--portal-shadow);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--portal-surface);
+  color: var(--portal-text);
   backdrop-filter: blur(18px);
   padding: 34px;
 }
@@ -273,17 +201,17 @@ body {
 }
 
 .auth-page__brand-mark {
-  width: 56px;
-  height: 56px;
-  border-radius: 18px;
-  background: linear-gradient(135deg, #0f2f77 0%, #1d4ed8 100%);
-  color: #fff;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #5B3BEA 0%, #3C20B0 100%);
+  color: #FFFFFF;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: "Outfit", sans-serif;
+  font-family: var(--portal-font-heading);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 
 @media (max-width: 1100px) {
@@ -293,19 +221,6 @@ body {
 }
 
 @media (max-width: 900px) {
-  .portal-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .portal-content {
-    padding: 0 16px 16px;
-  }
-
-  .portal-header {
-    padding: 20px 16px 10px;
-  }
-
   .auth-page {
     padding: 16px;
   }

@@ -52,14 +52,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, []);
 
   const checkAuth = async () => {
-    console.log('🔍 Checking authentication...');
     try {
       const result = await apiService.me();
-      console.log('✅ Auth check successful:', result.user);
       setUser(result.user);
       setPermissions(result.permissions);
     } catch (error) {
-      console.log('❌ Auth check failed, clearing token');
       // Token is invalid, clear it
       apiService.clearAuth();
       setUser(null);
@@ -70,9 +67,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   const login = async (username: string, password: string, tenantCode?: string) => {
-    console.log('🔐 AuthContext login for:', username);
     const result = await apiService.login({ username, password, tenantCode });
-    console.log('✅ AuthContext login successful, setting user:', result.user);
     apiService.setAuthToken(result.token);
     setUser(result.user);
     setPermissions(result.permissions);

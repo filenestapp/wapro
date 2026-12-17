@@ -350,7 +350,7 @@ const APIKeyManagement: React.FC = () => {
       render: (_: string, record: APIKey) => (
         <div>
           <strong>{record.name}</strong>
-          <div style={{ fontSize: 12, color: '#667085' }}>{record.keyPrefix}...</div>
+          <div style={{ fontSize: 12, color: 'var(--portal-muted)' }}>{record.keyPrefix}...</div>
         </div>
       ),
     },
@@ -393,6 +393,8 @@ const APIKeyManagement: React.FC = () => {
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_: unknown, record: APIKey) => renderAPIKeyActions(record),
     },
   ];
@@ -473,7 +475,7 @@ const APIKeyManagement: React.FC = () => {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                               <span style={{ fontWeight: 600 }}>{group.displayName}</span>
                               <Space onClick={(event) => event.stopPropagation()}>
-                                <Tag color={selectedInGroup > 0 ? 'blue' : 'default'}>{selectedInGroup}/{group.permissions.length}</Tag>
+                                <Tag color={selectedInGroup > 0 ? 'purple' : 'default'}>{selectedInGroup}/{group.permissions.length}</Tag>
                                 <Button size="small" type={allGroupSelected ? 'default' : 'primary'} onClick={() => handleTogglePermissionGroup(group, form)}>
                                   {allGroupSelected ? 'Deselect Group' : 'Select Group'}
                                 </Button>

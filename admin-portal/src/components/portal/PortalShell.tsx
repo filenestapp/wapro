@@ -187,7 +187,7 @@ const PortalShell: React.FC<PortalShellProps> = ({
           {!compact && (
             <>
               <span>{mode === 'control' ? 'Control' : 'Workspace'}</span>
-              <Tag color={mode === 'control' ? 'gold' : 'blue'}>{scopeLabel}</Tag>
+              <Tag color={mode === 'control' ? 'gold' : 'purple'}>{scopeLabel}</Tag>
             </>
           )}
         </div>

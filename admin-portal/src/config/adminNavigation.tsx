@@ -91,7 +91,7 @@ export const adminNavigation: PortalNavSection[] = [
   {
     key: 'plan-billing',
     label: 'Billing',
-    mode: 'workspace',
+    mode: 'both',
     icon: <CreditCardOutlined />,
     children: [
       { key: 'billing', label: 'Billing', shortLabel: 'Billing', description: 'Plan, usage, and invoices for this workspace.', icon: <CreditCardOutlined /> },
@@ -131,19 +131,32 @@ export const adminNavigation: PortalNavSection[] = [
   },
 ];
 
-export const pageMeta: Record<PortalRouteKey, PortalPageMeta> = Object.fromEntries(
-  adminNavigation.flatMap((section) =>
-    section.children.map((item) => [
-      item.key,
-      {
-        key: item.key,
-        title: item.label,
-        eyebrow: section.label,
-        description: item.description,
-      },
-    ]),
-  ),
-) as Record<PortalRouteKey, PortalPageMeta>;
+const buildPageMeta = (): Record<PortalRouteKey, PortalPageMeta> => {
+  const entries = new Map<PortalRouteKey, PortalPageMeta>();
+  for (const section of adminNavigation) {
+    for (const item of section.children) {
+      if (!entries.has(item.key)) {
+        entries.set(item.key, {
+          key: item.key,
+          title: item.label,
+          eyebrow: section.label,
+          description: item.description,
+        });
+      }
+    }
+  }
+  if (!entries.has('swagger')) {
+    entries.set('swagger', {
+      key: 'swagger',
+      title: 'API Explorer',
+      eyebrow: 'Developer Access',
+      description: 'Inspect OpenAPI endpoints and schemas.',
+    });
+  }
+  return Object.fromEntries(entries) as Record<PortalRouteKey, PortalPageMeta>;
+};
+
+export const pageMeta: Record<PortalRouteKey, PortalPageMeta> = buildPageMeta();
 
 const portalRouteKeySet = new Set<PortalRouteKey>(
   adminNavigation.flatMap((section) => section.children.map((item) => item.key)),

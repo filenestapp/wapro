@@ -21,17 +21,14 @@ const LoginPage: React.FC = () => {
   const { login } = useAuth();
 
   const handleSubmit = async (values: LoginFormValues) => {
-    console.log('🔐 Login attempt:', values.username);
     setLoading(true);
     setError(null);
 
     try {
       await login(values.username, values.password, values.tenantCode?.trim() || undefined);
-      console.log('✅ Login successful, redirecting to dashboard');
       // Navigate to dashboard after successful login
       navigate('/dashboard');
     } catch (err: any) {
-      console.error('❌ Login failed:', err);
       setError(err.message || 'Login failed');
     } finally {
       setLoading(false);
@@ -76,11 +73,11 @@ const LoginPage: React.FC = () => {
           >
             <Form.Item
               name="tenantCode"
-              label="Tenant Code"
+              label={intl.formatMessage({ id: 'login.tenantCode', defaultMessage: 'Tenant Code' })}
             >
               <Input
                 prefix={<ApartmentOutlined />}
-                placeholder="例如：acme-sg"
+                placeholder={intl.formatMessage({ id: 'login.tenantCode.placeholder', defaultMessage: 'e.g. acme-sg' })}
                 size="large"
               />
             </Form.Item>

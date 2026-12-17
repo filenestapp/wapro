@@ -17,6 +17,7 @@ import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import StatusBadge from '../components/portal/StatusBadge';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
 
 const { Option } = Select;
 
@@ -185,6 +186,8 @@ const MessageManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
     {
       title: 'Actions',
       key: 'actions',
+      fixed: 'right' as const,
+      width: 110,
       render: (_, record) => renderMessageActions(record),
     },
   ];
@@ -250,7 +253,7 @@ const MessageManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 1200 }}
+        scroll={{ x: 'max-content' }}
         mobileCard={renderMobileCard}
       />
       <div className="portal-pagination-footer">
@@ -270,22 +273,16 @@ const MessageManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         />
       </div>
 
-      {/* View Message Modal */}
-      <Modal
+      {/* View Message Drawer */}
+      <InspectorDrawer
         title="Message Template Details"
         open={viewModalVisible}
-        onCancel={() => setViewModalVisible(false)}
-        footer={[
-          <Button key="close" onClick={() => setViewModalVisible(false)}>
-            Close
-          </Button>
-        ]}
-        width={800}
+        onClose={() => setViewModalVisible(false)}
       >
         {selectedMessage && (
-          <Descriptions column={2} bordered>
-            <Descriptions.Item label="Message ID" span={2}>
-              {selectedMessage.messageId}
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="Message ID">
+              <span className="portal-code">{selectedMessage.messageId}</span>
             </Descriptions.Item>
             <Descriptions.Item label="Tenant">
               {selectedMessage.tenantName || `ID: ${selectedMessage.tenantId}`}
@@ -299,13 +296,13 @@ const MessageManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
             <Descriptions.Item label="Status">
               {renderStatus(selectedMessage)}
             </Descriptions.Item>
-            <Descriptions.Item label="Subject" span={2}>
+            <Descriptions.Item label="Subject">
               {selectedMessage.subject || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="Template" span={2}>
+            <Descriptions.Item label="Template">
               {selectedMessage.template || '-'}
             </Descriptions.Item>
-            <Descriptions.Item label="Content" span={2}>
+            <Descriptions.Item label="Content">
               {selectedMessage.content || '-'}
             </Descriptions.Item>
             <Descriptions.Item label="Created">
@@ -316,7 +313,7 @@ const MessageManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
             </Descriptions.Item>
           </Descriptions>
         )}
-      </Modal>
+      </InspectorDrawer>
 
       {/* Delete Confirmation Modal */}
       <Modal

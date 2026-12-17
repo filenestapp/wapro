@@ -61,10 +61,10 @@ const RegisterPage: React.FC = () => {
               Create your WAPro workspace
             </Title>
             <Text type="secondary">
-              Start on the Free plan. You can upgrade at any time.
+              Includes a 14-day Pro trial on new workspaces. Switch or upgrade anytime.
             </Text>
             {selectedPlan && (
-              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+              <Tag color="purple" style={{ marginInlineEnd: 0 }}>
                 Selected plan: {selectedPlan.name} ({interval === 'year' ? 'yearly' : 'monthly'})
               </Tag>
             )}
