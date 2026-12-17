@@ -1305,3 +1305,20 @@ func TestGoogleLinkSignsWithTheLinkedSnapshotNotALaterReset(t *testing.T) {
 		t.Fatalf("no admin session may be issued across the reset: token=%q sessions=%v", res.AdminToken, f.identity.sessions)
 	}
 }
+
+func TestValidGoogleSubjectBoundaries(t *testing.T) {
+	cases := map[string]bool{
+		"":                       false,
+		"1234567890":             true,
+		strings.Repeat("9", 255): true,
+		strings.Repeat("9", 256): false,
+		"12 34":                  false,
+		"1234\t":                 false,
+		"12\u00e934":             false,
+	}
+	for sub, want := range cases {
+		if got := validGoogleSubject(sub); got != want {
+			t.Errorf("validGoogleSubject(%q) = %v, want %v", sub, got, want)
+		}
+	}
+}

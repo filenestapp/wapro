@@ -273,6 +273,10 @@ func (r *authIdentityRepository) FindUserByGoogleSub(ctx context.Context, sub st
 	if err != nil {
 		return nil, err
 	}
+	// utf8mb4_bin pads trailing spaces when comparing: require a byte-for-byte match.
+	if user.GoogleSub == nil || *user.GoogleSub != sub {
+		return nil, nil
+	}
 	return &user, nil
 }
 
