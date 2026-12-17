@@ -200,6 +200,7 @@ const BulkMessage = () => {
   );
 
   const {
+    customTags,
     tagColors,
     loadCustomTags,
   } = tagsHook;
@@ -303,10 +304,6 @@ const BulkMessage = () => {
     selectedTags,
     selectedLabels,
     selectedBirthdayFilter,
-    enableCedFilter,
-    setEnableCedFilter,
-    cedFilterDays,
-    setCedFilterDays,
     isTagsFilterExpanded,
     isLabelsFilterExpanded,
     isBirthdayFilterExpanded,
@@ -316,7 +313,6 @@ const BulkMessage = () => {
     setIsTagsFilterExpanded,
     setIsLabelsFilterExpanded,
     setIsBirthdayFilterExpanded,
-    availableLabels,
     filteredContacts,
     paginatedContacts,
     contactPage,
@@ -1535,8 +1531,9 @@ const BulkMessage = () => {
                 groups={groups}
                 paginatedContacts={paginatedContacts}
                 selectedContacts={selectedContacts}
+                savedTags={customTags}
                 availableTags={availableTags}
-                availableLabels={availableLabels}
+                whatsappLabels={whatsappLabels}
                 tagColors={tagColors}
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
@@ -1545,14 +1542,10 @@ const BulkMessage = () => {
                 selectedTags={selectedTags}
                 selectedLabels={selectedLabels}
                 selectedBirthdayFilter={selectedBirthdayFilter}
-                enableCedFilter={enableCedFilter}
-                cedFilterDays={cedFilterDays}
                 showSelectedOnly={showSelectedOnly}
                 onTagsChange={setSelectedTags}
                 onLabelsChange={setSelectedLabels}
                 onBirthdayFilterChange={setSelectedBirthdayFilter}
-                onEnableCedFilterChange={setEnableCedFilter}
-                onCedFilterDaysChange={setCedFilterDays}
                 onShowSelectedOnlyChange={setShowSelectedOnly}
                 isTagsFilterExpanded={isTagsFilterExpanded}
                 isLabelsFilterExpanded={isLabelsFilterExpanded}

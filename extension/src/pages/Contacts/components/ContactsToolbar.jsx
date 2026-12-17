@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Search, SlidersHorizontal, Tag } from 'lucide-react';
 import { countActiveFilters } from '../contactsModel';
 
 const CED_DAY_OPTIONS = [7, 30, 60, 90, 180];
@@ -16,6 +16,28 @@ const Chip = ({ active, onClick, children }) => (
     }`}
   >
     {children}
+  </button>
+);
+
+/** A WhatsApp label filter pill with the label's colour dot and contact count. */
+const LabelPill = ({ label, active, count, onClick }) => (
+  <button
+    type="button"
+    aria-pressed={active}
+    onClick={onClick}
+    className={`inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium ${
+      active
+        ? 'border-[#5B3BEA] bg-[#F3F0FF] text-[#4A2BC9] dark:border-[#7C63F7] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
+        : 'border-gray-200 bg-white text-gray-700 hover:border-[#5B3BEA] hover:text-[#4A2BC9] dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'
+    }`}
+  >
+    <span
+      className="h-2 w-2 flex-none rounded-full bg-gray-400"
+      style={label.colorHex ? { backgroundColor: label.colorHex } : undefined}
+      aria-hidden="true"
+    />
+    {label.name}
+    {count != null && <span className="tabular-nums text-gray-400">{count}</span>}
   </button>
 );
 
@@ -41,6 +63,8 @@ const ContactsToolbar = ({
   onManageTags,
   showTagTools,
   whatsappLabels,
+  selectedLabel,
+  onSelectLabel,
   filters,
   setters,
   t,
@@ -66,7 +90,6 @@ const ContactsToolbar = ({
   }, [open]);
 
   const clearAll = () => {
-    setters.setSelectedLabel(null);
     setters.setBirthdayFilter(null);
     setters.setEnableCedFilter(false);
     setters.setShowManualOnly(false);
@@ -108,25 +131,6 @@ const ContactsToolbar = ({
           </button>
           {open && (
             <div role="dialog" aria-label={t('ctMoreFilters')} className="absolute right-0 top-11 z-20 w-72 rounded-2xl border border-gray-200 bg-white p-4 shadow-lg dark:border-gray-600 dark:bg-gray-800">
-              {whatsappLabels?.length > 0 && (
-                <label className="block pb-3">
-                  <span className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{t('ctWhatsAppLabel')}</span>
-                  <select
-                    value={filters.selectedLabel != null ? String(filters.selectedLabel) : ''}
-                    onChange={(e) => {
-                      // Label ids can be numbers; keep the original value for the filter.
-                      const label = whatsappLabels.find((l) => String(l.id) === e.target.value);
-                      setters.setSelectedLabel(label ? label.id : null);
-                    }}
-                    className={selectClass}
-                  >
-                    <option value="">{t('ctAnyLabel')}</option>
-                    {whatsappLabels.map((label) => (
-                      <option key={label.id} value={label.id}>{label.name}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
               <label className="block pb-3">
                 <span className="mb-1 block text-xs text-gray-500 dark:text-gray-400">{t('birthday')}</span>
                 <select
@@ -192,6 +196,35 @@ const ContactsToolbar = ({
           {showTagTools ? t('ctDoneManagingTags') : t('ctManageTags')}
         </button>
       </div>
+
+      {whatsappLabels?.length > 0 && (
+        <div className="flex items-center gap-2">
+          <span className="inline-flex flex-none items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400">
+            <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('ctWhatsAppLabels')}
+          </span>
+          <div
+            role="group"
+            aria-label={t('ctWhatsAppLabels')}
+            className="wa-pro-no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]"
+          >
+            <Chip active={selectedLabel == null} onClick={() => onSelectLabel(null)}>{t('ctAnyLabel')}</Chip>
+            {whatsappLabels.map((label) => {
+              const id = String(label.id);
+              const active = selectedLabel != null && String(selectedLabel) === id;
+              return (
+                <LabelPill
+                  key={id}
+                  label={label}
+                  active={active}
+                  count={label.count}
+                  onClick={() => onSelectLabel(active ? null : label.id)}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

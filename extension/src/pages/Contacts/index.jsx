@@ -35,7 +35,7 @@ import CsvUploadModal from './components/CsvUploadModal';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import { todoService } from '../../services/todoService';
 import { callLogService } from '../../services/callLogService';
-import { BULK_PRESELECT_KEY, callsFor, todosFor } from './contactsModel';
+import { BULK_PRESELECT_KEY, buildLabelCatalog, callsFor, labelIdOf, labelsByIdOf, todosFor } from './contactsModel';
 
 /**
  * Refactored Contacts Page
@@ -264,6 +264,7 @@ const Contacts = ({ onPageChange }) => {
   useEffect(() => {
     resetPage();
   }, [searchTerm, selectedTag, selectedLabel, birthdayFilter, resetPage]);
+
 
   // Check for birthday filter from sessionStorage (from Dashboard navigation)
   useEffect(() => {
@@ -509,6 +510,8 @@ const Contacts = ({ onPageChange }) => {
 
   // The contact shown on the right, and its history.
   const [activeId, setActiveId] = useState(null);
+  // Which history tab the details open on; the request counter re-applies it.
+  const [detailTab, setDetailTab] = useState({ tab: 'todos', request: 0 });
   const [showTagTools, setShowTagTools] = useState(false);
   const [showIoMenu, setShowIoMenu] = useState(false);
   const [history, setHistory] = useState({ todos: [], calls: [] });
@@ -543,6 +546,25 @@ const Contacts = ({ onPageChange }) => {
     return () => document.removeEventListener('mousedown', close);
   }, [showIoMenu]);
 
+  const labelsById = useMemo(() => labelsByIdOf(whatsappLabels), [whatsappLabels]);
+  const labelOptions = useMemo(
+    () => buildLabelCatalog(whatsappLabels, contactsByServer[activeTab] || []),
+    [whatsappLabels, contactsByServer, activeTab]
+  );
+
+  // If the selected WhatsApp label no longer exists, stop filtering by it.
+  useEffect(() => {
+    if (selectedLabel == null || loadingLabels) return;
+    if (!labelOptions.some((label) => labelIdOf(label) === labelIdOf(selectedLabel))) {
+      setSelectedLabel(null);
+    }
+  }, [labelOptions, selectedLabel, loadingLabels, setSelectedLabel]);
+
+  const openContact = (contact, tab = 'todos') => {
+    setActiveId(contact.id);
+    setDetailTab((prev) => ({ tab, request: prev.request + 1 }));
+  };
+
   const handleAddToBulk = (ids) => {
     if (!ids.length) return;
     sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify(ids));
@@ -550,7 +572,6 @@ const Contacts = ({ onPageChange }) => {
   };
 
   const filterState = {
-    selectedLabel,
     birthdayFilter,
     enableCedFilter,
     cedFilterDays,
@@ -559,7 +580,6 @@ const Contacts = ({ onPageChange }) => {
     showSelectedOnly,
   };
   const filterSetters = {
-    setSelectedLabel,
     setBirthdayFilter,
     setEnableCedFilter,
     setCedFilterDays,
@@ -568,6 +588,7 @@ const Contacts = ({ onPageChange }) => {
     setShowSelectedOnly,
   };
   const serverTabs = Object.keys(contactsByServer);
+
   const allFilteredSelected = filteredContacts.length > 0 && filteredContacts.every((c) => selectedContacts.has(c.id));
 
   return (
@@ -655,7 +676,9 @@ const Contacts = ({ onPageChange }) => {
             onSelectTag={setSelectedTag}
             onManageTags={() => setShowTagTools((v) => !v)}
             showTagTools={showTagTools}
-            whatsappLabels={whatsappLabels}
+            whatsappLabels={labelOptions}
+            selectedLabel={selectedLabel}
+            onSelectLabel={setSelectedLabel}
             filters={filterState}
             setters={filterSetters}
             t={t}
@@ -797,7 +820,7 @@ const Contacts = ({ onPageChange }) => {
             <LoadingSpinner progress={syncProgress} status={syncStatus} />
           ) : filteredContacts.length > 0 ? (
             <>
-              <ul>
+              <ul className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-2 xl:grid-cols-3">
                 {paginatedItems.map(contact => (
                   <ContactRow
                     key={contact.id}
@@ -805,8 +828,13 @@ const Contacts = ({ onPageChange }) => {
                     active={contact.id === activeId}
                     selected={selectedContacts.has(contact.id)}
                     tagColors={tagColors}
-                    onOpen={(c) => setActiveId(c.id)}
+                    labelsById={labelsById}
+                    onOpen={(c) => openContact(c)}
                     onToggleSelect={(c) => selectContact(c.contactInfo?.isManual, c.id)}
+                    onOpenChat={(c) => handleSendMessage(c)}
+                    onViewCalls={(c) => openContact(c, 'calls')}
+                    onEdit={canUpdateContact ? (c) => setEditingContact(c) : undefined}
+                    onDelete={canDeleteContact ? (c) => handleDeleteContact(c) : undefined}
                     t={t}
                   />
                 ))}
@@ -855,6 +883,8 @@ const Contacts = ({ onPageChange }) => {
           canSyncMessages={canSyncContacts}
           onClose={() => setActiveId(null)}
           closeOnEscape={!editingContact && !showAddModal && !showGroupMembersModal && !showCsvConfirm}
+          initialHistoryTab={detailTab.tab}
+          historyTabKey={detailTab.request}
           onOpenChat={(c) => handleSendMessage(c)}
           onAddToBulk={handleAddToBulk}
           onEdit={(c) => setEditingContact(c)}

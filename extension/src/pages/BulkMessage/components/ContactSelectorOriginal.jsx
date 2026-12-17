@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { debugLogger } from '../../../utils/debug';
-import { Search, Users, Upload, X, CheckCircle, ChevronDown, ChevronUp, Hash, Tag, Cake, Filter, Check, Pin, Calendar } from 'lucide-react';
+import { Search, Users, Upload, X, CheckCircle, ChevronDown, ChevronUp, Hash, Tag, Cake, Filter, Check, Pin } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
 import Switch from '../../../components/ui/Switch';
 import UnifiedTabs from '../../../components/ui/UnifiedTabs';
 import { GetDisplayNameFromContact, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth, getDaysUntilBirthday } from '../../../utils/functions';
 import Pagination from '../../../components/ui/Pagination';
 import { getFilteredContact } from '../../../utils/common';
-import whatsappService from '../../../services/whatsapp';
+import { buildLabelCatalog, buildTagCatalog, hasAnyLabel, labelIdOf } from '../utils/recipientFilters';
 
 /**
  * ContactSelector Component (Original UI from backup)
@@ -26,12 +25,11 @@ const ContactSelectorOriginal = ({
   selectedTags,
   selectedLabels,
   selectedBirthdayFilter,
-  enableCedFilter,
-  cedFilterDays,
   showSelectedOnly,
   onShowSelectedOnlyChange,
+  savedTags,
   availableTags,
-  availableLabels,
+  whatsappLabels,
   tagColors,
   isTagsFilterExpanded,
   isLabelsFilterExpanded,
@@ -39,8 +37,6 @@ const ContactSelectorOriginal = ({
   onTagsChange,
   onLabelsChange,
   onBirthdayFilterChange,
-  onEnableCedFilterChange,
-  onCedFilterDaysChange,
   onTagsFilterToggle,
   onLabelsFilterToggle,
   onBirthdayFilterToggle,
@@ -68,31 +64,8 @@ const ContactSelectorOriginal = ({
 }) => {
   const { t } = useTranslation();
 
-  // Local state for filter visibility (default to hidden)
-  const [allFiltersExpanded, setAllFiltersExpanded] = useState(false);
-  const [whatsappLabels, setWhatsappLabels] = useState([]);
-  const [hasCed, setHasCed] = useState(false);
-
-  // Check hasCed setting on mount
-  useEffect(() => {
-    const checkHasCed = localStorage.getItem('hasCed') === 'true';
-    setHasCed(checkHasCed);
-  }, []);
-
-  // Load WhatsApp labels on mount
-  useEffect(() => {
-    const loadWhatsAppLabels = async () => {
-      try {
-        const whatsappLabelsData = await whatsappService.request('GET_ALL_LABELS');
-        debugLogger.log('ContactSelectorOriginal - Loaded WhatsApp labels:', whatsappLabelsData);
-        debugLogger.log('ContactSelectorOriginal - WhatsApp labels sample:', whatsappLabelsData?.slice(0, 3));
-        setWhatsappLabels(whatsappLabelsData || []);
-      } catch (error) {
-        debugLogger.error('ContactSelectorOriginal - Failed to load WhatsApp labels:', error);
-      }
-    };
-    loadWhatsAppLabels();
-  }, []);
+  // Filters start open so tags and labels are visible straight away.
+  const [allFiltersExpanded, setAllFiltersExpanded] = useState(true);
 
   // Complete filtering logic from backup - handles all filters in one place
   const getDisplayContacts = useCallback(() => {
@@ -133,9 +106,7 @@ const ContactSelectorOriginal = ({
 
     // Apply label filter
     if (selectedLabels.length > 0) {
-      filtered = filtered.filter(contact =>
-        contact.contactInfo?.labels?.some(label => selectedLabels.includes(label.id || label))
-      );
+      filtered = filtered.filter(contact => hasAnyLabel(contact, selectedLabels));
     }
 
     // Apply birthday filter
@@ -157,20 +128,6 @@ const ContactSelectorOriginal = ({
       });
     }
 
-    // Apply CED (Contract End Date) filter
-    if (enableCedFilter && hasCed) {
-      const now = new Date();
-      const cutoffDate = new Date(now.getTime() + cedFilterDays * 24 * 60 * 60 * 1000);
-
-      filtered = filtered.filter(contact => {
-        const ced = contact.customData?.ced;
-        if (!ced) return false;
-
-        const contractEndDate = new Date(ced);
-        // Include contacts whose CED is within the specified days from now (in the past)
-        return contractEndDate <= cutoffDate && contractEndDate >= now;
-      });
-    }
 
     // Sort by pin priority first, then birthday priority, then by lastMessageTimestamp (desc)
     filtered = [...filtered].sort((a, b) => {
@@ -235,7 +192,7 @@ const ContactSelectorOriginal = ({
     activeTab, contacts, groups, selectedContacts, showSelectedOnly,
     selectedTags, selectedLabels, selectedBirthdayFilter, contactSearch,
     contactPage, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth,
-    getDaysUntilBirthday, enableCedFilter, hasCed, cedFilterDays
+    getDaysUntilBirthday
   ]);
   const [localTagsFilterExpanded, setLocalTagsFilterExpanded] = useState(false);
   const [localLabelsFilterExpanded, setLocalLabelsFilterExpanded] = useState(false);
@@ -246,90 +203,49 @@ const ContactSelectorOriginal = ({
   const labelsFilterExpanded = isLabelsFilterExpanded !== undefined ? isLabelsFilterExpanded : localLabelsFilterExpanded;
   const birthdayFilterExpanded = isBirthdayFilterExpanded !== undefined ? isBirthdayFilterExpanded : localBirthdayFilterExpanded;
 
-  // Create a shared map of label ID to label object for quick lookup
-  const whatsappLabelMap = useMemo(() => {
-    const map = new Map();
-    whatsappLabels.forEach(label => {
-      map.set(label.id, label);
-    });
-    return map;
-  }, [whatsappLabels]);
-
-  // Calculate available labels using the shared whatsappLabelMap
-  const calculatedAvailableLabels = useMemo(() => {
-    // Always use the loaded WhatsApp labels for better data quality
-    const currentTabContacts = activeTab === 'personal' ? contacts : groups;
-    const labelIds = new Set();
-
-    currentTabContacts.forEach(contact => {
-      if (contact.contactInfo?.labels) {
-        contact.contactInfo.labels.forEach(label => {
-          const labelId = typeof label === 'object' ? label.id : label;
-          if (labelId) {
-            labelIds.add(labelId);
-          }
-        });
-      }
-    });
-
-    // Create labels array with full WhatsApp label info using the shared map
-    const labelsArray = [];
-    labelIds.forEach(labelId => {
-      const whatsappLabel = whatsappLabelMap.get(labelId);
-      if (whatsappLabel) {
-        labelsArray.push(whatsappLabel);
-      } else {
-        // Fallback for labels not found in WhatsApp labels
-        labelsArray.push({ id: labelId, name: labelId });
-      }
-    });
-
-    const result = labelsArray.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    debugLogger.log('ContactSelectorOriginal - calculatedAvailableLabels:', result);
-    return result;
-  }, [activeTab, contacts, groups, whatsappLabelMap]);
-
-  // Calculate counts for current tab
-  const filterCounts = useMemo(() => {
-    const currentTabContacts = activeTab === 'personal'
+  // Contacts on the current tab, used for filter counts.
+  const currentTabContacts = useMemo(() => (
+    activeTab === 'personal'
       ? contacts.filter(contact => {
           if (contact.id === '0@c.us') return false;
           const serverName = contact.contactInfo?.serverName || contact.serverName;
           // Include contacts with serverName === 'Personal' (includes both c.us and lid)
           return serverName === 'Personal' && !contact.contactInfo?.isGroup;
         })
-      : groups;
+      : groups
+  ), [activeTab, contacts, groups]);
 
-    // Count contacts with custom tags - count unique contacts that have any available tag
-    const contactsWithCustomTags = currentTabContacts.filter(contact => {
-      if (!contact.customData?.customTags) return false;
-      const contactTagArray = Array.isArray(contact.customData.customTags)
-        ? contact.customData.customTags
-        : typeof contact.customData.customTags === 'string'
-          ? [contact.customData.customTags]
-          : [];
-      const hasAvailableTag = contactTagArray.some(tag =>
-        availableTags.includes(tag)
-      );
-      return hasAvailableTag;
-    }).length;
+  // Full WhatsApp label list merged with labels seen on contacts, with counts.
+  const whatsappLabelMap = useMemo(() => {
+    const map = new Map();
+    (whatsappLabels || []).forEach(label => {
+      const id = labelIdOf(label);
+      if (id) map.set(id, label);
+    });
+    return map;
+  }, [whatsappLabels]);
 
-    // Count contacts with WhatsApp labels - count unique contacts that have any available label
-    const contactsWithLabels = currentTabContacts.filter(contact => {
-      if (!contact.contactInfo?.labels || !Array.isArray(contact.contactInfo.labels)) return false;
-      const availableLabelIds = calculatedAvailableLabels.map(label => label.id || label);
-      const hasAvailableLabel = contact.contactInfo.labels.some(label => {
-        const labelId = label.id || label;
-        return availableLabelIds.includes(labelId);
-      });
-      return hasAvailableLabel;
-    }).length;
+  const labelCatalog = useMemo(
+    () => buildLabelCatalog(whatsappLabels, currentTabContacts),
+    [whatsappLabels, currentTabContacts]
+  );
 
-    return {
-      customTags: contactsWithCustomTags,
-      labels: contactsWithLabels
-    };
-  }, [activeTab, contacts, groups, availableTags, calculatedAvailableLabels]);
+  // Saved custom tags merged with tags seen on contacts, with counts.
+  const tagCatalog = useMemo(
+    () => buildTagCatalog([...(savedTags || []), ...(availableTags || [])], currentTabContacts),
+    [savedTags, availableTags, currentTabContacts]
+  );
+
+  // Number of contacts on this tab with at least one tag / label.
+  const filterCounts = useMemo(() => ({
+    customTags: currentTabContacts.filter(contact => {
+      const tags = contact.customData?.customTags;
+      return Array.isArray(tags) ? tags.length > 0 : Boolean(tags);
+    }).length,
+    labels: currentTabContacts.filter(contact =>
+      Array.isArray(contact.contactInfo?.labels) && contact.contactInfo.labels.length > 0
+    ).length
+  }), [currentTabContacts]);
 
   // Master filter toggle - hide all filter sections
   const handleMasterFilterToggle = () => {
@@ -403,9 +319,7 @@ const ContactSelectorOriginal = ({
 
     // Apply label filter
     if (selectedLabels.length > 0) {
-      filtered = filtered.filter(contact =>
-        contact.contactInfo?.labels?.some(label => selectedLabels.includes(label.id || label))
-      );
+      filtered = filtered.filter(contact => hasAnyLabel(contact, selectedLabels));
     }
 
     // Apply birthday filter
@@ -427,19 +341,6 @@ const ContactSelectorOriginal = ({
       });
     }
 
-    // Apply CED (Contract End Date) filter
-    if (enableCedFilter && hasCed) {
-      const now = new Date();
-      const cutoffDate = new Date(now.getTime() - cedFilterDays * 24 * 60 * 60 * 1000);
-
-      filtered = filtered.filter(contact => {
-        const ced = contact.customData?.ced;
-        if (!ced) return false;
-
-        const contractEndDate = new Date(ced);
-        return contractEndDate >= cutoffDate && contractEndDate <= now;
-      });
-    }
 
     // Sort by pin priority first, then birthday priority, then by lastMessageTimestamp (desc)
     filtered = [...filtered].sort((a, b) => {
@@ -484,7 +385,7 @@ const ContactSelectorOriginal = ({
     activeTab, contacts, groups, selectedContacts, showSelectedOnly,
     selectedTags, selectedLabels, selectedBirthdayFilter,
     isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth,
-    getDaysUntilBirthday, enableCedFilter, hasCed, cedFilterDays
+    getDaysUntilBirthday
   ]);
 
   // Get all filtered contacts without pagination
@@ -526,9 +427,7 @@ const ContactSelectorOriginal = ({
 
     // Apply label filter
     if (selectedLabels.length > 0) {
-      filtered = filtered.filter(contact =>
-        contact.contactInfo?.labels?.some(label => selectedLabels.includes(label.id || label))
-      );
+      filtered = filtered.filter(contact => hasAnyLabel(contact, selectedLabels));
     }
 
     // Apply birthday filter
@@ -550,19 +449,6 @@ const ContactSelectorOriginal = ({
       });
     }
 
-    // Apply CED (Contract End Date) filter
-    if (enableCedFilter && hasCed) {
-      const now = new Date();
-      const cutoffDate = new Date(now.getTime() - cedFilterDays * 24 * 60 * 60 * 1000);
-
-      filtered = filtered.filter(contact => {
-        const ced = contact.customData?.ced;
-        if (!ced) return false;
-
-        const contractEndDate = new Date(ced);
-        return contractEndDate >= cutoffDate && contractEndDate <= now;
-      });
-    }
 
     // Sort by pin priority first, then birthday priority, then by lastMessageTimestamp (desc)
     filtered = [...filtered].sort((a, b) => {
@@ -611,7 +497,7 @@ const ContactSelectorOriginal = ({
     activeTab, contacts, groups, selectedContacts, showSelectedOnly,
     selectedTags, selectedLabels, selectedBirthdayFilter, contactSearch,
     isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth,
-    getDaysUntilBirthday, enableCedFilter, hasCed, cedFilterDays
+    getDaysUntilBirthday
   ]);
 
   const selectAllContacts = () => {
@@ -664,7 +550,7 @@ const ContactSelectorOriginal = ({
         onSelectAll(updatedSelection);
       }
     }
-  }, [selectedContacts, selectedTags, selectedLabels, selectedBirthdayFilter, showSelectedOnly, getAllFilteredContactsWithoutSearch, enableCedFilter, hasCed, cedFilterDays]);
+  }, [selectedContacts, selectedTags, selectedLabels, selectedBirthdayFilter, showSelectedOnly, getAllFilteredContactsWithoutSearch]);
 
   // Effect to handle filter changes and update selection
   // Note: We don't include contactSearch here because search should not affect selection
@@ -672,7 +558,7 @@ const ContactSelectorOriginal = ({
     if (selectedContacts.size > 0) {
       updateSelectionBasedOnCurrentFilters(selectedContacts);
     }
-  }, [selectedTags, selectedLabels, selectedBirthdayFilter, showSelectedOnly, enableCedFilter, cedFilterDays]);
+  }, [selectedTags, selectedLabels, selectedBirthdayFilter, showSelectedOnly]);
 
   
   if (isCollapsed) {
@@ -876,7 +762,7 @@ const ContactSelectorOriginal = ({
         </div>
 
         {/* Tags Filter */}
-        {allFiltersExpanded && availableTags.length > 0 && (
+        {allFiltersExpanded && tagCatalog.length > 0 && (
           <div>
             <div
               className="flex items-center justify-between mb-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 p-2 rounded transition-colors"
@@ -900,17 +786,7 @@ const ContactSelectorOriginal = ({
             </div>
             {tagsFilterExpanded && (
               <div className="flex flex-wrap gap-2">
-                {availableTags.map(tag => {
-                  const currentTabContacts = activeTab === 'personal'
-                    ? contacts.filter(contact => {
-                        if (contact.id === '0@c.us') return false;
-                        const serverName = contact.contactInfo?.serverName || contact.serverName;
-                        return serverName === 'Personal';
-                      })
-                    : groups;
-                  const contactCount = currentTabContacts.filter(contact =>
-                    contact.customData?.customTags?.includes(tag)
-                  ).length;
+                {tagCatalog.map(({ name: tag, count: contactCount }) => {
                   const tagColor = tagColors[tag];
                   const isSelected = selectedTags.includes(tag);
 
@@ -972,7 +848,7 @@ const ContactSelectorOriginal = ({
         )}
 
         {/* Labels Filter */}
-        {allFiltersExpanded && calculatedAvailableLabels.length > 0 && (
+        {allFiltersExpanded && labelCatalog.length > 0 && (
           <div>
             <div
               className="flex items-center justify-between mb-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 p-2 rounded transition-colors"
@@ -996,30 +872,18 @@ const ContactSelectorOriginal = ({
             </div>
             {labelsFilterExpanded && (
               <div className="flex flex-wrap gap-2">
-                {calculatedAvailableLabels.map(label => {
-                  const labelId = label.id || label;
-
-                  // Get the correct display name for the label (similar to LabelManager approach)
+                {labelCatalog.map(label => {
+                  const labelId = label.id;
                   const labelName = label.name || `Label ${labelId}`;
-                  debugLogger.log('ContactSelectorOriginal - rendering label:', { labelId, labelName, label });
-                  const currentTabContacts = activeTab === 'personal'
-                    ? contacts.filter(contact => {
-                        if (contact.id === '0@c.us') return false;
-                        const serverName = contact.contactInfo?.serverName || contact.serverName;
-                        return serverName === 'Personal';
-                      })
-                    : groups;
-                  const contactCount = currentTabContacts.filter(contact =>
-                    contact.contactInfo?.labels?.some(l => (l.id || l) === labelId)
-                  ).length;
-                  const isSelected = selectedLabels.includes(labelId);
+                  const contactCount = label.count;
+                  const isSelected = selectedLabels.some(id => labelIdOf(id) === labelIdOf(labelId));
 
                   return (
                     <button
                       key={labelId}
                       onClick={() => {
                         if (isSelected) {
-                          onLabelsChange(selectedLabels.filter(l => l !== labelId));
+                          onLabelsChange(selectedLabels.filter(l => labelIdOf(l) !== labelIdOf(labelId)));
                         } else {
                           onLabelsChange([...selectedLabels, labelId]);
                         }
@@ -1138,46 +1002,6 @@ const ContactSelectorOriginal = ({
           </div>
         )}
 
-        {/* CED (Contract End Date) Filter - Only show if hasCed is true */}
-        {hasCed && (
-          <div className="mb-4">
-            <div className="flex items-center justify-between p-2 rounded-lg bg-gray-50 dark:bg-gray-800">
-              <div className="flex items-center space-x-2">
-                <Calendar size={16} className="text-gray-700 dark:text-gray-300" />
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {t('cedFilter') || 'CED Filter'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                {enableCedFilter && (
-                  <select
-                    value={cedFilterDays}
-                    onChange={(e) => onCedFilterDaysChange(Number(e.target.value))}
-                    className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 focus:ring-2 focus:ring-wa-green focus:border-transparent"
-                  >
-                    <option value={7}>{t('within') || 'Within'} 7 days</option>
-                    <option value={14}>{t('within') || 'Within'} 14 days</option>
-                    <option value={30}>{t('within') || 'Within'} 30 days</option>
-                    <option value={60}>{t('within') || 'Within'} 60 days</option>
-                    <option value={90}>{t('within') || 'Within'} 90 days</option>
-                    <option value={180}>{t('within') || 'Within'} 180 days</option>
-                    <option value={365}>{t('within') || 'Within'} 1 year</option>
-                  </select>
-                )}
-                <label className="flex items-center gap-1 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableCedFilter}
-                    onChange={(e) => onEnableCedFilterChange(e.target.checked)}
-                    className="rounded"
-                  />
-                  <span>{t('enable') || 'Enable'}</span>
-                </label>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Contact List - Hide when Manual tab is active */}
         {activeTab !== 'manual' && (
           <div className="max-h-96 overflow-y-auto space-y-2">
@@ -1288,12 +1112,11 @@ const ContactSelectorOriginal = ({
                   {contact.contactInfo?.labels && contact.contactInfo.labels.length > 0 && (
                     <div className="flex flex-wrap gap-1 mb-1">
                       {contact.contactInfo.labels.map((label) => {
-                        const labelId = typeof label === 'object' ? label.id : label;
-
-                        // Use whatsappLabelMap for faster lookup
+                        const labelId = labelIdOf(label);
                         const whatsappLabel = whatsappLabelMap.get(labelId);
-                        const labelName = whatsappLabel?.name || labelId;
-                        const labelColor = whatsappLabel?.colorHex || '#3b82f6';
+                        const ownLabel = typeof label === 'object' && label ? label : {};
+                        const labelName = whatsappLabel?.name || ownLabel.name || labelId;
+                        const labelColor = whatsappLabel?.colorHex || ownLabel.colorHex || '#5B3BEA';
 
                         return (
                           <span
