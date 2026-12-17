@@ -20,14 +20,42 @@ export type MessageKind =
   | 'text' | 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'location'
   | 'contact' | 'poll' | 'call' | 'pending' | 'other';
 
-// System notices and protocol messages: never a customer waiting for a reply.
+// System notices and protocol/reaction messages: never a customer waiting for a reply.
 const SYSTEM_TYPES = new Set([
   'notification', 'notification_template', 'e2e_notification', 'gp2', 'protocol',
   'broadcast_notification', 'revoked', 'debug', 'newsletter_notification',
+  'reaction', 'reaction_encryption',
 ]);
 
 // Replies from Meta AI and other bots.
 const BOT_TYPES = new Set(['rich_response', 'bot_response']);
+
+// Message kinds that never represent an actionable customer request.
+const EXCLUDED_KINDS = new Set<MessageKind>(['pending', 'call', 'sticker']);
+
+// Already-read short closing acknowledgements that do not require a reply.
+const CLOSING_ACKS = new Set([
+  'ok', 'okay', 'k', 'kk', 'thanks', 'thank you', 'thank u', 'thx', 'tks', 'ty', 'tq',
+  'got it', 'noted', 'sure', 'alright', 'all right', 'no problem', 'np', 'welcome',
+  "you're welcome", 'bye', 'bye bye', 'see you', 'see ya',
+  '好的', '好', '好滴', '好哒', '好嘞', '好呀', '好的呀', '收到', '收到了', '知道了',
+  '明白', '明白了', '了解', '了解了', '谢谢', '谢谢啦', '谢谢你', '谢啦', '感谢',
+  '非常感谢', '多谢', '不客气', '不用谢', '嗯', '嗯嗯', '哦', '哦哦', '加咯', '加了',
+  '可以', '行', '没问题',
+  'gracias', 'muchas gracias', 'de nada', 'vale', 'listo',
+  'obrigado', 'obrigada', 'valeu', 'entendi', 'tudo bem',
+]);
+
+const ACK_EMOJIS = new Set([
+  '👍', '🙏', '👌', '🤝', '❤', '👏', '😊', '😄', '😁', '🙂', '😉', '🥰', '😍', '😘',
+  '🤗', '🙌', '✌', '🫶', '🫡', '💪', '✅', '✔', '☑', '💯', '🎉', '✨', '🔥', '💐', '🌹',
+  '💕', '💖', '💗', '💓', '💜', '💙', '💚', '💛', '🧡', '🤍',
+]);
+
+const EMOJI_MODIFIER_RE = /[\uFE0E\uFE0F\u200D\u{1F3FB}-\u{1F3FF}]/gu;
+const NON_QUESTION_PUNCT_RE = /[!！.。,，~～、;；:：…·"`()（）\[\]【】\s]+/g;
+const SEGMENT_SPLIT_RE = /[,，、;；!！.。~～]+/;
+const QUESTION_MARK_RE = /[?？❓❔]/u;
 
 const KIND_BY_TYPE: Record<string, MessageKind> = {
   chat: 'text',
@@ -117,6 +145,28 @@ function chatName(chat: any, chatId: string): string {
   );
 }
 
+function stripAckEmojis(text: string): string {
+  return Array.from(text.replace(EMOJI_MODIFIER_RE, ''))
+    .filter((ch) => !ACK_EMOJIS.has(ch))
+    .join('');
+}
+
+function isPureAckEmoji(text: string): boolean {
+  const stripped = text.replace(EMOJI_MODIFIER_RE, '').replace(NON_QUESTION_PUNCT_RE, '');
+  if (!stripped) return false;
+  return Array.from(stripped).every((ch) => ACK_EMOJIS.has(ch));
+}
+
+function isClosingAcknowledgement(text: string): boolean {
+  if (!text || QUESTION_MARK_RE.test(text)) return false;
+  if (isPureAckEmoji(text)) return true;
+  const parts = text
+    .split(SEGMENT_SPLIT_RE)
+    .map((part) => stripAckEmojis(part).replace(NON_QUESTION_PUNCT_RE, ' ').trim().toLowerCase())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((part) => CLOSING_ACKS.has(part));
+}
+
 export function summarizeWaitingChats(chats: any[], nowSeconds: number, limit = DEFAULT_LIMIT): WaitingChat[] {
   const rows: WaitingChat[] = [];
   for (const chat of chats || []) {
@@ -127,18 +177,30 @@ export function summarizeWaitingChats(chats: any[], nowSeconds: number, limit = 
     const msg = lastRealMessage(chat);
     if (!msg || isFromMe(msg) || BOT_TYPES.has(msg.type)) continue;
     const kind = KIND_BY_TYPE[msg.type] || 'other';
+    if (EXCLUDED_KINDS.has(kind)) continue;
+    const lastMessage = previewText(msg, kind);
+    if ((kind === 'text' || kind === 'other') && !lastMessage) continue;
+    const unreadCount = Number(chat.unreadCount) > 0 ? Number(chat.unreadCount) : 0;
+    if (unreadCount === 0 && (kind === 'text' || kind === 'other') && isClosingAcknowledgement(lastMessage)) {
+      continue;
+    }
     const timestamp = Number(msg.t || msg.timestamp || chat.t || 0);
     if (!timestamp || nowSeconds - timestamp > WAITING_WINDOW_SECONDS) continue;
     rows.push({
       chatId,
       name: chatName(chat, chatId),
-      lastMessage: previewText(msg, kind),
+      lastMessage,
       kind,
       timestamp,
-      unreadCount: Number(chat.unreadCount) > 0 ? Number(chat.unreadCount) : 0,
+      unreadCount,
     });
   }
-  // Longest wait first.
-  rows.sort((a, b) => a.timestamp - b.timestamp);
+  // Prioritize unread chats first, then longest-waiting first within each tier.
+  rows.sort((a, b) => {
+    const aUnread = a.unreadCount > 0 ? 1 : 0;
+    const bUnread = b.unreadCount > 0 ? 1 : 0;
+    if (aUnread !== bUnread) return bUnread - aUnread;
+    return a.timestamp - b.timestamp;
+  });
   return rows.slice(0, limit);
 }

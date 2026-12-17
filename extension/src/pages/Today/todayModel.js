@@ -127,3 +127,74 @@ export function enabledReplies(replies, now) {
     .map((reply) => ({ reply, activeNow: isReplyActiveNow(reply, now) }))
     .sort((a, b) => Number(b.activeNow) - Number(a.activeNow));
 }
+
+export const DISMISSED_WAITING_STORAGE_KEY = 'wapro_today_dismissed_waiting';
+const DISMISSED_RETENTION_SECONDS = 14 * 24 * 60 * 60;
+
+/**
+ * Load `{ [chatId]: dismissedTimestampSec }` from storage safely.
+ * @param {Storage | null} storage
+ */
+export function loadDismissedWaiting(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(DISMISSED_WAITING_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result = {};
+    for (const [chatId, ts] of Object.entries(parsed)) {
+      const n = Number(ts);
+      if (chatId && Number.isFinite(n) && n > 0) result[chatId] = n;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Persist `{ [chatId]: dismissedTimestampSec }` to storage safely.
+ * @param {Record<string, number>} dismissedMap
+ * @param {Storage | null} storage
+ */
+export function saveDismissedWaiting(dismissedMap, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  if (!storage) return;
+  try {
+    storage.setItem(DISMISSED_WAITING_STORAGE_KEY, JSON.stringify(dismissedMap || {}));
+  } catch {
+    // Ignore storage quota or restricted-context errors.
+  }
+}
+
+/**
+ * Record a dismissed waiting chat by its customer's last message timestamp,
+ * pruning stale entries older than the retention window.
+ */
+export function dismissWaitingChat(dismissedMap, chatId, timestampSec, nowSec = Math.floor(Date.now() / 1000)) {
+  const next = {};
+  for (const [id, ts] of Object.entries(dismissedMap || {})) {
+    const n = Number(ts);
+    if (Number.isFinite(n) && n > 0 && nowSec - n <= DISMISSED_RETENTION_SECONDS) {
+      next[id] = n;
+    }
+  }
+  const ts = Number(timestampSec);
+  if (chatId && Number.isFinite(ts) && ts > 0) {
+    next[chatId] = ts;
+  }
+  return next;
+}
+
+/**
+ * Hide waiting chats that were already dismissed at or after their current message
+ * timestamp; automatically surface them again if a newer message arrives.
+ */
+export function filterDismissedWaiting(chats, dismissedMap) {
+  if (!dismissedMap || typeof dismissedMap !== 'object') return chats || [];
+  return (chats || []).filter((chat) => {
+    const dismissedAt = Number(dismissedMap[chat.chatId]);
+    if (!Number.isFinite(dismissedAt) || dismissedAt <= 0) return true;
+    return Number(chat.timestamp) > dismissedAt;
+  });
+}
