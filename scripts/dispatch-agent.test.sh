@@ -311,6 +311,16 @@ case "${MOCK_MODE:-ok}" in
     echo "ERROR: You've hit your usage limit" >&2
     exit 1
     ;;
+  stderr_429_stdout_fail_npm_error_footer)
+    echo "HTTP 429" >&2
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\nTests: 1 failed, 1 total\nTime: 1.23 s\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error command failed\nnpm error command sh -c jest\n'
+    exit 1
+    ;;
+  stderr_429_stdout_npm_error_only)
+    echo "HTTP 429" >&2
+    printf 'npm error code 1\nnpm error command sh -c jest\n'
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -690,5 +700,14 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with s
 MOCK_MODE=fail_summary_then_real_quota run_case "codex FAIL + summary then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL + summary then real ERROR usage limit"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL + summary then real ERROR usage limit"
+
+# 27. round-14 regression cases: npm v10+ `npm error` footers
+MOCK_MODE=stderr_429_stdout_fail_npm_error_footer run_case "codex stderr 429 with stdout FAIL + npm error footer" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout FAIL + npm error footer"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout FAIL + npm error footer"
+
+MOCK_MODE=stderr_429_stdout_npm_error_only run_case "codex stderr 429 with standalone npm error footer" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with standalone npm error footer"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with standalone npm error footer"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

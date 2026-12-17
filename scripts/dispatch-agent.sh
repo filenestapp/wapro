@@ -206,15 +206,19 @@ classify_failure() {
             # Inside an open multiline JSON/bracket payload
             open_json += delta
             if (open_json < 0) open_json = 0
-          } else if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
-            block_start = i
-            in_fail_block = 1
-            suppress_block = 0
-            open_json = 0
-          } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || line ~ /^[[:space:]]*({|\[)/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at |^(tests?|test suites?|test files?|snapshots?|time|duration|start at)[[:space:]:]|^ran all test|^short test summary|^=+ |^[0-9]+[[:space:]]+(failed|failing|passed)|^exit status [1-9]|^npm err!/)) {
-            # Indented, assertion/traceback, JSON payload, or test-runner summary continuation stays inside the FAIL block
-            open_json = (delta > 0 ? delta : 0)
-          } else if (lower ~ /^[[:space:]]*(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed/) {
+          } else if (in_fail_block == 1) {
+            if (line ~ /^(ERROR|Error|API Error|fatal|error)[[:space:]:]/ ||
+                lower ~ /^(http(\/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|you('\''ve| have)? hit your |5-hour limit|weekly limit)/) {
+              block_start = i
+              in_fail_block = 0
+              suppress_block = 0
+              open_json = (delta > 0 ? delta : 0)
+            } else {
+              open_json = (delta > 0 ? delta : 0)
+            }
+          } else if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/ ||
+                     lower ~ /^[[:space:]]*(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed/ ||
+                     lower ~ /^[[:space:]]*(npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle|make(\[[0-9]+\])?:[[:space:]]+\*\*\*)/) {
             block_start = i
             in_fail_block = 1
             suppress_block = 0
@@ -261,7 +265,7 @@ classify_failure() {
         }
         end_idx = (allow_continuations == 1 ? m : block_start)
         for (i = block_start; i <= end_idx; i++) {
-          if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed)/) {
+          if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle)/) {
             exit
           }
         }
@@ -273,7 +277,7 @@ classify_failure() {
               lower ~ /(^|[^[:alnum:]_])expected[[:space:]]+(http(\/[0-9.]+)?[[:space:]]+)?(status([[:space:]]+code)?[[:space:]]+)?429([^[:digit:]]|$)/ ||
               lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/ ||
               lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access|parse|load)|file not found)/ ||
-              lower ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed)/ ||
+              lower ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle)/ ||
               lower ~ /(failed[[:space:]]+(to[[:space:]]+)?(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|(parse|parsing|syntax|decode|yaml|toml|json)[[:space:]]*error|error[[:space:]]+(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|invalid[[:space:]]+(json|yaml|yml|toml|fixture|config|schema)|fixtures\/|[[:alnum:]_\/-]+\.(json|ya?ml|toml|txt|md|log|ts|tsx|js|jsx|go|py|sh)([[:space:]:]|$))/) {
             continue
           }
@@ -325,7 +329,7 @@ classify_failure() {
         echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
         return 76
       fi
-      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed'
+      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle'
       local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
       if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_RAW"; then
         quota_vetoed=1
