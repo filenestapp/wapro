@@ -3,7 +3,7 @@
 Closes #<!-- ISSUE_NUMBER -->
 
 - **Authoring Agent**: `agent:antigravity | agent:claude-code | agent:codex | agent:zcode`
-- **Execution Engine**: `antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted) | claude-subagent (fallback: coordinator_failover)`
+- **Execution Engine**: `antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted) | claude-subagent (fallback: coordinator_failover) | zcode-cli`
 - **Worktree Slot**: `main | wapro-slot-claude | wapro-slot-codex | wapro-slot-zcode`
 - **Designated Reviewer**: `agent:...`
 
