@@ -147,6 +147,22 @@ case "${MOCK_MODE:-ok}" in
     echo "ERROR: You've hit your usage limit" >&2
     exit 1
     ;;
+  stale_429_fail_block_then_err)
+    printf 'HTTP 429\nFAIL retry_spec\n  Expected: HTTP 429 Too Many Requests\n  Received: 500\nerror: sandbox denied\n' >&2
+    exit 1
+    ;;
+  stale_429_fail_block_only)
+    printf 'HTTP 429\nFAIL retry_spec\n  Expected: 200\n  Received: 500\n' >&2
+    exit 1
+    ;;
+  path_insufficient_quota_enoent)
+    echo "error: open tests/insufficient_quota.json: no such file or directory" >&2
+    exit 1
+    ;;
+  path_rate_limit_exceeded_parse)
+    echo "error: failed parsing fixtures/rate_limit_exceeded.json" >&2
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -364,5 +380,22 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex ERROR unexpect
 MOCK_MODE=fail_block_then_real_quota run_case "codex FAIL block then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL block then real ERROR usage limit"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL block then real ERROR usage limit"
+
+# 17. round-4 regression cases: stale 429 before FAIL block + quota keywords inside file paths
+MOCK_MODE=stale_429_fail_block_then_err run_case "codex stale 429 + FAIL block + error: sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + FAIL block + error: sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + FAIL block + error: sandbox denied"
+
+MOCK_MODE=stale_429_fail_block_only run_case "codex stale 429 + trailing FAIL block" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + trailing FAIL block"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + trailing FAIL block"
+
+MOCK_MODE=path_insufficient_quota_enoent run_case "codex filename tests/insufficient_quota.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename tests/insufficient_quota.json"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename tests/insufficient_quota.json"
+
+MOCK_MODE=path_rate_limit_exceeded_parse run_case "codex filename fixtures/rate_limit_exceeded.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/rate_limit_exceeded.json"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/rate_limit_exceeded.json"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

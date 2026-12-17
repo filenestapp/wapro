@@ -160,8 +160,7 @@ classify_failure() {
         }
         num = split(raw, arr, "\n")
         in_user = 0
-        in_fail_block = 0
-        n = 0
+        m = 0
         for (i = 1; i <= num; i++) {
           line = arr[i]
           if (in_user == 1) {
@@ -173,42 +172,44 @@ classify_failure() {
           }
           if (line ~ /^[[:space:]]*user[[:space:]]*$/) {
             in_user = 1
-            in_fail_block = 0
             continue
           }
-          if (in_fail_block == 1) {
-            if (line ~ /^[[:space:]]*(ERROR|API Error|fatal):/) {
-              in_fail_block = 0
-            } else {
-              continue
-            }
+          if (line ~ /[^[:space:]]/) {
+            m++
+            raw_lines[m] = line
           }
-          if (line ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
+        }
+        if (m == 0) exit
+        block_start = 1
+        in_fail_block = 0
+        for (i = 1; i <= m; i++) {
+          if (raw_lines[i] ~ /^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\))/) {
+            block_start = i
             in_fail_block = 1
-            continue
+          } else if (raw_lines[i] ~ /^(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
+            block_start = i
+            in_fail_block = 0
+          } else if (in_fail_block == 0 && raw_lines[i] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
+            block_start = i
           }
+        }
+        if (in_fail_block == 1) exit
+        if (block_start > 1 || raw_lines[1] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
+          start = block_start
+        } else {
+          start = (m > 3 ? m - 2 : 1)
+        }
+        for (i = start; i <= m; i++) {
+          line = raw_lines[i]
           lower = tolower(line)
           if (lower ~ /^[[:space:]]*(expected|received|actual|got|want|diff)[[:space:]:=]/ ||
               lower ~ /(^|[^[:alnum:]_])(expected|want|assert(ed|ion)?)[[:space:]:].*(got|received|actual|!=|==)/ ||
               lower ~ /(^|[^[:alnum:]_])expected[[:space:]]+(http(\/[0-9.]+)?[[:space:]]+)?(status([[:space:]]+code)?[[:space:]]+)?429([^[:digit:]]|$)/ ||
-              lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/) {
+              lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/ ||
+              lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access)|file not found)/) {
             continue
           }
-          if (line ~ /[^[:space:]]/) {
-            n++
-            lines[n] = line
-          }
-        }
-        if (n == 0) exit
-        last_err = 0
-        for (i = 1; i <= n; i++) {
-          if (lines[i] ~ /^[[:space:]]*(ERROR|Error|API Error|fatal|error)[[:space:]:]/) {
-            last_err = i
-          }
-        }
-        start = (last_err > 0 ? last_err : (n > 3 ? n - 2 : 1))
-        for (i = start; i <= n; i++) {
-          print lines[i]
+          print line
         }
       }
     '
@@ -221,8 +222,8 @@ classify_failure() {
     : > "$DISPATCH_DIAG_LOG"
   fi
 
-  local auth_pattern='claude auth login|codex login|not logged in|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired'
-  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets|^[[:space:]]*http(/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*(api[[:space:]]+)?(error|fatal)[[:space:]:=]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]*[{]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|(unexpected[[:space:]]+status|returned[[:space:]]+(http[[:space:]]+)?status|http[[:space:]]+status([[:space:]]+code)?|status_code|statuscode)[[:space:]:=]+429([^[:digit:]]|$)|^[[:space:]]*((api[[:space:]]+)?(error|fatal)[[:space:]:-]+)?(http(/[0-9.]+)?[[:space:]]+)?(429[[:space:]:-]+)?too[[:space:]]+many[[:space:]]+requests|(unexpected[[:space:]]+status|returned[[:space:]]+status|status[[:space:]:=]+429)[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests'
+  local auth_pattern='claude auth login|codex login|not logged in|authentication required|(^|[^[:alnum:]_./-])(authentication_error|invalid_api_key)([^[:alnum:]_./-]|$)|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired'
+  local quota_pattern='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|(^|[^[:alnum:]_./-])rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)([^[:alnum:]_./-]|$)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|(^|[^[:alnum:]_./-])(quota[_ -]?exceeded|insufficient_quota|resource_exhausted)([^[:alnum:]_./-]|$)|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets|^[[:space:]]*http(/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*(api[[:space:]]+)?(error|fatal)[[:space:]:=]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]*[{]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|(unexpected[[:space:]]+status|returned[[:space:]]+(http[[:space:]]+)?status|http[[:space:]]+status([[:space:]]+code)?|status_code|statuscode)[[:space:]:=]+429([^[:digit:]]|$)|^[[:space:]]*((api[[:space:]]+)?(error|fatal)[[:space:]:-]+)?(http(/[0-9.]+)?[[:space:]]+)?(429[[:space:]:-]+)?too[[:space:]]+many[[:space:]]+requests|(unexpected[[:space:]]+status|returned[[:space:]]+status|status[[:space:]:=]+429)[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests'
 
   if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG"; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
