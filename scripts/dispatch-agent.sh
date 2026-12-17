@@ -13,6 +13,7 @@ DISPATCH_TMP_OUT=""
 DISPATCH_TMP_ERR=""
 DISPATCH_DIAG_LOG=""
 DISPATCH_OUT_DIAG=""
+DISPATCH_OUT_RAW=""
 
 usage() {
   cat <<'EOF'
@@ -255,7 +256,7 @@ classify_failure() {
         }
         end_idx = (allow_continuations == 1 ? m : block_start)
         for (i = block_start; i <= end_idx; i++) {
-          if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault)/) {
+          if (tolower(raw_lines[i]) ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]])/) {
             exit
           }
         }
@@ -267,7 +268,7 @@ classify_failure() {
               lower ~ /(^|[^[:alnum:]_])expected[[:space:]]+(http(\/[0-9.]+)?[[:space:]]+)?(status([[:space:]]+code)?[[:space:]]+)?429([^[:digit:]]|$)/ ||
               lower ~ /(^|[^[:alnum:]_])(test|tests|spec|suite)[[:space:]]+failed([[:space:]:.!]|$)/ ||
               lower ~ /(no such file or directory|enoent|eacces|eisdir|not a directory|cannot (open|stat|read|access|parse|load)|file not found)/ ||
-              lower ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault)/ ||
+              lower ~ /(sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]])/ ||
               lower ~ /(failed[[:space:]]+(to[[:space:]]+)?(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|(parse|parsing|syntax|decode|yaml|toml|json)[[:space:]]*error|error[[:space:]]+(pars(e|ing)|read(ing)?|open(ing)?|load(ing)?|decod(e|ing))|invalid[[:space:]]+(json|yaml|yml|toml|fixture|config|schema)|fixtures\/|[[:alnum:]_\/-]+\.(json|ya?ml|toml|txt|md|log|ts|tsx|js|jsx|go|py|sh)([[:space:]:]|$))/) {
             continue
           }
@@ -286,13 +287,17 @@ classify_failure() {
     : > "$DISPATCH_DIAG_LOG"
   fi
 
+  DISPATCH_OUT_RAW="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out-raw.XXXXXX")"
   if [ "$used_stderr" -eq 1 ] && grep -q '[^[:space:]]' "$out_file"; then
     if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
-      awk -v has_prompt=1 -v mode=raw "$awk_program" "$prompt_file" "$out_file" > "$DISPATCH_OUT_DIAG"
+      awk -v has_prompt=1 -v mode=raw "$awk_program" "$prompt_file" "$out_file" > "$DISPATCH_OUT_RAW"
+      awk -v has_prompt=1 -v mode=diag "$awk_program" "$prompt_file" "$out_file" > "$DISPATCH_OUT_DIAG"
     else
-      awk -v has_prompt=0 -v mode=raw "$awk_program" "$out_file" > "$DISPATCH_OUT_DIAG"
+      awk -v has_prompt=0 -v mode=raw "$awk_program" "$out_file" > "$DISPATCH_OUT_RAW"
+      awk -v has_prompt=0 -v mode=diag "$awk_program" "$out_file" > "$DISPATCH_OUT_DIAG"
     fi
   else
+    : > "$DISPATCH_OUT_RAW"
     : > "$DISPATCH_OUT_DIAG"
   fi
 
@@ -310,16 +315,16 @@ classify_failure() {
 
   if grep -Eiq "$quota_pattern" "$DISPATCH_DIAG_LOG"; then
     local quota_vetoed=0
-    if [ -s "$DISPATCH_OUT_DIAG" ]; then
-      if grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; then
+    if [ -s "$DISPATCH_OUT_RAW" ]; then
+      if [ -s "$DISPATCH_OUT_DIAG" ] && grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; then
         echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
         return 76
       fi
-      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault'
+      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]'
       local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
-      if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_DIAG"; then
+      if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_RAW"; then
         quota_vetoed=1
-      elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_DIAG" && ! grep -Eiq "$quota_pattern" "$DISPATCH_OUT_DIAG"; then
+      elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_RAW" && ! grep -Eiq "$quota_pattern" "$DISPATCH_OUT_DIAG"; then
         quota_vetoed=1
       fi
     fi
@@ -444,7 +449,7 @@ main() {
   DISPATCH_FIFO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dispatch-agent-fifo.XXXXXX")"
   DISPATCH_TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out.XXXXXX")"
   DISPATCH_TMP_ERR="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-err.XXXXXX")"
-  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}" "${DISPATCH_OUT_DIAG:-}"' EXIT
+  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}" "${DISPATCH_OUT_DIAG:-}" "${DISPATCH_OUT_RAW:-}"' EXIT
 
   mkfifo "$DISPATCH_FIFO_DIR/out.pipe" "$DISPATCH_FIFO_DIR/err.pipe"
   tee "$DISPATCH_TMP_OUT" < "$DISPATCH_FIFO_DIR/out.pipe" &

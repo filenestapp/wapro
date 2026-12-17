@@ -281,6 +281,21 @@ case "${MOCK_MODE:-ok}" in
     echo '{"type":"turn.failed","error":{"message":"You'\''ve hit your usage limit"}}'
     exit 1
     ;;
+  stderr_429_stdout_fail_multiline_json)
+    echo "HTTP 429" >&2
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\n'
+    exit 1
+    ;;
+  stderr_429_stdout_fail_singleline_json)
+    echo "HTTP 429" >&2
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{"error": "rate_limit_exceeded"}\n'
+    exit 1
+    ;;
+  stderr_429_stdout_turn_failed_timeout)
+    echo "HTTP 429" >&2
+    echo '{"type":"turn.failed","error":{"message":"test command timed out while validating rate_limit_exceeded"}}'
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -634,5 +649,18 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked
 MOCK_MODE=stderr_429_stdout_turn_failed_quota run_case "codex stderr 429 with stdout turn.failed usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex stderr 429 with stdout turn.failed usage limit"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex stderr 429 with stdout turn.failed usage limit"
+
+# 25. round-12 regression cases: stdout FAIL assertion JSON + stdout turn.failed timeout prose
+MOCK_MODE=stderr_429_stdout_fail_multiline_json run_case "codex stderr 429 masked by stdout FAIL multiline JSON" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout FAIL multiline JSON"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout FAIL multiline JSON"
+
+MOCK_MODE=stderr_429_stdout_fail_singleline_json run_case "codex stderr 429 masked by stdout FAIL single-line JSON" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout FAIL single-line JSON"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout FAIL single-line JSON"
+
+MOCK_MODE=stderr_429_stdout_turn_failed_timeout run_case "codex stderr 429 masked by stdout turn.failed timeout" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout turn.failed timeout"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout turn.failed timeout"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
