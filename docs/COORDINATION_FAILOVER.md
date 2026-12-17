@@ -79,10 +79,12 @@ Triggers: the Repository Owner says `交还`, or Antigravity resumes and asks fo
 Hand-back is two-phase, so there is never a moment with no coordinator:
 
 1. Claude Code posts a **Hand-Back Note**: decisions made during failover (each marked *pending ratification*), in-flight Issues/PRs, frozen branches, open risks. **Claude Code still holds the lease** and marks the Issue body `hand-back pending`.
-2. Antigravity reads the note, moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
-3. Only after the label move succeeds, Antigravity posts an **Ack** comment ratifying or reversing each pending decision. Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that point.
+2. Whatever the trigger, and however long Antigravity takes to return, Claude Code keeps coordinating. It posts **every** decision made after the Hand-Back Note as a **Hand-Back Addendum** comment on the lease Issue, marked *pending ratification*, **before** acting on it. A decision with no posted addendum is not made.
+3. When Antigravity is ready, it posts a **Claim** comment. From the Claim on, Claude Code makes no new decisions and posts a final addendum: either `no further decisions` or the last ones it made.
+4. Antigravity moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
+5. Only after the label move succeeds, Antigravity posts an **Ack** that ratifies or reverses every item in the Hand-Back Note and in every addendum, including any posted after the label move. Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that Ack.
 
-If the owner says `交还` while Antigravity is still unavailable, Claude Code posts the Hand-Back Note and keeps coordinating until Antigravity moves the label. Every decision it makes in that window is posted as a **Hand-Back Addendum** comment on the lease Issue, marked *pending ratification*. Antigravity's Ack must ratify or reverse every item in the Hand-Back Note and all addenda posted before the label move.
+**Reconciliation**: if any addendum appears after the Ack (for example, a comment that crossed the transfer), Antigravity posts a follow-up Ack covering it. Until that follow-up Ack, the decision is treated as reversed.
 
 If a decision is reversed, Antigravity opens a follow-up Issue; nothing is reverted silently.
 
