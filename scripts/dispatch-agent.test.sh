@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Tests for scripts/dispatch-agent.sh. The mock CLIs emit the same structured
+# event streams as the real ones (claude --output-format stream-json,
+# codex exec --json), so every case checks that only the CLI's own final error
+# event can authorize subagent fallback (exit 75).
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DISPATCH="$ROOT_DIR/scripts/dispatch-agent.sh"
 
@@ -18,411 +23,230 @@ MOCK_CODEX="$TMP_DIR/mock-codex"
 cat > "$MOCK_CLAUDE" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+init='{"type":"system","subtype":"init","session_id":"s1","model":"mock"}'
+ev() { printf '%s\n' "$@"; }
+# A tool call whose output is task text that merely mentions limits/errors.
+task_tool() {
+  ev '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}'
+  ev "{\"type\":\"user\",\"parent_tool_use_id\":null,\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"$1\"}]}}"
+}
 case "${MOCK_MODE:-ok}" in
   ok)
     stdin_payload="$(cat)"
-    echo "claude mock ok (cwd=$(pwd), args=$*, stdin=$stdin_payload)"
-    exit 0
-    ;;
-  quota)
-    echo "You've hit your limit · resets 2pm" >&2
-    exit 1
-    ;;
-  quota_stdout)
-    echo "You've hit your limit · resets 2pm"
-    exit 1
-    ;;
-  long_stdout_429)
-    for i in $(seq 1 15); do
-      echo "line $i: debugging HTTP 429 response in tests"
-    done
-    exit 1
-    ;;
-  short_stdout_429_tests_failed)
-    echo "HTTP 429 handling tests failed"
-    exit 1
-    ;;
-  quota_usage)
-    echo "You've hit your usage limit" >&2
-    exit 1
-    ;;
-  quota_5h)
-    echo "5-hour limit reached · resets 3pm" >&2
-    exit 1
-    ;;
-  auth)
-    echo "Please run claude auth login to continue" >&2
-    exit 1
-    ;;
-  task_context_token_limit)
-    echo "Error: context token limit exceeded" >&2
-    exit 1
-    ;;
-  task_upstream_429)
-    echo "Error: upstream application returned status 429" >&2
-    exit 1
-    ;;
-  api_error_429_rate_limit)
-    echo 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}' >&2
-    exit 1
-    ;;
-  api_error_429_bare)
-    echo 'API Error: 429' >&2
-    exit 1
-    ;;
-  stdout_quota_stderr_warning)
-    echo "You've hit your limit · resets 2pm"
+    ev "$init"
+    ev "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"claude mock ok (cwd=$(pwd), args=$*, stdin=$stdin_payload)\"}"
+    exit 0 ;;
+  ok_text_mentions_quota)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":false,"result":"API Error: 429. You have hit your limit. Fixed the retry handler for rate_limit_exceeded."}'
+    exit 0 ;;
+  exit0_is_error_429)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429 rate_limit_error"}'
+    exit 0 ;;
+  exit0_no_result)
+    ev "$init"
+    exit 0 ;;
+  quota_api_429)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}'
+    exit 1 ;;
+  quota_api_429_stderr_warning)
+    ev "$init"
     echo "Warning: settings file uses a deprecated key" >&2
-    exit 1
-    ;;
-  stdout_quota_stderr_denied)
-    echo "You've hit your limit · resets 2pm"
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  auth_401_then_help)
-    printf 'API Error: 401 Unauthorized\nRun claude --help for usage\n' >&2
-    exit 1
-    ;;
-  task_upstream_quota_exceeded)
-    echo "Error: upstream application quota exceeded" >&2
-    exit 1
-    ;;
-  quota_hint_with_denial)
-    printf "You've hit your usage limit\nPlease try again after fixing the sandbox denied error.\n" >&2
-    exit 1
-    ;;
-  stdout_quota_stderr_bare_401)
-    echo "You've hit your limit · resets 2pm"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429"}'
+    exit 1 ;;
+  quota_category)
+    ev "$init"
+    ev '{"type":"assistant","parent_tool_use_id":null,"error":"rate_limit","message":{"content":[{"type":"text","text":"API Error"}]}}'
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"API Error"}'
+    exit 1 ;;
+  quota_billing_category)
+    ev "$init"
+    ev '{"type":"assistant","parent_tool_use_id":null,"error":"billing_error","message":{"content":[{"type":"text","text":"Credit balance is too low"}]}}'
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"Credit balance is too low"}'
+    exit 1 ;;
+  quota_limit_notice)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your limit · resets 2pm"}'
+    exit 1 ;;
+  quota_notice_with_retry_hint)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your usage limit.\nTry again in 2 hours."}'
+    exit 1 ;;
+  task_output_quota_words)
+    ev "$init"
+    task_tool 'Error: context token limit exceeded\nError: upstream application returned status 429\nError: upstream application quota exceeded\nError: 429 Too Many Requests from the upstream application\n{\"error\":\"rate_limit_exceeded\"}'
+    ev '{"type":"result","subtype":"success","is_error":false,"result":"Tests failed; see output."}'
+    exit 1 ;;
+  task_output_quota_then_crash)
+    ev "$init"
+    task_tool 'You have hit your limit · resets 2pm\nHTTP 429\nrate_limit_exceeded'
+    echo "unexpected runtime failure" >&2
+    exit 1 ;;
+  subagent_rate_limit_text)
+    ev "$init"
+    ev '{"type":"assistant","parent_tool_use_id":"t9","error":"rate_limit","message":{"content":[]}}'
+    ev '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["tool crashed"]}'
+    exit 1 ;;
+  nested_tool_input_status)
+    ev "$init"
+    ev '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["sandbox denied"],"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"api_error_status":429,"error":"rate_limit"}}]}'
+    exit 1 ;;
+  server_error_529)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"API Error: 529 Overloaded"}'
+    exit 1 ;;
+  max_turns)
+    ev "$init"
+    ev '{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns"]}'
+    exit 1 ;;
+  auth_api_401)
+    ev "$init"
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"API Error: 401 Unauthorized"}'
+    exit 1 ;;
+  auth_not_logged_in)
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}'
+    exit 1 ;;
+  auth_category)
+    ev "$init"
+    ev '{"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed","message":{"content":[]}}'
+    ev '{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}'
+    exit 1 ;;
+  auth_stderr_401_help)
     printf '401 Unauthorized\nRun claude --help for usage\n' >&2
-    exit 1
-    ;;
+    exit 1 ;;
+  quota_result_stderr_401)
+    ev "$init"
+    printf '401 Unauthorized\nRun claude --help for usage\n' >&2
+    ev '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"API Error: 429"}'
+    exit 1 ;;
+  stderr_quota_only)
+    echo "You've hit your limit · resets 2pm" >&2
+    exit 1 ;;
   exit75_nonquota)
     echo "unexpected internal error without quota" >&2
-    exit 75
-    ;;
+    exit 75 ;;
   exit76_nonauth)
     echo "unexpected error with code 76" >&2
-    exit 76
-    ;;
+    exit 76 ;;
   *)
     echo "unexpected runtime failure" >&2
-    exit 1
-    ;;
+    exit 1 ;;
 esac
 EOF
 
 cat > "$MOCK_CODEX" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+ev() { printf '%s\n' "$@"; }
+start() { ev '{"type":"thread.started","thread_id":"th1"}' '{"type":"turn.started"}'; }
+# A command whose aggregated_output is task text.
+cmd() {
+  ev "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"npm test\",\"aggregated_output\":\"$1\",\"exit_code\":1,\"status\":\"failed\"}}"
+}
+failed() { ev "{\"type\":\"turn.failed\",\"error\":{\"message\":\"$1\"}}"; }
 case "${MOCK_MODE:-ok}" in
   ok)
-    echo "codex mock ok (args=$*)"
     cat >/dev/null
-    exit 0
-    ;;
-  quota)
-    echo "Error 429: insufficient_quota / rate limit exceeded" >&2
-    exit 1
-    ;;
-  quota_http429)
-    echo "HTTP 429" >&2
-    exit 1
-    ;;
-  false_429)
-    echo "Review issue #429"
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  false_retry_limit)
-    echo "tests failed: maximum retry limit reached" >&2
-    exit 1
-    ;;
-  false_rate_limit_ident)
-    echo "FAIL: server/middleware/rate_limit_test.go:42" >&2
-    exit 1
-    ;;
-  echo_prompt_then_fail)
-    echo "user"
-    cat
-    echo "codex"
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  repeated_prompt_http429)
-    payload="$(cat)"
-    printf '%s\n%s\n' "$payload" "$payload" >&2
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  partial_prompt_http429)
-    sed -n '2p' >&2
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  false_retry_http429_then_err)
-    echo "FAIL retry_test: expected HTTP 429, got 500" >&2
-    echo "error: sandbox denied" >&2
-    exit 1
-    ;;
-  false_retry_http429_only)
-    echo "FAIL retry_test: expected HTTP 429, got 500" >&2
-    exit 1
-    ;;
-  false_expected_http429)
-    echo "error: expected HTTP 429 Too Many Requests, got 500" >&2
-    exit 1
-    ;;
-  false_expected_status429)
-    echo "error: expected status 429, got 500" >&2
-    exit 1
-    ;;
-  false_multiline_fail_http429)
-    printf 'FAIL retry_spec\n  Expected: HTTP 429 Too Many Requests\n  Received: 500\n' >&2
-    exit 1
-    ;;
-  quota_unexpected_status429)
-    echo "ERROR: unexpected status 429 Too Many Requests" >&2
-    exit 1
-    ;;
-  fail_block_then_real_quota)
-    printf 'FAIL retry_spec\n  Expected: 200\n  Received: 500\n' >&2
-    echo "ERROR: You've hit your usage limit" >&2
-    exit 1
-    ;;
-  stale_429_fail_block_then_err)
-    printf 'HTTP 429\nFAIL retry_spec\n  Expected: HTTP 429 Too Many Requests\n  Received: 500\nerror: sandbox denied\n' >&2
-    exit 1
-    ;;
-  stale_429_fail_block_only)
-    printf 'HTTP 429\nFAIL retry_spec\n  Expected: 200\n  Received: 500\n' >&2
-    exit 1
-    ;;
-  path_insufficient_quota_enoent)
-    echo "error: open tests/insufficient_quota.json: no such file or directory" >&2
-    exit 1
-    ;;
-  path_rate_limit_exceeded_parse)
-    echo "error: failed parsing fixtures/rate_limit_exceeded.json" >&2
-    exit 1
-    ;;
-  path_usage_limit_exceeded_parse)
-    echo "error: failed parsing fixtures/usage-limit-exceeded.json" >&2
-    exit 1
-    ;;
-  path_quota_limit_reached_parse)
-    echo "error: failed parsing fixtures/quota-limit-reached.json" >&2
-    exit 1
-    ;;
-  stale_429_sandbox_denied)
-    printf 'HTTP 429\nsandbox denied\n' >&2
-    exit 1
-    ;;
-  stale_429_bash_permission_denied)
-    printf 'HTTP 429\nbash: ./run-tests: Permission denied\n' >&2
-    exit 1
-    ;;
-  stale_429_tests_failed_count)
-    printf 'HTTP 429\nTests failed: 1\n' >&2
-    exit 1
-    ;;
-  quota_sentence_period)
-    echo "You've hit your usage limit. Try again in 2 hours." >&2
-    exit 1
-    ;;
-  echo_denial)
-    printf 'HTTP 429\nuser\n' >&2
-    cat >&2
-    printf 'sandbox denied\n' >&2
-    exit 1
-    ;;
-  echo_quota)
-    printf 'user\n' >&2
-    cat >&2
-    printf 'HTTP 429\n' >&2
-    exit 1
-    ;;
-  fixture_indented_rate_limit)
-    printf 'error: failed parsing fixtures/usage-limit-exceeded.json\n  "error": "rate_limit_exceeded"\n' >&2
-    exit 1
-    ;;
-  api_error_multiline_json)
-    printf 'API Error: 429 {\n  "error": "rate_limit_exceeded"\n}\n' >&2
-    exit 1
-    ;;
-  fixture_with_braces)
-    printf 'error: failed parsing fixtures/usage-limit-exceeded.json\n{\n  "error": "rate_limit_exceeded"\n}\n' >&2
-    exit 1
-    ;;
-  stale_429_indented_sandbox_denied)
-    printf 'HTTP 429\n  sandbox denied\n' >&2
-    exit 1
-    ;;
-  quota_indented_reset_hint)
-    printf "You've hit your limit\n  resets 2pm\n" >&2
-    exit 1
-    ;;
-  bracket_prefix_denial)
-    printf 'HTTP 429\n[ERROR] sandbox denied\n' >&2
-    exit 1
-    ;;
-  indented_bracket_prefix_denial)
-    printf 'HTTP 429\n  [ERROR] sandbox denied\n' >&2
-    exit 1
-    ;;
-  fixture_inline_json)
-    echo 'error: failed parsing fixtures/usage-limit-exceeded.json: {"error":"rate_limit_exceeded"}' >&2
-    exit 1
-    ;;
-  json_error_sandbox_denied)
-    printf 'HTTP 429\n{"error":"sandbox denied"}\n' >&2
-    exit 1
-    ;;
-  json_level_error_sandbox_denied)
-    printf 'HTTP 429\n{"level":"error","message":"sandbox denied"}\n' >&2
-    exit 1
-    ;;
-  json_turn_failed_sandbox_denied)
-    printf 'HTTP 429\n{"type":"turn.failed","error":{"message":"sandbox denied"}}\n' >&2
-    exit 1
-    ;;
-  sandbox_denied_while_testing_rate_limit)
-    echo 'error: sandbox denied while testing rate_limit_exceeded handling' >&2
-    exit 1
-    ;;
-  multiline_json_error_sandbox_denied)
-    printf 'HTTP 429\n{\n  "error": "sandbox denied"\n}\n' >&2
-    exit 1
-    ;;
-  multiline_json_level_sandbox_denied)
-    printf 'HTTP 429\n{\n  "level": "error",\n  "message": "sandbox denied"\n}\n' >&2
-    exit 1
-    ;;
-  multiline_json_turn_failed_sandbox_denied)
-    printf 'HTTP 429\n{\n  "type": "turn.failed",\n  "error": {\n    "message": "sandbox denied"\n  }\n}\n' >&2
-    exit 1
-    ;;
-  api_error_429_quoted_brace_then_denial)
-    printf 'API Error: 429 {"message":"unexpected token {"}\nsandbox denied\n' >&2
-    exit 1
-    ;;
-  fail_block_multiline_assertion_json)
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\n' >&2
-    exit 1
-    ;;
-  fail_block_singleline_assertion_json)
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{"error": "rate_limit_exceeded"}\n' >&2
-    exit 1
-    ;;
-  stderr_429_stdout_turn_failed_denial)
-    echo "HTTP 429" >&2
-    echo '{"type":"turn.failed","error":{"message":"sandbox denied"}}'
-    exit 1
-    ;;
-  stderr_429_stdout_turn_failed_quota)
-    echo "HTTP 429" >&2
-    echo '{"type":"turn.failed","error":{"message":"You'\''ve hit your usage limit"}}'
-    exit 1
-    ;;
-  stderr_429_stdout_fail_multiline_json)
-    echo "HTTP 429" >&2
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\n'
-    exit 1
-    ;;
-  stderr_429_stdout_fail_singleline_json)
-    echo "HTTP 429" >&2
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{"error": "rate_limit_exceeded"}\n'
-    exit 1
-    ;;
-  stderr_429_stdout_turn_failed_timeout)
-    echo "HTTP 429" >&2
-    echo '{"type":"turn.failed","error":{"message":"test command timed out while validating rate_limit_exceeded"}}'
-    exit 1
-    ;;
-  stderr_429_stdout_fail_json_with_summary)
-    echo "HTTP 429" >&2
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\nTests: 1 failed, 1 total\nTime: 1.23 s\n'
-    exit 1
-    ;;
-  stderr_429_stdout_summary_only)
-    echo "HTTP 429" >&2
-    printf 'Tests: 1 failed, 1 total\nTime: 1.23 s\n'
-    exit 1
-    ;;
-  fail_summary_then_real_quota)
-    printf 'FAIL retry_spec\n  Expected: 200\n  Received: 500\nTests: 1 failed, 1 total\n' >&2
-    echo "ERROR: You've hit your usage limit" >&2
-    exit 1
-    ;;
-  stderr_429_stdout_fail_npm_error_footer)
-    echo "HTTP 429" >&2
-    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\nTests: 1 failed, 1 total\nTime: 1.23 s\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1\nnpm error command failed\nnpm error command sh -c jest\n'
-    exit 1
-    ;;
-  stderr_429_stdout_npm_error_only)
-    echo "HTTP 429" >&2
-    printf 'npm error code 1\nnpm error command sh -c jest\n'
-    exit 1
-    ;;
-  task_context_token_limit)
-    echo "Error: context token limit exceeded" >&2
-    exit 1
-    ;;
-  task_upstream_429)
-    echo "Error: upstream application returned status 429" >&2
-    exit 1
-    ;;
-  quota_retry_limit_429)
-    echo "ERROR: exceeded retry limit, last status: 429 Too Many Requests" >&2
-    exit 1
-    ;;
-  quota_unindented_hint)
-    printf "ERROR: You've hit your usage limit.\nTry again in 2 hours.\n" >&2
-    exit 1
-    ;;
+    start
+    ev "{\"type\":\"item.completed\",\"item\":{\"id\":\"i2\",\"type\":\"agent_message\",\"text\":\"codex mock ok (args=$*)\"}}"
+    ev '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+    exit 0 ;;
+  ok_message_mentions_quota)
+    start
+    cmd 'ERROR: You have hit your usage limit\nHTTP 429'
+    ev '{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Rate limit exceeded handling is fixed."}}'
+    ev '{"type":"turn.completed","usage":{}}'
+    exit 0 ;;
+  quota_usage_limit)
+    start
+    failed "You've hit your usage limit. Upgrade to Pro or try again in 2 hours."
+    exit 1 ;;
+  quota_usage_limit_multiline)
+    start
+    failed "You've hit your usage limit.\\nTry again in 2 hours."
+    exit 1 ;;
+  quota_retry_429)
+    start
+    failed 'exceeded retry limit, last status: 429 Too Many Requests'
+    exit 1 ;;
+  quota_unexpected_status_429)
+    start
+    failed 'unexpected status 429 Too Many Requests: {\"error\":{\"type\":\"insufficient_quota\"}}'
+    exit 1 ;;
+  quota_error_event_only)
+    start
+    ev '{"type":"error","message":"Quota exceeded. Check your plan and billing details."}'
+    exit 1 ;;
+  quota_after_reconnects)
+    start
+    ev '{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}'
+    failed 'exceeded retry limit, last status: 429 Too Many Requests'
+    exit 1 ;;
+  quota_stderr_warning)
+    start
+    echo "WARN codex_core: config key is deprecated" >&2
+    failed "You've hit your usage limit."
+    exit 1 ;;
+  cmd_401_then_cli_429)
+    start
+    cmd '401 Unauthorized\nintegration check failed'
+    failed 'exceeded retry limit, last status: 429 Too Many Requests'
+    exit 1 ;;
+  cmd_quota_words_then_nonquota_failure)
+    start
+    cmd 'Error: context token limit exceeded\nError: upstream application returned status 429\nError: upstream application quota exceeded\nError: 429 Too Many Requests from the upstream application\n{\"error\":\"rate_limit_exceeded\"}'
+    failed 'stream disconnected before completion: connection reset'
+    exit 1 ;;
+  cmd_rate_limit_benign_warn)
+    start
+    cmd 'error: rate_limit_exceeded'
+    echo "Warning: config key is deprecated" >&2
+    exit 1 ;;
+  turn_failed_sandbox_denied)
+    start
+    cmd 'ENOENT: no such file or directory'
+    failed 'sandbox denied: please try again after fixing the sandbox configuration'
+    exit 1 ;;
+  quota_with_enoent_stderr)
+    start
+    echo "ENOENT: no such file or directory" >&2
+    failed "You've hit your usage limit."
+    exit 1 ;;
+  auth_401)
+    start
+    failed 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header'
+    exit 1 ;;
+  auth_stderr_not_logged_in)
+    echo 'Not logged in. Run `codex login` to continue.' >&2
+    exit 1 ;;
   login_mention_init_error)
     echo "Error: failed to initialize local config (codex login succeeded earlier)" >&2
-    exit 1
-    ;;
-  task_upstream_quota_exceeded)
-    echo "Error: upstream application quota exceeded" >&2
-    exit 1
-    ;;
-  quota_hint_with_denial)
-    printf "You've hit your usage limit\nPlease try again after fixing the sandbox denied error.\n" >&2
-    exit 1
-    ;;
-  cmd_output_rate_limit_benign_warn)
-    echo '{"type":"item.completed","item":{"type":"command_execution","command":"npm test","aggregated_output":"error: rate_limit_exceeded","exit_code":1,"status":"failed"}}'
-    echo "Warning: config key is deprecated" >&2
-    exit 1
-    ;;
-  quota_exceeded_header)
-    echo "ERROR: Quota exceeded. Check your plan and billing details." >&2
-    exit 1
-    ;;
-  fail)
-    echo "unexpected runtime failure" >&2
-    exit 1
-    ;;
+    exit 1 ;;
+  stderr_quota_only)
+    echo "ERROR: You've hit your usage limit" >&2
+    exit 1 ;;
+  fake_turn_failed_in_cmd_output)
+    start
+    cmd '{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429\"}}'
+    exit 1 ;;
   exit75_nonquota)
     echo "non-quota crash with exit 75" >&2
-    exit 75
-    ;;
+    exit 75 ;;
   exit76_nonauth)
     echo "unexpected error with code 76" >&2
-    exit 76
-    ;;
+    exit 76 ;;
   *)
-    echo "unexpected mode" >&2
-    exit 2
-    ;;
+    echo "unexpected runtime failure" >&2
+    exit 1 ;;
 esac
 EOF
 
 chmod +x "$MOCK_CLAUDE" "$MOCK_CODEX"
 
 PASS_COUNT=0
+LAST_OUTPUT=""
 
 assert_contains() {
   local haystack="$1"
@@ -462,356 +286,112 @@ run_case() {
   echo "PASS [$label] (exit=$actual_rc)"
 }
 
+# expect <engine> <mode> <exit> <STATUS> <label>
+expect() {
+  local engine="$1" mode="$2" rc="$3" status="$4" label="$5"
+  MOCK_MODE="$mode" run_case "$engine: $label" "$rc" "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
+  assert_contains "$LAST_OUTPUT" "STATUS=$status" "$engine: $label"
+  case "$status" in
+    QUOTA_EXHAUSTED) assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "$engine: $label" ;;
+    OK) ;;
+    *) assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine: $label" ;;
+  esac
+}
+
 export CLAUDE_BIN="$MOCK_CLAUDE"
 export CODEX_BIN="$MOCK_CODEX"
 
-# 1. --dry-run for claude and codex
+# 1. --dry-run shows the structured-output command lines
 run_case "dry-run claude" 0 "$DISPATCH" --dry-run claude "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "DRY_RUN ENGINE=claude-cli" "dry-run claude"
+assert_contains "$LAST_OUTPUT" "--output-format stream-json --verbose" "dry-run claude"
 
 run_case "dry-run codex" 0 "$DISPATCH" --dry-run codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "DRY_RUN ENGINE=codex-cli" "dry-run codex"
+assert_contains "$LAST_OUTPUT" "exec --json" "dry-run codex"
 
-# 2. claude success
-MOCK_MODE=ok run_case "claude ok" 0 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=claude-cli" "claude ok"
+# 2. success
+expect claude ok 0 OK "success"
+assert_contains "$LAST_OUTPUT" "stdin=Test prompt payload" "claude success final message"
+expect codex ok 0 OK "success"
+assert_contains "$LAST_OUTPUT" "codex mock ok" "codex success final message"
+expect claude ok_text_mentions_quota 0 OK "final answer mentioning 429/limits is still success"
+expect codex ok_message_mentions_quota 0 OK "agent message and command output mentioning quota is still success"
 
-# 3. codex success
-MOCK_MODE=ok run_case "codex ok" 0 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=codex-cli" "codex ok"
-
-# 4. claude quota exhaustion
-MOCK_MODE=quota run_case "claude quota" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude quota"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude quota"
-
-# 5. codex quota exhaustion
-MOCK_MODE=quota run_case "codex quota" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex quota"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex quota"
-
-# 6. claude auth failure
-MOCK_MODE=auth run_case "claude auth" 76 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude auth"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude auth"
-
-# 7. codex generic error
-MOCK_MODE=fail run_case "codex generic fail" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex generic fail"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex generic fail"
-
-# 8. non-quota error returning 75 remapped to 1
-MOCK_MODE=exit75_nonquota run_case "claude remap exit 75" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude remap exit 75"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude remap exit 75"
-
-MOCK_MODE=exit75_nonquota run_case "codex remap exit 75" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex remap exit 75"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex remap exit 75"
-
-# 9. relative prompt and relative workdir for claude (execution + dry-run canonicalization)
+# 3. relative prompt and workdir are canonicalized
 CANON_TMP="$(cd "$TMP_DIR" && pwd)"
 ORIG_PWD="$(pwd)"
 cd "$TMP_DIR"
 MOCK_MODE=ok run_case "claude relative paths" 0 "$DISPATCH" claude prompt.txt workdir
 assert_contains "$LAST_OUTPUT" "STATUS=OK ENGINE=claude-cli" "claude relative paths"
-assert_contains "$LAST_OUTPUT" "stdin=Test prompt payload" "claude relative paths"
-
+assert_contains "$LAST_OUTPUT" "cwd=$CANON_TMP/workdir" "claude relative paths"
 run_case "dry-run claude relative paths" 0 "$DISPATCH" --dry-run claude prompt.txt workdir
 assert_contains "$LAST_OUTPUT" "WORKDIR=$CANON_TMP/workdir" "dry-run claude relative workdir"
 assert_contains "$LAST_OUTPUT" "PROMPT=$CANON_TMP/prompt.txt" "dry-run claude relative prompt"
 cd "$ORIG_PWD"
 
-# 10. false-positive quota guards (#429, retry limit reached, rate_limit identifier)
-MOCK_MODE=false_429 run_case "codex false-positive issue #429" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive issue #429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive issue #429"
-
-MOCK_MODE=false_retry_limit run_case "codex false-positive retry limit" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive retry limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive retry limit"
-
-MOCK_MODE=false_rate_limit_ident run_case "codex false-positive rate_limit identifier" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex false-positive rate_limit identifier"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex false-positive rate_limit identifier"
-
-# 11. non-auth exit 76 remapped to 1
-MOCK_MODE=exit76_nonauth run_case "claude remap exit 76" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude remap exit 76"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude remap exit 76"
-
-MOCK_MODE=exit76_nonauth run_case "codex remap exit 76" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex remap exit 76"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex remap exit 76"
-
-# 12. codex echoed prompt containing quota keywords must not trigger fallback on non-quota fail
-QUOTA_PROMPT="$TMP_DIR/quota-topic-prompt.txt"
-printf 'Investigate HTTP 429 Too Many Requests and insufficient_quota handling\n' > "$QUOTA_PROMPT"
-MOCK_MODE=echo_prompt_then_fail run_case "codex echoed prompt with quota terms" 1 "$DISPATCH" codex "$QUOTA_PROMPT" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex echoed prompt with quota terms"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex echoed prompt with quota terms"
-
-# 13. positive quota variants still map to exit 75
-MOCK_MODE=quota_http429 run_case "codex positive HTTP 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive HTTP 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive HTTP 429"
-
-MOCK_MODE=quota_5h run_case "claude positive 5-hour limit" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude positive 5-hour limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive 5-hour limit"
-
-MOCK_MODE=quota_usage run_case "claude positive usage limit" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude positive usage limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude positive usage limit"
-
-# 14. repeated/partial prompt echoes with HTTP 429 + test output HTTP 429 must NOT trigger fallback
-HTTP429_SINGLE_PROMPT="$TMP_DIR/http429-single.txt"
-printf 'Check HTTP 429 handling\n' > "$HTTP429_SINGLE_PROMPT"
-MOCK_MODE=repeated_prompt_http429 run_case "codex repeated prompt HTTP 429" 1 "$DISPATCH" codex "$HTTP429_SINGLE_PROMPT" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex repeated prompt HTTP 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex repeated prompt HTTP 429"
-
-HTTP429_MULTI_PROMPT="$TMP_DIR/http429-multi.txt"
-printf 'Line 1 context\nInvestigate HTTP 429 backoff\nLine 3 end\n' > "$HTTP429_MULTI_PROMPT"
-MOCK_MODE=partial_prompt_http429 run_case "codex partial multiline prompt HTTP 429" 1 "$DISPATCH" codex "$HTTP429_MULTI_PROMPT" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex partial multiline prompt HTTP 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex partial multiline prompt HTTP 429"
-
-MOCK_MODE=false_retry_http429_then_err run_case "codex test fail HTTP 429 then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex test fail HTTP 429 then sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex test fail HTTP 429 then sandbox denied"
-
-MOCK_MODE=false_retry_http429_only run_case "codex test fail HTTP 429 alone" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex test fail HTTP 429 alone"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex test fail HTTP 429 alone"
-
-# 15. claude stdout-only short quota vs long stdout non-quota
-MOCK_MODE=quota_stdout run_case "claude stdout-only quota" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude stdout-only quota"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "claude stdout-only quota"
-
-MOCK_MODE=long_stdout_429 run_case "claude long stdout 429 non-quota" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude long stdout 429 non-quota"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude long stdout 429 non-quota"
-
-# 16. round-3 regression cases: assertion/test phrasing around 429 vs genuine CLI quota errors
-MOCK_MODE=false_expected_http429 run_case "codex expected HTTP 429 Too Many Requests got 500" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex expected HTTP 429 Too Many Requests got 500"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex expected HTTP 429 Too Many Requests got 500"
-
-MOCK_MODE=false_expected_status429 run_case "codex expected status 429 got 500" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex expected status 429 got 500"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex expected status 429 got 500"
-
-MOCK_MODE=false_multiline_fail_http429 run_case "codex multiline FAIL Expected HTTP 429" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex multiline FAIL Expected HTTP 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex multiline FAIL Expected HTTP 429"
-
-MOCK_MODE=short_stdout_429_tests_failed run_case "claude short stdout HTTP 429 handling tests failed" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "claude short stdout HTTP 429 handling tests failed"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude short stdout HTTP 429 handling tests failed"
-
-MOCK_MODE=quota_unexpected_status429 run_case "codex ERROR unexpected status 429 Too Many Requests" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR unexpected status 429 Too Many Requests"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex ERROR unexpected status 429 Too Many Requests"
-
-MOCK_MODE=fail_block_then_real_quota run_case "codex FAIL block then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL block then real ERROR usage limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL block then real ERROR usage limit"
-
-# 17. round-4 regression cases: stale 429 before FAIL block + quota keywords inside file paths
-MOCK_MODE=stale_429_fail_block_then_err run_case "codex stale 429 + FAIL block + error: sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + FAIL block + error: sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + FAIL block + error: sandbox denied"
-
-MOCK_MODE=stale_429_fail_block_only run_case "codex stale 429 + trailing FAIL block" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + trailing FAIL block"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + trailing FAIL block"
-
-MOCK_MODE=path_insufficient_quota_enoent run_case "codex filename tests/insufficient_quota.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename tests/insufficient_quota.json"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename tests/insufficient_quota.json"
-
-MOCK_MODE=path_rate_limit_exceeded_parse run_case "codex filename fixtures/rate_limit_exceeded.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/rate_limit_exceeded.json"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/rate_limit_exceeded.json"
-
-# 18. round-5 regression cases: dashed fixture filenames + stale 429 followed by unindented non-quota lines
-MOCK_MODE=path_usage_limit_exceeded_parse run_case "codex filename fixtures/usage-limit-exceeded.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/usage-limit-exceeded.json"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/usage-limit-exceeded.json"
-
-MOCK_MODE=path_quota_limit_reached_parse run_case "codex filename fixtures/quota-limit-reached.json" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex filename fixtures/quota-limit-reached.json"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex filename fixtures/quota-limit-reached.json"
-
-MOCK_MODE=stale_429_sandbox_denied run_case "codex stale 429 then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then sandbox denied"
-
-MOCK_MODE=stale_429_bash_permission_denied run_case "codex stale 429 then bash Permission denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then bash Permission denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then bash Permission denied"
-
-MOCK_MODE=stale_429_tests_failed_count run_case "codex stale 429 then Tests failed: 1" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then Tests failed: 1"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then Tests failed: 1"
-
-MOCK_MODE=quota_sentence_period run_case "codex positive quota followed by period" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota followed by period"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota followed by period"
-
-# 19. round-6 regression cases: orphaned user marker after prompt strip + indented fixture continuations
-MOCK_MODE=echo_denial run_case "codex stale 429 + user + exact prompt + sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 + user + exact prompt + sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 + user + exact prompt + sandbox denied"
-
-MOCK_MODE=echo_quota run_case "codex user + exact prompt + HTTP 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex user + exact prompt + HTTP 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex user + exact prompt + HTTP 429"
-
-MOCK_MODE=fixture_indented_rate_limit run_case "codex indented fixture rate_limit_exceeded snippet" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex indented fixture rate_limit_exceeded snippet"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex indented fixture rate_limit_exceeded snippet"
-
-MOCK_MODE=api_error_multiline_json run_case "codex multiline JSON API Error 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex multiline JSON API Error 429"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex multiline JSON API Error 429"
-
-# 20. round-7 regression cases: standalone JSON brace fixture + indented non-quota denial vs quota hint
-MOCK_MODE=fixture_with_braces run_case "codex fixture parse with standalone opening brace" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex fixture parse with standalone opening brace"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex fixture parse with standalone opening brace"
-
-MOCK_MODE=stale_429_indented_sandbox_denied run_case "codex stale 429 then indented sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then indented sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then indented sandbox denied"
-
-MOCK_MODE=quota_indented_reset_hint run_case "codex positive quota with indented reset hint" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex positive quota with indented reset hint"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex positive quota with indented reset hint"
-
-# 21. round-8 regression cases: bracket-prefixed denials + inline fixture JSON parse error
-MOCK_MODE=bracket_prefix_denial run_case "codex stale 429 then [ERROR] sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then [ERROR] sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then [ERROR] sandbox denied"
-
-MOCK_MODE=indented_bracket_prefix_denial run_case "codex stale 429 then indented [ERROR] sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then indented [ERROR] sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then indented [ERROR] sandbox denied"
-
-MOCK_MODE=fixture_inline_json run_case "codex inline fixture JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex inline fixture JSON rate_limit_exceeded"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex inline fixture JSON rate_limit_exceeded"
-
-# 22. round-9 regression cases: complete single-line JSON error events + sandbox denial prose
-MOCK_MODE=json_error_sandbox_denied run_case "codex stale 429 then single-line JSON error sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then single-line JSON error sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then single-line JSON error sandbox denied"
-
-MOCK_MODE=json_level_error_sandbox_denied run_case "codex stale 429 then JSON level/message sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then JSON level/message sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then JSON level/message sandbox denied"
-
-MOCK_MODE=json_turn_failed_sandbox_denied run_case "codex stale 429 then turn.failed JSON sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then turn.failed JSON sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then turn.failed JSON sandbox denied"
-
-MOCK_MODE=sandbox_denied_while_testing_rate_limit run_case "codex sandbox denied while testing rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex sandbox denied while testing rate_limit_exceeded"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex sandbox denied while testing rate_limit_exceeded"
-
-# 23. round-10 regression cases: multiline standalone JSON denials + quoted brace in JSON string
-MOCK_MODE=multiline_json_error_sandbox_denied run_case "codex stale 429 then multiline JSON error sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON error sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON error sandbox denied"
-
-MOCK_MODE=multiline_json_level_sandbox_denied run_case "codex stale 429 then multiline JSON level sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON level sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON level sandbox denied"
-
-MOCK_MODE=multiline_json_turn_failed_sandbox_denied run_case "codex stale 429 then multiline JSON turn.failed sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stale 429 then multiline JSON turn.failed sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then multiline JSON turn.failed sandbox denied"
-
-MOCK_MODE=api_error_429_quoted_brace_then_denial run_case "codex API Error 429 with quoted brace then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex API Error 429 with quoted brace then sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex API Error 429 with quoted brace then sandbox denied"
-
-# 24. round-11 regression cases: FAIL block with JSON assertion payload + stderr 429 vs stdout turn.failed
-MOCK_MODE=fail_block_multiline_assertion_json run_case "codex FAIL block with multiline Received JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex FAIL block with multiline Received JSON rate_limit_exceeded"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex FAIL block with multiline Received JSON rate_limit_exceeded"
-
-MOCK_MODE=fail_block_singleline_assertion_json run_case "codex FAIL block with single-line Received JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex FAIL block with single-line Received JSON rate_limit_exceeded"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex FAIL block with single-line Received JSON rate_limit_exceeded"
-
-MOCK_MODE=stderr_429_stdout_turn_failed_denial run_case "codex stderr 429 masked by stdout turn.failed sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout turn.failed sandbox denied"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout turn.failed sandbox denied"
-
-MOCK_MODE=stderr_429_stdout_turn_failed_quota run_case "codex stderr 429 with stdout turn.failed usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex stderr 429 with stdout turn.failed usage limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex stderr 429 with stdout turn.failed usage limit"
-
-# 25. round-12 regression cases: stdout FAIL assertion JSON + stdout turn.failed timeout prose
-MOCK_MODE=stderr_429_stdout_fail_multiline_json run_case "codex stderr 429 masked by stdout FAIL multiline JSON" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout FAIL multiline JSON"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout FAIL multiline JSON"
-
-MOCK_MODE=stderr_429_stdout_fail_singleline_json run_case "codex stderr 429 masked by stdout FAIL single-line JSON" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout FAIL single-line JSON"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout FAIL single-line JSON"
-
-MOCK_MODE=stderr_429_stdout_turn_failed_timeout run_case "codex stderr 429 masked by stdout turn.failed timeout" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout turn.failed timeout"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout turn.failed timeout"
-
-# 26. round-13 regression cases: trailing test runner summaries after FAIL block
-MOCK_MODE=stderr_429_stdout_fail_json_with_summary run_case "codex stderr 429 with stdout FAIL JSON + runner summary" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout FAIL JSON + runner summary"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout FAIL JSON + runner summary"
-
-MOCK_MODE=stderr_429_stdout_summary_only run_case "codex stderr 429 with stdout summary only" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout summary only"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout summary only"
-
-MOCK_MODE=fail_summary_then_real_quota run_case "codex FAIL + summary then real ERROR usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex FAIL + summary then real ERROR usage limit"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex FAIL + summary then real ERROR usage limit"
-
-# 27. round-14 regression cases: npm v10+ `npm error` footers
-MOCK_MODE=stderr_429_stdout_fail_npm_error_footer run_case "codex stderr 429 with stdout FAIL + npm error footer" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with stdout FAIL + npm error footer"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with stdout FAIL + npm error footer"
-
-MOCK_MODE=stderr_429_stdout_npm_error_only run_case "codex stderr 429 with standalone npm error footer" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with standalone npm error footer"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with standalone npm error footer"
-
-# 28. PR #40 review: task output must not be classified as CLI quota exhaustion
-for engine in claude codex; do
-  MOCK_MODE=task_context_token_limit run_case "$engine task context token limit is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
-  assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "$engine task context token limit"
-  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task context token limit"
-
-  MOCK_MODE=task_upstream_429 run_case "$engine task upstream 429 is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
-  assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "$engine task upstream 429"
-  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task upstream 429"
-done
-
-# 29. CLI-attributable 429 headers still map to exit 75
-MOCK_MODE=api_error_429_rate_limit run_case "claude API Error 429 rate_limit_error" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude API Error 429 rate_limit_error"
-
-MOCK_MODE=api_error_429_bare run_case "claude bare API Error 429" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude bare API Error 429"
-
-MOCK_MODE=quota_retry_limit_429 run_case "codex ERROR exceeded retry limit last status 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR exceeded retry limit last status 429"
-
-# 30. PR #40 review: an unreadable prompt must fail fast, never hang on the FIFOs.
+# 4. genuine quota exhaustion reported by the CLI itself -> 75
+expect claude quota_api_429 75 QUOTA_EXHAUSTED "result api_error_status=429"
+expect claude exit0_is_error_429 75 QUOTA_EXHAUSTED "exit 0 with is_error result and status 429"
+expect claude quota_api_429_stderr_warning 75 QUOTA_EXHAUSTED "status 429 plus benign stderr warning"
+expect claude quota_category 75 QUOTA_EXHAUSTED "assistant error=rate_limit"
+expect claude quota_billing_category 75 QUOTA_EXHAUSTED "assistant error=billing_error"
+expect claude quota_limit_notice 75 QUOTA_EXHAUSTED "error result with limit notice"
+expect claude quota_notice_with_retry_hint 75 QUOTA_EXHAUSTED "limit notice followed by retry hint"
+expect codex quota_usage_limit 75 QUOTA_EXHAUSTED "turn.failed usage limit"
+expect codex quota_usage_limit_multiline 75 QUOTA_EXHAUSTED "turn.failed usage limit with retry hint line"
+expect codex quota_retry_429 75 QUOTA_EXHAUSTED "turn.failed retry limit 429"
+expect codex quota_unexpected_status_429 75 QUOTA_EXHAUSTED "turn.failed unexpected status 429"
+expect codex quota_error_event_only 75 QUOTA_EXHAUSTED "top-level error event quota exceeded"
+expect codex quota_after_reconnects 75 QUOTA_EXHAUSTED "reconnect errors then turn.failed 429"
+expect codex quota_stderr_warning 75 QUOTA_EXHAUSTED "turn.failed quota plus benign stderr warning"
+expect codex quota_with_enoent_stderr 75 QUOTA_EXHAUSTED "turn.failed quota is authoritative over stderr noise"
+
+# 5. task / command output never authorizes fallback (all three review rounds)
+expect claude task_output_quota_words 1 FAILED "tool output with context/upstream 429/quota text"
+expect claude task_output_quota_then_crash 1 FAILED "tool output with limit notice, then crash without result"
+expect claude ok_text_mentions_quota 0 OK "model text mentioning limits"
+expect claude nested_tool_input_status 1 FAILED "status/error keys nested in permission_denials tool_input"
+expect claude subagent_rate_limit_text 1 FAILED "subagent rate_limit does not override main error result"
+expect codex cmd_quota_words_then_nonquota_failure 1 FAILED "command output with context/upstream 429/quota text"
+expect codex cmd_rate_limit_benign_warn 1 FAILED "rate_limit_exceeded in aggregated_output plus benign warning"
+expect codex turn_failed_sandbox_denied 1 FAILED "turn.failed sandbox denied with try-again wording"
+expect codex fake_turn_failed_in_cmd_output 1 FAILED "turn.failed JSON printed inside command output"
+
+# 6. CLI stderr before any session event can mean auth, never quota
+expect claude stderr_quota_only 1 FAILED "stderr limit notice without result event"
+expect codex stderr_quota_only 1 FAILED "stderr usage limit without events"
+
+# 7. authentication failures -> 76, resolved before quota
+expect claude auth_api_401 76 AUTH_REQUIRED "result api_error_status=401"
+expect claude auth_not_logged_in 76 AUTH_REQUIRED "error result Not logged in"
+expect claude auth_category 76 AUTH_REQUIRED "assistant error=authentication_failed"
+expect claude auth_stderr_401_help 76 AUTH_REQUIRED "bare 401 Unauthorized + help line on stderr"
+expect claude quota_result_stderr_401 76 AUTH_REQUIRED "CLI stderr 401 outranks a quota result"
+expect codex auth_401 76 AUTH_REQUIRED "turn.failed 401 Unauthorized"
+expect codex auth_stderr_not_logged_in 76 AUTH_REQUIRED "stderr Not logged in before session"
+expect codex cmd_401_then_cli_429 75 QUOTA_EXHAUSTED "command output 401 does not override CLI 429"
+expect codex login_mention_init_error 1 FAILED "incidental 'codex login succeeded' is not auth"
+
+# 8. other failures, and exit 75/76 from the child are remapped to 1
+expect claude exit0_no_result 1 FAILED "exit 0 without a result event"
+expect claude server_error_529 1 FAILED "status 529 is not quota"
+expect claude max_turns 1 FAILED "error_max_turns"
+expect claude fail 1 FAILED "crash without events"
+expect codex fail 1 FAILED "crash without events"
+expect claude exit75_nonquota 1 FAILED "non-quota exit 75 remapped"
+expect codex exit75_nonquota 1 FAILED "non-quota exit 75 remapped"
+expect claude exit76_nonauth 1 FAILED "non-auth exit 76 remapped"
+expect codex exit76_nonauth 1 FAILED "non-auth exit 76 remapped"
+
+# 9. without a JSON parser nothing is classified as quota
+NO_PY="$TMP_DIR/no-python"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$NO_PY"
+chmod +x "$NO_PY"
+MOCK_MODE=quota_api_429 run_case "claude quota without python3 fails closed" 1 env DISPATCH_PYTHON="$NO_PY" "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude quota without python3"
+
+# 10. an unreadable prompt fails fast instead of hanging on the FIFOs.
 # run_with_deadline <seconds> <cmd...>: runs cmd; kills it and returns 124 on
 # timeout (portable to macOS Bash 3.2, which ships no `timeout`).
 run_with_deadline() {
@@ -848,7 +428,7 @@ else
 fi
 chmod 600 "$UNREADABLE_PROMPT"
 
-# 31. PR #40 review: the cleanup trap is installed before the first temp allocation
+# 11. the cleanup trap is installed before the first temp allocation
 SHIM_DIR="$TMP_DIR/shim"
 LEAK_TMP="$TMP_DIR/leak-tmp"
 mkdir -p "$SHIM_DIR" "$LEAK_TMP"
@@ -870,7 +450,7 @@ if [ -n "$LEFTOVER" ]; then
 fi
 rm -f "$TMP_DIR/mktemp-count" "$SHIM_DIR/mktemp"
 
-# 32. PR #40 review: a failed output capture is never reported as OK or quota
+# 12. a failed output capture is never reported as OK or quota
 {
   echo '#!/usr/bin/env bash'
   echo 'cat >/dev/null'
@@ -881,45 +461,9 @@ chmod +x "$SHIM_DIR/tee"
 MOCK_MODE=ok run_case "claude success with failed capture is FAILED" 1 env PATH="$SHIM_DIR:$PATH" "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "output capture failed" "claude success with failed capture"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude success with failed capture"
-
-MOCK_MODE=quota run_case "codex quota with failed capture is not fallback" 1 env PATH="$SHIM_DIR:$PATH" "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+MOCK_MODE=quota_usage_limit run_case "codex quota with failed capture is not fallback" 1 env PATH="$SHIM_DIR:$PATH" "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "output capture failed" "codex quota with failed capture"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex quota with failed capture"
 rm -f "$SHIM_DIR/tee"
-
-# 33. PR #40 review: mixed streams and multiline diagnostics
-MOCK_MODE=stdout_quota_stderr_warning run_case "claude stdout quota + benign stderr warning" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude stdout quota + benign stderr warning"
-
-MOCK_MODE=stdout_quota_stderr_denied run_case "claude stdout quota + stderr sandbox denied" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude stdout quota + stderr sandbox denied"
-
-MOCK_MODE=quota_unindented_hint run_case "codex quota + unindented retry hint" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex quota + unindented retry hint"
-
-MOCK_MODE=auth_401_then_help run_case "claude 401 Unauthorized + help line" 76 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude 401 Unauthorized + help line"
-
-MOCK_MODE=login_mention_init_error run_case "codex incidental login mention is not auth" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex incidental login mention is not auth"
-
-# 34. PR #40 re-review (0a96772): quota needs the selected CLI's own diagnostic
-for engine in claude codex; do
-  MOCK_MODE=task_upstream_quota_exceeded run_case "$engine task upstream quota exceeded is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
-  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task upstream quota exceeded"
-
-  MOCK_MODE=quota_hint_with_denial run_case "$engine denial inside retry hint vetoes quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
-  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine denial inside retry hint"
-done
-
-MOCK_MODE=cmd_output_rate_limit_benign_warn run_case "codex rate_limit_exceeded in command output is not quota" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex rate_limit_exceeded in command output"
-
-MOCK_MODE=quota_exceeded_header run_case "codex ERROR Quota exceeded header" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR Quota exceeded header"
-
-# 35. PR #40 re-review (0a96772): auth is resolved before any quota path
-MOCK_MODE=stdout_quota_stderr_bare_401 run_case "claude stdout quota + bare 401 on stderr is auth" 76 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
-assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude stdout quota + bare 401 on stderr"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
