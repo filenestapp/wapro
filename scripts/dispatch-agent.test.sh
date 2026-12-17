@@ -54,6 +54,36 @@ case "${MOCK_MODE:-ok}" in
     echo "Please run claude auth login to continue" >&2
     exit 1
     ;;
+  task_context_token_limit)
+    echo "Error: context token limit exceeded" >&2
+    exit 1
+    ;;
+  task_upstream_429)
+    echo "Error: upstream application returned status 429" >&2
+    exit 1
+    ;;
+  api_error_429_rate_limit)
+    echo 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of requests has exceeded your rate limit"}}' >&2
+    exit 1
+    ;;
+  api_error_429_bare)
+    echo 'API Error: 429' >&2
+    exit 1
+    ;;
+  stdout_quota_stderr_warning)
+    echo "You've hit your limit · resets 2pm"
+    echo "Warning: settings file uses a deprecated key" >&2
+    exit 1
+    ;;
+  stdout_quota_stderr_denied)
+    echo "You've hit your limit · resets 2pm"
+    echo "error: sandbox denied" >&2
+    exit 1
+    ;;
+  auth_401_then_help)
+    printf 'API Error: 401 Unauthorized\nRun claude --help for usage\n' >&2
+    exit 1
+    ;;
   exit75_nonquota)
     echo "unexpected internal error without quota" >&2
     exit 75
@@ -319,6 +349,26 @@ case "${MOCK_MODE:-ok}" in
   stderr_429_stdout_npm_error_only)
     echo "HTTP 429" >&2
     printf 'npm error code 1\nnpm error command sh -c jest\n'
+    exit 1
+    ;;
+  task_context_token_limit)
+    echo "Error: context token limit exceeded" >&2
+    exit 1
+    ;;
+  task_upstream_429)
+    echo "Error: upstream application returned status 429" >&2
+    exit 1
+    ;;
+  quota_retry_limit_429)
+    echo "ERROR: exceeded retry limit, last status: 429 Too Many Requests" >&2
+    exit 1
+    ;;
+  quota_unindented_hint)
+    printf "ERROR: You've hit your usage limit.\nTry again in 2 hours.\n" >&2
+    exit 1
+    ;;
+  login_mention_init_error)
+    echo "Error: failed to initialize local config (codex login succeeded earlier)" >&2
     exit 1
     ;;
   fail)
@@ -709,5 +759,118 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with s
 MOCK_MODE=stderr_429_stdout_npm_error_only run_case "codex stderr 429 with standalone npm error footer" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 with standalone npm error footer"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 with standalone npm error footer"
+
+# 28. PR #40 review: task output must not be classified as CLI quota exhaustion
+for engine in claude codex; do
+  MOCK_MODE=task_context_token_limit run_case "$engine task context token limit is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
+  assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "$engine task context token limit"
+  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task context token limit"
+
+  MOCK_MODE=task_upstream_429 run_case "$engine task upstream 429 is not quota" 1 "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
+  assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "$engine task upstream 429"
+  assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine task upstream 429"
+done
+
+# 29. CLI-attributable 429 headers still map to exit 75
+MOCK_MODE=api_error_429_rate_limit run_case "claude API Error 429 rate_limit_error" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude API Error 429 rate_limit_error"
+
+MOCK_MODE=api_error_429_bare run_case "claude bare API Error 429" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude bare API Error 429"
+
+MOCK_MODE=quota_retry_limit_429 run_case "codex ERROR exceeded retry limit last status 429" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex ERROR exceeded retry limit last status 429"
+
+# 30. PR #40 review: an unreadable prompt must fail fast, never hang on the FIFOs.
+# run_with_deadline <seconds> <cmd...>: runs cmd; kills it and returns 124 on
+# timeout (portable to macOS Bash 3.2, which ships no `timeout`).
+run_with_deadline() {
+  local deadline="$1"
+  shift
+  "$@" &
+  local pid=$!
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge $((deadline * 10)) ]; then
+      pkill -P "$pid" 2>/dev/null || true
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      echo "[test] command exceeded ${deadline}s deadline" >&2
+      return 124
+    fi
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+UNREADABLE_PROMPT="$TMP_DIR/unreadable-prompt.txt"
+printf 'secret prompt\n' > "$UNREADABLE_PROMPT"
+chmod 000 "$UNREADABLE_PROMPT"
+if [ -r "$UNREADABLE_PROMPT" ]; then
+  echo "SKIP [unreadable prompt]: this user can read mode-000 files (e.g. root)"
+else
+  for engine in claude codex; do
+    run_case "$engine unreadable prompt fails fast" 1 run_with_deadline 10 "$DISPATCH" "$engine" "$UNREADABLE_PROMPT" "$WORKDIR"
+    assert_contains "$LAST_OUTPUT" "prompt file not readable" "$engine unreadable prompt"
+    assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine unreadable prompt"
+  done
+fi
+chmod 600 "$UNREADABLE_PROMPT"
+
+# 31. PR #40 review: the cleanup trap is installed before the first temp allocation
+SHIM_DIR="$TMP_DIR/shim"
+LEAK_TMP="$TMP_DIR/leak-tmp"
+mkdir -p "$SHIM_DIR" "$LEAK_TMP"
+REAL_MKTEMP="$(command -v mktemp)"
+{
+  echo '#!/usr/bin/env bash'
+  echo "count_file='$TMP_DIR/mktemp-count'"
+  echo 'n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))'
+  echo 'echo "$n" > "$count_file"'
+  echo 'if [ "$n" -eq 2 ]; then echo "mktemp: simulated failure" >&2; exit 1; fi'
+  echo "exec '$REAL_MKTEMP' \"\$@\""
+} > "$SHIM_DIR/mktemp"
+chmod +x "$SHIM_DIR/mktemp"
+MOCK_MODE=ok run_case "claude mktemp failure leaves no temp files" 1 env PATH="$SHIM_DIR:$PATH" TMPDIR="$LEAK_TMP" "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+LEFTOVER="$(ls -A "$LEAK_TMP")"
+if [ -n "$LEFTOVER" ]; then
+  echo "FAIL [mktemp failure cleanup]: leftover temp entries: $LEFTOVER" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/mktemp-count" "$SHIM_DIR/mktemp"
+
+# 32. PR #40 review: a failed output capture is never reported as OK or quota
+{
+  echo '#!/usr/bin/env bash'
+  echo 'cat >/dev/null'
+  echo 'echo "tee: simulated write failure" >&2'
+  echo 'exit 1'
+} > "$SHIM_DIR/tee"
+chmod +x "$SHIM_DIR/tee"
+MOCK_MODE=ok run_case "claude success with failed capture is FAILED" 1 env PATH="$SHIM_DIR:$PATH" "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "output capture failed" "claude success with failed capture"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude success with failed capture"
+
+MOCK_MODE=quota run_case "codex quota with failed capture is not fallback" 1 env PATH="$SHIM_DIR:$PATH" "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "output capture failed" "codex quota with failed capture"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex quota with failed capture"
+rm -f "$SHIM_DIR/tee"
+
+# 33. PR #40 review: mixed streams and multiline diagnostics
+MOCK_MODE=stdout_quota_stderr_warning run_case "claude stdout quota + benign stderr warning" 75 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "claude stdout quota + benign stderr warning"
+
+MOCK_MODE=stdout_quota_stderr_denied run_case "claude stdout quota + stderr sandbox denied" 1 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "claude stdout quota + stderr sandbox denied"
+
+MOCK_MODE=quota_unindented_hint run_case "codex quota + unindented retry hint" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex quota + unindented retry hint"
+
+MOCK_MODE=auth_401_then_help run_case "claude 401 Unauthorized + help line" 76 "$DISPATCH" claude "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=AUTH_REQUIRED" "claude 401 Unauthorized + help line"
+
+MOCK_MODE=login_mention_init_error run_case "codex incidental login mention is not auth" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex incidental login mention is not auth"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

@@ -194,6 +194,10 @@ classify_failure() {
           }
         }
         if (m == 0) exit
+        if (mode == "full") {
+          for (i = 1; i <= m; i++) print raw_lines[i]
+          exit
+        }
         block_start = 1
         in_fail_block = 0
         suppress_block = 0
@@ -238,8 +242,8 @@ classify_failure() {
             # Indented JSON key-value belongs to the current block
             open_json += delta
             if (open_json < 0) open_json = 0
-          } else if (line ~ /^[[:space:]]+/ && lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
-            # Indented quota reset/retry hint stays attached to the current block
+          } else if (lower ~ /^[[:space:]]*(resets[[:space:]]|try again|please try|upgrade|run \/upgrade|billing|retry-after|wait )/) {
+            # Quota reset/retry hint (indented or not) stays attached to the current block
           } else {
             # Any other line starts a fresh terminal block and supersedes prior lines
             block_start = i
@@ -310,30 +314,57 @@ classify_failure() {
     : > "$DISPATCH_OUT_DIAG"
   fi
 
+  local err_full="$DISPATCH_OUT_DIAG.err-full"
+  if [ "$used_stderr" -eq 1 ]; then
+    if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
+      awk -v has_prompt=1 -v mode=full "$awk_program" "$prompt_file" "$err_file" > "$err_full"
+    else
+      awk -v has_prompt=0 -v mode=full "$awk_program" "$err_file" > "$err_full"
+    fi
+  else
+    : > "$err_full"
+  fi
+
   local lb='(^|[^[:alnum:]_./-])'
   local rb='([^[:alnum:]_./-]|$|\.[[:space:]]|\.$)'
-  local auth_pattern="${lb}(claude auth login|codex login|not logged in|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired)${rb}"
-  local quota_phrases='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly|token)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets|(unexpected[[:space:]]+status|returned[[:space:]]+(http[[:space:]]+)?status|http[[:space:]]+status([[:space:]]+code)?|status_code|statuscode)[[:space:]:=]+429|(unexpected[[:space:]]+status|returned[[:space:]]+status|status[[:space:]:=]+429)[[:space:]:-]+too[[:space:]]+many[[:space:]]+requests'
-  local quota_anchored='^[[:space:]]*http(/[0-9.]+)?[[:space:]]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*(api[[:space:]]+)?(error|fatal)[[:space:]:=]+429([[:space:]]*$|[[:space:]]*[:,-]|[[:space:]]*[{]|[[:space:]]+too[[:space:]]+many[[:space:]]+requests)|^[[:space:]]*((api[[:space:]]+)?(error|fatal)[[:space:]:-]+)?(http(/[0-9.]+)?[[:space:]]+)?(429[[:space:]:-]+)?too[[:space:]]+many[[:space:]]+requests'
-  local quota_pattern="${lb}(${quota_phrases})${rb}|${quota_anchored}"
+  local auth_pattern="${lb}((run|use|try)[[:space:]]+[^[:space:]]?(claude auth login|claude /login|codex login|/login)|not logged in|invalid api key|authentication required|authentication_error|invalid_api_key|401 unauthorized|sign-?in.*expired|please log in|re-authenticate|token expired|oauth.*expired)${rb}"
+  # Quota evidence must be attributable to the selected CLI's provider failure,
+  # not to text the task itself printed (e.g. "context token limit exceeded" or
+  # "upstream application returned status 429"). Two kinds of evidence count:
+  #   1. Provider quota vocabulary (matched case-insensitively).
+  #   2. A bare 429 only inside the selected CLI's own error header (matched
+  #      case-sensitively): Claude "API Error: 429 ..." / Codex "ERROR: ... 429".
+  local quota_phrases='hit (your|the) (usage |rate |session |weekly |5-hour )?limit|(usage|quota|spend(ing)?|credit|plan|session|weekly|5-hour|hourly|daily|monthly)[ -]+limit[ -]+(reached|exceeded)|rate[_ -]?limit[_ -]+(exceeded|reached|error|hit)|exceeded (your|the) (current )?(quota|usage|rate|spend(ing)?|billing)|quota[_ -]?exceeded|insufficient_quota|resource_exhausted|credit balance is too low|billing hard limit|spending cap|out of (extra )?usage|limit reached.*resets'
+  local quota_pattern="${lb}(${quota_phrases})${rb}"
+  local status429_tail='([[:space:]]*$|[[:space:]]*[:,({-]|[[:space:]]+Too Many Requests)'
+  local quota_429_pattern="^[[:space:]]*HTTP(/[0-9.]+)?[[:space:]]+429${status429_tail}"
+  if [ "$engine" = "claude-cli" ]; then
+    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*API Error:[[:space:]]*(429${status429_tail}|Request rejected \\(429\\))"
+  else
+    quota_429_pattern="${quota_429_pattern}|^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?ERROR:[[:space:]]*((unexpected status|exceeded retry limit, last status:)[[:space:]]+)?429${status429_tail}"
+  fi
 
+  has_quota_evidence() {
+    grep -Eiq "$quota_pattern" "$1" || grep -Eq "$quota_429_pattern" "$1"
+  }
+
+    local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle'
+    local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
   if grep -Eiq "$auth_pattern" "$DISPATCH_DIAG_LOG"; then
     echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
     return 76
   fi
 
-  if grep -Eiq "$quota_pattern" "$DISPATCH_DIAG_LOG"; then
+  if has_quota_evidence "$DISPATCH_DIAG_LOG"; then
     local quota_vetoed=0
     if [ -s "$DISPATCH_OUT_RAW" ]; then
       if [ -s "$DISPATCH_OUT_DIAG" ] && grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; then
         echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
         return 76
       fi
-      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault|timed[[:space:]]+out|timeout|command[[:space:]]+failed|test[[:space:]]+command|non-?zero[[:space:]]+exit|while[[:space:]]+(testing|validating|checking|verifying|reproducing)[[:space:]]|(tests?|test[[:space:]]+suites?|test[[:space:]]+files?|specs?)[[:space:]:]+[0-9]+[[:space:]]+failed|(^|[^[:alnum:]_])[0-9]+[[:space:]]+(failed|failing)([[:space:],;).=]|$)|tests?[[:space:]]+failed|npm[[:space:]]+(err!|error([[:space:]:]|$))|pnpm[[:space:]]+err|yarn[[:space:]]+error|elifecycle'
-      local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
       if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_RAW"; then
         quota_vetoed=1
-      elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_RAW" && ! grep -Eiq "$quota_pattern" "$DISPATCH_OUT_DIAG"; then
+      elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_RAW" && ! has_quota_evidence "$DISPATCH_OUT_DIAG"; then
         quota_vetoed=1
       fi
     fi
@@ -341,6 +372,28 @@ classify_failure() {
       echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
       return 75
     fi
+  fi
+
+  # Claude prints its limit notice on stdout. When stderr only carries benign
+  # noise (no failure markers at all), a short stdout ending in quota evidence
+  # still counts, mirroring the stderr-empty path above.
+  if [ "$used_stderr" -eq 1 ] && [ -s "$DISPATCH_OUT_DIAG" ] && has_quota_evidence "$DISPATCH_OUT_DIAG"; then
+    local out_lines
+    out_lines="$(grep -c '[^[:space:]]' "$out_file" || true)"
+    if [ "$out_lines" -le 10 ] &&
+       ! grep -Eiq "$stdout_veto_denial" "$err_full" &&
+       ! grep -Eiq "$stdout_term_fail" "$err_full" &&
+       ! grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_RAW"; then
+      echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
+      return 75
+    fi
+  fi
+
+  # An auth failure reported in a CLI error header earlier in stderr (e.g.
+  # "API Error: 401 Unauthorized" followed by a help line) is still AUTH_REQUIRED.
+  if grep -E '^[[:space:]]*(\[[^]]*\][[:space:]]*)?(API Error|ERROR|Error|error|fatal)[[:space:]]*:' "$err_full" | grep -Eiq "$auth_pattern"; then
+    echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
+    return 76
   fi
 
   local final_rc="$orig_rc"
@@ -455,10 +508,20 @@ main() {
     exit 0
   fi
 
+  # Install cleanup before the first allocation so a failed mktemp cannot leak
+  # the directories/files created before it.
+  trap 'exec 3<&- 4>&- 5>&- 2>/dev/null; rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}" "${DISPATCH_OUT_DIAG:-}" "${DISPATCH_OUT_RAW:-}" "${DISPATCH_OUT_DIAG:+$DISPATCH_OUT_DIAG.err-full}"' EXIT
+
+  # Open the prompt before any FIFO reader starts: if it is unreadable we fail
+  # here, instead of leaving tee readers blocked on pipes no writer will open.
+  if ! { exec 3< "$prompt_file"; } 2>/dev/null; then
+    echo "[dispatch-agent] STATUS=FAILED ENGINE=$engine EXIT=1 FALLBACK_ALLOWED=false (prompt file not readable: $prompt_file)" >&2
+    exit 1
+  fi
+
   DISPATCH_FIFO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dispatch-agent-fifo.XXXXXX")"
   DISPATCH_TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out.XXXXXX")"
   DISPATCH_TMP_ERR="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-err.XXXXXX")"
-  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}" "${DISPATCH_OUT_DIAG:-}" "${DISPATCH_OUT_RAW:-}"' EXIT
 
   mkfifo "$DISPATCH_FIFO_DIR/out.pipe" "$DISPATCH_FIFO_DIR/err.pipe"
   tee "$DISPATCH_TMP_OUT" < "$DISPATCH_FIFO_DIR/out.pipe" &
@@ -466,21 +529,42 @@ main() {
   tee "$DISPATCH_TMP_ERR" < "$DISPATCH_FIFO_DIR/err.pipe" >&2 &
   local tee_err_pid=$!
 
+  # The dispatcher itself holds the write ends. Each reader therefore always
+  # sees EOF once these are closed, even if launching the child fails.
+  exec 4> "$DISPATCH_FIFO_DIR/out.pipe"
+  exec 5> "$DISPATCH_FIFO_DIR/err.pipe"
+
   local orig_rc=0
   set +e
   if [ "$agent" = "claude" ]; then
     (
-      cd "$workdir"
-      "${cmd[@]}" < "$prompt_file"
-    ) > "$DISPATCH_FIFO_DIR/out.pipe" 2> "$DISPATCH_FIFO_DIR/err.pipe"
+      cd "$workdir" || exit 1
+      exec "${cmd[@]}"
+    ) <&3 >&4 2>&5 3<&- 4>&- 5>&-
     orig_rc=$?
   else
-    "${cmd[@]}" < "$prompt_file" > "$DISPATCH_FIFO_DIR/out.pipe" 2> "$DISPATCH_FIFO_DIR/err.pipe"
+    "${cmd[@]}" <&3 >&4 2>&5 3<&- 4>&- 5>&-
     orig_rc=$?
   fi
+  exec 3<&- 4>&- 5>&-
+
+  local tee_out_rc=0 tee_err_rc=0
+  wait "$tee_out_pid"
+  tee_out_rc=$?
+  wait "$tee_err_pid"
+  tee_err_rc=$?
   set -e
 
-  wait "$tee_out_pid" "$tee_err_pid" || true
+  if [ "$tee_out_rc" -ne 0 ] || [ "$tee_err_rc" -ne 0 ]; then
+    # Captured logs may be incomplete: never classify them as quota/auth and
+    # never report STATUS=OK when output delivery failed.
+    local capture_rc="$orig_rc"
+    if [ "$capture_rc" -eq 0 ] || [ "$capture_rc" -eq 75 ] || [ "$capture_rc" -eq 76 ]; then
+      capture_rc=1
+    fi
+    echo "[dispatch-agent] STATUS=FAILED ENGINE=$engine EXIT=$capture_rc FALLBACK_ALLOWED=false (output capture failed: stdout_tee=$tee_out_rc stderr_tee=$tee_err_rc)" >&2
+    exit "$capture_rc"
+  fi
 
   if [ "$orig_rc" -eq 0 ]; then
     echo "[dispatch-agent] STATUS=OK ENGINE=$engine EXIT=0"
