@@ -82,7 +82,7 @@ Hand-back is two-phase, so there is never a moment with no coordinator:
 2. Antigravity reads the note, moves the label to `coordinator:antigravity` and updates the Issue body. Authority transfers at that label move.
 3. Only after the label move succeeds, Antigravity posts an **Ack** comment ratifying or reversing each pending decision. Ratifications, reversals and the resumption of frozen `extension/` / `desktop/` branches take effect from that point.
 
-If the owner says `交还` while Antigravity is still unavailable, Claude Code posts the Hand-Back Note and keeps coordinating until Antigravity moves the label.
+If the owner says `交还` while Antigravity is still unavailable, Claude Code posts the Hand-Back Note and keeps coordinating until Antigravity moves the label. Every decision it makes in that window is posted as a **Hand-Back Addendum** comment on the lease Issue, marked *pending ratification*. Antigravity's Ack must ratify or reverse every item in the Hand-Back Note and all addenda posted before the label move.
 
 If a decision is reversed, Antigravity opens a follow-up Issue; nothing is reverted silently.
 
