@@ -5,7 +5,7 @@
 
 import { debugLogger } from '../utils/debug';
 import { credentialService } from './credentialService';
-import { apiClient } from './apiClient';
+import { apiClient, APIError } from './apiClient';
 import { ApiResponse } from '../types/whatsapp';
 // import { todoService } from './todoService';
 
@@ -17,6 +17,7 @@ export interface WebhookRequestOptions {
   headers?: Record<string, string>;
   body?: any;
   timeout?: number;
+  suppressErrorToast?: boolean;
 }
 
 // Use ApiResponse for consistency with the rest of the application
@@ -74,10 +75,15 @@ class WebhookService {
       headers: customHeaders = {},
       body,
       timeout = 300000,
+      suppressErrorToast = false,
     } = options;
 
     // Check if URL starts with '/' - use apiClient for relative paths
     if (url.startsWith('/')) {
+      if (!apiClient.getAuthToken()) {
+        throw new APIError('error.auth.missingToken', 401, 401, undefined, !suppressErrorToast);
+      }
+
       debugLogger.log('WebhookService: Using apiClient for relative path', { url, method });
 
       try {
@@ -87,6 +93,7 @@ class WebhookService {
           body,
           headers: customHeaders,
           timeout,
+          suppressErrorToast,
         });
 
         debugLogger.log('WebhookService: apiClient request successful', response);

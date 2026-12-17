@@ -48,4 +48,5 @@ export default {
   billingManageBillingInvoices: '管理账单与发票',
   billingSignInToUpgrade: '请先登录或创建工作区后再升级',
   billingCheckoutError: '暂时无法打开 Stripe 结账页面，请稍后重试。',
+  apiErrorRouteNotFound: '当前服务端暂不支持该功能接口。',
 };

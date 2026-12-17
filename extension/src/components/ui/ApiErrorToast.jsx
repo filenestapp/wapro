@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import Toast from './Toast';
 import { authService } from '../../services/authService';
+import { translations } from '../../i18n/translations';
+import { settingService } from '../../services/settingService';
+
+function resolveFallbackLang() {
+  const nav = (typeof navigator !== 'undefined' && (navigator.language || navigator.userLanguage)) || 'en';
+  const short = String(nav).split('-')[0].toLowerCase();
+  return translations[short] ? short : 'en';
+}
 
 /**
  * Global API Error Toast Handler
@@ -14,6 +22,22 @@ const ApiErrorToast = () => {
     message: '',
     title: '',
   });
+  const [lang, setLang] = useState(resolveFallbackLang);
+
+  useEffect(() => {
+    let active = true;
+    settingService
+      .getSetting('language')
+      .then((saved) => {
+        if (active && saved && translations[saved]) {
+          setLang(saved);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleApiError = (event) => {
@@ -44,10 +68,18 @@ const ApiErrorToast = () => {
         title = `Error ${status}`;
       }
 
+      let displayMessage = message || 'An unexpected error occurred';
+      if (message === 'error.route.notFound') {
+        displayMessage =
+          translations[lang]?.apiErrorRouteNotFound ||
+          translations.en.apiErrorRouteNotFound ||
+          'Requested feature endpoint is unavailable on this server.';
+      }
+
       setToast({
         isOpen: true,
         title,
-        message: message || 'An unexpected error occurred',
+        message: displayMessage,
       });
     };
 
@@ -57,7 +89,7 @@ const ApiErrorToast = () => {
     return () => {
       window.removeEventListener('api:error', handleApiError);
     };
-  }, []);
+  }, [lang]);
 
   const handleClose = () => {
     setToast({

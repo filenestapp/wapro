@@ -48,4 +48,5 @@ export default {
   billingManageBillingInvoices: 'Gestionar facturación y facturas',
   billingSignInToUpgrade: 'Inicia sesión para comenzar tu prueba o mejorar tu plan',
   billingCheckoutError: 'No se pudo abrir Stripe Checkout.',
+  apiErrorRouteNotFound: 'El punto de enlace solicitado no está disponible en este servidor.',
 };

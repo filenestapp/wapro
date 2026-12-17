@@ -313,7 +313,7 @@ class APIClient {
       }
     }
 
-    if (errorToThrow instanceof APIError && !this.authRecoveryInProgress) {
+    if (errorToThrow instanceof APIError && !this.authRecoveryInProgress && !options.suppressErrorToast) {
       errorToThrow.dispatchErrorEvent();
     }
     throw errorToThrow;
