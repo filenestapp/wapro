@@ -196,7 +196,7 @@ const Modal = ({
     >
       <div
         ref={modalRef}
-        className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg w-full ${sizeClasses[size]} ${dynamicHeight ? 'h-fit' : 'max-h-[90vh]'} flex flex-col relative ${className} ${resizable ? 'resize-modal' : ''} ${isResizing ? 'pointer-events-auto' : ''}`}
+        className={`bg-white dark:bg-gray-800 border border-[#E8E6F2] dark:border-gray-700 rounded-2xl shadow-xl w-full ${sizeClasses[size]} ${dynamicHeight ? 'h-fit' : 'max-h-[90vh]'} flex flex-col relative ${className} ${resizable ? 'resize-modal' : ''} ${isResizing ? 'pointer-events-auto' : ''}`}
         style={{
           zIndex: dynamicHeight ? 41 : 'auto',
           minHeight: minHeight ? minHeight : 'auto',
@@ -213,7 +213,7 @@ const Modal = ({
       >
         {/* Header with fixed close button */}
         {(title || showCloseButton) && (
-          <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 sticky top-0 bg-white dark:bg-gray-800 z-10 rounded-t-lg">
+          <div className="flex items-center justify-between p-6 border-b border-[#E8E6F2] dark:border-gray-700 sticky top-0 bg-white dark:bg-gray-800 z-10 rounded-t-2xl">
             {title && (
               <h2
                 id="modal-title"
@@ -245,7 +245,7 @@ const Modal = ({
 
         {/* Footer - sticky at bottom */}
         {footer && (
-          <div className="sticky bottom-0 bg-gray-50 dark:bg-gray-900 px-6 py-4 border-t border-gray-200 dark:border-gray-700 rounded-b-lg">
+          <div className="sticky bottom-0 bg-[#FAF9FF] dark:bg-gray-900 px-6 py-4 border-t border-[#E8E6F2] dark:border-gray-700 rounded-b-2xl">
             {footer}
           </div>
         )}

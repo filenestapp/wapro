@@ -927,15 +927,15 @@ const ContactSelectorOriginal = ({
                       }}
                       className={`px-3 py-1 rounded-full text-gray-700 dark:text-white text-xs font-medium transition-all duration-200 border ${
                         isSelected
-                          ? 'shadow-md dark:bg-blue-600 dark:border-blue-600'
+                          ? 'shadow-md dark:bg-wa-green dark:border-wa-green'
                           : 'hover:shadow-sm dark:hover:shadow-md dark:bg-gray-800 dark:border-gray-800 dark:hover:text-white'
                       }`}
                       style={{
                         backgroundColor: isSelected
-                          ? tagColor || '#3b82f6'
+                          ? tagColor || '#5B3BEA'
                           : tagColor ? `${tagColor}33` : '#f3f4f6',
                         borderColor: isSelected
-                          ? (tagColor || '#3b82f6')
+                          ? (tagColor || '#5B3BEA')
                           : (tagColor || '#d1d5db'),
                         color: isSelected
                           ? 'white'
@@ -958,7 +958,7 @@ const ContactSelectorOriginal = ({
                         {isSelected && (
                           <Check
                             size={12}
-                            className="absolute -top-2 -right-2 text-white bg-blue-600 rounded-full p-0.5"
+                            className="absolute -top-2 -right-2 text-white bg-wa-green rounded-full p-0.5"
                             strokeWidth={3}
                           />
                         )}
@@ -1026,15 +1026,15 @@ const ContactSelectorOriginal = ({
                       }}
                       className={`px-3 py-1 text-gray-700 dark:text-white rounded-full text-xs font-medium transition-all duration-200 border ${
                         isSelected
-                          ? 'shadow-md dark:bg-blue-600 dark:border-blue-600'
+                          ? 'shadow-md dark:bg-wa-green dark:border-wa-green'
                           : 'hover:shadow-sm dark:hover:shadow-md dark:bg-gray-800 dark:border-gray-800 dark:hover:text-white'
                       }`}
                       style={{
                         backgroundColor: isSelected
-                          ? (label.colorHex || '#3b82f6')
+                          ? (label.colorHex || '#5B3BEA')
                           : (label.colorHex ? `${label.colorHex}33` : '#f3f4f6'),
                         borderColor: isSelected
-                          ? (label.colorHex || '#3b82f6')
+                          ? (label.colorHex || '#5B3BEA')
                           : (label.colorHex || '#d1d5db'),
                         color: isSelected
                         ? 'white'
@@ -1057,7 +1057,7 @@ const ContactSelectorOriginal = ({
                         {isSelected && (
                           <Check
                             size={12}
-                            className="absolute -top-2 -right-2 text-white bg-blue-600 rounded-full p-0.5"
+                            className="absolute -top-2 -right-2 text-white bg-wa-green rounded-full p-0.5"
                             strokeWidth={3}
                           />
                         )}
@@ -1242,7 +1242,7 @@ const ContactSelectorOriginal = ({
                       {displayName}
                     </p>
                     {isMe && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">
                         {t('me')}
                       </span>
                     )}

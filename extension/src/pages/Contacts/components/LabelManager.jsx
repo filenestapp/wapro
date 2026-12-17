@@ -131,7 +131,7 @@ const LabelManager = ({
           <button
             onClick={onLoadLabels}
             disabled={loadingLabels}
-            className="text-sm text-blue-600 hover:text-blue-700 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-1 rounded hover:bg-[#F3F0FF] dark:hover:bg-[#7C63F7]/15 disabled:opacity-50 disabled:cursor-not-allowed"
             title={t('refreshWhatsAppLabels')}
           >
             {loadingLabels ? (
@@ -142,7 +142,7 @@ const LabelManager = ({
           </button>
           <button
             onClick={onToggleManager}
-            className="text-sm text-green-600 hover:text-green-700 p-2"
+            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-2"
           >
             {showLabelManager ? <EyeOff size={16}/> : <Cog size={16}/>}
           </button>
@@ -154,7 +154,7 @@ const LabelManager = ({
         <>
           {/* Label Manager */}
           {showLabelManager && (
-            <div className="bg-green-50 dark:bg-green-900/20 p-4 rounded-lg mb-4">
+            <div className="bg-[#FAF9FF] dark:bg-gray-800 border border-[#E8E6F2] dark:border-gray-700 p-4 rounded-lg mb-4">
               <div className="flex items-center space-x-2 mb-3">
                 <input
                   type="text"
@@ -173,7 +173,7 @@ const LabelManager = ({
 
               {whatsappLabels.length > 0 && (
                 <>
-                  <p className="text-sm text-green-600 dark:text-green-400 mb-3">Existing WhatsApp Labels:</p>
+                  <p className="text-sm text-[#46435C] dark:text-[#B9A8FF] mb-3">Existing WhatsApp Labels:</p>
                   <div className="space-y-2">
                     {whatsappLabels.map((label) => (
                       <div key={label.id} className="flex items-center justify-between bg-white dark:bg-gray-700 rounded-lg px-3 py-2">
@@ -206,7 +206,7 @@ const LabelManager = ({
                             <>
                               <button
                                 onClick={() => handleSaveEdit(label.id, editingValues[label.id], label.colorHex)}
-                                className="text-xs text-green-600 hover:text-green-700"
+                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
                                 title="Save"
                               >
                                 <Check size={16} />
@@ -223,7 +223,7 @@ const LabelManager = ({
                             <>
                               <button
                                 onClick={() => handleEditLabel(label.id, label.name)}
-                                className="text-xs text-blue-600 hover:text-blue-700"
+                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
                                 title="Edit"
                               >
                                 <Edit size={16} />
@@ -253,7 +253,7 @@ const LabelManager = ({
                 onClick={() => onSelectLabel(null)}
                 className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
                   selectedLabel === null
-                    ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
+                    ? 'bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
                 }`}
               >
@@ -273,15 +273,15 @@ const LabelManager = ({
                     onClick={() => onSelectLabel(selectedLabel === label.id ? null : label.id)}
                     className={`px-3 py-1 rounded-full text-gray-700 dark:text-white text-sm font-medium transition-colors ${
                       selectedLabel === label.id
-                        ? 'bg-green-100 dark:bg-green-900 '
+                        ? 'shadow-md dark:bg-wa-green dark:border-wa-green'
                         : 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600'
                     }`}
                     style={{
                         backgroundColor: selectedLabel === label.id
-                          ? (label.colorHex || '#3b82f6')
+                          ? (label.colorHex || '#5B3BEA')
                           : (label.colorHex ? `${label.colorHex}33` : '#f3f4f6'),
                         borderColor: selectedLabel === label.id
-                          ? (label.colorHex || '#3b82f6')
+                          ? (label.colorHex || '#5B3BEA')
                           : (label.colorHex || '#d1d5db'),
                         color: selectedLabel === label.id
                           ? 'white'

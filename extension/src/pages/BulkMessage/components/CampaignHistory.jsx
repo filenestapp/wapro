@@ -653,7 +653,7 @@ const CampaignHistory = ({
                                       {isImage && (
                                         <button
                                           onClick={() => openImagePreview(m.data || m.preview || m.url)}
-                                          className="text-blue-500 hover:text-blue-700 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                                          className="text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-1 rounded hover:bg-[#F3F0FF] dark:hover:bg-[#7C63F7]/15"
                                           title={t('previewImage') || 'Preview image'}
                                         >
                                           <Eye size={12} />
@@ -663,11 +663,11 @@ const CampaignHistory = ({
 
                                     {/* Media Caption */}
                                     {hasMediaCaptionText(m.caption) && (
-                                      <div className="mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-200 dark:border-blue-800">
-                                        <p className="text-xs font-medium text-blue-700 dark:text-blue-300 mb-1">
+                                      <div className="mt-2 p-2 bg-[#F3F0FF] dark:bg-[#7C63F7]/15 rounded-lg border border-[#E8E6F2] dark:border-[#7C63F7]/30">
+                                        <p className="text-xs font-medium text-[#16132B] dark:text-[#B9A8FF] mb-1">
                                           {t('caption') || 'Caption'}:
                                         </p>
-                                        <p className="text-sm text-blue-600 dark:text-blue-400 whitespace-pre-wrap break-words">
+                                        <p className="text-sm text-[#46435C] dark:text-gray-300 whitespace-pre-wrap break-words">
                                           {getMediaCaptionText(m.caption)}
                                         </p>
                                       </div>
@@ -723,7 +723,7 @@ const CampaignHistory = ({
                             placeholder={t('searchPhone') || 'Search phone...'}
                             value={phoneSearch}
                             onChange={(e) => setPhoneSearch(e.target.value)}
-                            className="pl-8 pr-2 py-1 text-xs border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-blue-500 w-32"
+                            className="pl-8 pr-2 py-1 text-xs border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-1 focus:ring-wa-green w-32"
                           />
                         </div>
 
@@ -751,13 +751,13 @@ const CampaignHistory = ({
                         <div className="space-y-2">
                           {/* Filter Status */}
                           {contactResultsData.isFiltered && (
-                            <div className="flex items-center justify-between text-xs p-2 bg-blue-50 dark:bg-blue-900/20 rounded-md">
-                              <span className="text-blue-600 dark:text-blue-400">
+                            <div className="flex items-center justify-between text-xs p-2 bg-[#F3F0FF] dark:bg-[#7C63F7]/15 rounded-md">
+                              <span className="text-wa-green dark:text-[#B9A8FF]">
                                 <Filter size={12} className="inline mr-1" />
                                 {contactResultsData.filteredCount} / {contactResultsData.originalTotal * contactResultsData.messageCount} {t('results') || 'results'}
                               </span>
                               {phoneSearch && (
-                                <span className="text-blue-500 dark:text-blue-500">
+                                <span className="text-wa-green dark:text-[#B9A8FF]">
                                   "{phoneSearch}"
                                 </span>
                               )}

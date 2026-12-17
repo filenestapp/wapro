@@ -266,13 +266,13 @@ const BatchOperationsPanel = ({
   }
 
   return (
-    <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6">
+    <div className="bg-[#F3F0FF] dark:bg-[#7C63F7]/15 border border-[#E8E6F2] dark:border-[#7C63F7]/30 rounded-xl p-4 mb-6">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-medium text-blue-800 dark:text-blue-200">
+          <h3 className="text-lg font-medium text-[#16132B] dark:text-[#B9A8FF]">
             {t('batchOperations')}
           </h3>
-          <p className="text-blue-600 dark:text-blue-300 mt-1">
+          <p className="text-[#46435C] dark:text-gray-300 mt-1">
             {t('mediaFilesSelected', { count: selectedCount, plural: selectedCount > 1 ? 's' : '' })}
           </p>
         </div>

@@ -168,8 +168,8 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
     <div
       className={`relative group cursor-pointer rounded-lg border-2 transition-all duration-200 hover:shadow-lg ${
         isSelected
-          ? 'border-blue-500 shadow-lg ring-2 ring-blue-200'
-          : 'border-gray-200 dark:border-gray-600 hover:border-gray-300'
+          ? 'border-wa-green shadow-lg ring-2 ring-wa-green/25'
+          : 'border-[#E8E6F2] dark:border-gray-600 hover:border-wa-green/40'
       }`}
       onClick={handleClick}
     >
@@ -178,7 +178,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
         <div
           className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
             isSelected
-              ? 'bg-blue-500 border-blue-500'
+              ? 'bg-wa-green border-wa-green'
               : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-500'
           }`}
         >
@@ -190,7 +190,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
 
       {/* Contact Name Badge */}
       {contactName && (
-        <div className="absolute top-2 right-2 bg-blue-600 text-white text-xs px-2 py-1 rounded-full flex items-center gap-1 max-w-[140px] truncate">
+        <div className="absolute top-2 right-2 bg-wa-green text-white text-xs px-2 py-1 rounded-full flex items-center gap-1 max-w-[140px] truncate">
           {/* Only show icon if it's a real contact name, not chatId */}
           {contactName !== media.chatId.split('@')[0] && <User className="w-3 h-3 flex-shrink-0" />}
           <span className="truncate">{contactName}</span>

@@ -27,8 +27,8 @@ const MediaUploader = ({
   const [showMediaLibrary, setShowMediaLibrary] = useState(false);
 
   const getMediaIcon = (mimeType) => {
-    if (mimeType.startsWith('image/')) return <Image className="text-green-600" />;
-    if (mimeType.startsWith('video/')) return <Video className="text-blue-600" />;
+    if (mimeType.startsWith('image/')) return <Image className="text-wa-green dark:text-[#B9A8FF]" />;
+    if (mimeType.startsWith('video/')) return <Video className="text-wa-green dark:text-[#B9A8FF]" />;
     if (mimeType.startsWith('audio/')) return <Music className="text-purple-600" />;
     if (mimeType === 'application/pdf') return <FileIcon className="text-red-600" />;
     return <FileIcon className="text-gray-600" />;
@@ -89,7 +89,7 @@ const MediaUploader = ({
       <div
         className={`relative border-2 border-dashed rounded-lg p-6 transition-colors ${
           messageMedia.length > 0
-            ? 'border-green-300 bg-green-50 dark:bg-green-900/10'
+            ? 'border-wa-green/40 bg-[#F3F0FF]/60 dark:bg-[#7C63F7]/10'
             : 'border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500'
         }`}
         onClick={() => {
@@ -120,7 +120,7 @@ const MediaUploader = ({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center space-x-2 mb-2">
-                    <p className="font-medium text-green-800 dark:text-green-200 truncate flex-1" title={media.name}>
+                    <p className="font-medium text-[#16132B] dark:text-gray-100 truncate flex-1" title={media.name}>
                       {truncateFilename(media.name)}
                     </p>
                     {media.type.startsWith('image/') && (
@@ -129,7 +129,7 @@ const MediaUploader = ({
                           e.stopPropagation();
                           onPreview(media); // Pass full media object instead of just data
                         }}
-                        className="text-blue-500 hover:text-blue-700 p-1"
+                        className="text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-1"
                         title={t('previewImage')}
                       >
                         <ZoomIn size={14} />
@@ -269,7 +269,7 @@ const MediaUploader = ({
                     e.stopPropagation();
                     setShowMediaLibrary(true);
                   }}
-                  className="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 underline flex items-center gap-1"
+                  className="text-sm text-wa-green dark:text-[#B9A8FF] hover:text-wa-green-dark dark:hover:text-white underline flex items-center gap-1"
                 >
                   <FolderOpen size={14} />
                   {t('browseLibrary')}

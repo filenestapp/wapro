@@ -179,7 +179,7 @@ const TagManager = ({
           <button
             onClick={onLoadTags}
             disabled={loadingTags}
-            className="text-sm text-blue-600 hover:text-blue-700 p-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-1 rounded hover:bg-[#F3F0FF] dark:hover:bg-[#7C63F7]/15 disabled:opacity-50 disabled:cursor-not-allowed"
             title={t('refreshCustomTags')}
           >
             {loadingTags ? (
@@ -190,7 +190,7 @@ const TagManager = ({
           </button>
           <button
             onClick={onToggleManager}
-            className="text-sm text-blue-600 hover:text-blue-700 p-2"
+            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-2"
           >
             {showTagManager ? <EyeOff size={16}/> : <Cog size={16}/>}
           </button>
@@ -258,7 +258,7 @@ const TagManager = ({
                             <>
                               <button
                                 onClick={() => handleSaveEdit(tag, editingValues[tag])}
-                                className="text-xs text-green-600 hover:text-green-700"
+                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
                                 title="Save"
                               >
                                 <Check size={16} />
@@ -275,7 +275,7 @@ const TagManager = ({
                             <>
                               <button
                                 onClick={() => handleEditTag(tag)}
-                                className="text-xs text-blue-600 hover:text-blue-700"
+                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
                                 title="Edit"
                               >
                                 <Edit size={16} />
@@ -305,7 +305,7 @@ const TagManager = ({
                 onClick={() => onSelectTag(null)}
                 className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
                   selectedTag === null
-                    ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
+                    ? 'bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
                 }`}
               >
@@ -325,15 +325,15 @@ const TagManager = ({
                     onClick={() => onSelectTag(isSelected ? null : tag)}
                     className={`px-3 py-1 rounded-full text-sm text-gray-700 dark:text-white font-medium transition-all duration-200 border ${
                       isSelected
-                        ? 'shadow-md dark:bg-blue-600 dark:border-blue-600'
+                        ? 'shadow-md dark:bg-wa-green dark:border-wa-green'
                         : 'hover:shadow-sm dark:hover:shadow-md dark:bg-gray-800 dark:border-gray-800'
                     }`}
                     style={{
                       backgroundColor: isSelected
-                        ? tagColor || '#3b82f6'
+                        ? tagColor || '#5B3BEA'
                         : tagColor ? `${tagColor}20` : '#f3f4f6',
                       borderColor: isSelected
-                          ? (tagColor || '#3b82f6')
+                          ? (tagColor || '#5B3BEA')
                           : (tagColor || '#d1d5db'),
                       color: isSelected
                         ? 'white'

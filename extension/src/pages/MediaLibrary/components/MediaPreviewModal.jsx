@@ -113,7 +113,7 @@ const MediaPreviewModal = ({ isOpen, media, onClose, onEdit, onDelete, available
           {media.url && (
             <button
               onClick={() => window.open(media.url, '_blank')}
-              className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              className="mt-4 btn-primary"
             >
               {t('openFile')}
             </button>
@@ -189,7 +189,7 @@ const MediaPreviewModal = ({ isOpen, media, onClose, onEdit, onDelete, available
             {media.chatId && (
               <div>
                 <dt className="text-sm font-medium text-gray-500 dark:text-gray-400">{t('chatId')}</dt>
-                <dd className="text-sm text-blue-600 dark:text-blue-300 mt-1 break-all">
+                <dd className="text-sm text-wa-green dark:text-[#B9A8FF] mt-1 break-all">
                   <button
                     type="button"
                     onClick={handleOpenChat}

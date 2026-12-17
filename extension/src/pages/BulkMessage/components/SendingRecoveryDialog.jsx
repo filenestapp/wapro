@@ -47,10 +47,10 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
   if (loading) {
     return (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+        <div className="bg-white dark:bg-gray-800 border border-[#E8E6F2] dark:border-gray-700 rounded-2xl shadow-xl p-6 max-w-md w-full mx-4">
           <div className="flex items-center justify-center">
-            <RefreshCw className="animate-spin text-blue-600" size={24} />
-            <span className="ml-2 text-gray-700">{t('loading') || 'Loading...'}</span>
+            <RefreshCw className="animate-spin text-wa-green" size={24} />
+            <span className="ml-2 text-gray-700 dark:text-gray-200">{t('loading') || 'Loading...'}</span>
           </div>
         </div>
       </div>
@@ -69,46 +69,46 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 max-w-lg w-full mx-4">
+      <div className="bg-white dark:bg-gray-800 border border-[#E8E6F2] dark:border-gray-700 rounded-2xl shadow-xl p-6 max-w-lg w-full mx-4">
         <div className="flex items-start justify-between mb-4">
           <div className="flex items-center">
             <AlertTriangle className="text-yellow-500 mr-3" size={24} />
-            <h3 className="text-lg font-semibold text-gray-900">
+            <h3 className="text-lg font-semibold text-[#16132B] dark:text-gray-100">
               {t('interruptedSendingDetected') || 'Interrupted Sending Detected'}
             </h3>
           </div>
           <button
             onClick={handleDismiss}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
+            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
           >
             <X size={20} />
           </button>
         </div>
 
         <div className="space-y-4">
-          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-            <p className="text-sm text-yellow-800">
+          <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700/40 rounded-xl p-4">
+            <p className="text-sm text-yellow-800 dark:text-yellow-200">
               {t('sendingInterruptedMessage') || 'A previous sending session was interrupted. You have the option to resume or dismiss this alert.'}
             </p>
           </div>
 
-          <div className="bg-gray-50 rounded-lg p-4">
-            <h4 className="font-medium text-gray-900 mb-3">
+          <div className="bg-[#FAF9FF] dark:bg-gray-900/60 border border-[#E8E6F2] dark:border-gray-700 rounded-xl p-4">
+            <h4 className="font-medium text-[#16132B] dark:text-gray-100 mb-3">
               {t('campaignDetails') || 'Campaign Details'}
             </h4>
 
             <div className="space-y-2 text-sm">
               <div className="flex items-center">
-                <span className="text-gray-600 w-20">{t('name') || 'Name'}:</span>
-                <span className="font-medium text-gray-900 truncate ml-2">{campaign.name}</span>
+                <span className="text-[#46435C] dark:text-gray-400 w-20">{t('name') || 'Name'}:</span>
+                <span className="font-medium text-[#16132B] dark:text-gray-100 truncate ml-2">{campaign.name}</span>
               </div>
 
               <div className="flex items-center">
-                <span className="text-gray-600 w-20">{t('status') || 'Status'}:</span>
+                <span className="text-[#46435C] dark:text-gray-400 w-20">{t('status') || 'Status'}:</span>
                 <span className={`ml-2 px-2 py-1 rounded text-xs font-medium ${
                   campaign.status === 'paused'
-                    ? 'bg-yellow-100 text-yellow-800'
-                    : 'bg-blue-100 text-blue-800'
+                    ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300'
+                    : 'bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
                 }`}>
                   {campaign.status}
                 </span>
@@ -116,7 +116,7 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
 
               <div className="flex items-center">
                 <Clock size={16} className="text-gray-400 mr-1" />
-                <span className="text-gray-600 text-xs">
+                <span className="text-[#6B6882] dark:text-gray-400 text-xs">
                   {t('lastActivity') || 'Last activity'}: {
                     new Date(savedState?.lastSaved || campaign.updatedAt).toLocaleString()
                   }
@@ -125,8 +125,8 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
             </div>
           </div>
 
-          <div className="bg-gray-50 rounded-lg p-4">
-            <h4 className="font-medium text-gray-900 mb-3">
+          <div className="bg-[#FAF9FF] dark:bg-gray-900/60 border border-[#E8E6F2] dark:border-gray-700 rounded-xl p-4">
+            <h4 className="font-medium text-[#16132B] dark:text-gray-100 mb-3">
               {t('sendingProgress') || 'Sending Progress'}
             </h4>
 
@@ -134,16 +134,16 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
               <div className="flex items-center justify-between text-sm">
                 <div className="flex items-center">
                   <Users size={16} className="text-gray-400 mr-1" />
-                  <span className="text-gray-600">
+                  <span className="text-[#46435C] dark:text-gray-300">
                     {sent} / {total} {t('contacts') || 'contacts'}
                   </span>
                 </div>
-                <span className="font-medium text-gray-900">{completionRate}%</span>
+                <span className="font-medium text-[#16132B] dark:text-gray-100 tabular-nums">{completionRate}%</span>
               </div>
 
-              <div className="w-full bg-gray-200 rounded-full h-2">
+              <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                 <div
-                  className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                  className="bg-wa-green h-2 rounded-full transition-all duration-300"
                   style={{ width: `${completionRate}%` }}
                 />
               </div>
@@ -151,20 +151,20 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div className="flex items-center">
                   <CheckCircle size={16} className="text-green-500 mr-1" />
-                  <span className="text-gray-600">
+                  <span className="text-[#46435C] dark:text-gray-300">
                     {success} {t('successful') || 'successful'}
                   </span>
                 </div>
                 <div className="flex items-center">
                   <AlertTriangle size={16} className="text-red-500 mr-1" />
-                  <span className="text-gray-600">
+                  <span className="text-[#46435C] dark:text-gray-300">
                     {failed} {t('failed') || 'failed'}
                   </span>
                 </div>
               </div>
 
               {remaining > 0 && (
-                <div className="text-sm text-blue-600 font-medium">
+                <div className="text-sm text-wa-green dark:text-[#B9A8FF] font-medium">
                   {remaining} {t('remainingContacts') || 'contacts remaining'}
                 </div>
               )}
@@ -172,8 +172,8 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
           </div>
 
           {campaign.status === 'paused' && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-sm text-blue-800">
+            <div className="bg-[#F3F0FF] dark:bg-[#7C63F7]/15 border border-[#E8E6F2] dark:border-[#7C63F7]/30 rounded-xl p-3">
+              <p className="text-sm text-[#16132B] dark:text-[#B9A8FF]">
                 {t('campaignPausedCanResume') || 'This campaign was paused and can be resumed.'}
               </p>
             </div>
@@ -186,7 +186,7 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
               <button
                 onClick={handleRecover}
                 disabled={recovering}
-                className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                className="flex-1 bg-wa-green text-white px-4 py-2 rounded-lg hover:bg-wa-green-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
               >
                 {recovering ? (
                   <>
@@ -203,7 +203,7 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
 
               <button
                 onClick={handleDismiss}
-                className="flex-1 bg-gray-100 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-200 transition-colors"
+                className="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
               >
                 {t('dismiss') || 'Dismiss'}
               </button>
@@ -211,7 +211,7 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
           ) : (
             <button
               onClick={handleDismiss}
-              className="w-full bg-gray-100 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-200 transition-colors"
+              className="w-full bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 px-4 py-2 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
             >
               {t('understood') || 'Understood'}
             </button>
