@@ -3,11 +3,14 @@ import {
   BarChart3,
   Bell,
   BookOpenText,
+  CircleDot,
   Languages,
   LayoutGrid,
   Lock,
   Megaphone,
+  MessageSquare,
   Search,
+  Settings,
   Sparkles,
   UsersRound,
   X,
@@ -40,7 +43,7 @@ const chats = [
   {key: 'budi', name: 'Budi Santoso', initial: 'B', tone: 'bg-[#DCEBFF] text-[#1D4E9E]', unread: 1, active: false},
 ] as const;
 
-const toolbar = [LayoutGrid, UsersRound, Megaphone, BookOpenText, BarChart3];
+const railTools = [UsersRound, Megaphone, BookOpenText, BarChart3];
 
 // A product-accurate still of WA Pro inside WhatsApp Web, built in HTML so it
 // stays sharp and is translated. It is complete on first paint; the only
@@ -67,7 +70,34 @@ export default function HeroScene() {
           </span>
         </div>
 
-        <div className="grid md:h-[31rem] md:grid-cols-[1fr_17.5rem] lg:grid-cols-[16.5rem_1fr_18.5rem]">
+        <div className="grid sm:grid-cols-[3rem_1fr] md:h-[31rem] md:grid-cols-[3.25rem_1fr_17.5rem] lg:grid-cols-[3.25rem_15.5rem_1fr_18.5rem]">
+          {/* WhatsApp Web left navigation rail with WA Pro launcher */}
+          <div className="hidden flex-col items-center justify-between border-r border-line bg-[#F5F5F7] py-3 sm:flex">
+            <div className="flex flex-col items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-ink shadow-tile ring-1 ring-line">
+                <MessageSquare className="h-4 w-4" />
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-full text-ink-mute">
+                <CircleDot className="h-4 w-4" />
+              </span>
+              <span className="my-1 h-px w-6 bg-line" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-grape-600 text-white shadow-tile ring-2 ring-grape-200">
+                <LayoutGrid className="h-4 w-4" />
+              </span>
+              {railTools.map((Icon, index) => (
+                <span
+                  key={index}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-grape-50 text-grape-700"
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+              ))}
+            </div>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full text-ink-mute">
+              <Settings className="h-4 w-4" />
+            </span>
+          </div>
+
           {/* Chat list */}
           <div className="hidden border-r border-line lg:block">
             <div className="p-3">
@@ -113,13 +143,6 @@ export default function HeroScene() {
               <div className="leading-tight">
                 <p className="text-[0.9375rem] font-semibold">Maya Reyes</p>
                 <p className="text-xs text-leaf-ink">{t('status')}</p>
-              </div>
-              <div className="ml-auto hidden items-center gap-0.5 rounded-full bg-grape-600 p-1 sm:flex">
-                {toolbar.map((Icon, index) => (
-                  <span key={index} className={`flex h-7 w-7 items-center justify-center rounded-full text-white ${index === 0 ? 'bg-white/20' : ''}`}>
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
-                ))}
               </div>
             </div>
 
@@ -174,7 +197,7 @@ export default function HeroScene() {
           </div>
 
           {/* WA Pro panel */}
-          <div className="border-t border-line bg-[#FBFAFF] md:border-l md:border-t-0">
+          <div className="border-t border-line bg-[#FBFAFF] sm:col-span-2 md:col-span-1 md:border-l md:border-t-0">
             <div className="flex items-center gap-2 border-b border-line px-4 py-3">
               <Mark className="h-5 w-5" />
               <span className="font-display text-[0.9375rem] font-bold">WA Pro</span>

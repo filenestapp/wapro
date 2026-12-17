@@ -32,7 +32,8 @@
   }
 
   ::selection {
-    background: theme('colors.mint.strong');
+    background: #E5DEFF;
+    color: #16132B;
   }
 }
 

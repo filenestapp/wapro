@@ -81,7 +81,7 @@
     "reply": {
       "nav": "回复",
       "title": "不离开聊天，回复更快",
-      "body": "每个对话上方都有一条工具栏。快捷回复、翻译和 AI 草稿一键可用，你点发送之前什么都不会发出去。",
+      "body": "从 WhatsApp Web 左侧栏打开 WA Pro 面板，即可在任意对话旁使用快捷回复、翻译和 AI 草稿；在你点击发送前，不会发出任何消息。",
       "points": "用快捷指令插入常用回复|收发消息都能翻译|AI 根据对话起草回复",
       "tools": "快捷回复|翻译|AI 回复|分析|插件",
       "savedTitle": "快捷回复",
@@ -258,7 +258,7 @@
       "name": "免费版",
       "description": "适合一个人在自己的聊天里先试用。",
       "cta": "添加到 Chrome",
-      "features": "联系人标签|快捷回复和模板|基础 AI 回复和翻译|仪表盘和联系人保存在本机",
+      "features": "本机优先工作区（不含云同步）|联系人标签|快捷回复和模板|基础 AI 回复和翻译|仪表盘和联系人保存在本机",
       "altCta": "或下载桌面应用"
     },
     "pro": {
@@ -284,7 +284,13 @@
       "q3": "WA Pro 只适合网店吗？",
       "a3": "不是。只要 WhatsApp 对话多，都适用：网店、服务商、销售团队、学校和社群。",
       "q4": "能对接我们的其他工具吗？",
-      "a4": "可以，商业版支持。插件和 webhook 工作流能把聊天连到你的 CRM、订单系统或自动化平台。"
+      "a4": "可以，商业版支持。插件和 webhook 工作流能把聊天连到你的 CRM、订单系统或自动化平台。",
+      "q5": "专业版的 14 天免费试用怎么算？",
+      "a5": "新创建的工作区可获得 14 天专业版免费试用，解锁多设备云同步、云端素材库、群发定时以及每月 2,000 AI 积分。试用结束后若继续使用免费版，本机联系人和模板仍保留在你的设备上。",
+      "q6": "每月的 AI 积分额度如何计算？",
+      "a6": "各套餐每月提供固定 AI 积分，用于 AI 建议回复、翻译与对话分析：免费版每月 50 积分、专业版每月 2,000 积分、商业版每月 10,000 积分，按计费周期每月重置。",
+      "q7": "商业版可以增加更多 WhatsApp 席位吗？",
+      "a7": "可以。商业版基础包含 3 个 WhatsApp 席位，团队扩大时可在账单中按席位数量直接加购扩展。"
     },
     "closing": {
       "title": "从免费版开始",
@@ -295,19 +301,44 @@
       "label": "计费周期",
       "monthly": "按月",
       "yearly": "按年",
-      "save": "省 20%"
+      "save": "省约 20%"
     },
     "monthlyNote": "按月计费",
-    "yearlyNote": "按年计费，约合 {price}/月",
+    "yearlyNote": "按年计费，{total}/年 · 省约 20%",
     "freeNote": "永久免费",
     "limitsLabel": "套餐额度",
     "limits": {
       "seats": "{count, plural, other {# 个 WhatsApp 席位}}",
       "extraSeats": "{count} 个 WhatsApp 席位，团队扩大可加购",
       "aiCredits": "每月 {count, number} AI 积分",
-      "storage": "{size} 云存储"
+      "storage": "{size} 存储空间"
     },
-    "trial": "{days} 天免费试用"
+    "trial": "{days} 天免费试用",
+    "comparison": {
+      "title": "免费版、专业版与商业版对比",
+      "subtitle": "所有套餐均支持 Chrome 扩展和桌面应用，可随时升级或调整席位。",
+      "featureCol": "功能与额度",
+      "included": "支持",
+      "notIncluded": "不支持",
+      "yearlyCell": "{total}/年（{monthly}/月）",
+      "monthlyCell": "{price}/月",
+      "values": {
+        "trial14": "14 天免费试用",
+        "businessSeats": "3 个基础席位（可加购）"
+      },
+      "rows": {
+        "price": "价格（美元）",
+        "trial": "免费试用",
+        "seats": "WhatsApp 席位",
+        "aiCredits": "每月 AI 积分",
+        "storage": "存储空间",
+        "localProductivity": "本机仪表盘、联系人与模板",
+        "cloudSync": "多设备云同步与云端素材库",
+        "bulkCampaigns": "群发活动与定时发送",
+        "teamPortal": "团队管理后台",
+        "pluginsWebhooks": "插件、Webhook、工作流与 CRM"
+      }
+    }
   },
   "footer": {
     "description": "WA Pro 帮助小团队在 WhatsApp 上销售和服务客户。",
@@ -354,7 +385,7 @@
       },
       "three": {
         "title": "从联系人开始",
-        "body": "WA Pro 用你的 WhatsApp 号码自动登录并同步联系人，不用再记新密码。"
+        "body": "从 WhatsApp Web 左侧栏打开 WA Pro 面板，即可在本机整理联系人、标签和快捷回复；登录工作区账号即可开启云同步。"
       }
     },
     "teams": {
@@ -384,10 +415,16 @@
       "title": "在你自己的聊天里试试",
       "body": "免费安装。团队需要群发、AI 和工作流时再升级。",
       "pricing": "比较套餐",
-      "privacy": "联系人、模板和设置先保存在你的浏览器中，再同步到你的 WA Pro 工作区。"
+      "privacy": "免费版中，联系人、模板和设置仅保存在你的本地浏览器中；升级到专业版或商业版即可跨设备云同步。"
+    },
+    "demo": {
+      "title": "观看 WA Pro 实景演示",
+      "subtitle": "看看左侧栏工作区如何在 WhatsApp Web 中快速处理联系人、AI 回复和跟进任务。",
+      "caption": "WA Pro · WhatsApp Web 产品演示",
+      "label": "WA Pro 在 WhatsApp Web 中运行的产品演示视频"
     },
     "scene": {
-      "label": "示例：打开了 WA Pro 面板的 WhatsApp Web",
+      "label": "示例：在 WhatsApp Web 左侧栏和侧边面板中打开 WA Pro",
       "search": "搜索聊天",
       "chats": {
         "maya": {
@@ -434,7 +471,7 @@
     },
     "features": {
       "title": "聊天列表缺的，这里都有",
-      "intro": "WA Pro 直接嵌在 WhatsApp Web 里，团队在客户所在的地方继续工作。",
+      "intro": "WA Pro 集成在 WhatsApp Web 左侧栏与侧边面板中，团队直接在客户所在的对话窗口旁边高效协作。",
       "replies": {
         "title": "智能回复与翻译",
         "body": "根据对话和知识库给出建议回复。任何语言都能看懂、能回复。",

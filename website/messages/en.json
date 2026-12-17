@@ -81,7 +81,7 @@
     "reply": {
       "nav": "Replying",
       "title": "Reply faster without leaving the chat",
-      "body": "A toolbar sits above every conversation. Saved replies, translation and AI drafts are one click away, and nothing goes out until you press send.",
+      "body": "Open the WA Pro panel from WhatsApp Web's left rail beside any conversation. Saved replies, translation and AI drafts are one click away, and nothing goes out until you press send.",
       "points": "Saved replies you insert with a shortcut|Translate incoming and outgoing messages|AI drafts a reply from the conversation",
       "tools": "Saved replies|Translate|AI reply|Analyze|Plugins",
       "savedTitle": "Saved replies",
@@ -258,7 +258,7 @@
       "name": "Free",
       "description": "For one person trying WA Pro on their own chats.",
       "cta": "Add to Chrome",
-      "features": "Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device",
+      "features": "Local-first workspace (no cloud sync)|Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device",
       "altCta": "Or download the desktop app"
     },
     "pro": {
@@ -284,7 +284,13 @@
       "q3": "Is WA Pro only for shops?",
       "a3": "No. It fits any team with lots of WhatsApp conversations: shops, service businesses, sales teams, schools and communities.",
       "q4": "Can we connect our other tools?",
-      "a4": "Yes, on Business. Plugins and webhook workflows connect chats to your CRM, order system or automation platform."
+      "a4": "Yes, on Business. Plugins and webhook workflows connect chats to your CRM, order system or automation platform.",
+      "q5": "How does the 14-day Pro trial work?",
+      "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, and 2,000 monthly AI credits. If you stay on Free afterward, your local contacts and templates remain on your device.",
+      "q6": "How do monthly AI credits work?",
+      "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Credits reset every billing month.",
+      "q7": "Can we add more WhatsApp seats to Business?",
+      "a7": "Yes. The Business plan includes 3 base WhatsApp seats, and you can add extra seats by adjusting seat quantity in billing as your team grows."
     },
     "closing": {
       "title": "Start with the free plan",
@@ -295,19 +301,44 @@
       "label": "Billing period",
       "monthly": "Monthly",
       "yearly": "Yearly",
-      "save": "Save 20%"
+      "save": "Save ~20%"
     },
     "monthlyNote": "Billed monthly",
-    "yearlyNote": "Billed yearly, about {price}/month",
+    "yearlyNote": "Billed {total}/year · Save ~20%",
     "freeNote": "Free forever",
     "limitsLabel": "Plan limits",
     "limits": {
       "seats": "{count, plural, one {# WhatsApp seat} other {# WhatsApp seats}}",
       "extraSeats": "{count} WhatsApp seats, add more as your team grows",
       "aiCredits": "{count, number} AI credits / month",
-      "storage": "{size} cloud storage"
+      "storage": "{size} storage"
     },
-    "trial": "{days}-day free trial"
+    "trial": "{days}-day free trial",
+    "comparison": {
+      "title": "Compare Free, Pro, and Business",
+      "subtitle": "All plans run in Chrome and the desktop app. Upgrade or adjust seats anytime.",
+      "featureCol": "Capability",
+      "included": "Included",
+      "notIncluded": "Not included",
+      "yearlyCell": "{total}/yr ({monthly}/mo)",
+      "monthlyCell": "{price}/mo",
+      "values": {
+        "trial14": "14-day free trial",
+        "businessSeats": "3 base (+ extra seats)"
+      },
+      "rows": {
+        "price": "Price (USD)",
+        "trial": "Free trial",
+        "seats": "WhatsApp seats",
+        "aiCredits": "Monthly AI credits",
+        "storage": "Storage quota",
+        "localProductivity": "Local dashboard, contacts & templates",
+        "cloudSync": "Cloud sync & cloud media library",
+        "bulkCampaigns": "Bulk campaigns & scheduling",
+        "teamPortal": "Team admin portal",
+        "pluginsWebhooks": "Plugins, webhooks, workflows & CRM"
+      }
+    }
   },
   "footer": {
     "description": "WA Pro helps small teams sell and support customers on WhatsApp.",
@@ -354,7 +385,7 @@
       },
       "three": {
         "title": "Start with your contacts",
-        "body": "WA Pro signs you in with your WhatsApp number and syncs your contacts. There is no new password to remember."
+        "body": "Open WA Pro from WhatsApp Web's left rail to organize contacts, tags, and saved replies locally—or sign in to your workspace account to unlock cloud sync."
       }
     },
     "teams": {
@@ -384,10 +415,16 @@
       "title": "Try it on your own chats",
       "body": "Install for free. Upgrade when your team needs bulk messages, AI and workflows.",
       "pricing": "Compare plans",
-      "privacy": "Contacts, templates and settings are saved in your browser first, then synced to your WA Pro workspace."
+      "privacy": "Contacts, templates and settings stay local in your browser on the Free plan, and sync across devices on Pro and Business."
+    },
+    "demo": {
+      "title": "See WA Pro inside WhatsApp Web",
+      "subtitle": "Watch how the left-rail workspace handles contacts, AI replies, and bulk follow-ups in seconds.",
+      "caption": "WA Pro · WhatsApp Web walkthrough",
+      "label": "Video walkthrough of WA Pro running in WhatsApp Web"
     },
     "scene": {
-      "label": "Example: WhatsApp Web with the WA Pro panel open",
+      "label": "Example: WhatsApp Web with WA Pro in the left rail and side panel",
       "search": "Search chats",
       "chats": {
         "maya": {
@@ -434,7 +471,7 @@
     },
     "features": {
       "title": "Everything your chat list is missing",
-      "intro": "WA Pro sits inside WhatsApp Web, so your team keeps working where the customers already are.",
+      "intro": "WA Pro integrates into WhatsApp Web's left rail and side panel, so your team keeps working where the customers already are.",
       "replies": {
         "title": "Smart replies and translation",
         "body": "Get a suggested answer from the conversation and your knowledge base. Read and reply in any language.",

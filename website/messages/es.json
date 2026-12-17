@@ -81,7 +81,7 @@
     "reply": {
       "nav": "Responder",
       "title": "Responde más rápido sin salir del chat",
-      "body": "Sobre cada conversación hay una barra de herramientas. Respuestas guardadas, traducción y borradores con IA a un clic, y nada se envía hasta que pulsas enviar.",
+      "body": "Abre el panel de WA Pro desde la barra lateral izquierda de WhatsApp Web junto a cualquier conversación. Respuestas guardadas, traducción y borradores con IA a un clic, y nada se envía hasta que pulsas enviar.",
       "points": "Respuestas guardadas que insertas con un atajo|Traduce mensajes recibidos y enviados|La IA redacta una respuesta a partir de la conversación",
       "tools": "Respuestas|Traducir|Respuesta IA|Analizar|Plugins",
       "savedTitle": "Respuestas guardadas",
@@ -170,7 +170,7 @@
       "name": "Gratis",
       "description": "Para una persona que prueba WA Pro con sus propios chats.",
       "cta": "Añadir a Chrome",
-      "features": "Etiquetas de contactos|Respuestas guardadas y plantillas|Respuestas y traducción básicas con IA|Panel y contactos en tu dispositivo",
+      "features": "Espacio local primero (sin sincronización en la nube)|Etiquetas de contactos|Respuestas guardadas y plantillas|Respuestas y traducción básicas con IA|Panel y contactos en tu dispositivo",
       "altCta": "O descarga la app de escritorio"
     },
     "pro": {
@@ -196,7 +196,13 @@
       "q3": "¿WA Pro es solo para tiendas?",
       "a3": "No. Sirve a cualquier equipo con muchas conversaciones en WhatsApp: tiendas, servicios, equipos de ventas, escuelas y comunidades.",
       "q4": "¿Podemos conectar nuestras otras herramientas?",
-      "a4": "Sí, en Business. Los plugins y flujos webhook conectan los chats con tu CRM, tu sistema de pedidos o tu plataforma de automatización."
+      "a4": "Sí, en Business. Los plugins y flujos webhook conectan los chats con tu CRM, tu sistema de pedidos o tu plataforma de automatización.",
+      "q5": "¿Cómo funciona la prueba gratis de 14 días de Pro?",
+      "a5": "Los espacios de trabajo nuevos incluyen 14 días de prueba gratis de Pro, con sincronización en la nube, biblioteca de medios en la nube, campañas masivas y 2,000 créditos de IA al mes. Si luego continúas en Gratis, tus contactos y plantillas locales siguen en tu dispositivo.",
+      "q6": "¿Cómo funcionan los créditos de IA mensuales?",
+      "a6": "Cada plan incluye créditos de IA al mes para sugerencias de respuesta, traducción y análisis de conversaciones: 50 créditos/mes en Gratis, 2,000/mes en Pro y 10,000/mes en Business. Los créditos se renuevan cada mes de facturación.",
+      "q7": "¿Podemos añadir más cuentas de WhatsApp en Business?",
+      "a7": "Sí. Business incluye 3 cuentas de WhatsApp base y puedes añadir cuentas extra ajustando la cantidad en facturación a medida que crece tu equipo."
     },
     "closing": {
       "title": "Empieza con el plan gratis",
@@ -207,19 +213,44 @@
       "label": "Periodo de facturación",
       "monthly": "Mensual",
       "yearly": "Anual",
-      "save": "Ahorra 20%"
+      "save": "Ahorra ~20%"
     },
     "monthlyNote": "Facturación mensual",
-    "yearlyNote": "Facturación anual, unos {price}/mes",
+    "yearlyNote": "Facturación anual, {total}/año · Ahorra ~20%",
     "freeNote": "Gratis para siempre",
     "limitsLabel": "Límites del plan",
     "limits": {
       "seats": "{count, plural, one {# cuenta de WhatsApp} other {# cuentas de WhatsApp}}",
       "extraSeats": "{count} cuentas de WhatsApp, añade más cuando crezca tu equipo",
       "aiCredits": "{count, number} créditos de IA al mes",
-      "storage": "{size} de almacenamiento en la nube"
+      "storage": "{size} de almacenamiento"
     },
-    "trial": "Prueba gratis de {days} días"
+    "trial": "Prueba gratis de {days} días",
+    "comparison": {
+      "title": "Compara Gratis, Pro y Business",
+      "subtitle": "Todos los planes funcionan en Chrome y en la app de escritorio. Cambia de plan o ajusta cuentas cuando quieras.",
+      "featureCol": "Capacidad",
+      "included": "Incluido",
+      "notIncluded": "No incluido",
+      "yearlyCell": "{total}/año ({monthly}/mes)",
+      "monthlyCell": "{price}/mes",
+      "values": {
+        "trial14": "Prueba de 14 días",
+        "businessSeats": "3 base (+ cuentas extra)"
+      },
+      "rows": {
+        "price": "Precio (USD)",
+        "trial": "Prueba gratuita",
+        "seats": "Cuentas de WhatsApp",
+        "aiCredits": "Créditos de IA al mes",
+        "storage": "Almacenamiento",
+        "localProductivity": "Panel, contactos y plantillas locales",
+        "cloudSync": "Sincronización y medios en la nube",
+        "bulkCampaigns": "Campañas masivas y programación",
+        "teamPortal": "Portal de administración del equipo",
+        "pluginsWebhooks": "Plugins, webhooks, flujos y CRM"
+      }
+    }
   },
   "footer": {
     "description": "WA Pro ayuda a equipos pequeños a vender y atender clientes en WhatsApp.",
@@ -354,7 +385,7 @@
       },
       "three": {
         "title": "Empieza por tus contactos",
-        "body": "WA Pro inicia sesión con tu número de WhatsApp y sincroniza tus contactos. No hay contraseña nueva que recordar."
+        "body": "Abre WA Pro desde la barra lateral izquierda de WhatsApp Web para organizar contactos, etiquetas y respuestas guardadas en tu dispositivo, o inicia sesión con tu cuenta para activar la sincronización en la nube."
       }
     },
     "teams": {
@@ -384,10 +415,16 @@
       "title": "Pruébalo con tus propios chats",
       "body": "Instálalo gratis. Mejora tu plan cuando tu equipo necesite mensajes masivos, IA y flujos.",
       "pricing": "Comparar planes",
-      "privacy": "Los contactos, plantillas y ajustes se guardan primero en tu navegador y luego se sincronizan con tu espacio de WA Pro."
+      "privacy": "En el plan Gratis, los contactos, plantillas y ajustes permanecen locales en tu navegador; en Pro y Business se sincronizan entre dispositivos."
+    },
+    "demo": {
+      "title": "Mira WA Pro en acción dentro de WhatsApp Web",
+      "subtitle": "Descubre cómo el panel lateral izquierdo gestiona contactos, respuestas con IA y seguimientos en segundos.",
+      "caption": "WA Pro · Recorrido en WhatsApp Web",
+      "label": "Video demostrativo de WA Pro funcionando en WhatsApp Web"
     },
     "scene": {
-      "label": "Ejemplo: WhatsApp Web con el panel de WA Pro abierto",
+      "label": "Ejemplo: WhatsApp Web con WA Pro en la barra izquierda y el panel lateral",
       "search": "Buscar chats",
       "chats": {
         "maya": {
@@ -434,7 +471,7 @@
     },
     "features": {
       "title": "Todo lo que le falta a tu lista de chats",
-      "intro": "WA Pro vive dentro de WhatsApp Web, así tu equipo trabaja donde ya están tus clientes.",
+      "intro": "WA Pro se integra en la barra lateral izquierda y el panel de WhatsApp Web, así tu equipo trabaja donde ya están tus clientes.",
       "replies": {
         "title": "Respuestas inteligentes y traducción",
         "body": "Recibe una respuesta sugerida según la conversación y tu base de conocimiento. Lee y responde en cualquier idioma.",
