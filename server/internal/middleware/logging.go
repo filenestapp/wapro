@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"math/rand"
+	"net/url"
 	"strings"
 	"time"
 
@@ -227,19 +228,24 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 // loggedQuery omits the query string of credential routes, which may carry codes or tokens.
 func loggedQuery(rawQuery string, credentialRoute bool) string {
-	if credentialRoute && rawQuery != "" {
+	if rawQuery == "" {
+		return ""
+	}
+	if credentialRoute {
 		return "[REDACTED]"
 	}
-	return rawQuery
+	// Any route can receive a misrouted credential: mask sensitive keys everywhere.
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "[REDACTED]"
+	}
+	return RedactQueryValues(values)
 }
 
 // loggedPath drops anything after '?' in a credential route's path (the WebSocket bridge can
 // put a query into the path).
 func loggedPath(path, routePath string, credentialRoute bool) string {
-	if credentialRoute {
-		return routePath
-	}
-	return path
+	return routePath
 }
 
 // sanitizedPath applies loggedPath to a raw request path.

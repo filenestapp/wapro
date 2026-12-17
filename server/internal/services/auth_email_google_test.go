@@ -280,6 +280,14 @@ func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repos
 	return false, nil
 }
 
+func (r *memIdentityRepo) CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
+	if admin != nil {
+		admin.ID = uint(100 + len(r.admins))
+		r.admins = append(r.admins, admin)
+	}
+	return r.users.Create(ctx, owner)
+}
+
 func (r *memIdentityRepo) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
 	return nil
 }

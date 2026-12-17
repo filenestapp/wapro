@@ -52,8 +52,11 @@ func TestSanitizedPathDropsCredentialQueries(t *testing.T) {
 	if got := sanitizedPath("/api/auth/password/reset?code=123456"); got != "/api/auth/password/reset" {
 		t.Fatalf("got %q", got)
 	}
-	if got := sanitizedPath("/api/contacts?page=2"); got != "/api/contacts?page=2" {
-		t.Fatalf("non-credential paths are unchanged, got %q", got)
+	if got := sanitizedPath("/api/contacts?emailCode=123456"); got != "/api/contacts" {
+		t.Fatalf("queries are dropped from every path, got %q", got)
+	}
+	if got := loggedQuery("emailCode=123456&page=2", false); strings.Contains(got, "123456") || !strings.Contains(got, "page=2") {
+		t.Fatalf("sensitive query keys are masked on every route, got %q", got)
 	}
 }
 

@@ -175,9 +175,9 @@ func (app *App) initialize() {
 	authIdentityRepo := repositories.NewAuthIdentityRepository(app.database)
 	authService.SetIdentityRepository(authIdentityRepo)
 	isProduction := strings.EqualFold(app.cfg.Logging.Environment, "production")
-	if isProduction {
+	if isProduction || os.Getenv("GIN_MODE") == "" {
 		// Gin's debug mode prints redirect targets, including credential queries, before the
-		// application's redacting logger runs.
+		// application's redacting logger runs; debug output is opt-in with GIN_MODE=debug.
 		gin.SetMode(gin.ReleaseMode)
 	}
 	var mailer services.Mailer

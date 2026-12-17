@@ -216,6 +216,9 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 		return nil, err
 	}
 	user, err := s.identityRepo.FindUserByGoogleSub(ctx, identity.Subject)
+	if errors.Is(err, repositories.ErrLinkIdentityChanged) {
+		return nil, ErrGoogleAccountConflict
+	}
 	if err != nil {
 		return nil, err
 	}

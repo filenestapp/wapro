@@ -116,6 +116,9 @@ type AuthIdentityRepository interface {
 	// On success it returns the user as committed by the link transaction.
 	LinkGoogle(ctx context.Context, link GoogleLink) (*models.User, error)
 	TouchLastLogin(ctx context.Context, userID uint, at time.Time) error
+	// CreateOwnerIdentities inserts a new workspace's admin (when not nil) and owner user in one
+	// transaction, so a concurrent password reset sees both identities or neither.
+	CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error
 	// CreateAdminSessionFor inserts an admin session for a sign-in. In one transaction it locks
 	// the workspace user and the admin and inserts only if the user is still active, uses email in
 	// tenantID at the grant's credential version (and is linked to the grant's Google subject,
@@ -273,9 +276,10 @@ func (r *authIdentityRepository) FindUserByGoogleSub(ctx context.Context, sub st
 	if err != nil {
 		return nil, err
 	}
-	// utf8mb4_bin pads trailing spaces when comparing: require a byte-for-byte match.
+	// utf8mb4_bin pads trailing spaces when comparing: a match that is not byte-for-byte is a
+	// malformed legacy row that would collide on the unique index, so report a conflict.
 	if user.GoogleSub == nil || *user.GoogleSub != sub {
-		return nil, nil
+		return nil, ErrLinkIdentityChanged
 	}
 	return &user, nil
 }
@@ -542,6 +546,17 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 		return nil, err
 	}
 	return linked, nil
+}
+
+func (r *authIdentityRepository) CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
+	return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		if admin != nil {
+			if err := tx.Create(admin).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(owner).Error
+	})
 }
 
 func (r *authIdentityRepository) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {

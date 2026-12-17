@@ -7,7 +7,7 @@ func TestLoggableActionDropsCredentialQueries(t *testing.T) {
 		"POST:/api/auth/password/reset?code=123456": "POST:/api/auth/password/reset",
 		"POST:auth/email/send-code?email=a@b.c":     "POST:auth/email/send-code",
 		"/api/auth/google?idToken=x":                "/api/auth/google",
-		"GET:/api/contacts?page=2":                  "GET:/api/contacts?page=2",
+		"GET:/api/contacts?emailCode=123456":        "GET:/api/contacts",
 	}
 	for in, want := range cases {
 		if got := loggableAction(in); got != want {

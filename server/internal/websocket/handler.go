@@ -812,11 +812,8 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 
 // loggablePath drops the query string of credential routes.
 func loggablePath(path string) string {
-	route := strings.SplitN(path, "?", 2)[0]
-	if middleware.IsCredentialPath("/" + strings.TrimPrefix(route, "/")) {
-		return route
-	}
-	return path
+	// Queries are never logged: a misrouted action can carry a credential in one.
+	return strings.SplitN(path, "?", 2)[0]
 }
 
 // loggableAction keeps the method and route of an action but drops a credential route's query.

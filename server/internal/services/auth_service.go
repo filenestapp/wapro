@@ -661,11 +661,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 			IsSuperAdmin: false,
 			IsActive:     true,
 		}
-		if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
-			return nil, err
-		}
-		tenant.AdminUserID = &adminUser.ID
-		_ = s.tenantRepo.Update(ctx, tenant)
 	}
 
 	now := time.Now().UTC()
@@ -683,12 +678,29 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		LastLoginAt:   &now,
 		ProfileImage:  p.ProfileImage,
 	}
-	if err := s.userRepo.Create(ctx, user); err != nil {
-		return nil, err
+	if s.identityRepo != nil {
+		// Admin and owner become visible together, so a password reset racing this signup either
+		// sees neither (and fails) or changes both and bumps the owner's credential version.
+		if err := s.identityRepo.CreateOwnerIdentities(ctx, adminUser, user); err != nil {
+			return nil, err
+		}
+	} else {
+		if adminUser != nil {
+			if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.userRepo.Create(ctx, user); err != nil {
+			return nil, err
+		}
+	}
+	if adminUser != nil {
+		tenant.AdminUserID = &adminUser.ID
+		_ = s.tenantRepo.Update(ctx, tenant)
 	}
 
-	// The admin session is issued after the owner user exists, under the same locks a password
-	// reset takes, so a reset that commits during signup also covers (or prevents) this session.
+	// The admin session is issued under the same locks a password reset takes, at the credential
+	// version the owner was created with, so a reset that commits during signup prevents it.
 	var adminToken string
 	if adminUser != nil {
 		if s.identityRepo != nil {
