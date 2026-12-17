@@ -12,6 +12,7 @@ DISPATCH_FIFO_DIR=""
 DISPATCH_TMP_OUT=""
 DISPATCH_TMP_ERR=""
 DISPATCH_DIAG_LOG=""
+DISPATCH_OUT_DIAG=""
 
 usage() {
   cat <<'EOF'
@@ -129,10 +130,13 @@ classify_failure() {
   local prompt_file="${5:-}"
 
   DISPATCH_DIAG_LOG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-diag.XXXXXX")"
+  DISPATCH_OUT_DIAG="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out-diag.XXXXXX")"
 
   local source_log=""
+  local used_stderr=0
   if grep -q '[^[:space:]]' "$err_file"; then
     source_log="$err_file"
+    used_stderr=1
   else
     local out_lines
     out_lines="$(grep -c '[^[:space:]]' "$out_file" || true)"
@@ -141,8 +145,7 @@ classify_failure() {
     fi
   fi
 
-  if [ -n "$source_log" ]; then
-    local awk_program='
+  local awk_program='
       function brace_delta(s,   t, u, opens, closes) {
         t = s
         gsub(/\\./, "", t)
@@ -207,8 +210,9 @@ classify_failure() {
             in_fail_block = 1
             suppress_block = 0
             open_json = 0
-          } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
-            # Indented or assertion/traceback continuation stays inside the FAIL block
+          } else if (in_fail_block == 1 && (line ~ /^[[:space:]]+/ || line ~ /^[[:space:]]*({|\[)/ || lower ~ /^(expected|received|actual|got|want|diff)[[:space:]:=]|^file "|^at /)) {
+            # Indented, assertion/traceback, or JSON payload continuation stays inside the FAIL block
+            open_json = (delta > 0 ? delta : 0)
           } else if (line ~ /^[[:space:]]*({|\[)[[:space:]]*$/) {
             # Standalone opening brace/bracket: suppress if following a file/fixture parse header,
             # otherwise start a fresh terminal JSON block (superseding any prior HTTP 429)
@@ -233,6 +237,12 @@ classify_failure() {
             suppress_block = 0
             open_json = (delta > 0 ? delta : 0)
           }
+        }
+        if (mode == "raw") {
+          for (i = block_start; i <= m; i++) {
+            print raw_lines[i]
+          }
+          exit
         }
         if (in_fail_block == 1 || suppress_block == 1) exit
         head_line = raw_lines[block_start]
@@ -265,13 +275,25 @@ classify_failure() {
         }
       }
     '
+
+  if [ -n "$source_log" ]; then
     if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
-      awk -v has_prompt=1 "$awk_program" "$prompt_file" "$source_log" > "$DISPATCH_DIAG_LOG"
+      awk -v has_prompt=1 -v mode=diag "$awk_program" "$prompt_file" "$source_log" > "$DISPATCH_DIAG_LOG"
     else
-      awk -v has_prompt=0 "$awk_program" "$source_log" > "$DISPATCH_DIAG_LOG"
+      awk -v has_prompt=0 -v mode=diag "$awk_program" "$source_log" > "$DISPATCH_DIAG_LOG"
     fi
   else
     : > "$DISPATCH_DIAG_LOG"
+  fi
+
+  if [ "$used_stderr" -eq 1 ] && grep -q '[^[:space:]]' "$out_file"; then
+    if [ -n "$prompt_file" ] && [ -s "$prompt_file" ]; then
+      awk -v has_prompt=1 -v mode=raw "$awk_program" "$prompt_file" "$out_file" > "$DISPATCH_OUT_DIAG"
+    else
+      awk -v has_prompt=0 -v mode=raw "$awk_program" "$out_file" > "$DISPATCH_OUT_DIAG"
+    fi
+  else
+    : > "$DISPATCH_OUT_DIAG"
   fi
 
   local lb='(^|[^[:alnum:]_./-])'
@@ -287,8 +309,24 @@ classify_failure() {
   fi
 
   if grep -Eiq "$quota_pattern" "$DISPATCH_DIAG_LOG"; then
-    echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
-    return 75
+    local quota_vetoed=0
+    if [ -s "$DISPATCH_OUT_DIAG" ]; then
+      if grep -Eiq "$auth_pattern" "$DISPATCH_OUT_DIAG"; then
+        echo "[dispatch-agent] STATUS=AUTH_REQUIRED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=false" >&2
+        return 76
+      fi
+      local stdout_veto_denial='sandbox[[:space:]]+denied|permission[[:space:]]+denied|operation[[:space:]]+not[[:space:]]+permitted|command[[:space:]]+not[[:space:]]+found|segmentation[[:space:]]+fault'
+      local stdout_term_fail='"type"[[:space:]]*:[[:space:]]*"(turn\.failed|error)"|"error"[[:space:]]*:|^[[:space:]]*(FAIL([[:space:]:]|$)|--- FAIL|AssertionError|Traceback \(most recent call last\)|ERROR:|Error:|API Error:|fatal:|error:)'
+      if grep -Eiq "$stdout_veto_denial" "$DISPATCH_OUT_DIAG"; then
+        quota_vetoed=1
+      elif grep -Eiq "$stdout_term_fail" "$DISPATCH_OUT_DIAG" && ! grep -Eiq "$quota_pattern" "$DISPATCH_OUT_DIAG"; then
+        quota_vetoed=1
+      fi
+    fi
+    if [ "$quota_vetoed" -eq 0 ]; then
+      echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent" >&2
+      return 75
+    fi
   fi
 
   local final_rc="$orig_rc"
@@ -406,7 +444,7 @@ main() {
   DISPATCH_FIFO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dispatch-agent-fifo.XXXXXX")"
   DISPATCH_TMP_OUT="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-out.XXXXXX")"
   DISPATCH_TMP_ERR="$(mktemp "${TMPDIR:-/tmp}/dispatch-agent-err.XXXXXX")"
-  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}"' EXIT
+  trap 'rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}" "${DISPATCH_DIAG_LOG:-}" "${DISPATCH_OUT_DIAG:-}"' EXIT
 
   mkfifo "$DISPATCH_FIFO_DIR/out.pipe" "$DISPATCH_FIFO_DIR/err.pipe"
   tee "$DISPATCH_TMP_OUT" < "$DISPATCH_FIFO_DIR/out.pipe" &

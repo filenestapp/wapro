@@ -263,6 +263,24 @@ case "${MOCK_MODE:-ok}" in
     printf 'API Error: 429 {"message":"unexpected token {"}\nsandbox denied\n' >&2
     exit 1
     ;;
+  fail_block_multiline_assertion_json)
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{\n  "error": "rate_limit_exceeded"\n}\n' >&2
+    exit 1
+    ;;
+  fail_block_singleline_assertion_json)
+    printf 'FAIL retry_spec\nExpected: 200\nReceived:\n{"error": "rate_limit_exceeded"}\n' >&2
+    exit 1
+    ;;
+  stderr_429_stdout_turn_failed_denial)
+    echo "HTTP 429" >&2
+    echo '{"type":"turn.failed","error":{"message":"sandbox denied"}}'
+    exit 1
+    ;;
+  stderr_429_stdout_turn_failed_quota)
+    echo "HTTP 429" >&2
+    echo '{"type":"turn.failed","error":{"message":"You'\''ve hit your usage limit"}}'
+    exit 1
+    ;;
   fail)
     echo "unexpected runtime failure" >&2
     exit 1
@@ -599,5 +617,22 @@ assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stale 429 then mu
 MOCK_MODE=api_error_429_quoted_brace_then_denial run_case "codex API Error 429 with quoted brace then sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
 assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex API Error 429 with quoted brace then sandbox denied"
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex API Error 429 with quoted brace then sandbox denied"
+
+# 24. round-11 regression cases: FAIL block with JSON assertion payload + stderr 429 vs stdout turn.failed
+MOCK_MODE=fail_block_multiline_assertion_json run_case "codex FAIL block with multiline Received JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex FAIL block with multiline Received JSON rate_limit_exceeded"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex FAIL block with multiline Received JSON rate_limit_exceeded"
+
+MOCK_MODE=fail_block_singleline_assertion_json run_case "codex FAIL block with single-line Received JSON rate_limit_exceeded" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex FAIL block with single-line Received JSON rate_limit_exceeded"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex FAIL block with single-line Received JSON rate_limit_exceeded"
+
+MOCK_MODE=stderr_429_stdout_turn_failed_denial run_case "codex stderr 429 masked by stdout turn.failed sandbox denied" 1 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=FAILED" "codex stderr 429 masked by stdout turn.failed sandbox denied"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex stderr 429 masked by stdout turn.failed sandbox denied"
+
+MOCK_MODE=stderr_429_stdout_turn_failed_quota run_case "codex stderr 429 with stdout turn.failed usage limit" 75 "$DISPATCH" codex "$PROMPT_FILE" "$WORKDIR"
+assert_contains "$LAST_OUTPUT" "STATUS=QUOTA_EXHAUSTED" "codex stderr 429 with stdout turn.failed usage limit"
+assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "codex stderr 429 with stdout turn.failed usage limit"
 
 echo "All $PASS_COUNT dispatch-agent tests passed."
