@@ -7,6 +7,13 @@ export default defineConfig({
   server: {
     port: 5175,
     proxy: {
+      // Public auth API (send-code, password reset, Google). Regex so the SPA route /api-keys is
+      // not proxied.
+      '^/api/': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+        secure: false,
+      },
       '/admin': {
         target: 'http://localhost:8080',
         changeOrigin: true,
