@@ -29,3 +29,10 @@ type User struct {
 	// Relationships
 	WhatsAppRole *WhatsAppRole `gorm:"foreignKey:WhatsAppRoleID" json:"whatsappRole,omitempty"`
 }
+
+// IsAccountOwner reports whether u is the kind of user that holds a workspace's account email
+// (issue #64): role exactly "owner" and a non-empty email. The repositories use the same rule
+// in SQL (repositories.AccountOwnerCondition).
+func IsAccountOwner(u *User) bool {
+	return u != nil && u.Role == "owner" && u.Email != ""
+}

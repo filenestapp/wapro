@@ -170,6 +170,8 @@ func (app *App) initialize() {
 		app.cfg.Security.JWTRefreshThreshold,
 	)
 	authService.SetAdminRepositories(adminUserRepo, adminSessionRepo)
+	// Subscription snapshots follow the verified-email gate (issue #64).
+	billingService = services.WithVerifiedEmailEntitlements(billingService, authService)
 	authService.SetBillingService(billingService)
 	authService.SetAllowLegacyIdentify(app.cfg.Security.AllowLegacyIdentify)
 	authIdentityRepo := repositories.NewAuthIdentityRepository(app.database)
@@ -199,6 +201,7 @@ func (app *App) initialize() {
 		log.Printf("Warning: AUTH_EMAIL_CODE_REQUIRED=true but no mail transport; registration returns EMAIL_CODE_UNAVAILABLE")
 	}
 	authService.SetEmailCodeService(emailCodeService, app.cfg.Auth.EmailCodeRequired)
+	authService.SetRequireVerifiedEmail(app.cfg.Auth.RequireVerifiedEmail)
 	authService.SetGoogleAuth(
 		services.NewJWTGoogleVerifier(services.NewHTTPGoogleKeySource(), app.cfg.Auth.GoogleClientIDs),
 		services.NewHTTPGoogleCodeExchanger(app.cfg.Auth.GoogleDesktopClientID, app.cfg.Auth.GoogleDesktopClientSecret),

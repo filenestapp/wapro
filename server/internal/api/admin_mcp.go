@@ -334,7 +334,9 @@ func shouldExcludeAdminMCPPath(path string) bool {
 	case "/admin/login", "/admin/swagger", "/admin/mcp":
 		return true
 	default:
-		return false
+		// Account email verification is for the signed-in person (the MCP route itself is gated
+		// for unverified workspaces, so it could never be used for recovery). Issue #64.
+		return strings.HasPrefix(path, "/admin/auth/email/")
 	}
 }
 

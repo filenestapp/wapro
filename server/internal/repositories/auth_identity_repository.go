@@ -125,6 +125,17 @@ type AuthIdentityRepository interface {
 	// when one is given), the workspace is active, and the admin is an active RecoverableAdmin for
 	// email in tenantID. It reports whether it did.
 	CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error)
+	// FindAccountOwner returns the workspace's account: its owner user with an email (the
+	// lowest id if there are several), or nil when the workspace has none.
+	FindAccountOwner(ctx context.Context, tenantID uint) (*models.User, error)
+	// MoveUserToTenant moves the user from fromTenantID to toTenantID unless it is an account
+	// owner (AccountOwnerCondition) of another workspace; it writes only tenant_id and reports
+	// whether the row moved.
+	MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint) (bool, error)
+	// MarkAccountEmailVerified consumes a verify_email code and marks the account verified in one
+	// transaction. ErrCodeNotConsumable: the code was used, replaced or expired meanwhile;
+	// ErrLinkIdentityChanged: the account no longer has that email in that workspace.
+	MarkAccountEmailVerified(ctx context.Context, ref CodeRef, tenantID, userID uint, email string) error
 }
 
 type authIdentityRepository struct {
@@ -613,4 +624,58 @@ func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, gran
 		return nil
 	})
 	return created, err
+}
+
+// AccountOwnerCondition is the SQL form of models.IsAccountOwner: role byte-for-byte "owner"
+// (a binary string comparison, which unlike MySQL's collations ignores neither case, accents nor
+// trailing spaces; NULL counts as empty) and a non-empty email.
+const AccountOwnerCondition = "CAST(COALESCE(role, '') AS BINARY) = CAST('owner' AS BINARY) AND COALESCE(email, '') <> ''"
+
+func findAccountOwner(db *gorm.DB, tenantID uint) (*models.User, error) {
+	var owner models.User
+	err := db.Where("tenant_id = ? AND "+AccountOwnerCondition, tenantID).Order("id ASC").Take(&owner).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &owner, nil
+}
+
+func (r *authIdentityRepository) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint) (bool, error) {
+	q := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND COALESCE(tenant_id, 0) = ?", userID, fromTenantID)
+	if fromTenantID != 0 && fromTenantID != toTenantID {
+		q = q.Where("NOT (" + AccountOwnerCondition + ")")
+	}
+	res := q.Update("tenant_id", toTenantID)
+	return res.RowsAffected > 0 || (res.Error == nil && fromTenantID == toTenantID), res.Error
+}
+
+func (r *authIdentityRepository) FindAccountOwner(ctx context.Context, tenantID uint) (*models.User, error) {
+	if tenantID == 0 {
+		return nil, nil
+	}
+	return findAccountOwner(r.quiet(ctx), tenantID)
+}
+
+func (r *authIdentityRepository) MarkAccountEmailVerified(ctx context.Context, ref CodeRef, tenantID, userID uint, email string) error {
+	return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the account first, then the code, as ResetCredentials does.
+		owner, err := findAccountOwner(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID)
+		if err != nil {
+			return err
+		}
+		if owner == nil || owner.ID != userID || !sameEmail(owner.Email, email) {
+			return ErrLinkIdentityChanged
+		}
+		consumed, err := consumeLockedCode(tx, ref)
+		if err != nil {
+			return err
+		}
+		if !consumed {
+			return ErrCodeNotConsumable
+		}
+		return tx.Model(&models.User{}).Where("id = ?", owner.ID).UpdateColumn("email_verified", true).Error
+	})
 }

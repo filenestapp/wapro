@@ -78,6 +78,9 @@ type SubscriptionSnapshot struct {
 	Operations           map[string]bool `json:"operations"`
 	EntitlementToken     string          `json:"entitlementToken,omitempty"`
 	EntitlementExpiresAt int64           `json:"entitlementExpiresAt,omitempty"`
+	// EmailVerificationRequired: the workspace must verify its account email before it can use
+	// these entitlements; Features/Pages/Operations are Free and no lease is issued (issue #64).
+	EmailVerificationRequired bool `json:"emailVerificationRequired,omitempty"`
 }
 
 type CheckoutSessionRequest struct {

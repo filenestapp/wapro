@@ -69,10 +69,15 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		// Protected admin routes
 		protected := adminGroup.Group("")
 		protected.Use(middleware.AdminAuthRequired(deps.AdminAuthService))
+		protected.Use(middleware.AdminRequireVerifiedEmail(deps.AuthService, adminVerifiedEmailExempt(protected.BasePath())...))
 		{
 			// Auth routes
 			protected.POST("/logout", adminAuth.Logout)
 			protected.GET("/me", adminAuth.Me)
+			adminAccountEmail := admin.NewAccountEmailHandler(deps.AuthService)
+			protected.GET("/auth/email/verification", adminAccountEmail.Status)
+			protected.POST("/auth/email/verification/send-code", middleware.RateLimit("admin_account_verify_send", 10, time.Minute), adminAccountEmail.SendCode)
+			protected.POST("/auth/email/verification/confirm", middleware.RateLimit("admin_account_verify_confirm", 10, time.Minute), adminAccountEmail.Confirm)
 			protected.POST("/change-password", adminAuth.ChangePassword)
 			adminMCP := NewAdminMCPServer(router)
 			protected.POST("/mcp", adminMCP.Handle)

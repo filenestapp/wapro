@@ -70,8 +70,14 @@ func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// validPurpose is the set of purposes the public send-code endpoint accepts.
 func validPurpose(purpose string) bool {
 	return purpose == models.EmailCodePurposeRegister || purpose == models.EmailCodePurposeResetPassword
+}
+
+// storablePurpose is every purpose a code can be issued and checked for.
+func storablePurpose(purpose string) bool {
+	return validPurpose(purpose) || purpose == models.EmailCodePurposeVerifyEmail
 }
 
 func (s *EmailCodeService) hash(email, purpose, code string) string {
@@ -93,7 +99,18 @@ func generateSixDigitCode() (string, error) {
 // depend on whether an account exists, in content or in timing.
 func (s *EmailCodeService) Issue(ctx context.Context, email, purpose, locale string, shouldDeliver func(context.Context) (bool, error)) error {
 	email = NormalizeEmail(email)
-	if !validPurpose(purpose) {
+	return s.issue(ctx, email, email, purpose, locale, shouldDeliver)
+}
+
+// IssueKeyed stores a code under key (instead of the address) and emails it to address. The key
+// scopes the code's cooldown, attempts and redemption: a verify_email code belongs to one
+// account, not to every account that uses the mailbox.
+func (s *EmailCodeService) IssueKeyed(ctx context.Context, key, address, purpose, locale string) error {
+	return s.issue(ctx, NormalizeEmail(key), NormalizeEmail(address), purpose, locale, nil)
+}
+
+func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, locale string, shouldDeliver func(context.Context) (bool, error)) error {
+	if !storablePurpose(purpose) {
 		return ErrInvalidPurpose
 	}
 	code, err := generateSixDigitCode()
@@ -116,7 +133,7 @@ func (s *EmailCodeService) Issue(ctx context.Context, email, purpose, locale str
 	if err != nil {
 		return err
 	}
-	msg := buildCodeEmail(email, purpose, code, locale, s.ttl)
+	msg := buildCodeEmail(address, purpose, code, locale, s.ttl)
 	s.dispatch(func() {
 		sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -142,7 +159,7 @@ func (s *EmailCodeService) Issue(ctx context.Context, email, purpose, locale str
 func (s *EmailCodeService) Check(ctx context.Context, email, purpose, code string) (repositories.CodeRef, error) {
 	email = NormalizeEmail(email)
 	code = strings.TrimSpace(code)
-	if !validPurpose(purpose) {
+	if !storablePurpose(purpose) {
 		return repositories.CodeRef{}, ErrInvalidPurpose
 	}
 	if len(code) != 6 {
@@ -206,6 +223,9 @@ func buildCodeEmail(email, purpose, code, locale string, ttl time.Duration) Mail
 		if purpose == models.EmailCodePurposeResetPassword {
 			subject = "WAPro 重置密码验证码"
 			intro = "你正在重置 WAPro 账号密码。"
+		} else if purpose == models.EmailCodePurposeVerifyEmail {
+			subject = "WAPro 邮箱验证码"
+			intro = "你正在验证 WAPro 账号的邮箱。"
 		} else {
 			subject = "WAPro 注册验证码"
 			intro = "欢迎注册 WAPro。"
@@ -216,6 +236,9 @@ func buildCodeEmail(email, purpose, code, locale string, ttl time.Duration) Mail
 	if purpose == models.EmailCodePurposeResetPassword {
 		subject = "Your WAPro password reset code"
 		intro = "You asked to reset your WAPro password."
+	} else if purpose == models.EmailCodePurposeVerifyEmail {
+		subject = "Verify your WAPro email"
+		intro = "You asked to verify the email of your WAPro account."
 	} else {
 		subject = "Your WAPro verification code"
 		intro = "Welcome to WAPro."

@@ -94,12 +94,16 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	secured.Use(middleware.AuthResolver(deps.AuthService))
 	// Decode URL-encoded path parameters (e.g., %40 → @)
 	secured.Use(middleware.PathParamsDecoder())
+	secured.Use(middleware.RequireVerifiedEmail(deps.AuthService, extensionVerifiedEmailExempt(secured.BasePath())...))
 
 	// Auth routes
 	secured.GET("/auth/permissions", authHandler.Permissions)
 	secured.POST("/auth/bind-tenant", authHandler.BindToTenant)
 	secured.POST("/auth/bind-whatsapp", authHandler.BindWhatsApp)
 	secured.POST("/auth/refresh-token", authHandler.RefreshToken)
+	secured.GET("/auth/email/verification", authHandler.AccountEmailStatus)
+	secured.POST("/auth/email/verification/send-code", middleware.RateLimit("ext_account_verify_send", 10, time.Minute), authHandler.SendAccountVerificationCode)
+	secured.POST("/auth/email/verification/confirm", middleware.RateLimit("ext_account_verify_confirm", 10, time.Minute), authHandler.ConfirmAccountVerification)
 
 	// Billing routes
 	billing := secured.Group("/billing")
@@ -407,8 +411,9 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	wsHandler.RegisterRoutes(engine.Group(""))
 
 	// HTTP to WebSocket bridge for WhatsApp commands (now bidirectional)
-	secured.POST("/ws/whatsapp-command", wsHandler.SendWhatsAppCommandToUser)
-	secured.POST("/ws/task-push", wsHandler.SendTaskPushToUser)
+	workspaceOnly := middleware.RequireWorkspaceWhenVerifying(deps.AuthService)
+	secured.POST("/ws/whatsapp-command", workspaceOnly, wsHandler.SendWhatsAppCommandToUser)
+	secured.POST("/ws/task-push", workspaceOnly, wsHandler.SendTaskPushToUser)
 
 	waproAuth := api.Group("/wapro/auth")
 	waproAuth.Use(middleware.RateLimit("wapro_otp", 5, time.Minute))

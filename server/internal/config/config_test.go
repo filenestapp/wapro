@@ -124,3 +124,23 @@ func TestValidateProductionRejectsWeakEmailCodeSecret(t *testing.T) {
 		t.Fatalf("fallback to the JWT secret should pass, got %v", err)
 	}
 }
+
+func TestValidateProductionRequiresResendWhenVerifiedEmailRequired(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "production")
+	t.Setenv("JWT_SECRET", "a-very-strong-production-jwt-secret-key")
+	t.Setenv("AUTH_EMAIL_CODE_REQUIRED", "false")
+	t.Setenv("AUTH_REQUIRE_VERIFIED_EMAIL", "true")
+	t.Setenv("RESEND_API_KEY", "")
+
+	cfg := Load()
+	if !cfg.Auth.RequireVerifiedEmail {
+		t.Fatal("AUTH_REQUIRE_VERIFIED_EMAIL=true should be read")
+	}
+	if err := cfg.ValidateProduction(); err == nil {
+		t.Fatalf("expected ValidateProduction to fail without RESEND_API_KEY")
+	}
+	cfg.Mail.ResendAPIKey = "re_test_placeholder"
+	if err := cfg.ValidateProduction(); err != nil {
+		t.Fatalf("expected ValidateProduction to pass with RESEND_API_KEY, got: %v", err)
+	}
+}

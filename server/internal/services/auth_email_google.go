@@ -459,6 +459,10 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusConflict, "GOOGLE_EMAIL_CODE_REQUIRED", "Confirm your email address to finish signing up with Google.", 0, true
 	case errors.Is(err, ErrGoogleLinkRequiresLogin):
 		return http.StatusConflict, "GOOGLE_LINK_REQUIRES_LOGIN", "An account with this email already exists. Sign in to it with your email and password.", 0, true
+	case errors.Is(err, ErrEmailVerificationRequired):
+		return http.StatusForbidden, "EMAIL_VERIFICATION_REQUIRED", "Verify your account email to use this feature.", 0, true
+	case errors.Is(err, ErrNoAccountEmail):
+		return http.StatusConflict, "NO_ACCOUNT_EMAIL", "This workspace has no account email to verify. Sign in with an email account.", 0, true
 	case errors.Is(err, ErrGoogleAccountConflict):
 		return http.StatusConflict, "GOOGLE_ACCOUNT_CONFLICT", "This sign-in conflicts with an existing account's Google link.", 0, true
 	}
