@@ -1,27 +1,48 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
-import { apiClient, ApiError } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { MessageSquare } from 'lucide-react';
+import { apiClient, WhatsAppNotConnectedError, type AccountAuthResult } from '@/lib/api';
+import { authErrorCode, authErrorMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
-import { MessageSquare, Loader2, ArrowLeft, RotateCw } from 'lucide-react';
-import PhoneInput from 'react-phone-input-2';
-import 'react-phone-input-2/lib/style.css';
+import GoogleButton, { emailFromIdToken } from '@/components/auth/GoogleButton';
+import { EmailSignInForm, GoogleEmailCodeForm, RegisterForm, ResetPasswordForm, type Attempts } from '@/components/auth/AccountForms';
+import PhoneOtpSignIn from '@/components/auth/PhoneOtpSignIn';
+import { ErrorBox, apiLocale, linkButtonClass } from '@/components/auth/ui';
 
-const OTP_RESEND_COOLDOWN_SECONDS = 60;
+type Mode = 'login' | 'register' | 'reset' | 'googleCode' | 'phone';
 
+/**
+ * Sign-in for wapro-app (contract §4.1.2: the app needs an account). Google or email + password
+ * (with email-code registration and password reset); the WhatsApp code sign-in stays available.
+ */
 export default function LoginPage() {
-  const { t } = useI18n();
-  const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
-  const [step, setStep] = useState<'phone' | 'otp'>('phone');
-  const [loading, setLoading] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [resendCooldown, setResendCooldown] = useState(0);
-  const [error, setError] = useState('');
+  const { t, i18n } = useI18n();
   const router = useRouter();
-  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [mode, setMode] = useState<Mode>('login');
+  const [email, setEmail] = useState('');
+  const [notice, setNotice] = useState<Msg | null>(null);
+  const [error, setError] = useState<Msg | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [formBusy, setFormBusy] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [pendingGoogle, setPendingGoogle] = useState<{ idToken: string; email: string } | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const switched = useRef(false);
+  // One sign-in at a time across Google, the email forms and the WhatsApp code: each start (and
+  // each switch between forms) ends the previous attempt, whose result is then dropped.
+  const attempt = useRef(0);
+  const committed = useRef(false);
+  const locale = apiLocale(i18n?.language);
+
+  const attempts: Attempts = {
+    start: () => (committed.current ? -1 : ++attempt.current),
+    isCurrent: (id) => id === attempt.current,
+    locked: googleBusy,
+    onBusyChange: setFormBusy,
+  };
 
   useEffect(() => {
     if (apiClient.isAuthenticated()) {
@@ -29,290 +50,182 @@ export default function LoginPage() {
     }
   }, [router]);
 
+  // After a switch between forms, focus the new form's heading (not the page).
   useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = setInterval(() => {
-      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resendCooldown]);
+    if (!switched.current) return;
+    switched.current = false;
+    headingRef.current?.focus();
+  }, [mode]);
 
-  const sendOtpRequest = async (isResend = false) => {
-    if (!phone) return;
-    if (isResend) {
-      setResending(true);
-    } else {
-      setLoading(true);
-    }
-    setError('');
+  const switchMode = (next: Mode, nextEmail?: string) => {
+    attempt.current += 1;
+    switched.current = true;
+    setGoogleBusy(false);
+    setFormBusy(false);
+    setError(null);
+    setNotice(null);
+    if (nextEmail !== undefined) setEmail(nextEmail);
+    if (next !== 'googleCode') setPendingGoogle(null);
+    setMode(next);
+  };
 
+  // Ends every attempt when the page goes away (a late result must not sign in).
+  useEffect(() => () => {
+    attempt.current += 1;
+  }, []);
+
+  const handleSignedIn = (result: AccountAuthResult) => {
+    if (committed.current) return;
     try {
-      const response = await apiClient.sendOtp(phone);
-      if (response.code === 0) {
-        setStep('otp');
-        setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
-        setTimeout(() => inputRefs.current[0]?.focus(), 100);
-      } else {
-        setError(response.message || t('login.sendOtpFailed'));
-      }
+      apiClient.startAccountSession(result);
     } catch (err) {
-      if (err instanceof ApiError && err.message) {
-        setError(err.message);
-      } else {
-        setError(t('login.networkError'));
-      }
-    } finally {
-      setLoading(false);
-      setResending(false);
+      // Signed in, but there is no WhatsApp number on this account to work with yet.
+      switchMode('login', result?.user?.email || email);
+      if (err instanceof WhatsAppNotConnectedError) setNotice({ key: 'auth.error.whatsappNotConnected' });
+      else setError(authErrorMsg(err, 'login'));
+      return;
     }
+    commit();
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendOtpRequest(false);
+  // The session is set: no other sign-in may replace it before the page changes.
+  function commit() {
+    committed.current = true;
+    attempt.current += 1;
+    router.push('/chats');
+  }
+
+  const commitPhoneToken = (token: string) => {
+    if (committed.current) return;
+    apiClient.setToken(token);
+    commit();
   };
 
-  const handleResendOtp = async () => {
-    if (resendCooldown > 0 || resending || loading) return;
-    setOtp(['', '', '', '', '', '']);
-    await sendOtpRequest(true);
-  };
-
-  const handleOtpChange = (index: number, value: string) => {
-    if (value.length > 1) value = value[0];
-    if (!/^\d*$/.test(value)) return;
-    const newOtp = [...otp];
-    newOtp[index] = value;
-    setOtp(newOtp);
-    if (value && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleOtpPaste = (e: React.ClipboardEvent) => {
-    e.preventDefault();
-    const pastedData = e.clipboardData.getData('text').trim().slice(0, 6);
-    if (!pastedData) return;
-    const newOtp = [...otp];
-    pastedData.split('').forEach((char, i) => {
-      if (i < 6 && /^\d$/.test(char)) newOtp[i] = char;
-    });
-    setOtp(newOtp);
-  };
-
-  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent) => {
-    if (e.key === 'Backspace' && !otp[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-
+  const handleGoogleCredential = async (idToken: string, mine: number) => {
+    // Dropped when another sign-in started after the Google chooser was opened.
+    if (formBusy || committed.current || mine !== attempt.current) return;
+    setError(null);
+    setNotice(null);
+    setGoogleBusy(true);
     try {
-      const otpValue = otp.join('');
-      const response = await apiClient.verifyOtp(phone, otpValue);
-      if (response.code === 0 && response.data?.token) {
-        apiClient.setToken(response.data.token);
-        router.push('/chats');
-      } else {
-        setError(response.message || t('login.invalidOtp'));
-      }
+      const result = await apiClient.loginWithGoogle({ idToken, locale });
+      if (mine !== attempt.current) return;
+      handleSignedIn(result);
     } catch (err) {
-      if (err instanceof ApiError && err.message) {
-        setError(err.message);
-      } else {
-        setError(t('login.networkError'));
+      if (mine !== attempt.current) return;
+      if (authErrorCode(err) === 'GOOGLE_EMAIL_CODE_REQUIRED') {
+        const address = emailFromIdToken(idToken);
+        if (address) {
+          switchMode('googleCode');
+          setPendingGoogle({ idToken, email: address });
+          return;
+        }
       }
+      setError(authErrorMsg(err, 'google'));
     } finally {
-      setLoading(false);
+      if (mine === attempt.current) setGoogleBusy(false);
     }
   };
+
+  const titles: Record<Mode, { title: string; subtitle: string }> = {
+    login: { title: t('login.welcome'), subtitle: t(googleAvailable ? 'auth.signInSubtitle' : 'auth.signInSubtitleEmail') },
+    register: { title: t('auth.registerTitle'), subtitle: t('auth.registerSubtitle') },
+    reset: { title: t('auth.resetTitle'), subtitle: t('auth.resetSubtitle') },
+    googleCode: { title: t('auth.googleVerifyTitle'), subtitle: '' },
+    phone: { title: '', subtitle: '' },
+  };
+  const showGoogle = mode === 'login' || mode === 'register';
 
   return (
     <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#F3F0FF] via-[#FAF9FF] to-[#FAF9FF] text-[#16132B]">
-      {/* Top Bar */}
       <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 flex items-center justify-end">
         <LanguageSwitcher />
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12">
-        {/* Brand Emblem */}
         <div className="mb-5 flex flex-col items-center text-center">
           <div className="w-14 h-14 rounded-2xl bg-[#5B3BEA] text-white shadow-md shadow-[#5B3BEA]/25 flex items-center justify-center mb-4">
             <MessageSquare className="w-7 h-7" strokeWidth={2.2} />
           </div>
-          <h1 className="text-[#16132B] text-2xl sm:text-3xl font-bold tracking-tight mb-1">
-            {t('app.title')}
-          </h1>
-          <p className="text-[#46435C] text-sm">
-            {t('app.subtitle')}
-          </p>
+          <h1 className="text-[#16132B] text-2xl sm:text-3xl font-bold tracking-tight mb-1">{t('app.title')}</h1>
+          <p className="text-[#46435C] text-sm">{t('app.subtitle')}</p>
         </div>
 
-        {/* Floating Card */}
         <div className="w-full max-w-md">
           <div className="bg-white rounded-2xl shadow-lg border border-[#E8E6F2] p-6 sm:p-8">
-            {step === 'phone' ? (
-              <>
-                <h2 className="text-xl font-semibold text-[#16132B] mb-1.5">
-                  {t('login.welcome')}
-                </h2>
-                <p className="text-[#46435C] text-sm mb-6">
-                  {t('login.subtitle')}
-                </p>
-
-                <form onSubmit={handleSendOtp} className="space-y-4">
-                  <div>
-                    <label htmlFor="phone" className="block text-sm font-medium text-[#16132B] mb-2">
-                      {t('login.phoneLabel')}
-                    </label>
-                    <PhoneInput
-                      value={phone}
-                      onChange={(value) => setPhone(value || '')}
-                      country="sg"
-                      preferredCountries={['sg', 'cn', 'my', 'us', 'gb']}
-                      inputProps={{
-                        id: 'phone',
-                        name: 'phone',
-                        required: true,
-                        autoFocus: true,
-                        placeholder: t('login.phonePlaceholder'),
-                      }}
-                      enableSearch
-                      searchPlaceholder={t('chats.searchCountry')}
-                      searchNotFound={t('country.notFound')}
-                      disabled={loading}
-                      containerStyle={{ width: '100%' }}
-                      inputStyle={{
-                        width: '100%',
-                        height: '42px',
-                        fontSize: '15px',
-                        color: '#16132B',
-                        border: '1px solid #E8E6F2',
-                        borderRadius: '0.5rem',
-                        paddingLeft: '48px',
-                      }}
-                      buttonStyle={{
-                        border: '1px solid #E8E6F2',
-                        borderTopLeftRadius: '0.5rem',
-                        borderBottomLeftRadius: '0.5rem',
-                        backgroundColor: '#F5F3FC',
-                      }}
-                      dropdownStyle={{ width: '300px', maxHeight: '200px', overflow: 'auto' }}
-                      searchStyle={{ width: '100%', fontSize: '14px' }}
-                    />
-                  </div>
-
-                  {error && (
-                    <p className="text-[#B42318] text-sm bg-[#FEE2E2] border border-[#FECACA] p-3 rounded-lg" role="alert">
-                      {error}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={loading || !phone}
-                    className="w-full h-10 bg-[#5B3BEA] hover:bg-[#4A2BC9] active:bg-[#3C20B0] text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
-                  >
-                    {loading ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {t('login.sending')}
-                      </span>
-                    ) : (
-                      t('login.continue')
-                    )}
-                  </button>
-                </form>
-              </>
+            {mode === 'phone' ? (
+              <PhoneOtpSignIn attempts={attempts} onCommit={commitPhoneToken} onBack={() => switchMode('login')} />
             ) : (
               <>
-                <h2 className="text-xl font-semibold text-[#16132B] mb-1.5">
-                  {t('login.otpSubtitle')}
-                </h2>
-                <p className="text-[#46435C] text-sm mb-6">
-                  {t('login.otpSentTo')}{' '}
-                  <span className="font-semibold text-[#16132B] tabular-nums">+{phone.replace(/^\+/, '')}</span>
-                </p>
+                <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-[#16132B] mb-1.5 focus:outline-none">{titles[mode].title}</h2>
+                {titles[mode].subtitle && <p className="text-[#46435C] text-sm mb-6">{titles[mode].subtitle}</p>}
 
-                <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-[#16132B] mb-2">
-                      {t('login.otpLabel')}
-                    </label>
-                    <div className="flex justify-between sm:justify-center gap-1.5 sm:gap-2">
-                      {otp.map((digit, index) => (
-                        <input
-                          key={index}
-                          ref={(el) => {
-                            inputRefs.current[index] = el;
-                          }}
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="one-time-code"
-                          maxLength={1}
-                          value={digit}
-                          onChange={(e) => handleOtpChange(index, e.target.value)}
-                          onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                          onPaste={handleOtpPaste}
-                          className="w-10 h-11 sm:w-12 sm:h-12 text-center text-lg sm:text-xl font-semibold text-[#16132B] bg-[#FAF9FF] border border-[#E8E6F2] rounded-lg tabular-nums focus:outline-none focus:bg-white focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus:border-[#5B3BEA] transition-colors"
-                          aria-label={`OTP digit ${index + 1}`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {error && (
-                    <p className="text-[#B42318] text-sm bg-[#FEE2E2] border border-[#FECACA] p-3 rounded-lg text-center" role="alert">
-                      {error}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={loading || otp.join('').length !== 6}
-                    className="w-full h-10 bg-[#5B3BEA] hover:bg-[#4A2BC9] active:bg-[#3C20B0] text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
-                  >
-                    {loading ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {t('login.verifying')}
-                      </span>
-                    ) : (
-                      t('login.verify')
+                {showGoogle && (
+                  <div className={googleAvailable ? 'mb-4 space-y-4' : ''}>
+                    <GoogleButton
+                      key={mode}
+                      locale={locale}
+                      disabled={googleBusy || formBusy}
+                      onOpen={attempts.start}
+                      onCredential={handleGoogleCredential}
+                      onAvailability={setGoogleAvailable}
+                    />
+                    {googleAvailable && (
+                      <div className="flex items-center gap-3 text-xs text-[#6B6882]" aria-hidden="true">
+                        <span className="h-px flex-1 bg-[#E8E6F2]" />
+                        {t('auth.or')}
+                        <span className="h-px flex-1 bg-[#E8E6F2]" />
+                      </div>
                     )}
-                  </button>
-
-                  <div className="flex items-center justify-between pt-1 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStep('phone');
-                        setOtp(['', '', '', '', '', '']);
-                        setError('');
-                      }}
-                      className="inline-flex items-center gap-1.5 text-[#46435C] py-1.5 px-2 text-sm hover:text-[#16132B] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] rounded-lg"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      {t('login.wrongNumber')}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleResendOtp}
-                      disabled={resendCooldown > 0 || resending || loading}
-                      className="inline-flex items-center gap-1.5 py-1.5 px-2 text-sm font-medium text-[#5B3BEA] hover:text-[#4A2BC9] disabled:text-[#6B6882] disabled:cursor-not-allowed transition-colors tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] rounded-lg"
-                    >
-                      <RotateCw className={`w-3.5 h-3.5 ${resending ? 'animate-spin' : ''}`} />
-                      {resendCooldown > 0
-                        ? t('login.resendIn', { seconds: resendCooldown })
-                        : t('login.resendCode')}
-                    </button>
+                    {googleBusy && <p className="text-sm text-center text-[#46435C]" role="status">{t('auth.signingIn')}</p>}
                   </div>
-                </form>
+                )}
+                {error && <div className="mb-4"><ErrorBox>{t(error.key, error.vars)}</ErrorBox></div>}
+
+                {mode === 'login' && (
+                  <EmailSignInForm
+                    attempts={attempts}
+                    initialEmail={email}
+                    notice={notice}
+                    onSignedIn={handleSignedIn}
+                    onSwitch={switchMode}
+                  />
+                )}
+                {mode === 'register' && (
+                  <RegisterForm attempts={attempts} initialEmail={email} onSignedIn={handleSignedIn} onSwitch={switchMode} />
+                )}
+                {mode === 'reset' && (
+                  <ResetPasswordForm
+                    attempts={attempts}
+                    initialEmail={email}
+                    onSwitch={switchMode}
+                    onDone={(address) => {
+                      switchMode('login', address);
+                      setNotice({ key: 'auth.resetDone' });
+                    }}
+                  />
+                )}
+                {mode === 'googleCode' && pendingGoogle && (
+                  <GoogleEmailCodeForm
+                    attempts={attempts}
+                    idToken={pendingGoogle.idToken}
+                    email={pendingGoogle.email}
+                    onSignedIn={handleSignedIn}
+                    onCancel={() => switchMode('login')}
+                    onRestart={(message) => {
+                      switchMode('login');
+                      setError(message);
+                    }}
+                  />
+                )}
+
+                {mode === 'login' && (
+                  <p className="pt-4 mt-4 border-t border-[#E8E6F2] text-sm text-center">
+                    <button type="button" className={linkButtonClass} disabled={formBusy || googleBusy} onClick={() => switchMode('phone')}>
+                      {t('auth.useWhatsAppCode')}
+                    </button>
+                  </p>
+                )}
               </>
             )}
           </div>
@@ -322,21 +235,11 @@ export default function LoginPage() {
       <footer className="py-6 text-center px-6">
         <p className="text-[#6B6882] text-xs sm:text-sm">
           {t('login.termsPrefix')}{' '}
-          <a
-            href="https://wapro.ai/terms"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium"
-          >
+          <a href="https://wapro.ai/terms" target="_blank" rel="noopener noreferrer" className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium">
             {t('login.termsLink')}
           </a>{' '}
           {t('login.termsAnd')}{' '}
-          <a
-            href="https://wapro.ai/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium"
-          >
+          <a href="https://wapro.ai/privacy" target="_blank" rel="noopener noreferrer" className="text-[#5B3BEA] hover:text-[#4A2BC9] underline underline-offset-2 font-medium">
             {t('login.privacyLink')}
           </a>
         </p>

@@ -6,9 +6,11 @@ json_escape() {
 }
 
 api_url="$(json_escape "${NEXT_PUBLIC_API_URL-}")"
+google_client_id="$(json_escape "${NEXT_PUBLIC_GOOGLE_CLIENT_ID-}")"
 
 cat > /usr/share/nginx/html/runtime-config.js <<EOF
 window.__WAPRO_RUNTIME_CONFIG__ = {
-  NEXT_PUBLIC_API_URL: "${api_url}"
+  NEXT_PUBLIC_API_URL: "${api_url}",
+  NEXT_PUBLIC_GOOGLE_CLIENT_ID: "${google_client_id}"
 };
 EOF

@@ -11,6 +11,25 @@ The wapro-app is a Next.js 14 application with i18n support, deployed as a serve
 - PM2 installed on remote server (`npm install -g pm2`)
 - Build tool: Node.js with sufficient memory (configured for 4GB)
 
+## Sign-in configuration
+
+The login page offers Google, email + password (with email-code registration and password reset) and the WhatsApp code sign-in.
+
+Settings (build time in `.env.production`, or at container start for the nginx image, where `docker/40-write-runtime-config.sh` writes both into `runtime-config.js`):
+
+| Variable | Meaning |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | The API origin, e.g. `https://api.example.com`. The nginx image has no `/api` proxy, so set it there. A runtime value, even an empty one, replaces the build-time value. |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | The public Google OAuth **web** client ID, one the server accepts (`GOOGLE_OAUTH_CLIENT_ID(S)`). Empty hides "Continue with Google". A runtime value, even an empty one, replaces the build-time value. |
+
+Also needed:
+
+- The app's origin (for example `https://app.example.com`, and `http://localhost:3002` for development) in that Google client's **Authorized JavaScript origins**. Serve the app over HTTPS. If you add `Cross-Origin-Opener-Policy` or a Content Security Policy, allow Google's sign-in popup (`same-origin-allow-popups`) and `https://accounts.google.com`.
+- The API must allow the app's origin in CORS, and answer the auth endpoints directly (sign-in requests do not follow redirects).
+- Email codes need the server's mail settings (`RESEND_API_KEY`, `MAIL_FROM`).
+- An account reaches WhatsApp only through the first WhatsApp number connected to it in the WAPro extension. An account without one is asked to connect WhatsApp first and is not signed in.
+- Rollout: while the server runs with `AUTH_EMAIL_CODE_REQUIRED=false`, existing accounts with an unverified email can still sign in here. Requiring a verified email for them is server work (#64).
+
 ## Quick Start
 
 ### 1. Development
