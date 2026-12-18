@@ -7,6 +7,7 @@ import { useLocale } from './contexts/LocaleContext';
 import { useAuth } from './contexts/AuthContext';
 import { usePortalTheme } from './contexts/ThemeContext';
 import PortalShell from './components/portal/PortalShell';
+import AccountEmailBanner from './components/auth/AccountEmailBanner';
 import UserSubPageLayout from './components/UserSubPageLayout';
 import AdminUserManagement from './pages/AdminUserManagement';
 import BillingManagement from './pages/BillingManagement';
@@ -237,6 +238,7 @@ const App: React.FC = () => {
       onNavigate={(key) => navigate(`/${key}`)}
       onLogout={logout}
     >
+      {!isSuperAdmin && <AccountEmailBanner locale={locale} canBind={user?.role === 'admin'} />}
       {renderPage()}
     </PortalShell>
   );

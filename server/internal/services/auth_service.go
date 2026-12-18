@@ -683,6 +683,14 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		// Admin and owner become visible together, so a password reset racing this signup either
 		// sees neither (and fails) or changes both and bumps the owner's credential version.
 		if err := s.identityRepo.CreateOwnerIdentities(ctx, adminUser, user); err != nil {
+			if errors.Is(err, repositories.ErrEmailInUse) {
+				// Another signup or a bind took the address meanwhile: retire the empty workspace
+				// created above rather than leave it active with that billing email.
+				tenant.IsActive = false
+				tenant.BillingEmail = ""
+				_ = s.tenantRepo.Update(ctx, tenant)
+				return nil, ErrEmailExists
+			}
 			return nil, err
 		}
 	} else {

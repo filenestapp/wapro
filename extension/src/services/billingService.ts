@@ -1,4 +1,4 @@
-import { apiClient } from './apiClient';
+import { apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
 import {
   normalizeExtensionPermissions,
   type ExtensionPermissionSet,
@@ -44,6 +44,8 @@ export interface SubscriptionSnapshot {
   operations: Record<string, boolean>;
   entitlementToken?: string;
   entitlementExpiresAt?: number;
+  /** Contract §4.1 item 10: the account email must be verified before these entitlements apply. */
+  emailVerificationRequired?: boolean;
 }
 
 export interface PaywallErrorDetail {
@@ -123,6 +125,23 @@ export function cacheSubscriptionSnapshot(snapshot: SubscriptionSnapshot | null)
 }
 
 /**
+ * Drop the cached offline lease (contract §4.1 item 10: when the server reports that the account
+ * email must be verified first). The rest of the cached snapshot stays for display.
+ */
+export function dropOfflineEntitlementLease(): void {
+  const snapshot = getCachedSubscriptionSnapshot();
+  if (!snapshot?.entitlementToken && !snapshot?.entitlementExpiresAt) {
+    return;
+  }
+  const { entitlementToken: _token, entitlementExpiresAt: _expires, ...rest } = snapshot;
+  try {
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(rest));
+  } catch {
+    // Ignore storage errors; the lease then simply stays until it expires.
+  }
+}
+
+/**
  * Validate the locally cached 24h signed entitlementToken lease when offline.
  * Returns null if missing, malformed, or expired — forcing Free fail-closed defaults.
  */
@@ -157,6 +176,43 @@ export function getValidOfflineEntitlementLease(
   };
 }
 
+// Bumped whenever the verification state changes: a refusal until the account email is verified,
+// a snapshot that starts saying so, or a successful verification.
+let verificationGateGeneration = 0;
+let gateRefreshPending = false;
+
+export function emailVerificationGeneration(): number {
+  return verificationGateGeneration;
+}
+
+/** The account email was just verified: replies from before are stale. */
+export function markEmailVerified(): void {
+  verificationGateGeneration += 1;
+}
+
+/**
+ * Contract §4.1 item 10: when the server reports that the workspace's account email must be
+ * verified first, drop the cached offline lease at once and reload the snapshot, which the server
+ * now answers with Free entitlements. authService switches its permissions to Free on the same
+ * event.
+ */
+export function handleEmailVerificationRequired(): void {
+  verificationGateGeneration += 1;
+  dropOfflineEntitlementLease();
+  // One reload at a time; a refusal of the reload itself does not start another.
+  if (gateRefreshPending) return;
+  gateRefreshPending = true;
+  setTimeout(() => {
+    billingService.getSubscription().catch(() => null).finally(() => {
+      gateRefreshPending = false;
+    });
+  }, 0);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, handleEmailVerificationRequired);
+}
+
 export const billingService = {
   async listPlans(): Promise<PlanDTO[]> {
     const response = await apiClient.request<PlanDTO[]>('/billing/plans', {
@@ -168,15 +224,26 @@ export const billingService = {
   },
 
   async getSubscription(): Promise<SubscriptionSnapshot | null> {
+    const generation = verificationGateGeneration;
     const response = await apiClient.request<SubscriptionSnapshot>('/billing/subscription', {
       method: 'GET',
       skipWebSocket: true,
     });
-    if (response.data) {
-      cacheSubscriptionSnapshot(response.data);
-      return response.data;
+    const snapshot = response.data;
+    if (!snapshot) {
+      return null;
     }
-    return null;
+    // The verification state changed while this was in flight (a refusal, or a verification):
+    // this reply is from before it, so it is not kept (contract §4.1 item 10).
+    if (generation !== verificationGateGeneration) {
+      return getCachedSubscriptionSnapshot();
+    }
+    if (snapshot.emailVerificationRequired && !getCachedSubscriptionSnapshot()?.emailVerificationRequired) {
+      // The first snapshot that says so: older replies still in flight must not override it.
+      verificationGateGeneration += 1;
+    }
+    cacheSubscriptionSnapshot(snapshot);
+    return snapshot;
   },
 
   async createCheckoutSession(params: {

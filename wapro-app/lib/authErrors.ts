@@ -18,6 +18,10 @@ const STRING_CODES = new Set([
   'GOOGLE_EMAIL_CODE_REQUIRED',
   'GOOGLE_LINK_REQUIRES_LOGIN',
   'GOOGLE_NOT_CONFIGURED',
+  'INVALID_EMAIL',
+  'EMAIL_IN_USE',
+  'ACCOUNT_EMAIL_EXISTS',
+  'ATTACH_REQUIRES_ADMIN',
 ]);
 
 // Errors shown on the code field rather than above the form.

@@ -2,10 +2,12 @@ package repositories
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
@@ -136,7 +138,122 @@ type AuthIdentityRepository interface {
 	// transaction. ErrCodeNotConsumable: the code was used, replaced or expired meanwhile;
 	// ErrLinkIdentityChanged: the account no longer has that email in that workspace.
 	MarkAccountEmailVerified(ctx context.Context, ref CodeRef, tenantID, userID uint, email string) error
+	// AttachAccountOwner creates owner (a new account owner with a verified email) for a workspace
+	// that has none, consuming the code in the same transaction. Under the workspace's locks it
+	// re-checks that binder may still bind (AttachBinder), that the workspace has no owner and that
+	// no user or other admin identity uses the address. When binder is an admin without an email,
+	// it gets owner.Email. ErrAttachNotAllowed, ErrAccountOwnerExists, ErrEmailInUse or
+	// ErrCodeNotConsumable roll everything back.
+	AttachAccountOwner(ctx context.Context, ref CodeRef, owner *models.User, binder AttachBinder) error
+	// AttachAdminAllowed reports whether admin adminUserID may bind for active workspace tenantID
+	// (see attachAdminAllowed). The transaction checks again under locks.
+	AttachAdminAllowed(ctx context.Context, adminUserID, tenantID uint) (bool, error)
+	// AttachEmailTaken reports whether a user or an admin identity other than exceptAdminID uses
+	// email, by database collation as the transaction checks it.
+	AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error)
 }
+
+// AttachBinder is who binds the account email: an extension user (UserID) or an Admin Portal admin
+// (AdminUserID) of owner.TenantID.
+type AttachBinder struct {
+	UserID      uint
+	AdminUserID uint
+}
+
+// AttachAdminRole reports whether a tenant admin's role name may bind the account email: "admin"
+// only (a viewer or a custom role may not). attachAdminAllowed also refuses a workspace role that
+// is named "admin" and so shadows the built-in one.
+func AttachAdminRole(a *models.AdminUser) bool {
+	return a != nil && !a.IsSuperAdmin && a.IsActive && a.Role == "admin"
+}
+
+// attachAdminAllowed: a is an active admin of active workspace tenantID whose effective role is the
+// built-in "admin" (no active workspace-defined role of that name overrides it).
+// In a transaction (locked) the workspace's roles of that name are read with a locking read, so a
+// role created, renamed or activated meanwhile waits for the bind.
+func attachAdminAllowed(db *gorm.DB, a *models.AdminUser, tenantID uint, locked bool) (bool, error) {
+	if a == nil || a.TenantID == nil || *a.TenantID != tenantID || !AttachAdminRole(a) {
+		return false, nil
+	}
+	q := db.Model(&models.AdminRole{})
+	if locked {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var roles []models.AdminRole
+	if err := q.Where("tenant_id = ? AND name = ?", tenantID, a.Role).Find(&roles).Error; err != nil {
+		return false, err
+	}
+	for _, r := range roles {
+		if r.IsActive {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (r *authIdentityRepository) AttachAdminAllowed(ctx context.Context, adminUserID, tenantID uint) (bool, error) {
+	db := r.db.WithContext(ctx)
+	var tenant models.Tenant
+	err := db.Where("id = ?", tenantID).Take(&tenant).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil || !tenant.IsActive {
+		return false, err
+	}
+	var a models.AdminUser
+	err = db.Where("id = ?", adminUserID).Take(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return attachAdminAllowed(db, &a, tenantID, false)
+}
+
+func (r *authIdentityRepository) AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error) {
+	db := r.db.WithContext(ctx)
+	// LOWER() as a password login compares, in case the column's collation is case-sensitive.
+	var users int64
+	if err := db.Model(&models.User{}).Where("email = ? OR LOWER(email) = ?", email, strings.ToLower(email)).
+		Count(&users).Error; err != nil || users > 0 {
+		return users > 0, err
+	}
+	var admins int64
+	err := db.Model(&models.AdminUser{}).Where("(email = ? OR username = ?) AND id <> ?", email, email, exceptAdminID).Count(&admins).Error
+	return admins > 0, err
+}
+
+// AttachUserAllowed reports whether extension user u may bind for its workspace, given the
+// workspace's active users: only as the workspace's only active user (account owners not counted).
+// A seat's role is not trusted for this: it can come along from another workspace when a seat
+// moves (BindToTenant keeps it), so shared workspaces bind in the Admin Portal.
+func AttachUserAllowed(u *models.User, active []*models.User) bool {
+	if u == nil || !strings.EqualFold(u.Status, "active") {
+		return false
+	}
+	seats := 0
+	for _, a := range active {
+		if models.IsAccountOwner(a) {
+			continue
+		}
+		if a.ID != u.ID {
+			return false
+		}
+		seats++
+	}
+	return seats == 1
+}
+
+var (
+	// ErrAccountOwnerExists: the workspace already has an account owner.
+	ErrAccountOwnerExists = errors.New("workspace already has an account owner")
+	// ErrEmailInUse: a user or admin identity already uses the email.
+	ErrEmailInUse = errors.New("email already in use")
+	// ErrAttachNotAllowed: the binder may no longer bind for the workspace.
+	ErrAttachNotAllowed = errors.New("not allowed to bind the account email")
+)
 
 type authIdentityRepository struct {
 	db *gorm.DB
@@ -560,14 +677,36 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 }
 
 func (r *authIdentityRepository) CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
+	return retryOnDeadlock(func() error {
+		// A rolled-back attempt may have set the IDs.
+		owner.ID = 0
+		if admin != nil {
+			admin.ID = 0
+		}
+		return r.createOwnerIdentities(ctx, admin, owner)
+	})
+}
+
+func (r *authIdentityRepository) createOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
 	return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		// A locking read on the email index (rows and gap), shared with AttachAccountOwner, so a
+		// signup and a bind of the same address cannot both create an account identity.
+		if strings.TrimSpace(owner.Email) != "" {
+			var existing []*models.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("email = ?", owner.Email).Find(&existing).Error; err != nil {
+				return err
+			}
+			if len(existing) > 0 {
+				return ErrEmailInUse
+			}
+		}
 		if admin != nil {
 			if err := tx.Create(admin).Error; err != nil {
 				return err
 			}
 		}
 		return tx.Create(owner).Error
-	})
+	}, r.gapLockTx())
 }
 
 func (r *authIdentityRepository) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {
@@ -657,6 +796,160 @@ func (r *authIdentityRepository) FindAccountOwner(ctx context.Context, tenantID 
 		return nil, nil
 	}
 	return findAccountOwner(r.quiet(ctx), tenantID)
+}
+
+func (r *authIdentityRepository) AttachAccountOwner(ctx context.Context, ref CodeRef, owner *models.User, binder AttachBinder) error {
+	err := retryOnDeadlock(func() error {
+		owner.ID = 0 // a rolled-back attempt may have set it
+		return r.attachAccountOwner(ctx, ref, owner, binder)
+	})
+	if IsDuplicateKey(err) {
+		return ErrEmailInUse
+	}
+	return err
+}
+
+// gapLockTx: the absent-address checks rely on InnoDB next-key locks, which READ COMMITTED does
+// not take, so these transactions run at REPEATABLE READ whatever the server's default is.
+func (r *authIdentityRepository) gapLockTx() *sql.TxOptions {
+	if r.db.Dialector != nil && r.db.Dialector.Name() == "mysql" {
+		return &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
+	}
+	return nil
+}
+
+// retryOnDeadlock runs fn again once when InnoDB chose it as a deadlock victim (two transactions
+// holding gap locks on the same email both tried to insert); the retry then sees the winner's row.
+func retryOnDeadlock(fn func() error) error {
+	err := fn()
+	if mysqlErrorNumber(err) == 1213 {
+		err = fn()
+	}
+	return err
+}
+
+func (r *authIdentityRepository) attachAccountOwner(ctx context.Context, ref CodeRef, owner *models.User, binder AttachBinder) error {
+	return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock order as elsewhere: user rows, then the tenant, then admin rows.
+		// Locking reads on the email index also lock the gap (MySQL's default REPEATABLE READ), so
+		// a concurrent signup or bind of the same address (in any workspace) waits for this
+		// transaction, or one of them is the deadlock victim and retries, instead of creating a
+		// second identity.
+		var sameAddress []*models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("email = ?", owner.Email).Find(&sameAddress).Error; err != nil {
+			return err
+		}
+		if len(sameAddress) > 0 {
+			return ErrEmailInUse
+		}
+		// The workspace's users: locks out seats joining, moving in or changing role meanwhile.
+		var users []*models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ?", owner.TenantID).Find(&users).Error; err != nil {
+			return err
+		}
+		var tenant models.Tenant
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", owner.TenantID).Take(&tenant).Error; err != nil {
+			return err
+		}
+		if !tenant.IsActive {
+			return ErrAttachNotAllowed
+		}
+		var active []*models.User
+		for _, u := range users {
+			if strings.EqualFold(u.Status, "active") {
+				active = append(active, u)
+			}
+			if models.IsAccountOwner(u) {
+				return ErrAccountOwnerExists
+			}
+		}
+		var binderAdmin *models.AdminUser
+		switch {
+		case binder.AdminUserID != 0:
+			var a models.AdminUser
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", binder.AdminUserID).Take(&a).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrAttachNotAllowed
+			}
+			if err != nil {
+				return err
+			}
+			allowed, err := attachAdminAllowed(tx, &a, owner.TenantID, true)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrAttachNotAllowed
+			}
+			binderAdmin = &a
+		case binder.UserID != 0:
+			var caller *models.User
+			for _, u := range users {
+				if u.ID == binder.UserID {
+					caller = u
+				}
+			}
+			if !AttachUserAllowed(caller, active) {
+				return ErrAttachNotAllowed
+			}
+		default:
+			return ErrAttachNotAllowed
+		}
+		admins, err := findAdminUsersByEmailLocked(tx, owner.Email)
+		if err != nil {
+			return err
+		}
+		for _, a := range admins {
+			if binderAdmin == nil || a.ID != binderAdmin.ID {
+				return ErrEmailInUse
+			}
+		}
+		ok, err := consumeLockedCode(tx, ref)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCodeNotConsumable
+		}
+		if err := tx.Create(owner).Error; err != nil {
+			return err
+		}
+		if binderAdmin != nil && strings.TrimSpace(binderAdmin.Email) == "" {
+			if err := tx.Model(&models.AdminUser{}).Where("id = ?", binderAdmin.ID).
+				UpdateColumn("email", owner.Email).Error; err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(tenant.BillingEmail) == "" {
+			return tx.Model(&models.Tenant{}).Where("id = ?", tenant.ID).UpdateColumn("billing_email", owner.Email).Error
+		}
+		return nil
+	}, r.gapLockTx())
+}
+
+// findAdminUsersByEmailLocked is findAdminUsersByEmail with the rows (and the index gaps) locked.
+// Any collation match counts, as for a password login.
+func findAdminUsersByEmailLocked(tx *gorm.DB, email string) ([]*models.AdminUser, error) {
+	var rows []*models.AdminUser
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("email = ? OR username = ?", email, email).Find(&rows).Error
+	return rows, err
+}
+
+// IsDuplicateKey reports a unique-index violation (GORM's translated error or MySQL 1062).
+func IsDuplicateKey(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, gorm.ErrDuplicatedKey) || mysqlErrorNumber(err) == 1062
+}
+
+func mysqlErrorNumber(err error) uint16 {
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		return me.Number
+	}
+	return 0
 }
 
 func (r *authIdentityRepository) MarkAccountEmailVerified(ctx context.Context, ref CodeRef, tenantID, userID uint, email string) error {

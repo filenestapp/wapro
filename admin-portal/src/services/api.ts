@@ -162,6 +162,16 @@ export const UNEXPECTED_RESPONSE = 'UNEXPECTED_RESPONSE';
 const isRecord = (value: unknown): value is Record<string, any> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
+export interface AccountEmailStatus {
+  emailHint: string;
+  emailVerified: boolean;
+  verificationRequired: boolean;
+}
+
+const isAccountEmailStatus = (value: unknown): value is AccountEmailStatus =>
+  isRecord(value) && typeof value.emailHint === 'string' && typeof value.emailVerified === 'boolean' &&
+  typeof value.verificationRequired === 'boolean';
 const isPositiveNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 // The admin profile fields the portal reads, and permissions as strings (permission checks
@@ -226,6 +236,11 @@ class ApiService {
           // Token过期或无效，清除token并重定向到登录页
           this.clearAuth();
           window.location.href = '/login';
+        }
+
+        // Contract §4.1.2: the workspace must verify (or bind) its account email first.
+        if (error.response?.status === 403 && error.response?.data?.code === 'EMAIL_VERIFICATION_REQUIRED') {
+          window.dispatchEvent(new CustomEvent('admin:email-verification-required'));
         }
 
         // Handle server error responses
@@ -393,6 +408,33 @@ class ApiService {
       res,
       isRecord(res) && res.sent === true && isPositiveNumber(res.resendAfterSeconds) && isPositiveNumber(res.expiresInSeconds),
     );
+  }
+
+  // Account email of the signed-in admin's workspace (contract §4.1 item 10).
+  async getAccountEmailStatus() {
+    const res = await this.request<AccountEmailStatus>({ method: 'GET', url: '/admin/auth/email/verification' });
+    return expectShape(res, isAccountEmailStatus(res));
+  }
+
+  async sendAccountVerificationCode(locale: string) {
+    const res = await this.request<AccountEmailStatus>({ method: 'POST', url: '/admin/auth/email/verification/send-code', data: { locale } });
+    return expectShape(res, isAccountEmailStatus(res));
+  }
+
+  async confirmAccountVerification(code: string) {
+    const res = await this.request<AccountEmailStatus>({ method: 'POST', url: '/admin/auth/email/verification/confirm', data: { code } });
+    return expectShape(res, isAccountEmailStatus(res) && res.emailVerified === true);
+  }
+
+  // Binds an account email to a workspace that has none (#72).
+  async sendAttachEmailCode(email: string, locale: string) {
+    const res = await this.request<{ sent: boolean }>({ method: 'POST', url: '/admin/auth/email/attach/send-code', data: { email, locale } });
+    return expectShape(res, isRecord(res) && res.sent === true);
+  }
+
+  async confirmAttachEmail(email: string, code: string) {
+    const res = await this.request<AccountEmailStatus>({ method: 'POST', url: '/admin/auth/email/attach/confirm', data: { email, code } });
+    return expectShape(res, isAccountEmailStatus(res) && res.emailVerified === true);
   }
 
   async resetPassword(data: { email: string; code: string; newPassword: string }) {

@@ -46,6 +46,8 @@ func TestVerifiedEmailExemptionsMatchRegisteredRoutes(t *testing.T) {
 		"GET /api/auth/email/verification",
 		"POST /api/auth/email/verification/send-code",
 		"POST /api/auth/email/verification/confirm",
+		"POST /api/auth/email/attach/send-code",
+		"POST /api/auth/email/attach/confirm",
 		"GET /api/billing/subscription",
 		"POST /api/billing/portal-session",
 		"GET /api/ws",
@@ -73,6 +75,8 @@ func TestVerifiedEmailExemptionsMatchRegisteredRoutes(t *testing.T) {
 		"GET /admin/auth/email/verification",
 		"POST /admin/auth/email/verification/send-code",
 		"POST /admin/auth/email/verification/confirm",
+		"POST /admin/auth/email/attach/send-code",
+		"POST /admin/auth/email/attach/confirm",
 	} {
 		mustExist(key)
 		if !middleware.VerifiedEmailExempt(key[strings.Index(key, " ")+1:], admin) {

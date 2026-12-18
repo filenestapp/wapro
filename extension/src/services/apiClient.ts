@@ -50,6 +50,19 @@ export function sanitizeApiPath(path: string): string {
   return pathWithoutQuery.slice(0, 512);
 }
 
+export const EMAIL_VERIFICATION_REQUIRED = 'EMAIL_VERIFICATION_REQUIRED';
+export const EMAIL_VERIFICATION_REQUIRED_EVENT = 'billing:email-verification-required';
+
+/**
+ * Contract §4.1.2: a gated request was refused until the workspace verifies (or binds) its account
+ * email. Raised for every transport (HTTP, WebSocket, streaming) and whether or not the caller
+ * suppresses toasts; listeners drop cached paid entitlements and open the verification dialog.
+ */
+export function notifyIfEmailVerificationRequired(code: unknown): void {
+  if (code !== EMAIL_VERIFICATION_REQUIRED || typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(EMAIL_VERIFICATION_REQUIRED_EVENT));
+}
+
 const PAYWALL_ERROR_CODES = new Set([
   'UPGRADE_REQUIRED',
   'SEAT_LIMIT_REACHED',
@@ -346,6 +359,9 @@ class APIClient {
       }
     }
 
+    if (errorToThrow instanceof APIError) {
+      notifyIfEmailVerificationRequired(errorToThrow.code);
+    }
     if (errorToThrow instanceof APIError && !this.authRecoveryInProgress && !options.suppressErrorToast && !isPublicAuthPath(path)) {
       errorToThrow.dispatchErrorEvent();
     }
@@ -362,7 +378,9 @@ class APIClient {
     // Try WebSocket first if connected (unless skipped)
     if (!options.skipWebSocket && '/upload' !== path && websocketService.isConnected()) {
       try {
-        return await this._requestViaWebSocket<TResponse, TBody>(path, options);
+        const wsResponse = await this._requestViaWebSocket<TResponse, TBody>(path, options);
+        notifyIfEmailVerificationRequired(wsResponse?.code);
+        return wsResponse;
       } catch (wsError) {
         const isReconnecting = (wsError as any).code === 'WEBSOCKET_RECONNECTING';
         const errorMessage = wsError instanceof Error ? wsError.message : String(wsError);
@@ -388,6 +406,7 @@ class APIClient {
                 debugLogger.log('[API] WebSocket returned an API response without HTTP fallback', {
                   code: parsedResponse.code,
                 });
+                notifyIfEmailVerificationRequired(parsedResponse.code);
                 return parsedResponse as ApiResponse<TResponse>;
               }
             }
@@ -909,7 +928,11 @@ class APIClient {
 
       fetch(url, fetchOptions).then(response => {
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+          // Keep the gate's structured code (contract §4.1.2) before failing the stream.
+          return response.json().catch(() => null).then((body) => {
+            notifyIfEmailVerificationRequired(body?.code);
+            throw new Error(`HTTP error! status: ${response.status}`);
+          });
         }
 
         const reader = response.body?.getReader();
