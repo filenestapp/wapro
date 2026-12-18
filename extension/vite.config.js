@@ -65,7 +65,9 @@ export default defineConfig(({ mode }) => {
     '__WA_PLUS_API_URL': JSON.stringify(env.VITE_WA_PLUS_API_URL),  
     '__WA_PLUS_S3_URL': JSON.stringify(env.S3_URL),
     'globalThis.__WA_PLUS_API_URL': JSON.stringify(env.VITE_WA_PLUS_API_URL),
-    'globalThis.__WA_PLUS_S3_URL': JSON.stringify(env.S3_URL)
+    'globalThis.__WA_PLUS_S3_URL': JSON.stringify(env.S3_URL),
+    // Google OAuth web client ID for "Continue with Google" (chrome.identity); empty hides it.
+    'globalThis.__WA_PLUS_GOOGLE_CLIENT_ID': JSON.stringify(String(env.VITE_GOOGLE_OAUTH_CLIENT_ID || '').trim())
   },
   resolve: {
     alias: {

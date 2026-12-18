@@ -1,7 +1,8 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
 import { campaignService } from '../../../services/campaignService';
+import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
 import { parseContent, selectRandomText } from '../../../utils/functions';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
@@ -298,7 +299,26 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
     e.target.value = '';
   }, [normalizePhoneNumber, showAlert, t]);
 
-  const confirmCsvSend = useCallback(async () => {
+  // admit(recipientCount) -> { allowed, charged }: the guest send gate (contract §4.1.2), run after
+  // the message is validated. When refused, the confirmation closes (the CSV stays loaded) so the
+  // sign-in prompt is not hidden behind it.
+  // A CSV send refused by the guest limit comes back to its confirmation after sign-in.
+  const csvWaitingForSignInRef = useRef(false);
+  useEffect(() => {
+    // Sent by the sign-in dialog after it has closed, so the confirmation does not cover it.
+    const reopen = () => {
+      // Only if the account may send bulk messages (a Free plan may not).
+      const canSend = authService.getState().lastPermissions?.operations?.['bulk-message:send'] === true;
+      if (csvWaitingForSignInRef.current && csvData.length > 0 && canSend) {
+        csvWaitingForSignInRef.current = false;
+        setShowCsvConfirm(true);
+      }
+    };
+    window.addEventListener('auth:dialog-signed-in', reopen);
+    return () => window.removeEventListener('auth:dialog-signed-in', reopen);
+  }, [csvData]);
+
+  const confirmCsvSend = useCallback(async (admit) => {
     const csvMessageConfig = getCsvMessageConfig();
     if (!csvMessageConfig.content && !csvMessageConfig.listConfig && !csvMessageConfig.eventConfig && !csvMessageConfig.media) {
       showAlert({
@@ -308,6 +328,15 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       });
       return;
     }
+
+    const admission = typeof admit === 'function' ? admit(csvData.length) : { allowed: true, charged: false };
+    if (!admission.allowed) {
+      setShowCsvConfirm(false);
+      // Refused by the guest limit: come back here after sign-in. Not for a missing permission.
+      csvWaitingForSignInRef.current = admission.reason !== 'permission';
+      return;
+    }
+    csvWaitingForSignInRef.current = false;
 
     const isRandomText = csvMessageConfig.type === 'random-text';
     const campaignMessageContent = isRandomText
@@ -388,7 +417,8 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         contactResults: contactResults,
         messageContent: campaignMessageContent,
         messageMedia: messageConfig.messageMedia || [],
-        messageDelay: 2 // Fixed 2 second delay for CSV
+        messageDelay: 2, // Fixed 2 second delay for CSV
+        ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {})
       });
 
       const campaignId = newCampaign.id;

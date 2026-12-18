@@ -2,6 +2,7 @@ import type { ApiResponse, DbContact, HttpMethod, PaginatedResponse, RequestOpti
 import { debugLogger } from '../utils/debug';
 import { API_BASE_URL } from '../config/apiConfig';
 import { websocketService } from './websocketService';
+import { openSignInPrompt } from './auth/signInPrompt';
 
 type ApiTransport = 'http' | 'websocket' | 'sse';
 
@@ -11,6 +12,27 @@ interface ApiRequestTrace {
   path: string;
   transport: ApiTransport;
   startedAt: number;
+}
+
+// Public sign-in, registration and recovery endpoints (contract §4.1). Their errors belong to the
+// sign-in form: no session recovery or replay (a Google code is single-use), no global error toast,
+// and their responses (which carry tokens) are not re-posted to the window.
+const PUBLIC_AUTH_PATHS = [
+  '/auth/register',
+  '/auth/login',
+  '/auth/google',
+  '/auth/google/exchange',
+  '/auth/email/send-code',
+  '/auth/password/reset',
+];
+
+export function isAiPath(path: string): boolean {
+  return sanitizeApiPath(path).split('?')[0].includes('/user/ai/');
+}
+
+export function isPublicAuthPath(path: string): boolean {
+  const clean = sanitizeApiPath(path).split('?')[0].replace(/\/+$/, '');
+  return PUBLIC_AUTH_PATHS.some((suffix) => clean.endsWith(suffix));
 }
 
 export function sanitizeApiPath(path: string): string {
@@ -134,6 +156,15 @@ class APIClient {
 
   setAuthToken(token: string | null) {
     this.authToken = token || null;
+  }
+
+  // Set by authService: whether a user is signed in (a token alone may be a guest's).
+  private signedInCheck: () => boolean = () => Boolean(this.getAuthToken());
+  setSignedInCheck(check: () => boolean): void {
+    this.signedInCheck = check;
+  }
+  private isSignedIn(): boolean {
+    return this.signedInCheck();
   }
 
   getAuthToken(): string | null {
@@ -272,6 +303,8 @@ class APIClient {
   }
 
   async request<TResponse, TBody = unknown>(path: string, options: RequestOptions<TBody> = {}): Promise<ApiResponse<TResponse>> {
+    this.requireAccountForAi(path);
+
     let recoveryAttempted = false;
     let errorToThrow: unknown;
 
@@ -313,7 +346,7 @@ class APIClient {
       }
     }
 
-    if (errorToThrow instanceof APIError && !this.authRecoveryInProgress && !options.suppressErrorToast) {
+    if (errorToThrow instanceof APIError && !this.authRecoveryInProgress && !options.suppressErrorToast && !isPublicAuthPath(path)) {
       errorToThrow.dispatchErrorEvent();
     }
     throw errorToThrow;
@@ -371,8 +404,17 @@ class APIClient {
     return this._requestViaHTTP<TResponse, TBody>(path, options);
   }
 
+  // Option A: AI features are metered per account. Without one, ask the user to sign in instead
+  // of calling the server (which would answer 401). Applies to normal and streaming requests.
+  private requireAccountForAi(path: string): void {
+    if (isAiPath(path) && !this.isSignedIn()) {
+      openSignInPrompt('authRequiredAi');
+      throw new APIError('', 401, 'SIGN_IN_REQUIRED', null, false);
+    }
+  }
+
   private canReauthenticate(path: string): boolean {
-    return !sanitizeApiPath(path).endsWith('/auth/identify');
+    return !sanitizeApiPath(path).endsWith('/auth/identify') && !isPublicAuthPath(path);
   }
 
   private isUnauthorizedResponse(response: ApiResponse<unknown>): boolean {
@@ -476,7 +518,7 @@ class APIClient {
 
       const responseData = response.data as ApiResponse<TResponse>;
       this.logTraceSuccess(trace, { code: responseData?.code });
-      this.sendMessgeToWindow(responseData);
+      if (!isPublicAuthPath(path)) this.sendMessgeToWindow(responseData);
       return responseData;
     } catch (error) {
       this.logTraceFailure(trace, error);
@@ -583,6 +625,7 @@ class APIClient {
               ...(errorPayload.feature !== undefined ? { feature: errorPayload.feature } : {}),
               ...(errorPayload.remaining !== undefined ? { remaining: errorPayload.remaining } : {}),
               ...(errorPayload.limit !== undefined ? { limit: errorPayload.limit } : {}),
+              ...(errorPayload.retryAfterSeconds !== undefined ? { retryAfterSeconds: errorPayload.retryAfterSeconds } : {}),
             };
           } catch {
             // If parsing JSON fails, use default message
@@ -608,7 +651,7 @@ class APIClient {
           status: response.status,
           code: serverResponse.code,
         });
-        this.sendMessgeToWindow(serverResponse);
+        if (!isPublicAuthPath(path)) this.sendMessgeToWindow(serverResponse);
         return serverResponse;
       }
 
@@ -816,6 +859,7 @@ class APIClient {
   ): Promise<void> {
     // Resolve URL (string or function) and handle relative/absolute paths
     let path = typeof urlOrFn === 'string' ? urlOrFn : urlOrFn();
+    this.requireAccountForAi(path);
     let url = '';
     if (path.startsWith('http')) {
       url = path;

@@ -139,8 +139,11 @@ describe('authService commercial fail-closed offline fallback', () => {
     expect(res.token).toBe('');
     expect(res.token).not.toBe('offline-token');
     expect(res.guest).toBe(true);
-    expect(res.permissions.pages['bulk-message']).toBe(false);
+    // Contract §4.1.2: guests keep BulkMessage within the client-side cap (10 recipients, 3/day).
+    expect(res.permissions.pages['bulk-message']).toBe(true);
+    expect(res.permissions.operations['bulk-message:send']).toBe(true);
     expect(res.permissions.operations['contacts:sync']).toBe(false);
+    expect(res.permissions.pages.workflow).toBe(false);
 
     authService.cleanup();
   });

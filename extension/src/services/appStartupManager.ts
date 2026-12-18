@@ -1,4 +1,4 @@
-import { authService } from './authService';
+import { StaleSignInError, authService } from './authService';
 import { billingService } from './billingService';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
@@ -76,6 +76,7 @@ class AppStartupManager {
   async initialize(currentUser: any, locale?: string, options: StartupOptions = {}): Promise<void> {
     this.cleanupStartupListeners();
     this.options = options;
+    this.watchSessionChanges();
 
     debugLogger.log('AppStartupManager: Starting initialization...');
 
@@ -107,6 +108,7 @@ class AppStartupManager {
 
       // 标记为已初始化
       this.updateState({ isInitialized: true });
+
       debugLogger.log('AppStartupManager: Initialization completed');
 
     } catch (error) {
@@ -135,6 +137,11 @@ class AppStartupManager {
             return;
           }
         } catch (bindError: any) {
+          if (bindError instanceof StaleSignInError) {
+            // A newer sign-in replaced this session while it was binding: leave that one alone.
+            debugLogger.warn('AppStartupManager: Stored session was replaced during restore');
+            return;
+          }
           if (bindError?.code === 'SEAT_LIMIT_REACHED') {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
@@ -219,6 +226,46 @@ class AppStartupManager {
       await workflowSchedulerService.start();
       debugLogger.log('AppStartupManager: Workflow scheduler started');
     }
+  }
+
+  /**
+   * Follows sign-out after startup: cloud sync stops at once. A sign-in in a panel that started
+   * as a guest does not start sync in place (the sync managers and the retry queue were set up
+   * for the guest start); it starts on the next start of the panel, whose normal startup restores
+   * the session and binds the seat first. See needsRestartForSync().
+   */
+  private watchSessionChanges(): void {
+    if (typeof window === 'undefined') return;
+    const onSessionChanged = (event: Event) => {
+      // Startup itself decides the first state; only later changes are followed here.
+      if (!this.state.isInitialized) return;
+      // From now on this panel's sync state belongs to a session that is gone: no recovery path
+      // may start sync again before the panel restarts.
+      this.sessionChangedSinceStartup = true;
+      if (!(event as CustomEvent).detail?.isAuthenticated && this.state.authStatus === 'online') {
+        this.updateState({ authStatus: 'offline' });
+        setNetworkStatus(false);
+        setSyncEnabled(false);
+        this.stopPublicConfigSync();
+        chatListSyncManager.stopInterval();
+        callLogSyncManager.setDeviceLogFetcher(null);
+        callLogSyncManager.stopInterval();
+      }
+    };
+    this.addStartupWindowListener('auth:session-changed', onSessionChanged);
+  }
+
+  // Set once the user signs in or out in this panel after startup.
+  private sessionChangedSinceStartup = false;
+
+  // Whether the given session (see authService.getSessionGeneration) is still the signed-in one.
+  private isCurrentSession(generation: number): boolean {
+    return authService.isAuthenticated() && authService.getSessionGeneration() === generation;
+  }
+
+  // Signed in, but this panel started as a guest: cloud sync starts after the panel restarts.
+  needsRestartForSync(): boolean {
+    return authService.isAuthenticated() && (this.sessionChangedSinceStartup || this.state.authStatus !== 'online');
   }
 
   /**
@@ -592,12 +639,17 @@ class AppStartupManager {
   /**
    * 执行双向数据同步
    */
-  private async performBidirectionalSync(): Promise<void> {
+  private async performBidirectionalSync(generation?: number): Promise<void> {
     this.updateState({ syncStatus: 'syncing' });
 
     try {
       debugLogger.log('AppStartupManager: Starting bidirectional sync...');
       await this.syncContacts();
+      // The session changed during the contact sync: the other modules are not started for it.
+      if (generation !== undefined && !this.isCurrentSession(generation)) {
+        this.updateState({ syncStatus: 'idle' });
+        return;
+      }
       // Run all sync operations in parallel.
       const syncPromises = [
         this.syncMessages(),
@@ -850,7 +902,8 @@ class AppStartupManager {
         debugLogger.log('AppStartupManager: Network recovered, checking auth status');
 
         // 网络恢复时，如果之前是离线状态，尝试重新认证
-        if (this.state.authStatus === 'offline') {
+        // (not after a sign-in/out in this panel: sync starts again only after a restart)
+        if (this.state.authStatus === 'offline' && !this.sessionChangedSinceStartup) {
           this.handleNetworkRecovery();
         }
       };
@@ -926,26 +979,34 @@ class AppStartupManager {
   /**
    * 手动触发数据同步
    */
-  async triggerSync(): Promise<void> {
+  // Returns whether a sync actually ran (false: not signed in, cloud sync off, or offline).
+  // generation: the session this sync is for; it stops between stages if that session ends.
+  async triggerSync(generation: number = authService.getSessionGeneration()): Promise<boolean> {
+    if (this.sessionChangedSinceStartup) return false;
     if (!authService.isAuthenticated()) {
       debugLogger.warn('AppStartupManager: Cannot sync - user not authenticated');
-      return;
+      return false;
     }
     // 检查云同步是否启用
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.warn('AppStartupManager: Cannot sync - cloud sync is disabled');
-      return;
+      return false;
     }
 
     if (this.state.authStatus === 'online' && this.state.networkStatus === 'online') {
+      setNetworkStatus(true);
+      setSyncEnabled(true);
       callLogSyncManager.setDeviceLogFetcher((count) => whatsappService.request('GET_CALL_LOGS', { count }));
-      await this.performBidirectionalSync();
+      await this.performBidirectionalSync(generation);
+      // Signed out (or another account) while syncing: do not restart the periodic syncs.
+      if (!this.isCurrentSession(generation)) return false;
       chatListSyncManager.startInterval();
       callLogSyncManager.startInterval();
-    } else {
-      debugLogger.warn('AppStartupManager: Cannot sync in offline mode');
+      return true;
     }
+    debugLogger.warn('AppStartupManager: Cannot sync in offline mode');
+    return false;
   }
 
   /**

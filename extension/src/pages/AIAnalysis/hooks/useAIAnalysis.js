@@ -392,7 +392,9 @@ export const useAIAnalysis = (t) => {
               }
             });
           } catch (error) {
-            if (retryCount < maxRetries) {
+            // Signing in is the user's step; retrying would only reopen the prompt.
+            const needsSignIn = error?.code === 'SIGN_IN_REQUIRED' || error?.status === 401;
+            if (!needsSignIn && retryCount < maxRetries) {
               retryCount += 1;
               await new Promise(resolve => setTimeout(resolve, 1000 * retryCount));
               await attemptAnalysis();

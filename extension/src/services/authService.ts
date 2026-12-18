@@ -15,6 +15,7 @@ import {
   getValidOfflineEntitlementLease,
   type SubscriptionSnapshot,
 } from './billingService';
+import { guestBulkLimit, withGuestBulkAllowance } from './guestBulkLimit';
 
 const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
 const REFRESH_TOKEN_KEY = 'wapro-refresh-token';
@@ -61,6 +62,56 @@ export interface RegisterPayload {
   displayName?: string;
   workspaceName?: string;
   locale?: string;
+  // `register` code from POST /api/auth/email/send-code (contract §4.1 item 2).
+  code: string;
+}
+
+export type EmailCodePurpose = 'register' | 'reset_password';
+
+export interface SendEmailCodeResponse {
+  sent: boolean;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+}
+
+// Shared by POST /api/auth/google (ID token) and /api/auth/google/exchange (desktop code).
+interface GoogleSignInExtras {
+  emailCode?: string;
+  workspaceName?: string;
+  locale?: string;
+}
+
+export interface SignInOptions {
+  // Returns false once the form that started this sign-in no longer wants its answer.
+  isCurrent?: () => boolean;
+  // The account must have this email (case-insensitive), else GoogleAccountMismatchError.
+  expectEmail?: string;
+}
+
+// The Google account chosen is not the one whose email the user just verified.
+export class GoogleAccountMismatchError extends Error {
+  constructor() {
+    super('Signed in with a different account');
+    this.name = 'GoogleAccountMismatchError';
+  }
+}
+
+// Thrown instead of installing a sign-in answer that arrived after the form moved on.
+export class StaleSignInError extends Error {
+  constructor() {
+    super('Sign-in attempt superseded');
+    this.name = 'StaleSignInError';
+  }
+}
+
+export interface GoogleIdTokenPayload extends GoogleSignInExtras {
+  idToken: string;
+}
+
+export interface GoogleExchangePayload extends GoogleSignInExtras {
+  code: string;
+  codeVerifier: string;
+  redirectUri: string;
 }
 
 export interface LoginPayload {
@@ -146,12 +197,21 @@ export const authService = {
     boundHandleTokenRefreshed: null,
   } as AuthServiceState,
 
+  // Bumped whenever the signed-in account changes (sign-in, sign-out). A request that started
+  // under an older value must not install its answer.
+  _sessionGeneration: 0,
+
+  getSessionGeneration(): number {
+    return this._sessionGeneration;
+  },
+
   _emitSessionChanged(): void {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('auth:session-changed', {
+        // Status only: listeners read account details from authService, not from the event,
+        // so tokens are not passed around in window events.
         detail: {
           isAuthenticated: this._state.isAuthenticated,
-          userAuth: this._state.userAuth,
         },
       }));
     }
@@ -165,7 +225,13 @@ export const authService = {
   },
 
   _applyAuthenticatedSession(data: IdentifyUserResponse): IdentifyUserResponse {
+    if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
+      throw new Error('Unexpected sign-in response');
+    }
+    this._sessionGeneration += 1;
     const normalizedPerms = normalizeExtensionPermissions(data.permissions);
+    // Signed in: the guest BulkMessage allowance no longer applies (contract §4.1.2).
+    guestBulkLimit.reset();
     data.permissions = normalizedPerms;
 
     if (data.token) {
@@ -220,7 +286,7 @@ export const authService = {
 
   _buildGuestFallback(currentUser: WAContact, locale?: string): IdentifyUserResponse {
     const lease = getValidOfflineEntitlementLease();
-    const permissions = lease ? lease.permissions : this.getDefaultPermissionSet();
+    const permissions = withGuestBulkAllowance(lease ? lease.permissions : this.getDefaultPermissionSet());
 
     const guestResponse: IdentifyUserResponse = {
       guest: true,
@@ -291,7 +357,7 @@ export const authService = {
     }
   },
 
-  async register(payload: RegisterPayload): Promise<IdentifyUserResponse> {
+  async register(payload: RegisterPayload, options?: SignInOptions): Promise<IdentifyUserResponse> {
     this.startNetworkMonitoring();
     const response = await apiClient.request<IdentifyUserResponse, RegisterPayload>('/auth/register', {
       method: 'POST',
@@ -302,10 +368,78 @@ export const authService = {
     if (!response.data) {
       throw new Error('Registration response was empty');
     }
-    return this._applyAuthenticatedSession(response.data);
+    return this._applyIfCurrent(response.data, options);
   },
 
-  async login(payload: LoginPayload): Promise<IdentifyUserResponse> {
+  // Emails a verification code (contract §4.1 item 6). The answer is the same whether or not the
+  // address is registered.
+  async sendEmailCode(payload: { email: string; purpose: EmailCodePurpose; locale?: string }): Promise<SendEmailCodeResponse> {
+    const response = await apiClient.request<SendEmailCodeResponse, typeof payload>('/auth/email/send-code', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    const data = response.data;
+    if (!data || data.sent !== true || !(Number(data.resendAfterSeconds) > 0)) {
+      throw new Error('Unexpected send-code response');
+    }
+    return data;
+  },
+
+  // Sets a new password with a `reset_password` code (contract §4.1 item 7). Does not sign in.
+  async resetPassword(payload: { email: string; code: string; newPassword: string }): Promise<void> {
+    const response = await apiClient.request<{ reset: boolean }, typeof payload>('/auth/password/reset', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    if (response.data?.reset !== true) {
+      throw new Error('Unexpected password reset response');
+    }
+  },
+
+  // Applies a sign-in answer only if the form that asked for it still wants it (the user may have
+  // closed the dialog or started another sign-in meanwhile).
+  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): IdentifyUserResponse {
+    if (options?.isCurrent && !options.isCurrent()) {
+      throw new StaleSignInError();
+    }
+    if (options?.expectEmail) {
+      const got = String((data?.user as { email?: string } | undefined)?.email || '').trim().toLowerCase();
+      if (got !== options.expectEmail.trim().toLowerCase()) {
+        throw new GoogleAccountMismatchError();
+      }
+    }
+    return this._applyAuthenticatedSession(data as IdentifyUserResponse);
+  },
+
+  // Google sign-in with an ID token (extension, contract §4.1 item 8).
+  async googleSignIn(payload: GoogleIdTokenPayload, options?: SignInOptions): Promise<IdentifyUserResponse> {
+    this.startNetworkMonitoring();
+    const response = await apiClient.request<IdentifyUserResponse, GoogleIdTokenPayload>('/auth/google', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    return this._applyIfCurrent(response.data, options);
+  },
+
+  // Google sign-in with a desktop loopback authorization code (contract §4.1 item 9).
+  async googleExchange(payload: GoogleExchangePayload, options?: SignInOptions): Promise<IdentifyUserResponse> {
+    this.startNetworkMonitoring();
+    const response = await apiClient.request<IdentifyUserResponse, GoogleExchangePayload>('/auth/google/exchange', {
+      method: 'POST',
+      body: payload,
+      skipTokenRefresh: true,
+      skipWebSocket: true,
+    });
+    return this._applyIfCurrent(response.data, options);
+  },
+
+  async login(payload: LoginPayload, options?: SignInOptions): Promise<IdentifyUserResponse> {
     this.startNetworkMonitoring();
     const response = await apiClient.request<IdentifyUserResponse, LoginPayload>('/auth/login', {
       method: 'POST',
@@ -316,10 +450,11 @@ export const authService = {
     if (!response.data) {
       throw new Error('Login response was empty');
     }
-    return this._applyAuthenticatedSession(response.data);
+    return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions): Promise<IdentifyUserResponse> {
+    const generation = this._sessionGeneration;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
@@ -334,10 +469,15 @@ export const authService = {
     if (!response.data) {
       throw new Error('WhatsApp binding response was empty');
     }
-    return this._applyAuthenticatedSession(response.data);
+    // Signed out or into another account meanwhile: this answer belongs to the old session.
+    if (generation !== this._sessionGeneration) {
+      throw new StaleSignInError();
+    }
+    return this._applyIfCurrent(response.data, options);
   },
 
   logout(): void {
+    this._sessionGeneration += 1;
     this.stopPermissionsUpdate();
     apiClient.setAuthToken(null);
     apiClient.setRefreshToken(null);
@@ -349,7 +489,7 @@ export const authService = {
     } catch {}
     cacheSubscriptionSnapshot(null);
 
-    const defaults = this.getDefaultPermissionSet();
+    const defaults = withGuestBulkAllowance(this.getDefaultPermissionSet());
     this._state.isAuthenticated = false;
     this._state.userId = 0;
     this._state.userAuth = null;
@@ -380,7 +520,7 @@ export const authService = {
       }
 
       // Guest Free mode returned by backend (requiresAuth=true, token="")
-      const permissions = normalizeExtensionPermissions(data?.permissions);
+      const permissions = withGuestBulkAllowance(normalizeExtensionPermissions(data?.permissions));
       const guestResult: IdentifyUserResponse = {
         guest: true,
         requiresAuth: data?.requiresAuth ?? true,
@@ -422,7 +562,7 @@ export const authService = {
   async getPermissions(): Promise<ExtensionPermissionSet> {
     if (!apiClient.getAuthToken()) {
       const lease = getValidOfflineEntitlementLease();
-      const permissions = lease ? lease.permissions : this.getDefaultPermissionSet();
+      const permissions = withGuestBulkAllowance(lease ? lease.permissions : this.getDefaultPermissionSet());
       this._emitPermissionsUpdated(permissions);
       return permissions;
     }
@@ -610,5 +750,8 @@ export const authService = {
     return `${this._state.userId}_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, -1)}`;
   },
 };
+
+// The AI gate asks whether a user is signed in (a guest may also hold a token).
+apiClient.setSignedInCheck(() => authService.isAuthenticated());
 
 export type { IdentifyUserResponse };

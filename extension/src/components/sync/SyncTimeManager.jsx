@@ -13,6 +13,8 @@ import {
   SYNC_MODULES
 } from '../../services/syncTimeManager';
 import { appStartupManager } from '../../services/appStartupManager';
+import { authService } from '../../services/authService';
+import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import { canRunModuleFullSync, runModuleFullSync } from '../../services/sync/moduleFullSyncService';
 import Prompt from '../ui/Prompt';
 import Toast from '../ui/Toast';
@@ -61,11 +63,21 @@ const SyncTimeManager = () => {
   };
 
   const handleToggleCloudSync = async () => {
+    // Option A: cloud sync needs an account; turning it off is always allowed.
+    if (!cloudSyncEnabled && !authService.isAuthenticated()) {
+      openSignInPrompt('authRequiredCloudSync');
+      return;
+    }
     setTogglingSync(true);
     try {
       const newState = !cloudSyncEnabled;
       await setCloudSyncEnabled(newState);
       setCloudSyncEnabledState(newState);
+      // Signed in after this panel started as a guest: sync starts after a restart.
+      if (newState && appStartupManager.needsRestartForSync()) {
+        showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
+        return;
+      }
 
       // Notify user about the change
       if (!newState) {
@@ -122,16 +134,32 @@ const SyncTimeManager = () => {
   };
 
   const handleManualSync = () => {
+    if (!authService.isAuthenticated()) {
+      openSignInPrompt('authRequiredCloudSync');
+      return;
+    }
     setManualSyncPrompt(true);
   };
 
   const handleConfirmManualSync = async () => {
-    setSyncing(true);
     setManualSyncPrompt(false);
+    if (!authService.isAuthenticated()) {
+      openSignInPrompt('authRequiredCloudSync');
+      return;
+    }
+    if (appStartupManager.needsRestartForSync()) {
+      showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
+      return;
+    }
+    setSyncing(true);
 
     try {
-      // Trigger sync using appStartupManager
-      await appStartupManager.triggerSync();
+      // Trigger sync using appStartupManager; report success only when a sync ran.
+      const ran = await appStartupManager.triggerSync();
+      if (!ran) {
+        showError(t('error') || 'Error', t('manualSyncError') || 'An error occurred during manual sync');
+        return;
+      }
 
       // Reload sync times to show updated data
       await loadSyncTimes();
@@ -150,6 +178,14 @@ const SyncTimeManager = () => {
 
   const handleModuleFullSync = async (module) => {
     if (!canRunModuleFullSync(module) || syncingModules[module.key]) return;
+    if (!authService.isAuthenticated()) {
+      openSignInPrompt('authRequiredCloudSync');
+      return;
+    }
+    if (appStartupManager.needsRestartForSync()) {
+      showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
+      return;
+    }
 
     setSyncingModules(prev => ({ ...prev, [module.key]: true }));
     try {

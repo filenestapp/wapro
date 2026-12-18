@@ -170,6 +170,7 @@ export interface TodoDataProvider {
  */
 export interface CampaignCreatePayload {
   id?: string;
+  guestChargedOn?: string;
   name: string;
   messageId?: string | null;
   contactIds?: string[];
@@ -188,6 +189,7 @@ export interface CampaignCreatePayload {
 
 export interface CampaignUpdatePayload {
   id?: string;
+  guestChargedOn?: string;
   name?: string;
   messageId?: string | null;
   contactIds?: string[];

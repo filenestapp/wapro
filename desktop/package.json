@@ -6,6 +6,9 @@
   "author": "WA Pro",
   "license": "UNLICENSED",
   "private": true,
+  "wapro": {
+    "googleDesktopClientId": ""
+  },
   "scripts": {
     "build:extension": "npm run build:extension:prod",
     "build:extension:dev": "npm --prefix ../extension run build:desktop:dev",
