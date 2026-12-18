@@ -20,7 +20,7 @@ describe('translate button placement', () => {
     expect(input?.getAttribute('data-testid')).toBe('conversation-compose-box-input');
   });
 
-  it('falls back to inserting translate button after the compose input parent', () => {
+  it('inserts after the compose input parent without a toolbar', () => {
     const footer = document.createElement('footer');
     footer.innerHTML = `
       <div id="compose-parent">
@@ -41,7 +41,7 @@ describe('translate button placement', () => {
     ]);
   });
 
-  it('puts translate at the end of the WA Pro tool row when it exists', () => {
+  it('prefers the editor to an existing tool row', () => {
     const footer = document.createElement('footer');
     footer.innerHTML = `
       <div class="wa-plus-left-buttons">
@@ -62,9 +62,36 @@ describe('translate button placement', () => {
     expect(Array.from(leftButtons.children).map((child) => child.id || child.textContent?.trim())).toEqual([
       'AI Assistant',
       'Quick Reply',
-      'translate',
     ]);
-    expect(footer.querySelector('#compose-parent')?.nextElementSibling).toBeNull();
+    expect(footer.querySelector('#compose-parent')?.nextElementSibling).toBe(translate);
+  });
+
+  it.each(['send', 'mic'])('keeps the group outside nested editor wrappers and before %s', (icon) => {
+    const footer = document.createElement('footer');
+    footer.innerHTML = `
+      <div class="row">
+        <button id="attach"></button>
+        <div id="draft"><div><div contenteditable="true" data-lexical-editor="true"></div></div></div>
+        <div id="native"><button><span data-icon="${icon}"></span></button></div>
+      </div>`;
+    const group = document.createElement('span');
+    group.id = 'group';
+    insertTranslateButton(footer, group);
+    insertTranslateButton(footer, group);
+    expect(Array.from(footer.querySelector('.row')!.children, el => el.id))
+      .toEqual(['attach', 'draft', 'group', 'native']);
+  });
+
+  it('moves the same fallback group next to a direct editor child without leaving the footer', () => {
+    const footer = document.createElement('footer');
+    footer.innerHTML = '<div class="wa-plus-left-buttons"></div>';
+    const group = document.createElement('span');
+    expect(insertTranslateButton(footer, group)).toBe(true);
+    expect(group.parentElement).toBe(footer.firstElementChild);
+    footer.insertAdjacentHTML('beforeend', '<div contenteditable="true" data-tab="10"></div>');
+    expect(insertTranslateButton(footer, group)).toBe(true);
+    expect(footer.lastElementChild).toBe(group);
+    expect(group.previousElementSibling).toBe(findConversationComposeInput(footer));
   });
 
   it('returns false when neither the tool row nor the compose input exists', () => {
