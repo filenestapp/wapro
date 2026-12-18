@@ -635,4 +635,94 @@ assert_contains "$LAST_OUTPUT" "output capture failed" "codex quota with failed 
 assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "codex quota with failed capture"
 rm -f "$SHIM_DIR/tee"
 
+# Six actual wrapper processes, mock providers and an isolated worktree pool.
+# Each mock waits at a barrier so a sequential implementation cannot pass.
+fixture="$TMP_DIR/pool/wapro-commercial"
+mkdir -p "$fixture/scripts" "$TMP_DIR/barrier"
+cp "$DISPATCH" "$ROOT_DIR/scripts/worktree-pool.sh" "$fixture/scripts/"
+git -C "$fixture" init -q
+git -C "$fixture" symbolic-ref HEAD refs/heads/main
+git -C "$fixture" config user.name fixture
+git -C "$fixture" config user.email fixture@example.invalid
+git -C "$fixture" add scripts
+tree="$(git -C "$fixture" write-tree)"
+base="$(git -C "$fixture" commit-tree "$tree" -m fixture)"
+git -C "$fixture" update-ref refs/heads/main "$base"
+pool="$fixture/scripts/worktree-pool.sh"
+writer="$fixture/scripts/dispatch-agent.sh"
+"$pool" init >/dev/null
+run_case "refuse main writes" 1 "$writer" --write agy 1 "$PROMPT_FILE"
+run_case "refuse detached writes" 1 "$writer" --write codex-2 1 "$PROMPT_FILE"
+run_case "refuse unknown slot" 1 "$writer" --write codex-4 1 "$PROMPT_FILE"
+run_case "refuse invalid Issue" 1 "$writer" --write codex-2 '1.*' "$PROMPT_FILE"
+slots=(agy claude codex codex-2 codex-3 zcode)
+for i in "${!slots[@]}"; do
+  "$pool" start "${slots[$i]}" "$((i+1))" independent >/dev/null
+done
+run_case "refuse unrelated Issue" 1 "$writer" --write codex-1 4 "$PROMPT_FILE"
+run_case "explicit ZCode writer" 0 "$writer" --dry-run --write zcode 6 "$PROMPT_FILE"
+assert_contains "$LAST_OUTPUT" "--mode edit" "ZCode writer mode"
+run_case "default ZCode review" 0 "$writer" --dry-run zcode "$PROMPT_FILE"
+assert_contains "$LAST_OUTPUT" "--mode plan" "ZCode review mode"
+cat > "$TMP_DIR/barrier-cli" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  exec) [[ "$3" == -C ]]; cd "$4"; engine=codex ;;
+  --mode)
+    case "$2" in
+      edit) engine=zcode ;;
+      accept-edits) engine=agy ;;
+      *) exit 1 ;;
+    esac ;;
+  -p) engine=claude ;;
+  *) exit 1 ;;
+esac
+[[ "$engine" == "$EXPECTED_ENGINE" && "$(basename "$PWD")" == "$EXPECTED_DIR" ]]
+[[ "$(git branch --show-current)" == "feat/issue-$ISSUE-independent" ]]
+touch "$BARRIER/ready-$ISSUE"
+for ((t=0; t<300; t++)); do
+  if [[ -f "$BARRIER/release" ]]; then break; fi
+  sleep 0.1
+done
+test -f "$BARRIER/release"
+case "$engine" in
+  codex) echo '{"type":"turn.completed"}' ;;
+  claude) echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}' ;;
+  agy) echo '{"status":"SUCCESS","response":"ok"}' ;;
+  zcode) echo '{"turnId":"1","projection":{"status":"idle"},"response":"ok"}' ;;
+esac
+MOCK
+chmod +x "$TMP_DIR/barrier-cli"
+(
+  export BARRIER="$TMP_DIR/barrier"
+  export AGY_BIN="$TMP_DIR/barrier-cli" CODEX_BIN="$TMP_DIR/barrier-cli"
+  export CLAUDE_BIN="$TMP_DIR/barrier-cli" ZCODE_BIN="$TMP_DIR/barrier-cli"
+  pids=()
+  for i in "${!slots[@]}"; do
+    slot="${slots[$i]}"
+    dir="wapro-slot-$slot"
+    if [[ "$slot" == agy ]]; then dir=wapro-commercial; fi
+    ISSUE=$((i+1)) EXPECTED_DIR="$dir" EXPECTED_ENGINE="${slot%%-*}" \
+      "$writer" --write "$slot" "$((i+1))" "$PROMPT_FILE" >"$BARRIER/$i.log" 2>&1 &
+    pids+=("$!")
+  done
+  for ((t=0; t<100; t++)); do
+    if [[ "$(find "$BARRIER" -name 'ready-*' | wc -l)" -eq 6 ]]; then break; fi
+    sleep 0.1
+  done
+  test "$(find "$BARRIER" -name 'ready-*' | wc -l)" -eq 6
+  run_case "duplicate slot through alias" 1 "$writer" --dry-run --write codex-1 3 "$PROMPT_FILE"
+  assert_contains "$LAST_OUTPUT" "writer lock" "duplicate writer"
+  run_case "block reset during implementation" 1 "$pool" reset codex-3
+  run_case "block start during implementation" 1 "$pool" start codex-2 4 independent
+  touch "$BARRIER/release"
+  for i in "${!slots[@]}"; do
+    wait "${pids[$i]}" || { cat "$BARRIER/$i.log"; exit 1; }
+    grep -q 'STATUS=OK' "$BARRIER/$i.log"
+    "$pool" reset "${slots[$i]}" >/dev/null
+  done
+)
+echo "All six fixed writers ran concurrently and released their locks."
+
 echo "All $PASS_COUNT dispatch-agent tests passed."

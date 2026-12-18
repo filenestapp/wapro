@@ -14,7 +14,11 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/dispatch-agent.sh --check
+  ./scripts/dispatch-agent.sh [--dry-run] --write <agy|claude|codex|codex-2|codex-3|zcode> <issue-number> <prompt-file>
   ./scripts/dispatch-agent.sh [--dry-run] <agy|claude|codex|zcode> <prompt-file> [workdir]
+
+Use --write for implementation on a clean Issue branch. The slot selects the
+CLI. Use the original form for review (ZCode plan mode) and diagnostics.
 
 Exit codes:
   0   CLI succeeded (STATUS=OK)
@@ -470,14 +474,41 @@ main() {
     shift
   fi
 
-  if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    usage >&2
-    exit 1
+  local agent prompt_file workdir slot issue branch zcode_mode=plan
+  if [[ "${1:-}" == --write ]]; then
+    if [[ $# != 4 || ! "$3" =~ ^[1-9][0-9]*$ ]]; then
+      usage >&2
+      exit 1
+    fi
+    slot="$2"
+    issue="$3"
+    prompt_file="$4"
+    # shellcheck source=scripts/worktree-pool.sh
+    source "$ROOT_DIR/scripts/worktree-pool.sh"
+    workdir="$(slot_dir "$slot")"
+    case "$slot" in
+      codex|codex-1|codex-2|codex-3) agent=codex ;;
+      agy|antigravity|main) agent=agy ;;
+      claude) agent=claude ;;
+      zcode) agent=zcode; zcode_mode=edit ;;
+      *) usage >&2; exit 1 ;;
+    esac
+    require_clean_slot "$workdir"
+    claim_issue "$workdir" "$issue"
+    branch="$(git -C "$workdir" symbolic-ref -q --short HEAD || true)"
+    if [[ ! "$branch" =~ ^(feat|fix|chore|docs|test)/issue-${issue}-[a-z0-9-]+$ ]]; then
+      echo "Error: $slot must be on the assigned Issue #$issue branch." >&2
+      exit 1
+    fi
+  else
+    if [[ $# -lt 2 || $# -gt 3 ]]; then
+      usage >&2
+      exit 1
+    fi
+    agent="$1"
+    prompt_file="$2"
+    workdir="${3:-}"
   fi
-
-  local agent="$1"
-  local prompt_file="$2"
-  local workdir="${3:-}"
 
   local engine bin_path
   local cmd=()
@@ -542,7 +573,7 @@ main() {
     cmd=("$bin_path" --mode accept-edits --output-format json
       "--print=Follow the task supplied on stdin. If absent, read the task file at $prompt_file.")
   elif [ "$agent" = zcode ]; then
-    cmd=("$bin_path" --mode plan --json -p "Follow the attached task only." --attach "$prompt_file")
+    cmd=("$bin_path" --mode "$zcode_mode" --json -p "Follow the attached task only." --attach "$prompt_file")
   elif [ "$agent" = "claude" ]; then
     cmd=("$bin_path" "-p" "--output-format" "stream-json" "--verbose" "--permission-mode" "bypassPermissions")
     if [ -n "${AGENT_MODEL:-}" ]; then
@@ -572,7 +603,7 @@ main() {
 
   # Install cleanup before the first allocation so a failed mktemp cannot leak
   # the directories/files created before it.
-  trap 'exec 3<&- 4>&- 5>&- 2>/dev/null; rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}"' EXIT
+  trap 'exec 3<&- 4>&- 5>&- 2>/dev/null; rm -rf "${DISPATCH_FIFO_DIR:-}" "${DISPATCH_TMP_OUT:-}" "${DISPATCH_TMP_ERR:-}"; if [[ -n "${POOL_LOCK:-}" ]]; then release_slot; fi' EXIT
 
   # Open the prompt before any FIFO reader starts: if it is unreadable we fail
   # here, instead of leaving tee readers blocked on pipes no writer will open.
