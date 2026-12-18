@@ -12,7 +12,9 @@ function findMessageIdElement(element) {
 }
 
 function findOwnedMessageContainerElement(messageElement) {
-  const containers = Array.from(messageElement?.querySelectorAll?.('div[data-testid="msg-container"]') || []);
+  const bubble = '[data-testid="msg-container"]';
+  if (messageElement.matches?.(bubble)) return messageElement;
+  const containers = Array.from(messageElement.querySelectorAll(bubble));
   const ownedContainer = containers.find((container) => {
     const owner = container?.closest?.('[data-id], [data-message-id]');
     return !owner || owner === messageElement;
