@@ -106,39 +106,36 @@ export function getCachedSubscriptionSnapshot(): SubscriptionSnapshot | null {
 
 export function cacheSubscriptionSnapshot(snapshot: SubscriptionSnapshot | null): void {
   try {
-    if (!snapshot) {
-      localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
-      return;
-    }
-    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(snapshot));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
-      const permissions = normalizeExtensionPermissions({
-        pages: snapshot.pages,
-        operations: snapshot.operations,
-      });
-      window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
-    }
+    if (snapshot) localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(snapshot));
+    else localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
   } catch {
-    // Ignore storage quota errors in restricted contexts.
+    // If quota prevents the downgrade, discard the old lease and still notify the UI.
+    if (!snapshot?.emailVerificationRequired) return;
+    try { localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY); } catch { /* Storage unavailable. */ }
+  }
+  if (snapshot && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
+    const permissions = normalizeExtensionPermissions({
+      pages: snapshot.pages,
+      operations: snapshot.operations,
+    });
+    window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
   }
 }
 
-/**
- * Drop the cached offline lease (contract §4.1 item 10: when the server reports that the account
- * email must be verified first). The rest of the cached snapshot stays for display.
- */
-export function dropOfflineEntitlementLease(): void {
+// Preserve the plan and usage for display. Publish the verification prompt and
+// Free access immediately, even if the subscription reload fails or stalls.
+function restrictCachedSubscription(): void {
   const snapshot = getCachedSubscriptionSnapshot();
-  if (!snapshot?.entitlementToken && !snapshot?.entitlementExpiresAt) {
-    return;
-  }
+  if (!snapshot || (snapshot.emailVerificationRequired && !snapshot.entitlementToken && !snapshot.entitlementExpiresAt)) return;
   const { entitlementToken: _token, entitlementExpiresAt: _expires, ...rest } = snapshot;
-  try {
-    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(rest));
-  } catch {
-    // Ignore storage errors; the lease then simply stays until it expires.
-  }
+  cacheSubscriptionSnapshot({
+    ...rest,
+    effectivePlanCode: 'free',
+    emailVerificationRequired: true,
+    features: {},
+    ...normalizeExtensionPermissions(),
+  });
 }
 
 /**
@@ -179,15 +176,19 @@ export function getValidOfflineEntitlementLease(
 // Bumped whenever the verification state changes: a refusal until the account email is verified,
 // a snapshot that starts saying so, or a successful verification.
 let verificationGateGeneration = 0;
-let gateRefreshPending = false;
+let pendingGateRefresh: symbol | null = null;
 
 export function emailVerificationGeneration(): number {
   return verificationGateGeneration;
 }
 
-/** The account email was just verified: replies from before are stale. */
-export function markEmailVerified(): void {
+function invalidatePendingRequests(): void {
   verificationGateGeneration += 1;
+  pendingGateRefresh = null;
+}
+
+export function markEmailVerified(): void {
+  invalidatePendingRequests();
 }
 
 /**
@@ -198,19 +199,25 @@ export function markEmailVerified(): void {
  */
 export function handleEmailVerificationRequired(): void {
   verificationGateGeneration += 1;
-  dropOfflineEntitlementLease();
   // One reload at a time; a refusal of the reload itself does not start another.
-  if (gateRefreshPending) return;
-  gateRefreshPending = true;
+  if (pendingGateRefresh) {
+    restrictCachedSubscription();
+    return;
+  }
+  const refresh = Symbol();
+  pendingGateRefresh = refresh;
+  restrictCachedSubscription();
   setTimeout(() => {
+    if (pendingGateRefresh !== refresh) return;
     billingService.getSubscription().catch(() => null).finally(() => {
-      gateRefreshPending = false;
+      if (pendingGateRefresh === refresh) pendingGateRefresh = null;
     });
   }, 0);
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, handleEmailVerificationRequired);
+  window.addEventListener('auth:session-changed', invalidatePendingRequests);
 }
 
 export const billingService = {
@@ -225,6 +232,7 @@ export const billingService = {
 
   async getSubscription(): Promise<SubscriptionSnapshot | null> {
     const generation = verificationGateGeneration;
+    const refresh = pendingGateRefresh;
     const response = await apiClient.request<SubscriptionSnapshot>('/billing/subscription', {
       method: 'GET',
       skipWebSocket: true,
@@ -233,9 +241,10 @@ export const billingService = {
     if (!snapshot) {
       return null;
     }
-    // The verification state changed while this was in flight (a refusal, or a verification):
-    // this reply is from before it, so it is not kept (contract §4.1 item 10).
-    if (generation !== verificationGateGeneration) {
+    // Another refusal invalidates older paid replies. A restricted reply still
+    // applies during the same refresh, but never across verification or sign-in.
+    const sameGate = refresh !== null && refresh === pendingGateRefresh && snapshot.emailVerificationRequired;
+    if (generation !== verificationGateGeneration && !sameGate) {
       return getCachedSubscriptionSnapshot();
     }
     if (snapshot.emailVerificationRequired && !getCachedSubscriptionSnapshot()?.emailVerificationRequired) {
