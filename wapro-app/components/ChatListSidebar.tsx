@@ -18,6 +18,7 @@ import { apiClient } from '@/lib/api';
 import { useI18n } from '@/components/I18nProvider';
 import { useContacts, ContactListItem } from '@/lib/contactsContext';
 import Avatar from '@/components/Avatar';
+import BrandMark from '@/components/BrandMark';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 
 const PAGE_SIZE = 20;
@@ -129,9 +130,7 @@ export default function ChatListSidebar({ activeChatId, onSelectChat }: ChatList
       <div className="bg-white border-b border-[#E8E6F2] px-4 py-3 flex-shrink-0">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#5B3BEA] text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-              <MessageSquare className="w-4 h-4" strokeWidth={2.2} />
-            </div>
+            <BrandMark className="w-8 h-8 shrink-0" />
             <h1 className="text-base font-bold text-[#16132B] truncate">
               {t('chats.title')}
             </h1>
