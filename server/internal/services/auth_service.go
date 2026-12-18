@@ -138,26 +138,22 @@ type JWTClaims struct {
 	jwt.RegisteredClaims
 }
 
-// FindOrCreateUser 查找或创建用户
+// FindOrCreateUser refreshes a legacy profile within its original workspace.
 func (s *AuthService) FindOrCreateUser(tenantID uint, externalID, phone, name, locale string) (*models.User, error) {
-	ctx := context.Background()
-	user, err := s.userRepo.FindByExternalID(ctx, externalID)
+	return s.findOrCreateUser(context.Background(), tenantID, externalID, phone, name, locale, nil)
+}
+
+func (s *AuthService) findOrCreateUser(ctx context.Context, tenantID uint, externalID, phone, name, locale string, image *string) (*models.User, error) {
+	user, err := s.userRepo.FindByExternalIDAndTenant(ctx, externalID, tenantID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-
 	if user != nil {
-		// 更新用户信息
-		user.Phone = phone
-		user.DisplayName = name
-		user.Locale = locale
-		if err := s.userRepo.Update(ctx, user); err != nil {
-			return nil, err
-		}
-		return user, nil
+		return s.userRepo.UpdateWhatsAppProfile(ctx, user, repositories.WhatsAppProfileUpdate{
+			DisplayName: &name, Phone: &phone, Locale: &locale, ProfileImage: image,
+		})
 	}
 
-	// 创建新用户
 	defaultPermissions := map[string]bool{
 		"contacts":  true,
 		"messages":  true,
@@ -175,7 +171,7 @@ func (s *AuthService) FindOrCreateUser(tenantID uint, externalID, phone, name, l
 	newUser := &models.User{
 		TenantID:    tenantID,
 		ExternalID:  externalID,
-		Email:       "", // 可以后续添加
+		Email:       "", // Can be added later.
 		Role:        "user",
 		DisplayName: name,
 		Phone:       phone,
@@ -184,6 +180,9 @@ func (s *AuthService) FindOrCreateUser(tenantID uint, externalID, phone, name, l
 		Permissions: string(permissionsJSON),
 	}
 
+	if image != nil {
+		newUser.ProfileImage = *image
+	}
 	if err := s.userRepo.Create(ctx, newUser); err != nil {
 		return nil, err
 	}
@@ -400,27 +399,14 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, tokenString string)
 	return user, tenant, nil
 }
 
-// IdentifyUser 识别或创建用户
+// IdentifyUser creates or updates only the unbound legacy profile.
 func (s *AuthService) IdentifyUser(ctx context.Context, req IdentifyUserRequest) (*IdentifyUserResult, error) {
-	// 使用默认 tenantId = 0，不依赖租户创建和查找
 	const defaultTenantID uint = 0
-
-	// 查找或创建用户（使用默认 tenantId = 0）
-	user, err := s.FindOrCreateUser(defaultTenantID, req.ExternalID, req.Phone, req.DisplayName, req.Locale)
+	user, err := s.findOrCreateUser(ctx, defaultTenantID, req.ExternalID, req.Phone, req.DisplayName, req.Locale, &req.ProfileImage)
 	if err != nil {
 		return nil, err
 	}
 
-	// 更新用户信息
-	user.DisplayName = req.DisplayName
-	user.Phone = req.Phone
-	user.Locale = req.Locale
-	user.ProfileImage = req.ProfileImage
-	if err := s.UpdateUser(user); err != nil {
-		return nil, err
-	}
-
-	// 生成 access token 和 refresh token
 	token, expiresAt, err := s.GenerateTokenWithExpiry(user.ID, defaultTenantID)
 	if err != nil {
 		return nil, err
@@ -433,7 +419,7 @@ func (s *AuthService) IdentifyUser(ctx context.Context, req IdentifyUserRequest)
 
 	return &IdentifyUserResult{
 		User:         user,
-		Tenant:       nil, // 不返回租户信息
+		Tenant:       nil,
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresAt:    expiresAt,
@@ -826,22 +812,30 @@ func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req 
 		return nil, ErrTenantInactive
 	}
 
-	// Case 1: Already bound to this WhatsApp JID
-	if user.ExternalID == extID {
-		s.applyWhatsAppProfileUpdates(user, req)
-		if err := s.userRepo.Update(ctx, user); err != nil {
+	updateProfile := func(seat *models.User, claim string) (*SelfServeAuthResult, error) {
+		current, err := s.userRepo.UpdateWhatsAppProfile(ctx, seat, repositories.WhatsAppProfileUpdate{
+			DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
+			Locale: profileValue(req.Locale), ProfileImage: profileValue(req.ProfileImage),
+			ClaimExternalID: claim,
+		})
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrUserNotFound
+		}
+		if err != nil {
 			return nil, err
 		}
-		return s.buildSelfServeAuthResult(ctx, user, tenant)
+		return s.buildSelfServeAuthResult(ctx, current, tenant)
 	}
 
-	// Check if this WhatsApp JID already exists as a seat in the same tenant
-	if existingSeat, findErr := s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID); findErr == nil && existingSeat != nil {
-		s.applyWhatsAppProfileUpdates(existingSeat, req)
-		if err := s.userRepo.Update(ctx, existingSeat); err != nil {
-			return nil, err
-		}
-		return s.buildSelfServeAuthResult(ctx, existingSeat, tenant)
+	if user.ExternalID == extID {
+		return updateProfile(user, "")
+	}
+	existingSeat, findErr := s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID)
+	if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+		return nil, findErr
+	}
+	if existingSeat != nil {
+		return updateProfile(existingSeat, "")
 	}
 
 	// Check seat limit before binding a new WhatsApp number
@@ -856,12 +850,7 @@ func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req 
 
 	// Case 2: Account placeholder (acct:...) claims its first WhatsApp seat directly
 	if strings.HasPrefix(user.ExternalID, "acct:") || user.ExternalID == "" {
-		user.ExternalID = extID
-		s.applyWhatsAppProfileUpdates(user, req)
-		if err := s.userRepo.Update(ctx, user); err != nil {
-			return nil, err
-		}
-		return s.buildSelfServeAuthResult(ctx, user, tenant)
+		return updateProfile(user, extID)
 	}
 
 	// Case 3: Multi-seat workspace user binds an additional WhatsApp account
@@ -881,19 +870,13 @@ func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req 
 	return s.buildSelfServeAuthResult(ctx, seatUser, tenant)
 }
 
-func (s *AuthService) applyWhatsAppProfileUpdates(user *models.User, req BindWhatsAppRequest) {
-	if v := strings.TrimSpace(req.DisplayName); v != "" {
-		user.DisplayName = v
+// Binding leaves unspecified or blank profile values intact.
+func profileValue(value string) *string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
 	}
-	if v := strings.TrimSpace(req.Phone); v != "" {
-		user.Phone = v
-	}
-	if v := strings.TrimSpace(req.Locale); v != "" {
-		user.Locale = v
-	}
-	if v := strings.TrimSpace(req.ProfileImage); v != "" {
-		user.ProfileImage = v
-	}
+	return &value
 }
 
 // buildSelfServeAuthResult signs tokens for the credential version of the user snapshot the caller
@@ -949,11 +932,6 @@ func (s *AuthService) generateUniqueTenantCode(ctx context.Context) (string, err
 // GetUserByID 根据ID获取用户
 func (s *AuthService) GetUserByID(userID uint) (*models.User, error) {
 	return s.userRepo.FindByID(context.Background(), userID)
-}
-
-// UpdateUser 更新用户信息
-func (s *AuthService) UpdateUser(user *models.User) error {
-	return s.userRepo.Update(context.Background(), user)
 }
 
 // GenerateRandomToken 生成随机token
