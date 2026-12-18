@@ -16,12 +16,14 @@ import {
   Sparkles,
   LogOut,
   Lock,
+  MailCheck,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
 import { GetTodoBadgeCount } from '../utils/functions';
 import ApiErrorToast from './ui/ApiErrorToast';
 import AuthModal from './billing/AuthModal';
 import UpgradeModal from './billing/UpgradeModal';
+import AccountEmailModal from './billing/AccountEmailModal';
 import { authService } from '../services/authService';
 import { getCachedSubscriptionSnapshot } from '../services/billingService';
 import { loadVersionInfo } from '../utils/common';
@@ -237,6 +239,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <ApiErrorToast />
       <AuthModal />
       <UpgradeModal subscription={subscription} />
+      <AccountEmailModal />
 
       {/* Sidebar */}
       <nav
@@ -268,6 +271,17 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         </div>
 
         <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
+          {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
+              title={t('accountEmailVerifyCta')}
+              aria-label={t('accountEmailVerifyCta')}
+              className="w-full flex items-center justify-center py-2 rounded-lg border border-[#5B3BEA] text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
+            >
+              <MailCheck size={16} />
+            </button>
+          )}
           {isSidebarCollapsed ? (
             <button
               type="button"
@@ -308,6 +322,16 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   />
                 </div>
               </div>
+
+              {isAuthenticated && subscription?.emailVerificationRequired && (
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
+                  className="w-full rounded-lg border border-[#5B3BEA] px-2.5 py-1.5 text-[11px] font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
+                >
+                  {t('accountEmailVerifyCta')}
+                </button>
+              )}
 
               {isAuthenticated ? (
                 <div className="flex items-center gap-1.5">

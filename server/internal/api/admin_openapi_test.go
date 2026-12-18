@@ -209,6 +209,8 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"GET /admin/auth/email/verification",
 		"POST /admin/auth/email/verification/send-code",
 		"POST /admin/auth/email/verification/confirm",
+		"POST /admin/auth/email/attach/send-code",
+		"POST /admin/auth/email/attach/confirm",
 		"GET /admin/openapi.json",
 		"GET /admin/swagger.json",
 		"POST /admin/mcp",

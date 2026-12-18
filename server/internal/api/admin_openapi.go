@@ -47,6 +47,12 @@ func BuildAdminOpenAPISpec(routes gin.RoutesInfo) gin.H {
 				{"AdminAPIKey": []string{}},
 			}
 		}
+		// Sending and confirming account-email codes needs an Admin Portal session (#64, #72).
+		if route.Method == "POST" && strings.HasPrefix(route.Path, "/admin/auth/email/") {
+			operation["security"] = []gin.H{
+				{"BearerAuth": []string{}},
+			}
+		}
 		if isAdminAPIKeyOnlyRoute(route.Path) {
 			operation["security"] = []gin.H{
 				{"AdminAPIKey": []string{}},
@@ -226,6 +232,24 @@ func adminOpenAPISchemas() gin.H {
 			"description": "Optional body: the language of the verification email.",
 			"properties": gin.H{
 				"locale": gin.H{"type": "string", "example": "en"},
+			},
+		},
+		"AccountAttachSendRequest": gin.H{
+			"type":        "object",
+			"description": "Email a code to the address to bind as the workspace's account email (issue #72).",
+			"required":    []string{"email"},
+			"properties": gin.H{
+				"email":  gin.H{"type": "string", "format": "email", "example": "owner@example.com"},
+				"locale": gin.H{"type": "string", "example": "en"},
+			},
+		},
+		"AccountAttachConfirmRequest": gin.H{
+			"type":        "object",
+			"description": "Bind the address with the code sent to it (issue #72). A later repeat answers 409 ACCOUNT_EMAIL_EXISTS.",
+			"required":    []string{"email", "code"},
+			"properties": gin.H{
+				"email": gin.H{"type": "string", "format": "email", "example": "owner@example.com"},
+				"code":  gin.H{"type": "string", "example": "123456"},
 			},
 		},
 		"AccountVerificationConfirmRequest": gin.H{
@@ -982,6 +1006,14 @@ func operationResponses(method, path string) gin.H {
 		"404": errorResponse("Not Found", "Resource was not found."),
 		"500": errorResponse("Internal Server Error", "Unexpected server-side error."),
 	}
+	if strings.HasPrefix(path, "/admin/auth/email/attach/") {
+		delete(responses, "404")
+		responses["403"] = authErrorResponse("Forbidden", "ATTACH_REQUIRES_ADMIN", "ATTACH_REQUIRES_ADMIN: only the built-in admin role may bind. An API key gets 403 {\"error\":\"forbidden\",\"message\":...} instead.")
+		responses["409"] = authErrorResponse("Conflict", "ACCOUNT_EMAIL_EXISTS", "ACCOUNT_EMAIL_EXISTS (the workspace already has an account email), EMAIL_IN_USE (another account uses the address), or NO_ACCOUNT_EMAIL (platform admin).")
+		responses["400"] = authErrorResponse("Bad Request", "INVALID_EMAIL", "INVALID_EMAIL, EMAIL_TOO_LONG, INVALID_CODE or CODE_EXPIRED (confirm).")
+		responses["429"] = authErrorResponse("Too Many Requests", "RESEND_COOLDOWN", "RESEND_COOLDOWN (send-code, with retryAfterSeconds and a Retry-After header) or TOO_MANY_ATTEMPTS (confirm); the per-IP limit answers with the numeric code 429.")
+		responses["503"] = authErrorResponse("Service Unavailable", "EMAIL_CODE_UNAVAILABLE", "Email codes are not configured.")
+	}
 	if strings.HasPrefix(path, "/admin/auth/email/verification") {
 		delete(responses, "403")
 		delete(responses, "404")
@@ -1035,7 +1067,13 @@ func operationSuccessResponse(method, path string) gin.H {
 			"type":  "array",
 			"items": schemaRef("Contact"),
 		}, listExampleForPath(path))
-	case "GET /admin/auth/email/verification", "POST /admin/auth/email/verification/send-code", "POST /admin/auth/email/verification/confirm":
+	case "POST /admin/auth/email/attach/send-code":
+		return successDataResponse("Code sent to the address.", gin.H{"type": "object", "properties": gin.H{"sent": gin.H{"type": "boolean", "example": true}}},
+			gin.H{"sent": true})
+	case "POST /admin/auth/email/verification/confirm", "POST /admin/auth/email/attach/confirm":
+		return successDataResponse("The account email is verified.", schemaRef("AccountEmailStatus"),
+			gin.H{"emailHint": "o***@example.com", "emailVerified": true, "verificationRequired": true})
+	case "GET /admin/auth/email/verification", "POST /admin/auth/email/verification/send-code":
 		return successDataResponse("Account email verification state.", schemaRef("AccountEmailStatus"),
 			gin.H{"emailHint": "o***@example.com", "emailVerified": false, "verificationRequired": true})
 	case "GET /admin/me":
@@ -1333,6 +1371,10 @@ func requestSchemaName(method, path string) string {
 		return "AccountVerificationSendRequest"
 	case path == "/admin/auth/email/verification/confirm":
 		return "AccountVerificationConfirmRequest"
+	case path == "/admin/auth/email/attach/send-code":
+		return "AccountAttachSendRequest"
+	case path == "/admin/auth/email/attach/confirm":
+		return "AccountAttachConfirmRequest"
 	case strings.HasPrefix(path, "/admin/admin-users") && method == http.MethodPost:
 		return "CreateAdminUserRequest"
 	case strings.HasPrefix(path, "/admin/users"):
@@ -1820,6 +1862,10 @@ func requestExample(method, path string) gin.H {
 		return gin.H{"locale": "en"}
 	case "AccountVerificationConfirmRequest":
 		return gin.H{"code": "123456"}
+	case "AccountAttachSendRequest":
+		return gin.H{"email": "owner@example.com", "locale": "en"}
+	case "AccountAttachConfirmRequest":
+		return gin.H{"email": "owner@example.com", "code": "123456"}
 	case "CreateAdminUserRequest":
 		return gin.H{"tenantId": 3, "username": "tenant-admin", "email": "tenant-admin@example.com", "password": "ChangeMe123!", "displayName": "Tenant Admin", "role": "admin", "isSuperAdmin": false}
 	case "PermissionRequest":
@@ -2083,6 +2129,8 @@ func routeSummaries() map[string]string {
 		"GET /admin/auth/email/verification":                "Get account email verification state",
 		"POST /admin/auth/email/verification/send-code":     "Email a code to verify the account email",
 		"POST /admin/auth/email/verification/confirm":       "Verify the account email with a code",
+		"POST /admin/auth/email/attach/send-code":           "Email a code to bind an account email",
+		"POST /admin/auth/email/attach/confirm":             "Bind and verify the account email",
 		"GET /admin/openapi.json":                           "Get Admin OpenAPI JSON",
 		"GET /admin/swagger.json":                           "Get Admin Swagger JSON",
 		"GET /admin/analytics/dashboard":                    "Get tenant-scoped dashboard stats",
@@ -2123,6 +2171,8 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/auth/email/verification":                "",
 		"POST /admin/auth/email/verification/send-code":     "",
 		"POST /admin/auth/email/verification/confirm":       "",
+		"POST /admin/auth/email/attach/send-code":           "",
+		"POST /admin/auth/email/attach/confirm":             "",
 		"GET /admin/openapi.json":                           "",
 		"GET /admin/swagger.json":                           "",
 		"GET /admin/admin-users":                            "admin_users:list",

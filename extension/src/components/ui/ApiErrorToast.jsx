@@ -47,6 +47,7 @@ const ApiErrorToast = () => {
       // are presented via UpgradeModal rather than a raw error toast.
       if (
         isPaywall ||
+        code === 'EMAIL_VERIFICATION_REQUIRED' ||
         code === 'UPGRADE_REQUIRED' ||
         code === 'SEAT_LIMIT_REACHED' ||
         code === 'AI_QUOTA_EXCEEDED'

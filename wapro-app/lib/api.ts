@@ -102,6 +102,8 @@ export class ApiError extends Error {
   }
 
   get isCommercialGate(): boolean {
+    // Verification-code and sign-in rate limits are not commercial gates.
+    if (this.code === 'RESEND_COOLDOWN' || this.code === 'TOO_MANY_ATTEMPTS') return false;
     return (
       this.status === 402 ||
       this.status === 429 ||
@@ -110,6 +112,21 @@ export class ApiError extends Error {
       this.code === 'AI_QUOTA_EXCEEDED'
     );
   }
+}
+
+export interface AccountEmailStatus {
+  emailHint: string;
+  emailVerified: boolean;
+  verificationRequired: boolean;
+}
+
+function expectAccountEmailStatus(value: unknown, mustBeVerified = false): AccountEmailStatus {
+  const v = value as AccountEmailStatus | null;
+  if (!v || typeof v.emailHint !== 'string' || typeof v.emailVerified !== 'boolean' ||
+      typeof v.verificationRequired !== 'boolean' || (mustBeVerified && !v.emailVerified)) {
+    throw new ApiError('Unexpected response', { status: 200, code: 'INVALID_RESPONSE' });
+  }
+  return v;
 }
 
 async function parseJsonSafely(response: Response): Promise<any> {
@@ -310,12 +327,20 @@ export class ApiClient {
       );
     }
 
+    const retryHeader = Number(response.headers.get('Retry-After'));
+    const retryAfterSeconds = typeof data.retryAfterSeconds === 'number'
+      ? data.retryAfterSeconds
+      : Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : undefined;
+    // Verification-code limits (contract §4.1.1) are not commercial gates.
+    const codeLimit = data.code === 'RESEND_COOLDOWN' || data.code === 'TOO_MANY_ATTEMPTS';
+
     if (
+      !codeLimit && (
       response.status === 402 ||
       response.status === 429 ||
       data.code === 'UPGRADE_REQUIRED' ||
       data.code === 'SEAT_LIMIT_REACHED' ||
-      data.code === 'AI_QUOTA_EXCEEDED'
+      data.code === 'AI_QUOTA_EXCEEDED')
     ) {
       throw new ApiError(
         data.details || data.message || 'Upgrade required to continue.',
@@ -329,8 +354,14 @@ export class ApiClient {
       );
     }
 
+    // Contract §4.1.2: the workspace must verify (or bind) its account email first.
+    if (response.status === 403 && data.code === 'EMAIL_VERIFICATION_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('wapro-email-verification-required'));
+    }
+
     if (!response.ok || (data.code !== 0 && data.code !== 200)) {
       throw new ApiError(data.details || data.message || 'Request failed', {
+        retryAfterSeconds,
         status: response.status || 500,
         code: data.code ?? response.status ?? 500,
         feature: data.feature,
@@ -381,6 +412,44 @@ export class ApiClient {
       });
     }
     return data.data as T;
+  }
+
+  // Account email of the signed-in workspace (contract §4.1 item 10).
+  async getAccountEmailStatus() {
+    return expectAccountEmailStatus((await this.request<AccountEmailStatus>('/api/auth/email/verification')).data);
+  }
+
+  async sendAccountVerificationCode(locale: string) {
+    const res = await this.request<AccountEmailStatus>('/api/auth/email/verification/send-code', {
+      method: 'POST',
+      body: JSON.stringify({ locale }),
+    });
+    return expectAccountEmailStatus(res.data);
+  }
+
+  async confirmAccountVerification(code: string) {
+    const res = await this.request<AccountEmailStatus>('/api/auth/email/verification/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    return expectAccountEmailStatus(res.data, true);
+  }
+
+  // Binds an account email to a workspace that has none (#72).
+  async sendAttachEmailCode(email: string, locale: string) {
+    const res = await this.request<{ sent: boolean }>('/api/auth/email/attach/send-code', {
+      method: 'POST',
+      body: JSON.stringify({ email, locale }),
+    });
+    if (res.data?.sent !== true) throw new ApiError('Unexpected response', { status: 200, code: 'INVALID_RESPONSE' });
+  }
+
+  async confirmAttachEmail(email: string, code: string) {
+    const res = await this.request<AccountEmailStatus>('/api/auth/email/attach/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+    return expectAccountEmailStatus(res.data, true);
   }
 
   async sendEmailCode(email: string, purpose: 'register' | 'reset_password', locale: string) {

@@ -3,6 +3,7 @@ import './globals.css'
 import { ContactsProvider } from '@/lib/contactsContext'
 import { I18nProvider } from '@/components/I18nProvider'
 import ExtensionErrorHandler from '@/components/ExtensionErrorHandler'
+import AccountEmailDialog from '@/components/AccountEmailDialog'
 
 export const metadata: Metadata = {
   title: 'WAPro - WhatsApp Web Pro',
@@ -32,6 +33,7 @@ export default function RootLayout({
           </ContactsProvider>
           {/* Global extension error handler */}
           <ExtensionErrorHandler />
+          <AccountEmailDialog />
         </I18nProvider>
       </body>
     </html>

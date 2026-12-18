@@ -21,16 +21,18 @@ import (
 // ---- fakes ----
 
 type memIdentityRepo struct {
-	mu         sync.Mutex
-	nextID     uint
-	codes      map[string]*models.EmailVerificationCode
-	users      *multiSeatUserRepo
-	tenants    *idTenantRepo
-	admins     []*models.AdminUser
-	revokedFor []uint
-	lookups    int
-	sessions   []uint
-	now        func() time.Time
+	mu              sync.Mutex
+	nextID          uint
+	codes           map[string]*models.EmailVerificationCode
+	users           *multiSeatUserRepo
+	tenants         *idTenantRepo
+	admins          []*models.AdminUser
+	revokedFor      []uint
+	attachHook      func()
+	shadowAdminRole map[uint]bool
+	lookups         int
+	sessions        []uint
+	now             func() time.Time
 	// beforeMarkVerified, when set, runs before MarkAccountEmailVerified (to stage races).
 	beforeMarkVerified func()
 }

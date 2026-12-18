@@ -461,6 +461,14 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusConflict, "GOOGLE_LINK_REQUIRES_LOGIN", "An account with this email already exists. Sign in to it with your email and password.", 0, true
 	case errors.Is(err, ErrEmailVerificationRequired):
 		return http.StatusForbidden, "EMAIL_VERIFICATION_REQUIRED", "Verify your account email to use this feature.", 0, true
+	case errors.Is(err, ErrAccountEmailExists):
+		return http.StatusConflict, "ACCOUNT_EMAIL_EXISTS", "This workspace already has an account email. Verify that one instead.", 0, true
+	case errors.Is(err, ErrAttachRequiresAdmin):
+		return http.StatusForbidden, "ATTACH_REQUIRES_ADMIN", "Ask your workspace admin to add the account email in the WAPro Admin Portal.", 0, true
+	case errors.Is(err, ErrAttachEmailInUse):
+		return http.StatusConflict, "EMAIL_IN_USE", "This email is already used by another WAPro account.", 0, true
+	case errors.Is(err, ErrInvalidEmail):
+		return http.StatusBadRequest, "INVALID_EMAIL", "Enter a valid email address.", 0, true
 	case errors.Is(err, ErrNoAccountEmail):
 		return http.StatusConflict, "NO_ACCOUNT_EMAIL", "This workspace has no account email to verify. Sign in with an email account.", 0, true
 	case errors.Is(err, ErrGoogleAccountConflict):

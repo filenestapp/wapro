@@ -104,6 +104,8 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	secured.GET("/auth/email/verification", authHandler.AccountEmailStatus)
 	secured.POST("/auth/email/verification/send-code", middleware.RateLimit("ext_account_verify_send", 10, time.Minute), authHandler.SendAccountVerificationCode)
 	secured.POST("/auth/email/verification/confirm", middleware.RateLimit("ext_account_verify_confirm", 10, time.Minute), authHandler.ConfirmAccountVerification)
+	secured.POST("/auth/email/attach/send-code", middleware.RateLimit("ext_account_attach_send", 10, time.Minute), authHandler.SendAttachEmailCode)
+	secured.POST("/auth/email/attach/confirm", middleware.RateLimit("ext_account_attach_confirm", 10, time.Minute), authHandler.ConfirmAttachEmail)
 
 	// Billing routes
 	billing := secured.Group("/billing")

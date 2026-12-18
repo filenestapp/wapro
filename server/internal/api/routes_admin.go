@@ -78,6 +78,8 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			protected.GET("/auth/email/verification", adminAccountEmail.Status)
 			protected.POST("/auth/email/verification/send-code", middleware.RateLimit("admin_account_verify_send", 10, time.Minute), adminAccountEmail.SendCode)
 			protected.POST("/auth/email/verification/confirm", middleware.RateLimit("admin_account_verify_confirm", 10, time.Minute), adminAccountEmail.Confirm)
+			protected.POST("/auth/email/attach/send-code", middleware.RateLimit("admin_account_attach_send", 10, time.Minute), adminAccountEmail.AttachSendCode)
+			protected.POST("/auth/email/attach/confirm", middleware.RateLimit("admin_account_attach_confirm", 10, time.Minute), adminAccountEmail.AttachConfirm)
 			protected.POST("/change-password", adminAuth.ChangePassword)
 			adminMCP := NewAdminMCPServer(router)
 			protected.POST("/mcp", adminMCP.Handle)

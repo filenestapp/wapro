@@ -189,3 +189,46 @@ func (h *AuthHandler) writeAccountEmailResult(c *gin.Context, status *services.A
 	}
 	response.Success(c, status)
 }
+
+// AttachEmailRequest is the body of POST /api/auth/email/attach/send-code and /confirm.
+type AttachEmailRequest struct {
+	Email  string `json:"email" binding:"required"`
+	Code   string `json:"code"`
+	Locale string `json:"locale"`
+}
+
+// SendAttachEmailCode handles POST /api/auth/email/attach/send-code (issue #72).
+func (h *AuthHandler) SendAttachEmailCode(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	var req AttachEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	err := h.auth.SendAttachEmailCode(c.Request.Context(),
+		services.AttachPrincipal{TenantID: user.TenantID, UserID: user.ID}, req.Email, req.Locale)
+	if err != nil {
+		h.writeAccountEmailResult(c, nil, err)
+		return
+	}
+	response.Success(c, gin.H{"sent": true})
+}
+
+// ConfirmAttachEmail handles POST /api/auth/email/attach/confirm (issue #72).
+func (h *AuthHandler) ConfirmAttachEmail(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	var req AttachEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	status, err := h.auth.AttachAccountEmail(c.Request.Context(),
+		services.AttachPrincipal{TenantID: user.TenantID, UserID: user.ID}, req.Email, req.Code)
+	h.writeAccountEmailResult(c, status, err)
+}

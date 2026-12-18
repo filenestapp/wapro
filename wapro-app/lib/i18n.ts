@@ -193,6 +193,24 @@ const i18n = i18next
 
           // Language switcher
           'language.switch': '切换界面语言',
+
+          // Account email (contract §4.1 item 10)
+          "accountEmail.verifyTitle": "验证账户邮箱",
+          "accountEmail.bindTitle": "绑定账户邮箱",
+          "accountEmail.verifyIntro": "请验证工作区的账户邮箱（{{email}}），才能继续使用付费功能。我们会向该邮箱发送 6 位验证码。",
+          "accountEmail.bindIntro": "这个工作区还没有账户邮箱。请绑定一个邮箱，并用我们发送的验证码确认，这样可以找回账户并继续使用付费功能。",
+          "accountEmail.verifySubmit": "验证邮箱",
+          "accountEmail.bindSubmit": "绑定并验证邮箱",
+          "accountEmail.bindPasswordHint": "以后要用这个邮箱登录，请通过「忘记密码」设置密码。",
+          "accountEmail.verified": "账户邮箱 {{email}} 已验证。",
+          "accountEmail.codeSent": "如果该邮箱可以收信，验证码已发出，请查收。",
+          "accountEmail.loading": "加载中…",
+          "accountEmail.close": "关闭",
+          "accountEmail.retry": "重试",
+          "auth.error.INVALID_EMAIL": "请输入有效的邮箱地址。",
+          "auth.error.EMAIL_IN_USE": "该邮箱已被另一个 WAPro 账号使用。",
+          "auth.error.ACCOUNT_EMAIL_EXISTS": "这个工作区已经有账户邮箱了。",
+          "auth.error.ATTACH_REQUIRES_ADMIN": "请让工作区管理员在 WAPro 管理后台绑定账户邮箱。",
         },
       },
       en: {
@@ -381,6 +399,24 @@ const i18n = i18next
 
           // Language switcher
           'language.switch': 'Switch language',
+
+          // Account email (contract §4.1 item 10)
+          "accountEmail.verifyTitle": "Verify your account email",
+          "accountEmail.bindTitle": "Add an account email",
+          "accountEmail.verifyIntro": "Verify the workspace's account email ({{email}}) to keep using paid features. We send a 6-digit code to it.",
+          "accountEmail.bindIntro": "This workspace has no account email yet. Add one and confirm it with the code we send, so you can recover the account and keep using paid features.",
+          "accountEmail.verifySubmit": "Verify email",
+          "accountEmail.bindSubmit": "Add and verify email",
+          "accountEmail.bindPasswordHint": "To sign in with this email later, set a password with \"Forgot password\".",
+          "accountEmail.verified": "The account email {{email}} is verified.",
+          "accountEmail.codeSent": "If the address can receive it, a code is on its way. Check your inbox.",
+          "accountEmail.loading": "Loading…",
+          "accountEmail.close": "Close",
+          "accountEmail.retry": "Try again",
+          "auth.error.INVALID_EMAIL": "Enter a valid email address.",
+          "auth.error.EMAIL_IN_USE": "This email is already used by another WAPro account.",
+          "auth.error.ACCOUNT_EMAIL_EXISTS": "This workspace already has an account email.",
+          "auth.error.ATTACH_REQUIRES_ADMIN": "Ask your workspace admin to add the account email in the WAPro Admin Portal.",
         },
       },
     },

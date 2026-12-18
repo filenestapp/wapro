@@ -1,6 +1,6 @@
 import type { WAContact } from '../types/whatsapp';
 import { debugLogger } from '../utils/debug';
-import { apiClient } from './apiClient';
+import { apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
 import { websocketService } from './websocketService';
 import { initializeWebSocketEvents } from './websocketEvents';
 import {
@@ -12,6 +12,7 @@ import {
 import {
   billingService,
   cacheSubscriptionSnapshot,
+  emailVerificationGeneration,
   getValidOfflineEntitlementLease,
   type SubscriptionSnapshot,
 } from './billingService';
@@ -179,6 +180,20 @@ interface AuthServiceState {
   boundHandleNetworkOnline: EventListener | null;
   boundHandleNetworkOffline: EventListener | null;
   boundHandleTokenRefreshed: EventListener | null;
+}
+
+export interface AccountEmailStatus {
+  emailHint: string;
+  emailVerified: boolean;
+  verificationRequired: boolean;
+}
+
+function requireAccountEmailStatus(data: AccountEmailStatus | undefined | null, mustBeVerified = false): AccountEmailStatus {
+  if (!data || typeof data.emailVerified !== 'boolean' || typeof data.emailHint !== 'string' ||
+      typeof data.verificationRequired !== 'boolean' || (mustBeVerified && !data.emailVerified)) {
+    throw new Error('Unexpected account email response');
+  }
+  return data;
 }
 
 export const authService = {
@@ -387,6 +402,64 @@ export const authService = {
     return data;
   },
 
+  // Account email verification of the signed-in workspace (contract §4.1 item 10).
+  async getAccountEmailStatus(): Promise<AccountEmailStatus> {
+    const response = await apiClient.request<AccountEmailStatus>('/auth/email/verification', {
+      method: 'GET',
+      skipWebSocket: true,
+      // The dialog shows these errors itself.
+      suppressErrorToast: true,
+    });
+    return requireAccountEmailStatus(response.data);
+  },
+
+  async sendAccountVerificationCode(locale?: string): Promise<AccountEmailStatus> {
+    const response = await apiClient.request<AccountEmailStatus, { locale?: string }>('/auth/email/verification/send-code', {
+      method: 'POST',
+      body: { locale },
+      skipWebSocket: true,
+      // The dialog shows these errors itself.
+      suppressErrorToast: true,
+    });
+    return requireAccountEmailStatus(response.data);
+  },
+
+  async confirmAccountVerification(code: string): Promise<AccountEmailStatus> {
+    const response = await apiClient.request<AccountEmailStatus, { code: string }>('/auth/email/verification/confirm', {
+      method: 'POST',
+      body: { code },
+      skipWebSocket: true,
+      // The dialog shows these errors itself.
+      suppressErrorToast: true,
+    });
+    return requireAccountEmailStatus(response.data, true);
+  },
+
+  // Binds an account email to a workspace that has none (contract §4.1 item 10, #72).
+  async sendAttachEmailCode(email: string, locale?: string): Promise<void> {
+    const response = await apiClient.request<{ sent: boolean }, { email: string; locale?: string }>('/auth/email/attach/send-code', {
+      method: 'POST',
+      body: { email, locale },
+      skipWebSocket: true,
+      // The dialog shows these errors itself.
+      suppressErrorToast: true,
+    });
+    if (response.data?.sent !== true) {
+      throw new Error('Unexpected send-code response');
+    }
+  },
+
+  async confirmAttachEmail(email: string, code: string): Promise<AccountEmailStatus> {
+    const response = await apiClient.request<AccountEmailStatus, { email: string; code: string }>('/auth/email/attach/confirm', {
+      method: 'POST',
+      body: { email, code },
+      skipWebSocket: true,
+      // The dialog shows these errors itself.
+      suppressErrorToast: true,
+    });
+    return requireAccountEmailStatus(response.data, true);
+  },
+
   // Sets a new password with a `reset_password` code (contract §4.1 item 7). Does not sign in.
   async resetPassword(payload: { email: string; code: string; newPassword: string }): Promise<void> {
     const response = await apiClient.request<{ reset: boolean }, typeof payload>('/auth/password/reset', {
@@ -568,7 +641,12 @@ export const authService = {
     }
 
     try {
+      const generation = emailVerificationGeneration();
       const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
+      if (generation !== emailVerificationGeneration()) {
+        // The verification state changed meanwhile; this reply is from before it.
+        return this._state.lastPermissions || this.getDefaultPermissionSet();
+      }
       const permissions = normalizeExtensionPermissions(response.data);
       this._state.isOnline = true;
       this._emitPermissionsUpdated(permissions);
@@ -755,3 +833,13 @@ export const authService = {
 apiClient.setSignedInCheck(() => authService.isAuthenticated());
 
 export type { IdentifyUserResponse };
+
+// Contract §4.1 item 10: a request refused until the account email is verified switches the
+// panel's permissions to Free at once (billingService drops the offline lease on the same event).
+if (typeof window !== 'undefined') {
+  window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, () => {
+    if (authService.isAuthenticated()) {
+      authService._emitPermissionsUpdated(authService.getDefaultPermissionSet());
+    }
+  });
+}

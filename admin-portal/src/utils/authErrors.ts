@@ -20,6 +20,11 @@ const AUTH_ERROR_MESSAGES: Record<string, { id: string; defaultMessage: string }
   NO_ADMIN_ACCESS: { id: 'auth.error.NO_ADMIN_ACCESS', defaultMessage: 'This Google account has no Admin Portal access.' },
   ACCOUNT_INACTIVE: { id: 'auth.error.ACCOUNT_INACTIVE', defaultMessage: 'This account or workspace is inactive.' },
   INVALID_PURPOSE: { id: 'auth.error.INVALID_PURPOSE', defaultMessage: 'This verification request is not supported.' },
+  INVALID_EMAIL: { id: 'auth.error.INVALID_EMAIL', defaultMessage: 'Enter a valid email address.' },
+  EMAIL_IN_USE: { id: 'auth.error.EMAIL_IN_USE', defaultMessage: 'This email is already used by another WAPro account.' },
+  ACCOUNT_EMAIL_EXISTS: { id: 'auth.error.ACCOUNT_EMAIL_EXISTS', defaultMessage: 'This workspace already has an account email.' },
+  NO_ACCOUNT_EMAIL: { id: 'auth.error.NO_ACCOUNT_EMAIL', defaultMessage: 'This workspace has no account email yet.' },
+  ATTACH_REQUIRES_ADMIN: { id: 'auth.error.ATTACH_REQUIRES_ADMIN', defaultMessage: 'Only a workspace admin can add the account email.' },
   UNEXPECTED_RESPONSE: { id: 'auth.error.UNEXPECTED_RESPONSE', defaultMessage: 'The server returned an unexpected response. Please try again later.' },
 };
 
