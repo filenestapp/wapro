@@ -9,7 +9,7 @@ PARENT_DIR="$(dirname "$ROOT_DIR")"
 
 slot_dir() {
   case "$1" in
-    main|antigravity) echo "$ROOT_DIR" ;;
+    main|antigravity) git -C "$ROOT_DIR" worktree list --porcelain | sed -n '1s/^worktree //p' ;;
     claude) echo "$PARENT_DIR/wapro-slot-claude" ;;
     codex)  echo "$PARENT_DIR/wapro-slot-codex" ;;
     zcode)  echo "$PARENT_DIR/wapro-slot-zcode" ;;
@@ -21,12 +21,11 @@ slot_dir() {
 }
 
 default_base_ref() {
-  if git -C "$ROOT_DIR" show-ref --verify --quiet refs/heads/main; then
-    echo "main"
-  elif git -C "$ROOT_DIR" show-ref --verify --quiet refs/remotes/origin/main; then
+  # A different slot may have a stale local main checked out.
+  if git -C "$ROOT_DIR" show-ref --verify --quiet refs/remotes/origin/main; then
     echo "origin/main"
   else
-    git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD
+    echo "main"
   fi
 }
 
@@ -45,8 +44,26 @@ cmd_init() {
     echo "  [ok]   $slot -> $dir"
   done
 
-  git -C "$ROOT_DIR" worktree prune
   cmd_status
+}
+
+require_clean_slot() {
+  local dir="$1" status common target
+  if [ ! -e "$dir/.git" ]; then
+    echo "Error: $dir is not initialized." >&2
+    exit 1
+  fi
+  common="$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-common-dir)"
+  target="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)"
+  if [ "$common" != "$target" ]; then
+    echo "Error: $dir belongs to a different repository." >&2
+    exit 1
+  fi
+  status="$(git -C "$dir" status --porcelain --untracked-files=all)"
+  if [ -n "$status" ]; then
+    echo "Error: $dir has uncommitted changes. Preserve them before switching." >&2
+    exit 1
+  fi
 }
 
 cmd_start() {
@@ -80,84 +97,37 @@ cmd_start() {
 
   local dir
   dir="$(slot_dir "$slot")"
-  if [ ! -e "$dir/.git" ]; then
-    echo "Error: slot '$slot' ($dir) is not initialized. Run '$0 init' first." >&2
-    exit 1
-  fi
-
-  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
-    echo "Error: slot '$slot' ($dir) has uncommitted changes. Commit, stash, or clean before starting a new Issue." >&2
-    exit 1
-  fi
-
+  require_clean_slot "$dir"
   local base_ref
   base_ref="$(default_base_ref)"
   local branch="${branch_type}/issue-${issue_num}-${clean_slug}"
 
+  local current
+  current="$(git -C "$dir" symbolic-ref -q --short HEAD || true)"
+  if [ -n "$current" ] && [ "$current" != main ] && [ "$current" != "$branch" ]; then
+    echo "Error: $slot still holds $current. Confirm release before resetting that slot." >&2
+    exit 1
+  fi
   if git -C "$dir" show-ref --verify --quiet "refs/heads/$branch"; then
-    git -C "$dir" checkout "$branch"
+    git -C "$dir" checkout --no-overwrite-ignore "$branch"
     echo "Checked out existing branch '$branch' in $dir"
   else
-    git -C "$dir" checkout -b "$branch" "$base_ref"
+    git -C "$dir" checkout --no-overwrite-ignore --no-track -b "$branch" "$base_ref"
     echo "Created branch '$branch' from '$base_ref' in $dir"
   fi
 }
 
-reset_one_slot() {
-  local slot="$1"
-  local force="${2:-}"
-  local dir
-  dir="$(slot_dir "$slot")"
-  if [ ! -e "$dir/.git" ]; then
-    echo "  [skip] $slot -> not initialized"
-    return
-  fi
-
-  if [ "$force" != "--force" ] && [ -n "$(git -C "$dir" status --porcelain)" ]; then
-    echo "Error: slot '$slot' ($dir) has uncommitted changes. Re-run with --force to discard." >&2
-    exit 1
-  fi
-
-  if [ "$force" = "--force" ]; then
-    git -C "$dir" reset --hard HEAD
-    git -C "$dir" clean -fd
-  fi
-
-  local base_ref
-  base_ref="$(default_base_ref)"
-  git -C "$dir" checkout --detach "$base_ref"
-  echo "  [reset] $slot -> detached at $base_ref"
-}
-
 cmd_reset() {
-  local target="${1:-}"
-  local force="${2:-}"
-  if [ -z "$target" ]; then
-    echo "Usage: $0 reset <claude|codex|zcode|all> [--force]" >&2
+  if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 reset <main|claude|codex|zcode>" >&2
     exit 1
   fi
-
-  if [ "$target" = "all" ]; then
-    for slot in claude codex zcode; do
-      reset_one_slot "$slot" "$force"
-    done
-  else
-    reset_one_slot "$target" "$force"
-  fi
-
-  local base_ref
+  local slot="$1" dir base_ref
+  dir="$(slot_dir "$slot")"
+  require_clean_slot "$dir"
   base_ref="$(default_base_ref)"
-  local merged_branches
-  merged_branches="$(git -C "$ROOT_DIR" branch --merged "$base_ref" --list '*/issue-*' | sed 's/^[*+ ]*//')"
-  if [ -n "$merged_branches" ]; then
-    while IFS= read -r b; do
-      [ -n "$b" ] || continue
-      if git -C "$ROOT_DIR" branch -d "$b" >/dev/null 2>&1; then
-        echo "  [pruned branch] $b"
-      fi
-    done <<< "$merged_branches"
-  fi
-  git -C "$ROOT_DIR" worktree prune
+  git -C "$dir" checkout --no-overwrite-ignore --detach "$base_ref"
+  echo "  [reset] $slot -> detached at $base_ref (all branches retained)"
 }
 
 cmd_status() {
@@ -169,10 +139,10 @@ cmd_status() {
   branch_count="$(git -C "$ROOT_DIR" branch --list | wc -l | tr -d ' ')"
   echo "Worktrees: $wt_count / 4 max | Local branches: $branch_count"
   if [ "$wt_count" -gt 4 ]; then
-    echo "WARNING: More than 4 worktrees detected! Clean up extra worktrees to prevent sprawl." >&2
+    echo "WARNING: More than 4 worktrees detected! Check ownership before any cleanup." >&2
   fi
   if [ "$branch_count" -gt 6 ]; then
-    echo "WARNING: More than 6 local branches detected! Merge/reset finished slots." >&2
+    echo "WARNING: More than 6 local branches detected! Check branch ownership and approvals." >&2
   fi
 }
 
@@ -188,7 +158,7 @@ WAPro Fixed-Slot Worktree Pool
 Commands:
   ./scripts/worktree-pool.sh init [base-ref]
   ./scripts/worktree-pool.sh start <main|claude|codex|zcode> <issue-number> <slug> [feat|fix|chore|docs|test]
-  ./scripts/worktree-pool.sh reset <claude|codex|zcode|all> [--force]
+  ./scripts/worktree-pool.sh reset <main|claude|codex|zcode>
   ./scripts/worktree-pool.sh status
 EOF
     exit 1

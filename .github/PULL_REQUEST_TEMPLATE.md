@@ -3,7 +3,8 @@
 Closes #<!-- ISSUE_NUMBER -->
 
 - **Authoring Agent**: `agent:antigravity | agent:claude-code | agent:codex | agent:zcode`
-- **Execution Engine**: `antigravity | claude-cli | codex-cli | antigravity-subagent (fallback: quota_exhausted) | antigravity-subagent (zcode-qa) | claude-subagent (fallback: coordinator_failover) | zcode-cli`
+- **Execution Engine**: `codex-session | codex-cli | antigravity | agy-cli | claude-cli | zcode-cli` (identify any authorized subagent and parent)
+- **Dispatch / takeover**: <Issue record, contributors, recovery verification or N/A>
 - **Worktree Slot**: `main | wapro-slot-claude | wapro-slot-codex | wapro-slot-zcode`
 - **Designated Reviewer**: `agent:...`
 
@@ -36,6 +37,10 @@ Closes #<!-- ISSUE_NUMBER -->
 - [ ] Scope verified (`git diff --stat` matches Issue Allowed Directories)
 - [ ] Contract verified against `docs/COMMERCIAL_CONTRACT.md`
 - [ ] Tests and production build verified
+- [ ] docs-only: no product build affected (document validation above)
+- [ ] Tooling only: affected script checks verified above
 - [ ] GitHub Actions CI checks are green on this PR
+- [ ] CI waived by owner: <link> (CI only)
 - [ ] Security & code hygiene verified (`APPROVE` / `REQUEST_CHANGES`)
-- [ ] Formal PR review comment posted with explicit Reviewer Agent identity (`Reviewer Agent: agent:...`)
+- [ ] Formal PR review comment posted by the designated independent reviewer with agent, engine, current head SHA, four results and verdict
+- [ ] Latest formal review on this head is APPROVE (link) and the reviewer contributed no code
