@@ -29,9 +29,7 @@ const dataIdMessageNode = {
   getAttribute(name) {
     return name === 'data-id' ? 'false_chat_msg' : null;
   },
-  querySelector() {
-    return null;
-  },
+  querySelectorAll() { return []; },
 };
 
 const nestedDataIdMessageNode = {
@@ -51,9 +49,7 @@ const dataIdMessageWithText = {
   getAttribute(name) {
     return name === 'data-id' ? 'false_chat_msg_with_text' : null;
   },
-  querySelector() {
-    return null;
-  }
+  querySelectorAll() { return []; }
 };
 
 const msgContainerDiv = { className: 'msg-container-div' };
@@ -62,10 +58,8 @@ const dataIdMessageWithMsgContainer = {
   getAttribute(name) {
     return name === 'data-id' ? 'false_chat_msg_with_container' : null;
   },
-  querySelector(selector) {
-    return selector === 'div[data-testid="msg-container"]'
-      ? msgContainerDiv
-      : null;
+  querySelectorAll(selector) {
+    return selector === '[data-testid="msg-container"]' ? [msgContainerDiv] : [];
   }
 };
 
@@ -113,14 +107,8 @@ const outerDataIdWrapperWithNestedMessage = {
   getAttribute(name) {
     return name === 'data-id' ? 'false_outer_wrapper' : null;
   },
-  querySelector(selector) {
-    if (selector === '[data-id], [data-message-id]') {
-      return nestedInnerDataId;
-    }
-    if (selector === 'div[data-testid="msg-container"]') {
-      return nestedInnerMsgContainer;
-    }
-    return null;
+  querySelectorAll(selector) {
+    return selector === '[data-testid="msg-container"]' ? [nestedInnerMsgContainer] : [];
   },
 };
 
@@ -138,20 +126,20 @@ assert.deepEqual(
 
 assert.equal(
   findMessageFunctionInsertionPoint(dataIdMessageNode),
-  dataIdMessageNode,
-  'message nodes with data-id but without message-in/out classes should be insertion points'
+  null,
+  'a bare message ID must wait for the bubble'
 );
 
 assert.equal(
   findMessageFunctionInsertionPoint(nestedDataIdMessageNode),
-  dataIdMessageNode,
-  'wrappers should use nested data-id message nodes when message-in/out classes are absent'
+  null,
+  'a wrapper must wait for a nested bubble'
 );
 
 assert.equal(
   findMessageFunctionInsertionPoint(dataIdMessageWithText),
-  dataIdMessageWithText,
-  'data-id messages should append functions as the final child of the message node'
+  null,
+  'a row without a stable bubble must not receive controls'
 );
 
 assert.equal(
@@ -162,8 +150,8 @@ assert.equal(
 
 assert.equal(
   findMessageFunctionInsertionPoint(messageClassWrapperWithNestedDataId),
-  dataIdMessageWithText,
-  'data-id matching should take priority over message-in/out wrapper classes'
+  null,
+  'the nested ID must wait for its own bubble'
 );
 
 assert.equal(

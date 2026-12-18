@@ -33,13 +33,17 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     }
 
     if (chatId === this.currentActiveChatId) {
-      // Same chat, possibly with edited tags or contract date: refresh the strip only.
+      // A same-chat refresh can follow a replacement of the conversation pane.
       if (!this.activationTimer) {
         ChatStripUI.getInstance().mount(chatId, customData);
+        if (!this.ChatMessageObserverUI?.isObserving()) {
+          this.ChatMessageObserverUI?.initializeChatMessageObserver();
+        }
       }
       return;
     }
 
+    this.ChatMessageObserverUI?.disconnect();
     this.currentActiveChatId = chatId;
     this.handleChatActivation(chatId, customData, contactInfo);
   };

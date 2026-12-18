@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { shouldInjectMessageFunctions } from './MessageFunctionInjectionState.mjs';
 
 const elementWithButtons = {
-  querySelector(selector) {
-    return selector === '.wa-plus-message-functions' ? {} : null;
+  querySelectorAll(selector) {
+    return selector === '.wa-plus-message-functions' ? [{ closest: () => this }] : [];
   },
 };
 
 const elementWithoutButtons = {
-  querySelector() {
-    return null;
+  querySelectorAll() {
+    return [];
   },
 };
 

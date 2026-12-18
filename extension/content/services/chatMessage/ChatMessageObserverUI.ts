@@ -5,6 +5,7 @@ import { CustomData, WorkflowContext, ChatMessage } from '../../../src/types/wha
 import { TranslateService } from '../TranslateService';
 import { contentI18n, t } from '../i18nService';
 import { ensureWAProThemeInjected } from '../../utils/style';
+import { ensureWAProUI } from '../../utils/waProUI';
 import { toast } from '../../utils/toastUtils';
 import { TranslationCacheService } from '../TranslationCacheService';
 import { PermissionService } from '../PermissionService';
@@ -19,7 +20,7 @@ import { ExecutionTipManager } from './managers/ExecutionTipManager';
 import { TranslationUIManager } from './managers/TranslationUIManager';
 import { MessageTextExtractor } from './utils/MessageTextExtractor';
 import { MediaAttachmentExtractor } from './utils/MediaAttachmentExtractor';
-import { shouldInjectMessageFunctions } from './utils/MessageFunctionInjectionState.mjs';
+import { messageHasFunctionButtons, shouldInjectMessageFunctions } from './utils/MessageFunctionInjectionState.mjs';
 import {
   findMessageLikeAncestor,
   isMessageLikeElement,
@@ -52,7 +53,7 @@ function messageActionLabel(name: string): string {
 }
 
 /**
- * Outgoing messages put the action bar on the right, incoming on the left.
+ * Place controls in the free space to the left of outgoing messages and right of incoming ones.
  * Current WhatsApp builds mark neither the classes nor the id, so the bubble's
  * position within its row decides when the old markers are missing.
  */
@@ -78,6 +79,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   private readonly MESSAGE_VISIBILITY_MARGIN = 1000;
   private customData?: CustomData;
   private chatObserver?: MutationObserver;
+  private observedRoot?: HTMLElement;
+  private listenerAbort?: AbortController;
   private isFirstOpenChat: boolean = false;
   private debounceTimer: NodeJS.Timeout | null = null;
   private refreshRetryTimers: NodeJS.Timeout[] = [];
@@ -241,15 +244,18 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // debugLogger.log('Updating message functions');
 
+      const observer = this.chatObserver;
       const messages = this.getCandidateMessages(container);
       const scrollAnchor = this.captureScrollAnchor(container, messages);
       let processedCount = 0;
       let skippedCount = 0;
       for (const messageElement of messages) {
+        if (observer !== this.chatObserver) return;
         const rawId = messageElement.getAttribute('data-id') || messageElement.getAttribute('data-message-id');
         if (rawId) {
           this.removeStaleMessageFunctions(messageElement, rawId);
           const messageId = await this.idMappingService.resolveCached(rawId);
+          if (observer !== this.chatObserver) return;
 
           // WhatsApp virtualizes/rebuilds message DOM during scroll. A raw id can be
           // processed while the current DOM node no longer contains our buttons.
@@ -364,6 +370,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   private removeStaleMessageFunctions(messageElement: HTMLElement, rawId: string): void {
     const insertionPoint = this.findInsertionPoint(messageElement);
     messageElement.querySelectorAll('.wa-plus-message-functions').forEach((functionsContainer) => {
+      if (functionsContainer.closest('[data-id], [data-message-id]') !== messageElement) return;
       const storedRawId = functionsContainer.getAttribute('data-wa-plus-raw-id');
       const belongsToAnotherMessage = Boolean(storedRawId && storedRawId !== rawId);
       const isOutsideStableBubble = Boolean(
@@ -416,8 +423,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     rawId: string,
   ): Promise<boolean> {
     try {
-      // Check if buttons already exist (double protection with cache)
-      if (messageElement.querySelector('.wa-plus-message-functions')) {
+      const observer = this.chatObserver;
+      if (messageHasFunctionButtons(messageElement)) {
         return false; // Already processed
       }
       // debugLogger.log('Adding function buttons to message', messageId,messageElement);
@@ -444,7 +451,9 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       functionsContainer.appendChild(plusButton);
 
       // WhatsApp can recycle a row while the async icon creation is in progress.
-      if (!messageElement.isConnected || functionsContainer.children.length === 0) {
+      const currentId = messageElement.getAttribute('data-id') || messageElement.getAttribute('data-message-id');
+      if (observer !== this.chatObserver || currentId !== rawId || !messageElement.isConnected ||
+          !PermissionService.getInstance().has('messageFunctions')) {
         return false;
       }
 
@@ -455,7 +464,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       }
 
       // A concurrent render can have restored the controls while this task awaited icons.
-      if (messageElement.querySelector('.wa-plus-message-functions')) {
+      if (messageHasFunctionButtons(messageElement)) {
         return false;
       }
 
@@ -466,7 +475,18 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // WhatsApp re-renders its own elements' classes, so the side is marked on our bar.
       functionsContainer.dataset.side = isOutgoingMessage(messageElement, insertionPoint, rawId) ? 'out' : 'in';
+      // A recycled row can change ID before the mutation debounce runs.
+      functionsContainer.addEventListener('click', (event) => {
+        const id = messageElement.getAttribute('data-id') || messageElement.getAttribute('data-message-id');
+        if (this.chatObserver !== observer || id !== rawId || !PermissionService.getInstance().has('messageFunctions')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      }, true);
       insertionPoint.appendChild(functionsContainer);
+      if (this.observedRoot && messageElement.matches(':hover')) {
+        this.positionActions(this.observedRoot, messageElement);
+      }
       return true;
     } catch (error) {
       debugLogger.error('Error adding function buttons to message:', error);
@@ -1711,29 +1731,102 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
 
 
-  // Initialize chat message observer with debouncing
+  // Position on demand. Long bubbles may leave less room than the toolbar plus
+  // WhatsApp's reaction slot. In that case keep the controls next to the text
+  // vertically, inside the visible chat area.
+  private positionActions(container: HTMLElement, target: EventTarget | null): void {
+    if (!(target instanceof Element)) return;
+    const row = target.closest<HTMLElement>('[data-id], [data-message-id]');
+    if (!row) return;
+    const bubble = this.findInsertionPoint(row);
+    const bar = bubble?.querySelector<HTMLElement>(':scope > .wa-plus-message-functions');
+    if (!bubble || !bar) return;
+    const bounds = container.getBoundingClientRect();
+    const left = Math.max(0, bounds.left) + 4;
+    const right = Math.min(window.innerWidth, bounds.right) - 4;
+    const box = bubble.getBoundingClientRect();
+    bar.style.maxWidth = `${Math.max(36, right - left)}px`;
+    const width = bar.offsetWidth;
+    const height = bar.offsetHeight;
+    const outgoing = bar.dataset.side === 'out';
+    const side = outgoing ? box.left - 44 - width : box.right + 44;
+    const fits = side >= left && side + width <= right;
+    const x = fits ? side : Math.max(left, Math.min(right - width, outgoing ? box.right - width : box.left));
+    const top = Math.max(0, bounds.top) + 2;
+    const bottom = Math.min(window.innerHeight, bounds.bottom) - height - 2;
+    const y = fits ? box.top : box.top - height >= top ? box.top - height : box.bottom;
+    // A clipped row can cut off even a correctly placed bar. Escape its
+    // overflow without changing the host's clipping or native reaction area.
+    let clipped = false;
+    for (let node: HTMLElement | null = bubble; node && node !== container; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+        clipped = true;
+        break;
+      }
+    }
+    bar.style.position = clipped ? 'fixed' : 'absolute';
+    // Read the origin of the actual containing block, including static bubbles.
+    bar.style.inset = '0 auto auto 0';
+    const origin = bar.getBoundingClientRect();
+    bar.style.left = `${x - origin.left}px`;
+    bar.style.top = `${Math.max(top, Math.min(y, bottom)) - origin.top}px`;
+  }
+
   public initializeChatMessageObserver(): void {
     try {
-      // Disconnect existing observer
-      if (this.chatObserver) {
-        this.chatObserver.disconnect();
-      }
-
-      // Find chat container
-      const chatContainer = getChatContainer();
+      this.disconnect();
+      ensureWAProUI();
+      const chatContainer = document.querySelector<HTMLElement>('#main [data-testid="conversation-panel-messages"]')
+        || getChatContainer() || document.querySelector<HTMLElement>('#main .copyable-area');
       if (!chatContainer) {
-        debugLogger.log('Chat container not found');
+        // Only watch for a mount until the conversation exists. Never poll or
+        // run a full message scan on unrelated body mutations.
+        const pending = new MutationObserver(() => {
+          if (pending === this.chatObserver && document.querySelector('#main .copyable-area, #main [data-testid="conversation-panel-messages"]')) {
+            this.initializeChatMessageObserver();
+          }
+        });
+        this.chatObserver = pending;
+        pending.observe(document.body, { childList: true, subtree: true });
         return;
       }
+      this.observedRoot = chatContainer;
+      this.listenerAbort = new AbortController();
+      const options = { signal: this.listenerAbort.signal };
+      const position = (event: Event) => {
+        if (event.target instanceof Element && !isWAPlusMessageFunctionElement(event.target) && event.type === 'pointerover') {
+          const row = findMessageLikeAncestor(event.target);
+          if (row && !messageHasFunctionButtons(row) && PermissionService.getInstance().has('messageFunctions')) {
+            this.pendingMessageCandidates.add(row);
+            void this.queueMessageFunctionsUpdate(chatContainer);
+          }
+        }
+        this.positionActions(chatContainer, event.target);
+      };
+      chatContainer.addEventListener('pointerover', position, options);
+      chatContainer.addEventListener('focusin', position, options);
+      const reposition = () => {
+        const target = chatContainer.querySelector('.wa-plus-message-functions:has(:focus-visible)')
+          || chatContainer.querySelector('[data-id]:hover, [data-message-id]:hover');
+        if (target) this.positionActions(chatContainer, target);
+      };
+      window.addEventListener('resize', reposition, options);
+      chatContainer.addEventListener('scroll', reposition, { ...options, passive: true, capture: true });
 
       debugLogger.log('Initializing chat message observer');
 
       // Create observer with debouncing
       const chatObserver = new MutationObserver((mutations) => {
+        if (!chatContainer.isConnected) {
+          this.initializeChatMessageObserver();
+          return;
+        }
         let shouldUpdate = false;
         const removedMessageIds = new Set<string>();
 
         for (const mutation of mutations) {
+          if (!chatContainer.contains(mutation.target)) continue;
           if (mutation.type === 'childList') {
             if (mutation.removedNodes.length > 0) {
               const mutationTarget = mutation.target instanceof HTMLElement ? mutation.target : null;
@@ -1803,10 +1896,17 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         attributeFilter: ['data-id', 'data-message-id', 'data-testid'],
       });
 
+      // The host can replace an entire pane without changing the chat ID.
+      // Observe only direct child changes on the path to the chat, not other subtrees.
+      for (let parent = chatContainer.parentElement; parent; parent = parent.parentElement) {
+        chatObserver.observe(parent, { childList: true });
+      }
+
       // Initial update
       this.initialUpdateTimer = setTimeout(async () => {
         this.initialUpdateTimer = null;
         await this.queueMessageFunctionsUpdate(chatContainer);
+        if (this.chatObserver !== chatObserver) return;
         this.scheduleSettledMessageFunctionRefresh(chatContainer);
         if (this.isFirstOpenChat) {
           scrollChatToBottom(chatContainer);
@@ -1850,10 +1950,14 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   // Disconnect the observer
   public disconnect(): void {
+    this.listenerAbort?.abort();
+    this.listenerAbort = undefined;
     if (this.chatObserver) {
       this.chatObserver.disconnect();
       this.chatObserver = undefined;
     }
+    this.observedRoot?.querySelectorAll('.wa-plus-message-functions').forEach((bar) => bar.remove());
+    this.observedRoot = undefined;
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -1870,6 +1974,6 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   // Check if observer is active
   public isObserving(): boolean {
-    return this.chatObserver !== undefined;
+    return !!this.chatObserver && (!this.observedRoot || this.observedRoot.isConnected);
   }
 }

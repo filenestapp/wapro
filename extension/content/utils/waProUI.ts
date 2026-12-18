@@ -337,21 +337,23 @@ html[data-wa-pro-theme="dark"] {
   border: 1px solid var(--wapro-border);
   box-shadow: var(--wapro-shadow);
   opacity: 0;
-  visibility: hidden;
+  width: max-content;
+  box-sizing: border-box;
   pointer-events: none;
-  transition: opacity .12s ease, visibility .12s;
-  flex-wrap: nowrap;
+  /* Allow the pointer to cross the reaction gap without covering the native button. */
+  transition: opacity .08s ease .10s, pointer-events 0s .10s allow-discrete;
+  flex-wrap: wrap;
 }
-/* Beside the bubble, on the empty side, past WhatsApp's own reaction button.
-   The bubble (msg-container) is position: relative in WhatsApp's own styles. */
-.wa-plus-message-functions[data-side="out"] { right: calc(100% + 44px); }
-.wa-plus-message-functions[data-side="in"] { left: calc(100% + 44px); }
+/* The observer measures the available space on hover and focus. Park hidden
+   controls at their origin so they never widen the chat's scroll area. */
+.wa-plus-message-functions:not([style]) { left: 0; max-width: 100%; }
 [data-id]:hover .wa-plus-message-functions,
+[data-message-id]:hover .wa-plus-message-functions,
 .wa-plus-message-functions:hover,
-.wa-plus-message-functions:focus-within,
+.wa-plus-message-functions:has(:focus-visible),
 .wa-plus-message-functions:has(button:disabled) {
   opacity: 1;
-  visibility: visible;
+  transition-delay: 0s;
   pointer-events: auto;
 }
 .wa-plus-message-functions .wa-plus-function-btn {

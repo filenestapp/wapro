@@ -1,5 +1,7 @@
 export function messageHasFunctionButtons(messageElement) {
-  return !!messageElement?.querySelector?.('.wa-plus-message-functions');
+  return Array.from(messageElement.querySelectorAll('.wa-plus-message-functions')).some(
+    (bar) => bar.closest('[data-id], [data-message-id]') === messageElement,
+  );
 }
 
 export function shouldInjectMessageFunctions(rawId, processedMessages, messageElement) {
