@@ -11,6 +11,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
 
 type authTestUserRepo struct {
@@ -349,5 +350,59 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 	})
 	if err != ErrSeatLimitReached {
 		t.Fatalf("expected ErrSeatLimitReached on seat #4, got %v", err)
+	}
+}
+
+func (r *authTestUserRepo) UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch repositories.WhatsAppProfileUpdate) (*models.User, error) {
+	patch.ApplyTo(r.user)
+	return r.user, nil
+}
+
+func (r *multiSeatUserRepo) UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch repositories.WhatsAppProfileUpdate) (*models.User, error) {
+	u, err := r.FindByID(ctx, expected.ID)
+	if err != nil || u.TenantID != expected.TenantID || u.ExternalID != expected.ExternalID || u.CredentialVersion != expected.CredentialVersion {
+		return nil, gorm.ErrRecordNotFound
+	}
+	patch.ApplyTo(u)
+	return u, r.Update(ctx, u)
+}
+
+func TestBindFirstSeatAndRepeatKeepOmittedValues(t *testing.T) {
+	tenant := &models.Tenant{BaseModel: models.BaseModel{ID: 3}, IsActive: true}
+	owner := &models.User{BaseModel: models.BaseModel{ID: 9}, TenantID: 3, ExternalID: "acct:9", Email: "owner@example.test", EmailVerified: true, Status: "active", Phone: "keep", Role: "owner", Locale: "en"}
+	users := newMultiSeatUserRepo(owner)
+	service := NewAuthService(users, &fakeTenantRepo{tenants: map[uint]*models.Tenant{3: tenant}}, &authTestRoleRepo{}, t.Name(), time.Hour, time.Hour, 0)
+	for _, req := range []BindWhatsAppRequest{
+		{ExternalID: " seat ", DisplayName: " Person ", Phone: " ", ProfileImage: "image"},
+		{ExternalID: "seat", DisplayName: " "},
+	} {
+		got, err := service.BindWhatsAppAccount(context.Background(), owner.ID, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := got.User
+		if u.ID != owner.ID || u.ExternalID != "seat" || u.Phone != "keep" || u.DisplayName != "Person" || u.Locale != "en" || u.ProfileImage != "image" || u.Email != owner.Email || !u.EmailVerified || len(users.users) != 1 {
+			t.Fatal("binding must retain the same account, identity and omitted profile fields")
+		}
+	}
+}
+
+func TestIdentifyRefreshIsScopedToUnboundProfile(t *testing.T) {
+	bound := &models.User{BaseModel: models.BaseModel{ID: 9}, TenantID: 3, ExternalID: "seat", Status: "active", DisplayName: "Bound"}
+	users := newMultiSeatUserRepo(bound)
+	service := NewAuthService(users, nil, nil, t.Name(), time.Hour, time.Hour, 0)
+	first, err := service.IdentifyUser(context.Background(), IdentifyUserRequest{ExternalID: "seat", ProfileImage: "image"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.User.TenantID != 0 || first.User.ProfileImage != "image" || first.User.ID == bound.ID {
+		t.Fatal("expected an independent unbound profile")
+	}
+	second, err := service.IdentifyUser(context.Background(), IdentifyUserRequest{ExternalID: "seat", DisplayName: "Changed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.User.ID != first.User.ID || second.User.ProfileImage != "" || second.User.DisplayName != "Changed" || users.users[bound.ID].DisplayName != "Bound" {
+		t.Fatal("explicit legacy clears must only affect the unbound profile")
 	}
 }

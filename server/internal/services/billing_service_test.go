@@ -12,6 +12,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
 
 type fakeBillingRepo struct {
@@ -353,4 +354,8 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 	if canceledSnap.EffectivePlanCode != PlanCodeFree {
 		t.Fatalf("expected canceled expired subscription to revert to free, got %s", canceledSnap.EffectivePlanCode)
 	}
+}
+
+func (r *fakeUserRepo) UpdateWhatsAppProfile(context.Context, *models.User, repositories.WhatsAppProfileUpdate) (*models.User, error) {
+	return nil, gorm.ErrRecordNotFound
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -17,6 +18,7 @@ type UserRepository interface {
 	FindByID(ctx context.Context, id uint) (*models.User, error)
 	Create(ctx context.Context, user *models.User) error
 	Update(ctx context.Context, user *models.User) error
+	UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch WhatsAppProfileUpdate) (*models.User, error)
 	ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error)
 	CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error)
 }
@@ -81,6 +83,68 @@ var credentialColumns = []string{"password", "google_sub", "email_verified", "cr
 
 func (r *userRepository) Update(ctx context.Context, user *models.User) error {
 	return r.db.WithContext(ctx).Omit(credentialColumns...).Save(user).Error
+}
+
+// WhatsAppProfileUpdate distinguishes omitted fields from explicit clears.
+// Only the first bind of an account placeholder sets ClaimExternalID.
+type WhatsAppProfileUpdate struct {
+	DisplayName, Phone, Locale, ProfileImage *string
+	ClaimExternalID                          string
+}
+
+// ApplyTo returns the exact column list for the update. Never copy identity
+// fields from an earlier read into the current account.
+func (p WhatsAppProfileUpdate) ApplyTo(u *models.User) []string {
+	var columns []string
+	if p.DisplayName != nil {
+		u.DisplayName = *p.DisplayName
+		columns = append(columns, "display_name")
+	}
+	if p.Phone != nil {
+		u.Phone = *p.Phone
+		columns = append(columns, "phone")
+	}
+	if p.Locale != nil {
+		u.Locale = *p.Locale
+		columns = append(columns, "locale")
+	}
+	if p.ProfileImage != nil {
+		u.ProfileImage = *p.ProfileImage
+		columns = append(columns, "profile_image")
+	}
+	if p.ClaimExternalID != "" {
+		u.ExternalID = p.ClaimExternalID
+		columns = append(columns, "external_id")
+	}
+	return columns
+}
+
+func (r *userRepository) UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch WhatsAppProfileUpdate) (*models.User, error) {
+	var current models.User
+	err := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Transaction(func(tx *gorm.DB) error {
+		// Check the original identity under lock, including for a no-op rebind.
+		// MySQL can report zero changed rows for a successful idempotent update.
+		const scope = "id = ? AND tenant_id = ? AND status = ? AND external_id = ?"
+		args := []any{expected.ID, expected.TenantID, "active", expected.ExternalID}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(scope, args...).Take(&current).Error; err != nil {
+			return err
+		}
+		if current.ExternalID != expected.ExternalID || current.CredentialVersion != expected.CredentialVersion {
+			return gorm.ErrRecordNotFound
+		}
+		if patch.ClaimExternalID != "" && current.ExternalID != "" && !strings.HasPrefix(current.ExternalID, "acct:") {
+			return gorm.ErrRecordNotFound
+		}
+		columns := patch.ApplyTo(&current)
+		if len(columns) == 0 {
+			return nil
+		}
+		return tx.Model(&current).Where(scope, args...).Select(append(columns, "updated_at")).Updates(&current).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &current, nil
 }
 
 func (r *userRepository) ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error) {
