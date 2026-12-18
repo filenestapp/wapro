@@ -7,6 +7,7 @@ declare global {
   interface Window {
     __WAPRO_RUNTIME_CONFIG__?: {
       NEXT_PUBLIC_API_URL?: string;
+      NEXT_PUBLIC_GOOGLE_CLIENT_ID?: string;
     };
   }
 }
@@ -18,6 +19,47 @@ const getApiBaseUrl = () => {
 
   return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
 };
+
+/** Public Google OAuth web client ID; empty hides "Continue with Google". */
+export const getGoogleClientId = (): string => {
+  const runtime = typeof window !== 'undefined' ? window.__WAPRO_RUNTIME_CONFIG__ : undefined;
+  const value = runtime && 'NEXT_PUBLIC_GOOGLE_CLIENT_ID' in runtime
+    ? runtime.NEXT_PUBLIC_GOOGLE_CLIENT_ID
+    : process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  return (value || '').trim();
+};
+
+/** Account session from register, login and Google sign-in (contract §4.1 items 2, 3, 8). */
+export interface AccountAuthResult {
+  user: { id: number; externalId?: string; email?: string; displayName?: string; emailVerified?: boolean };
+  token: string;
+  expiresAt?: number;
+}
+
+// A WhatsApp id as the extension binds it (e.g. 6580001111@c.us, or an @lid / @s.whatsapp.net id).
+const WHATSAPP_ID = /^[0-9A-Za-z._:-]{3,64}@(c\.us|s\.whatsapp\.net|lid)$/;
+
+/** The payload of a JWT (base64url), or null. */
+const jwtPayload = (token: string): Record<string, unknown> | null => {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return null;
+    const part = parts[1];
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
+    const value = JSON.parse(atob(base64));
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Thrown when the account has no WhatsApp number connected yet (nothing to show in the app). */
+export class WhatsAppNotConnectedError extends Error {
+  constructor() {
+    super('WhatsApp is not connected to this account');
+    this.name = 'WhatsAppNotConnectedError';
+  }
+}
 
 export interface WaproResponse<T = any> {
   code: number | string;
@@ -36,6 +78,7 @@ export class ApiError extends Error {
   feature?: string;
   remaining?: number;
   limit?: number;
+  retryAfterSeconds?: number;
 
   constructor(
     message: string,
@@ -45,10 +88,12 @@ export class ApiError extends Error {
       feature?: string;
       remaining?: number;
       limit?: number;
+      retryAfterSeconds?: number;
     }
   ) {
     super(message);
     this.name = 'ApiError';
+    this.retryAfterSeconds = options.retryAfterSeconds;
     this.status = options.status;
     this.code = options.code;
     this.feature = options.feature;
@@ -293,6 +338,102 @@ export class ApiClient {
     }
 
     return data;
+  }
+
+  /**
+   * Public account endpoints (§4.1). They never carry or refresh the current token, and an error
+   * keeps the server's code (a string such as INVALID_CODE, or the HTTP status).
+   */
+  private async publicAuthRequest<T>(endpoint: string, body: Record<string, unknown>): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(this.buildUrl(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        // Passwords, codes and Google credentials go to the configured API origin only.
+        redirect: 'error',
+        // A stalled request must not leave the form locked.
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch {
+      throw new ApiError('Network error', { status: 0, code: 'NETWORK_ERROR' });
+    }
+    // Only the API's JSON envelope counts (a proxy's HTML page is not a success).
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!data || typeof data !== 'object' || !('code' in data)) {
+      throw new ApiError('Unexpected response', { status: response.status, code: 'INVALID_RESPONSE' });
+    }
+    if (!response.ok || (data.code !== 0 && data.code !== 200)) {
+      const header = Number(response.headers.get('Retry-After'));
+      const retryAfterSeconds = typeof data.retryAfterSeconds === 'number'
+        ? data.retryAfterSeconds
+        : Number.isFinite(header) && header > 0 ? header : undefined;
+      throw new ApiError(data.message || 'Request failed', {
+        status: response.status,
+        code: typeof data.code === 'string' && data.code ? data.code : response.status,
+        retryAfterSeconds,
+      });
+    }
+    return data.data as T;
+  }
+
+  async sendEmailCode(email: string, purpose: 'register' | 'reset_password', locale: string) {
+    const result = await this.publicAuthRequest<{ sent: boolean; expiresInSeconds?: number; resendAfterSeconds?: number }>(
+      '/api/auth/email/send-code',
+      { email, purpose, locale }
+    );
+    if (result?.sent !== true) throw new ApiError('Unexpected response', { status: 200, code: 'INVALID_RESPONSE' });
+    return result;
+  }
+
+  registerWithEmail(body: { email: string; password: string; displayName?: string; workspaceName?: string; locale: string; code: string }) {
+    return this.publicAuthRequest<AccountAuthResult>('/api/auth/register', body);
+  }
+
+  loginWithEmail(email: string, password: string) {
+    return this.publicAuthRequest<AccountAuthResult>('/api/auth/login', { email, password });
+  }
+
+  loginWithGoogle(body: { idToken: string; emailCode?: string; workspaceName?: string; locale: string }) {
+    return this.publicAuthRequest<AccountAuthResult>('/api/auth/google', body);
+  }
+
+  async resetPassword(email: string, code: string, newPassword: string) {
+    const result = await this.publicAuthRequest<{ reset: boolean }>('/api/auth/password/reset', { email, code, newPassword });
+    if (result?.reset !== true) throw new ApiError('Unexpected response', { status: 200, code: 'INVALID_RESPONSE' });
+    return result;
+  }
+
+  /**
+   * Starts the app session from an account sign-in. The app reaches WhatsApp through the number
+   * connected to this account (in the WAPro extension); without one there is nothing to show, so
+   * no session is stored.
+   */
+  startAccountSession(result: AccountAuthResult): void {
+    // The token must be a live session for the user in the response.
+    const payload = result?.token ? jwtPayload(result.token) : null;
+    const userId = Number(result?.user?.id);
+    const tokenUserId = payload?.user_id;
+    const exp = payload?.exp;
+    if (
+      !payload || !Number.isInteger(userId) || userId <= 0 ||
+      typeof tokenUserId !== 'number' || tokenUserId !== userId ||
+      typeof exp !== 'number' || !Number.isFinite(exp) || exp * 1000 <= Date.now()
+    ) {
+      throw new ApiError('Invalid sign-in response', { status: 200, code: 'INVALID_RESPONSE' });
+    }
+    // The signed-in user must itself be a WhatsApp seat: the app sends commands to the extension
+    // connected as this user. A placeholder (acct:...) has no WhatsApp number here.
+    if (!WHATSAPP_ID.test((result.user.externalId || '').trim())) {
+      throw new WhatsAppNotConnectedError();
+    }
+    this.setToken(result.token);
   }
 
   /**
