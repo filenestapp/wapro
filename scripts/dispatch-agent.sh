@@ -2,13 +2,8 @@
 set -euo pipefail
 
 # CLI-first external agent dispatcher for WAPro multi-agent orchestration.
-# Dispatches tasks assigned to agent:claude-code / agent:codex via local CLIs
-# in structured mode (claude --output-format stream-json, codex exec --json)
-# and classifies each run from the CLI's own final error event, so subagent
-# fallback is permitted ONLY on exit 75 (quota / rate-limit exhaustion).
-# Requires python3 to parse the event stream; without it, no run is ever
-# classified as quota exhaustion.
-
+# Inspect the final CLI envelope, never task output, before allowing handoff.
+# A quota result is evidence for the coordinator. It never starts another writer.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARENT_DIR="$(dirname "$ROOT_DIR")"
 DISPATCH_FIFO_DIR=""
@@ -19,15 +14,15 @@ usage() {
   cat <<'EOF'
 Usage:
   ./scripts/dispatch-agent.sh --check
-  ./scripts/dispatch-agent.sh [--dry-run] <claude|codex> <prompt-file> [workdir]
+  ./scripts/dispatch-agent.sh [--dry-run] <agy|claude|codex|zcode> <prompt-file> [workdir]
 
 Exit codes:
   0   CLI succeeded (STATUS=OK)
-  75  Quota / rate-limit exhausted; subagent fallback allowed (STATUS=QUOTA_EXHAUSTED)
+  75  Quota / rate-limit exhausted; check task handoff prerequisites (STATUS=QUOTA_EXHAUSTED)
   76  Authentication / login required; fallback NOT allowed (STATUS=AUTH_REQUIRED)
   *   Other non-quota failure; fallback NOT allowed (STATUS=FAILED)
 
-stdout carries the CLI's JSONL event stream; on success the final agent
+stdout carries the CLI output; on success the final agent
 message is printed after it, followed by the STATUS=OK line.
 EOF
 }
@@ -105,9 +100,28 @@ resolve_codex_bin() {
   return 1
 }
 
+resolve_extra_bin() {
+  local agent="$1" path
+  case "$agent" in
+    agy) path="${AGY_BIN:-$(command -v agy || true)}" ;;
+    zcode) path="${ZCODE_BIN:-$(command -v zcode || true)}" ;;
+    *) return 1 ;;
+  esac
+  [ -f "$path" ] && [ -x "$path" ] || return 1
+  printf '%s/%s\n' "$(cd "$(dirname "$path")" && pwd)" "$(basename "$path")"
+}
+
 cmd_check() {
   local missing=0
-  local claude_path codex_path python_path
+  local claude_path codex_path python_path agent path
+  for agent in agy zcode; do
+    if path="$(resolve_extra_bin "$agent")"; then
+      echo "$agent: $path"
+    else
+      echo "$agent: MISSING" >&2
+      missing=1
+    fi
+  done
 
   if claude_path="$(resolve_claude_bin)"; then
     echo "claude: $claude_path"
@@ -158,7 +172,7 @@ resolve_python_bin() {
 #     and is ignored.
 # When the CLI produced no such event (it failed before the session started),
 # stderr belongs to the CLI itself; it can still mean AUTH_REQUIRED, but it
-# never authorizes subagent fallback.
+# never authorizes task handoff.
 # Prints "<STATUS> <reason>" on line 1; on OK, the final message follows.
 # shellcheck disable=SC2016
 DISPATCH_CLASSIFIER_PY='
@@ -289,6 +303,34 @@ def classify_text(text, where):
         done("QUOTA_EXHAUSTED", where)
 
 
+# These engines emit a single JSON object, possibly spanning many lines.
+if engine in ("agy", "zcode"):
+    try:
+        with open(out_path, encoding="utf-8") as f:
+            result = json.load(f)
+        if not isinstance(result, dict):
+            raise ValueError()
+    except (OSError, ValueError):
+        done("FAILED", "missing or invalid CLI envelope")
+    response = result.get("response")
+    error = result.get("error")
+    status = result.get("status")
+    if engine == "agy" and status == "ERROR" and result.get("finished_reason") == "error":
+        if isinstance(error, str) and error.startswith("Individual quota reached."):
+            done("QUOTA_EXHAUSTED", "agy individual quota")
+        if isinstance(error, str) and AUTH_DIAG_RE.match(error):
+            done("AUTH_REQUIRED", "agy login required")
+        done("FAILED", "agy terminal error")
+    if rc or error or not isinstance(response, str) or not response.strip():
+        done("FAILED", "unsuccessful or empty CLI result")
+    if engine == "agy" and status in ("SUCCESS", "COMPLETED"):
+        done("OK", "agy completed", response)
+    projection = result.get("projection")
+    if (engine == "zcode" and status in (None, "success") and result.get("turnId")
+            and isinstance(projection, dict) and projection.get("status") == "idle"):
+        done("OK", "zcode idle", response)
+    done("FAILED", "unknown CLI result")
+
 all_events = events(out_path)
 
 if engine == "claude":
@@ -363,10 +405,7 @@ classify_failure() {
   local orig_rc="$2"
   local out_file="$3"
   local err_file="$4"
-  local agent="claude"
-  if [ "$engine" = "codex-cli" ]; then
-    agent="codex"
-  fi
+  local agent="${engine%-cli}"
 
   local python_bin verdict=""
   if python_bin="$(resolve_python_bin)"; then
@@ -399,7 +438,7 @@ classify_failure() {
       return 76
       ;;
     QUOTA_EXHAUSTED)
-      echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc FALLBACK_ALLOWED=subagent ($reason)" >&2
+      echo "[dispatch-agent] STATUS=QUOTA_EXHAUSTED ENGINE=$engine EXIT=$orig_rc HANDOFF_ELIGIBLE=true ($reason)" >&2
       return 75
       ;;
   esac
@@ -444,6 +483,20 @@ main() {
   local cmd=()
 
   case "$agent" in
+    agy|zcode)
+      engine="$agent-cli"
+      if [ -z "$workdir" ]; then
+        if [ "$agent" = agy ]; then
+          workdir="$PARENT_DIR/wapro-commercial"
+        else
+          workdir="$PARENT_DIR/wapro-slot-zcode"
+        fi
+      fi
+      if ! bin_path="$(resolve_extra_bin "$agent")"; then
+        echo "[dispatch-agent] STATUS=FAILED ENGINE=$engine EXIT=127 FALLBACK_ALLOWED=false (binary not found)" >&2
+        exit 127
+      fi
+      ;;
     claude)
       engine="claude-cli"
       if [ -z "$workdir" ]; then
@@ -484,7 +537,13 @@ main() {
   prompt_file="$(cd "$(dirname "$prompt_file")" && pwd)/$(basename "$prompt_file")"
   workdir="$(cd "$workdir" && pwd)"
 
-  if [ "$agent" = "claude" ]; then
+  if [ "$agent" = agy ]; then
+    # Use a path so prompt contents never appear in argv or dry-run output.
+    cmd=("$bin_path" --mode accept-edits --output-format json
+      "--print=Follow the task supplied on stdin. If absent, read the task file at $prompt_file.")
+  elif [ "$agent" = zcode ]; then
+    cmd=("$bin_path" --mode plan --json -p "Follow the attached task only." --attach "$prompt_file")
+  elif [ "$agent" = "claude" ]; then
     cmd=("$bin_path" "-p" "--output-format" "stream-json" "--verbose" "--permission-mode" "bypassPermissions")
     if [ -n "${AGENT_MODEL:-}" ]; then
       cmd+=("--model" "$AGENT_MODEL")
@@ -499,7 +558,7 @@ main() {
 
   if [ "$dry_run" -eq 1 ]; then
     echo "[dispatch-agent] DRY_RUN ENGINE=$engine BIN=$bin_path WORKDIR=$workdir PROMPT=$prompt_file"
-    if [ "$agent" = "claude" ]; then
+    if [ "$agent" != codex ]; then
       printf 'cd %q &&' "$workdir"
       printf ' %q' "${cmd[@]}"
       printf ' < %q\n' "$prompt_file"
@@ -539,7 +598,7 @@ main() {
 
   local orig_rc=0
   set +e
-  if [ "$agent" = "claude" ]; then
+  if [ "$agent" != codex ]; then
     (
       cd "$workdir" || exit 1
       exec "${cmd[@]}"

@@ -1,6 +1,13 @@
 # WAPro Commercialization Issue Backlog & Merge Train
 
-Single source of truth for GitHub Issues (`filenestapp/wapro`). Use `./scripts/bootstrap-github-issues.sh --apply` to create labels and Sprint Issues on GitHub.
+[GitHub Issues](https://github.com/filenestapp/wapro/issues) and [the live coordination log](https://github.com/filenestapp/wapro/issues/61) govern current assignments and queue order.
+
+## Migration inventory (2026-12-18 UTC, #74)
+
+- Keep #64/#72 with Claude Code. PR #73 merged the server gate with enforcement disabled by default. Verify all client paths, hardening and end-to-end checks before requesting activation. No production state is inferred.
+- Reconcile #67, #65 and #70 with the authentication roadmap in #47. Keep #46 tracked separately.
+- #74 covers overlapping governance work from #57–#60. Check each acceptance list before closure. Avoid duplicate edits.
+- The sections below are historical plans. Never bootstrap old tasks or reconstruct a live merge queue from them over later GitHub decisions.
 
 ---
 

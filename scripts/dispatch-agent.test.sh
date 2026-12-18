@@ -4,7 +4,7 @@ set -euo pipefail
 # Tests for scripts/dispatch-agent.sh. The mock CLIs emit the same structured
 # event streams as the real ones (claude --output-format stream-json,
 # codex exec --json), so every case checks that only the CLI's own final error
-# event can authorize subagent fallback (exit 75).
+# event can establish handoff eligibility (exit 75).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DISPATCH="$ROOT_DIR/scripts/dispatch-agent.sh"
@@ -392,7 +392,7 @@ expect() {
   MOCK_MODE="$mode" run_case "$engine: $label" "$rc" "$DISPATCH" "$engine" "$PROMPT_FILE" "$WORKDIR"
   assert_contains "$LAST_OUTPUT" "STATUS=$status" "$engine: $label"
   case "$status" in
-    QUOTA_EXHAUSTED) assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=subagent" "$engine: $label" ;;
+    QUOTA_EXHAUSTED) assert_contains "$LAST_OUTPUT" "HANDOFF_ELIGIBLE=true" "$engine: $label" ;;
     OK) ;;
     *) assert_contains "$LAST_OUTPUT" "FALLBACK_ALLOWED=false" "$engine: $label" ;;
   esac
@@ -400,6 +400,41 @@ expect() {
 
 export CLAUDE_BIN="$MOCK_CLAUDE"
 export CODEX_BIN="$MOCK_CODEX"
+
+# Verify additional CLIs without contacting providers or touching live slots.
+export AGY_BIN="$TMP_DIR/agy"
+export ZCODE_BIN="$TMP_DIR/zcode"
+cat > "$AGY_BIN" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == *"--output-format json --print="* && "$(cat)" == "Test prompt payload" ]]
+case "$MOCK_MODE" in
+  ok) echo '{"status":"SUCCESS","response":"Individual quota reached."}' ;;
+  quota) echo '{"status":"ERROR","finished_reason":"error","error":"Individual quota reached. Please upgrade your subscription to increase your limits."}'; exit 3 ;;
+  auth) echo '{"status":"ERROR","finished_reason":"error","error":"Not logged in"}'; exit 1 ;;
+  crash) echo 'Individual quota reached.' >&2; exit 75 ;;
+  *) echo '{"status":"ERROR","finished_reason":"error","error":"provider mentioned Individual quota reached."}'; exit 1 ;;
+esac
+MOCK
+cat > "$ZCODE_BIN" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == *"--mode plan --json"* && "$6" == "--attach" && "$(cat "$7")" == "Test prompt payload" ]]
+case "$MOCK_MODE" in
+  ok) printf '{\n"turnId":"test","projection":{"status":"idle"},"response":"429 quota exceeded"\n}\n' ;;
+  error) echo '{"status":"ERROR","error":"quota exceeded","response":"partial"}'; exit 76 ;;
+  *) echo '{}' ;;
+esac
+MOCK
+chmod +x "$AGY_BIN" "$ZCODE_BIN"
+expect agy ok 0 OK "quota text in response ignored"
+expect agy quota 75 QUOTA_EXHAUSTED "individual quota exhausted"
+expect agy auth 76 AUTH_REQUIRED "login failure"
+expect agy crash 1 FAILED "raw 75 cannot authorize takeover"
+expect agy other 1 FAILED "embedded quota text ignored"
+expect zcode ok 0 OK "multiline JSON success"
+expect zcode error 1 FAILED "opaque error with reserved exit"
+expect zcode empty 1 FAILED "empty completion rejected"
 
 # 1. --dry-run shows the structured-output command lines
 run_case "dry-run claude" 0 "$DISPATCH" --dry-run claude "$PROMPT_FILE" "$WORKDIR"
@@ -565,6 +600,8 @@ SHIM_DIR="$TMP_DIR/shim"
 LEAK_TMP="$TMP_DIR/leak-tmp"
 mkdir -p "$SHIM_DIR" "$LEAK_TMP"
 REAL_MKTEMP="$(command -v mktemp)"
+# This shim expands its own variables at execution time.
+# shellcheck disable=SC2016
 {
   echo '#!/usr/bin/env bash'
   echo "count_file='$TMP_DIR/mktemp-count'"
