@@ -294,6 +294,10 @@ func (h *AuthHandler) BindToTenant(c *gin.Context) {
 	}
 
 	result, err := h.auth.BindToTenant(c.Request.Context(), user.ID, payload.TenantCode)
+	if errors.Is(err, services.ErrAccountOwnerCannotMove) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, "An account owner cannot join another workspace")
+		return
+	}
 	if err != nil {
 		response.BadRequestError(c, h.t(c, "error.tenant.notFound"))
 		return

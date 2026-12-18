@@ -112,6 +112,15 @@ func adminOpenAPISchemas() gin.H {
 				},
 			},
 		},
+		"AuthErrorEnvelope": gin.H{
+			"type":        "object",
+			"description": "Auth contract error (COMMERCIAL_CONTRACT.md §4.1.1): a string code. A malformed JSON body (400) and the per-IP rate limit (429) answer with the numeric ErrorEnvelope instead.",
+			"properties": gin.H{
+				"code":              gin.H{"type": "string", "example": "NO_ACCOUNT_EMAIL"},
+				"message":           gin.H{"type": "string", "example": "This workspace has no account email to verify."},
+				"retryAfterSeconds": gin.H{"type": "integer", "description": "Seconds; RESEND_COOLDOWN only (also in the Retry-After header).", "example": 42},
+			},
+		},
 		"ErrorEnvelope": gin.H{
 			"type":        "object",
 			"description": "Standard error response wrapper.",
@@ -201,6 +210,29 @@ func adminOpenAPISchemas() gin.H {
 			"properties": gin.H{
 				"checkoutUrl": gin.H{"type": "string", "description": "Stripe Checkout URL.", "example": "https://checkout.stripe.com/c/pay/cs_test_123"},
 				"portalUrl":   gin.H{"type": "string", "description": "Stripe Billing Portal URL.", "example": "https://billing.stripe.com/p/session/bps_test_123"},
+			},
+		},
+		"AccountEmailStatus": gin.H{
+			"type":        "object",
+			"description": "Verification state of the workspace's account email (issue #64).",
+			"properties": gin.H{
+				"emailHint":            gin.H{"type": "string", "description": "Masked account email.", "example": "o***@example.com"},
+				"emailVerified":        gin.H{"type": "boolean", "example": false},
+				"verificationRequired": gin.H{"type": "boolean", "description": "Whether the server refuses unverified workspaces.", "example": true},
+			},
+		},
+		"AccountVerificationSendRequest": gin.H{
+			"type":        "object",
+			"description": "Optional body: the language of the verification email.",
+			"properties": gin.H{
+				"locale": gin.H{"type": "string", "example": "en"},
+			},
+		},
+		"AccountVerificationConfirmRequest": gin.H{
+			"type":        "object",
+			"description": "The 6-digit verify_email code. Not needed when the account is already verified.",
+			"properties": gin.H{
+				"code": gin.H{"type": "string", "example": "123456"},
 			},
 		},
 		"ChangePasswordRequest": gin.H{
@@ -942,14 +974,29 @@ func operationResponses(method, path string) gin.H {
 			}),
 		}
 	}
-	return gin.H{
+	responses := gin.H{
 		"200": operationSuccessResponse(method, path),
 		"400": errorResponse("Bad Request", "Invalid query, path parameter, or request body."),
 		"401": errorResponse("Unauthorized", "Missing or invalid Bearer token / admin API key."),
-		"403": errorResponse("Forbidden", "Authenticated admin does not have the required RBAC permission."),
+		"403": errorResponse("Forbidden", "Authenticated admin does not have the required RBAC permission, or (code EMAIL_VERIFICATION_REQUIRED) the workspace's account email is not verified while the server enforces verification."),
 		"404": errorResponse("Not Found", "Resource was not found."),
 		"500": errorResponse("Internal Server Error", "Unexpected server-side error."),
 	}
+	if strings.HasPrefix(path, "/admin/auth/email/verification") {
+		delete(responses, "403")
+		delete(responses, "404")
+		responses["409"] = authErrorResponse("Conflict", "NO_ACCOUNT_EMAIL", "The workspace has no account email (also returned to platform admins).")
+		responses["503"] = authErrorResponse("Service Unavailable", "EMAIL_CODE_UNAVAILABLE", "Email codes are not configured.")
+		switch {
+		case strings.HasSuffix(path, "/send-code"):
+			responses["400"] = authErrorResponse("Bad Request", "EMAIL_TOO_LONG", "Invalid JSON body, or the account email is too long.")
+			responses["429"] = authErrorResponse("Too Many Requests", "RESEND_COOLDOWN", "RESEND_COOLDOWN with retryAfter and the Retry-After header; the per-IP limit answers with the numeric code 429 instead.")
+		case strings.HasSuffix(path, "/confirm"):
+			responses["400"] = authErrorResponse("Bad Request", "INVALID_CODE", "INVALID_CODE (wrong or used code, or the account email changed), CODE_EXPIRED, or an invalid JSON body.")
+			responses["429"] = authErrorResponse("Too Many Requests", "TOO_MANY_ATTEMPTS", "TOO_MANY_ATTEMPTS for this code; the per-IP limit answers with the numeric code 429 instead.")
+		}
+	}
+	return responses
 }
 
 func operationSuccessResponse(method, path string) gin.H {
@@ -988,6 +1035,9 @@ func operationSuccessResponse(method, path string) gin.H {
 			"type":  "array",
 			"items": schemaRef("Contact"),
 		}, listExampleForPath(path))
+	case "GET /admin/auth/email/verification", "POST /admin/auth/email/verification/send-code", "POST /admin/auth/email/verification/confirm":
+		return successDataResponse("Account email verification state.", schemaRef("AccountEmailStatus"),
+			gin.H{"emailHint": "o***@example.com", "emailVerified": false, "verificationRequired": true})
 	case "GET /admin/me":
 		return successDataResponse("Current admin profile and permissions.", gin.H{
 			"type": "object",
@@ -1020,7 +1070,7 @@ func operationRequestBody(method, path string) gin.H {
 	schemaName := requestSchemaName(method, path)
 	schema := schemaRef(schemaName)
 	return gin.H{
-		"required": true,
+		"required": !strings.HasPrefix(path, "/admin/auth/email/verification/"),
 		"content": gin.H{
 			"application/json": gin.H{
 				"schema":  schema,
@@ -1279,6 +1329,10 @@ func requestSchemaName(method, path string) string {
 		return "AdminMCPRequest"
 	case path == "/admin/change-password":
 		return "ChangePasswordRequest"
+	case path == "/admin/auth/email/verification/send-code":
+		return "AccountVerificationSendRequest"
+	case path == "/admin/auth/email/verification/confirm":
+		return "AccountVerificationConfirmRequest"
 	case strings.HasPrefix(path, "/admin/admin-users") && method == http.MethodPost:
 		return "CreateAdminUserRequest"
 	case strings.HasPrefix(path, "/admin/users"):
@@ -1615,6 +1669,13 @@ func paginatedResponse(itemSchema gin.H, example []gin.H) gin.H {
 	})
 }
 
+func authErrorResponse(description, code, message string) gin.H {
+	return jsonResponse(description, gin.H{
+		"allOf":   []gin.H{schemaRef("AuthErrorEnvelope")},
+		"example": gin.H{"code": code, "message": message},
+	})
+}
+
 func errorResponse(description, message string) gin.H {
 	return jsonResponse(description, gin.H{
 		"allOf": []gin.H{schemaRef("ErrorEnvelope")},
@@ -1755,6 +1816,10 @@ func requestExample(method, path string) gin.H {
 		return gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": gin.H{}}
 	case "ChangePasswordRequest":
 		return gin.H{"currentPassword": "old-password", "newPassword": "NewPassword123!"}
+	case "AccountVerificationSendRequest":
+		return gin.H{"locale": "en"}
+	case "AccountVerificationConfirmRequest":
+		return gin.H{"code": "123456"}
 	case "CreateAdminUserRequest":
 		return gin.H{"tenantId": 3, "username": "tenant-admin", "email": "tenant-admin@example.com", "password": "ChangeMe123!", "displayName": "Tenant Admin", "role": "admin", "isSuperAdmin": false}
 	case "PermissionRequest":
@@ -2015,6 +2080,9 @@ func routeSummaries() map[string]string {
 		"POST /admin/logout":                                "Admin logout",
 		"GET /admin/me":                                     "Get current admin profile",
 		"POST /admin/change-password":                       "Change current admin password",
+		"GET /admin/auth/email/verification":                "Get account email verification state",
+		"POST /admin/auth/email/verification/send-code":     "Email a code to verify the account email",
+		"POST /admin/auth/email/verification/confirm":       "Verify the account email with a code",
 		"GET /admin/openapi.json":                           "Get Admin OpenAPI JSON",
 		"GET /admin/swagger.json":                           "Get Admin Swagger JSON",
 		"GET /admin/analytics/dashboard":                    "Get tenant-scoped dashboard stats",
@@ -2052,6 +2120,9 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/me":                                     "",
 		"POST /admin/logout":                                "",
 		"POST /admin/change-password":                       "",
+		"GET /admin/auth/email/verification":                "",
+		"POST /admin/auth/email/verification/send-code":     "",
+		"POST /admin/auth/email/verification/confirm":       "",
 		"GET /admin/openapi.json":                           "",
 		"GET /admin/swagger.json":                           "",
 		"GET /admin/admin-users":                            "admin_users:list",

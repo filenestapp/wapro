@@ -56,7 +56,10 @@ type Config struct {
 	}
 	Auth struct {
 		EmailCodeRequired bool
-		EmailCodeSecret   string
+		// RequireVerifiedEmail refuses gated features to workspaces whose account email is not
+		// verified (issue #64). Turn it on only after the clients can verify an existing account.
+		RequireVerifiedEmail bool
+		EmailCodeSecret      string
 		// emailCodeSecretSet records that AUTH_EMAIL_CODE_SECRET was given (not the JWT fallback).
 		emailCodeSecretSet        bool
 		GoogleClientIDs           []string
@@ -163,6 +166,7 @@ func Load() *Config {
 	}
 
 	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
+	cfg.Auth.RequireVerifiedEmail = getEnv("AUTH_REQUIRE_VERIFIED_EMAIL", "false") == "true"
 	cfg.Auth.EmailCodeSecret = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("AUTH_EMAIL_CODE_SECRET", "")), `"'`))
 	cfg.Auth.emailCodeSecretSet = cfg.Auth.EmailCodeSecret != ""
 	if !cfg.Auth.emailCodeSecretSet {
@@ -237,6 +241,10 @@ func (c *Config) ValidateProduction() error {
 	}
 	if c.Auth.EmailCodeRequired && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
 		return fmt.Errorf("RESEND_API_KEY must be set in production when AUTH_EMAIL_CODE_REQUIRED=true")
+	}
+	if c.Auth.RequireVerifiedEmail && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
+		// Without mail, unverified workspaces would be locked out with no way to verify.
+		return fmt.Errorf("RESEND_API_KEY must be set in production when AUTH_REQUIRE_VERIFIED_EMAIL=true")
 	}
 	if strings.TrimSpace(c.Mail.ResendAPIKey) != "" {
 		if u, err := url.Parse(c.Mail.ResendAPIBaseURL); err != nil || u.Scheme != "https" || u.Hostname() == "" || !validURLPort(u.Port()) || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(c.Mail.ResendAPIBaseURL, "#") {

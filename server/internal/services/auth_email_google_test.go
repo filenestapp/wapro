@@ -31,6 +31,8 @@ type memIdentityRepo struct {
 	lookups    int
 	sessions   []uint
 	now        func() time.Time
+	// beforeMarkVerified, when set, runs before MarkAccountEmailVerified (to stage races).
+	beforeMarkVerified func()
 }
 
 func newMemIdentityRepo(users *multiSeatUserRepo) *memIdentityRepo {

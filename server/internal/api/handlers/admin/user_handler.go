@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -320,9 +323,13 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 	if !ensureTenantAccess(c, user.TenantID) {
 		return
 	}
+	original := user
 
-	// Update fields if provided
+	// Update fields if provided; only the changed columns are written, so a concurrent change to
+	// another column (for example email verification) is not overwritten with this snapshot.
 	updated := false
+	changed := map[string]interface{}{}
+	emailChanged, emailAddressChanged, previousEmail := false, false, ""
 
 	if req.TenantID != nil && *req.TenantID != user.TenantID {
 		if _, ok := requireScopedTenantID(c, fmt.Sprintf("%d", *req.TenantID)); !ok {
@@ -335,6 +342,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 			return
 		}
 		user.TenantID = *req.TenantID
+		changed["tenant_id"] = user.TenantID
 		updated = true
 	}
 
@@ -346,6 +354,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 			return
 		}
 		user.ExternalID = *req.ExternalID
+		changed["external_id"] = user.ExternalID
 		updated = true
 	}
 
@@ -356,58 +365,130 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 			response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.user.emailExists"))
 			return
 		}
+		if services.NormalizeEmail(*req.Email) != services.NormalizeEmail(user.Email) {
+			// A new address has not been proven (issue #64).
+			user.EmailVerified = false
+			changed["email_verified"] = false
+			emailAddressChanged = true
+		}
+		previousEmail = user.Email
+		emailChanged = true
 		user.Email = *req.Email
+		changed["email"] = user.Email
 		updated = true
 	}
 
 	if req.DisplayName != nil {
 		user.DisplayName = *req.DisplayName
+		changed["display_name"] = user.DisplayName
 		updated = true
 	}
 
 	if req.Phone != nil {
 		user.Phone = *req.Phone
+		changed["phone"] = user.Phone
 		updated = true
 	}
 
 	if req.Role != nil {
 		user.Role = *req.Role
+		changed["role"] = user.Role
 		updated = true
 	}
 
 	if req.Status != nil {
 		user.Status = *req.Status
+		changed["status"] = user.Status
 		updated = true
 	}
 
 	if req.Locale != nil {
 		user.Locale = *req.Locale
+		changed["locale"] = user.Locale
 		updated = true
 	}
 
 	if req.Permissions != nil {
 		user.Permissions = *req.Permissions
+		changed["permissions"] = user.Permissions
 		updated = true
 	}
 
 	if req.ProfileImage != nil {
 		user.ProfileImage = *req.ProfileImage
+		changed["profile_image"] = user.ProfileImage
 		updated = true
 	}
 
 	if req.Password != nil {
 		user.Password = *req.Password // Note: User model doesn't have SetPassword method
+		changed["password"] = user.Password
 		updated = true
 	}
 
+	if updated && removesAccountOwner(&original, &user) && !isPlatformAdmin(c) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, errAccountOwnerProtected.Error())
+		return
+	}
+
 	if updated {
-		if err := h.db.Save(&user).Error; err != nil {
+		err := h.db.Transaction(func(tx *gorm.DB) error {
+			if emailChanged {
+				// Only if the address is still the one this edit started from (compared in Go,
+				// exactly, under a row lock: MySQL's collation would treat some different
+				// addresses as equal), so a concurrent change and its verification are never
+				// overwritten.
+				var current models.User
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "email").
+					Where("id = ?", user.ID).Take(&current).Error; err != nil {
+					return err
+				}
+				if current.Email != previousEmail {
+					return errUserEmailChangedConcurrently
+				}
+			}
+			if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Updates(changed).Error; err != nil {
+				return err
+			}
+			if emailAddressChanged {
+				// Codes sent to verify the old address must not verify it again later.
+				return tx.Where("purpose = ? AND email LIKE ?", models.EmailCodePurposeVerifyEmail,
+					services.AccountCodeKeyPrefix(original.TenantID, user.ID)+"%").
+					Delete(&models.EmailVerificationCode{}).Error
+			}
+			return nil
+		})
+		if errors.Is(err, errUserEmailChangedConcurrently) {
+			response.Error(c, http.StatusConflict, http.StatusConflict, "The user's email changed while saving; reload and try again")
+			return
+		}
+		if err != nil {
 			response.InternalServerError(c, h.t(c, "error.internal"), err)
 			return
 		}
 	}
 
 	response.Success(c, h.transformUserResponse(&user))
+}
+
+var (
+	errUserEmailChangedConcurrently = errors.New("user email changed concurrently")
+	errAccountOwnerProtected        = errors.New("This user holds the workspace's account email; only a platform admin can remove, move or demote it")
+)
+
+// removesAccountOwner reports whether an edit takes away a workspace's account owner (issue #64):
+// the workspace's verification state and recovery depend on it, so a workspace admin cannot
+// demote it, clear its email or move it to another workspace.
+func removesAccountOwner(before, after *models.User) bool {
+	if !models.IsAccountOwner(before) {
+		return false
+	}
+	return !models.IsAccountOwner(after) || after.TenantID != before.TenantID
+}
+
+func isPlatformAdmin(c *gin.Context) bool {
+	scope, ok := middleware.GetAdminScope(c)
+	return ok && scope.IsSuperAdmin
 }
 
 // Delete soft deletes a user
@@ -430,6 +511,11 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 	}
 
 	if !ensureTenantAccess(c, user.TenantID) {
+		return
+	}
+
+	if models.IsAccountOwner(&user) && !isPlatformAdmin(c) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, errAccountOwnerProtected.Error())
 		return
 	}
 

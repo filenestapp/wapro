@@ -59,6 +59,7 @@ type AuthService struct {
 	identityRepo       repositories.AuthIdentityRepository
 	emailCodes         *EmailCodeService
 	requireEmailCode   bool
+	requireVerifiedEmail bool // issue #64; see account_email.go
 	googleVerifier     GoogleTokenVerifier
 	googleExchanger    GoogleCodeExchanger
 	jwtSecret          []byte
@@ -984,6 +985,9 @@ func (s *AuthService) RefreshUserPermissions(userID uint) (map[string]bool, erro
 	return permissions, nil
 }
 
+// ErrAccountOwnerCannotMove is returned when an account owner tries to join another workspace.
+var ErrAccountOwnerCannotMove = errors.New("account owner cannot join another workspace")
+
 // BindToTenant 将用户绑定到租户
 func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode string) (*IdentifyUserResult, error) {
 	// 查找租户
@@ -1000,11 +1004,32 @@ func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode 
 	if err != nil {
 		return nil, errors.New("user not found")
 	}
+	// An account owner stays in its own workspace: the workspace's verification state and admin
+	// identity follow it (issue #64).
+	if models.IsAccountOwner(user) && user.TenantID != 0 && user.TenantID != tenant.ID {
+		return nil, ErrAccountOwnerCannotMove
+	}
 
 	// 更新用户的租户ID
-	user.TenantID = tenant.ID
-	if err := s.userRepo.Update(ctx, user); err != nil {
-		return nil, err
+	if s.identityRepo != nil {
+		// Conditional write of tenant_id only, so the owner rule holds against concurrent changes
+		// and no other column is overwritten from this read.
+		moved, err := s.identityRepo.MoveUserToTenant(ctx, user.ID, user.TenantID, tenant.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !moved {
+			if current, findErr := s.userRepo.FindByID(ctx, userID); findErr == nil && models.IsAccountOwner(current) && current.TenantID != 0 {
+				return nil, ErrAccountOwnerCannotMove
+			}
+			return nil, errors.New("user changed while binding; try again")
+		}
+		user.TenantID = tenant.ID
+	} else {
+		user.TenantID = tenant.ID
+		if err := s.userRepo.Update(ctx, user); err != nil {
+			return nil, err
+		}
 	}
 
 	// 生成新的 access token 和 refresh token

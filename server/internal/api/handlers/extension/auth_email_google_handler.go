@@ -1,7 +1,9 @@
 package extension
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -105,4 +107,85 @@ func (h *AuthHandler) writeGoogleResult(c *gin.Context, res *services.SelfServeA
 		return
 	}
 	response.Success(c, formatSelfServeAuthResponse(res))
+}
+
+// AccountVerificationSendRequest is the body of POST /api/auth/email/verification/send-code.
+type AccountVerificationSendRequest struct {
+	Locale string `json:"locale"`
+}
+
+// AccountVerificationConfirmRequest is the body of POST /api/auth/email/verification/confirm.
+type AccountVerificationConfirmRequest struct {
+	Code string `json:"code"`
+}
+
+// bindOptionalJSON decodes a JSON body when there is one; an empty body (including a chunked or
+// WebSocket-bridged request without Content-Length) leaves req unchanged.
+func bindOptionalJSON(c *gin.Context, req interface{}) error {
+	if c.Request.Body == nil {
+		return nil
+	}
+	dec := json.NewDecoder(c.Request.Body)
+	err := dec.Decode(req)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the JSON body")
+	}
+	return nil
+}
+
+// AccountEmailStatus handles GET /api/auth/email/verification.
+func (h *AuthHandler) AccountEmailStatus(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	status, err := h.auth.AccountEmailStatus(c.Request.Context(), user.TenantID)
+	h.writeAccountEmailResult(c, status, err)
+}
+
+// SendAccountVerificationCode handles POST /api/auth/email/verification/send-code.
+func (h *AuthHandler) SendAccountVerificationCode(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	var req AccountVerificationSendRequest
+	if err := bindOptionalJSON(c, &req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	status, err := h.auth.SendAccountVerificationCode(c.Request.Context(), user.TenantID, req.Locale)
+	h.writeAccountEmailResult(c, status, err)
+}
+
+// ConfirmAccountVerification handles POST /api/auth/email/verification/confirm.
+func (h *AuthHandler) ConfirmAccountVerification(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	var req AccountVerificationConfirmRequest
+	if err := bindOptionalJSON(c, &req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	status, err := h.auth.VerifyAccountEmail(c.Request.Context(), user.TenantID, req.Code)
+	h.writeAccountEmailResult(c, status, err)
+}
+
+func (h *AuthHandler) writeAccountEmailResult(c *gin.Context, status *services.AccountEmailStatus, err error) {
+	if err != nil {
+		if writeAuthContractError(c, err) {
+			return
+		}
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	response.Success(c, status)
 }

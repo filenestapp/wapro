@@ -6,6 +6,9 @@ import "time"
 const (
 	EmailCodePurposeRegister      = "register"
 	EmailCodePurposeResetPassword = "reset_password"
+	// EmailCodePurposeVerifyEmail proves an existing account's email; it is only issued to a
+	// signed-in account (never through the public send-code endpoint).
+	EmailCodePurposeVerifyEmail = "verify_email"
 )
 
 // EmailVerificationCode stores the latest one-time code issued for an email and purpose.

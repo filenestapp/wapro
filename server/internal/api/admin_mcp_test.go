@@ -17,6 +17,7 @@ func TestAdminMCPToolsListFromOpenAPIExcludesLoginAndMCP(t *testing.T) {
 		{Method: http.MethodPost, Path: "/admin/login"},
 		{Method: http.MethodPost, Path: "/admin/mcp"},
 		{Method: http.MethodGet, Path: "/admin/contacts"},
+		{Method: http.MethodPost, Path: "/admin/auth/email/verification/send-code"},
 	})
 
 	tools := BuildAdminMCPTools(spec)
@@ -30,6 +31,11 @@ func TestAdminMCPToolsListFromOpenAPIExcludesLoginAndMCP(t *testing.T) {
 	}
 	if names["post_admin_login"] {
 		t.Fatalf("did not expect login to be exposed as an MCP tool")
+	}
+	for name := range names {
+		if strings.Contains(name, "verification") {
+			t.Fatalf("did not expect account email verification to be exposed as an MCP tool: %s", name)
+		}
 	}
 	if names["post_admin_mcp"] {
 		t.Fatalf("did not expect MCP endpoint to expose itself as an MCP tool")
