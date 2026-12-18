@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { MessageSquare } from 'lucide-react';
+import BrandMark from '@/components/BrandMark';
 import { apiClient, WhatsAppNotConnectedError, type AccountAuthResult } from '@/lib/api';
 import { authErrorCode, authErrorMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
@@ -144,9 +144,7 @@ export default function LoginPage() {
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12">
         <div className="mb-5 flex flex-col items-center text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#5B3BEA] text-white shadow-md shadow-[#5B3BEA]/25 flex items-center justify-center mb-4">
-            <MessageSquare className="w-7 h-7" strokeWidth={2.2} />
-          </div>
+          <BrandMark className="w-14 h-14 mb-4" />
           <h1 className="text-[#16132B] text-2xl sm:text-3xl font-bold tracking-tight mb-1">{t('app.title')}</h1>
           <p className="text-[#46435C] text-sm">{t('app.subtitle')}</p>
         </div>

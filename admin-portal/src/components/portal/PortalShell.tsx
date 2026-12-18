@@ -234,7 +234,7 @@ const PortalShell: React.FC<PortalShellProps> = ({
         <div className="portal-brand">
           {!collapsed && (
             <div className="portal-brand__identity">
-              <div className="portal-brand__mark">WA</div>
+              <img src="/logo.svg" alt="WA Pro" width={40} height={40} style={{ flexShrink: 0 }} />
               <Text className="portal-brand__eyebrow">Admin Portal</Text>
             </div>
           )}

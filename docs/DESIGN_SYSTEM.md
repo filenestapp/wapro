@@ -46,6 +46,15 @@ Legacy WhatsApp green (`#25D366`, `#128C7E`, `#075E54`), Ant Design blue (`#2563
 
 In `extension/src/index.css`, Tailwind utility tokens named `wa-green` remain backed by `--wa-green: 91 59 234` (`#5B3BEA`) in light mode and `124 99 247` (`#7C63F7`) in dark mode so existing components stay clean. Any raw Tailwind `bg-blue-*`, `text-blue-*`, `border-blue-*`, or decorative `bg-green-*` classes in `extension/` sub-components MUST be migrated to `wa-green` / Grape tokens.
 
+### 1.4 WA Pro brand mark
+
+Use [the website BrandMark](../website/components/BrandMark.tsx) as the reference for the logo. Keep the existing WA Pro wordmark, capitalization and spacing wherever the lockup includes text. Functional chat and status icons remain separate.
+
+- The square SVG uses a `0 0 40 40` viewBox. The grape bubble spans x=2–38, starts at y=4 and has a lower-left tail. Both ticks use 3.2-unit strokes with round caps and joins. Preserve the original paths, grape `#5B3BEA`, white `#FFFFFF` and mint `#BFF0D0` across themes.
+- Keep the canvas transparent. Allow at least four viewBox units of clear space around the mark in UI layouts. Use a single mark with no extra colored tile, outline or shadow. Keep the original aspect ratio and inner margins even at 16 px.
+- Mirror the paths in the companion app's BrandMark and the portal and extension SVGs. Regenerate the 16, 32, 48 and 128 px extension PNGs from the SVG with `node extension/assets/create-icons.js` and librsvg's `rsvg-convert`.
+- Render desktop sizes individually from the same vector. Use a 1024 px PNG, ICO frames at 16, 32, 48, 64, 128 and 256 px, and ICNS at 16, 32, 128, 256 and 512 points in both 1× and 2×. AppX uses transparent 44, 50 and 150 px squares. Center the 150 px square on the 310 × 150 wide canvas with 80 px on each side.
+
 ---
 
 ## 2. Typography & Numeric Discipline

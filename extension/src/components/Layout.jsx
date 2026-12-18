@@ -248,9 +248,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       >
         <div className={`flex items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#5B3BEA] flex items-center justify-center flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'}>
-              <span className="text-white text-[11px] font-bold">WA</span>
-            </div>
+            <img src="../assets/icon.svg" alt="" className="w-7 h-7 flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'} />
             {!isSidebarCollapsed && <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">WA Pro</span>}
           </div>
           {!isSidebarCollapsed && (

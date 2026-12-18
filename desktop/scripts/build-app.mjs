@@ -129,7 +129,7 @@ if (isStoreBuild) {
     `--config.appx.applicationId=${storeConfiguration.applicationId}`,
     `--config.appx.displayName=${storeConfiguration.displayName}`,
     '--config.appx.languages=en-US',
-    '--config.appx.backgroundColor=#00D26A',
+    '--config.appx.backgroundColor=transparent',
     '--config.appx.showNameOnTiles=true',
     '--config.appx.electronUpdaterAware=false'
   );
