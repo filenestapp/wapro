@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -349,4 +350,68 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		routes = append(routes, gin.RouteInfo{Method: parts[0], Path: parts[1]})
 	}
 	return routes
+}
+
+func TestAdminOpenAPIEmailGateMatchesProtectedRoutes(t *testing.T) {
+	router := gin.New()
+	SetupAdminRoutes(router, Dependencies{})
+	paths := BuildAdminOpenAPISpec(router.Routes())["paths"].(gin.H)
+	for path, raw := range paths {
+		for method, operation := range raw.(gin.H) {
+			responses := operation.(gin.H)["responses"].(gin.H)
+			forbidden, _ := json.Marshal(responses["403"])
+			gated := !isPublicAdminOpenAPIRoute(path) && path != "/admin/me" && path != "/admin/logout" &&
+				path != "/admin/change-password" && !strings.HasPrefix(path, "/admin/auth/email/")
+			if strings.Contains(string(forbidden), "EMAIL_VERIFICATION_REQUIRED") != gated ||
+				(gated && !containsRef(responses["403"], "#/components/schemas/AuthErrorEnvelope")) {
+				t.Fatalf("%s %s has an incorrect gate response: %s", method, path, forbidden)
+			}
+		}
+	}
+	mcp := paths["/admin/mcp"].(gin.H)["get"].(gin.H)["responses"].(gin.H)
+	for _, code := range []string{"401", "403", "405", "500"} {
+		if mcp[code] == nil {
+			t.Errorf("GET /admin/mcp missing %s", code)
+		}
+	}
+	if mcp["200"] != nil {
+		t.Error("GET /admin/mcp cannot succeed")
+	}
+}
+
+func TestAdminOpenAPIEmailResponseShapes(t *testing.T) {
+	paths := BuildAdminOpenAPISpec(adminOpenAPIRoutesForTest())["paths"].(gin.H)
+	status := paths["/admin/auth/email/verification"].(gin.H)["get"].(gin.H)["responses"].(gin.H)
+	conflict := status["409"].(gin.H)["content"].(gin.H)["application/json"].(gin.H)["schema"].(gin.H)
+	props, _ := conflict["properties"].(gin.H)
+	flag, _ := props["verificationRequired"].(gin.H)
+	if flag["type"] != "boolean" || !containsRef(conflict, "#/components/schemas/AuthErrorEnvelope") {
+		t.Error("missing verificationRequired boolean or auth envelope on status 409")
+	}
+
+	for _, flow := range []string{"verification", "attach"} {
+		for _, action := range []string{"send-code", "confirm"} {
+			path := "/admin/auth/email/" + flow + "/" + action
+			responses := paths[path].(gin.H)["post"].(gin.H)["responses"].(gin.H)
+			for _, code := range []string{"400", "429"} {
+				for _, name := range []string{"AuthErrorEnvelope", "ErrorEnvelope"} {
+					if !containsRef(responses[code], "#/components/schemas/"+name) {
+						t.Errorf("%s: %s missing %s", path, code, name)
+					}
+				}
+			}
+			if responses["403"] == nil {
+				t.Errorf("%s must document the API key refusal", path)
+			}
+			headers, _ := responses["429"].(gin.H)["headers"].(gin.H)
+			retry, _ := headers["Retry-After"].(gin.H)
+			schema, _ := retry["schema"].(gin.H)
+			if action == "send-code" && schema["type"] != "integer" {
+				t.Errorf("%s missing Retry-After seconds", path)
+			}
+			if action == "confirm" && retry != nil {
+				t.Errorf("%s incorrectly documents a resend cooldown header", path)
+			}
+		}
+	}
 }
