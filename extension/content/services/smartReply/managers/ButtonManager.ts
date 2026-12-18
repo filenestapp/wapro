@@ -152,13 +152,23 @@ export class ButtonManager extends Singleton<ButtonManager> {
   /**
    * Create Translate button
    */
-  createTranslateButton(onClick: (btn: HTMLElement) => void): HTMLElement {
+  createTranslateButton(
+    onClick: (btn: HTMLElement, targetLanguage: string) => void,
+    isCurrent: () => boolean,
+  ): HTMLElement {
     // Container to hold button + language selector
     const container = document.createElement('span');
+    container.dataset.waPlusButton = 'translate';
     container.style.display = 'inline-flex';
+    container.style.flex = '0 1 auto';
+    // Reserve space for the draft and native actions as the chat pane shrinks.
+    container.style.maxWidth = 'clamp(42%, 100% - 250px, 50%)';
+    container.style.minWidth = '0';
     container.style.alignItems = 'center';
     container.style.gap = '6px';
     container.style.flexWrap = 'nowrap';
+    container.onkeydown = (event) => event.stopPropagation();
+    container.onclick = (event) => event.stopPropagation();
 
     // Translate button
     const translateBtn = document.createElement('button');
@@ -169,6 +179,8 @@ export class ButtonManager extends Singleton<ButtonManager> {
     `;
     translateBtn.type = 'button';
     translateBtn.title = t('toolTranslateTitle');
+    translateBtn.setAttribute('aria-label', t('toolTranslate'));
+    translateBtn.onmousedown = (event) => event.preventDefault();
     translateBtn.className = 'wa-plus-btn wa-pro-tool';
     this.applyIconMaskAndColor(translateBtn);
     translateBtn.style.whiteSpace = 'nowrap';
@@ -177,27 +189,23 @@ export class ButtonManager extends Singleton<ButtonManager> {
     translateBtn.style.flex = '0 0 auto';
     translateBtn.onclick = (e) => {
       e.preventDefault();
+      if (!container.isConnected || !isCurrent()) return;
       const perms = PermissionService.getInstance();
       if (!perms.has('translate')) {
         toast.error('No permission');
         return;
       }
-      const targetLanguage = this.customData?.language || 'en';
-      debugLogger.log('ButtonManager: Translate button clicked', {
-        chatId: this.chatId,
-        targetLanguage,
-        customData: this.customData,
-      });
-      onClick(translateBtn);
+      onClick(translateBtn, langSelect.value || 'en');
     };
 
     // Language selector
     const langSelect = document.createElement('select');
-    langSelect.title = t('selectLanguage');
     langSelect.id = 'wa-plus-lang-select';
     langSelect.className = 'wa-pro-lang-select';
     langSelect.setAttribute('aria-label', t('selectLanguage'));
-    langSelect.style.flex = '0 0 auto';
+    langSelect.style.minWidth = '0';
+    langSelect.style.setProperty('field-sizing', 'content');
+    langSelect.style.textOverflow = 'ellipsis';
     const current = this.customData?.language || 'en';
 
     // Use LANGUAGES from languageConfig
@@ -209,23 +217,16 @@ export class ButtonManager extends Singleton<ButtonManager> {
       langSelect.appendChild(o);
     });
 
-    // A select is as wide as its longest option; size it to the chosen language instead.
-    const fitToValue = () => {
-      const text = langSelect.selectedOptions[0]?.textContent || '';
-      const ctx = document.createElement('canvas').getContext('2d');
-      if (!ctx) return;
-      const style = getComputedStyle(langSelect);
-      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      langSelect.style.width = `${Math.ceil(ctx.measureText(text).width) + 34}px`;
+    const updateTitle = () => {
+      langSelect.title = `${t('selectLanguage')} — ${langSelect.selectedOptions[0]?.textContent}`;
     };
-    requestAnimationFrame(fitToValue);
-
+    updateTitle();
     langSelect.onchange = () => {
-      fitToValue();
-      const newLang = (langSelect.value || 'en');
-      // Update local cache
-      if (!this.customData) this.customData = { language: newLang } as any;
-      else this.customData.language = newLang as any;
+      if (!container.isConnected || !isCurrent()) return;
+      updateTitle();
+      const newLang = langSelect.value || 'en';
+      this.customData ??= {};
+      this.customData.language = newLang;
       // Notify iframe (panel) to persist contact language
       postMessageToWindow({
         type: 'UPDATE_CONTACT_LANGUAGE',

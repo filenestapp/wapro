@@ -15,7 +15,8 @@ import { IconManager } from '../smartReply/managers/IconManager';
 import { PluginManager } from '../smartReply/managers/PluginManager';
 import { MessageService } from '../message/MessageService';
 import { isSameChatId } from '../message/autoReplyDecision.mjs';
-import { insertTranslateButton } from './translateButtonPlacement';
+import { mountTranslateButton } from './translateButtonPlacement';
+import { ActiveChatService } from '../ActiveChatService';
 import { ChatStripUI } from './ChatStripUI';
 
 export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
@@ -30,6 +31,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   private iconManager: IconManager;
   private pluginManager: PluginManager;
   private aiAssistantButtonRef?: HTMLElement;
+  private unmountTranslate?: () => void;
+  private buttonsActive = false;
 
   constructor() {
     super();
@@ -126,6 +129,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     // Initialize ButtonManager with context
     this.buttonManager.initialize(waPro, chatId || '', customData, contactInfo);
 
+    this.refreshTranslateButton();
+
     // Initialize ScreenshotManager with context
     this.screenshotManager.initialize(waPro, chatId || '');
 
@@ -155,21 +160,41 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     }
   }
 
+  private refreshTranslateButton(): void {
+    this.unmountTranslate?.();
+    this.unmountTranslate = undefined;
+    if (!this.buttonsActive || !this.chatId || !this.buttonManager.getConfig().showTranslateBtn) return;
+
+    // ActiveChatService changes the active ID before its delayed UI activation.
+    // Do not carry the previous chat's controls into a newly mounted footer.
+    const activeChat = ActiveChatService.getInstance();
+    const activeId = activeChat.getCurrentActiveChatId();
+    if (activeId && !this.isCurrentChat(activeId)) return;
+    const isCurrent = () => activeChat.getCurrentActiveChatId() === activeId;
+    const group = this.buttonManager.createTranslateButton((btn, targetLanguage) => {
+      handleTranslate(this.waPro, btn, this.chatId, targetLanguage);
+    }, isCurrent);
+    this.unmountTranslate = mountTranslateButton(group, isCurrent);
+  }
+
   // Insert smart reply buttons into chat input area
   public insertSmartReplyButtons(): void {
     try {
       // Ensure shared theme/styles are present
       ensureWAProThemeInjected();
-      // Loading styles are injected by shared buttonLoading utils when needed
+      if (!this.buttonsActive) {
+        this.buttonsActive = true;
+        this.refreshTranslateButton();
+      }
       // Find the footer element that contains the input area
-      const footer = document.querySelector('footer');
+      const footer = (document.querySelector('#main') || document).querySelector('footer');
       if (!footer) {
         debugLogger.log('Chat footer not found');
         return;
       }
 
       // Check if buttons already exist
-      if (document.querySelector('.wa-plus-smart-buttons')) {
+      if (footer.querySelector('.wa-plus-smart-buttons')) {
         debugLogger.log('Smart reply buttons already exist');
         // Update AI Assistant button checkbox state when switching chats
         const aiCheckbox = document.getElementById('ai-assistant-checkbox') as HTMLInputElement;
@@ -197,21 +222,9 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
         }
       });
 
-      // Handle Translate button separately - insert after lexical input
-      if (this.buttonManager.getConfig().showTranslateBtn) {
-        const translateBtn = this.buttonManager.createTranslateButton((btn) => {
-          const targetLanguage = this.customData?.language || 'en';
-          handleTranslate(this.waPro, btn, this.chatId, targetLanguage);
-        });
-
-        if (!insertTranslateButton(footer, translateBtn)) {
-          debugLogger.warn('[SmartReplyButtonsUI] Compose input and quick reply button not found, translate button not inserted');
-        }
-      }
-
-      // AI draft goes right after quick replies, before translate.
+      // AI draft goes right after quick replies.
       const aiAssistantBtn = this.createAIAssistantButton();
-      const leftContainer = document.querySelector('.wa-plus-left-buttons');
+      const leftContainer = footer.querySelector('.wa-plus-left-buttons');
       if (leftContainer && aiAssistantBtn) {
         const quickReplyBtn = leftContainer.querySelector('[data-wa-plus-button="quick-reply"]');
         if (quickReplyBtn) {
@@ -238,12 +251,15 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     showSettingsBtn: boolean;
   }): void {
     // Update ButtonManager configuration
+    const wasVisible = this.buttonManager.getConfig().showTranslateBtn;
     this.buttonManager.updateConfig(config);
+    if (wasVisible !== this.buttonManager.getConfig().showTranslateBtn) this.refreshTranslateButton();
     ChatStripUI.getInstance().setShowAIAnalysis(config.showAIAnalysisBtn !== false);
   }
 
   // Update UI texts when language changes
   public updateLanguageUI(): void {
+    this.refreshTranslateButton();
     // Update AI Assistant button text and tooltip
     if (this.aiAssistantButtonRef) {
       const textSpan = this.aiAssistantButtonRef.querySelector('span:last-child');
@@ -403,6 +419,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
 
   // Remove existing smart reply buttons
   public removeSmartReplyButtons(): void {
+    this.buttonsActive = false;
+    this.refreshTranslateButton();
     const existingButtons = document.querySelector('.wa-plus-smart-buttons');
     if (existingButtons) {
       existingButtons.remove();
