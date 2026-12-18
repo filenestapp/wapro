@@ -2,6 +2,12 @@ import { DbCampaign } from "../types/whatsapp";
 import { debugLogger } from '../utils/debug';
 import { campaignService } from "./campaignService";
 import { createSendCampaignMessage } from "./sendCampaignMessage";
+import { authService } from "./authService";
+import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
+
+// Campaigns being taken in this panel, shared by every manager instance, so two managers never
+// dispatch the same campaign. (Two panels are separate contexts; see the PR notes.)
+const claimedCampaignIds = new Set<string>();
 
 class ScheduledCampaignManager {
     private intervalId: NodeJS.Timeout | null = null;
@@ -45,12 +51,52 @@ class ScheduledCampaignManager {
     }
 
     public async processDueScheduledCampaigns(dueCampaigns: DbCampaign[]) {
-        for (const campaign of dueCampaigns) {
+        for (const listed of dueCampaigns) {
+            if (!listed.id || claimedCampaignIds.has(listed.id)) continue;
+            claimedCampaignIds.add(listed.id);
+            try {
+              await this.processClaimedCampaign(listed.id);
+            } finally {
+              claimedCampaignIds.delete(listed.id);
+            }
+        }
+    }
+
+    private async processClaimedCampaign(id: string) {
+            // Re-read: another panel or an earlier pass may have started or changed it.
+            const campaign = await campaignService.get(id).catch(() => null);
+            if (!campaign || campaign.status !== 'scheduled') return;
+            // The account (or guest allowance) must allow bulk sends; otherwise it stays scheduled.
+            if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
             try {
                 debugLogger.log(`Processing scheduled campaign ${campaign.name} with ${campaign.contactIds?.length || 0} contacts`);
 
+                // Option A: a guest campaign is charged to the guest allowance when it runs. Over
+                // the limit it waits (paused) until the user signs in or tomorrow's allowance.
+                const admission = admitGuestDispatch({
+                    isAuthenticated: authService.isAuthenticated(),
+                    recipientCount: campaign.contactIds?.length || 0,
+                    chargedOn: campaign.guestChargedOn,
+                    // Runs in the background: the campaign card shows the reason instead.
+                    prompt: false,
+                });
+                if (!admission.allowed) {
+                    // Only if nobody started it meanwhile (another panel may have taken it).
+                    const latest = await campaignService.get(id).catch(() => null);
+                    if (latest?.status !== 'scheduled') return;
+                    await campaignService.update(campaign.id!, {
+                        status: 'paused',
+                        pausedAt: new Date(),
+                        failureReason: GUEST_LIMIT_REASON,
+                    });
+                    return;
+                }
+
                 // Update campaign status to running
-                await campaignService.update(campaign.id!, { status: 'running' });
+                await campaignService.update(campaign.id!, {
+                    status: 'running',
+                    ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
+                });
 
                 // Send messages using SendCampaignMessage service
                 const sender = createSendCampaignMessage(
@@ -72,7 +118,6 @@ class ScheduledCampaignManager {
                     failureReason: error.message || JSON.stringify(error)
                 });
             }
-        }
     }
 }
 

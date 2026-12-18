@@ -14,6 +14,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { createChromeUserAgent } = require('./browser-identity.cjs');
 const { toPanelViewBounds, synchronizeZoomFactor } = require('./panel-layout.cjs');
+const { authorizeWithLoopback, cancelActiveFlow, resolveDesktopClientId } = require('./google-oauth.cjs');
 const {
   loadDesktopSettings,
   saveDesktopSettings,
@@ -33,6 +34,8 @@ const PANEL_TO_HOST_CHANNEL = 'wa-pro:panel-to-host';
 const PANEL_TO_HOST_DELIVERY_CHANNEL = 'wa-pro:panel-to-host-delivery';
 const PANEL_VIEW_STATE_CHANNEL = 'wa-pro:panel-view-state';
 const ZOOM_CHANGED_CHANNEL = 'wa-pro:zoom-changed';
+const GOOGLE_OAUTH_CHANNEL = 'wa-pro:google-oauth';
+const GOOGLE_OAUTH_CANCEL_CHANNEL = 'wa-pro:google-oauth-cancel';
 const SMOKE_TEST_TIMEOUT_MS = 45_000;
 const CHROME_USER_AGENT = createChromeUserAgent(
   process.versions.chrome,
@@ -841,6 +844,81 @@ function synchronizeDesktopZoom(source) {
   updatePanelBounds();
 }
 
+// Only the panel page itself (top-level document, extension panel/index.html) may run Google sign-in.
+function isTrustedPanelFrame(event) {
+  if (!panelView || panelView.webContents.isDestroyed() || !desktopExtension) return false;
+  if (event.sender !== panelView.webContents) return false;
+  const frame = event.senderFrame;
+  if (!frame || frame !== panelView.webContents.mainFrame || typeof frame.url !== 'string') return false;
+  try {
+    // chrome-extension: URLs have an opaque origin ("null"), so compare scheme, extension ID
+    // (host) and path explicitly.
+    const url = new URL(frame.url);
+    const panel = new URL('panel/index.html', desktopExtension.url);
+    return url.protocol === panel.protocol && url.host === panel.host && url.host !== '' && url.pathname === panel.pathname;
+  } catch {
+    return false;
+  }
+}
+
+// The panel request that owns the running Google flow.
+let activeGoogleRequestId = null;
+
+function installGoogleSignInBridge() {
+  // Google sign-in for the panel (system browser, loopback + PKCE).
+  ipcMain.handle(GOOGLE_OAUTH_CHANNEL, async (event, request) => {
+    if (!isTrustedPanelFrame(event)) {
+      return { ok: false, error: 'forbidden' };
+    }
+    const clientId = resolveDesktopClientId();
+    if (!clientId) {
+      return { ok: false, error: 'not_configured' };
+    }
+    // The flow belongs to this request and panel document: closing or reloading the panel, or a
+    // cancel for this request id, stops it. A new request replaces (cancels) the previous one.
+    const requestId = typeof request?.requestId === 'string' ? request.requestId : null;
+    activeGoogleRequestId = requestId;
+    const owner = event.sender;
+    // A new document (not an in-page route change) means the requesting page is gone.
+    const cancelOnLeave = (_navEvent, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) cancelActiveFlow();
+    };
+    // A crashed panel renderer cannot receive the result either.
+    owner.once('destroyed', cancelActiveFlow);
+    owner.once('render-process-gone', cancelActiveFlow);
+    owner.on('did-start-navigation', cancelOnLeave);
+    try {
+      const result = await authorizeWithLoopback({
+        clientId,
+        openExternal: (url) => shell.openExternal(url),
+        loginHint: typeof request?.loginHint === 'string' ? request.loginHint : undefined,
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, error: error?.reason || 'failed' };
+    } finally {
+      // A request that was replaced by a newer one does not touch the window.
+      const stillCurrent = activeGoogleRequestId === requestId;
+      if (stillCurrent) activeGoogleRequestId = null;
+      if (!owner.isDestroyed()) {
+        owner.removeListener('destroyed', cancelActiveFlow);
+        owner.removeListener('render-process-gone', cancelActiveFlow);
+        owner.removeListener('did-start-navigation', cancelOnLeave);
+      }
+      if (stillCurrent && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    }
+  });
+
+  // The panel closed its sign-in dialog: stop waiting for the browser.
+  ipcMain.on(GOOGLE_OAUTH_CANCEL_CHANNEL, (event, message) => {
+    if (!isTrustedPanelFrame(event)) return;
+    if (activeGoogleRequestId && message?.requestId === activeGoogleRequestId) cancelActiveFlow();
+  });
+}
+
 function installNativeBridge() {
   ipcMain.on(ZOOM_CHANGED_CHANNEL, (event) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender.isDestroyed()) return;
@@ -1360,6 +1438,7 @@ async function startApplication() {
   desktopExtension = await loadDesktopExtension(desktopSession);
 
   installNativeBridge();
+  installGoogleSignInBridge();
   installApplicationMenu();
   mainWindow = createMainWindow(desktopSession);
   initializeAutoUpdates({

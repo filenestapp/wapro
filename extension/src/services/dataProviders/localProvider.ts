@@ -268,6 +268,7 @@ class LocalCampaignProvider implements CampaignDataProvider {
       messageContent: payload.messageContent,
       contactResults: payload.contactResults ?? [],
       version: payload.version ?? 1,
+      ...(payload.guestChargedOn ? { guestChargedOn: payload.guestChargedOn } : {}),
     });
     const stored = await db.campaigns.get(id);
     if (!stored) {
@@ -296,6 +297,7 @@ class LocalCampaignProvider implements CampaignDataProvider {
       ...(payload.messageDelay !== undefined ? { messageDelay: payload.messageDelay } : {}),
       ...(payload.failureReason !== undefined ? { failureReason: payload.failureReason } : {}),
       ...(payload.failedAt !== undefined ? { failedAt: payload.failedAt ? new Date(payload.failedAt) : undefined } : {}),
+      ...(payload.guestChargedOn !== undefined ? { guestChargedOn: payload.guestChargedOn } : {}),
     };
     if (payload.version !== undefined) {
       updates.version = payload.version;

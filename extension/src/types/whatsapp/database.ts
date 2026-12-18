@@ -83,6 +83,9 @@ export interface DbCampaign {
   messageMedia?: Array<CampaignMedia>;
   messageDelay?: number;
   failureReason?: string;
+  // Local day (YYYY-MM-DD) this campaign was counted as a guest BulkMessage send (contract
+  // §4.1.2); resuming it the same day is not counted again.
+  guestChargedOn?: string;
   failedAt?: Date;
   version?: number;
 }

@@ -10,6 +10,9 @@ import whatsappService from '../../services/whatsapp';
 import { apiClient } from '../../services/apiClient';
 import { uploadMediaFiles as uploadMediaUtility } from '../../services/mediaService';
 import { contactService } from '../../services/contactService';
+import { authService } from '../../services/authService';
+import { GUEST_LIMIT_PARAMS, GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
+import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import SendCampaignMessage, { createSendCampaignMessage } from '../../services/sendCampaignMessage';
 import Prompt from '../../components/ui/Prompt';
 import CampaignModal from '../../components/campaign/CampaignModal';
@@ -720,6 +723,8 @@ const BulkMessage = () => {
   // Helper function to upload media files and return URLs (using public utility)
   const uploadMediaFiles = async (mediaArray) => {
     if (!mediaArray || mediaArray.length === 0) return [];
+    // Cloud media needs an account: a guest send uses the local copies (data URLs) as they are.
+    if (!authService.isAuthenticated()) return mediaArray;
 
     // Filter only media that needs uploading (base64 data)
     const mediaToUpload = mediaArray
@@ -757,7 +762,9 @@ const BulkMessage = () => {
   };
 
   // Main sending function (refactored to use SendCampaignMessage service)
-  const sendMessagesMain = async (resumeMode = false, resumeCampaignId = null, startIndex = 0) => {
+  // guestChargedOn: the day this send was counted against the guest allowance (stored on the
+  // campaign so a same-day resume is not counted again).
+  const sendMessagesMain = async (resumeMode = false, resumeCampaignId = null, startIndex = 0, guestChargedOn = undefined) => {
     let campaignId;
     let uploadedMedia = []; // Will be populated with uploaded media URLs
     let existingCampaign = null;// SendCampaignMessage instance
@@ -907,6 +914,7 @@ const BulkMessage = () => {
 
         // Create campaign record
         const newCampaign = await campaignService.addCampaign({
+          ...(guestChargedOn ? { guestChargedOn } : {}),
           name: campaignName || `Campaign ${new Date().toLocaleDateString()}`,
           messageId: selectedTemplate,
           contactIds: Array.from(selectedContacts),
@@ -1176,6 +1184,11 @@ const BulkMessage = () => {
       });
       return;
     }
+    // Without an account: at most 10 recipients per send and 3 sends per local day.
+    const isAuthenticated = authService.isAuthenticated();
+    if (!allowGuestRecipients({ isAuthenticated, recipientCount: selectedContacts.size })) {
+      return;
+    }
     if (recipientSafetySummary.highRiskCount > 0 && !confirmedRecipientRisk) {
       const confirmed = await showConfirm({
         title: t('recipientSafetyReviewTitle'),
@@ -1191,8 +1204,15 @@ const BulkMessage = () => {
       });
       if (!confirmed) return;
     }
+    // An immediate send is charged now; a scheduled one when it becomes due.
+    let guestChargedOn;
+    if (!isScheduled) {
+      const admission = admitGuestDispatch({ isAuthenticated: authService.isAuthenticated(), recipientCount: selectedContacts.size });
+      if (!admission.allowed) return;
+      guestChargedOn = admission.chargedOn;
+    }
     // Send immediately with the complete sending logic
-    await sendMessagesMain();
+    await sendMessagesMain(false, null, 0, guestChargedOn);
   };
 
   const handlePauseClick = async () => {
@@ -1219,6 +1239,34 @@ const BulkMessage = () => {
 
   const handleResumeClick = async () => {
     if (!pausedCampaign) return;
+    if (!canSendBulkMessage) {
+      showToast({ type: 'error', message: t('noPermissionTitle') });
+      return;
+    }
+
+    // Check the campaign as it is now (sync or another panel may have changed it), not the card.
+    const current = await campaignService.get(pausedCampaign.id).catch(() => null);
+    if (!current || current.status !== 'paused') {
+      await checkAndShowNextPausedCampaign();
+      return;
+    }
+    // A guest may resume a campaign already charged as a guest send; any other campaign (paused
+    // while signed in, or from before the limit) is charged now.
+    const admission = admitGuestDispatch({
+      isAuthenticated: authService.isAuthenticated(),
+      recipientCount: current.contactIds?.length || 0,
+      chargedOn: current.guestChargedOn,
+    });
+    if (!admission.allowed) return;
+    if (admission.charged || current.failureReason === GUEST_LIMIT_REASON) {
+      // Best effort: if this cannot be saved, a later resume is counted again (never fewer).
+      await campaignService.updateCampaign(pausedCampaign.id, {
+        ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
+        failureReason: '',
+      }).catch((error) => {
+        debugLogger.warn('BulkMessage: could not update the resumed campaign:', error);
+      });
+    }
 
     try {
       // Use sendMessagesMain for resume functionality
@@ -1486,6 +1534,19 @@ const BulkMessage = () => {
               </button>
             </div>
 
+            {pausedCampaign.failureReason === GUEST_LIMIT_REASON && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-yellow-800 dark:text-yellow-200">
+                <span>{t('guestBulkCampaignPaused', GUEST_LIMIT_PARAMS)}</span>
+                <button
+                  type="button"
+                  onClick={() => openSignInPrompt('guestBulkCampaignPaused', GUEST_LIMIT_PARAMS)}
+                  className="font-semibold underline hover:no-underline"
+                >
+                  {t('authSignInToContinue')}
+                </button>
+              </div>
+            )}
+
             {/* Progress Section */}
             <CampaignProgressBar
               campaign={pausedCampaign}
@@ -1742,7 +1803,13 @@ const BulkMessage = () => {
         showCsvConfirm={showCsvConfirm}
         csvData={csvData}
         onCancel={cancelCsvSend}
-        onConfirm={confirmCsvSend}
+        onConfirm={() => confirmCsvSend((recipientCount) => {
+          if (!canSendBulkMessage) {
+            showToast({ type: 'error', message: t('noPermissionTitle') });
+            return { allowed: false, charged: false, reason: 'permission' };
+          }
+          return admitGuestDispatch({ isAuthenticated: authService.isAuthenticated(), recipientCount });
+        })}
         csvSending={csvSending}
         csvSendProgress={csvSendProgress}
       />

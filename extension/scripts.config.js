@@ -9,7 +9,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export const buildScripts = async (isDev = false) => {
   const mode = isDev ? 'development' : 'production';
-  const { apiUrl, s3Url } = resolveEndpoints(loadBuildEnv(mode, __dirname), isDev);
+  const buildEnv = loadBuildEnv(mode, __dirname);
+  const { apiUrl, s3Url } = resolveEndpoints(buildEnv, isDev);
+  // Public Google OAuth web client ID (not a secret); the service worker uses its own copy.
+  const googleClientId = String(buildEnv.VITE_GOOGLE_OAUTH_CLIENT_ID || '').trim();
 
   const commonOptions = {
     target: 'es2020',
@@ -27,6 +30,7 @@ export const buildScripts = async (isDev = false) => {
       '__WA_PLUS_S3_URL': JSON.stringify(s3Url),
       'globalThis.__WA_PLUS_API_URL': JSON.stringify(apiUrl),
       'globalThis.__WA_PLUS_S3_URL': JSON.stringify(s3Url),
+      'globalThis.__WA_PLUS_GOOGLE_CLIENT_ID': JSON.stringify(googleClientId),
     },
     charset: 'ascii',
     // Simple minification only

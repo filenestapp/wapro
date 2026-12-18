@@ -14,6 +14,7 @@ export default defineConfig({
     '__WA_PLUS_ENV': JSON.stringify('test'),
     '__WA_PLUS_API_URL': JSON.stringify('http://localhost:8080'),
     '__WA_PLUS_S3_URL': JSON.stringify(''),
+    'globalThis.__WA_PLUS_GOOGLE_CLIENT_ID': JSON.stringify(''),
     'process.env.NODE_ENV': JSON.stringify('test'),
   },
   test: {

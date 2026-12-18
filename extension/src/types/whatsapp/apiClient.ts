@@ -28,6 +28,8 @@ export interface ServerErrorResponse {
   feature?: string;
   remaining?: number;
   limit?: number;
+  // 429 RESEND_COOLDOWN (contract §4.1 item 6)
+  retryAfterSeconds?: number;
 }
 
 export interface ServerPagination {
