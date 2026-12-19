@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 )
 
 func BuildAdminOpenAPISpec(routes gin.RoutesInfo) gin.H {
@@ -986,49 +988,124 @@ func adminOpenAPISchemas() gin.H {
 	return schemas
 }
 
-func operationResponses(method, path string) gin.H {
-	if method == http.MethodGet && path == "/admin/mcp" {
-		return gin.H{
-			"405": jsonResponse("Method Not Allowed. Use POST /admin/mcp for Streamable HTTP JSON-RPC requests.", gin.H{
-				"type": "object",
-				"properties": gin.H{
-					"error":   gin.H{"type": "string", "description": "Machine-readable error code.", "example": "method_not_allowed"},
-					"message": gin.H{"type": "string", "description": "Human-readable recovery instruction.", "example": "Use POST /admin/mcp for Streamable HTTP JSON-RPC requests"},
-				},
-			}),
-		}
+// Admin authentication and permission middleware return an error name instead
+// of the numeric or string code used by application handlers.
+func adminMiddlewareError(name string) gin.H {
+	return gin.H{
+		"type":     "object",
+		"required": []string{"error", "message"},
+		"properties": gin.H{
+			"error":   gin.H{"type": "string", "enum": []string{name}},
+			"message": gin.H{"type": "string"},
+		},
 	}
+}
+
+func codedErrorSchema(envelope string, code any, message string) gin.H {
+	return gin.H{
+		"allOf":    []gin.H{schemaRef(envelope)},
+		"required": []string{"code"},
+		"example":  gin.H{"code": code, "message": message},
+	}
+}
+
+func operationResponses(method, path string) gin.H {
 	responses := gin.H{
 		"200": operationSuccessResponse(method, path),
 		"400": errorResponse("Bad Request", "Invalid query, path parameter, or request body."),
 		"401": errorResponse("Unauthorized", "Missing or invalid Bearer token / admin API key."),
-		"403": errorResponse("Forbidden", "Authenticated admin does not have the required RBAC permission, or (code EMAIL_VERIFICATION_REQUIRED) the workspace's account email is not verified while the server enforces verification."),
+		"403": errorResponse("Forbidden", "Authenticated admin does not have the required permission."),
 		"404": errorResponse("Not Found", "Resource was not found."),
 		"500": errorResponse("Internal Server Error", "Unexpected server-side error."),
 	}
-	if strings.HasPrefix(path, "/admin/auth/email/attach/") {
-		delete(responses, "404")
-		responses["403"] = authErrorResponse("Forbidden", "ATTACH_REQUIRES_ADMIN", "ATTACH_REQUIRES_ADMIN: only the built-in admin role may bind. An API key gets 403 {\"error\":\"forbidden\",\"message\":...} instead.")
-		responses["409"] = authErrorResponse("Conflict", "ACCOUNT_EMAIL_EXISTS", "ACCOUNT_EMAIL_EXISTS (the workspace already has an account email), EMAIL_IN_USE (another account uses the address), or NO_ACCOUNT_EMAIL (platform admin).")
-		responses["400"] = authErrorResponse("Bad Request", "INVALID_EMAIL", "INVALID_EMAIL, EMAIL_TOO_LONG, INVALID_CODE or CODE_EXPIRED (confirm).")
-		responses["429"] = authErrorResponse("Too Many Requests", "RESEND_COOLDOWN", "RESEND_COOLDOWN (send-code, with retryAfterSeconds and a Retry-After header) or TOO_MANY_ATTEMPTS (confirm); the per-IP limit answers with the numeric code 429.")
-		responses["503"] = authErrorResponse("Service Unavailable", "EMAIL_CODE_UNAVAILABLE", "Email codes are not configured.")
+	protected := !isPublicAdminOpenAPIRoute(path)
+	if protected {
+		responses["401"] = jsonResponse("Unauthorized", gin.H{"anyOf": []gin.H{
+			adminMiddlewareError("unauthorized"),
+			codedErrorSchema("ErrorEnvelope", 401, "Unauthorized"),
+		}})
 	}
-	if strings.HasPrefix(path, "/admin/auth/email/verification") {
-		delete(responses, "403")
-		delete(responses, "404")
-		responses["409"] = authErrorResponse("Conflict", "NO_ACCOUNT_EMAIL", "The workspace has no account email (also returned to platform admins).")
-		responses["503"] = authErrorResponse("Service Unavailable", "EMAIL_CODE_UNAVAILABLE", "Email codes are not configured.")
-		switch {
-		case strings.HasSuffix(path, "/send-code"):
-			responses["400"] = authErrorResponse("Bad Request", "EMAIL_TOO_LONG", "Invalid JSON body, or the account email is too long.")
-			responses["429"] = authErrorResponse("Too Many Requests", "RESEND_COOLDOWN", "RESEND_COOLDOWN with retryAfter and the Retry-After header; the per-IP limit answers with the numeric code 429 instead.")
-		case strings.HasSuffix(path, "/confirm"):
-			responses["400"] = authErrorResponse("Bad Request", "INVALID_CODE", "INVALID_CODE (wrong or used code, or the account email changed), CODE_EXPIRED, or an invalid JSON body.")
-			responses["429"] = authErrorResponse("Too Many Requests", "TOO_MANY_ATTEMPTS", "TOO_MANY_ATTEMPTS for this code; the per-IP limit answers with the numeric code 429 instead.")
+	if protected && !middleware.VerifiedEmailExempt(path, adminVerifiedEmailExempt("/admin")) {
+		responses["403"] = jsonResponse("Forbidden by permissions or email verification policy", gin.H{"anyOf": []gin.H{
+			adminMiddlewareError("forbidden"),
+			codedErrorSchema("ErrorEnvelope", 403, "Forbidden"),
+			codedErrorSchema("AuthErrorEnvelope", "EMAIL_VERIFICATION_REQUIRED", "Verify your account email to use this feature."),
+		}})
+		responses["500"] = jsonResponse("Internal Server Error", gin.H{"anyOf": []gin.H{
+			adminMiddlewareError("internal_error"),
+			codedErrorSchema("ErrorEnvelope", 500, "Unexpected server-side error."),
+		}})
+	}
+	// Authentication and verification run before the GET method rejection.
+	if method == http.MethodGet && path == "/admin/mcp" {
+		return gin.H{
+			"401": responses["401"],
+			"403": responses["403"],
+			"405": jsonResponse("Method Not Allowed. Use POST /admin/mcp for Streamable HTTP JSON-RPC requests.", adminMiddlewareError("method_not_allowed")),
+			"500": responses["500"],
 		}
 	}
+	if strings.HasPrefix(path, "/admin/auth/email/") {
+		addAccountEmailResponses(responses, method, path)
+	}
 	return responses
+}
+
+func addAccountEmailResponses(responses gin.H, method, path string) {
+	delete(responses, "404")
+	responses["503"] = authErrorResponse("Service Unavailable", "EMAIL_CODE_UNAVAILABLE", "Email codes are not configured.")
+	conflict := codedErrorSchema("AuthErrorEnvelope", "NO_ACCOUNT_EMAIL", "The workspace has no account email.")
+	if method == http.MethodGet && path == "/admin/auth/email/verification" {
+		delete(responses, "403")
+		conflict["properties"] = gin.H{
+			"verificationRequired": gin.H{
+				"type":        "boolean",
+				"description": "Whether email verification is enforced. Present for a workspace without an account email, omitted for a platform admin without a workspace.",
+			},
+		}
+		conflict["example"].(gin.H)["verificationRequired"] = true
+		responses["409"] = jsonResponse("No account email", conflict)
+		return
+	}
+
+	send := strings.HasSuffix(path, "/send-code")
+	badCode, badMessage := "INVALID_CODE", "Invalid or expired verification code."
+	if send {
+		badCode, badMessage = "EMAIL_TOO_LONG", "The account email is too long."
+	}
+	responses["403"] = jsonResponse("API keys cannot send or confirm email codes.", adminMiddlewareError("forbidden"))
+	if strings.HasPrefix(path, "/admin/auth/email/attach/") {
+		responses["403"] = jsonResponse("A binding-capable user session is required.", gin.H{"anyOf": []gin.H{
+			adminMiddlewareError("forbidden"),
+			codedErrorSchema("AuthErrorEnvelope", "ATTACH_REQUIRES_ADMIN", "Only the built-in admin role may bind."),
+		}})
+		conflict = codedErrorSchema("AuthErrorEnvelope", "ACCOUNT_EMAIL_EXISTS", "ACCOUNT_EMAIL_EXISTS, EMAIL_IN_USE or NO_ACCOUNT_EMAIL.")
+		badCode, badMessage = "INVALID_EMAIL", "The email is invalid or too long."
+		if !send {
+			badMessage += " Confirmation also rejects invalid or expired codes."
+		}
+	}
+	responses["409"] = jsonResponse("Conflict", conflict)
+	responses["400"] = jsonResponse("Bad Request", gin.H{"oneOf": []gin.H{
+		codedErrorSchema("AuthErrorEnvelope", badCode, badMessage),
+		codedErrorSchema("ErrorEnvelope", 400, "Invalid request body."),
+	}})
+	limit := codedErrorSchema("AuthErrorEnvelope", "TOO_MANY_ATTEMPTS", "Too many incorrect attempts.")
+	if send {
+		limit = codedErrorSchema("AuthErrorEnvelope", "RESEND_COOLDOWN", "Wait before requesting another code.")
+		limit["example"].(gin.H)["retryAfterSeconds"] = 42
+	}
+	limited := jsonResponse("Too Many Requests", gin.H{"oneOf": []gin.H{
+		limit, codedErrorSchema("ErrorEnvelope", 429, "Too many requests"),
+	}})
+	if send {
+		limited["headers"] = gin.H{"Retry-After": gin.H{
+			"description": "Seconds until resend, only for RESEND_COOLDOWN.",
+			"schema":      gin.H{"type": "integer", "minimum": 1},
+			"example":     42,
+		}}
+	}
+	responses["429"] = limited
 }
 
 func operationSuccessResponse(method, path string) gin.H {
@@ -1712,10 +1789,7 @@ func paginatedResponse(itemSchema gin.H, example []gin.H) gin.H {
 }
 
 func authErrorResponse(description, code, message string) gin.H {
-	return jsonResponse(description, gin.H{
-		"allOf":   []gin.H{schemaRef("AuthErrorEnvelope")},
-		"example": gin.H{"code": code, "message": message},
-	})
+	return jsonResponse(description, codedErrorSchema("AuthErrorEnvelope", code, message))
 }
 
 func errorResponse(description, message string) gin.H {
