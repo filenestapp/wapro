@@ -1,4 +1,5 @@
 export const ko = {
+  messageRoleDenied: "이 작업을 수행할 권한이 없습니다. 관리자에게 문의하세요.",
   // Common
   loading: '로딩 중...',
   error: '오류',

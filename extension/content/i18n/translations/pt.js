@@ -1,4 +1,5 @@
 export const pt = {
+  messageRoleDenied: "Seu perfil não permite esta ação. Fale com o administrador.",
   // Common
   loading: 'Carregando...',
   error: 'Erro',

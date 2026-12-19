@@ -89,6 +89,9 @@ const UpgradeModal = ({ subscription = null }) => {
 
   const getHeaderCopy = () => {
     const code = paywallDetail?.code;
+    if (code === 'SIGN_IN_REQUIRED') {
+      return { title: t('billingTranslationAccess'), subtitle: t('authRequiredAi') };
+    }
     if (code === 'SEAT_LIMIT_REACHED') {
       return {
         title: t('billingModalTitleSeatLimit'),
@@ -224,10 +227,17 @@ const UpgradeModal = ({ subscription = null }) => {
             </div>
 
             {!isAuthenticated && (
-              <span className="text-xs font-medium text-[#5B3BEA] dark:text-[#B9A8FF] flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login' } }));
+                }}
+                className="text-xs font-medium text-[#5B3BEA] dark:text-[#B9A8FF] flex items-center gap-1 hover:underline"
+              >
                 <Sparkles size={13} />
-                {t('billingSignInToUpgrade')}
-              </span>
+                {t('billingAuthSignInTab')}
+              </button>
             )}
           </div>
 
