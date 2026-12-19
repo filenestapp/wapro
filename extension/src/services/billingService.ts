@@ -91,30 +91,59 @@ export function parseJwtPayload(token: string): Record<string, any> | null {
   }
 }
 
-export function getCachedSubscriptionSnapshot(): SubscriptionSnapshot | null {
+// Before the first subscription response the sidebar only knows the gate
+// and the Free permissions. Do not fabricate tenant, plan or usage data.
+type VerificationMarker = ExtensionPermissionSet & {
+  verificationOnly: true;
+  verificationScope?: string;
+  effectivePlanCode: 'free';
+  emailVerificationRequired: true;
+  features: Record<string, boolean>;
+  entitlementToken?: never;
+  entitlementExpiresAt?: never;
+  planCode?: never;
+};
+type CachedSubscription = SubscriptionSnapshot | VerificationMarker;
+
+// Session restoration can announce the same signed-in account after its
+// first refusal. Use only the saved account IDs, never a token or address.
+function verificationScope(): string | undefined {
+  try {
+    const session = JSON.parse(localStorage.getItem('wapro-auth-session') || 'null');
+    const user = session?.user?.id;
+    const tenant = session?.tenant?.id;
+    return Number.isSafeInteger(user) && user > 0 && Number.isSafeInteger(tenant) && tenant > 0
+      ? `${tenant}:${user}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getCachedSubscriptionSnapshot(): CachedSubscription | null {
   try {
     const raw = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
     if (!raw) {
       return null;
     }
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as SubscriptionSnapshot) : null;
+    return parsed && typeof parsed === 'object' ? (parsed as CachedSubscription) : null;
   } catch {
     return null;
   }
 }
 
-export function cacheSubscriptionSnapshot(snapshot: SubscriptionSnapshot | null): void {
+export function cacheSubscriptionSnapshot(snapshot: CachedSubscription | null): void {
   try {
     if (snapshot) localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(snapshot));
     else localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
   } catch {
     // If quota prevents the downgrade, discard the old lease and still notify the UI.
-    if (!snapshot?.emailVerificationRequired) return;
+    if (snapshot && !snapshot.emailVerificationRequired) return;
     try { localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY); } catch { /* Storage unavailable. */ }
   }
-  if (snapshot && typeof window !== 'undefined') {
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
+    if (!snapshot) return;
     const permissions = normalizeExtensionPermissions({
       pages: snapshot.pages,
       operations: snapshot.operations,
@@ -127,7 +156,18 @@ export function cacheSubscriptionSnapshot(snapshot: SubscriptionSnapshot | null)
 // Free access immediately, even if the subscription reload fails or stalls.
 function restrictCachedSubscription(): void {
   const snapshot = getCachedSubscriptionSnapshot();
-  if (!snapshot || (snapshot.emailVerificationRequired && !snapshot.entitlementToken && !snapshot.entitlementExpiresAt)) return;
+  if (!snapshot) {
+    cacheSubscriptionSnapshot({
+      verificationOnly: true,
+      verificationScope: verificationScope(),
+      effectivePlanCode: 'free',
+      emailVerificationRequired: true,
+      features: {},
+      ...normalizeExtensionPermissions(),
+    });
+    return;
+  }
+  if (snapshot.emailVerificationRequired && !snapshot.entitlementToken && !snapshot.entitlementExpiresAt) return;
   const { entitlementToken: _token, entitlementExpiresAt: _expires, ...rest } = snapshot;
   cacheSubscriptionSnapshot({
     ...rest,
@@ -146,7 +186,7 @@ export function getValidOfflineEntitlementLease(
   nowSec: number = Math.floor(Date.now() / 1000)
 ): OfflineEntitlementLease | null {
   const snapshot = getCachedSubscriptionSnapshot();
-  if (!snapshot?.entitlementToken) {
+  if (snapshot?.emailVerificationRequired || !snapshot?.entitlementToken) {
     return null;
   }
 
@@ -182,8 +222,19 @@ export function emailVerificationGeneration(): number {
   return verificationGateGeneration;
 }
 
-function invalidatePendingRequests(): void {
+function invalidatePendingRequests(event?: Event): void {
   verificationGateGeneration += 1;
+  const cached = getCachedSubscriptionSnapshot();
+  if (cached && 'verificationOnly' in cached) {
+    // Restore only a known match. Replace the pending timer or request so
+    // the new session gets a fresh response and the old one cannot win.
+    if ((event as CustomEvent | undefined)?.detail?.isAuthenticated === true &&
+        cached.verificationScope && cached.verificationScope === verificationScope()) {
+      scheduleGateRefresh();
+      return;
+    }
+    cacheSubscriptionSnapshot(null);
+  }
   pendingGateRefresh = null;
 }
 
@@ -200,13 +251,13 @@ export function markEmailVerified(): void {
 export function handleEmailVerificationRequired(): void {
   verificationGateGeneration += 1;
   // One reload at a time; a refusal of the reload itself does not start another.
-  if (pendingGateRefresh) {
-    restrictCachedSubscription();
-    return;
-  }
+  if (!pendingGateRefresh) scheduleGateRefresh();
+  restrictCachedSubscription();
+}
+
+function scheduleGateRefresh(): void {
   const refresh = Symbol();
   pendingGateRefresh = refresh;
-  restrictCachedSubscription();
   setTimeout(() => {
     if (pendingGateRefresh !== refresh) return;
     billingService.getSubscription().catch(() => null).finally(() => {
@@ -245,11 +296,16 @@ export const billingService = {
     // applies during the same refresh, but never across verification or sign-in.
     const sameGate = refresh !== null && refresh === pendingGateRefresh && snapshot.emailVerificationRequired;
     if (generation !== verificationGateGeneration && !sameGate) {
-      return getCachedSubscriptionSnapshot();
+      const cached = getCachedSubscriptionSnapshot();
+      return cached && 'verificationOnly' in cached ? null : cached;
     }
-    if (snapshot.emailVerificationRequired && !getCachedSubscriptionSnapshot()?.emailVerificationRequired) {
-      // The first snapshot that says so: older replies still in flight must not override it.
-      verificationGateGeneration += 1;
+    if (snapshot.emailVerificationRequired) {
+      const cached = getCachedSubscriptionSnapshot();
+      // The cold-cache marker predates the first authoritative response.
+      // Retire concurrent requests started while that refresh was pending.
+      if (!cached?.emailVerificationRequired || 'verificationOnly' in cached) {
+        verificationGateGeneration += 1;
+      }
     }
     cacheSubscriptionSnapshot(snapshot);
     return snapshot;
