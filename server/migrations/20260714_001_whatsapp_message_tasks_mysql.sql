@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS `whats_app_message_tasks` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `created_at` datetime(3) DEFAULT NULL,
+  `updated_at` datetime(3) DEFAULT NULL,
+  `user_id` varchar(64) DEFAULT NULL,
+  `chat_id` varchar(191) NOT NULL,
+  `message` text NOT NULL,
+  `message_type` varchar(32) NOT NULL DEFAULT 'text',
+  `business_type` varchar(64) DEFAULT NULL,
+  `business_id` bigint unsigned DEFAULT NULL,
+  `status` varchar(32) NOT NULL,
+  `attempts` bigint NOT NULL DEFAULT 0,
+  `max_attempts` bigint NOT NULL DEFAULT 5,
+  `next_retry_at` datetime(3) NOT NULL,
+  `last_error` text,
+  `request_id` varchar(191) DEFAULT NULL,
+  `sent_at` datetime(3) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_whatsapp_message_tasks_due` (`status`, `next_retry_at`, `user_id`),
+  KEY `idx_whatsapp_message_tasks_business` (`business_type`, `business_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
