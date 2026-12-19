@@ -280,9 +280,8 @@ class APIClient {
   }
 
   private async _performTokenRefresh(): Promise<void> {
-    if (!this.authToken) {
-      return;
-    }
+    const token = this.authToken;
+    if (!token) return;
 
     try {
       const response = await this.request<{ token: string; refreshRequired: boolean; expiresAt: number }>(
@@ -290,9 +289,11 @@ class APIClient {
         {
           method: 'POST',
           skipTokenRefresh: true, // Prevent infinite loop
+          timeout: 15_000,
         }
       );
 
+      if (this.authToken !== token) return;
       if (response?.data?.refreshRequired && response.data.token) {
         debugLogger.log('APIClient: Token refreshed successfully');
         this.setAuthToken(response.data.token);
@@ -372,7 +373,11 @@ class APIClient {
     // Check if token is expired or about to expire before making request
     // Skip refresh if explicitly requested (to prevent infinite loop)
     if (!options.skipTokenRefresh && this.isTokenExpired() && this.refreshToken) {
+      const refreshToken = this.refreshToken;
       await this.refreshTokenIfNeeded();
+      if (path === '/auth/bind-whatsapp' && this.refreshToken !== refreshToken) {
+        throw new Error('Session changed before binding');
+      }
     }
 
     // Try WebSocket first if connected (unless skipped)
@@ -433,7 +438,10 @@ class APIClient {
   }
 
   private canReauthenticate(path: string): boolean {
-    return !sanitizeApiPath(path).endsWith('/auth/identify') && !isPublicAuthPath(path);
+    // The recovery handler itself binds the seat. Re-entering it from bind or
+    // refresh would wait on the request that triggered recovery.
+    const endpoint = sanitizeApiPath(path).replace(/\/+$/, '');
+    return !/\/auth\/(identify|bind-whatsapp|refresh-token)$/.test(endpoint) && !isPublicAuthPath(path);
   }
 
   private isUnauthorizedResponse(response: ApiResponse<unknown>): boolean {
