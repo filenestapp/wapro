@@ -3,8 +3,8 @@ package admin
 import (
 	"errors"
 	"fmt"
-	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +18,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 )
 
@@ -310,171 +311,201 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := h.db.Where("id = ?", uint(id)).First(&user).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			response.NotFoundError(c, h.t(c, "error.user.notFound"))
-		} else {
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
+	original, ok := h.userForEdit(c, uint(id))
+	if !ok {
 		return
 	}
-
-	if !ensureTenantAccess(c, user.TenantID) {
-		return
-	}
-	original := user
-
-	// Update fields if provided; only the changed columns are written, so a concurrent change to
-	// another column (for example email verification) is not overwritten with this snapshot.
-	updated := false
+	user := original
 	changed := map[string]interface{}{}
-	emailChanged, emailAddressChanged, previousEmail := false, false, ""
+	emailAddressChanged := false
 
 	if req.TenantID != nil && *req.TenantID != user.TenantID {
-		if _, ok := requireScopedTenantID(c, fmt.Sprintf("%d", *req.TenantID)); !ok {
-			return
-		}
-		// Check if new tenant exists
-		var tenant models.Tenant
-		if err := h.db.Where("id = ?", *req.TenantID).First(&tenant).Error; err != nil {
-			response.BadRequestError(c, h.t(c, "error.tenant.notFound"))
-			return
-		}
 		user.TenantID = *req.TenantID
 		changed["tenant_id"] = user.TenantID
-		updated = true
 	}
 
 	if req.ExternalID != nil && *req.ExternalID != user.ExternalID {
-		// Check if new external ID already exists for this tenant
-		var existingUser models.User
-		if err := h.db.Where("external_id = ? AND tenant_id = ? AND id != ?", *req.ExternalID, user.TenantID, id).First(&existingUser).Error; err == nil {
-			response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.user.externalIdExists"))
-			return
-		}
 		user.ExternalID = *req.ExternalID
 		changed["external_id"] = user.ExternalID
-		updated = true
 	}
 
 	if req.Email != nil && *req.Email != user.Email {
-		// Check if new email already exists for this tenant
-		var existingUser models.User
-		if err := h.db.Where("email = ? AND tenant_id = ? AND id != ?", *req.Email, user.TenantID, id).First(&existingUser).Error; err == nil {
-			response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.user.emailExists"))
-			return
-		}
 		if services.NormalizeEmail(*req.Email) != services.NormalizeEmail(user.Email) {
 			// A new address has not been proven (issue #64).
 			user.EmailVerified = false
 			changed["email_verified"] = false
 			emailAddressChanged = true
 		}
-		previousEmail = user.Email
-		emailChanged = true
 		user.Email = *req.Email
 		changed["email"] = user.Email
-		updated = true
 	}
 
 	if req.DisplayName != nil {
 		user.DisplayName = *req.DisplayName
 		changed["display_name"] = user.DisplayName
-		updated = true
 	}
 
 	if req.Phone != nil {
 		user.Phone = *req.Phone
 		changed["phone"] = user.Phone
-		updated = true
 	}
 
 	if req.Role != nil {
 		user.Role = *req.Role
 		changed["role"] = user.Role
-		updated = true
 	}
 
 	if req.Status != nil {
 		user.Status = *req.Status
 		changed["status"] = user.Status
-		updated = true
 	}
 
 	if req.Locale != nil {
 		user.Locale = *req.Locale
 		changed["locale"] = user.Locale
-		updated = true
 	}
 
 	if req.Permissions != nil {
 		user.Permissions = *req.Permissions
 		changed["permissions"] = user.Permissions
-		updated = true
 	}
 
 	if req.ProfileImage != nil {
 		user.ProfileImage = *req.ProfileImage
 		changed["profile_image"] = user.ProfileImage
-		updated = true
 	}
 
 	if req.Password != nil {
 		user.Password = *req.Password // Note: User model doesn't have SetPassword method
 		changed["password"] = user.Password
-		updated = true
 	}
 
-	if updated && removesAccountOwner(&original, &user) && !isPlatformAdmin(c) {
-		response.Error(c, http.StatusConflict, http.StatusConflict, errAccountOwnerProtected.Error())
-		return
-	}
-
-	if updated {
-		err := h.db.Transaction(func(tx *gorm.DB) error {
-			if emailChanged {
-				// Only if the address is still the one this edit started from (compared in Go,
-				// exactly, under a row lock: MySQL's collation would treat some different
-				// addresses as equal), so a concurrent change and its verification are never
-				// overwritten.
-				var current models.User
-				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "email").
-					Where("id = ?", user.ID).Take(&current).Error; err != nil {
-					return err
-				}
-				if current.Email != previousEmail {
-					return errUserEmailChangedConcurrently
-				}
-			}
-			if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Updates(changed).Error; err != nil {
-				return err
-			}
-			if emailAddressChanged {
-				// Codes sent to verify the old address must not verify it again later.
-				return tx.Where("purpose = ? AND email LIKE ?", models.EmailCodePurposeVerifyEmail,
-					services.AccountCodeKeyPrefix(original.TenantID, user.ID)+"%").
-					Delete(&models.EmailVerificationCode{}).Error
-			}
+	saved := h.withLockedUser(c, &original, func(tx *gorm.DB, current *models.User) error {
+		if reflect.DeepEqual(current, &user) {
 			return nil
-		})
-		if errors.Is(err, errUserEmailChangedConcurrently) {
-			response.Error(c, http.StatusConflict, http.StatusConflict, "The user's email changed while saving; reload and try again")
-			return
 		}
-		if err != nil {
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-			return
+		if err := validateUserUpdate(c, tx, current, &user); err != nil {
+			return err
 		}
+		result := tx.Model(&models.User{}).Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Updates(changed)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errUserChangedConcurrently
+		}
+		if emailAddressChanged {
+			// Revoke codes in the original workspace, including during platform recovery.
+			return tx.Where("purpose = ? AND email LIKE ?", models.EmailCodePurposeVerifyEmail,
+				services.AccountCodeKeyPrefix(current.TenantID, current.ID)+"%").
+				Delete(&models.EmailVerificationCode{}).Error
+		}
+		return nil
+	})
+	if saved {
+		response.Success(c, h.transformUserResponse(&user))
 	}
-
-	response.Success(c, h.transformUserResponse(&user))
 }
 
 var (
-	errUserEmailChangedConcurrently = errors.New("user email changed concurrently")
-	errAccountOwnerProtected        = errors.New("This user holds the workspace's account email; only a platform admin can remove, move or demote it")
+	errEditTenantNotFound      = errors.New("error.tenant.notFound")
+	errEditExternalIDExists    = errors.New("error.user.externalIdExists")
+	errEditEmailExists         = errors.New("error.user.emailExists")
+	errUserChangedConcurrently = errors.New("The user changed while saving. Reload and try again")
+	errAccountOwnerProtected   = errors.New("This user holds the workspace's account email; only a platform admin can remove, move or demote it")
 )
+
+// validateUserUpdate runs after locking the source user. Check access before
+// looking up a destination workspace or any of its users.
+func validateUserUpdate(c *gin.Context, tx *gorm.DB, current, next *models.User) error {
+	if next.TenantID != current.TenantID && next.TenantID == 0 {
+		return middleware.ErrAdminTenantIDInvalid
+	}
+	if removesAccountOwner(current, next) && !isPlatformAdmin(c) {
+		return errAccountOwnerProtected
+	}
+	if next.TenantID != current.TenantID {
+		if !middleware.CanAdminAccessTenant(c, next.TenantID) {
+			return middleware.ErrAdminTenantForbidden
+		}
+		if err := tx.Where("id = ?", next.TenantID).First(&models.Tenant{}).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errEditTenantNotFound
+			}
+			return err
+		}
+	}
+	if next.ExternalID != current.ExternalID {
+		err := tx.Where("external_id = ? AND tenant_id = ? AND id != ?", next.ExternalID, next.TenantID, current.ID).First(&models.User{}).Error
+		if err == nil {
+			return errEditExternalIDExists
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+	if next.Email != current.Email {
+		err := tx.Where("email = ? AND tenant_id = ? AND id != ?", next.Email, next.TenantID, current.ID).First(&models.User{}).Error
+		if err == nil {
+			return errEditEmailExists
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *AdminUsersHandler) userForEdit(c *gin.Context, id uint) (models.User, bool) {
+	var user models.User
+	query := middleware.ApplyAdminTenantScope(c, h.db.Where("id = ?", id), "tenant_id")
+	if err := query.First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.NotFoundError(c, h.t(c, "error.user.notFound"))
+		} else {
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
+		}
+		return user, false
+	}
+	return user, ensureTenantAccess(c, user.TenantID)
+}
+
+// withLockedUser checks the snapshot used to prepare the edit before any write. A move
+// out of scope and a deletion must be indistinguishable to the original workspace.
+func (h *AdminUsersHandler) withLockedUser(c *gin.Context, original *models.User, edit func(*gorm.DB, *models.User) error) bool {
+	err := h.db.Transaction(func(tx *gorm.DB) error {
+		var current models.User
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND tenant_id = ?", original.ID, original.TenantID).Take(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errUserChangedConcurrently
+		}
+		if err != nil {
+			return err
+		}
+		// Compare values (including nullable fields) exactly in Go. MySQL collation
+		// can equate distinct addresses and timestamps can miss concurrent edits.
+		if !middleware.CanAdminAccessTenant(c, current.TenantID) || !reflect.DeepEqual(original, &current) {
+			return errUserChangedConcurrently
+		}
+		return edit(tx, &current)
+	})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, middleware.ErrAdminTenantForbidden), errors.Is(err, middleware.ErrAdminTenantIDInvalid):
+		handleScopeError(c, err)
+	case errors.Is(err, errEditTenantNotFound):
+		response.BadRequestError(c, h.t(c, err.Error()))
+	case errors.Is(err, errEditExternalIDExists), errors.Is(err, errEditEmailExists):
+		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, err.Error()))
+	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected):
+		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
+	default:
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	}
+	return false
+}
 
 // removesAccountOwner reports whether an edit takes away a workspace's account owner (issue #64):
 // the workspace's verification state and recovery depend on it, so a workspace admin cannot
@@ -491,7 +522,7 @@ func isPlatformAdmin(c *gin.Context) bool {
 	return ok && scope.IsSuperAdmin
 }
 
-// Delete soft deletes a user
+// Delete removes a user.
 func (h *AdminUsersHandler) Delete(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
@@ -500,32 +531,26 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	var user models.User
-	if err := h.db.Where("id = ?", uint(id)).First(&user).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			response.NotFoundError(c, h.t(c, "error.user.notFound"))
-		} else {
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
+	original, ok := h.userForEdit(c, uint(id))
+	if !ok {
+		return
+	}
+	deleted := h.withLockedUser(c, &original, func(tx *gorm.DB, current *models.User) error {
+		if models.IsAccountOwner(current) && !isPlatformAdmin(c) {
+			return errAccountOwnerProtected
 		}
-		return
+		result := tx.Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Delete(&models.User{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errUserChangedConcurrently
+		}
+		return nil
+	})
+	if deleted {
+		response.Ok(c)
 	}
-
-	if !ensureTenantAccess(c, user.TenantID) {
-		return
-	}
-
-	if models.IsAccountOwner(&user) && !isPlatformAdmin(c) {
-		response.Error(c, http.StatusConflict, http.StatusConflict, errAccountOwnerProtected.Error())
-		return
-	}
-
-	// Soft delete using GORM's built-in soft delete (User uses BaseModel with soft delete)
-	if err := h.db.Delete(&user).Error; err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Ok(c)
 }
 
 // t translates a key using the locale from the context.
