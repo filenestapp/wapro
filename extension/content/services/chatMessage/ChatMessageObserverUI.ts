@@ -217,14 +217,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   private async updateMessageFunctions(container?: HTMLElement | null): Promise<void> {
     try {
-      // Permissions: if message functions not allowed, clear queued candidates and skip
-      const perms = PermissionService.getInstance();
-      if (!perms.has('messageFunctions')) {
-        this.pendingMessageCandidates.clear();
-        debugLogger.log('Permissions: message functions disabled');
-        return;
-      }
-
+      // The toolbar is discoverable on Free. Each action checks live permissions on click.
       const hasCustomFunctions = !!this.customData?.functions && this.customData.functions.length > 0;
       const shouldShowAIAutoReply = !!this.currentChatId;
       if (!hasCustomFunctions && !shouldShowAIAutoReply) {
@@ -452,8 +445,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // WhatsApp can recycle a row while the async icon creation is in progress.
       const currentId = messageElement.getAttribute('data-id') || messageElement.getAttribute('data-message-id');
-      if (observer !== this.chatObserver || currentId !== rawId || !messageElement.isConnected ||
-          !PermissionService.getInstance().has('messageFunctions')) {
+      if (observer !== this.chatObserver || currentId !== rawId || !messageElement.isConnected) {
         return false;
       }
 
@@ -478,7 +470,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       // A recycled row can change ID before the mutation debounce runs.
       functionsContainer.addEventListener('click', (event) => {
         const id = messageElement.getAttribute('data-id') || messageElement.getAttribute('data-message-id');
-        if (this.chatObserver !== observer || id !== rawId || !PermissionService.getInstance().has('messageFunctions')) {
+        if (this.chatObserver !== observer || id !== rawId || !functionsContainer.isConnected) {
           event.preventDefault();
           event.stopImmediatePropagation();
         }
@@ -496,6 +488,18 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   private findInsertionPoint(messageContainer: HTMLElement): HTMLElement | null {
     return findMessageFunctionInsertionPoint(messageContainer) as HTMLElement | null;
+  }
+
+  private canRunAction(name: string): boolean {
+    const perms = PermissionService.getInstance();
+    // Translation has its own Free allowance. Never classify a custom workflow
+    // as a built-in action by its label or by a case-insensitive match.
+    if (name === 'translate' && perms.has('translate')) return true;
+    if (name !== 'translate' && perms.has('messageFunctions') &&
+        (name !== 'email' || perms.has('email'))) return true;
+
+    MainUI.getInstance().sendToIframe({ type: 'MESSAGE_ACTION_LOCKED' });
+    return false;
   }
 
   // Create a single function button
@@ -555,21 +559,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     button.onclick = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      // Per-function permission gates
-      const perms = PermissionService.getInstance();
-      const name = (func.name || '').toLowerCase();
-      if (name === 'translate' && !perms.has('translate')) {
-        toast.error('No permission');
-        return;
-      }
-      if (name === 'email' && !perms.has('email' as any)) {
-        toast.error('No permission');
-        return;
-      }
-      if (name !== 'translate' && name !== 'email' && !perms.has('messageFunctions')) {
-        toast.error('No permission');
-        return;
-      }
+      if (!this.canRunAction(func.name)) return;
       const messageText = this.messageTextExtractor.extractSelectableText(messageElement);
       this.handleFunctionClick(func, button, messageId, messageText, messageElement);
     };
@@ -597,6 +587,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       e.preventDefault();
       e.stopPropagation();
 
+      if (!this.canRunAction('ai-autoreply')) return;
       const messageText = this.messageTextExtractor.extractSelectableText(messageElement);
       await this.handleAIAutoReplyClick(button, messageId, messageText);
     };
@@ -735,6 +726,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         return;
       }
 
+      if (!this.canRunAction('more')) return;
       await this.showActionsDropdown(button, messageId, messageElement);
     };
 
@@ -968,22 +960,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       dropdown.remove();
 
-      // Permission checks
-      const perms = PermissionService.getInstance();
-      const name = (action.name || '').toLowerCase();
-      if (name === 'translate' && !perms.has('translate')) {
-        toast.error('No permission');
-        return;
-      }
-      if (name === 'email' && !perms.has('email' as any)) {
-        toast.error('No permission');
-        return;
-      }
-      if (name !== 'translate' && name !== 'email' && !perms.has('messageFunctions')) {
-        toast.error('No permission');
-        return;
-      }
-
+      if (!this.canRunAction(action.name)) return;
       const messageText = this.messageTextExtractor.extractSelectableText(messageElement);
 
       // Show execution tip on plus button (no auto-remove, will be removed after showing result)
@@ -1145,9 +1122,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
         button.title = 'Hide Translation';
         // scrollChat(messageElement, 40);
-      } else {
+      } else if (!result.accessPromptShown) {
         toast.error(`Translation failed: ${result.error || 'Unknown error'}`);
-        // this.translationUIManager.showTranslationError(messageElement, result.error || 'Translation failed');
       }
     } catch (error) {
       debugLogger.error('Translation error:', error);
@@ -1797,7 +1773,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       const position = (event: Event) => {
         if (event.target instanceof Element && !isWAPlusMessageFunctionElement(event.target) && event.type === 'pointerover') {
           const row = findMessageLikeAncestor(event.target);
-          if (row && !messageHasFunctionButtons(row) && PermissionService.getInstance().has('messageFunctions')) {
+          if (row && !messageHasFunctionButtons(row)) {
             this.pendingMessageCandidates.add(row);
             void this.queueMessageFunctionsUpdate(chatContainer);
           }

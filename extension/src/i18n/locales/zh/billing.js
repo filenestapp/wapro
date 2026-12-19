@@ -104,6 +104,7 @@ export default {
   guestBulkCampaignPaused: "这个定时任务在等待：未登录时，每次群发最多 {limit} 个收件人，每天最多 {daily} 次。",
   authSignInToContinue: "登录后继续",
   authErrorGoogleAccountMismatch: "你选择了另一个 Google 账号。请选择 {email} 对应的账号。",
+  billingTranslationAccess: "登录使用翻译，或升级获取更多额度",
   authRequiredAi: "AI 功能需要 WAPro 账号。请登录或免费创建工作区后使用。",
   authRequiredCloudSync: "云同步需要 WAPro 账号。请登录或免费创建工作区后开启。",
   cloudSyncRestartRequired: "已登录。云同步会在下次启动 WAPro 时开始：请刷新 WhatsApp Web（或重启应用）。",

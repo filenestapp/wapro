@@ -24,6 +24,7 @@ import { credentialService } from './credentialService';
 import { workflowService } from './workflowService';
 import { calculateChecksumFromArrayBuffer, calculateFileChecksum, convertArrayToMapFormat, convertContactIdToKey, getImageDimensions } from '../utils/common';
 import { authService } from './authService';
+import { showMessageAccess } from './messageAccess';
 import { dbUtils } from '../utils/database';
 import { pluginService } from './pluginService';
 import messageIndexService, { normalizeMessageId } from './messageIndexService';
@@ -719,9 +720,7 @@ class WhatsAppService {
 
           const contact = await contactService.get(contactId);
           debugLogger.log('Found contact data:', contact);
-          if (!contact) {
-            // debugLogger.warn('Contact not found:', contactId);
-            // return;
+          if (!contact && !message.payload?.startup) {
             let waContact = message.payload?.contact;
             if (!waContact) {
               waContact = await this.getContact(contactId);
@@ -766,6 +765,10 @@ class WhatsAppService {
           debugLogger.error('Failed to handle contact data request:', error);
         }
         break;
+      case 'MESSAGE_ACTION_LOCKED':
+        showMessageAccess(type => this.sendToContent(type));
+        break;
+
       case 'FUNCTION_CLICKED':
         debugLogger.log('Function clicked:', message.payload);
         break;
@@ -1836,12 +1839,20 @@ class WhatsAppService {
         }
       }
 
-      // Make actual API request using apiClient
+      const translation = endpoint === '/user/ai/translator';
+      // Handle guest translation here so the generic AI sign-in dialog and
+      // the upgrade prompt cannot both open for the same action.
+      if (translation && !authService.isAuthenticated()) {
+        throw new APIError('', 401, 'SIGN_IN_REQUIRED', undefined, false);
+      }
       const response = await apiClient.request(endpoint, {
+        ...(translation ? { suppressErrorToast: true } : {}),
         method: method as any,
         body,
         headers,
       });
+
+      if (translation && response.code !== 0 && this.promptForTranslation(response, requestId)) return;
 
       if (endpoint === '/upload') {
         const uploadReponse = response as UploadResponse;
@@ -1893,7 +1904,8 @@ class WhatsAppService {
       // Send successful response back to content script
       this.sendToContent('API_RESPONSE', response, requestId);
     } catch (error: any) {
-      // Send error response back to content script
+      if (payload?.endpoint === '/user/ai/translator' && error instanceof APIError &&
+          this.promptForTranslation(error, requestId)) return;
       if (error instanceof APIError) {
         this.sendToContent('API_RESPONSE', error.toApiResponse(), requestId);
       } else {
@@ -1904,6 +1916,14 @@ class WhatsAppService {
         }, requestId);
       }
     }
+  }
+
+  private promptForTranslation(error: { code: number | string; status?: number; data?: any }, requestId: string): boolean {
+    if (!showMessageAccess(type => this.sendToContent(type), error)) return false;
+    this.sendToContent('API_RESPONSE', {
+      code: error.status || error.code, accessPromptShown: true,
+    }, requestId);
+    return true;
   }
 
   private buildContactPreviewFromMessage(msg: ChatMessage): { id: string; t: number; body: string; type: string } {

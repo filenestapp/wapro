@@ -143,6 +143,7 @@ export interface VCardContact {
 }
 
 export interface WPPChat {
+  getActiveChat?(): { id: { _serialized: string } } | undefined;
   sendTextMessage(contactId: ContactId | string, message: string, options?: SendMessageOptions): Promise<SendMessageReturn>;
   sendFileMessage(contactId: ContactId | string, file: File, options?: any): Promise<SendMessageReturn>;
   openChatBottom(contactId: ContactId | string): Promise<any>;

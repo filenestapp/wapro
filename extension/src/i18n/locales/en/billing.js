@@ -104,6 +104,7 @@ export default {
   guestBulkCampaignPaused: "This scheduled campaign is waiting: without an account, bulk sends are limited to {limit} recipients and {daily} sends per day.",
   authSignInToContinue: "Sign in to continue",
   authErrorGoogleAccountMismatch: "You chose a different Google account. Choose the account for {email}.",
+  billingTranslationAccess: "Sign in to translate or upgrade for more credits",
   authRequiredAi: "AI features need a WAPro account. Sign in or create a free workspace to use them.",
   authRequiredCloudSync: "Cloud sync needs a WAPro account. Sign in or create a free workspace to turn it on.",
   cloudSyncRestartRequired: "You are signed in. Cloud sync starts the next time WAPro starts: reload WhatsApp Web (or restart the app).",

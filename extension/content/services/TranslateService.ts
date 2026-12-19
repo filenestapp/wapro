@@ -1,6 +1,6 @@
 // Translation Service for message translation
 
-import { ApiProxyService } from './ApiProxyService';
+import { AccessPromptShown, ApiProxyService } from './ApiProxyService';
 import { debugLogger } from '../utils/debug';
 import { TranslationCacheService } from './TranslationCacheService';
 import { Singleton } from '../utils/Singleton';
@@ -8,6 +8,7 @@ import { ChatMessage } from '../../src/types/whatsapp';
 import { MessageService } from './message/MessageService';
 
 export interface TranslationResult {
+    accessPromptShown?: boolean;
     success: boolean;
     originalText: string;
     translatedText?: string;
@@ -158,6 +159,7 @@ export class TranslateService extends Singleton<TranslateService> {
                     originalText,
                     targetLanguage,
                     error: apiResponse.error || 'Translation API failed',
+                    accessPromptShown: apiResponse.accessPromptShown,
                     messageId,
                     timestamp,
                 };
@@ -313,6 +315,7 @@ export class TranslateService extends Singleton<TranslateService> {
             return {
                 success: false,
                 error: error instanceof Error ? error.message : 'API call failed',
+                accessPromptShown: error instanceof AccessPromptShown,
             };
         }
     }
