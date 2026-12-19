@@ -2,9 +2,11 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+unset CDPATH
+SCRIPT_DIR="$(cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-MIGRATIONS_DIR="$SERVER_DIR/migrations"
+BUILTIN_DIR="$SERVER_DIR/migrations"
+MIGRATIONS_DIR="$BUILTIN_DIR"
 ENV_FILE=""
 DRY_RUN=false
 
@@ -136,6 +138,13 @@ if [[ ! -d "$MIGRATIONS_DIR" ]]; then
   exit 1
 fi
 
+# Use one physical path for discovery and the two exact file/hash guards.
+# A separate directory with copies of the same files must remain custom.
+if [[ "$MIGRATIONS_DIR" -ef "$BUILTIN_DIR" ]]; then
+  BUILTIN_DIR="$(cd -P -- "$BUILTIN_DIR" && pwd -P)"
+  MIGRATIONS_DIR="$BUILTIN_DIR"
+fi
+
 hash_file() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -177,7 +186,7 @@ task_column_width() {
 apply_migration() {
   local file="$1" checksum="$2" width
   case "$file:$checksum" in
-    "$SERVER_DIR/migrations/20260812_001_add_whatsapp_message_tasks_quoted_message_id_mysql.sql:921e915ab679862dc13f1250ab4158fe571f6b65d85cbead97647b5922264a00")
+    "$BUILTIN_DIR/20260812_001_add_whatsapp_message_tasks_quoted_message_id_mysql.sql:921e915ab679862dc13f1250ab4158fe571f6b65d85cbead97647b5922264a00")
       width="$(task_column_width quoted_message_id)"
       if [[ "$width" == -1 ]]; then
         "${MYSQL[@]}" < "$file"
@@ -186,7 +195,7 @@ apply_migration() {
         return 1
       fi
       ;;
-    "$SERVER_DIR/migrations/20260917_001_add_whatsapp_message_tasks_sent_phone_mysql.sql:436e8c0efff4991fa0c872c7a0fd3fab17df374d890f5b381e619a3675add21e")
+    "$BUILTIN_DIR/20260917_001_add_whatsapp_message_tasks_sent_phone_mysql.sql:436e8c0efff4991fa0c872c7a0fd3fab17df374d890f5b381e619a3675add21e")
       # The DDL adds sent_user_id but its original guard checks sent_phone.
       # Preserve the preceding width upgrade, even on a partial replay.
       sed "s/AND COLUMN_NAME = 'sent_phone';/AND COLUMN_NAME = 'sent_user_id';/" "$file" | "${MYSQL[@]}"
