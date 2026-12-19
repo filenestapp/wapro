@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"gorm.io/gorm"
@@ -11,6 +12,9 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
 
+// ErrSeatTenantInactive means the workspace was disabled or removed while a bind waited.
+var ErrSeatTenantInactive = errors.New("seat workspace is inactive")
+
 type UserRepository interface {
 	FindByExternalID(ctx context.Context, externalID string) (*models.User, error)
 	FindByExternalIDAndTenant(ctx context.Context, externalID string, tenantID uint) (*models.User, error)
@@ -18,6 +22,7 @@ type UserRepository interface {
 	FindByID(ctx context.Context, id uint) (*models.User, error)
 	Create(ctx context.Context, user *models.User) error
 	Update(ctx context.Context, user *models.User) error
+	WithWhatsAppSeatLock(ctx context.Context, expected *models.User, allocate func(UserRepository, *models.User, bool) error) error
 	UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch WhatsAppProfileUpdate) (*models.User, error)
 	ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error)
 	CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error)
@@ -166,4 +171,42 @@ func (r *userRepository) CountBoundWhatsAppSeatsByTenant(ctx context.Context, te
 		return 0, err
 	}
 	return count, nil
+}
+
+// WithWhatsAppSeatLock serializes new allocations across processes. Lock users
+// before the tenant, in the same order as account email attachment. Read the
+// current owner and count seats only after acquiring the locks.
+func (r *userRepository) WithWhatsAppSeatLock(ctx context.Context, expected *models.User, allocate func(UserRepository, *models.User, bool) error) error {
+	db := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
+	return retryOnDeadlock(func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			lock := clause.Locking{Strength: "UPDATE"}
+			var ids []uint
+			if err := tx.Model(&models.User{}).Clauses(lock).Where("tenant_id = ?", expected.TenantID).
+				Order("id").Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			var tenant models.Tenant
+			if err := tx.Clauses(lock).Select("id").Where("id = ? AND is_active = ?", expected.TenantID, true).
+				Take(&tenant).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrSeatTenantInactive
+				}
+				return err
+			}
+			locked := &userRepository{db: tx}
+			current, err := locked.FindByID(ctx, expected.ID)
+			if err != nil {
+				return err
+			}
+			if current == nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
+				return gorm.ErrRecordNotFound
+			}
+			owner, err := findAccountOwner(tx, expected.TenantID)
+			if err != nil {
+				return err
+			}
+			return allocate(locked, current, owner != nil && owner.EmailVerified)
+		})
+	})
 }
