@@ -163,6 +163,48 @@ if [[ "$DRY_RUN" != true && -z "$schema_migrations_exists" ]]; then
   schema_migrations_exists="schema_migrations"
 fi
 
+# Two immutable migrations predate the ledger. A database initialized by
+# AutoMigrate may already have their columns. Limit compatibility handling
+# to the exact published files in the built-in migration directory.
+task_column_width() {
+  "${MYSQL[@]}" -N -B -e "
+    SELECT COALESCE(MAX(IF(DATA_TYPE = 'varchar', CHARACTER_MAXIMUM_LENGTH, 0)), -1)
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'whats_app_message_tasks'
+      AND COLUMN_NAME = '$1';"
+}
+
+apply_migration() {
+  local file="$1" checksum="$2" width
+  case "$file:$checksum" in
+    "$SERVER_DIR/migrations/20260812_001_add_whatsapp_message_tasks_quoted_message_id_mysql.sql:921e915ab679862dc13f1250ab4158fe571f6b65d85cbead97647b5922264a00")
+      width="$(task_column_width quoted_message_id)"
+      if [[ "$width" == -1 ]]; then
+        "${MYSQL[@]}" < "$file"
+      elif (( width < 191 )); then
+        echo "Incompatible quoted_message_id column. Migration not recorded." >&2
+        return 1
+      fi
+      ;;
+    "$SERVER_DIR/migrations/20260917_001_add_whatsapp_message_tasks_sent_phone_mysql.sql:436e8c0efff4991fa0c872c7a0fd3fab17df374d890f5b381e619a3675add21e")
+      # The DDL adds sent_user_id but its original guard checks sent_phone.
+      # Preserve the preceding width upgrade, even on a partial replay.
+      sed "s/AND COLUMN_NAME = 'sent_phone';/AND COLUMN_NAME = 'sent_user_id';/" "$file" | "${MYSQL[@]}"
+      width="$(task_column_width sent_user_id)"
+      if (( width < 64 )); then
+        echo "Incompatible sent_user_id column. Migration not recorded." >&2
+        return 1
+      fi
+      width="$(task_column_width alternate_user_id)"
+      if (( width < 512 )); then
+        echo "Incompatible alternate_user_id column. Migration not recorded." >&2
+        return 1
+      fi
+      ;;
+    *) "${MYSQL[@]}" < "$file" ;;
+  esac
+}
+
 files=()
 while IFS= read -r file; do
   files+=("$file")
@@ -199,7 +241,7 @@ for file in "${files[@]}"; do
   fi
 
   echo "apply $version"
-  "${MYSQL[@]}" < "$file"
+  apply_migration "$file" "$checksum"
   checksum_sql="$(sql_quote "$checksum")"
   "${MYSQL[@]}" -e "INSERT INTO schema_migrations (version, checksum) VALUES ('$version_sql', '$checksum_sql');"
 done
