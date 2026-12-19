@@ -8,6 +8,7 @@ import ptBilling from '../../src/i18n/locales/pt/billing';
 import { TranslationProvider, useTranslation } from '../../src/hooks/useTranslation';
 import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
 import AuthModal from '../../src/components/billing/AuthModal';
+import { ThemeProvider } from '../../src/hooks/useTheme';
 import Layout from '../../src/components/Layout';
 import { authService } from '../../src/services/authService';
 import { apiClient } from '../../src/services/apiClient';
@@ -108,22 +109,24 @@ describe('desktop CDP polish fixes', () => {
     try {
       render(
         <TranslationProvider>
-          <Layout
-            currentPage="dashboard"
-            onPageChange={vi.fn()}
-            onClose={vi.fn()}
-            pagePermissions={{
-              dashboard: true,
-              contacts: true,
-              todolist: false,
-              'bulk-message': false,
-              'stats-history': false,
-              workflow: false,
-              settings: true,
-            }}
-          >
-            <div>content</div>
-          </Layout>
+          <ThemeProvider>
+            <Layout
+              currentPage="dashboard"
+              onPageChange={vi.fn()}
+              onClose={vi.fn()}
+              pagePermissions={{
+                dashboard: true,
+                contacts: true,
+                todolist: false,
+                'bulk-message': false,
+                'stats-history': false,
+                workflow: false,
+                settings: true,
+              }}
+            >
+              <div>content</div>
+            </Layout>
+          </ThemeProvider>
         </TranslationProvider>,
       );
 
@@ -211,14 +214,16 @@ describe('desktop CDP polish fixes', () => {
     vi.spyOn(commonUtils, 'loadVersionInfo').mockResolvedValue({});
     const { container } = render(
       <TranslationProvider>
-        <Layout
-          currentPage="settings"
-          onPageChange={() => {}}
-          onClose={() => {}}
-          pagePermissions={{ settings: true, credentials: true, plugins: true }}
-        >
-          <div>Settings Content</div>
-        </Layout>
+        <ThemeProvider>
+          <Layout
+            currentPage="settings"
+            onPageChange={() => {}}
+            onClose={() => {}}
+            pagePermissions={{ settings: true, credentials: true, plugins: true }}
+          >
+            <div>Settings Content</div>
+          </Layout>
+        </ThemeProvider>
       </TranslationProvider>,
     );
 

@@ -2,7 +2,7 @@ import { Singleton } from '../../utils/Singleton';
 import { debugLogger } from '../../utils/debug';
 import { postMessageToWindow } from '../../utils/utils';
 import { toast } from '../../utils/toastUtils';
-import { ensureWAProUI } from '../../utils/waProUI';
+import { createWAProMark, ensureWAProUI } from '../../utils/waProUI';
 import { CustomData } from '../../../src/types/whatsapp';
 import { t } from '../i18nService';
 import { MainUI } from './MainUI';
@@ -146,12 +146,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
     const left = document.createElement('div');
     left.className = 'wa-pro-strip-left';
 
-    const mark = document.createElement('span');
-    mark.className = 'wa-pro-mark';
-    mark.textContent = 'WA';
-    mark.title = 'WA Pro';
-    mark.setAttribute('aria-hidden', 'true');
-    left.appendChild(mark);
+    left.appendChild(createWAProMark());
 
     const tags = (this.customData?.customTags || []).filter((tag) => !!tag && !!String(tag).trim());
     tags.slice(0, MAX_VISIBLE_TAGS).forEach((tag) => {

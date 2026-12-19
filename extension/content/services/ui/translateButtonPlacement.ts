@@ -1,3 +1,5 @@
+import { closeLanguagePicker } from '../../../src/components/ui/languagePicker';
+
 export function findConversationComposeInput(root: ParentNode = document): HTMLElement | null {
   const scope = root === document ? document.querySelector('#main') || document : root;
   const footer = scope instanceof HTMLElement && scope.matches('footer') ? scope : scope.querySelector('footer');
@@ -52,6 +54,7 @@ export function insertTranslateButton(footer: HTMLElement, group: HTMLElement): 
 // WhatsApp may replace just the editor, the entire footer, or its parent.
 // Watch direct ancestor replacements without observing the message stream.
 export function mountTranslateButton(group: HTMLElement, isCurrent: () => boolean): () => void {
+  const picker = group.querySelector<HTMLButtonElement>('.wa-pro-lang-select');
   const label = group.querySelector<HTMLElement>('button span:last-child');
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
     if (label) label.hidden = entry.contentRect.width < 480;
@@ -99,6 +102,7 @@ export function mountTranslateButton(group: HTMLElement, isCurrent: () => boolea
   return () => {
     observer.disconnect();
     resize?.disconnect();
+    if (picker) closeLanguagePicker(picker);
     group.remove();
   };
 }

@@ -62,6 +62,17 @@ function syncFont(): void {
   if (family) document.documentElement.style.setProperty('--wapro-font', family);
 }
 
+export function createWAProMark(): HTMLImageElement {
+  const mark = document.createElement('img');
+  mark.className = 'wa-pro-mark';
+  mark.src = chrome.runtime.getURL('assets/icon.svg');
+  mark.alt = '';
+  mark.title = 'WA Pro';
+  mark.draggable = false;
+  mark.setAttribute('aria-hidden', 'true');
+  return mark;
+}
+
 export function ensureWAProUI(): void {
   refreshWAProTheme();
   watchTheme();
@@ -137,17 +148,15 @@ html[data-wa-pro-theme="dark"] {
   height: 40px;
   border: none;
   border-radius: 12px;
-  background: var(--wapro-grape);
-  color: #fff;
-  font: 700 13px/1 var(--wapro-font);
-  letter-spacing: 0.02em;
+  padding: 0;
+  background: var(--wapro-surface);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: background-color .15s ease, transform .15s ease;
 }
-.wa-pro-rail-tile:hover { background: var(--wapro-grape-hover); }
+.wa-pro-rail-tile:hover { background: var(--wapro-tint); }
 .wa-pro-rail-tile:active { transform: scale(0.96); }
 .wa-pro-rail-tile:focus-visible { outline: 2px solid var(--wapro-grape-text); outline-offset: 3px; }
 .wa-pro-rail-tile[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--wapro-line); }
@@ -221,15 +230,13 @@ html[data-wa-pro-theme="dark"] {
   flex: 0 0 auto;
 }
 .wa-pro-mark {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background: var(--wapro-grape);
-  color: #fff;
-  font: 700 9px/18px var(--wapro-font);
-  text-align: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
 }
+.wa-pro-rail-tile .wa-pro-mark { width: 34px; height: 34px; }
+html[data-wa-pro-theme="dark"] .wa-pro-mark { filter: drop-shadow(0 0 1px #E8E2FF); }
 .wa-pro-chip {
   flex: 0 0 auto;
   display: inline-flex;
@@ -428,11 +435,13 @@ html[data-wa-pro-theme="dark"] {
 .wa-pro-tool input[type="checkbox"] { accent-color: var(--wapro-grape); }
 .wa-pro-lang-select {
   box-sizing: border-box;
-  /* Let Chrome measure the selected option in the current font, even after a font swap. */
-  field-sizing: content !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
   min-width: 60px !important;
-  max-width: 180px;
-  text-overflow: ellipsis;
   height: 28px !important;
   border-radius: 999px !important;
   border: 1px solid var(--wapro-border) !important;
@@ -441,6 +450,11 @@ html[data-wa-pro-theme="dark"] {
   padding: 0 8px !important;
   font: 500 12px/1 var(--wapro-font) !important;
 }
+
+.wa-pro-lang-select:hover, .wa-pro-lang-select[aria-expanded="true"] {
+  border-color: var(--wapro-grape-text) !important;
+}
+.wa-pro-lang-select:focus-visible { outline: 2px solid var(--wapro-grape-text); outline-offset: 1px; }
 
 /* ---------- "/" quick reply popover ---------- */
 .wa-pro-slash {

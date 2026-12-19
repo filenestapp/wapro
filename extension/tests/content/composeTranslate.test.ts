@@ -10,7 +10,7 @@ import { ensureWAProUI } from '../../content/utils/waProUI';
 
 const editor = '<div id="draft"><div role="textbox" contenteditable="true"></div></div>';
 const footer = `<footer><button id="attachment"></button>${editor}<button id="send"></button></footer>`;
-const select = () => document.querySelector<HTMLSelectElement>('#wa-plus-lang-select')!;
+const select = () => document.querySelector<HTMLButtonElement>('#wa-plus-lang-select')!;
 const button = () => select().previousElementSibling as HTMLButtonElement;
 const ui = SmartReplyButtonsUI.getInstance();
 const wa = { setInputText: vi.fn(), sendMessage: vi.fn() };
@@ -27,8 +27,8 @@ function activate(id: string, language?: string) {
 }
 
 function choose(language: string) {
-  select().value = language;
-  select().dispatchEvent(new Event('change', { bubbles: true }));
+  select().click();
+  document.querySelector<HTMLElement>(`[role="option"][id$="-${language}"]`)!.click();
 }
 
 describe('pre-send translation', () => {
@@ -71,6 +71,33 @@ describe('pre-send translation', () => {
     expect(TranslateService.getInstance().translateMessage).toHaveBeenCalledWith('', 'one\ntwo', 'fr', 'alpha');
     expect(wa.setInputText).toHaveBeenCalledWith('un\ndeux', 'alpha');
     expect(wa.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps keyboard search out of the composer and closes the popup on chat changes', () => {
+    contentI18n.setLanguage('zh');
+    activate('alpha', 'en');
+    const hostKey = vi.fn();
+    document.body.addEventListener('keydown', hostKey);
+    try {
+      select().click();
+      const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+      expect(input.placeholder).toBe('搜索语言...');
+      input.value = 'zh';
+      input.dispatchEvent(new Event('input'));
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      expect(input.dispatchEvent(enter)).toBe(false);
+      expect(hostKey).not.toHaveBeenCalled();
+      expect(select().textContent).toBe('🇨🇳 ZH');
+      expect(document.activeElement).toBe(select());
+      expect(TranslateService.getInstance().translateMessage).not.toHaveBeenCalled();
+      expect(wa.sendMessage).not.toHaveBeenCalled();
+      select().click();
+      activate('beta', 'ja');
+      expect(document.querySelector('[role="listbox"]')).toBeNull();
+      expect(select().textContent).toBe('🇯🇵 JA');
+    } finally {
+      document.body.removeEventListener('keydown', hostKey);
+    }
   });
 
   it('preserves the empty draft and permission checks', () => {
@@ -119,8 +146,9 @@ describe('pre-send translation', () => {
   it('blocks stale actions while the next chat is waiting for activation', async () => {
     activate('alpha', 'fr');
     const post = vi.spyOn(window, 'postMessage');
+    select().click();
     activeId = 'beta';
-    choose('zh');
+    document.querySelector<HTMLElement>('[role="option"][id$="-zh"]')!.click();
     button().click();
     expect(post).not.toHaveBeenCalled();
     expect(TranslateService.getInstance().translateMessage).not.toHaveBeenCalled();
