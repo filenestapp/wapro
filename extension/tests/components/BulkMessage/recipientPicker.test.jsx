@@ -1,0 +1,141 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { TranslationProvider } from '../../../src/hooks/useTranslation';
+import { NotificationProvider } from '../../../src/contexts/NotificationContext';
+import BulkMessage from '../../../src/pages/BulkMessage';
+import { contactService } from '../../../src/services/contactService';
+import { settingService } from '../../../src/services/settingService';
+import { messageService } from '../../../src/services/messageService';
+import { campaignService } from '../../../src/services/campaignService';
+import { customTagService } from '../../../src/services/customTagService';
+import whatsappService from '../../../src/services/whatsapp';
+import { BULK_PRESELECT_KEY } from '../../../src/pages/Contacts/contactsModel';
+
+const people = Array.from({ length: 23 }, (_, index) => ({
+  id: `${index + 1}@${index === 3 ? 'lid' : 'c.us'}`,
+  contactInfo: {
+    name: `Person ${index + 1}`,
+    labels: index === 0 ? [{ id: 7 }] : [],
+    isContactBlocked: index === 6,
+    spam: index === 7,
+  },
+  customData: { customTags: index < 2 ? ['Client'] : [], lastMessageTimestamp: 30 - index },
+}));
+const team = { id: 'team@g.us', contactInfo: { name: 'Example Team', isGroup: true } };
+const button = name => screen.getByRole('button', { name });
+const person = n => screen.getByRole('checkbox', { name: new RegExp('^Person ' + n + ' ·') });
+const search = value => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+
+async function openPicker() {
+  render(<TranslationProvider><NotificationProvider><BulkMessage /></NotificationProvider></TranslationProvider>);
+  await screen.findByRole('checkbox', { name: /^Person 1 ·/ });
+}
+
+describe('bulk recipient picker', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    vi.spyOn(settingService, 'getSetting').mockResolvedValue('en');
+    vi.spyOn(contactService, 'list').mockResolvedValue([...people, team, { id: '0@c.us' }]);
+    vi.spyOn(whatsappService, 'request').mockResolvedValue([{ id: '7', name: 'Priority' }]);
+    vi.spyOn(campaignService, 'getCampaigns').mockResolvedValue([]);
+    vi.spyOn(messageService, 'list').mockResolvedValue([]);
+    vi.spyOn(customTagService, 'migrateFromSettings').mockResolvedValue();
+    vi.spyOn(customTagService, 'list').mockResolvedValue([{ name: 'Client' }]);
+    vi.spyOn(customTagService, 'getColorMap').mockResolvedValue({});
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  it('preserves both pages during search, offers explicit removal and clears globally', async () => {
+    await openPicker();
+    expect(button('Filters')).toHaveAttribute('aria-expanded', 'false');
+    expect(button('Next')).toBeDisabled();
+    expect(button('Clear selection (0)')).toBeDisabled();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(20);
+    fireEvent.click(person(4));
+    fireEvent.click(button('Next page'));
+    fireEvent.click(person(22));
+    search('no such contact');
+    expect(screen.getByText(/no contacts found/i)).toBeVisible();
+    expect(button('Select all matches (0)')).toBeDisabled();
+    expect(button('Next')).toBeEnabled();
+    fireEvent.click(button('Selected (2)'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+    fireEvent.click(person(22));
+    expect(person(4)).toBeChecked();
+    fireEvent.click(button('Clear selection (1)'));
+    expect(button('Next')).toBeDisabled();
+    expect(screen.getByRole('searchbox')).toBeVisible();
+    search('');
+    expect(person(4)).not.toBeChecked();
+  });
+
+  it('returns to the previous page after removing the final item on a selected page', async () => {
+    await openPicker();
+    fireEvent.click(button('Select all matches (21)'));
+    fireEvent.click(button('Selected (21)'));
+    fireEvent.click(button('Next page'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.click(person(23));
+    expect(button('Selected (20)')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('checkbox')).toHaveLength(20);
+    expect(person(1)).toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+  });
+
+  it('adds only eligible filtered matches and keeps recipients from other tabs visible in review', async () => {
+    await openPicker();
+    expect(person(7)).toBeDisabled();
+    expect(person(8)).toBeDisabled();
+    fireEvent.click(button('Select all matches (21)'));
+    expect(button('Selected (21)')).toBeEnabled();
+    fireEvent.click(button('Clear selection (21)'));
+    fireEvent.click(button(/^Groups/));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Example Team/ }));
+    fireEvent.click(button(/^Personal/));
+    fireEvent.click(button('Filters'));
+    fireEvent.click(button(/^Client/));
+    fireEvent.click(button(/^Priority/));
+    fireEvent.click(button(/Filters.*2/));
+    expect(button(/Filters.*2/)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.click(button('Select all matches (1)'));
+    expect(button('1 selected outside results')).toBeVisible();
+    fireEvent.click(button('Selected (2)'));
+    expect(person(1)).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Example Team/ })).toBeChecked();
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Back'));
+    expect(button('Selected (2)')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(person(1));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Example Team/ }));
+    expect(button('Next')).toBeDisabled();
+    expect(button('Selected (0)')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('preserves handoffs and manual entries, and keeps the manual draft across tabs', async () => {
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([people[0].id, team.id]));
+    vi.spyOn(contactService, 'create').mockImplementation(async contact => contact);
+    await openPicker();
+    expect(button('Selected (2)')).toBeEnabled();
+    fireEvent.click(button('Manual'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '12025550123' } });
+    fireEvent.click(button(/^Groups/));
+    fireEvent.click(button('Manual'));
+    expect(screen.getByRole('textbox')).toHaveValue('12025550123');
+    fireEvent.click(button(/add.*select/i));
+    await waitFor(() => expect(button('Selected (3)')).toBeEnabled());
+    fireEvent.click(button('Selected (3)'));
+    expect(screen.getByRole('checkbox', { name: /12025550123.*Manual\/imported.*Deselect/ })).toBeChecked();
+    fireEvent.click(button('Clear selection (3)'));
+    fireEvent.click(button(/^Personal/));
+    search('12025550123');
+    expect(screen.getByRole('checkbox', { name: /12025550123/ })).not.toBeChecked();
+    expect(button('Next')).toBeDisabled();
+  });
+});
