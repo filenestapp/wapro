@@ -130,6 +130,37 @@ describe('per-message AI reply from bubble through panel and HTTP client to edit
     expect(toast.success).toHaveBeenCalledOnce();
   });
 
+  it('keeps blank workflow IDs as text but excludes workflows and invalid IDs', async () => {
+    const text = [
+      { title: 'Empty', answer: 'A', workflowId: '' },
+      { title: 'Blank', answer: 'B', workflowId: '  ' },
+    ];
+    vi.mocked(knowledgeService.list).mockResolvedValueOnce([
+      ...text,
+      { title: 'Hidden', answer: 'C', workflowId: 'run' },
+      { title: 'Action', answerType: 'workflow', workflowId: '' },
+      { title: 'Invalid', answer: 'D', workflowId: 0 },
+    ] as any);
+    button.click();
+    await settle();
+    expect(JSON.parse(fetchFixture.mock.calls[0][1].body).knowledgeBase).toEqual(text);
+  });
+
+  it.each([
+    ['<p>Hello <img alt="🙂"><br></p><p>Next<br></p>', 'Hello 🙂\nNext', true],
+    ['<p>Hello<br>World<br></p><p><br></p><p>Next</p>', 'Hello\nWorld\n\nNext', true],
+    ['<p>Hello<br></p><p>Next</p>', 'Hello\n\nNext', false],
+    ['<p>Hello<br><br></p><p>Next</p>', 'Hello\n\nNext', true],
+  ] as const)('checks paragraph breaks in %s', async (html, replyContent, applied) => {
+    fetchFixture.mockResolvedValue(Response.json({ code: 0, data: { type: 'reply', replyContent } }));
+    wa.setInputText.mockImplementationOnce(async () => { editor.innerHTML = html; });
+    button.click();
+    await settle();
+    expect(editor.innerHTML).toBe(html);
+    expect(toast.success).toHaveBeenCalledTimes(applied ? 1 : 0);
+    if (!applied) expect(toast.error).toHaveBeenCalledWith(t('aiDraftNotApplied'));
+  });
+
   it('waits for the original editor to render and never writes twice', async () => {
     wa.setInputText.mockImplementationOnce(async text => {
       setTimeout(() => { editor.textContent = text; }, 250);

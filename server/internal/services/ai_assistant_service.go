@@ -236,8 +236,12 @@ func (s *aiAssistantService) buildUserMessage(req AIAssistantAnalyzeRequest) str
 
 		for _, entry := range req.KnowledgeBase {
 			entryType, _ := entry["type"].(string)
-			if req.ForceReply && (entry["answerType"] == "workflow" || entry["workflowId"] != nil) {
-				continue
+			if req.ForceReply {
+				// Text entries may serialize an unselected workflow as a blank ID.
+				id, isString := entry["workflowId"].(string)
+				if entry["answerType"] == "workflow" || (entry["workflowId"] != nil && (!isString || strings.TrimSpace(id) != "")) {
+					continue
+				}
 			}
 			if entryType == "workflow" {
 				if !req.ForceReply {

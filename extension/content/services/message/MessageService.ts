@@ -48,11 +48,16 @@ interface AIAssistantConversationOptions {
 function matchesDraft(editor: HTMLElement, reply: string): boolean {
   const normalize = (value: string) => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim();
   const expected = normalize(reply);
-  if (normalize(editor.innerText ?? editor.textContent ?? '') === expected) return true;
+  // innerText inserts its own paragraph spacing and omits image alt text.
+  if (!editor.querySelector('p, img') && normalize(editor.innerText ?? editor.textContent ?? '') === expected) return true;
   const copy = editor.cloneNode(true) as HTMLElement;
   copy.querySelectorAll('img[alt]').forEach(image => image.replaceWith(image.getAttribute('alt')!));
-  copy.querySelectorAll('br').forEach(br => br.replaceWith(br.parentElement?.childNodes.length === 1 ? '' : '\n'));
-  copy.querySelectorAll('p').forEach(line => line.append('\n'));
+  // A final BR holds the caret. Keep earlier breaks and count each paragraph once.
+  copy.querySelectorAll('p').forEach(line => {
+    if (line.lastChild?.nodeName === 'BR') line.lastChild.remove();
+    line.append('\n');
+  });
+  copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
   return normalize(copy.textContent ?? '') === expected;
 }
 

@@ -1122,7 +1122,9 @@ class WhatsAppService {
 
           const entries = await knowledgeService.list().catch(() => []);
           const knowledgeBase = draft
-            ? entries.filter(entry => !entry.workflowId && (!entry.answerType || entry.answerType === 'text') &&
+            ? entries.filter(entry => (entry.workflowId == null ||
+                (typeof entry.workflowId === 'string' && !entry.workflowId.trim())) &&
+                (!entry.answerType || entry.answerType === 'text') &&
                 (!('type' in entry) || entry.type === 'text'))
             : entries;
           const botInfo = await settingService.get('aiAssistantBotInfo');

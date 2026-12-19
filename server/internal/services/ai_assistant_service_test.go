@@ -106,3 +106,53 @@ func TestAssistantAnalyze(t *testing.T) {
 		})
 	}
 }
+
+func TestForcedReplyKnowledge(t *testing.T) {
+	logger.Initialize(logger.Config{Level: "ERROR"})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []struct{ Role, Content string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		var prompt string
+		for _, m := range request.Messages {
+			if m.Role == "user" {
+				prompt = m.Content
+			}
+		}
+		for _, answer := range []string{"text-absent", "text-null", "text-empty", "text-blank"} {
+			if !strings.Contains(prompt, answer) {
+				t.Errorf("missing text answer %q", answer)
+			}
+		}
+		if strings.Contains(prompt, "excluded-") {
+			t.Error("workflow or malformed entry leaked into the draft prompt")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(gin.H{"choices": []gin.H{{"message": gin.H{
+			"role": "assistant", "content": `{"type":"reply","replyContent":"Ready"}`,
+		}, "finish_reason": "stop"}}})
+	}))
+	defer provider.Close()
+	service := services.NewAIAssistantService("fixture", provider.URL, "fixture")
+	_, err := service.AnalyzeAndDecide(t.Context(), services.AIAssistantAnalyzeRequest{
+		MessageText: "Question", ForceReply: true,
+		KnowledgeBase: []map[string]interface{}{
+			{"answer": "text-absent"},
+			{"answer": "text-null", "workflowId": nil},
+			{"answer": "text-empty", "answerType": "text", "workflowId": ""},
+			{"answer": "text-blank", "workflowId": " \t "},
+			{"answer": "excluded-type", "type": "workflow"},
+			{"answer": "excluded-answer", "answerType": "workflow", "workflowId": ""},
+			{"answer": "excluded-id", "workflowId": " lookup "},
+			{"answer": "excluded-invalid", "workflowId": 123},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
