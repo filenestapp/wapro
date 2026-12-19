@@ -4,6 +4,8 @@ import { API_BASE_URL } from '../config/apiConfig';
 import { websocketService } from './websocketService';
 import { openSignInPrompt } from './auth/signInPrompt';
 
+type RefreshOutcome = 'complete' | 'rejected' | 'unavailable';
+
 type ApiTransport = 'http' | 'websocket' | 'sse';
 
 interface ApiRequestTrace {
@@ -157,7 +159,7 @@ class APIClient {
   private authToken: string | null = null;
   private refreshToken: string | null = null;
   private tokenExpiresAt: number | null = null;
-  private tokenRefreshPromise: Promise<void> | null = null;
+  private tokenRefreshPromise: Promise<RefreshOutcome> | null = null;
   private unauthorizedHandler: (() => Promise<boolean>) | null = null;
   private unauthorizedRecoveryPromise: Promise<boolean> | null = null;
   private authRecoveryInProgress = false;
@@ -263,7 +265,7 @@ class APIClient {
   /**
    * Refresh token if needed
    */
-  async refreshTokenIfNeeded(): Promise<void> {
+  async refreshTokenIfNeeded(): Promise<RefreshOutcome> {
     // If already refreshing, wait for that to complete
     if (this.tokenRefreshPromise) {
       return this.tokenRefreshPromise;
@@ -273,16 +275,15 @@ class APIClient {
     this.tokenRefreshPromise = this._performTokenRefresh();
 
     try {
-      await this.tokenRefreshPromise;
+      return await this.tokenRefreshPromise;
     } finally {
       this.tokenRefreshPromise = null;
     }
   }
 
-  private async _performTokenRefresh(): Promise<void> {
-    if (!this.authToken) {
-      return;
-    }
+  private async _performTokenRefresh(): Promise<RefreshOutcome> {
+    const token = this.authToken;
+    if (!token) return 'unavailable';
 
     try {
       const response = await this.request<{ token: string; refreshRequired: boolean; expiresAt: number }>(
@@ -290,9 +291,11 @@ class APIClient {
         {
           method: 'POST',
           skipTokenRefresh: true, // Prevent infinite loop
+          timeout: 15_000,
         }
       );
 
+      if (this.authToken !== token) return 'unavailable';
       if (response?.data?.refreshRequired && response.data.token) {
         debugLogger.log('APIClient: Token refreshed successfully');
         this.setAuthToken(response.data.token);
@@ -309,9 +312,11 @@ class APIClient {
           }));
         }
       }
+      return 'complete';
     } catch (error) {
-      debugLogger.warn('APIClient: Failed to refresh token:', error);
-      // Don't throw error, continue with existing token
+      debugLogger.warn('APIClient: Failed to refresh token:', getSafeErrorDetails(error));
+      return error instanceof APIError && (error.status === 401 || error.status === 403)
+        ? 'rejected' : 'unavailable';
     }
   }
 
@@ -372,7 +377,15 @@ class APIClient {
     // Check if token is expired or about to expire before making request
     // Skip refresh if explicitly requested (to prevent infinite loop)
     if (!options.skipTokenRefresh && this.isTokenExpired() && this.refreshToken) {
-      await this.refreshTokenIfNeeded();
+      const refreshToken = this.refreshToken;
+      const outcome = await this.refreshTokenIfNeeded();
+      if (path === '/auth/bind-whatsapp') {
+        if (this.refreshToken !== refreshToken) throw new Error('Session changed before binding');
+        // A bind with stale credentials could turn a temporary refresh outage into a logout.
+        if (outcome === 'unavailable' && this.isTokenExpired()) {
+          throw new APIError('Session refresh unavailable', 0, 'REFRESH_UNAVAILABLE', null, false);
+        }
+      }
     }
 
     // Try WebSocket first if connected (unless skipped)
@@ -433,7 +446,10 @@ class APIClient {
   }
 
   private canReauthenticate(path: string): boolean {
-    return !sanitizeApiPath(path).endsWith('/auth/identify') && !isPublicAuthPath(path);
+    // The recovery handler itself binds the seat. Re-entering it from bind or
+    // refresh would wait on the request that triggered recovery.
+    const endpoint = sanitizeApiPath(path).replace(/\/+$/, '');
+    return !/\/auth\/(identify|bind-whatsapp|refresh-token)$/.test(endpoint) && !isPublicAuthPath(path);
   }
 
   private isUnauthorizedResponse(response: ApiResponse<unknown>): boolean {

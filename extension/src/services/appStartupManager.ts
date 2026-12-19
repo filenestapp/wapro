@@ -31,6 +31,21 @@ import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
 const PUBLIC_CONFIG_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
+interface PendingSeat {
+  externalId: string;
+  locale?: string;
+  generation: number;
+}
+
+// A missing response (including a browser abort) is not a credential rejection.
+function isTemporaryBindFailure(error: unknown): boolean {
+  const failure = error as { status?: number; code?: string | number } | null;
+  if (failure?.code === 'SEAT_LIMIT_REACHED' || failure?.code === 'EMAIL_VERIFICATION_REQUIRED') return false;
+  const status = failure?.status ?? Number(failure?.code);
+  // Only a definitive client rejection should enter the existing denial path.
+  return !(status >= 400 && status < 500) || status === 408 || status === 429;
+}
+
 interface AppStartupState {
   isInitialized: boolean;
   authStatus: 'pending' | 'online' | 'offline';
@@ -66,6 +81,8 @@ class AppStartupManager {
   };
 
   private options: StartupOptions = {};
+  private pendingSeat?: PendingSeat;
+  private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSyncInProgress = false;
   private startupCleanupTasks: Array<() => void> = [];
@@ -75,6 +92,8 @@ class AppStartupManager {
    */
   async initialize(currentUser: any, locale?: string, options: StartupOptions = {}): Promise<void> {
     this.cleanupStartupListeners();
+    const startup = this.startupGeneration;
+    this.sessionChangedSinceStartup = false;
     this.options = options;
     this.watchSessionChanges();
 
@@ -90,23 +109,23 @@ class AppStartupManager {
 
     try {
 
-      // 步骤0: 调用handleWhatsAppReady，通过authService.identify
+      // Restore the commercial seat before considering guest identification.
       await this.handleAuthentication(currentUser, locale);
+      if (startup !== this.startupGeneration) return;
 
-      // 步骤1: 重建同步队列（在认证之前，这样可以在离线模式下也能处理）
-      await this.rebuildSyncQueue();
-
-
-      // 步骤2: 根据认证结果决定后续流程
+      // Rebuilding the queue can immediately send pending writes.
       if (this.state.authStatus === 'online') {
-        // 网络认证成功 - 执行完整初始化
+        const generation = authService.getSessionGeneration();
+        await this.rebuildSyncQueue();
+        if (startup !== this.startupGeneration || !this.isCurrentSession(generation)) return;
         await this.handleOnlineInitialization();
       } else {
-        // 网络认证失败 - 降级为离线模式
+        // Stay local until the commercial session has been validated.
         await this.handleOfflineInitialization();
       }
 
-      // 标记为已初始化
+      if (startup !== this.startupGeneration) return;
+      // Local startup is complete even if the API is unavailable.
       this.updateState({ isInitialized: true });
 
       debugLogger.log('AppStartupManager: Initialization completed');
@@ -117,18 +136,20 @@ class AppStartupManager {
     }
   }
 
-  /**
-   * 处理身份认证
-   */
-  private async handleAuthentication(currentUser: any, locale?: string): Promise<void> {
+  private async handleAuthentication(currentUser: any, locale?: string, retry?: PendingSeat): Promise<void> {
+    const startup = this.startupGeneration;
+    const current = () => startup === this.startupGeneration && !this.sessionChangedSinceStartup;
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
-
-      const hasStoredSession = authService.restoreSession();
-      if (hasStoredSession) {
+      if (retry || authService.restoreSession(currentUser.id)) {
+        const generation = authService.getSessionGeneration();
         try {
-          const boundResult = await authService.bindWhatsApp(currentUser, locale);
+          const boundResult = await authService.bindWhatsApp(currentUser, locale, {
+            resume: Boolean(retry),
+            isCurrent: () => current() && this.pendingSeat === retry,
+          });
           if (boundResult?.token) {
+            this.pendingSeat = undefined;
             this.updateState({
               authStatus: 'online',
               networkStatus: 'online',
@@ -137,21 +158,30 @@ class AppStartupManager {
             return;
           }
         } catch (bindError: any) {
-          if (bindError instanceof StaleSignInError) {
+          if (!current() || bindError instanceof StaleSignInError || generation !== authService.getSessionGeneration() ||
+              (retry && retry !== this.pendingSeat)) {
             // A newer sign-in replaced this session while it was binding: leave that one alone.
+            if (retry === this.pendingSeat) this.pendingSeat = undefined;
             debugLogger.warn('AppStartupManager: Stored session was replaced during restore');
             return;
           }
+          if (isTemporaryBindFailure(bindError)) {
+            authService.keepSessionOffline(currentUser.id);
+            this.pendingSeat = retry ?? { externalId: currentUser.id, locale, generation };
+            this.updateState({ authStatus: 'offline', networkStatus: 'offline' });
+            return;
+          }
+          this.pendingSeat = undefined;
           if (bindError?.code === 'SEAT_LIMIT_REACHED') {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
             debugLogger.warn('AppStartupManager: Stored session bind failed, falling back to identify:', bindError);
-            authService.logout();
+            authService.logout({ startupManaged: true });
           }
         }
       }
 
-      const identifyResult = await authService.identify(currentUser, locale, false);
+      const identifyResult = await authService.identify(currentUser, locale, false, current);
 
       if (identifyResult.token) {
         this.updateState({
@@ -163,6 +193,7 @@ class AppStartupManager {
         throw new Error('Guest or offline mode active');
       }
     } catch (error) {
+      if (!current() || error instanceof StaleSignInError) return;
       debugLogger.warn('AppStartupManager: Unauthenticated/offline mode active:', error);
       this.updateState({
         authStatus: 'offline',
@@ -180,9 +211,10 @@ class AppStartupManager {
   private async handleOnlineInitialization(): Promise<void> {
     debugLogger.log('AppStartupManager: Starting online initialization...');
 
-    // 检查云同步是否启用及用户是否已认证
+    const generation = authService.getSessionGeneration();
     const isAuthenticated = authService.isAuthenticated();
     const cloudSyncEnabled = isAuthenticated && (await isCloudSyncEnabled());
+    if (generation !== authService.getSessionGeneration() || this.sessionChangedSinceStartup) return;
     debugLogger.log(`AppStartupManager: Cloud sync is ${cloudSyncEnabled ? 'enabled' : 'disabled'} (authenticated=${isAuthenticated})`);
 
     // 启用同步功能 - 只有在云同步开启时才启用
@@ -230,15 +262,15 @@ class AppStartupManager {
 
   /**
    * Follows sign-out after startup: cloud sync stops at once. A sign-in in a panel that started
-   * as a guest does not start sync in place (the sync managers and the retry queue were set up
-   * for the guest start); it starts on the next start of the panel, whose normal startup restores
-   * the session and binds the seat first. See needsRestartForSync().
+   * as a guest cannot start sync in place. A manual account change requires a panel restart.
+   * A startup recovery may finish the original initialization after authenticating the seat.
    */
   private watchSessionChanges(): void {
     if (typeof window === 'undefined') return;
     const onSessionChanged = (event: Event) => {
       // Startup itself decides the first state; only later changes are followed here.
-      if (!this.state.isInitialized) return;
+      if (!this.state.isInitialized || (event as CustomEvent).detail?.startupManaged) return;
+      this.pendingSeat = undefined;
       // From now on this panel's sync state belongs to a session that is gone: no recovery path
       // may start sync again before the panel restarts.
       this.sessionChangedSinceStartup = true;
@@ -319,6 +351,8 @@ class AppStartupManager {
   }
 
   private cleanupStartupListeners(): void {
+    this.startupGeneration++;
+    this.pendingSeat = undefined;
     while (this.startupCleanupTasks.length > 0) {
       const cleanup = this.startupCleanupTasks.pop();
       cleanup?.();
@@ -919,33 +953,56 @@ class AppStartupManager {
     });
   }
 
-  /**
-   * 启动网络恢复监控（离线模式下使用）
-   */
   private startNetworkRecoveryMonitoring(): void {
-    if (typeof window !== 'undefined') {
-      const handleNetworkRecovered = async () => {
-        debugLogger.log('AppStartupManager: Network recovered, reinitializing...');
+    if (typeof window === 'undefined') return;
+    let running = false;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const current = () => !stopped && !this.sessionChangedSinceStartup && this.state.authStatus === 'offline';
+    const needsRetry = () => current() && (this.pendingSeat !== undefined || this.state.networkStatus === 'offline');
 
-        try {
-          // 重新尝试认证
-          const currentUser = await whatsappService.getCurrentUser(false);
-          if (currentUser) {
-            // 重新初始化为在线模式
-            await this.handleAuthentication(currentUser);
-
-            if (this.state.authStatus === 'online') {
-              await this.handleOnlineInitialization();
-            }
-          }
-        } catch (error) {
-          debugLogger.warn('AppStartupManager: Network recovery initialization failed:', error);
+    const recover = async () => {
+      if (!current() || running) return;
+      const pending = this.pendingSeat;
+      if (pending && pending.generation !== authService.getSessionGeneration()) return;
+      running = true;
+      clearTimeout(timer);
+      try {
+        const user = await whatsappService.getCurrentUser(Boolean(pending));
+        if (!current() || !user?.id) return;
+        if (pending && user.id !== pending.externalId) {
+          stopped = true;
+          this.pendingSeat = undefined;
+          authService.keepSessionOffline(user.id);
+          return;
         }
-      };
+        await this.handleAuthentication(user, pending?.locale, pending);
+        // A rejected token may fall back to guest recovery. Never rebind a mismatched seat.
+        if (pending && !this.pendingSeat && this.state.authStatus === 'offline' && authService.isAuthenticated()) {
+          stopped = true;
+        }
+        if (stopped || this.sessionChangedSinceStartup || this.state.authStatus !== 'online') return;
+        const generation = authService.getSessionGeneration();
+        await this.rebuildSyncQueue();
+        if (!stopped && !this.sessionChangedSinceStartup && this.isCurrentSession(generation)) {
+          await this.handleOnlineInitialization();
+        }
+      } catch (error) {
+        debugLogger.warn('AppStartupManager: Network recovery initialization failed:', error);
+      } finally {
+        running = false;
+        if (needsRetry()) timer = setTimeout(recover, 30_000);
+      }
+    };
 
-      this.addStartupWindowListener('auth:network-recovered', handleNetworkRecovered);
-      this.addStartupWindowListener('online', handleNetworkRecovered);
-    }
+    // A local API restart does not generate a browser online event.
+    if (needsRetry()) timer = setTimeout(recover, 30_000);
+    this.addStartupWindowListener('auth:network-recovered', recover);
+    this.addStartupWindowListener('online', recover);
+    this.startupCleanupTasks.push(() => {
+      stopped = true;
+      clearTimeout(timer);
+    });
   }
 
   /**
