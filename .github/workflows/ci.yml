@@ -18,6 +18,8 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@v6
+      - name: Test migration directory handling
+        run: bash scripts/run-migrations.test.sh
       - uses: actions/setup-go@v6
         with:
           go-version-file: server/go.mod
