@@ -46,5 +46,12 @@ export const authErrorMessage = (t, error, operation) => {
   if (status === 429) return t('authErrorRateLimited');
   if (status === 400 && (operation === 'register' || operation === 'reset')) return t('authErrorCheckDetails');
   if (!status && error instanceof TypeError) return t('authErrorNetwork');
+  if (operation === 'google') {
+    if (status === 0 && error.code === -2) return t('authErrorGoogleTimeout');
+    if (status === 0 && error.code === -1) return t('authErrorNetwork');
+    return t('authErrorGoogleFailed');
+  }
+  // Code delivery is also used during Google signup, before any password is entered.
+  if (operation === 'sendCode') return t('authErrorFailed');
   return t('billingAuthErrorFallback');
 };
