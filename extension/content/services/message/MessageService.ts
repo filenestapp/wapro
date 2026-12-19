@@ -1,6 +1,7 @@
 import { ChatMessage, PostMessage, WorkflowContext } from "../../../src/types/whatsapp";
 import { debugLogger } from '../../utils/debug';
 import { Singleton } from "../../utils/Singleton";
+import { findConversationComposeInput } from '../ui/translateButtonPlacement';
 import { MainUI } from "../ui/MainUI";
 import { AutoReplyService } from "../AutoReplyService";
 import { ApiProxyService } from "../ApiProxyService";
@@ -29,7 +30,12 @@ type AutoReplyDecision = {
   fallback: AutoReplyFallbackOption | null;
 };
 
+type DraftFailure = 'aiAssistantCancelled' | 'aiAssistantDraftFailed' | 'aiDraftCancelled' | 'aiDraftNoReply' |
+  'aiDraftOccupied' | 'aiDraftNotApplied' | 'aiDraftBusy' | 'accessPromptShown';
+
 interface AIAssistantConversationOptions {
+  isDraftCurrent?: () => boolean;
+  onDraftFailure?: (reason: DraftFailure) => void;
   mode?: AIAssistantConversationMode;
   contextCount?: number;
   contextMessageId?: string;
@@ -37,7 +43,21 @@ interface AIAssistantConversationOptions {
   autoReplyFallback?: AutoReplyFallbackOption | null;
 }
 
+// Some composer versions render emoji as images and each line as a
+// paragraph. Read a detached copy without modifying the live editor.
+function matchesDraft(editor: HTMLElement, reply: string): boolean {
+  const normalize = (value: string) => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim();
+  const expected = normalize(reply);
+  if (normalize(editor.innerText ?? editor.textContent ?? '') === expected) return true;
+  const copy = editor.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('img[alt]').forEach(image => image.replaceWith(image.getAttribute('alt')!));
+  copy.querySelectorAll('br').forEach(br => br.replaceWith(br.parentElement?.childNodes.length === 1 ? '' : '\n'));
+  copy.querySelectorAll('p').forEach(line => line.append('\n'));
+  return normalize(copy.textContent ?? '') === expected;
+}
+
 export class MessageService extends Singleton<MessageService> {
+  private readonly pendingDrafts = new Set<string>();
   private mainUI: MainUI;
   private WAPro: WAProService | undefined;
   private apiProxyService: ApiProxyService;
@@ -237,7 +257,7 @@ export class MessageService extends Singleton<MessageService> {
       let messageBody = '';
 
       for (let i = recentMessages.length - 1; i >= 0; i--) {
-        const parsedMessage = await this.parseMessage(recentMessages[i]);
+        const parsedMessage = recentMessages[i];
         const parsedBody = this.getAIAssistantMessageBody(parsedMessage);
         if (parsedBody) {
           incomingMessage = parsedMessage;
@@ -261,12 +281,89 @@ export class MessageService extends Singleton<MessageService> {
           mode: 'draft',
           contextCount: 10,
           contextMessageId: incomingMessage.id,
-          useAnimation: true
+          useAnimation: false
         }
       );
     } catch (error) {
       debugLogger.error('[AI Assistant] Error generating draft for chat:', error);
       return null;
+    }
+  }
+
+  // Drafts never enter the automation loop. Even its waiting animation
+  // writes to (and subsequently clears) the user's composer.
+  private async draftReply(
+    message: ChatMessage, text: string, chatId: string, options: AIAssistantConversationOptions
+  ): Promise<string | null> {
+    const fail = (reason: DraftFailure): null => {
+      options.onDraftFailure?.(reason);
+      return null;
+    };
+    const wa = this.WAPro;
+    const editor = findConversationComposeInput();
+    if (!wa || !editor) return fail('aiDraftNotApplied');
+    if (!chatId || chatId === 'OFFLINE' || (message.chatId && !isSameChatId(message.chatId, chatId))) {
+      return fail('aiDraftCancelled');
+    }
+    if (!text.trim()) return fail('aiDraftNoReply');
+    if (this.pendingDrafts.has(chatId)) return fail('aiDraftBusy');
+    this.pendingDrafts.add(chatId);
+    const current = () => this.WAPro === wa && options.isDraftCurrent?.() !== false &&
+      SmartReplyButtonsUI.getInstance().isCurrentChat(chatId) && editor === findConversationComposeInput();
+    const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
+    try {
+      if (!current()) return fail('aiDraftCancelled');
+      if (occupied()) return fail('aiDraftOccupied');
+      const context = await TranslateService.getInstance().setWAPro(wa).getFormattedChatContext(
+        chatId, options.contextMessageId || message.id, options.contextCount ?? 10
+      );
+      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
+      if (occupied()) return fail('aiDraftOccupied');
+      const { payload } = await this.apiProxyService.sendToIframe({
+        type: 'AI_ASSISTANT_ANALYZE',
+        payload: {
+          mode: 'draft', chatId, messageText: text, round: 1, maxRounds: 1, forceReply: true,
+          contextMessages: context.filter(item => !item.chatId || isSameChatId(item.chatId, chatId)),
+        },
+      });
+      if (payload?.accessPromptShown) return fail('accessPromptShown');
+      if (payload?.error === 'Request cancelled') return fail('aiAssistantCancelled');
+      if (!current()) return fail('aiDraftCancelled');
+      if (payload?.success !== true || payload.error || payload.status === 'OFFLINE' ||
+          (payload.code != null && payload.code !== 0)) {
+        return fail(payload?.error === 'NO_REPLY' ? 'aiDraftNoReply' : 'aiAssistantDraftFailed');
+      }
+      const reply = this.getAIAssistantReplyText(payload.data);
+      if (!reply) return fail('aiDraftNoReply');
+
+      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
+      if (occupied()) return fail('aiDraftOccupied');
+      const result = await wa.setInputText(reply, chatId);
+      if (result === false || result === null || result === 'OFFLINE' || result?.status === 'OFFLINE' ||
+          result?.success === false || result?.error || (result?.code != null && result.code !== 0)) {
+        return fail('aiDraftNotApplied');
+      }
+      // The bridge may resolve even when no text was applied. Verify the
+      // same visible composer after the host has had a chance to render.
+      if (!occupied()) {
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            observer.disconnect();
+            clearTimeout(timer);
+            resolve();
+          };
+          const observer = new MutationObserver(() => { if (occupied()) finish(); });
+          const timer = setTimeout(finish, 750);
+          observer.observe(editor, { subtree: true, characterData: true, childList: true });
+        });
+      }
+      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
+      return matchesDraft(editor, reply) ? reply : fail('aiDraftNotApplied');
+    } catch (error) {
+      return fail(error instanceof Error && (error.name === 'AbortError' || error.message === 'Request cancelled')
+        ? 'aiAssistantCancelled' : 'aiAssistantDraftFailed');
+    } finally {
+      this.pendingDrafts.delete(chatId);
     }
   }
 
@@ -284,13 +381,14 @@ export class MessageService extends Singleton<MessageService> {
     contactData?: any,
     options: AIAssistantConversationOptions = {}
   ): Promise<string | null> {
-    const mode = options.mode || 'send';
+    if (options.mode === 'draft') {
+      return this.draftReply(incomingMessage, messageBody, chatId, options);
+    }
     const contextCount = options.contextCount ?? 10;
     const contextMessageId = options.contextMessageId || incomingMessage.id;
     const useAnimation = options.useAnimation !== false;
     const smartReplyUI = SmartReplyButtonsUI.getInstance();
     const useVisualFeedback = useAnimation && smartReplyUI.isCurrentChat(chatId);
-    let draftFilled = false;
     let generatedReply: string | null = null;
 
     try {
@@ -310,7 +408,6 @@ export class MessageService extends Singleton<MessageService> {
       debugLogger.log('[AI Assistant] Starting multi-round conversation', {
         chatId,
         messageBody,
-        mode,
         contextMessagesCount: contextMessages?.length || 0
       });
 
@@ -367,7 +464,8 @@ export class MessageService extends Singleton<MessageService> {
           break;
         }
 
-        if (!response?.payload?.success) {
+        if (response?.payload?.success !== true || response.payload.error || response.payload.status === 'OFFLINE' ||
+            (response.payload.code != null && response.payload.code !== 0)) {
           // Check if it's a cancellation error
           if (response?.payload?.error === 'Request cancelled') {
             debugLogger.log('[AI Assistant] Request cancelled by user');
@@ -381,7 +479,10 @@ export class MessageService extends Singleton<MessageService> {
         debugLogger.log('[AI Assistant] AI result:', aiResult);
 
         // Check if AI wants to execute workflow or send reply
-        if (aiResult.type === 'workflow' && aiResult.workflowId && round < maxRounds) {
+        if (aiResult?.type === 'workflow' && typeof aiResult.workflowId === 'string' &&
+            aiResult.workflowId.trim() && round < maxRounds &&
+            Object.keys(aiResult).every(key => ['type', 'workflowId', 'reasoning'].includes(key)) &&
+            (!('reasoning' in aiResult) || typeof aiResult.reasoning === 'string')) {
           // Execute workflow
           debugLogger.log('[AI Assistant] Executing workflow:', aiResult.workflowId);
 
@@ -414,8 +515,8 @@ export class MessageService extends Singleton<MessageService> {
           // Continue to next round for AI to analyze workflow result
           shouldContinue = true;
 
-        } else if (aiResult.type === 'reply' && aiResult.replyContent) {
-          const replyText = this.getAIAssistantReplyText(aiResult.replyContent);
+        } else if (aiResult?.type === 'reply') {
+          const replyText = this.getAIAssistantReplyText(aiResult);
           if (!replyText) {
             debugLogger.warn('[AI Assistant] Empty reply content:', aiResult.replyContent);
             shouldContinue = false;
@@ -423,23 +524,6 @@ export class MessageService extends Singleton<MessageService> {
           }
 
           generatedReply = replyText;
-
-          if (mode === 'draft') {
-            if (!isSameChatId(smartReplyUI.getCurrentChatId(), chatId)) {
-              debugLogger.warn('[AI Assistant] Draft target chat is no longer current, skipping input fill', {
-                targetChatId: chatId,
-                currentChatId: smartReplyUI.getCurrentChatId(),
-              });
-              shouldContinue = false;
-              continue;
-            }
-
-            debugLogger.log('[AI Assistant] Filling reply draft:', replyText);
-            await this.WAPro?.setInputText(replyText, chatId);
-            draftFilled = true;
-            shouldContinue = false;
-            continue;
-          }
 
           // Send reply directly
           debugLogger.log('[AI Assistant] Sending reply:', aiResult.replyContent);
@@ -458,13 +542,7 @@ export class MessageService extends Singleton<MessageService> {
             debugLogger.log('[AI Assistant] Sending group reply with options:', replyOptions);
           }
 
-          if (aiResult.replyContent.to && typeof aiResult.replyContent.to === 'object') {
-            aiResult.replyContent.to.forEach((to: string) => {
-              this.WAPro?.sendMessage(to, replyText, replyOptions);
-            });
-          } else {
-            this.WAPro?.sendMessage(chatId, replyText, replyOptions);
-          }
+          this.WAPro?.sendMessage(chatId, replyText, replyOptions);
 
           // End conversation
           shouldContinue = false;
@@ -491,13 +569,13 @@ export class MessageService extends Singleton<MessageService> {
     } finally {
       // Stop AI Assistant animation
       if (useVisualFeedback) {
-        smartReplyUI.stopAIAssistantAnimation(!draftFilled, chatId);
+        smartReplyUI.stopAIAssistantAnimation(true, chatId);
       }
     }
   }
 
   private getAIAssistantMessageBody(message: ChatMessage, fallbackText: string = ''): string {
-    if (typeof message.body === 'string' && message.body.trim()) {
+    if (!message.isMedia && !message.hasMedia && typeof message.body === 'string' && message.body.trim()) {
       return message.body.trim();
     }
     if (typeof message.caption === 'string' && message.caption.trim()) {
@@ -506,14 +584,12 @@ export class MessageService extends Singleton<MessageService> {
     return fallbackText.trim();
   }
 
-  private getAIAssistantReplyText(replyContent: any): string {
-    if (typeof replyContent === 'string') {
-      return replyContent.trim();
-    }
-    if (typeof replyContent?.message === 'string') {
-      return replyContent.message.trim();
-    }
-    return '';
+  private getAIAssistantReplyText(result: any): string {
+    if (result?.type !== 'reply' || typeof result.replyContent !== 'string' ||
+        Object.keys(result).some(key => !['type', 'replyContent', 'reasoning'].includes(key)) ||
+        ('reasoning' in result && typeof result.reasoning !== 'string')) return '';
+    const text = result.replyContent.trim();
+    return /^(?:OFFLINE$|[{\[]|```)/i.test(text) ? '' : text;
   }
 
   /**

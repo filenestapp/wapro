@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go"
+	"github.com/openai/openai-go/option"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services/prompts"
 )
@@ -84,7 +85,7 @@ func (s *aiAssistantService) AnalyzeAndDecide(ctx context.Context, req AIAssista
 	}()
 
 	// Validate request
-	if req.MessageText == "" {
+	if strings.TrimSpace(req.MessageText) == "" {
 		return AIAssistantResult{}, fmt.Errorf("messageText cannot be empty")
 	}
 
@@ -120,7 +121,7 @@ func (s *aiAssistantService) AnalyzeAndDecide(ctx context.Context, req AIAssista
 		"userMessageLength":  len(userMessage),
 	})
 
-	resp, err := s.client.Chat.Completions.New(ctx, params)
+	resp, err := s.client.Chat.Completions.New(ctx, params, option.WithMaxRetries(0))
 	if err != nil {
 		return AIAssistantResult{}, fmt.Errorf("AI API error: %w", err)
 	}
@@ -129,7 +130,12 @@ func (s *aiAssistantService) AnalyzeAndDecide(ctx context.Context, req AIAssista
 		return AIAssistantResult{}, fmt.Errorf("no response from AI service")
 	}
 
-	aiResponse := resp.Choices[0].Message.Content
+	choice := resp.Choices[0]
+	if choice.Message.Refusal != "" || len(choice.Message.ToolCalls) != 0 ||
+		(choice.FinishReason != "" && choice.FinishReason != "stop") {
+		return AIAssistantResult{}, fmt.Errorf("AI service declined or did not complete the response")
+	}
+	aiResponse := choice.Message.Content
 	if aiResponse == "" {
 		return AIAssistantResult{}, fmt.Errorf("empty response from AI service")
 	}
@@ -151,6 +157,9 @@ func (s *aiAssistantService) HealthCheck(ctx context.Context) error {
 // buildSystemPrompt builds the system prompt with current context
 func (s *aiAssistantService) buildSystemPrompt(req AIAssistantAnalyzeRequest) string {
 	prompt := prompts.AIAssistantSystemPrompt
+	if req.ForceReply {
+		prompt = prompts.AIAssistantDirectPrompt
+	}
 
 	// Replace placeholders
 	prompt = strings.ReplaceAll(prompt, "{ROUND}", fmt.Sprintf("%d", req.Round))
@@ -227,8 +236,13 @@ func (s *aiAssistantService) buildUserMessage(req AIAssistantAnalyzeRequest) str
 
 		for _, entry := range req.KnowledgeBase {
 			entryType, _ := entry["type"].(string)
+			if req.ForceReply && (entry["answerType"] == "workflow" || entry["workflowId"] != nil) {
+				continue
+			}
 			if entryType == "workflow" {
-				workflows = append(workflows, entry)
+				if !req.ForceReply {
+					workflows = append(workflows, entry)
+				}
 			} else {
 				textEntries = append(textEntries, entry)
 			}
@@ -302,115 +316,91 @@ func (s *aiAssistantService) buildUserMessage(req AIAssistantAnalyzeRequest) str
 		message.WriteString(fmt.Sprintf("Previous workflow result:\n%s\n\n", string(resultJSON)))
 	}
 
-	message.WriteString("Analyze the current message and decide whether to reply directly or execute a workflow.")
+	if req.ForceReply {
+		message.WriteString("Return one direct reply as JSON.")
+	} else {
+		message.WriteString("Analyze the current message and decide whether to reply directly or execute a workflow.")
+	}
 
 	return message.String()
 }
 
-// parseAIResponse parses the AI response and handles force reply
-func (s *aiAssistantService) parseAIResponse(aiResponse string, forceReply bool) (AIAssistantResult, error) {
-	// Try to parse as JSON
-	parsed, err := s.extractJSON(aiResponse)
-	if err != nil {
-		return AIAssistantResult{}, fmt.Errorf("failed to extract JSON: %w", err)
-	}
+// Accept a short prose label and a complete optional Markdown fence. Never
+// search inside malformed JSON for a decision that happens to parse.
+var assistantOutput = regexp.MustCompile("(?is)^(?:[^{\\[}\\]\"`]{1,200}[:：\\n]\\s*)?(?:```(?:json)?\\s*(\\{.*\\})\\s*```|(\\{.*\\}))$")
 
-	// Validate response structure
-	typeValue, ok := parsed["type"].(string)
-	if !ok || typeValue == "" {
-		return AIAssistantResult{}, fmt.Errorf("missing or invalid 'type' field")
+func (s *aiAssistantService) parseAIResponse(response string, forceReply bool) (AIAssistantResult, error) {
+	match := assistantOutput.FindStringSubmatch(strings.TrimSpace(response))
+	if match == nil {
+		return AIAssistantResult{}, fmt.Errorf("no valid JSON found in response")
 	}
-
-	// If forceReply is true, override workflow decisions
-	if forceReply && typeValue == "workflow" {
-		return AIAssistantResult{
-			Type:         "reply",
-			ReplyContent: "Thank you for your patience. Based on my analysis, here is what I can help you with.",
-			Reasoning:    "Forced direct reply on final round",
-		}, nil
-	}
-
-	result := AIAssistantResult{
-		Type:      typeValue,
-		Reasoning: "",
-	}
-
-	// Extract reply content if type is reply
-	if typeValue == "reply" {
-		replyContent, ok := parsed["replyContent"].(string)
-		if !ok || replyContent == "" {
-			return AIAssistantResult{}, fmt.Errorf("missing 'replyContent' field for reply type")
+	raw := match[1] + match[2]
+	repaired := !json.Valid([]byte(raw))
+	if repaired {
+		raw = s.sanitizeJSONStrings(raw)
+		if !json.Valid([]byte(raw)) {
+			return AIAssistantResult{}, fmt.Errorf("invalid assistant JSON")
 		}
-		result.ReplyContent = replyContent
 	}
 
-	// Extract workflow ID if type is workflow
-	if typeValue == "workflow" {
-		workflowID, ok := parsed["workflowId"].(string)
-		if !ok || workflowID == "" {
-			return AIAssistantResult{}, fmt.Errorf("missing 'workflowId' field for workflow type")
+	// Decode only the documented fields. Unmarshal alone silently accepts
+	// duplicate keys, including conflicting decisions.
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.Token()
+	fields := make(map[string]string)
+	for dec.More() {
+		key, _ := dec.Token()
+		name := key.(string)
+		if _, exists := fields[name]; exists {
+			return AIAssistantResult{}, fmt.Errorf("duplicate assistant field")
 		}
-		result.WorkflowID = workflowID
+		switch name {
+		case "type", "replyContent", "workflowId", "reasoning":
+		default:
+			return AIAssistantResult{}, fmt.Errorf("unexpected assistant field")
+		}
+		value, _ := dec.Token()
+		// Some models wrap the text in { "message": "..." }. Never
+		// promote routing fields, actions or arbitrary nested objects.
+		if name == "replyContent" && value == json.Delim('{') {
+			key, _ = dec.Token()
+			if key != "message" {
+				return AIAssistantResult{}, fmt.Errorf("invalid reply object")
+			}
+			value, _ = dec.Token()
+			if end, _ := dec.Token(); end != json.Delim('}') {
+				return AIAssistantResult{}, fmt.Errorf("ambiguous reply object")
+			}
+		}
+		text, ok := value.(string)
+		if !ok {
+			return AIAssistantResult{}, fmt.Errorf("invalid assistant field")
+		}
+		fields[name] = text
 	}
-
-	// Extract reasoning if available
-	if reasoning, ok := parsed["reasoning"].(string); ok {
-		result.Reasoning = reasoning
+	reply, hasReply := fields["replyContent"]
+	workflow, hasWorkflow := fields["workflowId"]
+	reply = strings.TrimSpace(reply)
+	switch fields["type"] {
+	case "reply":
+		if !hasWorkflow && reply != "" && !strings.EqualFold(reply, "OFFLINE") &&
+			!strings.HasPrefix(reply, "{") && !strings.HasPrefix(reply, "[") && !strings.HasPrefix(reply, "```") {
+			return AIAssistantResult{Type: "reply", ReplyContent: reply, Reasoning: fields["reasoning"]}, nil
+		}
+	case "workflow":
+		// An action must be valid as returned, without even whitespace repairs.
+		if !forceReply && !repaired && !hasReply && strings.TrimSpace(workflow) != "" &&
+			!strings.EqualFold(strings.TrimSpace(workflow), "OFFLINE") {
+			return AIAssistantResult{Type: "workflow", WorkflowID: workflow, Reasoning: fields["reasoning"]}, nil
+		}
 	}
-
-	return result, nil
+	return AIAssistantResult{}, fmt.Errorf("invalid assistant decision")
 }
 
-// extractJSON extracts JSON from AI response (reused from AITranslatorService)
-func (s *aiAssistantService) extractJSON(response string) (map[string]interface{}, error) {
-	response = strings.TrimSpace(response)
+// Repair only literal line breaks and tabs inside quoted JSON strings.
+var assistantStrings = regexp.MustCompile(`"([^"\\]|\\.)*"`)
+var assistantEscapes = strings.NewReplacer("\r\n", `\n`, "\r", `\n`, "\n", `\n`, "\t", `\t`)
 
-	// Try direct parsing with sanitization
-	{
-		clean := s.sanitizeJSONStrings(response)
-		var result map[string]interface{}
-		if err := json.Unmarshal([]byte(clean), &result); err == nil {
-			return result, nil
-		}
-	}
-
-	// Try markdown code block
-	codeBlockRe := regexp.MustCompile("```(?:json)?\\s*([\\s\\S]*?)```")
-	codeMatches := codeBlockRe.FindStringSubmatch(response)
-	if len(codeMatches) > 1 {
-		jsonStr := strings.TrimSpace(codeMatches[1])
-		jsonStr = s.sanitizeJSONStrings(jsonStr)
-
-		var candidate map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &candidate); err == nil {
-			return candidate, nil
-		}
-	}
-
-	// Try regex extraction
-	re := regexp.MustCompile(`(?s)\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}`)
-	matches := re.FindAllString(response, -1)
-
-	for _, match := range matches {
-		jsonStr := s.sanitizeJSONStrings(match)
-
-		var candidate map[string]interface{}
-		if err := json.Unmarshal([]byte(jsonStr), &candidate); err == nil {
-			return candidate, nil
-		}
-	}
-
-	return nil, fmt.Errorf("no valid JSON found in response")
-}
-
-// sanitizeJSONStrings sanitizes JSON strings (reused from AITranslatorService)
 func (s *aiAssistantService) sanitizeJSONStrings(str string) string {
-	re := regexp.MustCompile(`"([^"\\]*(\\.[^"\\]*)*)"`)
-	return re.ReplaceAllStringFunc(str, func(s string) string {
-		inside := s[1 : len(s)-1]
-		inside = strings.ReplaceAll(inside, "\r\n", `\n`)
-		inside = strings.ReplaceAll(inside, "\n", `\n`)
-		inside = strings.ReplaceAll(inside, "\r", `\n`)
-		return `"` + inside + `"`
-	})
+	return assistantStrings.ReplaceAllStringFunc(str, assistantEscapes.Replace)
 }

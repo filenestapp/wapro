@@ -29,7 +29,7 @@ import { dbUtils } from '../utils/database';
 import { pluginService } from './pluginService';
 import messageIndexService, { normalizeMessageId } from './messageIndexService';
 import { campaignService } from './campaignService';
-import { aiAssistantService } from './aiAssistantService';
+import { aiAssistantService, NoAssistantReply } from './aiAssistantService';
 import { loadMessageForwardRules } from './messageForwardingRules';
 import { callLogSyncManager } from './sync/callLogSyncManager';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
@@ -1102,97 +1102,51 @@ class WhatsAppService {
       }
 
       case 'AI_ASSISTANT_ANALYZE': {
+        const draft = message.payload?.mode === 'draft';
+        const respond = (payload: object) => this.sendToContent(
+          message.response || 'AI_ASSISTANT_ANALYZE_RESPONSE', payload, message.requestId
+        );
         try {
           const {
-            chatId,
-            messageText,
-            contextMessages,
-            round,
-            maxRounds,
-            lastWorkflowResult,
-            forceReply,
-            autoReplyFallback,
-            abortSignal: abortSignalData
+            chatId, messageText, contextMessages, round, maxRounds, lastWorkflowResult,
+            forceReply, autoReplyFallback, abortSignal,
           } = message.payload || {};
-
-          if (!chatId || !messageText) {
-            throw new Error('Chat ID and message text are required');
-          }
-
-          debugLogger.log('AI Assistant analyze request:', {
-            chatId,
-            messageText,
-            round,
-            maxRounds,
-            forceReply,
-            hasAbortSignal: !!abortSignalData,
-            hasAutoReplyFallback: !!autoReplyFallback?.message
-          });
-
-          // Get knowledge base from local database
-          let knowledgeBase: any[] = [];
-          try {
-            const knowledgeEntries = await knowledgeService.list();
-            knowledgeBase = knowledgeEntries || [];
-            debugLogger.log('AI Assistant: Retrieved knowledge base from database:', knowledgeBase.length, 'entries');
-          } catch (error) {
-            debugLogger.warn('AI Assistant: Failed to retrieve knowledge base from database:', error);
-          }
-
-          // Get bot info from settings
-          const botInfo = await settingService.get('aiAssistantBotInfo');
-          debugLogger.log('AI Assistant: Retrieved bot info from settings:', botInfo);
-
-          // Check if request was cancelled before starting
-          if (abortSignalData?.aborted) {
-            debugLogger.log('AI Assistant: Request cancelled before analysis');
-            this.sendToContent(
-              message.response || 'AI_ASSISTANT_ANALYZE_RESPONSE',
-              {
-                success: false,
-                error: 'Request cancelled'
-              },
-              message.requestId
-            );
+          if (abortSignal?.aborted) {
+            respond({ success: false, error: 'Request cancelled' });
             break;
           }
+          if (!chatId || !messageText?.trim()) throw new Error('Missing message');
+          if (draft && !authService.isAuthenticated()) {
+            throw new APIError('', 401, 'SIGN_IN_REQUIRED', undefined, false);
+          }
 
-          // Analyze with AI (will handle cancellation internally)
-          const analysisResult = await aiAssistantService.analyzeAndDecide({
-            chatId,
-            messageText,
-            contextMessages: contextMessages || [],
-            knowledgeBase,
-            round: round || 1,
-            maxRounds: maxRounds || 5,
-            lastWorkflowResult: lastWorkflowResult,
-            forceReply: forceReply || false,
-            botInfo: botInfo,
-            autoReplyFallback,
-            signal: abortSignalData
-          });
-
-          debugLogger.log('AI Assistant analysis result:', analysisResult);
-
-          // Send response back
-          this.sendToContent(
-            message.response || 'AI_ASSISTANT_ANALYZE_RESPONSE',
-            {
-              success: true,
-              data: analysisResult
-            },
-            message.requestId
-          );
+          const entries = await knowledgeService.list().catch(() => []);
+          const knowledgeBase = draft
+            ? entries.filter(entry => !entry.workflowId && (!entry.answerType || entry.answerType === 'text') &&
+                (!('type' in entry) || entry.type === 'text'))
+            : entries;
+          const botInfo = await settingService.get('aiAssistantBotInfo');
+          const data = await aiAssistantService.analyzeAndDecide({
+            chatId, messageText, contextMessages: contextMessages || [], knowledgeBase, botInfo,
+            round: draft ? 1 : round || 1,
+            maxRounds: draft ? 1 : maxRounds || 5,
+            forceReply: draft || !!forceReply,
+            lastWorkflowResult: draft ? undefined : lastWorkflowResult,
+            autoReplyFallback: draft ? undefined : autoReplyFallback,
+            signal: abortSignal,
+          }, draft);
+          respond({ success: true, data });
         } catch (error) {
-          debugLogger.error('AI Assistant analysis error:', error);
-          this.sendToContent(
-            message.response || 'AI_ASSISTANT_ANALYZE_RESPONSE',
-            {
+          if (draft && error && typeof error === 'object' && ('code' in error || 'status' in error) &&
+              showMessageAccess(type => this.sendToContent(type), error as APIError)) {
+            respond({ success: false, accessPromptShown: true });
+          } else {
+            const cancelled = error instanceof Error && error.message === 'Request cancelled';
+            respond({
               success: false,
-              error: error instanceof Error ? error.message : 'Unknown error'
-            },
-            message.requestId
-          );
+              error: cancelled ? 'Request cancelled' : error instanceof NoAssistantReply ? 'NO_REPLY' : 'ANALYSIS_FAILED',
+            });
+          }
         }
         break;
       }

@@ -44,12 +44,6 @@ const AIAssistantSystemPrompt = "You are an AI assistant for WhatsApp. Your role
 	"     - Group: Order info (ID, status, tracking)\n" +
 	"     - Group: Product details (name, price, features)\n" +
 	"     - Group: Contact info (phone, email, address)\n" +
-	"  8. **Example Format**:\n" +
-	"     'Your order #12345\\n\\n' +\n" +
-	"     'Status: Shipped✅\\n' +\n" +
-	"     'Tracking:\\nhttps://track.com/12345\\n\\n' +\n" +
-	"     'Delivery: 3-5 business days\\n\\n' +\n" +
-	"     'Questions? Contact us!'\n\n" +
 	"KNOWLEDGE BASE USAGE GUIDELINES:\n" +
 	"- The knowledge base contains two types of entries:\n" +
 	"  1. **Workflow-type entries**: These represent workflows/actions that can be executed.\n" +
@@ -68,20 +62,10 @@ const AIAssistantSystemPrompt = "You are an AI assistant for WhatsApp. Your role
 	"  - If auto-reply fallback knowledge is provided, treat it as the final fallback answer.\n" +
 	"  - Do NOT use fallback while a relevant knowledge base entry or workflow matches the user's intent.\n" +
 	"  - Use fallback when no knowledge base entry matches, no workflow should be executed, or a workflow result is insufficient.\n\n" +
-	"Response format (JSON):\n" +
-	"{\n" +
-	"  \"type\": \"reply\" | \"workflow\",\n" +
-	"  \"replyContent\": \"Your reply text (MUST match user's language)\",\n" +
-	"  \"workflowId\": \"workflow-id-to-execute\" (only if type=workflow),\n" +
-	"  \"reasoning\": \"Why you made this decision\"\n" +
-	"}\n\n" +
-	"**Formatting Examples for replyContent:**\n" +
-	"\"Your order #12345\\n\\n\" +\n" +
-	"\"Status: Shipped ✅\\n\" +\n" +
-	"\"Tracking:\\nhttps://track.example.com/12345\\n\\n\" +\n" +
-	"\"Expected delivery: 3-5 business days\\n\\n\" +\n" +
-	"\"Need help? Just ask!\"\n" +
-	"\n" +
+	"Return exactly one JSON object without prose or Markdown. Use only one of these forms:\n" +
+	`{"type":"reply","replyContent":"First paragraph.\n\nSecond paragraph."}` + "\n" +
+	`{"type":"workflow","workflowId":"workflow-id-to-execute"}` + "\n" +
+	"An optional reasoning string is allowed. Escape quotes and newlines inside JSON strings. Never concatenate strings.\n" +
 	"**Key Principles:**\n" +
 	"- ALWAYS detect and match the USER'S LANGUAGE\n" +
 	"- For MISSED/REJECTED CALLS: Use the PRIMARY language from conversation history\n" +
@@ -93,6 +77,14 @@ const AIAssistantSystemPrompt = "You are an AI assistant for WhatsApp. Your role
 	"- Never put more than 3 sentences together without a break\n" +
 	"- Adapt your response language based on the detected language\n" +
 	"- Use culturally appropriate expressions for each language\n"
+
+// AIAssistantDirectPrompt is used for a single draft or the last automation round.
+const AIAssistantDirectPrompt = `Write a concise, helpful WhatsApp reply in the language of the current message.
+For a missed or rejected call, use the conversation language. Respect the bot role and constraints.
+Use the supplied knowledge and any previous results. Do not invent facts, claim actions or request workflows.
+Return exactly one JSON object with a single text reply. No Markdown fences, prose or string concatenation.
+Escape quotes and newlines inside the string. Example:
+{"type":"reply","replyContent":"First paragraph.\n\nSecond paragraph."}`
 
 // AIAssistantMaxTokens is the maximum tokens for AI Assistant responses
 const AIAssistantMaxTokens = 4096
