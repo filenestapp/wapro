@@ -427,7 +427,12 @@ html[data-wa-pro-theme="dark"] {
 }
 .wa-pro-tool input[type="checkbox"] { accent-color: var(--wapro-grape); }
 .wa-pro-lang-select {
+  box-sizing: border-box;
+  /* Let Chrome measure the selected option in the current font, even after a font swap. */
+  field-sizing: content !important;
+  min-width: 60px !important;
   max-width: 180px;
+  text-overflow: ellipsis;
   height: 28px !important;
   border-radius: 999px !important;
   border: 1px solid var(--wapro-border) !important;

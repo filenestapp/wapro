@@ -6,6 +6,7 @@ import { TranslateService } from '../../content/services/TranslateService';
 import { PluginManager } from '../../content/services/smartReply/managers/PluginManager';
 import { contentI18n } from '../../content/services/i18nService';
 import { toast } from '../../content/utils/toastUtils';
+import { ensureWAProUI } from '../../content/utils/waProUI';
 
 const editor = '<div id="draft"><div role="textbox" contenteditable="true"></div></div>';
 const footer = `<footer><button id="attachment"></button>${editor}<button id="send"></button></footer>`;
@@ -84,6 +85,18 @@ describe('pre-send translation', () => {
     expect(TranslateService.getInstance().translateMessage).not.toHaveBeenCalled();
     expect(wa.setInputText).not.toHaveBeenCalled();
     expect(wa.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('protects the language from editor shrink and retains the full narrow-row tooltip', () => {
+    ensureWAProUI();
+    activate('alpha', 'en');
+    const target = select();
+    expect(getComputedStyle(target.parentElement!).flexShrink).toBe('0');
+    expect(parseFloat(getComputedStyle(target).minWidth)).toBeGreaterThanOrEqual(60);
+    expect(target.title).toContain('English');
+    choose('id');
+    expect(select()).toBe(target);
+    expect(target.title).toContain('Bahasa Indonesia');
   });
 
   it('updates a reused footer across chats and UI languages without duplicating the tools', () => {
