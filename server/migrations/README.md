@@ -49,6 +49,18 @@ Dry run:
 server/scripts/run-migrations.sh --env-file server/.env --dry-run
 ```
 
+### Choosing a migration directory
+
+From the repository root, `--dir server/migrations` is equivalent to omitting
+`--dir`. An absolute path or a symlink to that same directory also enables
+the two historical compatibility checks described below. Each check requires
+the original filename and SHA-256. Copies in a separate directory run as
+written, even if their filenames and contents match the originals.
+
+Run `bash server/scripts/run-migrations.test.sh` to check path selection,
+dry runs and checksum handling with a local test double. This test makes
+no database connections.
+
 ## Idempotency
 
 The runner creates and uses `schema_migrations`:
