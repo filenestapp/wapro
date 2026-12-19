@@ -35,6 +35,34 @@ npm run dev:prod
 The development extension keeps its existing unminified build and source maps.
 The desktop shell does not pass `debug=1` by default.
 
+### Google sign-in for packaged WA Pro Dev
+
+Use Node.js 20.12 or newer for local env file parsing. Set
+`GOOGLE_OAUTH_DESKTOP_CLIENT_ID` in the repository's ignored `server/.env.local`
+to the public Google OAuth **Desktop app** client ID used by the local server.
+Keep the matching client secret on the server. Do not source the full server
+environment into a build or copy it into a client distribution.
+
+Dev packaging checks the following sources in order:
+
+1. `WA_PRO_GOOGLE_DESKTOP_CLIENT_ID` in the build environment.
+2. `GOOGLE_OAUTH_DESKTOP_CLIENT_ID` in the build environment.
+3. `server/.env.local` in the current checkout.
+4. The same file in the primary checkout of a linked Git worktree when the local key is absent.
+
+For an exported source snapshot, supply only the public ID through the first
+environment variable or a minimal `server/.env.local` under the snapshot root.
+Run `npm run pack:dev` from `desktop/` to rebuild without launching the app.
+`npm run restart:dev:mac` uses the same packaging path and also relaunches it.
+
+The Dev build stores the validated ID in `wapro.googleDesktopClientId` inside
+the packaged `package.json`. Finder launches use that value. A valid runtime
+`WA_PRO_GOOGLE_DESKTOP_CLIENT_ID` still overrides it, including for the
+unpackaged `npm run dev` command. Rebuild after changing the local ID.
+With a missing or malformed ID, the default Dev build warns without printing
+the value and Google sign-in returns `not_configured`. Other sign-in methods
+remain available. Production packaging does not use this Dev hook.
+
 ## Developer Tools and debug mode
 
 - WhatsApp DevTools on macOS: `Command+Option+I`

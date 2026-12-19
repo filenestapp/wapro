@@ -87,6 +87,21 @@ describe('AuthModal email code, reset and Google', () => {
     expect(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['register', 'googleExchange', { kind: 'desktopCode', code: 'c', codeVerifier: 'v', redirectUri: 'http://localhost:12345/callback' }],
+    ['login', 'googleSignIn', { kind: 'idToken', idToken: 'test-token' }],
+  ])('shows a Google-specific error after a server failure in %s mode', async (mode, method, credential) => {
+    vi.spyOn(googleSignIn, 'isGoogleSignInAvailable').mockReturnValue(true);
+    vi.spyOn(googleSignIn, 'requestGoogleCredential').mockResolvedValue(credential);
+    const request = vi.spyOn(authService, method).mockRejectedValue(new APIError('private diagnostic', 500, 500, null, false));
+    renderModal();
+    open({ mode });
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    expect(await screen.findByText('Google sign-in failed. Please try again.')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/private diagnostic|check your details/i)).not.toBeInTheDocument();
+  });
+
   it('Google sign-in asks for an email code, then retries with the same ID token', async () => {
     const idToken = jwt({ email: 'new@example.com' });
     vi.spyOn(googleSignIn, 'isGoogleSignInAvailable').mockReturnValue(true);
