@@ -3,7 +3,7 @@ import { buildLabelCatalog, labelIdOf } from '../../Contacts/contactsModel';
 
 export { buildLabelCatalog, labelIdOf };
 
-function tagsOf(contact) {
+export function tagsOf(contact) {
   const raw = contact?.customData?.customTags;
   if (Array.isArray(raw)) return raw;
   if (typeof raw === 'string' && raw) return [raw];

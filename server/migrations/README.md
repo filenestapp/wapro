@@ -49,6 +49,18 @@ Dry run:
 server/scripts/run-migrations.sh --env-file server/.env --dry-run
 ```
 
+### Choosing a migration directory
+
+From the repository root, `--dir server/migrations` is equivalent to omitting
+`--dir`. An absolute path or a symlink to that same directory also enables
+the two historical compatibility checks described below. Each check requires
+the original filename and SHA-256. Copies in a separate directory run as
+written, even if their filenames and contents match the originals.
+
+Run `bash server/scripts/run-migrations.test.sh` to check path selection,
+dry runs and checksum handling with a local test double. This test makes
+no database connections.
+
 ## Idempotency
 
 The runner creates and uses `schema_migrations`:
@@ -68,3 +80,30 @@ Behavior:
 - If a migration version is recorded with a different checksum, execution stops.
 
 This protects applied migrations from accidental edits. SQL files should still be authored to be re-runnable when practical, especially for manually executed recovery.
+
+## Databases initialized with AutoMigrate
+
+Before reconciling an existing installation, verify the intended database, take
+a consistent backup and test its restoration on an isolated MySQL server. Run
+the migration script on that copy first. A dry run reports the ledger only.
+It does not establish whether an unrecorded table, column or seed is present.
+
+- The July task-table prerequisite is included before the August alterations.
+  Its SQL matches the original file used by older installations.
+- For the built-in August 12 and September 17 scripts, the runner recognizes
+  the immutable file hashes. It checks the existing quoted ID width and
+  corrects the legacy guard for the sent user ID during execution. It retains
+  the alternate sender width upgrade. Existing compatible nullable sender
+  fields are left intact.
+- The tenant public configuration migration requires a single-column unique
+  index on tenant_id. If duplicate rows exist, the migration stops. Resolve
+  ownership with the workspace administrator before proceeding.
+- The SQL ledger and application role initialization are separate. On startup
+  the server initializes active workspaces with no WhatsApp roles. Each
+  workspace is processed in its own transaction. Existing roles, user
+  assignments and administrator changes remain untouched.
+
+After execution, repeat the dry run, compare checksums and inspect the indexes.
+Do not mark every pending version as applied or modify a published SQL file.
+MySQL DDL can commit independently of the migration ledger. If interrupted,
+inspect the schema and ledger before resuming.

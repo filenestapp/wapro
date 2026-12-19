@@ -1,4 +1,16 @@
 export default {
+  bsOneRecipient: "1 人",
+  bsOneWillReceive: "1 人会收到这条消息",
+  bsSelectedCount: "已选 ({count})",
+  bsClearRecipients: "清空选择 ({count})",
+  bsDeselect: "取消选择",
+  bsSelectFiltered: "全选筛选结果 ({count})",
+  bsMatchingRecipients: "共 {count} 项",
+  bsOutsideList: "另有 {count} 位已选，点击查看",
+  bsReviewAllRecipients: "全部已选收件人",
+  bsPrevRecipients: "上一页",
+  bsNextRecipients: "下一页",
+
   // Core functionality
   bulkMessage: '群发',
 

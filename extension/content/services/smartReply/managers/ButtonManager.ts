@@ -160,10 +160,10 @@ export class ButtonManager extends Singleton<ButtonManager> {
     const container = document.createElement('span');
     container.dataset.waPlusButton = 'translate';
     container.style.display = 'inline-flex';
-    container.style.flex = '0 1 auto';
+    // The full-width editor otherwise takes space from the selected language.
+    container.style.flex = '0 0 auto';
     // Reserve space for the draft and native actions as the chat pane shrinks.
     container.style.maxWidth = 'clamp(42%, 100% - 250px, 50%)';
-    container.style.minWidth = '0';
     container.style.alignItems = 'center';
     container.style.gap = '6px';
     container.style.flexWrap = 'nowrap';
@@ -203,9 +203,6 @@ export class ButtonManager extends Singleton<ButtonManager> {
     langSelect.id = 'wa-plus-lang-select';
     langSelect.className = 'wa-pro-lang-select';
     langSelect.setAttribute('aria-label', t('selectLanguage'));
-    langSelect.style.minWidth = '0';
-    langSelect.style.setProperty('field-sizing', 'content');
-    langSelect.style.textOverflow = 'ellipsis';
     const current = this.customData?.language || 'en';
 
     // Use LANGUAGES from languageConfig

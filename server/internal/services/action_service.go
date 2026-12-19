@@ -304,71 +304,10 @@ func (s *actionService) SeedDefaultRoles(ctx context.Context) error {
 		},
 	}
 
-	for _, role := range defaultRoles {
-		// Check if role already exists
-		existing, err := s.repo.FindRoleByName(ctx, role.Name)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if existing != nil {
-			continue // Skip if already exists
-		}
-
-		if err := s.repo.CreateRole(ctx, &role); err != nil {
-			return err
-		}
-
-		// Assign actions to roles
-		if err := s.assignDefaultActionsToRole(ctx, role.Name); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func (s *actionService) assignDefaultActionsToRole(ctx context.Context, roleName string) error {
-	// Get all actions (page 1, large page size to get all)
-	actions, _, err := s.repo.ListActions(ctx, 1, 1000)
-	if err != nil {
-		return err
-	}
-
-	// Get the role
-	role, err := s.repo.FindRoleByName(ctx, roleName)
-	if err != nil {
-		return err
-	}
-
-	// Define default action assignments for each role
-	roleActionMap := map[string][]string{
-		"basic": {"copy", "translate"},
+	return s.repo.SeedRolesForEmptyTenants(ctx, defaultRoles, map[string][]string{
+		"basic":    {"copy", "translate"},
 		"standard": {"copy", "translate", "summarize", "todo"},
-		"premium": {"copy", "translate", "summarize", "email", "todo", "zoho"},
-		"admin": {"copy", "translate", "summarize", "email", "todo", "zoho"},
-	}
-
-	allowedActions, exists := roleActionMap[roleName]
-	if !exists {
-		return nil // No default actions for this role
-	}
-
-	for _, action := range actions {
-		checked := 0
-		for _, allowedAction := range allowedActions {
-			if action.ActionCode == allowedAction {
-				checked = 1
-				break
-			}
-		}
-
-		// Only assign if action is allowed for this role
-		if checked == 1 {
-			if err := s.repo.AssignActionToRole(ctx, role.ID, action.ID, checked); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
+		"premium":  {"copy", "translate", "summarize", "email", "todo", "zoho"},
+		"admin":    {"copy", "translate", "summarize", "email", "todo", "zoho"},
+	})
 }

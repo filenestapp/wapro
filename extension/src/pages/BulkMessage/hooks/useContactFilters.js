@@ -1,258 +1,91 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { sortContactsByPriority } from '../../../utils/contactSortFilter';
-import { hasAnyLabel } from '../utils/recipientFilters';
+import { useEffect, useMemo, useState } from 'react';
+import { isPersonalContact } from '../../../utils/contactSelectorUtils';
+import { getFilteredContact } from '../../../utils/common';
+import { getDaysUntilBirthday, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
+import { hasAnyLabel, tagsOf } from '../utils/recipientFilters';
+import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 
-/**
- * Custom hook for managing contact filters and pagination
- * Handles tags, labels, birthday filters, search, and pagination
- * PERFORMANCE: Includes 300ms search debouncing to reduce filter operations
- */
-export const useContactFilters = (contacts, groups, activeTab) => {
-  const [contactSearch, setContactSearch] = useState('');
-  const [debouncedContactSearch, setDebouncedContactSearch] = useState('');
-  const [selectedContacts, setSelectedContacts] = useState(new Set());
-  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
-  const debounceTimeoutRef = useRef(null);
+const PAGE_SIZE = 20;
+const emptyList = [];
+const birthdays = { TODAY: isBirthdayToday, THIS_WEEK: isBirthdayThisWeek, THIS_MONTH: isBirthdayThisMonth };
 
-  // Filter states
-  const [selectedTags, setSelectedTags] = useState(['ALL']);
-  const [selectedLabels, setSelectedLabels] = useState([]);
-  const [selectedBirthdayFilter, setSelectedBirthdayFilter] = useState(null);
-  const [isTagsFilterExpanded, setIsTagsFilterExpanded] = useState(true);
-  const [isLabelsFilterExpanded, setIsLabelsFilterExpanded] = useState(true);
-  const [isBirthdayFilterExpanded, setIsBirthdayFilterExpanded] = useState(true);
+function birthdayRank(contact) {
+  const date = contact.customData?.birthday;
+  return isBirthdayThisWeek(date) ? getDaysUntilBirthday(date) : 8;
+}
 
-  // Pagination
-  const [contactPage, setContactPage] = useState(1);
-  const [contactsPerPage] = useState(20);
+function priority(a, b) {
+  const pinned = Number(b.contactInfo?.pin === true) - Number(a.contactInfo?.pin === true);
+  if (pinned) return pinned;
+  return birthdayRank(a) - birthdayRank(b) || (b.customData?.lastMessageTimestamp ?? 0) - (a.customData?.lastMessageTimestamp ?? 0);
+}
 
-  // Debounce search input to reduce filtering frequency (300ms delay)
-  useEffect(() => {
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current);
-    }
+export function useContactFilters(contacts, groups, activeTab, selected, contactMap) {
+  const [search, setSearch] = useState('');
+  const [tags, setTags] = useState([]);
+  const [labels, setLabels] = useState([]);
+  const [birthday, setBirthday] = useState('');
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const reviewing = selectedOnly && selected.size > 0;
+  const filterCount = tags.length + labels.length + Number(Boolean(birthday));
 
-    debounceTimeoutRef.current = setTimeout(() => {
-      setDebouncedContactSearch(contactSearch);
-    }, 300);
-
-    return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
-    };
-  }, [contactSearch]);
-
-  // Birthday helper functions
-  const isBirthdayToday = useCallback((birthday) => {
-    if (!birthday) return false;
-    const today = new Date();
-    const bday = new Date(birthday);
-    return today.getMonth() === bday.getMonth() && today.getDate() === bday.getDate();
-  }, []);
-
-  const isBirthdayThisWeek = useCallback((birthday) => {
-    if (!birthday) return false;
-    const today = new Date();
-    const bday = new Date(birthday);
-    const dayOfYear = (date) => {
-      const start = new Date(date.getFullYear(), 0, 0);
-      const diff = date - start;
-      const oneDay = 1000 * 60 * 60 * 24;
-      return Math.floor(diff / oneDay);
-    };
-
-    const todayDayOfYear = dayOfYear(today);
-    const bdayDayOfYear = dayOfYear(new Date(today.getFullYear(), bday.getMonth(), bday.getDate()));
-
-    return Math.abs(bdayDayOfYear - todayDayOfYear) <= 7;
-  }, []);
-
-  const isBirthdayThisMonth = useCallback((birthday) => {
-    if (!birthday) return false;
-    const today = new Date();
-    const bday = new Date(birthday);
-    return today.getMonth() === bday.getMonth();
-  }, []);
-
-  const getDaysUntilBirthday = useCallback((birthday) => {
-    if (!birthday) return 0;
-    const today = new Date();
-    const bday = new Date(birthday);
-    const thisYearBday = new Date(today.getFullYear(), bday.getMonth(), bday.getDate());
-
-    if (thisYearBday < today) {
-      thisYearBday.setFullYear(today.getFullYear() + 1);
-    }
-
-    const diffTime = thisYearBday - today;
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
-  }, []);
-
-  // Filter contacts
-  const filteredContacts = useMemo(() => {
-    let currentContacts = activeTab === 'personal'
-      ? contacts.filter(c => {
-          if (c.id === '0@c.us') return false;
-          const contactServer = c.contactInfo?.id?.server || c.id?.split('@')[1] || 'c.us';
-          return contactServer === 'c.us' && !c.contactInfo?.isGroup;
-        })
-      : groups;
-
-    // Apply search filter (using debounced search term)
-    if (debouncedContactSearch) {
-      const searchLower = debouncedContactSearch.toLowerCase();
-      currentContacts = currentContacts.filter(contact => {
-        const name = (contact.contactInfo?.name || contact.contactInfo?.formattedName || '').toLowerCase();
-        const phone = (contact.contactInfo?.phone || contact.id || '').toLowerCase();
-        return name.includes(searchLower) || phone.includes(searchLower);
-      });
-    }
-
-    // Apply tag filter
-    if (!selectedTags.includes('ALL') && selectedTags.length > 0) {
-      currentContacts = currentContacts.filter(contact =>
-        contact.customData?.customTags?.some(tag => selectedTags.includes(tag))
-      );
-    }
-
-    // Apply label filter
-    if (selectedLabels.length > 0) {
-      currentContacts = currentContacts.filter(contact => hasAnyLabel(contact, selectedLabels));
-    }
-
-    // Apply birthday filter
-    if (selectedBirthdayFilter) {
-      currentContacts = currentContacts.filter(contact => {
-        const birthday = contact.customData?.birthday;
-        switch (selectedBirthdayFilter) {
-          case 'TODAY':
-            return isBirthdayToday(birthday);
-          case 'THIS_WEEK':
-            return isBirthdayThisWeek(birthday);
-          case 'THIS_MONTH':
-            return isBirthdayThisMonth(birthday);
-          default:
-            return true;
-        }
-      });
-    }
-
-    // Apply show selected only filter
-    if (showSelectedOnly) {
-      currentContacts = currentContacts.filter(contact =>
-        selectedContacts.has(contact.id)
-      );
-    }
-
-    // Sort by priority: pin > ced (asc) > preview timestamp (desc) > hasChat > others
-    currentContacts = sortContactsByPriority(currentContacts);
-
-    return currentContacts;
-  }, [
-    contacts,
-    groups,
-    activeTab,
-    debouncedContactSearch,
-    selectedTags,
-    selectedLabels,
-    selectedBirthdayFilter,
-    showSelectedOnly,
-    selectedContacts
-  ]);
-
-  // Pagination
-  const totalContactPages = Math.ceil(filteredContacts.length / contactsPerPage);
-  const startContactItem = (contactPage - 1) * contactsPerPage + 1;
-  const endContactItem = Math.min(contactPage * contactsPerPage, filteredContacts.length);
-  const paginatedContacts = filteredContacts.slice(
-    (contactPage - 1) * contactsPerPage,
-    contactPage * contactsPerPage
-  );
-
-  const handleContactPageChange = useCallback((page) => {
-    setContactPage(page);
-  }, []);
-
-  const handleContactPrevPage = useCallback(() => {
-    setContactPage(prev => Math.max(1, prev - 1));
-  }, []);
-
-  const handleContactNextPage = useCallback(() => {
-    setContactPage(prev => Math.min(totalContactPages, prev + 1));
-  }, [totalContactPages]);
-
-  // Contact selection
-  const handleContactToggle = useCallback((contactId) => {
-    setSelectedContacts(prev => {
-      const newSelected = new Set(prev);
-      if (newSelected.has(contactId)) {
-        newSelected.delete(contactId);
-      } else {
-        newSelected.add(contactId);
-      }
-      return newSelected;
+  const people = useMemo(() => {
+    let seenSelf = false;
+    return contacts.filter(contact => {
+      const info = contact.contactInfo;
+      if (!contact.id || contact.id === '0@c.us' || info?.isGroup) return false;
+      if (!isPersonalContact(contact) && contact.serverName !== 'Personal' && !info?.isManual) return false;
+      if (!info?.isMe) return true;
+      if (seenSelf) return false;
+      seenSelf = true;
+      return true;
     });
-  }, []);
+  }, [contacts]);
+  const tabContacts = activeTab === 'personal' ? people : activeTab === 'group' ? groups : emptyList;
 
-  const handleSelectAll = useCallback(() => {
-    if (selectedContacts.size === filteredContacts.length && filteredContacts.length > 0) {
-      setSelectedContacts(new Set());
-    } else {
-      setSelectedContacts(new Set(filteredContacts.map(c => c.id)));
+  // Search, counts, pagination and select-all use the same set. An immediate
+  // search prevents a click selecting results for the previous query.
+  const matching = useMemo(() => tabContacts.filter(contact =>
+    (!tags.length || tagsOf(contact).some(tag => tags.includes(tag))) &&
+    hasAnyLabel(contact, labels) &&
+    (!birthday || birthdays[birthday](contact.customData?.birthday))
+  ).sort(priority), [tabContacts, tags, labels, birthday]);
+  const results = useMemo(() => search.trim()
+    ? getFilteredContact(matching, search.trim().toLowerCase()) : matching, [matching, search]);
+
+  // The review view includes every selected ID, even on another tab or
+  // outside the filters. A missing contact can still be explicitly removed.
+  const filteredContacts = useMemo(() => reviewing
+    ? Array.from(selected, id => contactMap.get(id) || { id })
+    : results, [reviewing, selected, contactMap, results]);
+  const eligible = useMemo(() => results.filter(contact => !getRecipientSafetyFlags(contact).isHardBlocked), [results]);
+  // A filter can change after selection. Only summarize tags that describe
+  // the recipients and never imply that an unrelated selection is filtered.
+  const recipientTags = useMemo(() => {
+    if (!tags.length || !selected.size) return [];
+    const represented = new Set();
+    for (const id of selected) {
+      const matches = tagsOf(contactMap.get(id)).filter(tag => tags.includes(tag));
+      if (!matches.length) return [];
+      matches.forEach(tag => represented.add(tag));
     }
-  }, [filteredContacts, selectedContacts.size]);
+    return tags.filter(tag => represented.has(tag));
+  }, [tags, selected, contactMap]);
+  const hiddenCount = reviewing ? 0 : selected.size - results.filter(contact => selected.has(contact.id)).length;
+  const totalPages = Math.max(1, Math.ceil(filteredContacts.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const offset = (currentPage - 1) * PAGE_SIZE;
 
-  const clearSelection = useCallback(() => {
-    setSelectedContacts(new Set());
-  }, []);
+  useEffect(() => { setPage(1); }, [activeTab, search, tags, labels, birthday, reviewing]);
+  useEffect(() => { if (!selected.size) setSelectedOnly(false); }, [selected.size]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   return {
-    // Search and filters
-    contactSearch,
-    setContactSearch,
-    selectedContacts,
-    setSelectedContacts,
-    showSelectedOnly,
-    setShowSelectedOnly,
-
-    // Filter states
-    selectedTags,
-    selectedLabels,
-    selectedBirthdayFilter,
-    isTagsFilterExpanded,
-    isLabelsFilterExpanded,
-    isBirthdayFilterExpanded,
-    setSelectedTags,
-    setSelectedLabels,
-    setSelectedBirthdayFilter,
-    setIsTagsFilterExpanded,
-    setIsLabelsFilterExpanded,
-    setIsBirthdayFilterExpanded,
-
-    // Filtered and paginated data
-    filteredContacts,
-    paginatedContacts,
-
-    // Pagination
-    contactPage,
-    totalContactPages,
-    startContactItem,
-    endContactItem,
-    handleContactPageChange,
-    handleContactPrevPage,
-    handleContactNextPage,
-
-    // Birthday helpers
-    isBirthdayToday,
-    isBirthdayThisWeek,
-    isBirthdayThisMonth,
-    getDaysUntilBirthday,
-
-    // Contact selection
-    handleContactToggle,
-    handleSelectAll,
-    clearSelection
+    search, setSearch, tags, setTags, labels, setLabels, birthday, setBirthday,
+    filterCount, reviewing, setSelectedOnly, hiddenCount, tabContacts, filteredContacts, recipientTags,
+    peopleCount: people.length, groupCount: groups.length, eligible,
+    currentPage, totalPages, setPage, offset,
+    rows: filteredContacts.slice(offset, offset + PAGE_SIZE),
   };
-};
+}

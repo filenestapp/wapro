@@ -4,8 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
 
 // LogRepository defines the interface for log data access
@@ -42,7 +44,9 @@ func NewLogRepository(db *gorm.DB) LogRepository {
 
 // Create creates a new log entry
 func (r *logRepository) Create(ctx context.Context, log *models.Log) error {
-	return r.db.WithContext(ctx).Create(log).Error
+	// A slow or failed log insert must not enqueue another database log.
+	// Silence only this write. Its caller still handles the original error.
+	return r.db.Session(&gorm.Session{Context: ctx, Logger: logger.Discard}).Create(log).Error
 }
 
 // GetByID retrieves a log entry by ID
