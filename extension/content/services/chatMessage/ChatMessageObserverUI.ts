@@ -35,6 +35,7 @@ import { EmailComposer } from './composers/EmailComposer';
 import { ModalManager } from './modal/ModalManager';
 import { TableEditor } from './editors/TableEditor';
 import { MessageIdMappingService } from '../MessageIdMappingService';
+import { isSameChatId } from '../message/autoReplyDecision.mjs';
 import { MessageService } from '../message/MessageService';
 
 const MESSAGE_ACTION_LABEL_KEYS: Record<string, string> = {
@@ -577,18 +578,14 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
     const botIcon = await this.iconManager.loadSVGIcon('bot');
     button.innerHTML = botIcon;
-
-
     this.iconManager.setSVGDimensions(button);
-
-
 
     button.onclick = async (e) => {
       e.preventDefault();
       e.stopPropagation();
 
       if (!this.canRunAction('ai-autoreply')) return;
-      const messageText = this.messageTextExtractor.extractSelectableText(messageElement);
+      const messageText = this.messageTextExtractor.extractText(messageElement, { useFallback: false });
       await this.handleAIAutoReplyClick(button, messageId, messageText);
     };
 
@@ -596,102 +593,66 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   }
 
   private async handleAIAutoReplyClick(
-    button: HTMLElement,
+    button: HTMLButtonElement,
     messageId: string,
     messageText: string
   ): Promise<void> {
+    const chatId = this.currentChatId;
+    const wa = this.waPro;
+    const observer = this.chatObserver;
+    const current = () => this.chatObserver === observer && this.currentChatId === chatId && this.waPro === wa;
+    if (!chatId || !wa || chatId === 'OFFLINE') {
+      toast.error(t('aiDraftCancelled'));
+      return;
+    }
+    if (button.disabled) return;
     const originalContent = button.innerHTML;
     const originalTitle = button.title;
-    let resetInFinally = true;
-
+    button.disabled = true;
     try {
-      if (!this.currentChatId) {
-        toast.error('Please select a chat first');
-        return;
-      }
-
       await this.buttonManager.showLoadingState(button);
-      const resolvedMessageId = await this.resolveMessageIdForAction(messageId);
+      button.title = t('aiAssistantThinking');
+      if (!current()) return toast.warning(t('aiDraftCancelled'));
 
-      let incomingMessage = await this.waPro?.getMessageById(resolvedMessageId);
-      if (!incomingMessage) {
-        const currentUser = MainUI.getInstance().currentUser;
-        incomingMessage = {
-          id: resolvedMessageId,
-          serialized: resolvedMessageId,
-          fromMe: currentUser?.id === this.currentChatId,
-          from: this.currentChatId,
-          to: currentUser?.id || '',
-          chatId: this.currentChatId || '',
-          body: messageText,
-          type: 'chat',
-          timestamp: Math.floor(Date.now() / 1000),
-        } as ChatMessage;
+      const id = await this.resolveMessageIdForAction(messageId);
+      // A cached short ID can resolve to a serialized key from another chat.
+      const remote = /^(?:true|false)_([^_]+)_/.exec(id)?.[1];
+      if (!current() || (remote && !isSameChatId(remote, chatId))) {
+        return toast.warning(t('aiDraftCancelled'));
       }
-
-      const parsedMessage = await MessageService.getInstance()
-        .setWAPro(this.waPro!)
-        .parseMessage(incomingMessage);
-      const body = this.getAIAutoReplyMessageBody(parsedMessage, messageText);
-
-      if (!body) {
-        toast.error('No message content to process');
-        return;
+      const message = await wa.getMessageById(id, false);
+      if (message != null && (typeof message !== 'object' || !message.id)) {
+        return toast.error(t('aiAssistantDraftFailed'));
       }
-
-      const draft = await MessageService.getInstance()
-        .setWAPro(this.waPro!)
-        .processAIAssistantConversation(
-          parsedMessage,
-          body,
-          this.currentChatId,
-          this.customData,
-          {
-            mode: 'draft',
-            contextCount: 10,
-            contextMessageId: resolvedMessageId,
-            useAnimation: false,
-          }
-        );
-
+      if (!current() || (message?.chatId && !isSameChatId(message.chatId, chatId)) ||
+          (message?.id && message.id !== id && message.serialized !== id)) {
+        return toast.warning(t('aiDraftCancelled'));
+      }
+      // Only text and captions are useful here. Do not download media or
+      // substitute the bubble's timestamp, actions or encoded thumbnail.
+      const body = (!message?.isMedia && !message?.hasMedia && typeof message?.body === 'string'
+        ? message.body.trim() : '') || message?.caption?.trim() || messageText.trim();
+      if (!body) return toast.warning(t('aiDraftMissing'));
+      const target = message || { id, serialized: id, chatId, body, type: 'chat', timestamp: 0 };
+      let failure = 'aiAssistantDraftFailed';
+      const draft = await MessageService.getInstance().setWAPro(wa).processAIAssistantConversation(
+        target, body, chatId, this.customData, {
+          mode: 'draft',
+          contextMessageId: id,
+          isDraftCurrent: () => current() && PermissionService.getInstance().has('messageFunctions'),
+          onDraftFailure: reason => { failure = reason; },
+        }
+      );
       if (draft) {
-        await this.buttonManager.showSuccessState(button);
-        toast.success('AI reply filled in input box');
-        resetInFinally = false;
-        setTimeout(() => {
-          this.buttonManager.resetButtonState(button, originalContent, originalTitle);
-        }, 1200);
-      } else {
-        await this.buttonManager.showErrorState(button);
-        toast.error('Failed to generate AI reply');
-        resetInFinally = false;
-        setTimeout(() => {
-          this.buttonManager.resetButtonState(button, originalContent, originalTitle);
-        }, 1500);
+        toast.success(t('aiAssistantDraftFilled'));
+      } else if (failure !== 'accessPromptShown') {
+        toast.error(t(failure));
       }
-    } catch (error) {
-      debugLogger.error('[ChatMessage] AI AutoReply error:', error);
-      await this.buttonManager.showErrorState(button);
-      toast.error('Failed to generate AI reply');
-      resetInFinally = false;
-      setTimeout(() => {
-        this.buttonManager.resetButtonState(button, originalContent, originalTitle);
-      }, 1500);
+    } catch {
+      toast.error(t('aiAssistantDraftFailed'));
     } finally {
-      if (resetInFinally && (button as HTMLButtonElement).disabled) {
-        this.buttonManager.resetButtonState(button, originalContent, originalTitle);
-      }
+      this.buttonManager.resetButtonState(button, originalContent, originalTitle);
     }
-  }
-
-  private getAIAutoReplyMessageBody(message: ChatMessage, fallbackText: string): string {
-    if (typeof message.body === 'string' && message.body.trim()) {
-      return message.body.trim();
-    }
-    if (typeof message.caption === 'string' && message.caption.trim()) {
-      return message.caption.trim();
-    }
-    return fallbackText.trim();
   }
 
   // Create plus button for more actions dropdown
