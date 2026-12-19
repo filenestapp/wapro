@@ -220,14 +220,14 @@ export const authService = {
     return this._sessionGeneration;
   },
 
-  _emitSessionChanged(resumed = false): void {
+  _emitSessionChanged(startupManaged = false): void {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('auth:session-changed', {
         // Status only: listeners read account details from authService, not from the event,
         // so tokens are not passed around in window events.
         detail: {
           isAuthenticated: this._state.isAuthenticated,
-          resumed,
+          startupManaged,
         },
       }));
     }
@@ -240,7 +240,7 @@ export const authService = {
     }
   },
 
-  _applyAuthenticatedSession(data: IdentifyUserResponse, resumed = false): IdentifyUserResponse {
+  _applyAuthenticatedSession(data: IdentifyUserResponse, startupManaged = false): IdentifyUserResponse {
     if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
       throw new Error('Unexpected sign-in response');
     }
@@ -292,7 +292,7 @@ export const authService = {
     this._state.isAuthenticated = Boolean(data.token && !data.guest);
 
     this._emitPermissionsUpdated(normalizedPerms);
-    this._emitSessionChanged(resumed);
+    this._emitSessionChanged(startupManaged);
 
     if (data.token) {
       this.startPermissionsUpdate();
@@ -300,7 +300,7 @@ export const authService = {
     return data;
   },
 
-  _buildGuestFallback(currentUser: WAContact, locale?: string): IdentifyUserResponse {
+  _buildGuestFallback(currentUser: WAContact, locale?: string, startupManaged = false): IdentifyUserResponse {
     const lease = getValidOfflineEntitlementLease();
     const permissions = withGuestBulkAllowance(lease ? lease.permissions : this.getDefaultPermissionSet());
 
@@ -326,7 +326,7 @@ export const authService = {
     this._state.userId = 0;
     this._state.isAuthenticated = false;
     this._emitPermissionsUpdated(permissions);
-    this._emitSessionChanged();
+    this._emitSessionChanged(startupManaged);
     return guestResponse;
   },
 
@@ -569,7 +569,7 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  logout(): void {
+  logout(options?: { startupManaged: boolean }): void {
     this._sessionGeneration += 1;
     this.stopPermissionsUpdate();
     apiClient.setAuthToken(null);
@@ -588,15 +588,18 @@ export const authService = {
     this._state.userAuth = null;
     this._state.lastIdentifyResult = null;
     this._emitPermissionsUpdated(defaults);
-    this._emitSessionChanged();
+    this._emitSessionChanged(options?.startupManaged);
   },
 
   /**
    * Identify the user (guest Free mode when ALLOW_LEGACY_IDENTIFY=false or offline).
    * Respects 24h signed offline entitlementToken lease when available; never issues an offline-token.
    */
-  async identify(currentUser: WAContact, locale?: string, catchNetworkError?: boolean): Promise<IdentifyUserResponse> {
+  async identify(
+    currentUser: WAContact, locale?: string, catchNetworkError?: boolean, startupCurrent?: () => boolean,
+  ): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
+    const current = () => generation === this._sessionGeneration && (!startupCurrent || startupCurrent());
     const payload = buildPayload(currentUser, locale);
 
     try {
@@ -606,12 +609,13 @@ export const authService = {
         body: payload,
         skipTokenRefresh: true,
         skipWebSocket: true,
+        ...(startupCurrent ? { timeout: 15_000 } : {}),
       });
 
-      if (generation !== this._sessionGeneration) throw new StaleSignInError();
+      if (!current()) throw new StaleSignInError();
       const data = response.data;
       if (data?.token) {
-        return this._applyAuthenticatedSession(data);
+        return this._applyAuthenticatedSession(data, Boolean(startupCurrent));
       }
 
       // Guest Free mode returned by backend (requiresAuth=true, token="")
@@ -638,17 +642,18 @@ export const authService = {
       this._state.isOnline = true;
       this._state.isAuthenticated = false;
       this._emitPermissionsUpdated(permissions);
-      this._emitSessionChanged();
+      this._emitSessionChanged(Boolean(startupCurrent));
       return guestResult;
     } catch (error) {
-      if (generation !== this._sessionGeneration) throw new StaleSignInError();
+      if (!current()) throw new StaleSignInError();
       if (catchNetworkError) {
         throw error;
       }
       debugLogger.warn('AuthService: Network identify failed, applying fail-closed/leased permissions:', error);
       this._state.isOnline = false;
-      this.startNetworkRecovery(currentUser, locale);
-      return this._buildGuestFallback(currentUser, locale);
+      // Startup owns one retry loop for both seat binding and guest identification.
+      if (!startupCurrent) this.startNetworkRecovery(currentUser, locale);
+      return this._buildGuestFallback(currentUser, locale, Boolean(startupCurrent));
     }
   },
 

@@ -4,6 +4,8 @@ import { API_BASE_URL } from '../config/apiConfig';
 import { websocketService } from './websocketService';
 import { openSignInPrompt } from './auth/signInPrompt';
 
+type RefreshOutcome = 'complete' | 'rejected' | 'unavailable';
+
 type ApiTransport = 'http' | 'websocket' | 'sse';
 
 interface ApiRequestTrace {
@@ -157,7 +159,7 @@ class APIClient {
   private authToken: string | null = null;
   private refreshToken: string | null = null;
   private tokenExpiresAt: number | null = null;
-  private tokenRefreshPromise: Promise<void> | null = null;
+  private tokenRefreshPromise: Promise<RefreshOutcome> | null = null;
   private unauthorizedHandler: (() => Promise<boolean>) | null = null;
   private unauthorizedRecoveryPromise: Promise<boolean> | null = null;
   private authRecoveryInProgress = false;
@@ -263,7 +265,7 @@ class APIClient {
   /**
    * Refresh token if needed
    */
-  async refreshTokenIfNeeded(): Promise<void> {
+  async refreshTokenIfNeeded(): Promise<RefreshOutcome> {
     // If already refreshing, wait for that to complete
     if (this.tokenRefreshPromise) {
       return this.tokenRefreshPromise;
@@ -273,15 +275,15 @@ class APIClient {
     this.tokenRefreshPromise = this._performTokenRefresh();
 
     try {
-      await this.tokenRefreshPromise;
+      return await this.tokenRefreshPromise;
     } finally {
       this.tokenRefreshPromise = null;
     }
   }
 
-  private async _performTokenRefresh(): Promise<void> {
+  private async _performTokenRefresh(): Promise<RefreshOutcome> {
     const token = this.authToken;
-    if (!token) return;
+    if (!token) return 'unavailable';
 
     try {
       const response = await this.request<{ token: string; refreshRequired: boolean; expiresAt: number }>(
@@ -293,7 +295,7 @@ class APIClient {
         }
       );
 
-      if (this.authToken !== token) return;
+      if (this.authToken !== token) return 'unavailable';
       if (response?.data?.refreshRequired && response.data.token) {
         debugLogger.log('APIClient: Token refreshed successfully');
         this.setAuthToken(response.data.token);
@@ -310,9 +312,11 @@ class APIClient {
           }));
         }
       }
+      return 'complete';
     } catch (error) {
-      debugLogger.warn('APIClient: Failed to refresh token:', error);
-      // Don't throw error, continue with existing token
+      debugLogger.warn('APIClient: Failed to refresh token:', getSafeErrorDetails(error));
+      return error instanceof APIError && (error.status === 401 || error.status === 403)
+        ? 'rejected' : 'unavailable';
     }
   }
 
@@ -374,9 +378,13 @@ class APIClient {
     // Skip refresh if explicitly requested (to prevent infinite loop)
     if (!options.skipTokenRefresh && this.isTokenExpired() && this.refreshToken) {
       const refreshToken = this.refreshToken;
-      await this.refreshTokenIfNeeded();
-      if (path === '/auth/bind-whatsapp' && this.refreshToken !== refreshToken) {
-        throw new Error('Session changed before binding');
+      const outcome = await this.refreshTokenIfNeeded();
+      if (path === '/auth/bind-whatsapp') {
+        if (this.refreshToken !== refreshToken) throw new Error('Session changed before binding');
+        // A bind with stale credentials could turn a temporary refresh outage into a logout.
+        if (outcome === 'unavailable' && this.isTokenExpired()) {
+          throw new APIError('Session refresh unavailable', 0, 'REFRESH_UNAVAILABLE', null, false);
+        }
       }
     }
 

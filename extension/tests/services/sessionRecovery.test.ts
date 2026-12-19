@@ -189,6 +189,96 @@ describe('commercial startup during an API outage', () => {
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
+  it('rebuilds the queue once when offline identification later returns a session', async () => {
+    localStorage.clear();
+    await appStartupManager.initialize(seat);
+    expect(manager.rebuildSyncQueue).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(bound());
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toEqual(['identify', 'identify']);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+    expect(manager.rebuildSyncQueue.mock.invocationCallOrder[0])
+      .toBeLessThan(manager.handleOnlineInitialization.mock.invocationCallOrder[0]);
+  });
+
+  it.each(['network', 'service unavailable'])('defers binding a stale token on refresh failure (%s)', async kind => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant, expiresAt: 1 }));
+    fetchMock.mockImplementationOnce(() => kind === 'network'
+      ? Promise.reject(new TypeError('Failed to fetch')) : http(503, {}, 'UNAVAILABLE'));
+    fetchMock.mockResolvedValueOnce(http(401, {}, 'REJECTED'));
+    await appStartupManager.initialize(seat);
+    expect(calls()).toEqual(['refresh-token']);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    fetchMock.mockReset()
+      .mockResolvedValueOnce(http(200, { refreshRequired: true, token: 'fresh', expiresAt: 2_000_000_000 }))
+      .mockResolvedValueOnce(bound());
+    await tick();
+    expect(calls()).toEqual(['refresh-token', 'bind-whatsapp']);
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh');
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+  });
+
+  it('recovers as a guest after an explicit rejection followed by an identify outage', async () => {
+    await appStartupManager.initialize(seat);
+    fetchMock.mockResolvedValueOnce(http(401, {}, 'INVALID_TOKEN'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await tick();
+    expect(authService.isAuthenticated()).toBe(false);
+    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    fetchMock.mockResolvedValueOnce(http(200, { guest: true }));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp', 'identify', 'identify']);
+    expect(manager.rebuildSyncQueue).not.toHaveBeenCalled();
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('times out an unresponsive seat bind and preserves the session', async () => {
+    fetchMock.mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }));
+    const startup = appStartupManager.initialize(seat);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await startup;
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(calls()).toEqual(['bind-whatsapp']);
+  });
+
+  it('discards a late refresh after sign-out without sending a bind', async () => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant, expiresAt: 1 }));
+    let finish!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const startup = appStartupManager.initialize(seat);
+    authService.logout();
+    finish(http(200, { refreshRequired: true, token: 'stale', expiresAt: 2_000_000_000 }));
+    await startup;
+    await tick();
+    expect(calls()).toEqual(['refresh-token']);
+    expect(apiClient.getAuthToken()).toBeNull();
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+  });
+
+  it('does not install a late startup result or re-arm timers after cleanup', async () => {
+    let finish!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const startup = appStartupManager.initialize(seat);
+    manager.cleanupStartupListeners();
+    finish(bound());
+    await startup;
+    window.dispatchEvent(new Event('online'));
+    await tick();
+    expect(calls()).toEqual(['bind-whatsapp']);
+    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+  });
+
   it('keeps the normal guest startup path', async () => {
     localStorage.clear();
     fetchMock.mockResolvedValueOnce(http(200, { guest: true }));

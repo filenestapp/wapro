@@ -82,6 +82,7 @@ class AppStartupManager {
 
   private options: StartupOptions = {};
   private pendingSeat?: PendingSeat;
+  private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSyncInProgress = false;
   private startupCleanupTasks: Array<() => void> = [];
@@ -91,6 +92,8 @@ class AppStartupManager {
    */
   async initialize(currentUser: any, locale?: string, options: StartupOptions = {}): Promise<void> {
     this.cleanupStartupListeners();
+    const startup = this.startupGeneration;
+    this.sessionChangedSinceStartup = false;
     this.options = options;
     this.watchSessionChanges();
 
@@ -108,16 +111,20 @@ class AppStartupManager {
 
       // Restore the commercial seat before considering guest identification.
       await this.handleAuthentication(currentUser, locale);
+      if (startup !== this.startupGeneration) return;
 
       // Rebuilding the queue can immediately send pending writes.
       if (this.state.authStatus === 'online') {
+        const generation = authService.getSessionGeneration();
         await this.rebuildSyncQueue();
+        if (startup !== this.startupGeneration || !this.isCurrentSession(generation)) return;
         await this.handleOnlineInitialization();
       } else {
         // Stay local until the commercial session has been validated.
         await this.handleOfflineInitialization();
       }
 
+      if (startup !== this.startupGeneration) return;
       // Local startup is complete even if the API is unavailable.
       this.updateState({ isInitialized: true });
 
@@ -130,15 +137,16 @@ class AppStartupManager {
   }
 
   private async handleAuthentication(currentUser: any, locale?: string, retry?: PendingSeat): Promise<void> {
+    const startup = this.startupGeneration;
+    const current = () => startup === this.startupGeneration && !this.sessionChangedSinceStartup;
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
-
       if (retry || authService.restoreSession(currentUser.id)) {
         const generation = authService.getSessionGeneration();
         try {
-          const boundResult = await authService.bindWhatsApp(currentUser, locale, retry && {
-            resume: true,
-            isCurrent: () => this.pendingSeat === retry,
+          const boundResult = await authService.bindWhatsApp(currentUser, locale, {
+            resume: Boolean(retry),
+            isCurrent: () => current() && this.pendingSeat === retry,
           });
           if (boundResult?.token) {
             this.pendingSeat = undefined;
@@ -150,7 +158,7 @@ class AppStartupManager {
             return;
           }
         } catch (bindError: any) {
-          if (bindError instanceof StaleSignInError || generation !== authService.getSessionGeneration() ||
+          if (!current() || bindError instanceof StaleSignInError || generation !== authService.getSessionGeneration() ||
               (retry && retry !== this.pendingSeat)) {
             // A newer sign-in replaced this session while it was binding: leave that one alone.
             if (retry === this.pendingSeat) this.pendingSeat = undefined;
@@ -168,12 +176,12 @@ class AppStartupManager {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
             debugLogger.warn('AppStartupManager: Stored session bind failed, falling back to identify:', bindError);
-            authService.logout();
+            authService.logout({ startupManaged: true });
           }
         }
       }
 
-      const identifyResult = await authService.identify(currentUser, locale, false);
+      const identifyResult = await authService.identify(currentUser, locale, false, current);
 
       if (identifyResult.token) {
         this.updateState({
@@ -185,6 +193,7 @@ class AppStartupManager {
         throw new Error('Guest or offline mode active');
       }
     } catch (error) {
+      if (!current() || error instanceof StaleSignInError) return;
       debugLogger.warn('AppStartupManager: Unauthenticated/offline mode active:', error);
       this.updateState({
         authStatus: 'offline',
@@ -253,15 +262,14 @@ class AppStartupManager {
 
   /**
    * Follows sign-out after startup: cloud sync stops at once. A sign-in in a panel that started
-   * as a guest does not start sync in place (the sync managers and the retry queue were set up
-   * for the guest start); it starts on the next start of the panel, whose normal startup restores
-   * the session and binds the seat first. See needsRestartForSync().
+   * as a guest cannot start sync in place. A manual account change requires a panel restart.
+   * A startup recovery may finish the original initialization after authenticating the seat.
    */
   private watchSessionChanges(): void {
     if (typeof window === 'undefined') return;
     const onSessionChanged = (event: Event) => {
       // Startup itself decides the first state; only later changes are followed here.
-      if (!this.state.isInitialized || (event as CustomEvent).detail?.resumed) return;
+      if (!this.state.isInitialized || (event as CustomEvent).detail?.startupManaged) return;
       this.pendingSeat = undefined;
       // From now on this panel's sync state belongs to a session that is gone: no recovery path
       // may start sync again before the panel restarts.
@@ -343,6 +351,7 @@ class AppStartupManager {
   }
 
   private cleanupStartupListeners(): void {
+    this.startupGeneration++;
     this.pendingSeat = undefined;
     while (this.startupCleanupTasks.length > 0) {
       const cleanup = this.startupCleanupTasks.pop();
@@ -946,28 +955,35 @@ class AppStartupManager {
 
   private startNetworkRecoveryMonitoring(): void {
     if (typeof window === 'undefined') return;
-    const pending = this.pendingSeat;
     let running = false;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const current = () => !stopped && !this.sessionChangedSinceStartup && this.state.authStatus === 'offline' &&
-      (!pending || (this.pendingSeat === pending && authService.getSessionGeneration() === pending.generation));
+    const current = () => !stopped && !this.sessionChangedSinceStartup && this.state.authStatus === 'offline';
+    const needsRetry = () => current() && (this.pendingSeat !== undefined || this.state.networkStatus === 'offline');
 
     const recover = async () => {
       if (!current() || running) return;
+      const pending = this.pendingSeat;
+      if (pending && pending.generation !== authService.getSessionGeneration()) return;
       running = true;
       clearTimeout(timer);
       try {
         const user = await whatsappService.getCurrentUser(Boolean(pending));
         if (!current() || !user?.id) return;
         if (pending && user.id !== pending.externalId) {
+          stopped = true;
           this.pendingSeat = undefined;
+          authService.keepSessionOffline(user.id);
           return;
         }
         await this.handleAuthentication(user, pending?.locale, pending);
+        // A rejected token may fall back to guest recovery. Never rebind a mismatched seat.
+        if (pending && !this.pendingSeat && this.state.authStatus === 'offline' && authService.isAuthenticated()) {
+          stopped = true;
+        }
         if (stopped || this.sessionChangedSinceStartup || this.state.authStatus !== 'online') return;
         const generation = authService.getSessionGeneration();
-        if (pending) await this.rebuildSyncQueue();
+        await this.rebuildSyncQueue();
         if (!stopped && !this.sessionChangedSinceStartup && this.isCurrentSession(generation)) {
           await this.handleOnlineInitialization();
         }
@@ -975,13 +991,12 @@ class AppStartupManager {
         debugLogger.warn('AppStartupManager: Network recovery initialization failed:', error);
       } finally {
         running = false;
-        if (pending && current()) timer = setTimeout(recover, 30_000);
+        if (needsRetry()) timer = setTimeout(recover, 30_000);
       }
     };
 
-    // A local API restart does not generate a browser online event. Retry the
-    // authenticated bind directly, never the public guest identify endpoint.
-    if (pending) timer = setTimeout(recover, 30_000);
+    // A local API restart does not generate a browser online event.
+    if (needsRetry()) timer = setTimeout(recover, 30_000);
     this.addStartupWindowListener('auth:network-recovered', recover);
     this.addStartupWindowListener('online', recover);
     this.startupCleanupTasks.push(() => {
