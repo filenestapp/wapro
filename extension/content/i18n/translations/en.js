@@ -1,4 +1,5 @@
 export const en = {
+  messageRoleDenied: "Your role does not allow this action. Contact your workspace administrator.",
   // Common
   loading: 'Loading...',
   error: 'Error',

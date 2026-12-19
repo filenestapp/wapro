@@ -2,8 +2,10 @@ package repositories
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -16,6 +18,8 @@ type ActionRepository interface {
 	CreateAction(ctx context.Context, action *models.CommonAction) error
 	UpdateAction(ctx context.Context, action *models.CommonAction) error
 	DeleteAction(ctx context.Context, id uint) error
+
+	SeedRolesForEmptyTenants(ctx context.Context, roles []models.WhatsAppRole, codes map[string][]string) error
 
 	// WhatsAppRole CRUD operations
 	ListRoles(ctx context.Context, page, pageSize int) ([]models.WhatsAppRole, int64, error)
@@ -279,4 +283,70 @@ func (r *actionRepository) GetUserActionsWithChecked(ctx context.Context, userID
 		return nil, err
 	}
 	return roleActions, nil
+}
+
+// SeedRolesForEmptyTenants initializes only active, unconfigured workspaces.
+// A partial or customized role set is administrator-owned. Never repair it
+// by assigning additional permissions or replacing its default.
+func (r *actionRepository) SeedRolesForEmptyTenants(ctx context.Context, roles []models.WhatsAppRole, codes map[string][]string) error {
+	db := r.db.WithContext(ctx)
+	var tenants []uint
+	if err := db.Model(&models.Tenant{}).
+		Where("is_active = ? AND NOT EXISTS (SELECT 1 FROM whatsapp_roles WHERE tenant_id = tenants.id)", true).
+		Order("id").Pluck("id", &tenants).Error; err != nil {
+		return err
+	}
+	if len(tenants) == 0 {
+		return nil
+	}
+	var actions []models.CommonAction
+	if err := db.Select("id", "action_id").Where("is_active = ?", true).Find(&actions).Error; err != nil {
+		return err
+	}
+	actionIDs := make(map[string]uint, len(actions))
+	for _, action := range actions {
+		actionIDs[action.ActionCode] = action.ID
+	}
+
+	for _, tenantID := range tenants {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// Serialize concurrent startup runs and recheck after acquiring the lock.
+			var tenant models.Tenant
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+				Where("id = ? AND is_active = ?", tenantID, true).Take(&tenant).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var count int64
+			if err := tx.Model(&models.WhatsAppRole{}).Where("tenant_id = ?", tenantID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return nil
+			}
+			var grants []models.WhatsAppRoleAction
+			for _, role := range roles {
+				role.TenantID = tenantID
+				if err := tx.Create(&role).Error; err != nil {
+					return err
+				}
+				for _, code := range codes[role.Name] {
+					if id, ok := actionIDs[code]; ok {
+						grants = append(grants, models.WhatsAppRoleAction{RoleID: role.ID, ActionID: id, Checked: 1})
+					}
+				}
+			}
+			if len(grants) == 0 {
+				return nil
+			}
+			return tx.Create(&grants).Error
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

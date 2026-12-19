@@ -11,7 +11,10 @@ export interface ApiProxyConfig {
 }
 
 // Match apiClient's ApiResponse interface
+export class AccessPromptShown extends Error {}
+
 export interface ApiProxyResponse<T = any> {
+  accessPromptShown?: boolean;
   code: number;
   message?: string;
   data?: T;
@@ -290,6 +293,7 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
         return apiResponse;
       }
 
+      if (apiResponse.accessPromptShown) throw new AccessPromptShown('Access prompt shown');
       throw new Error(apiResponse.code + ' : ' + apiResponse.message);
     } catch (error) {
       debugLogger.warn(`[API Proxy] ${requestId} !! ${method} ${safeEndpoint}`, {

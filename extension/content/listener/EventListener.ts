@@ -2,6 +2,7 @@ import { ChatMessage, PostMessage, WAContact } from '../../src/types/whatsapp';
 import { debugLogger } from '../utils/debug';
 import { ActiveChatService } from '../services/ActiveChatService';
 import { contentI18n } from '../services/i18nService';
+import { toast } from '../utils/toastUtils';
 import { MainUI } from '../services/ui/MainUI';
 import { SmartReplyButtonsUI } from '../services/ui/SmartReplyButtonsUI';
 import { ChatStripUI } from '../services/ui/ChatStripUI';
@@ -28,6 +29,27 @@ export class EventListener {
     MessageForwardingService.getInstance().initialize(WAPro, currentUser);
   }
 
+  private startupRequest?: string;
+  private chatChanged = false;
+  private recoveryStarted = false;
+
+  // A chat can already be open before the page's active_chat listener starts.
+  // Recover it once when the full panel is ready, never on permission refreshes.
+  private async recoverOpenChat(): Promise<void> {
+    if (this.chatChanged || this.recoveryStarted || !this.WAPro) return;
+    this.recoveryStarted = true;
+    try {
+      const contactId = await this.WAPro.getActiveChatId();
+      if (!contactId || this.chatChanged) return;
+      this.startupRequest = this.mainUI.sendToIframe({
+        type: 'GET_CONTACT_DATA_REQUEST',
+        payload: { contactId, startup: true },
+      }).requestId;
+    } catch {
+      debugLogger.warn('Unable to recover the initial chat');
+    }
+  }
+
   public init() {
     if ((window as any).__waPlusEventListenerInitialized) {
       debugLogger.warn('EventListener already initialized, skipping duplicate registration');
@@ -44,6 +66,9 @@ export class EventListener {
         case 'CLOSE_DRAWER':
           this.mainUI.closeDrawer();
           break;
+        case 'MESSAGE_ACTION_ROLE_DENIED':
+          toast.warning(contentI18n.t('messageRoleDenied'));
+          break;
         case 'OPEN_WAPRO_DRAWER':
           this.mainUI.openDrawer();
           break;
@@ -54,6 +79,7 @@ export class EventListener {
           this.handleWARequest(message);
           break;
         case 'GET_CONTACT_DATA_REQUEST':
+          this.chatChanged = true;
           let timeout = 0;
           if (!this.mainUI.getAppReady()) {
             timeout = 1500;
@@ -64,6 +90,11 @@ export class EventListener {
           break;
         case 'CONTACT_DATA_RESPONSE':
           const { chatId, contactData, contactInfo } = message.payload;
+          if (message.requestId && message.requestId === this.startupRequest) {
+            this.startupRequest = undefined;
+            const activeId = await this.WAPro.getActiveChatId().catch(() => null);
+            if (this.chatChanged || activeId !== chatId) break;
+          }
           const activeChatService = ActiveChatService.getInstance();
           activeChatService.setWAPro(this.WAPro, this.currentUser);
           activeChatService.handleActiveChatChange(chatId, contactData, contactInfo);
@@ -91,6 +122,7 @@ export class EventListener {
 
           if (message.payload.btnConfig !== undefined) {
             SmartReplyButtonsUI.getInstance().updateButtons(message.payload.btnConfig);
+            void this.recoverOpenChat();
           }
           break;
         case 'LANGUAGE_SETTING_RESPONSE':
@@ -162,6 +194,7 @@ export class EventListener {
           this.mainUI.updateTodoBadge(message.payload.pendingCount, message.payload?.overdueCount || 0);
           break;
         case 'GOTO_EMPTY_CHAT':
+          this.chatChanged = true;
           ChatStripUI.getInstance().unmount();
           break;
         case 'FUNCTION_CLICKED':
@@ -179,6 +212,7 @@ export class EventListener {
         case 'CHAT_BUTTONS_CONFIG_UPDATED':
           if (message.payload.btnConfig !== undefined) {
             SmartReplyButtonsUI.getInstance().updateButtons(message.payload.btnConfig);
+            void this.recoverOpenChat();
           }
           break;
         case 'PRESENCE_CHANGE_EVENT':

@@ -104,6 +104,7 @@ export default {
   guestBulkCampaignPaused: "Esta campanha agendada está aguardando: sem uma conta, os envios em massa são limitados a {limit} destinatários e {daily} envios por dia.",
   authSignInToContinue: "Entre para continuar",
   authErrorGoogleAccountMismatch: "Você escolheu outra conta do Google. Escolha a conta de {email}.",
+  billingTranslationAccess: "Entre para traduzir ou faça upgrade para obter mais créditos",
   authRequiredAi: "Os recursos de IA precisam de uma conta WAPro. Entre ou crie um espaço de trabalho gratuito para usá-los.",
   authRequiredCloudSync: "A sincronização na nuvem precisa de uma conta WAPro. Entre ou crie um espaço de trabalho gratuito para ativá-la.",
   cloudSyncRestartRequired: "Você entrou. A sincronização na nuvem começa na próxima vez que o WAPro iniciar: recarregue o WhatsApp Web (ou reinicie o app).",

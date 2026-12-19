@@ -136,6 +136,11 @@ if (isStoreBuild) {
 }
 
 const childEnvironment = { ...process.env };
+if (isDevelopment) {
+  // Keep the ID out of command arguments and the builder's logged configuration.
+  builderArguments.push('--config.beforePack=./scripts/dev-google-config.cjs');
+  delete childEnvironment.GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET;
+}
 if (outputKind !== 'update' || skipSigning) {
   childEnvironment.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
 }

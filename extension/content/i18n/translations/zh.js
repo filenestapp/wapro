@@ -1,4 +1,5 @@
 export const zh = {
+  messageRoleDenied: "当前角色没有此操作权限，请联系工作区管理员。",
   // Common
   loading: '加载中...',
   error: '错误',

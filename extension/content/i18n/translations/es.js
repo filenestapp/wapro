@@ -1,4 +1,5 @@
 export const es = {
+  messageRoleDenied: "Tu rol no permite esta acción. Contacta con el administrador.",
   // Common
   loading: 'Cargando...',
   error: 'Error',

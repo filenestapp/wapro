@@ -1,6 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
+import { isGroupContact } from '../../../utils/contactSelectorUtils';
+import { tagsOf } from '../utils/recipientFilters';
 import whatsappService from '../../../services/whatsapp';
 
 /**
@@ -10,7 +12,10 @@ import whatsappService from '../../../services/whatsapp';
 export const useContacts = (showAlert, t) => {
   const [contacts, setContacts] = useState([]);
   const [groups, setGroups] = useState([]);
-  const [contactMap, setContactMap] = useState(new Map());
+  // Keep newly added and imported recipients available to review and safety checks.
+  const contactMap = useMemo(() => new Map(
+    [...contacts, ...groups].map(contact => [contact.id, contact])
+  ), [contacts, groups]);
   const [availableTags, setAvailableTags] = useState([]);
   const [whatsappLabels, setWhatsappLabels] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -22,29 +27,16 @@ export const useContacts = (showAlert, t) => {
 
       // Separate personal contacts and groups
       const personalContacts = contactsData.filter(c =>
-        !c.contactInfo?.isGroup && c.id !== '0@c.us'
+        c.id && !isGroupContact(c) && c.id !== '0@c.us'
       );
       const groupContacts = contactsData.filter(c =>
-        c.contactInfo?.isGroup
+        c.id && isGroupContact(c)
       );
 
       setContacts(personalContacts);
       setGroups(groupContacts);
 
-      // Create contact map for quick lookup
-      const newContactMap = new Map();
-      contactsData.forEach(contact => {
-        newContactMap.set(contact.id, contact);
-      });
-      setContactMap(newContactMap);
-
-      // Extract unique tags
-      const tags = new Set();
-      contactsData.forEach(contact => {
-        if (contact.customData?.customTags) {
-          contact.customData.customTags.forEach(tag => tags.add(tag));
-        }
-      });
+      const tags = new Set(contactsData.flatMap(tagsOf));
       setAvailableTags([...tags]);
     } catch (error) {
       debugLogger.error('Failed to load contacts:', error);

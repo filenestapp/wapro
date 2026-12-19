@@ -21,6 +21,17 @@ describe('auth error messages', () => {
     expect(authErrorMessage(t, new TypeError('Failed to fetch'), 'login')).toBe('authErrorNetwork');
   });
 
+  it('never suggests password corrections for a failed Google exchange or code delivery', () => {
+    expect(authErrorMessage(t, apiError(500, 500), 'google')).toBe('authErrorGoogleFailed');
+    expect(authErrorMessage(t, apiError(502, 'UNKNOWN'), 'google')).toBe('authErrorGoogleFailed');
+    expect(authErrorMessage(t, new Error('unexpected response'), 'google')).toBe('authErrorGoogleFailed');
+    expect(authErrorMessage(t, apiError(500, 500), 'sendCode')).toBe('authErrorFailed');
+    expect(authErrorMessage(t, apiError(0, -1), 'google')).toBe('authErrorNetwork');
+    expect(authErrorMessage(t, apiError(0, -2), 'google')).toBe('authErrorGoogleTimeout');
+    expect(authErrorMessage(t, apiError(503, 'GOOGLE_NOT_CONFIGURED'), 'google')).toBe('authErrorGoogleNotConfigured');
+    expect(authErrorMessage(t, apiError(429, 429), 'google')).toBe('authErrorRateLimited');
+  });
+
   it('reads retryAfterSeconds of a cooldown', () => {
     expect(retryAfterSeconds(apiError(429, 'RESEND_COOLDOWN', { retryAfterSeconds: 41.2 }))).toBe(42);
     expect(retryAfterSeconds(apiError(429, 429))).toBeUndefined();

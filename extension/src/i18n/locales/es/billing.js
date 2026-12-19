@@ -104,6 +104,7 @@ export default {
   guestBulkCampaignPaused: "Esta campaña programada está en espera: sin una cuenta, los envíos masivos se limitan a {limit} destinatarios y {daily} envíos al día.",
   authSignInToContinue: "Inicia sesión para continuar",
   authErrorGoogleAccountMismatch: "Elegiste otra cuenta de Google. Elige la cuenta de {email}.",
+  billingTranslationAccess: "Inicia sesión para traducir o mejora tu plan para obtener más créditos",
   authRequiredAi: "Las funciones de IA necesitan una cuenta de WAPro. Inicia sesión o crea un espacio de trabajo gratuito para usarlas.",
   authRequiredCloudSync: "La sincronización en la nube necesita una cuenta de WAPro. Inicia sesión o crea un espacio de trabajo gratuito para activarla.",
   cloudSyncRestartRequired: "Has iniciado sesión. La sincronización en la nube empieza la próxima vez que se inicie WAPro: recarga WhatsApp Web (o reinicia la app).",

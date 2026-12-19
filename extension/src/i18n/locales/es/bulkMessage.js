@@ -1,4 +1,16 @@
 export default {
+  bsOneRecipient: "1 persona",
+  bsOneWillReceive: "1 persona recibirá este mensaje",
+  bsSelectedCount: "Elegidos ({count})",
+  bsClearRecipients: "Borrar selección ({count})",
+  bsDeselect: "Quitar",
+  bsSelectFiltered: "Seleccionar resultados ({count})",
+  bsMatchingRecipients: "{count} resultados",
+  bsOutsideList: "{count} elegidos fuera de la lista",
+  bsReviewAllRecipients: "Todos los destinatarios elegidos",
+  bsPrevRecipients: "Página anterior",
+  bsNextRecipients: "Página siguiente",
+
   // Core functionality
   bulkMessage: 'Mensaje Masivo',
 

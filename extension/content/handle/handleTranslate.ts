@@ -128,7 +128,7 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
                 translatedLength: result.translatedText.length,
                 languages: languageInfo
             });
-        } else {
+        } else if (!result.accessPromptShown) {
             const errorMessage = result.error || 'Translation failed';
             toast.error(`Translation failed: ${errorMessage}`);
             debugLogger.error('HandleTranslate: Translation failed', result);

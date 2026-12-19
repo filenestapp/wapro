@@ -1,4 +1,5 @@
 export const ja = {
+  messageRoleDenied: "この操作の権限がありません。管理者にお問い合わせください。",
   // Common
   loading: '読み込み中...',
   error: 'エラー',

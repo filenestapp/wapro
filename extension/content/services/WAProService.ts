@@ -1928,6 +1928,12 @@ export class WAProService extends Singleton<WAProService> {
     return phone || defaultName;
   }
 
+  // Return only the identifier through the isolated-world bridge.
+  public async getActiveChatId(): Promise<string | null> {
+    const chat = await window.WPP?.chat?.getActiveChat?.();
+    return chat?.id?._serialized || null;
+  }
+
   public initializeEventListeners(): void {
     if (!this.isWAReady || this.eventsInitialized) return;
 

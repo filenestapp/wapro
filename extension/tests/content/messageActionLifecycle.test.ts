@@ -4,6 +4,7 @@ import { PermissionService } from '../../content/services/PermissionService';
 import { IconManager } from '../../content/services/chatMessage/managers/IconManager';
 import { MessageIdMappingService } from '../../content/services/MessageIdMappingService';
 import { findMessageFunctionInsertionPoint } from '../../content/services/chatMessage/utils/MessageInsertionPoint.mjs';
+import { MainUI } from '../../content/services/ui/MainUI';
 import { ensureWAProUI } from '../../content/utils/waProUI';
 
 const toolbar = '.wa-plus-message-functions';
@@ -33,6 +34,43 @@ describe('per-message controls', () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('renders controls on Free and gates paid work before accessing message text', async () => {
+    const has = vi.mocked(PermissionService.getInstance().has);
+    has.mockImplementation(name => name === 'translate');
+    const panel = vi.spyOn(MainUI.getInstance(), 'sendToIframe').mockImplementation(m => m);
+    const ai = vi.spyOn(ui as any, 'handleAIAutoReplyClick').mockResolvedValue(undefined);
+    const run = vi.spyOn(ui as any, 'handleFunctionClick').mockResolvedValue(undefined);
+    const list = vi.spyOn(ui as any, 'showActionsDropdown').mockResolvedValue(undefined);
+    ui.setCustomData({ functions: [{ name: 'translate' }, { name: 'email' }, { name: 'todo' }] } as any);
+    mount();
+    ui.initializeChatMessageObserver();
+    await settle();
+    expect(document.querySelectorAll(toolbar)).toHaveLength(1);
+    const click = (name: string) => document.querySelector<HTMLButtonElement>('.wa-plus-function-' + name)!.click();
+    for (const action of ['email', 'todo', 'ai-autoreply', 'more']) click(action);
+    expect(ai).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(panel).toHaveBeenCalledTimes(4);
+    expect(panel).toHaveBeenCalledWith({ type: 'MESSAGE_ACTION_LOCKED' });
+    click('translate');
+    expect(run).toHaveBeenCalledOnce();
+    has.mockReturnValue(true);
+    click('ai-autoreply');
+    click('more');
+    expect(ai).toHaveBeenCalledOnce();
+    expect(list).toHaveBeenCalledOnce();
+    has.mockReturnValue(false);
+    click('ai-autoreply');
+    click('translate');
+    expect(ai).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
+    expect(panel).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(document.querySelectorAll(toolbar)).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('styles both row markers and keeps hidden controls keyboard reachable', () => {
