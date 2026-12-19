@@ -298,66 +298,15 @@ const BulkMessage = () => {
   // Track if template selection has been processed to avoid infinite loops
   const templateSelectionProcessedRef = useRef(false);
 
-  const filtersHook = useContactFilters(contacts, groups, activeTab);
-  const {
-    contactSearch,
-    setContactSearch,
-    showSelectedOnly,
-    setShowSelectedOnly,
-    selectedTags,
-    selectedLabels,
-    selectedBirthdayFilter,
-    isTagsFilterExpanded,
-    isLabelsFilterExpanded,
-    isBirthdayFilterExpanded,
-    setSelectedTags,
-    setSelectedLabels,
-    setSelectedBirthdayFilter,
-    setIsTagsFilterExpanded,
-    setIsLabelsFilterExpanded,
-    setIsBirthdayFilterExpanded,
-    filteredContacts,
-    paginatedContacts,
-    contactPage,
-    totalContactPages,
-    startContactItem,
-    endContactItem,
-    handleContactPageChange,
-    handleContactPrevPage,
-    handleContactNextPage,
-    handleContactToggle,
-    handleSelectAll
-  } = filtersHook;
-
-  // Use local selected contacts state
   const selectedContacts = selectedContactsState;
+  const picker = useContactFilters(contacts, groups, activeTab, selectedContacts, contactMap);
+  const { filteredContacts, recipientTags: tagNames } = picker;
   const recipientSafetySummary = useMemo(() => {
     const selectedContactObjects = Array.from(selectedContacts)
       .map(contactId => getContactById(contactId))
       .filter(Boolean);
     return getRecipientSafetySummary(selectedContactObjects);
   }, [selectedContacts, getContactById]);
-
-  // Local handlers for contact selection
-  const handleContactToggleLocal = (contactId) => {
-    const newSelected = new Set(selectedContacts);
-    if (newSelected.has(contactId)) {
-      newSelected.delete(contactId);
-    } else {
-      newSelected.add(contactId);
-    }
-    setSelectedContactsState(newSelected);
-  };
-
-  const handleSelectAllLocal = (contactIds) => {
-    setSelectedContactsState(contactIds);
-  };
-
-  const clearSelection = () => {
-    setSelectedContactsState(new Set());
-  };
-
-
 
   const schedulingHook = useScheduling(showAlert, t);
   const {
@@ -705,14 +654,12 @@ const BulkMessage = () => {
   });
   const {
     csvInputRef,
-    showPhoneInput,
     phoneInputText,
     isProcessingPhones,
     csvData,
     showCsvConfirm,
     csvSending,
     csvSendProgress,
-    setShowPhoneInput,
     setPhoneInputText,
     processPhoneNumbers,
     handleCsvUpload,
@@ -1458,7 +1405,6 @@ const BulkMessage = () => {
     () => summarizeMessage({ messageType, messageContent, isRandomTextMode, randomTexts, messageMedia }),
     [messageType, messageContent, isRandomTextMode, randomTexts, messageMedia]
   );
-  const tagNames = useMemo(() => (selectedTags || []).filter((tag) => tag && tag !== 'ALL'), [selectedTags]);
   const recipientCount = selectedContacts.size;
 
   const messageStepSub = (() => {
@@ -1474,7 +1420,7 @@ const BulkMessage = () => {
   const steps = [
     {
       title: t('bsStep1'),
-      sub: recipientCount > 0 ? t('bsPeople', { count: recipientCount }) : t('bsStep1Empty'),
+      sub: recipientCount > 0 ? t(recipientCount === 1 ? 'bsOneRecipient' : 'bsPeople', { count: recipientCount }) : t('bsStep1Empty'),
       complete: recipientCount > 0,
     },
     { title: t('bsStep2'), sub: messageStepSub, complete: !messageSummary.isEmpty },
@@ -1499,7 +1445,12 @@ const BulkMessage = () => {
 
   return (
     <div className="flex h-full flex-col bg-[#FAF9FF] dark:bg-gray-900">
-      <div id="bulk-message-container" className="flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-6">
+      <div
+        id="bulk-message-container"
+        className={step === 1
+          ? 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 sm:p-4'
+          : 'flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-6'}
+      >
         <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('bsTitle')}</h1>
 
         {/* Resume paused campaign notification */}
@@ -1584,56 +1535,30 @@ const BulkMessage = () => {
           </div>
         )}
 
-        <BulkSteps steps={steps} current={step} onSelect={setStep} label={t('bsStepsLabel')} />
+        <div className={step === 1
+          ? 'shrink-0 max-sm:[&_button]:flex-col max-sm:[&_button]:gap-1 max-sm:[&_button]:p-1 max-sm:[&_button]:text-center max-sm:[&_.truncate]:whitespace-normal max-sm:[&_.truncate]:text-xs max-sm:[&_.truncate:last-child]:sr-only'
+          : undefined}>
+          <BulkSteps steps={steps} current={step} onSelect={setStep} label={t('bsStepsLabel')} />
+        </div>
 
         {step === 1 && (
-              <ContactSelectorOriginal
-                contacts={contacts}
-                groups={groups}
-                paginatedContacts={paginatedContacts}
-                selectedContacts={selectedContacts}
-                savedTags={customTags}
-                availableTags={availableTags}
-                whatsappLabels={whatsappLabels}
-                tagColors={tagColors}
-                activeTab={activeTab}
-                onTabChange={setActiveTab}
-                contactSearch={contactSearch}
-                onSearchChange={setContactSearch}
-                selectedTags={selectedTags}
-                selectedLabels={selectedLabels}
-                selectedBirthdayFilter={selectedBirthdayFilter}
-                showSelectedOnly={showSelectedOnly}
-                onTagsChange={setSelectedTags}
-                onLabelsChange={setSelectedLabels}
-                onBirthdayFilterChange={setSelectedBirthdayFilter}
-                onShowSelectedOnlyChange={setShowSelectedOnly}
-                isTagsFilterExpanded={isTagsFilterExpanded}
-                isLabelsFilterExpanded={isLabelsFilterExpanded}
-                isBirthdayFilterExpanded={isBirthdayFilterExpanded}
-                onTagsFilterToggle={() => setIsTagsFilterExpanded(!isTagsFilterExpanded)}
-                onLabelsFilterToggle={() => setIsLabelsFilterExpanded(!isLabelsFilterExpanded)}
-                onBirthdayFilterToggle={() => setIsBirthdayFilterExpanded(!isBirthdayFilterExpanded)}
-                contactPage={contactPage}
-                totalContactPages={totalContactPages}
-                startContactItem={startContactItem}
-                endContactItem={endContactItem}
-                totalContacts={filteredContacts.length}
-                filteredContacts={filteredContacts}
-                onPageChange={handleContactPageChange}
-                onPrevPage={handleContactPrevPage}
-                onNextPage={handleContactNextPage}
-                onContactToggle={handleContactToggleLocal}
-                onSelectAll={handleSelectAllLocal}
-                showPhoneInput={showPhoneInput}
-                phoneInputText={phoneInputText}
-                isProcessingPhones={isProcessingPhones}
-                onPhoneInputToggle={() => setShowPhoneInput(!showPhoneInput)}
-                onPhoneInputChange={setPhoneInputText}
-                onProcessPhones={processPhoneNumbers}
-                onCsvUpload={handleCsvUpload}
-                csvFileInputRef={csvInputRef}
-              />
+          <ContactSelectorOriginal
+            picker={picker}
+            selectedContacts={selectedContacts}
+            setSelectedContacts={setSelectedContactsState}
+            savedTags={customTags}
+            availableTags={availableTags}
+            whatsappLabels={whatsappLabels}
+            tagColors={tagColors}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            phoneInputText={phoneInputText}
+            isProcessingPhones={isProcessingPhones}
+            onPhoneInputChange={setPhoneInputText}
+            onProcessPhones={processPhoneNumbers}
+            onCsvUpload={handleCsvUpload}
+            csvFileInputRef={csvInputRef}
+          />
         )}
 
         {step === 2 && (
@@ -1746,7 +1671,7 @@ const BulkMessage = () => {
             </button>
           )}
           <p className="min-w-0 flex-1 truncate text-sm text-gray-600 dark:text-gray-300">
-            {recipientCount > 0 ? t('bsWillReceive', { count: recipientCount }) : t('bsNoRecipients')}
+            {recipientCount > 0 ? t(recipientCount === 1 ? 'bsOneWillReceive' : 'bsWillReceive', { count: recipientCount }) : t('bsNoRecipients')}
           </p>
           {step < 3 && !isSending ? (
             <button
