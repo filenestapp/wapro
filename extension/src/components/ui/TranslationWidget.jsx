@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { debugLogger } from '../../utils/debug';
-import { Languages, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { aiService } from '../../services/aiService';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
@@ -63,20 +63,20 @@ const TranslationWidget = ({
   };
 
   return (
-    <div className={`flex items-center space-x-3 ${className}`}>
-      <div className="min-w-[190px]">
+    <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+      <div className="max-w-full">
         <LanguageSelector
           value={selectedLanguage}
           onChange={setSelectedLanguage}
           disabled={disabled || isTranslating}
           placeholder={t('selectLanguage')}
-          showIcon={false}
         />
       </div>
 
       <button
+        type="button"
         onClick={handleTranslate}
-        disabled={disabled || isTranslating || !sourceText?.trim()}
+        disabled={disabled || isTranslating || !selectedLanguage || !sourceText?.trim()}
         className="btn-secondary text-sm flex items-center p-1 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {isTranslating ? (
@@ -85,10 +85,7 @@ const TranslationWidget = ({
             {t('translating')}
           </>
         ) : (
-          <>
-            {/* <Languages size={14} className="mr-1" /> */}
-            {t('translate')}
-          </>
+          t('translate')
         )}
       </button>
     </div>

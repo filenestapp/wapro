@@ -31,6 +31,7 @@ export default {
   spBtn_showAIAnalysisBtn: "Análise do chat",
   spBtnHint_showAIAnalysisBtn: "A IA lê este chat e faz um resumo",
   spGeneralGroup: "Geral",
+  spUiLanguage: "Idioma da interface",
   spLanguage: "Idioma",
   spLanguageHint: "Usado na interface e para traduzir as mensagens que você recebe",
   spAppearance: "Aparência",

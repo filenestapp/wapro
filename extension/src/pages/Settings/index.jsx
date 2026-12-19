@@ -4,7 +4,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { useTheme } from '../../hooks/useTheme';
 import { useNotification } from '../../contexts/NotificationContext';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
-import LanguageSelector from '../../components/ui/LanguageSelector';
+import { InterfaceLanguageSelector } from '../../components/ui/LanguageSelector';
 import Switch from '../../components/ui/Switch';
 import SyncTimeManager from '../../components/sync/SyncTimeManager';
 import BusinessEditor from './components/BusinessEditor';
@@ -21,7 +21,7 @@ const Group = ({ title, children }) => (
 
 const Row = ({ label, hint, hintTone, children, id }) => (
   <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-    <div className="min-w-[180px] flex-1">
+    <div className="min-w-0 basis-44 grow">
       <p id={id} className="text-sm text-[#16132B] dark:text-gray-100">{label}</p>
       {hint && (
         <p className={`mt-0.5 text-xs ${hintTone === 'warn' ? 'text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
@@ -50,7 +50,7 @@ const LinkRow = ({ label, hint, onClick }) => (
 );
 
 const Settings = ({ onPageChange }) => {
-  const { t, currentLanguage, changeLanguage } = useTranslation();
+  const { t } = useTranslation();
   const { theme, changeTheme } = useTheme();
   const { showToast } = useNotification();
   const { hasOperation } = useExtensionPermissions();
@@ -95,7 +95,7 @@ const Settings = ({ onPageChange }) => {
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#FAF9FF] dark:bg-gray-900">
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6">
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-6 py-6 max-sm:p-3">
           <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('spTitle')}</h1>
 
           <Group title={t('spAiGroup')}>
@@ -103,16 +103,16 @@ const Settings = ({ onPageChange }) => {
               <button
                 type="button"
                 onClick={() => setEditingBusiness(true)}
-                className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-700/40"
+                className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-700/40 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-3"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm text-[#16132B] dark:text-gray-100">{t('spBusinessRow')}</span>
                   <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('spBusinessHint')}</span>
                 </span>
-                <span className={`max-w-[45%] truncate text-sm ${hasBusiness ? 'text-gray-600 dark:text-gray-300' : 'text-[#B42318] dark:text-red-300'}`}>
+                <span className={`max-w-[45%] truncate text-sm max-sm:col-start-1 max-sm:max-w-full ${hasBusiness ? 'text-gray-600 dark:text-gray-300' : 'text-[#B42318] dark:text-red-300'}`}>
                   {businessSummary}
                 </span>
-                <ChevronRight className="h-4 w-4 flex-none text-gray-400" aria-hidden="true" />
+                <ChevronRight className="h-4 w-4 flex-none text-gray-400 max-sm:col-start-2 max-sm:row-start-1 max-sm:row-span-2" aria-hidden="true" />
               </button>
             </li>
           </Group>
@@ -132,19 +132,11 @@ const Settings = ({ onPageChange }) => {
           </Group>
 
           <Group title={t('spGeneralGroup')}>
-            <Row label={t('spLanguage')} hint={t('spLanguageHint')}>
-              <div className="w-56">
-                <LanguageSelector
-                  value={currentLanguage}
-                  onChange={(code) => code && canUpdate && changeLanguage(code)}
-                  clearable={false}
-                  disabled={!canUpdate}
-                  placeholder={t('selectLanguage')}
-                />
-              </div>
+            <Row label={t('spUiLanguage')} hint={t('spLanguageHint')}>
+              <InterfaceLanguageSelector disabled={!canUpdate} />
             </Row>
             <Row label={t('spAppearance')}>
-              <div role="radiogroup" aria-label={t('spAppearance')} className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900/60">
+              <div role="radiogroup" aria-label={t('spAppearance')} className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-900/60">
                 {THEMES.map((option) => {
                   const on = theme === option;
                   return (

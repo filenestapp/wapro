@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { debugLogger } from '../utils/debug';
 import {
   Sun,
+  Moon,
+  Monitor,
   Users,
   Send,
   BookOpen,
@@ -19,6 +21,9 @@ import {
   MailCheck,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
+import { useTheme } from '../hooks/useTheme';
+import { useExtensionPermissions } from '../contexts/ExtensionPermissionContext';
+import { InterfaceLanguageSelector } from './ui/LanguageSelector';
 import { GetTodoBadgeCount } from '../utils/functions';
 import ApiErrorToast from './ui/ApiErrorToast';
 import AuthModal from './billing/AuthModal';
@@ -55,6 +60,9 @@ function todoBadgeText({ pendingCount, overdueCount }) {
 
 const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions = {} }) => {
   const { t } = useTranslation();
+  const { theme, changeTheme } = useTheme();
+  const { hasOperation } = useExtensionPermissions();
+  const canUpdateSettings = isPageAllowed(pagePermissions, 'settings') && hasOperation('settings:update');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [badgeCounts, setBadgeCounts] = useState({ pendingCount: 0, overdueCount: 0 });
   const [versionInfo, setVersionInfo] = useState({});
@@ -154,6 +162,14 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     if (page) onPageChange(page);
   };
 
+  const rowClass = `w-full flex items-center gap-3 rounded-lg text-sm transition-colors cursor-pointer
+    focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]
+    ${isSidebarCollapsed ? 'justify-center px-0' : 'px-3'} py-2`;
+  const idleClass = 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60';
+  const controlClass = `${rowClass} min-h-10 ${idleClass} disabled:opacity-60 disabled:cursor-not-allowed`;
+  const ThemeIcon = { light: Sun, dark: Moon, system: Monitor }[theme] || Monitor;
+  const themeLabel = `${t('theme')} — ${t(`spTheme_${theme}`)}`;
+
   const renderNavItem = (group) => {
     const Icon = GROUP_ICONS[group.id] || Settings;
     const isActive = activeGroup?.id === group.id;
@@ -169,13 +185,11 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           onClick={() => (isAllowed ? openGroup(group) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: group.id }))}
           aria-current={isActive ? 'page' : undefined}
           title={isSidebarCollapsed || !isAllowed ? (isAllowed ? label : t('noPermissionTitle')) : undefined}
-          className={`w-full flex items-center gap-3 rounded-lg text-sm transition-colors cursor-pointer ${
-            isSidebarCollapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2'
-          } ${
-            isActive
-              ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
-              : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60'
-          } ${!isAllowed ? 'opacity-60 hover:opacity-90' : ''} focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]`}
+          aria-label={isSidebarCollapsed ? label : undefined}
+          className={`${rowClass} ${isSidebarCollapsed || group === SETTINGS_GROUP ? 'min-h-10' : ''} ${isActive
+            ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
+            : idleClass
+          } ${!isAllowed ? 'opacity-60 hover:opacity-90' : ''}`}
         >
           <span className="relative flex-shrink-0">
             <Icon size={18} aria-hidden="true" />
@@ -246,7 +260,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         aria-label="WA Pro"
         className={`${isSidebarCollapsed ? 'w-16' : 'w-52'} flex-shrink-0 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col transition-[width] duration-200 ease-out relative z-10`}
       >
-        <div className={`flex items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
+        <div className={`flex shrink-0 items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
           <div className="flex items-center gap-2 min-w-0">
             <img src="../assets/icon.svg" alt="" className="w-7 h-7 flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'} />
             {!isSidebarCollapsed && <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">WA Pro</span>}
@@ -264,113 +278,146 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 py-3">
-          <ul className="space-y-0.5">{NAV_GROUPS.map(renderNavItem)}</ul>
-        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <ul className="flex-1 space-y-0.5 px-2 py-3">{NAV_GROUPS.map(renderNavItem)}</ul>
 
-        <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
-          {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
-              title={t('accountEmailVerifyCta')}
-              aria-label={t('accountEmailVerifyCta')}
-              className="w-full flex items-center justify-center py-2 rounded-lg border border-[#5B3BEA] text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
-            >
-              <MailCheck size={16} />
-            </button>
-          )}
-          {isSidebarCollapsed ? (
-            <button
-              type="button"
-              onClick={() => (isAuthenticated ? openUpgradeModal() : openAuthModal('register'))}
-              title={isAuthenticated ? `${planBadgeLabel} · ${creditsRemaining}/${creditsLimit}` : t('billingSignInCta')}
-              aria-label={isAuthenticated ? t('billingUpgradeCta') : t('billingSignInCta')}
-              className="w-full flex items-center justify-center py-2 rounded-lg bg-[#F3F0FF] text-[#5B3BEA] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] transition-colors"
-            >
-              {isAuthenticated ? <Crown size={16} /> : <Sparkles size={16} />}
-            </button>
-          ) : (
-            <div className="rounded-xl border border-[#5B3BEA]/20 bg-[#FAF9FF] dark:bg-[#7C63F7]/10 dark:border-[#7C63F7]/30 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Crown size={13} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                  <span className="text-xs font-semibold text-[#16132B] dark:text-gray-100 truncate">
-                    {planBadgeLabel}
-                  </span>
+          <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
+            {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
+                title={t('accountEmailVerifyCta')}
+                aria-label={t('accountEmailVerifyCta')}
+                className="w-full flex items-center justify-center py-2 rounded-lg border border-[#5B3BEA] text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
+              >
+                <MailCheck size={16} />
+              </button>
+            )}
+            {isSidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => (isAuthenticated ? openUpgradeModal() : openAuthModal('register'))}
+                title={isAuthenticated ? `${planBadgeLabel} · ${creditsRemaining}/${creditsLimit}` : t('billingSignInCta')}
+                aria-label={isAuthenticated ? t('billingUpgradeCta') : t('billingSignInCta')}
+                className="w-full flex items-center justify-center py-2 rounded-lg bg-[#F3F0FF] text-[#5B3BEA] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] transition-colors"
+              >
+                {isAuthenticated ? <Crown size={16} /> : <Sparkles size={16} />}
+              </button>
+            ) : (
+              <div className="rounded-xl border border-[#5B3BEA]/20 bg-[#FAF9FF] dark:bg-[#7C63F7]/10 dark:border-[#7C63F7]/30 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Crown size={13} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
+                    <span className="text-xs font-semibold text-[#16132B] dark:text-gray-100 truncate">
+                      {planBadgeLabel}
+                    </span>
+                  </div>
+                  {trialDaysLeft !== null && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
+                      {t('billingTrialBadge', { days: trialDaysLeft })}
+                    </span>
+                  )}
                 </div>
-                {trialDaysLeft !== null && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
-                    {t('billingTrialBadge', { days: trialDaysLeft })}
-                  </span>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
+                    <span>{t('billingCreditsLabel')}</span>
+                    <span className="font-medium tabular-nums">
+                      {t('billingCreditsCount', { remaining: creditsRemaining, limit: creditsLimit })}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#5B3BEA] dark:bg-[#7C63F7] transition-all"
+                      style={{ width: `${creditsPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                {isAuthenticated && subscription?.emailVerificationRequired && (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
+                    className="w-full rounded-lg border border-[#5B3BEA] px-2.5 py-1.5 text-[11px] font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
+                  >
+                    {t('accountEmailVerifyCta')}
+                  </button>
+                )}
+
+                {isAuthenticated ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openUpgradeModal()}
+                      className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                    >
+                      {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => authService.logout()}
+                      title={t('billingSignOut')}
+                      aria-label={t('billingSignOut')}
+                      className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:bg-gray-700"
+                    >
+                      <LogOut size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('register')}
+                    className="w-full rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                  >
+                    {t('billingSignInCta')}
+                  </button>
                 )}
               </div>
+            )}
+          </div>
+        </div>
 
-              <div>
-                <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
-                  <span>{t('billingCreditsLabel')}</span>
-                  <span className="font-medium tabular-nums">
-                    {t('billingCreditsCount', { remaining: creditsRemaining, limit: creditsLimit })}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#5B3BEA] dark:bg-[#7C63F7] transition-all"
-                    style={{ width: `${creditsPercent}%` }}
-                  />
-                </div>
-              </div>
-
-              {isAuthenticated && subscription?.emailVerificationRequired && (
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
-                  className="w-full rounded-lg border border-[#5B3BEA] px-2.5 py-1.5 text-[11px] font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
-                >
-                  {t('accountEmailVerifyCta')}
-                </button>
-              )}
-
-              {isAuthenticated ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openUpgradeModal()}
-                    className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
-                  >
-                    {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => authService.logout()}
-                    title={t('billingSignOut')}
-                    aria-label={t('billingSignOut')}
-                    className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:bg-gray-700"
-                  >
-                    <LogOut size={13} />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('register')}
-                  className="w-full rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
-                >
-                  {t('billingSignInCta')}
-                </button>
-              )}
-            </div>
-          )}
-
+        <div className="max-h-[55vh] shrink-0 overflow-y-auto border-t border-gray-200 p-2 dark:border-gray-700">
           <ul>{renderNavItem(SETTINGS_GROUP)}</ul>
+          <InterfaceLanguageSelector
+            sidebar
+            collapsed={isSidebarCollapsed}
+            disabled={!canUpdateSettings}
+            className={controlClass}
+          />
+          <label
+            title={themeLabel}
+            className={`${controlClass} relative focus-within:ring-2 focus-within:ring-wa-green ${!canUpdateSettings ? 'opacity-60' : ''}`}
+          >
+            <ThemeIcon size={18} className="shrink-0" aria-hidden="true" />
+            {!isSidebarCollapsed && (
+              <>
+                <span className="flex-1 text-left">{t('theme')}</span>
+                <span className="text-xs text-gray-500 dark:text-gray-300">{t(`spTheme_${theme}`)}</span>
+              </>
+            )}
+            <select
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              aria-label={t('theme')}
+              title={themeLabel}
+              value={theme}
+              disabled={!canUpdateSettings}
+              onChange={event => changeTheme(event.target.value)}
+            >
+              {['light', 'dark', 'system'].map(option => (
+                <option key={option} value={option}>{t(`spTheme_${option}`)}</option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className={`w-full flex items-center gap-3 rounded-lg text-xs text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700/60 ${isSidebarCollapsed ? 'justify-center py-2' : 'px-3 py-2'}`}
+            className={controlClass}
+            aria-expanded={!isSidebarCollapsed}
             title={isSidebarCollapsed ? t('expand') : t('collapse')}
             aria-label={isSidebarCollapsed ? t('expand') : t('collapse')}
           >
-            {isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
             {!isSidebarCollapsed && <span>{t('collapse')}</span>}
           </button>
         </div>
@@ -379,7 +426,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden relative">
         {tabs && (
-          <div role="tablist" aria-label={t(activeGroup.labelKey)} className="flex items-center gap-1 px-4 h-12 flex-shrink-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+          <div role="tablist" aria-label={t(activeGroup.labelKey)} className="flex items-center gap-1 overflow-x-auto px-4 max-sm:px-1 h-12 flex-shrink-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
             {tabs.map((page) => {
               const isActive = page.id === currentPage;
               const allowed = isPageAllowed(pagePermissions, page.id);
@@ -391,7 +438,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   aria-selected={isActive}
                   onClick={() => (allowed ? onPageChange(page.id) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: page.id }))}
                   title={allowed ? undefined : t('noPermissionTitle')}
-                  className={`relative h-12 px-3 text-sm transition-colors cursor-pointer ${
+                  className={`relative shrink-0 whitespace-nowrap h-12 px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
                       : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'

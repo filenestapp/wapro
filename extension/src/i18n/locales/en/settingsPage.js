@@ -31,6 +31,7 @@ export default {
   spBtn_showAIAnalysisBtn: "Chat analysis",
   spBtnHint_showAIAnalysisBtn: "Lets the AI read this chat and sum it up",
   spGeneralGroup: "General",
+  spUiLanguage: "UI language",
   spLanguage: "Language",
   spLanguageHint: "Used for the interface and for translating messages you receive",
   spAppearance: "Appearance",

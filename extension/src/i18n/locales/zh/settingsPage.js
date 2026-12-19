@@ -31,6 +31,7 @@ export default {
   spBtn_showAIAnalysisBtn: "聊天分析",
   spBtnHint_showAIAnalysisBtn: "让 AI 读这段聊天并总结",
   spGeneralGroup: "通用",
+  spUiLanguage: "界面语言",
   spLanguage: "语言",
   spLanguageHint: "界面和收到消息的翻译都用这个语言",
   spAppearance: "外观",

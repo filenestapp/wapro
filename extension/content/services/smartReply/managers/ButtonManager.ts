@@ -2,8 +2,13 @@ import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
 import { toast } from '../../../utils/toastUtils';
 import { PermissionService } from '../../PermissionService';
-import { LANGUAGES } from '../../../../src/config/languageConfig';
-import { t } from '../../i18nService';
+import { fullLanguage, LANGUAGES, shortLanguage } from '../../../../src/config/languageConfig';
+import { contentI18n, t } from '../../i18nService';
+import { toggleLanguagePicker } from '../../../../src/components/ui/languagePicker';
+import en from '../../../../src/i18n/locales/en/languageSelector';
+import zh from '../../../../src/i18n/locales/zh/languageSelector';
+import es from '../../../../src/i18n/locales/es/languageSelector';
+import pt from '../../../../src/i18n/locales/pt/languageSelector';
 import { postMessageToWindow } from '../../../utils/utils';
 import { WAProService } from '../../WAProService';
 
@@ -198,36 +203,37 @@ export class ButtonManager extends Singleton<ButtonManager> {
       onClick(translateBtn, langSelect.value || 'en');
     };
 
-    // Language selector
-    const langSelect = document.createElement('select');
+    const langSelect = document.createElement('button');
+    langSelect.type = 'button';
     langSelect.id = 'wa-plus-lang-select';
     langSelect.className = 'wa-pro-lang-select';
-    langSelect.setAttribute('aria-label', t('selectLanguage'));
-    const current = this.customData?.language || 'en';
-
-    // Use LANGUAGES from languageConfig
-    LANGUAGES.forEach(lang => {
-      const o = document.createElement('option');
-      o.value = lang.code;
-      o.textContent = lang.nativeName;
-      if (lang.code === current) o.selected = true;
-      langSelect.appendChild(o);
-    });
-
-    const updateTitle = () => {
-      langSelect.title = `${t('selectLanguage')} — ${langSelect.selectedOptions[0]?.textContent}`;
+    langSelect.setAttribute('aria-haspopup', 'listbox');
+    langSelect.setAttribute('aria-expanded', 'false');
+    const setTarget = (code: string) => {
+      const language = LANGUAGES.find(lang => lang.code === code) || LANGUAGES[0];
+      langSelect.value = language.code;
+      langSelect.textContent = shortLanguage(language);
+      langSelect.title = `${t('selectLanguage')} — ${fullLanguage(language)}`;
+      langSelect.setAttribute('aria-label', langSelect.title);
     };
-    updateTitle();
-    langSelect.onchange = () => {
+    setTarget(this.customData?.language);
+    langSelect.onclick = () => {
       if (!container.isConnected || !isCurrent()) return;
-      updateTitle();
-      const newLang = langSelect.value || 'en';
-      this.customData ??= {};
-      this.customData.language = newLang;
-      // Notify iframe (panel) to persist contact language
-      postMessageToWindow({
-        type: 'UPDATE_CONTACT_LANGUAGE',
-        payload: { contactId: this.chatId, language: newLang }
+      const labels: Record<string, typeof en> = { en, zh, es, pt };
+      toggleLanguagePicker(langSelect, {
+        ...(labels[contentI18n.getCurrentLanguage()] || en),
+        languages: LANGUAGES,
+        value: langSelect.value,
+        onChange: language => {
+          if (!container.isConnected || !isCurrent() || language === langSelect.value) return;
+          setTarget(language);
+          this.customData ??= {};
+          this.customData.language = language;
+          postMessageToWindow({
+            type: 'UPDATE_CONTACT_LANGUAGE',
+            payload: { contactId: this.chatId, language },
+          });
+        },
       });
     };
 

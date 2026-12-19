@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import { LANGUAGES, fullLanguage, shortLanguage } from '../../src/config/languageConfig.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const icon = readFileSync('assets/functions/translate.svg', 'base64');
@@ -14,10 +15,14 @@ const { outputFiles } = await build({
       import { ButtonManager } from './content/services/smartReply/managers/ButtonManager';
       import { mountTranslateButton } from './content/services/ui/translateButtonPlacement';
       import { ensureWAProUI } from './content/utils/waProUI';
+      import { contentI18n } from './content/services/i18nService';
       ensureWAProUI();
+      window.hostEnter = 0;
+      document.addEventListener('keydown', event => { if (event.key === 'Enter') window.hostEnter++; });
       const manager = ButtonManager.getInstance();
       let unmount;
-      window.activate = (chat, language) => {
+      window.activate = (chat, language, locale = 'en') => {
+        contentI18n.setLanguage(locale);
         unmount?.();
         manager.initialize({}, chat, { language });
         const group = manager.createTranslateButton(() => {}, () => true);
@@ -39,7 +44,7 @@ try {
     <!doctype html><style>
       body { font-family: Arial; }
       button { letter-spacing: -0.22px; }
-      #main select { appearance: none !important; min-width: 0; }
+      footer { overflow: hidden; transform: translateZ(0); }
       /* The pre-fix row in Chrome measured 40 / 40 / 655 / 122 / 0 / 40. */
       #row { display: flex; align-items: center; width: 920px; padding-inline: 12px 11px; box-sizing: border-box; }
       #row > div > button { width: 40px; height: 40px; }
@@ -58,7 +63,13 @@ try {
   assert.deepEqual(errors, []);
 
   const select = page.locator('#wa-plus-lang-select');
-  async function check(width, language, full = true) {
+  const input = page.getByRole('combobox');
+  async function choose(code) {
+    await select.click();
+    await input.fill(code);
+    await input.press('Enter');
+  }
+  async function check(width, language) {
     await page.locator('#row').evaluate((row, width) => { row.style.width = width + 'px'; }, width);
     // Allow the row's ResizeObserver to switch the button to or from icon-only mode.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -68,7 +79,7 @@ try {
       const style = getComputedStyle(el);
       const ctx = document.createElement('canvas').getContext('2d');
       ctx.font = style.font;
-      const label = el.selectedOptions[0].text;
+      const label = el.textContent;
       return {
         language: el.value, label, text: ctx.measureText(label).width,
         content: el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
@@ -82,9 +93,11 @@ try {
     });
     const context = JSON.stringify({ width, ...result });
     assert.equal(result.language, language);
-    assert.ok(result.title.includes(result.label));
+    const selected = LANGUAGES.find(lang => lang.code === language);
+    assert.equal(result.label, shortLanguage(selected));
+    assert.ok(result.title.includes(fullLanguage(selected)));
     assert.ok(result.select >= 60 && result.content >= 42, context);
-    if (full) assert.ok(result.content >= result.text - 0.02, context);
+    assert.ok(result.content >= result.text - 1, context);
     assert.equal(result.overflow, 0, context);
     assert.ok(result.fits, context);
     const [attach, emoji, draft, , spacer, mic] = result.children;
@@ -95,37 +108,56 @@ try {
 
   const english = await check(920, 'en');
   await select.focus();
-  await select.selectOption('id');
-  const long = await check(920, 'id');
-  assert.ok(long.select > english.select);
-  const narrow = await check(320, 'id', false);
+  await choose('id');
+  await check(920, 'id');
+  const narrow = await check(320, 'id');
   assert.ok(narrow.button < english.button);
-  assert.ok(narrow.select < long.select);
-  await select.selectOption('en');
+
+  await choose('en');
   await check(320, 'en');
   assert.ok(await select.evaluate(el => el === document.activeElement));
 
   await page.locator('[contenteditable]').focus();
   await check(920, 'en');
   await page.evaluate(() => document.documentElement.style.setProperty('--wapro-font', 'monospace'));
-  const changed = await check(920, 'en');
-  assert.ok(changed.select > english.select);
+  await check(920, 'en');
   assert.ok(await page.locator('[contenteditable]').evaluate(el => el === document.activeElement));
   await page.evaluate(() => window.activate('beta', 'ms'));
   await check(920, 'ms');
   await page.locator('footer').evaluate(footer => footer.replaceWith(footer.cloneNode(true)));
-  await check(360, 'ms', false);
+  await check(360, 'ms');
   await check(920, 'ms');
 
   await page.evaluate(() => document.documentElement.style.removeProperty('--wapro-font'));
-  const codes = await select.evaluate(el => Array.from(el.options, option => option.value));
+  await select.click();
+  const codes = await page.getByRole('option').evaluateAll(rows => rows.map(row => row.lastElementChild.textContent.toLowerCase()));
+  assert.deepEqual(codes, LANGUAGES.map(lang => lang.code));
+  await input.press('Escape');
   for (const width of [920, 320]) {
+    if (width === 320) {
+      await page.setViewportSize({width: 336, height: 400});
+      await page.evaluate(() => {
+        document.documentElement.className = 'dark';
+        document.querySelector('footer').style.marginTop = '332px';
+        window.activate('gamma', 'zh', 'zh');
+      });
+      await check(320, 'zh');
+      await select.press('Enter');
+      assert.equal(await input.getAttribute('placeholder'), '搜索语言...');
+      const rect = await page.locator('.wa-pro-language-popup').boundingBox();
+      assert.ok(rect.y >= 8 && rect.x >= 8 && rect.x + rect.width <= 328 && rect.y + rect.height < 340);
+      await input.press('ArrowDown');
+      await input.press('Enter');
+      await check(320, 'ms');
+    }
     for (const code of codes) {
-      await select.selectOption(code);
-      await check(width, code, width === 920);
+      await choose(code);
+      await check(width, code);
     }
     console.log(`${width}px: ${codes.length} languages passed`);
   }
+  assert.equal(await page.evaluate(() => window.hostEnter), 0);
+  assert.equal(await page.locator('[contenteditable]').textContent(), 'draft');
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

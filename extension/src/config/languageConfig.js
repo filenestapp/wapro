@@ -55,3 +55,18 @@ const getLanguageName = (code) => {
 };
 
 export { LANGUAGES, DEFAULT_LANGUAGES, getLanguageName };
+
+// Display hints only. Never pass a region to translation or settings storage.
+const flags = {
+  en: '🇬🇧', zh: '🇨🇳', ms: '🇲🇾', ta: '🇮🇳', es: '🇪🇸', fr: '🇫🇷', de: '🇩🇪', ja: '🇯🇵',
+  ko: '🇰🇷', pt: '🇵🇹', ru: '🇷🇺', ar: '🇸🇦', hi: '🇮🇳', th: '🇹🇭', vi: '🇻🇳', id: '🇮🇩',
+  tr: '🇹🇷', it: '🇮🇹', nl: '🇳🇱', pl: '🇵🇱', sv: '🇸🇪', da: '🇩🇰', no: '🇳🇴', fi: '🇫🇮',
+  he: '🇮🇱', cs: '🇨🇿', sk: '🇸🇰', hu: '🇭🇺', ro: '🇷🇴', bg: '🇧🇬', hr: '🇭🇷', sr: '🇷🇸',
+  sl: '🇸🇮', et: '🇪🇪', lv: '🇱🇻', lt: '🇱🇹', el: '🇬🇷', uk: '🇺🇦', be: '🇧🇾', mt: '🇲🇹',
+  is: '🇮🇸', ga: '🇮🇪', cy: '🏴\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}',
+  eu: '🇪🇸', ca: '🇪🇸', gl: '🇪🇸',
+};
+
+export const languageFlag = code => flags[code] || '🌐';
+export const shortLanguage = ({ code }) => `${languageFlag(code)} ${code.toUpperCase()}`;
+export const fullLanguage = ({ nativeName, name }) => nativeName === name ? name : `${nativeName} (${name})`;

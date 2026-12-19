@@ -4,7 +4,7 @@ import { Singleton } from "../../utils/Singleton";
 import { makeMessageRequestId } from "../../utils/utils";
 import { t } from "../i18nService";
 import { ensureWAProThemeInjected } from "../../utils/style";
-import { ensureWAProUI } from "../../utils/waProUI";
+import { createWAProMark, ensureWAProUI } from "../../utils/waProUI";
 import { PermissionMap } from "../PermissionService";
 import { ApiProxyService } from "../ApiProxyService";
 
@@ -177,6 +177,7 @@ export class MainUI extends Singleton<MainUI> {
         ensureWAProUI();
         if (!this.entryTile) {
             this.entryTile = this.buildEntryTile();
+            this.updateAutoReplyToggleUI();
         }
         this.mountEntry();
         if (!this.entryTimer) {
@@ -190,7 +191,8 @@ export class MainUI extends Singleton<MainUI> {
         tile.className = 'wa-pro-rail-tile';
         tile.setAttribute('aria-haspopup', 'dialog');
         tile.setAttribute('aria-expanded', 'false');
-        tile.innerHTML = '<span aria-hidden="true">WA</span><span class="wa-pro-badge" aria-hidden="true"></span><span class="wa-pro-status-dot" aria-hidden="true"></span>';
+        tile.innerHTML = '<span class="wa-pro-badge" aria-hidden="true"></span><span class="wa-pro-status-dot" aria-hidden="true"></span>';
+        tile.prepend(createWAProMark());
         this.todoBadgeEl = tile.querySelector('.wa-pro-badge') as HTMLSpanElement;
         tile.addEventListener('click', () => {
             if (this.isDrawerOpen) {
@@ -200,7 +202,6 @@ export class MainUI extends Singleton<MainUI> {
             }
         });
         this.renderTodoBadge();
-        this.updateAutoReplyToggleUI();
         return tile;
     }
 
