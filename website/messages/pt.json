@@ -177,13 +177,13 @@
       "name": "Pro",
       "description": "Para vendedores com muito movimento que fazem campanhas e querem ajuda da IA.",
       "cta": "Começar teste grátis",
-      "features": "Tudo do Grátis|Sincronização na nuvem entre dispositivos|Biblioteca de mídia na nuvem|Campanhas em massa e agendamento|Respostas, tradução e análise com IA|Portal de administração da equipe|Suporte prioritário"
+      "features": "Tudo do Grátis|Sincronização na nuvem entre dispositivos|Biblioteca de mídia na nuvem|Campanhas em massa e agendamento|Fluxos e encaminhamento automático|Respostas, tradução e análise com IA|Portal de administração da equipe|Suporte prioritário"
     },
     "business": {
       "name": "Business",
       "description": "Para equipes que dividem o trabalho no WhatsApp e conectam outras ferramentas.",
       "cta": "Começar com Business",
-      "features": "Tudo do Pro|Plugins e fluxos webhook|Credenciais e automação de fluxos|Encaminhamento de mensagens|Conexão com CRMs como o Zoho|Suporte Business"
+      "features": "Tudo do Pro|Plugins e webhooks|Etapas de integração nos Fluxos|Credenciais para ferramentas conectadas|Conexão com CRMs como o Zoho|Suporte Business"
     },
     "desktopNote": "Prefere um app?",
     "desktopLink": "Baixar para Windows ou macOS",
@@ -196,9 +196,9 @@
       "q3": "O WA Pro é só para lojas?",
       "a3": "Não. Serve para qualquer equipe com muitas conversas no WhatsApp: lojas, prestadores de serviço, equipes de vendas, escolas e comunidades.",
       "q4": "Dá para conectar nossas outras ferramentas?",
-      "a4": "Sim, no Business. Plugins e fluxos webhook conectam as conversas ao seu CRM, sistema de pedidos ou plataforma de automação.",
+      "a4": "Sim, no Business. Plugins, webhooks e etapas de integração nos Fluxos conectam as conversas ao seu CRM, sistema de pedidos ou plataforma de automação. O Pro inclui Fluxos e encaminhamento automático sem essas integrações.",
       "q5": "Como funciona o teste grátis de 14 dias do Pro?",
-      "a5": "Novos espaços de trabalho incluem um teste grátis de 14 dias do plano Pro, liberando sincronização na nuvem, mídia na nuvem, campanhas em massa e 2.000 créditos de IA por mês. Se preferir continuar no Grátis depois, seus contatos e modelos locais continuam no seu dispositivo.",
+      "a5": "Novos espaços de trabalho incluem um teste grátis de 14 dias do plano Pro, liberando sincronização na nuvem, mídia na nuvem, campanhas em massa, Fluxos, encaminhamento automático e 2.000 créditos de IA por mês. Se preferir continuar no Grátis depois, seus contatos e modelos locais continuam no seu dispositivo.",
       "q6": "Como funcionam os créditos de IA mensais?",
       "a6": "Cada plano inclui uma cota mensal de créditos de IA para sugestões de resposta, tradução e análise de conversas: 50 créditos/mês no Grátis, 2.000/mês no Pro e 10.000/mês no Business. Os créditos são renovados todo mês de cobrança.",
       "q7": "Podemos adicionar mais contas de WhatsApp no Business?",
@@ -248,7 +248,7 @@
         "cloudSync": "Sincronização e mídia na nuvem",
         "bulkCampaigns": "Campanhas em massa e agendamento",
         "teamPortal": "Portal de administração da equipe",
-        "pluginsWebhooks": "Plugins, webhooks, fluxos e CRM"
+        "pluginsWebhooks": "Plugins, webhooks, CRM e integrações nos Fluxos"
       }
     }
   },
