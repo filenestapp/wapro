@@ -3,8 +3,6 @@ package extension
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -60,184 +58,11 @@ func (h *ContactHandler) List(c *gin.Context) {
 	response.Success(c, h.toResponses(contacts))
 }
 
-func (h *ContactHandler) Create(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	var req contactCreatePayload
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	input := services.CreateContactInput{
-		ExternalID:  req.ID,
-		ContactInfo: req.ContactInfo,
-		CustomData:  req.CustomData,
-		IsActive:    req.IsActive != nil && *req.IsActive,
-	}
-	contact, err := h.contacts.CreateContact(c.Request.Context(), tenant, input)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, h.toResponse(contact))
-}
-
-func (h *ContactHandler) Get(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	externalID := c.Param("externalId")
-	if externalID == "" {
-		response.BadRequestError(c, h.t(c, "error.contact.invalid"))
-		return
-	}
-
-	contact, err := h.contacts.GetContact(c.Request.Context(), tenant, externalID)
-	if err != nil {
-		switch err {
-		case services.ErrCloudContactNotFound:
-			response.NotFoundError(c, h.t(c, "error.contact.notFound"))
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
-		return
-	}
-
-	response.Success(c, h.toResponse(contact))
-}
-
-func (h *ContactHandler) Update(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	externalID := c.Param("externalId")
-	if externalID == "" {
-		response.BadRequestError(c, h.t(c, "error.contact.invalid"))
-		return
-	}
-
-	var req contactUpdatePayload
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	if (req.ContactInfo == nil || len(req.ContactInfo) == 0) && (req.CustomData == nil || len(req.CustomData) == 0) {
-		response.BadRequestError(c, h.t(c, "error.contact.invalid"))
-		return
-	}
-
-	updateReq := services.UpdateContactInput{
-		ContactInfo: req.ContactInfo,
-		CustomData:  req.CustomData,
-		IsActive:    req.IsActive,
-	}
-
-	contact, err := h.contacts.UpdateContact(c.Request.Context(), tenant, externalID, updateReq)
-	if err != nil {
-		switch err {
-		case services.ErrCloudContactNotFound:
-			response.NotFoundError(c, h.t(c, "error.contact.notFound"))
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
-		return
-	}
-
-	response.Success(c, h.toResponse(contact))
-}
-
-func (h *ContactHandler) Sync(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	var req struct {
-		Contacts []contactCreatePayload `json:"contacts"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	addedCount := 0
-	updatedCount := 0
-
-	for _, payload := range req.Contacts {
-		createReq := services.CreateContactInput{
-			ExternalID:  payload.ID,
-			ContactInfo: payload.ContactInfo,
-			CustomData:  payload.CustomData,
-			IsActive:    payload.IsActive != nil && *payload.IsActive,
-		}
-		updateReq := services.UpdateContactInput{
-			ContactInfo: payload.ContactInfo,
-			CustomData:  payload.CustomData,
-			IsActive:    payload.IsActive,
-		}
-
-		_, err := h.contacts.UpdateContact(c.Request.Context(), tenant, payload.ID, updateReq)
-		if err != nil {
-			if errors.Is(err, services.ErrCloudContactNotFound) {
-				if _, createErr := h.contacts.CreateContact(c.Request.Context(), tenant, createReq); createErr != nil {
-					response.InternalServerError(c, h.t(c, "error.internal"), createErr)
-					return
-				}
-				addedCount++
-			} else {
-				response.InternalServerError(c, h.t(c, "error.internal"), err)
-				return
-			}
-		} else {
-			updatedCount++
-		}
-	}
-
-	synced := addedCount + updatedCount
-	response.Success(c, gin.H{
-		"syncedCount":  synced,
-		"addedCount":   addedCount,
-		"updatedCount": updatedCount,
-	})
-}
-
-func (h *ContactHandler) Delete(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	externalID := c.Param("externalId")
-	if externalID == "" {
-		response.BadRequestError(c, h.t(c, "error.contact.invalid"))
-		return
-	}
-
-	if err := h.contacts.DeleteContact(c.Request.Context(), tenant, externalID); err != nil {
-		switch err {
-		case services.ErrCloudContactNotFound:
-			response.NotFoundError(c, h.t(c, "error.contact.notFound"))
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
-		return
-	}
-
-	response.Ok(c)
-}
-
-// User-based methods (optimized for extension use)
+func (h *ContactHandler) Create(c *gin.Context) { h.CreateByUser(c) }
+func (h *ContactHandler) Get(c *gin.Context)    { h.GetByUser(c) }
+func (h *ContactHandler) Update(c *gin.Context) { h.UpdateByUser(c) }
+func (h *ContactHandler) Delete(c *gin.Context) { h.DeleteByUser(c) }
+func (h *ContactHandler) Sync(c *gin.Context)   { h.SyncByUser(c) }
 
 func (h *ContactHandler) CreateByUser(c *gin.Context) {
 	user := h.mustUser(c)
@@ -251,13 +76,23 @@ func (h *ContactHandler) CreateByUser(c *gin.Context) {
 		return
 	}
 
+	if strings.TrimSpace(req.ID) == "" {
+		response.BadRequestError(c, h.t(c, "error.contact.invalid"))
+		return
+	}
+	manual, _ := req.ContactInfo["isManual"].(bool)
 	input := services.CreateContactInput{
-		ExternalID:  req.ID,
-		ContactInfo: req.ContactInfo,
-		CustomData:  req.CustomData,
-		IsActive:    req.IsActive != nil && *req.IsActive,
+		AllowRestore: manual,
+		ExternalID:   req.ID,
+		ContactInfo:  req.ContactInfo,
+		CustomData:   req.CustomData,
+		IsActive:     req.IsActive != nil && *req.IsActive,
 	}
 	contact, err := h.contacts.CreateContactByUser(c.Request.Context(), user, input)
+	if errors.Is(err, services.ErrCloudContactNotFound) {
+		response.NotFoundError(c, h.t(c, "error.contact.notFound"))
+		return
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -323,8 +158,6 @@ func (h *ContactHandler) UpdateByUser(c *gin.Context) {
 
 	contact, err := h.contacts.UpdateContactByUser(c.Request.Context(), user, externalID, updateReq)
 	if err != nil {
-		// Log the received contact ID for debugging
-		log.Printf("[ContactHandler] UpdateByUser failed - User: %d, ExternalID: %s, Error: %v", user.ID, externalID, err)
 
 		switch err {
 		case services.ErrCloudContactNotFound:
@@ -350,14 +183,9 @@ func (h *ContactHandler) DeleteByUser(c *gin.Context) {
 		return
 	}
 
-	// Debug logging to identify 404 issues
-	fmt.Printf("DEBUG: DeleteByUser called - UserID: %d, ExternalID: '%s'\n", user.ID, externalID)
-
 	if err := h.contacts.DeleteContactByUser(c.Request.Context(), user, externalID); err != nil {
-		fmt.Printf("DEBUG: DeleteContactByUser failed - Error: %v\n", err)
 		switch err {
 		case services.ErrCloudContactNotFound:
-			fmt.Printf("DEBUG: Contact not found in database\n")
 			response.NotFoundError(c, h.t(c, "error.contact.notFound"))
 		default:
 			response.InternalServerError(c, h.t(c, "error.internal"), err)
@@ -365,7 +193,6 @@ func (h *ContactHandler) DeleteByUser(c *gin.Context) {
 		return
 	}
 
-	fmt.Printf("DEBUG: Contact deleted successfully\n")
 	response.Ok(c)
 }
 
@@ -384,39 +211,22 @@ func (h *ContactHandler) SyncByUser(c *gin.Context) {
 		return
 	}
 
-	addedCount := 0
-	updatedCount := 0
-
+	inputs := make([]services.CreateContactInput, 0, len(req.Contacts))
 	for _, payload := range req.Contacts {
-		createReq := services.CreateContactInput{
-			ExternalID:  payload.ID,
-			ContactInfo: payload.ContactInfo,
-			CustomData:  payload.CustomData,
-			IsActive:    payload.IsActive != nil && *payload.IsActive,
+		if strings.TrimSpace(payload.ID) == "" {
+			response.BadRequestError(c, h.t(c, "error.contact.invalid"))
+			return
 		}
-		updateReq := services.UpdateContactInput{
-			ContactInfo: payload.ContactInfo,
-			CustomData:  payload.CustomData,
-			IsActive:    payload.IsActive,
-		}
-
-		_, err := h.contacts.UpdateContactByUser(c.Request.Context(), user, payload.ID, updateReq)
-		if err != nil {
-			if errors.Is(err, services.ErrCloudContactNotFound) {
-				if _, createErr := h.contacts.CreateContactByUser(c.Request.Context(), user, createReq); createErr != nil {
-					response.InternalServerError(c, h.t(c, "error.internal"), createErr)
-					return
-				}
-				addedCount++
-			} else {
-				response.InternalServerError(c, h.t(c, "error.internal"), err)
-				return
-			}
-		} else {
-			updatedCount++
-		}
+		inputs = append(inputs, services.CreateContactInput{
+			ExternalID: payload.ID, ContactInfo: payload.ContactInfo, CustomData: payload.CustomData,
+			HasActive: payload.IsActive != nil, IsActive: payload.IsActive != nil && *payload.IsActive,
+		})
 	}
-
+	addedCount, updatedCount, err := h.contacts.ImportContactsByUser(c.Request.Context(), user, inputs)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
 	synced := addedCount + updatedCount
 	response.Success(c, gin.H{
 		"syncedCount":  synced,
