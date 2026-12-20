@@ -72,7 +72,6 @@ type PageType =
 
 function AppContent(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<PageType>('dashboard');
-  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [totalContacts, setTotalContacts] = useState<number>(0);
   const [pagePermissions, setPagePermissions] = useState<Record<string, boolean>>(defaultExtensionPages);
   const [operationPermissions, setOperationPermissions] = useState<Record<string, boolean>>(defaultExtensionOperations);
@@ -80,7 +79,7 @@ function AppContent(): JSX.Element {
   const [isSyncing, setIsSyncing] = useState<boolean>(true);
   const [syncedContacts, setSyncedContacts] = useState<number>(0);
   const [currentDbUserId, setCurrentDbUserId] = useState<string | null>(null);
-  const appInitializedRef = useRef(false);
+  const mountedRef = useRef(false);
   const readyHandledRef = useRef(false);
   const readyHandlingRef = useRef(false);
   const handleWhatsAppReadyRef = useRef<((data?: any) => Promise<void>) | null>(null);
@@ -213,9 +212,9 @@ function AppContent(): JSX.Element {
 
     try {
       const currentUser = await getCurrentWhatsAppUser(data?.user);
+      if (!mountedRef.current) return;
       if (!currentUser) {
         debugLogger.warn('WhatsApp user data is unavailable after retrying');
-        setIsLoading(false);
         if (!userInfoRetryTimeoutRef.current) {
           const retryDelay = userInfoRetryDelayRef.current;
           userInfoRetryDelayRef.current = Math.min(retryDelay * 2, 60000);
@@ -278,18 +277,13 @@ function AppContent(): JSX.Element {
         }
       }
 
-      // Initialize the app with the startup manager.
+      if (!mountedRef.current) return;
       await appStartupManager.initialize(currentUser, currentLanguage, {
         enableSync: true,
         enablePermissionsUpdate: true,
         onProgress: (state) => {
           debugLogger.log('App startup progress:', state);
           setAppStartupState(state);
-
-          // Stop loading when initialization completes.
-          if (state.isInitialized) {
-            setIsLoading(false);
-          }
         },
         onPermissionsUpdate: (permissions) => {
           const normalizedPermissions = normalizeExtensionPermissions(permissions);
@@ -299,6 +293,7 @@ function AppContent(): JSX.Element {
           setOperationPermissions(normalizedPermissions.operations);
         }
       });
+      if (!mountedRef.current) return;
       readyHandledRef.current = true;
 
       // Persist the token.
@@ -355,8 +350,8 @@ function AppContent(): JSX.Element {
       await syncWhatsAppContacts();
 
     } catch (error) {
+      if (!mountedRef.current) return;
       debugLogger.error('App initialization failed:', error);
-      setIsLoading(false);
 
       // Set default permissions so the app can continue running.
       latestPermissionsRef.current = normalizeExtensionPermissions();
@@ -367,93 +362,48 @@ function AppContent(): JSX.Element {
     }
 
     createScheduledCampaignManager().start();
-  }, [currentLanguage, getCurrentWhatsAppUser, syncWhatsAppContacts]);
+  }, [currentLanguage, currentDbUserId, getCurrentWhatsAppUser, syncWhatsAppContacts]);
   handleWhatsAppReadyRef.current = handleWhatsAppReady;
 
-  const handleStatusChanged = useCallback(
-    (status: { ready: boolean; user?: any }) => {
-      if (status.ready) {
-        debugLogger.log('WhatsApp status is ready');
-        void handleWhatsAppReady({ user: status.user });
-      }
-    },
-    [handleWhatsAppReady]
-  );
-
   useEffect(() => {
-    // Initialize app
-    const initApp = async () => {
-      // Prevent multiple initializations during StrictMode double mounting
-      if (appInitializedRef.current) {
-        debugLogger.log('App already initialized, skipping duplicate initApp call');
-        return;
-      }
-
-      debugLogger.log('Starting app initialization...');
-      appInitializedRef.current = true;
-
-      try {
-        // Set up WhatsApp service listeners
-        whatsappService.on('ready', handleWhatsAppReady);
-        whatsappService.on('status-changed', handleStatusChanged);
-
-        // const connectionInfo = whatsappService.getConnectionInfo();
-        // if (connectionInfo.ready) {
-        //   await handleWhatsAppReady({
-        //     user: connectionInfo.user,
-        //     permissions: whatsappService.getPermissions?.(),
-        //   });
-        // }
-
-        // Note: Database will be initialized after user info is received in handleWhatsAppReady
-        setIsLoading(false);
-
-        return () => {
-          whatsappService.off('ready', handleWhatsAppReady);
-          whatsappService.off('status-changed', handleStatusChanged);
-          readyHandledRef.current = false;
-        };
-      } catch (error) {
-        debugLogger.error('Failed to initialize app:', error);
-        appInitializedRef.current = false; // Reset on error
-        setIsLoading(false);
-      }
+    // The bridge replays ready on subscription. Wait for the saved locale and
+    // the sidebar listeners, then keep this subscription for the panel lifetime.
+    if (translationLoading) return;
+    mountedRef.current = true;
+    const onReady = (data?: any) => { void handleWhatsAppReadyRef.current?.(data); };
+    const onStatus = (status: { ready: boolean; user?: any }) => {
+      if (status.ready) onReady({ user: status.user });
     };
 
-    initApp();
-    // Fallback: try load page permissions from localStorage on mount
     try {
-      const storedToken = localStorage.getItem('wa-plus-auth-token');
-      if (storedToken) {
-        apiClient.setAuthToken(storedToken);
-      }
+      const token = localStorage.getItem('wa-plus-auth-token');
+      if (token) apiClient.setAuthToken(token);
     } catch {}
-    
-    // Cleanup function for unmounting
+    whatsappService.on('ready', onReady);
+    whatsappService.on('status-changed', onStatus);
+
     return () => {
-      appInitializedRef.current = false;
+      mountedRef.current = false;
+      whatsappService.off('ready', onReady);
+      whatsappService.off('status-changed', onStatus);
+      apiClient.setUnauthorizedHandler(null);
       appStartupManager.cleanup();
-
-      // Disconnect WebSocket
       websocketService.disconnect();
-
       if (userInfoRetryTimeoutRef.current) {
         clearTimeout(userInfoRetryTimeoutRef.current);
         userInfoRetryTimeoutRef.current = null;
       }
-
-      // Clear sync timeout if exists
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = null;
       }
     };
-  }, [handleWhatsAppReady, handleStatusChanged]);
+  }, [translationLoading]);
 
   // Periodic permission updates are handled by authService and appStartupManager.
   // Keep a fallback permission fetch in case startup manager initialization fails.
   useEffect(() => {
-    if (!isRemoteDataProvider || appStartupState?.isInitialized) {
+    if (translationLoading || !isRemoteDataProvider || appStartupState?.isInitialized) {
       return undefined;
     }
 
@@ -489,7 +439,7 @@ function AppContent(): JSX.Element {
     }
 
     return undefined;
-  }, [appStartupState?.isInitialized]);
+  }, [translationLoading, appStartupState?.isInitialized]);
 
   useEffect(() => {
     const handlePermissionsUpdated = (event: Event) => {
@@ -604,8 +554,7 @@ function AppContent(): JSX.Element {
     }
   };
 
-  // Wait for both app initialization and translation loading to complete
-  if (isLoading || translationLoading) {
+  if (translationLoading) {
     return <LoadingScreen total={totalContacts} processPerSecond={50} />;
   }
 

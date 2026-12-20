@@ -1,0 +1,167 @@
+import React, { StrictMode } from 'react';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import App from '../../src/App';
+import { appStartupManager } from '../../src/services/appStartupManager';
+import { authService } from '../../src/services/authService';
+import { apiClient } from '../../src/services/apiClient';
+import { whatsappService } from '../../src/services/whatsapp';
+import { websocketService } from '../../src/services/websocketService';
+import { settingService } from '../../src/services/settingService';
+import { hybridDataProvider } from '../../src/services/dataProvider';
+import { timeBasedReplyService } from '../../src/services/timeBasedReplyService';
+import { contactService } from '../../src/services/contactService';
+import { translationUtil } from '../../src/utils/translation';
+import * as syncSettings from '../../src/services/syncTimeManager';
+import * as db from '../../src/utils/database';
+import * as badge from '../../src/utils/functions';
+import * as crash from '../../src/utils/crashLogger';
+
+vi.mock('../../src/pages/Today/index', async () => {
+  const { useTranslation } = await import('../../src/hooks/useTranslation');
+  return { default: function TestPage() {
+    const { changeLanguage } = useTranslation();
+    return <button onClick={() => changeLanguage('es')}>Change locale</button>;
+  } };
+});
+vi.mock('../../src/services/scheduledCampaignManager', () => ({
+  createScheduledCampaignManager: () => ({ start: vi.fn() }),
+}));
+vi.mock('../../src/services/workflowSchedulerService', () => ({
+  default: { start: vi.fn(), stop: vi.fn() },
+}));
+
+const seat = { id: 'fixture@c.us', name: 'Fixture' };
+const session = {
+  user: { id: 42, externalId: seat.id }, tenant: { id: 8 },
+  expiresAt: Math.floor(Date.now() / 1000) + 86400,
+};
+const requests: string[] = [];
+let apiReady = false;
+let releaseLanguage: () => void;
+const bindCount = () => requests.filter(path => path.endsWith('/auth/bind-whatsapp')).length;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({matches:false,addEventListener() {},removeEventListener() {}}));
+  window.history.replaceState(null, '', '/?desktop=true&userId=fixture%40c.us');
+  vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
+  vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
+  authService.logout();
+  localStorage.clear();
+  localStorage.setItem('wa-plus-auth-token', 'fixture-access');
+  localStorage.setItem('wapro-refresh-token', 'fixture-refresh');
+  localStorage.setItem('wapro-auth-session', JSON.stringify(session));
+  vi.spyOn(syncSettings, 'isCloudSyncEnabled').mockResolvedValue(false);
+  vi.spyOn(db, 'initializeDatabase').mockResolvedValue(undefined as any);
+  vi.spyOn(db, 'getCurrentDatabase').mockReturnValue({} as any);
+  vi.spyOn(crash, 'attachCrashLoggerToDB').mockResolvedValue(undefined as any);
+  vi.spyOn(translationUtil, 'initialize').mockResolvedValue(undefined);
+  vi.spyOn(badge, 'GetTodoBadgeCount').mockResolvedValue({pendingCount:0, overdueCount:0});
+  vi.spyOn(timeBasedReplyService,'getActiveTimeBasedReplies').mockResolvedValue([]);
+  vi.spyOn(hybridDataProvider.knowledge, 'list').mockResolvedValue([]);
+  vi.spyOn(whatsappService,'getCurrentUser').mockResolvedValue(seat as any);
+  vi.spyOn(whatsappService,'getAllContacts').mockResolvedValue([]);
+  vi.spyOn(contactService,'syncWhatsAppContacts').mockResolvedValue({syncedCount:0,addedCount:0});
+  vi.spyOn(whatsappService,'sendToContent').mockImplementation(() => {});
+  const savedLocale = new Promise<string>(resolve => { releaseLanguage = () => resolve('zh'); });
+  vi.spyOn(settingService, 'getSetting').mockImplementation(async (key, fallback) =>
+    key === 'language' ? savedLocale : fallback);
+  vi.spyOn(settingService, 'setSetting').mockResolvedValue({} as any);
+  requests.length = 0;
+  apiReady = false;
+  vi.stubGlobal('fetch', async (url: string) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    if (path.endsWith('/auth/bind-whatsapp')) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (!apiReady) throw new TypeError('Failed to fetch');
+      return Response.json({ code: 0, data: { ...session, token: 'bound', permissions: {} } });
+    }
+    return Response.json({ code: 0, data: {} });
+  });
+  // The desktop bridge can deliver ready before the asynchronous locale resolves.
+  whatsappService.handleStatusChange({ payload: { ready: true, user: seat } } as any);
+});
+
+afterEach(() => {
+  cleanup();
+  authService.cleanup();
+  authService.logout();
+  apiClient.setUnauthorizedHandler(null);
+  localStorage.clear();
+  vi.clearAllTimers();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it.each([true, false])('keeps a single startup through locale changes (API online: %s)', async online => {
+  apiReady = online;
+  const init = vi.spyOn(appStartupManager, 'initialize');
+  const on = vi.spyOn(whatsappService, 'on');
+  const off = vi.spyOn(whatsappService, 'off');
+  const view = render(<StrictMode><App /></StrictMode>);
+  await advance(10);
+  expect(bindCount()).toBe(0);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(appStartupManager.getState().authStatus).toBe(online ? 'online' : 'offline');
+  expect(appStartupManager.getState().isInitialized).toBe(true);
+  expect(screen.getByRole('button', { name: '退出登录' })).toBeTruthy();
+  expect(bindCount()).toBe(1);
+  expect(localStorage.getItem('wa-plus-auth-token')).toBe(online ? 'bound' : 'fixture-access');
+  await act(async () => { screen.getByText('Change locale').click(); });
+  await advance(10);
+  expect(init).toHaveBeenCalledTimes(1);
+  apiReady = true;
+  await advance(30_200);
+  expect(appStartupManager.getState().authStatus).toBe('online');
+  expect(localStorage.getItem('wa-plus-auth-token')).toBe('bound');
+  expect(bindCount()).toBe(online ? 1 : 2);
+  expect(requests.some(p => p.endsWith('/auth/identify'))).toBe(false);
+  expect(websocketService.connect).toHaveBeenCalledTimes(1);
+  expect(requests.some(p => p.endsWith('/billing/subscription'))).toBe(true);
+  expect(requests.some(p => p.endsWith('/auth/permissions'))).toBe(true);
+  view.unmount();
+  for (const [event, handler] of on.mock.calls) {
+    if (event === 'ready' || event === 'status-changed') expect(off).toHaveBeenCalledWith(event, handler);
+  }
+});
+
+it('accepts a late bridge event once and keeps an in-flight bind through a language switch', async () => {
+  apiReady = true;
+  whatsappService.handleStatusChange({ payload: { ready: false } } as any);
+  const view = render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(5);
+  expect(bindCount()).toBe(0);
+  await act(async () => {
+    whatsappService.handleStatusChange({ payload: { ready: true, user: seat } } as any);
+    whatsappService.handleStatusChange({ payload: { ready: true, user: seat } } as any);
+  });
+  await advance(5);
+  expect(bindCount()).toBe(1);
+  await act(async () => { screen.getByText('Change locale').click(); });
+  await advance(150);
+  expect(appStartupManager.getState().authStatus).toBe('online');
+  expect(bindCount()).toBe(1);
+  expect(websocketService.connect).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('cancels an offline retry on real panel unmount', async () => {
+  const view = render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  expect(bindCount()).toBe(1);
+  view.unmount();
+  apiReady = true;
+  await advance(31_000);
+  expect(bindCount()).toBe(1);
+  expect(websocketService.connect).not.toHaveBeenCalled();
+});
