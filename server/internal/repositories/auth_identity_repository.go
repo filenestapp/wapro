@@ -133,7 +133,7 @@ type AuthIdentityRepository interface {
 	// MoveUserToTenant moves the user from fromTenantID to toTenantID unless it is an account
 	// owner (AccountOwnerCondition) of another workspace; it writes only tenant_id and reports
 	// whether the row moved.
-	MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint) (bool, error)
+	MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint, policy *SeatMovePolicy) (bool, error)
 	// MarkAccountEmailVerified consumes a verify_email code and marks the account verified in one
 	// transaction. ErrCodeNotConsumable: the code was used, replaced or expired meanwhile;
 	// ErrLinkIdentityChanged: the account no longer has that email in that workspace.
@@ -782,7 +782,69 @@ func findAccountOwner(db *gorm.DB, tenantID uint) (*models.User, error) {
 	return &owner, nil
 }
 
-func (r *authIdentityRepository) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint) (bool, error) {
+// A nil policy preserves the existing path when verification is disabled.
+type SeatMovePolicy struct {
+	CredentialVersion uint
+	VerifiedLimit     int
+}
+
+var ErrDestinationFull = errors.New("destination has no available WhatsApp seat")
+
+func (r *authIdentityRepository) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint, policy *SeatMovePolicy) (bool, error) {
+	if policy != nil {
+		var moved bool
+		err := retryOnDeadlock(func() error {
+			moved = false
+			return r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
+				// Follow the bind path's users-before-tenant lock order. Read
+				// the owner and usage only after acquiring the destination.
+				lock := clause.Locking{Strength: "UPDATE"}
+				var current models.User
+				err := tx.Clauses(lock).Where("id = ? AND COALESCE(tenant_id,0) = ? AND credential_version = ? AND status = ?", userID, fromTenantID, policy.CredentialVersion, "active").Take(&current).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if fromTenantID != toTenantID && models.IsAccountOwner(&current) {
+					return nil
+				}
+				if err := lockSeatDestination(tx, toTenantID); err != nil {
+					return err
+				}
+				if fromTenantID == toTenantID {
+					moved = true
+					return nil
+				}
+				var consumes int64
+				if err := tx.Model(&models.User{}).Where("id = ? AND "+boundSeatCondition, userID).Count(&consumes).Error; err != nil {
+					return err
+				}
+				if consumes != 0 {
+					owner, err := findAccountOwner(tx, toTenantID)
+					if err != nil {
+						return err
+					}
+					limit := 1
+					if owner != nil && owner.EmailVerified && policy.VerifiedLimit > 0 {
+						limit = policy.VerifiedLimit
+					}
+					used, err := (&userRepository{db: tx}).CountBoundWhatsAppSeatsByTenant(ctx, toTenantID)
+					if err != nil {
+						return err
+					}
+					if used >= int64(limit) {
+						return ErrDestinationFull
+					}
+				}
+				res := tx.Model(&current).Update("tenant_id", toTenantID)
+				moved = res.RowsAffected == 1
+				return res.Error
+			}, r.gapLockTx())
+		})
+		return moved && err == nil, err
+	}
 	q := r.db.WithContext(ctx).Model(&models.User{}).Where("id = ? AND COALESCE(tenant_id, 0) = ?", userID, fromTenantID)
 	if fromTenantID != 0 && fromTenantID != toTenantID {
 		q = q.Where("NOT (" + AccountOwnerCondition + ")")

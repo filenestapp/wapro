@@ -17,7 +17,8 @@ import (
 
 // Exercise InnoDB locking only when explicitly given a disposable MySQL
 // server's Unix socket. Never read application configuration or use TCP.
-func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
+func newSeatDatabase(t *testing.T) *gorm.DB {
+	t.Helper()
 	socket := os.Getenv("WAPRO_TEST_MYSQL_SOCKET")
 	if socket == "" {
 		t.Skip("set WAPRO_TEST_MYSQL_SOCKET to a disposable MySQL socket")
@@ -52,6 +53,10 @@ func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
 	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
+	db := newSeatDatabase(t)
 	tenant := models.Tenant{Code: "test", IsActive: true}
 	if err := db.Create(&tenant).Error; err != nil {
 		t.Fatal(err)
@@ -120,7 +125,7 @@ func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
 	if err := db.Model(&paid).UpdateColumn("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err = auth.allocateWhatsAppSeat(ctx, &first, "8000@c.us", repositories.WhatsAppProfileUpdate{})
+	_, err := auth.allocateWhatsAppSeat(ctx, &first, "8000@c.us", repositories.WhatsAppProfileUpdate{})
 	if !errors.Is(err, ErrTenantInactive) {
 		t.Fatalf("deactivated mid-bind: %v", err)
 	}
@@ -131,4 +136,124 @@ type seatTestPlan struct{ BillingService }
 func (seatTestPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	// Deliberately stale usage. The allocating transaction must count for itself.
 	return &SubscriptionSnapshot{TenantID: tenantID, PlanCode: PlanCodeBusiness, EffectivePlanCode: PlanCodeBusiness, SeatLimit: 3}, nil
+}
+
+func TestDestinationSeatMySQL(t *testing.T) {
+	db := newSeatDatabase(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	users := repositories.NewUserRepository(db)
+	s := NewAuthService(users, repositories.NewTenantRepository(db), &authTestRoleRepo{}, uuid.NewString(), 0, 0, 0)
+	s.SetIdentityRepository(repositories.NewAuthIdentityRepository(db))
+	s.SetRequireVerifiedEmail(true)
+	s.SetBillingService(WithVerifiedEmailEntitlements(seatTestPlan{}, s))
+	workspace := func(code string, verified bool) (models.Tenant, models.User) {
+		w := models.Tenant{Code: code, ExternalID: code, IsActive: true}
+		if err := db.Create(&w).Error; err != nil {
+			t.Fatal(err)
+		}
+		u := models.User{TenantID: w.ID, Role: "owner", Status: "active", Email: code + "@example.test", ExternalID: "acct:" + code, EmailVerified: verified}
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+		return w, u
+	}
+	source, original := workspace("source", true)
+	member := func() models.User {
+		u := models.User{TenantID: source.ID, Role: "member", Status: "active", ExternalID: uuid.NewString() + "@c.us"}
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	move := func(u models.User, w models.Tenant) error {
+		_, err := s.BindToTenant(ctx, u.ID, w.Code)
+		return err
+	}
+	check := func(w models.Tenant, expected int64) {
+		got, err := users.CountBoundWhatsAppSeatsByTenant(ctx, w.ID)
+		if err != nil || got != expected {
+			t.Fatalf("seats %d, want %d: %v", got, expected, err)
+		}
+	}
+	free, _ := workspace("unverified", false)
+	a, b := member(), member()
+	if err := move(a, free); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(a, free); err != nil {
+		t.Fatal("idempotent move", err)
+	}
+	if err := move(b, free); !errors.Is(err, ErrSeatLimitReached) {
+		t.Fatalf("unverified destination admitted extra seat: %v", err)
+	}
+	if err := move(original, free); !errors.Is(err, ErrAccountOwnerCannotMove) {
+		t.Fatal("owner moved", err)
+	}
+	if row, err := users.FindByID(ctx, b.ID); err != nil || row.TenantID != source.ID {
+		t.Fatal("lost original membership")
+	}
+	race := func(one, two func() error) {
+		start := make(chan struct{})
+		result := make(chan error, 2)
+		for _, fn := range []func() error{one, two} {
+			go func(action func() error) { <-start; result <- action() }(fn)
+		}
+		close(start)
+		x, y := <-result, <-result
+		if x == nil {
+			x, y = y, x
+		}
+		if y != nil || !errors.Is(x, ErrSeatLimitReached) {
+			t.Fatalf("want exactly one refusal, got %v %v", x, y)
+		}
+	}
+	// A placeholder has no counted WhatsApp seat. A stale credential
+	// version and a disabled destination must never mutate membership.
+	placeholder := models.User{TenantID: source.ID, Role: "member", Status: "active", ExternalID: "acct:pending"}
+	if err := db.Create(&placeholder).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := move(placeholder, free); err != nil {
+		t.Fatal("placeholder", err)
+	}
+	check(free, 1)
+	if moved, err := s.identityRepo.MoveUserToTenant(ctx, b.ID, source.ID, free.ID, &repositories.SeatMovePolicy{CredentialVersion: b.CredentialVersion + 1, VerifiedLimit: 3}); err != nil || moved {
+		t.Fatal("stale move", err)
+	}
+	inactive, _ := workspace("inactive", true)
+	if err := db.Model(&inactive).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.identityRepo.MoveUserToTenant(ctx, b.ID, source.ID, inactive.ID, &repositories.SeatMovePolicy{CredentialVersion: b.CredentialVersion, VerifiedLimit: 3}); !errors.Is(err, repositories.ErrSeatTenantInactive) || moved {
+		t.Fatal("inactive workspace", err)
+	}
+	paid, _ := workspace("verified", true)
+	for i := 0; i < 2; i++ {
+		if err := move(member(), paid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, d := member(), member()
+	race(func() error { return move(c, paid) }, func() error { return move(d, paid) })
+	check(paid, 3)
+	dest, owner := workspace("contested", false)
+	race(func() error { return move(b, dest) }, func() error {
+		_, err := s.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: "5000@c.us"})
+		return err
+	})
+	check(dest, 1)
+	s.SetBillingService(failingSnapshotBilling{})
+	outage, _ := workspace("outage", true)
+	if err := move(member(), outage); err != nil {
+		t.Fatal(err)
+	}
+	if err := move(member(), outage); !errors.Is(err, ErrSeatLimitReached) {
+		t.Fatal("unknown capacity", err)
+	}
+	s.SetRequireVerifiedEmail(false)
+	if err := move(member(), free); err != nil {
+		t.Fatal("gate off", err)
+	}
+	check(free, 2)
 }

@@ -161,11 +161,13 @@ func (r *userRepository) ListByTenant(ctx context.Context, tenantID uint) ([]*mo
 	return users, nil
 }
 
+const boundSeatCondition = "status = 'active' AND external_id <> '' AND external_id NOT LIKE 'acct:%'"
+
 func (r *userRepository) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
 		Model(&models.User{}).
-		Where("tenant_id = ? AND status = ? AND external_id <> '' AND external_id NOT LIKE 'acct:%'", tenantID, "active").
+		Where("tenant_id = ? AND "+boundSeatCondition, tenantID).
 		Count(&count).Error
 	if err != nil {
 		return 0, err
@@ -180,18 +182,7 @@ func (r *userRepository) WithWhatsAppSeatLock(ctx context.Context, expected *mod
 	db := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
 	return retryOnDeadlock(func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
-			lock := clause.Locking{Strength: "UPDATE"}
-			var ids []uint
-			if err := tx.Model(&models.User{}).Clauses(lock).Where("tenant_id = ?", expected.TenantID).
-				Order("id").Pluck("id", &ids).Error; err != nil {
-				return err
-			}
-			var tenant models.Tenant
-			if err := tx.Clauses(lock).Select("id").Where("id = ? AND is_active = ?", expected.TenantID, true).
-				Take(&tenant).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrSeatTenantInactive
-				}
+			if err := lockSeatDestination(tx, expected.TenantID); err != nil {
 				return err
 			}
 			locked := &userRepository{db: tx}
@@ -209,4 +200,22 @@ func (r *userRepository) WithWhatsAppSeatLock(ctx context.Context, expected *mod
 			return allocate(locked, current, owner != nil && owner.EmailVerified)
 		})
 	})
+}
+
+func lockSeatDestination(tx *gorm.DB, tenantID uint) error {
+	lock := clause.Locking{Strength: "UPDATE"}
+	var ids []uint
+	if err := tx.Model(&models.User{}).Clauses(lock).Where("tenant_id = ?", tenantID).
+		Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	var tenant models.Tenant
+	if err := tx.Clauses(lock).Select("id").Where("id = ? AND is_active = ?", tenantID, true).
+		Take(&tenant).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrSeatTenantInactive
+		}
+		return err
+	}
+	return nil
 }
