@@ -820,62 +820,96 @@ func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req 
 		return nil, ErrTenantInactive
 	}
 
-	updateProfile := func(seat *models.User, claim string) (*SelfServeAuthResult, error) {
-		current, err := s.userRepo.UpdateWhatsAppProfile(ctx, seat, repositories.WhatsAppProfileUpdate{
-			DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
-			Locale: profileValue(req.Locale), ProfileImage: profileValue(req.ProfileImage),
-			ClaimExternalID: claim,
-		})
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrUserNotFound
-		}
-		if err != nil {
+	patch := repositories.WhatsAppProfileUpdate{
+		DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
+		Locale: profileValue(req.Locale), ProfileImage: profileValue(req.ProfileImage),
+	}
+	// An existing seat is a profile refresh, even when over quota.
+	seat := user
+	if user.ExternalID != extID {
+		seat, err = s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
-		return s.buildSelfServeAuthResult(ctx, current, tenant)
 	}
-
-	if user.ExternalID == extID {
-		return updateProfile(user, "")
+	if seat != nil {
+		seat, err = s.userRepo.UpdateWhatsAppProfile(ctx, seat, patch)
+	} else {
+		seat, err = s.allocateWhatsAppSeat(ctx, user, extID, patch)
 	}
-	existingSeat, findErr := s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID)
-	if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
-		return nil, findErr
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrUserNotFound
 	}
-	if existingSeat != nil {
-		return updateProfile(existingSeat, "")
-	}
-
-	// Check seat limit before binding a new WhatsApp number
-	if s.billingService != nil {
-		snapshot, snapErr := s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID)
-		if snapErr == nil && snapshot != nil {
-			if snapshot.SeatsUsed >= int64(snapshot.SeatLimit) {
-				return nil, ErrSeatLimitReached
-			}
-		}
-	}
-
-	// Case 2: Account placeholder (acct:...) claims its first WhatsApp seat directly
-	if strings.HasPrefix(user.ExternalID, "acct:") || user.ExternalID == "" {
-		return updateProfile(user, extID)
-	}
-
-	// Case 3: Multi-seat workspace user binds an additional WhatsApp account
-	seatUser := &models.User{
-		TenantID:     tenant.ID,
-		ExternalID:   extID,
-		Role:         "user",
-		DisplayName:  strings.TrimSpace(req.DisplayName),
-		Phone:        strings.TrimSpace(req.Phone),
-		Locale:       strings.TrimSpace(req.Locale),
-		ProfileImage: strings.TrimSpace(req.ProfileImage),
-		Status:       "active",
-	}
-	if err := s.userRepo.Create(ctx, seatUser); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	return s.buildSelfServeAuthResult(ctx, seatUser, tenant)
+	return s.buildSelfServeAuthResult(ctx, seat, tenant)
+}
+
+func (s *AuthService) allocateWhatsAppSeat(ctx context.Context, user *models.User, extID string, patch repositories.WhatsAppProfileUpdate) (*models.User, error) {
+	// The billing service uses its own connection. Fetch its informational
+	// plan limits outside the seat transaction, never while holding row locks.
+	var snapshot *SubscriptionSnapshot
+	if s.billingService != nil {
+		if current, err := s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID); err == nil {
+			snapshot = current
+		}
+	}
+	claim := func(repo repositories.UserRepository, current *models.User) (*models.User, error) {
+		if strings.HasPrefix(current.ExternalID, "acct:") || current.ExternalID == "" {
+			first := patch
+			first.ClaimExternalID = extID
+			return repo.UpdateWhatsAppProfile(ctx, current, first)
+		}
+		seat := &models.User{TenantID: current.TenantID, ExternalID: extID, Role: "user", Status: "active"}
+		patch.ApplyTo(seat)
+		return seat, repo.Create(ctx, seat)
+	}
+
+	if !s.RequireVerifiedEmail() {
+		if snapshot != nil && snapshot.SeatsUsed >= int64(snapshot.SeatLimit) {
+			return nil, ErrSeatLimitReached
+		}
+		return claim(s.userRepo, user)
+	}
+
+	var bound *models.User
+	err := s.userRepo.WithWhatsAppSeatLock(ctx, user, func(repo repositories.UserRepository, current *models.User, verified bool) error {
+		bound = nil
+		// A concurrent bind of the same identity must be idempotent.
+		existing, err := repo.FindByExternalIDAndTenant(ctx, extID, user.TenantID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if existing != nil {
+			bound, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)
+			return err
+		}
+
+		// See commercial contract sections 2 and 4.1. Paid limits remain
+		// visible in the snapshot, but only verification unlocks extra seats.
+		const freeSeatLimit = 1
+		limit := freeSeatLimit
+		if verified && snapshot != nil && !snapshot.EmailVerificationRequired && snapshot.SeatLimit > 0 {
+			limit = snapshot.SeatLimit
+		}
+		used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, user.TenantID)
+		if err != nil {
+			return err
+		}
+		if used >= int64(limit) {
+			return ErrSeatLimitReached
+		}
+		bound, err = claim(repo, current)
+		return err
+	})
+	if errors.Is(err, repositories.ErrSeatTenantInactive) {
+		return nil, ErrTenantInactive
+	}
+	if err != nil {
+		return nil, err
+	}
+	return bound, nil
 }
 
 // Binding leaves unspecified or blank profile values intact.
