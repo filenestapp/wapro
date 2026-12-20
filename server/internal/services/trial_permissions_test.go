@@ -705,37 +705,71 @@ func TestTrialPermissionsSessionSequence(t *testing.T) {
 	}
 }
 
-type failingBillingRepo struct{ *fakeBillingRepo }
-
-func (r failingBillingRepo) FindSubscriptionByTenantID(context.Context, uint) (*models.Subscription, error) {
-	return nil, errors.New("synthetic billing read failure")
+type unavailablePlan struct {
+	BillingService
+	snapshot *SubscriptionSnapshot
+	err      error
 }
 
-// Divergence D3: when the snapshot read fails and verification is not enforced (the default),
-// /auth/permissions returns role defaults without plan filtering. With enforcement on, the
-// wrapper fails closed to Free.
+func (b unavailablePlan) GetSubscriptionSnapshot(context.Context, uint) (*SubscriptionSnapshot, error) {
+	return b.snapshot, b.err
+}
+
+// No billing response can substitute a role's unfiltered catalog for the plan.
 func TestTrialPermissionsBillingReadFailure(t *testing.T) {
 	ctx := context.Background()
-	cfg := &config.Config{}
-	cfg.Security.JWTSecret = "issue-120-jwt-secret"
-	billing := NewBillingService(failingBillingRepo{newFakeBillingRepo()}, &fakeTenantRepo{tenants: map[uint]*models.Tenant{}}, &fakeUserRepo{}, &fakeStripeClient{}, cfg)
 	owner := &models.User{BaseModel: models.BaseModel{ID: 78}, TenantID: 6, Role: "owner", Status: "active"}
-	auth := newTrialAuth(t, billing, owner, &trialRoleRepo{})
+	paid, _ := (snapshotBilling{}).GetSubscriptionSnapshot(ctx, owner.TenantID)
+	other, _ := (snapshotBilling{}).GetSubscriptionSnapshot(ctx, owner.TenantID+1)
+	for name, billing := range map[string]BillingService{
+		"no service":          nil,
+		"read error":          failingSnapshotBilling{},
+		"no snapshot":         unavailablePlan{},
+		"error with data":     unavailablePlan{snapshot: paid, err: errors.New("incomplete read")},
+		"different workspace": unavailablePlan{snapshot: other},
+		"empty plan":          unavailablePlan{snapshot: &SubscriptionSnapshot{TenantID: owner.TenantID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			auth := newTrialAuth(t, billing, owner, &trialRoleRepo{})
+			for _, enforce := range []bool{false, true} {
+				auth.SetRequireVerifiedEmail(enforce)
+				got, err := auth.PermissionsForUser(ctx, owner.ID)
+				if err != nil || !reflect.DeepEqual(*got, FreeGuestPermissionSet()) {
+					t.Fatalf("verification %t: permissions must match Free, got %v, %v", enforce, got, err)
+				}
+			}
+			auth.SetRequireVerifiedEmail(false)
+			auth.SetBillingService(snapshotBilling{})
+			got, err := auth.PermissionsForUser(ctx, owner.ID)
+			if err != nil || !reflect.DeepEqual(got.Pages, paid.Pages) || !reflect.DeepEqual(got.Operations, paid.Operations) {
+				t.Fatalf("fresh paid plan must restore access: %v", err)
+			}
+		})
+	}
+}
 
-	open, err := auth.PermissionsForUser(ctx, owner.ID)
-	if err != nil {
-		t.Fatal(err)
+func TestTrialPermissionsFreeFallbackPreservesDenials(t *testing.T) {
+	ctx := context.Background()
+	roleID := uint(12)
+	role := &trialRoleRepo{perm: &models.WhatsAppRolePermission{RoleID: roleID,
+		PagesJSON:      `{"contacts":false,"plugins":true}`,
+		OperationsJSON: `{"contacts:create":false,"plugins:create":true}`}}
+	member := &models.User{BaseModel: models.BaseModel{ID: 79}, TenantID: 6, WhatsAppRoleID: &roleID, Role: "user", Status: "active"}
+	auth := newTrialAuth(t, failingSnapshotBilling{}, member, role)
+	want := FreeGuestPermissionSet()
+	want.Pages["contacts"] = false
+	want.Operations["contacts:create"] = false
+	for _, enforce := range []bool{false, true} {
+		auth.SetRequireVerifiedEmail(enforce)
+		got, err := auth.PermissionsForUser(ctx, member.ID)
+		if err != nil || !reflect.DeepEqual(*got, want) {
+			t.Fatalf("verification %t: expected restricted Free, got %v, %v", enforce, got, err)
+		}
 	}
-	if !open.Pages["credentials"] || !open.Pages["plugins"] || !open.Operations["plugins:create"] {
-		t.Errorf("D3 changed: unenforced billing failure now returns credentials=%v plugins=%v; update #120 report", open.Pages["credentials"], open.Pages["plugins"])
-	}
-
-	auth.SetRequireVerifiedEmail(true)
-	closed, err := auth.PermissionsForUser(ctx, owner.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := allowedTabs(closed.Pages); !reflect.DeepEqual(got, trialFreeTabs) {
-		t.Errorf("enforced billing failure: tabs %v, want Free", got)
+	member.TenantID = 0
+	auth.SetBillingService(snapshotBilling{})
+	guest, err := auth.PermissionsForUser(ctx, member.ID)
+	if err != nil || !reflect.DeepEqual(*guest, FreeGuestPermissionSet()) {
+		t.Fatalf("guest must keep the server Free defaults: %v, %v", guest, err)
 	}
 }

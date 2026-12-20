@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
@@ -107,6 +108,7 @@ func TestPermissionsForUserWithoutWhatsAppRoleIgnoresLegacyPermissions(t *testin
 		&authTestUserRepo{
 			user: &models.User{
 				BaseModel:   models.BaseModel{ID: 10},
+				TenantID:    7,
 				Role:        "user",
 				Status:      "active",
 				Permissions: `{"analytics":false,"users":false}`,
@@ -120,6 +122,8 @@ func TestPermissionsForUserWithoutWhatsAppRoleIgnoresLegacyPermissions(t *testin
 		0,
 	)
 
+	// A known Pro plan permits reporting even without an assigned role.
+	auth.SetBillingService(snapshotBilling{})
 	permissions, err := auth.PermissionsForUser(context.Background(), 10)
 	if err != nil {
 		t.Fatalf("PermissionsForUser returned error: %v", err)
@@ -404,5 +408,34 @@ func TestIdentifyRefreshIsScopedToUnboundProfile(t *testing.T) {
 	}
 	if second.User.ID != first.User.ID || second.User.ProfileImage != "" || second.User.DisplayName != "Changed" || users.users[bound.ID].DisplayName != "Bound" {
 		t.Fatal("explicit legacy clears must only affect the unbound profile")
+	}
+}
+
+func TestAuthBillingOutageLoginAndSeatRebind(t *testing.T) {
+	ctx := context.Background()
+	password := []byte("synthetic-password")
+	hash, err := bcrypt.GenerateFromPassword(password, bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verified := range []bool{true, false} {
+		for _, enforce := range []bool{false, true} {
+			owner := &models.User{BaseModel: models.BaseModel{ID: 18}, TenantID: 6, Role: "owner", Status: "active",
+				Email: "owner@example.invalid", Password: string(hash), ExternalID: "seat@c.us", EmailVerified: verified}
+			f := newAuthFixture(t, false, owner)
+			f.svc.SetRequireVerifiedEmail(enforce)
+			f.svc.SetBillingService(WithVerifiedEmailEntitlements(failingSnapshotBilling{}, f.svc))
+			check := func(r *SelfServeAuthResult, err error) {
+				t.Helper()
+				if err != nil || r == nil || r.Permissions == nil || !reflect.DeepEqual(*r.Permissions, FreeGuestPermissionSet()) {
+					t.Fatalf("verified=%t enforcement=%t: expected a successful Free-only response, error %v", verified, enforce, err)
+				}
+				if r.Subscription != nil && (r.Subscription.EffectivePlanCode != PlanCodeFree || r.Subscription.EntitlementToken != "") {
+					t.Fatal("unexpected entitlement during an outage")
+				}
+			}
+			check(f.svc.LoginWithEmail(ctx, owner.Email, string(password)))
+			check(f.svc.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: owner.ExternalID}))
+		}
 	}
 }
