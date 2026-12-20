@@ -428,7 +428,11 @@ func TestAccountTransferProtectedEditorSchemas(t *testing.T) {
 			}
 		}
 	}
-	security := paths["/admin/change-password"].(gin.H)["post"].(gin.H)["security"].([]gin.H)
+	password := paths["/admin/change-password"].(gin.H)["post"].(gin.H)
+	if password["responses"].(gin.H)["409"] == nil {
+		t.Fatal("missing password conflict response")
+	}
+	security := password["security"].([]gin.H)
 	if len(security) != 1 || security[0]["BearerAuth"] == nil {
 		t.Fatal("password changes require a signed-in administrator")
 	}

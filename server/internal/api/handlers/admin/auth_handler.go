@@ -118,6 +118,9 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	err := h.adminService.ChangePassword(c.Request.Context(), user.ID, req)
+	if writeAdminEditConflict(c, err) {
+		return
+	}
 	if err != nil {
 		switch err {
 		case services.ErrInvalidCredentials:

@@ -176,6 +176,12 @@ func TestAccountTransferRoutesMySQL(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("password change status %d, expected %d", rec.Code, want)
 		}
+		if want == http.StatusConflict {
+			var result struct{ Code int }
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Code != want {
+				t.Fatal("expected a numeric password conflict response")
+			}
+		}
 	}
 	fresh := uuid.NewString()
 	changePassword("ApiKey "+rawKey, password, fresh, 403)
@@ -190,7 +196,30 @@ func TestAccountTransferRoutesMySQL(t *testing.T) {
 	call("send-code", "session", "", 200, "current")
 	call("send-code", "session", "", 429, "")
 	call("send-code", "session", codeFor(owner.Email), 200, "new")
-	call("confirm", "session", codeFor("new@example.test"), 200, "complete")
+	// Finish a real transfer after the current password was verified but
+	// before its conditional replacement reaches MySQL. The winning reset
+	// must invalidate both the stale update and the previous credentials.
+	proofForTransfer := codeFor("new@example.test")
+	raced := false
+	if err := db.Callback().Update().Before("gorm:update").Register("test:transfer_before_password_write", func(tx *gorm.DB) {
+		if raced || tx.Statement.Table != "admin_users" {
+			return
+		}
+		fields, ok := tx.Statement.Dest.(map[string]any)
+		if !ok || fields["password_hash"] == nil {
+			return
+		}
+		raced = true
+		call("confirm", "session", proofForTransfer, 200, "complete")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	losing := uuid.NewString()
+	changePassword(token, fresh, losing, http.StatusConflict)
+	var current models.AdminUser
+	if !raced || db.First(&current, admin.ID).Error != nil || current.Email != "new@example.test" || current.CheckPassword(fresh) || current.CheckPassword(losing) {
+		t.Fatal("a stale password write affected the recovered account")
+	}
 	call("send-code", "session", "", 401, "")
 	call("send-code", "key", "", 401, "")
 
