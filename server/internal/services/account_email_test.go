@@ -31,7 +31,7 @@ func (r *memIdentityRepo) FindAccountOwner(ctx context.Context, tenantID uint) (
 	return &cp, nil
 }
 
-func (r *memIdentityRepo) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint) (bool, error) {
+func (r *memIdentityRepo) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint, _ *repositories.SeatMovePolicy) (bool, error) {
 	u := r.users.users[userID]
 	if u == nil || u.TenantID != fromTenantID {
 		return false, nil

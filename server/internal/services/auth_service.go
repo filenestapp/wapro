@@ -888,10 +888,9 @@ func (s *AuthService) allocateWhatsAppSeat(ctx context.Context, user *models.Use
 
 		// See commercial contract sections 2 and 4.1. Paid limits remain
 		// visible in the snapshot, but only verification unlocks extra seats.
-		const freeSeatLimit = 1
-		limit := freeSeatLimit
-		if verified && snapshot != nil && !snapshot.EmailVerificationRequired && snapshot.SeatLimit > 0 {
-			limit = snapshot.SeatLimit
+		limit := 1
+		if verified {
+			limit = verifiedSeatLimit(snapshot)
 		}
 		used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, user.TenantID)
 		if err != nil {
@@ -1008,9 +1007,17 @@ func (s *AuthService) RefreshUserPermissions(userID uint) (map[string]bool, erro
 // ErrAccountOwnerCannotMove is returned when an account owner tries to join another workspace.
 var ErrAccountOwnerCannotMove = errors.New("account owner cannot join another workspace")
 
-// BindToTenant 将用户绑定到租户
+// verifiedSeatLimit returns the usable plan allowance for a verified
+// destination. Missing billing data retains only the Free first seat.
+func verifiedSeatLimit(snapshot *SubscriptionSnapshot) int {
+	if snapshot != nil && !snapshot.EmailVerificationRequired && snapshot.SeatLimit > 0 {
+		return snapshot.SeatLimit
+	}
+	return 1
+}
+
+// BindToTenant joins an active workspace by code.
 func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode string) (*IdentifyUserResult, error) {
-	// 查找租户
 	tenant, err := s.tenantRepo.FindByCode(ctx, tenantCode)
 	if err != nil {
 		return nil, errors.New("tenant not found")
@@ -1019,7 +1026,6 @@ func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode 
 		return nil, errors.New("tenant is inactive")
 	}
 
-	// 查找用户
 	user, err := s.userRepo.FindByID(ctx, userID)
 	if err != nil {
 		return nil, errors.New("user not found")
@@ -1030,11 +1036,30 @@ func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode 
 		return nil, ErrAccountOwnerCannotMove
 	}
 
-	// 更新用户的租户ID
+	// Resolve plan metadata outside the allocation transaction.
+	var policy *repositories.SeatMovePolicy
+	if s.RequireVerifiedEmail() {
+		if s.identityRepo == nil {
+			return nil, errors.New("workspace move requires identity storage")
+		}
+		var snapshot *SubscriptionSnapshot
+		if s.billingService != nil && user.TenantID != tenant.ID {
+			if current, err := s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID); err == nil && current != nil && current.TenantID == tenant.ID {
+				snapshot = current
+			}
+		}
+		policy = &repositories.SeatMovePolicy{CredentialVersion: user.CredentialVersion, VerifiedLimit: verifiedSeatLimit(snapshot)}
+	}
 	if s.identityRepo != nil {
 		// Conditional write of tenant_id only, so the owner rule holds against concurrent changes
 		// and no other column is overwritten from this read.
-		moved, err := s.identityRepo.MoveUserToTenant(ctx, user.ID, user.TenantID, tenant.ID)
+		moved, err := s.identityRepo.MoveUserToTenant(ctx, user.ID, user.TenantID, tenant.ID, policy)
+		if errors.Is(err, repositories.ErrDestinationFull) {
+			return nil, ErrSeatLimitReached
+		}
+		if errors.Is(err, repositories.ErrSeatTenantInactive) {
+			return nil, ErrTenantInactive
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1052,7 +1077,6 @@ func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode 
 		}
 	}
 
-	// 生成新的 access token 和 refresh token
 	token, expiresAt, err := s.GenerateTokenWithExpiry(user.ID, tenant.ID)
 	if err != nil {
 		return nil, err

@@ -294,6 +294,10 @@ func (h *AuthHandler) BindToTenant(c *gin.Context) {
 	}
 
 	result, err := h.auth.BindToTenant(c.Request.Context(), user.ID, payload.TenantCode)
+	if errors.Is(err, services.ErrSeatLimitReached) {
+		c.JSON(http.StatusPaymentRequired, gin.H{"code": "SEAT_LIMIT_REACHED", "message": "The destination workspace has reached its WhatsApp seat limit."})
+		return
+	}
 	if errors.Is(err, services.ErrAccountOwnerCannotMove) {
 		response.Error(c, http.StatusConflict, http.StatusConflict, "An account owner cannot join another workspace")
 		return
