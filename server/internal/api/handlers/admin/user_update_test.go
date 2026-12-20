@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -20,7 +23,20 @@ import (
 
 const ownerRowEmail = "owner@wapro.test"
 
-func userEditor(t *testing.T, admin *models.AdminUser) (*gin.Engine, sqlmock.Sqlmock, func()) {
+func editorRow(tenant uint, role, email, name string) *sqlmock.Rows {
+	return sqlmock.NewRows([]string{"id", "tenant_id", "external_id", "email", "email_verified", "role", "display_name", "whats_app_role_id"}).
+		AddRow(7, tenant, "acct:abc", email, true, role, name, 11)
+}
+
+func ownerRow() *sqlmock.Rows {
+	return editorRow(3, "owner", ownerRowEmail, "Owner")
+}
+
+func memberRow() *sqlmock.Rows {
+	return editorRow(3, "member", ownerRowEmail, "Member")
+}
+
+func userEditor(t *testing.T, admin *models.AdminUser, initial *sqlmock.Rows) (*gin.Engine, sqlmock.Sqlmock) {
 	t.Helper()
 	sqlDB, mock, err := sqlmock.New()
 	if err != nil {
@@ -30,19 +46,31 @@ func userEditor(t *testing.T, admin *models.AdminUser) (*gin.Engine, sqlmock.Sql
 	if err != nil {
 		t.Fatalf("gorm: %v", err)
 	}
-	mock.ExpectQuery("SELECT \\* FROM `users` WHERE id = \\?").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "external_id", "email", "email_verified", "role", "display_name"}).
-			AddRow(7, 3, "acct:abc", ownerRowEmail, true, "owner", "Owner"))
+	t.Cleanup(func() {
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+		sqlDB.Close()
+	})
+	if initial != nil {
+		if admin.IsSuperAdmin {
+			mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `users` WHERE id = ? ORDER BY")).
+				WithArgs(7, 1).WillReturnRows(initial)
+		} else {
+			mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `users`"+scopedUserWhere)).
+				WithArgs(7, 3, 1).WillReturnRows(initial)
+		}
+	}
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	h := NewAdminUsersHandler(db, nil)
+	h := NewAdminUsersHandler(db, i18n.NewManager("en"))
 	setAdmin := func(c *gin.Context) {
 		c.Set(string(middleware.AdminUserContextKey), admin)
 		c.Next()
 	}
 	r.PUT("/admin/users/:id", setAdmin, h.Update)
 	r.DELETE("/admin/users/:id", setAdmin, h.Delete)
-	return r, mock, func() { sqlDB.Close() }
+	return r, mock
 }
 
 func send(r *gin.Engine, method, body string) *httptest.ResponseRecorder {
@@ -56,20 +84,21 @@ func expectEmailUniqueness(mock sqlmock.Sqlmock) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 }
 
-func expectLockedEmail(mock sqlmock.Sqlmock, email string) {
-	mock.ExpectQuery("SELECT `id`,`email` FROM `users` WHERE id = \\? .*FOR UPDATE").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "email"}).AddRow(7, email))
+func expectLockedUser(mock sqlmock.Sqlmock, rows *sqlmock.Rows) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `users` WHERE id = ? AND tenant_id = ? LIMIT ? FOR UPDATE")).
+		WithArgs(7, 3, 1).WillReturnRows(rows)
 }
+
+const scopedUserWhere = " WHERE id = ? AND tenant_id = ?"
 
 func TestUserUpdateNewEmailClearsVerification(t *testing.T) {
 	tenant := uint(3)
-	r, mock, done := userEditor(t, &models.AdminUser{TenantID: &tenant})
-	defer done()
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
+	expectLockedUser(mock, ownerRow())
 	expectEmailUniqueness(mock)
-	mock.ExpectBegin()
-	expectLockedEmail(mock, ownerRowEmail)
-	mock.ExpectExec("UPDATE `users` SET `email`=\\?,`email_verified`=\\?,`updated_at`=\\? WHERE id = \\?").
-		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
+		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM `email_verification_codes` WHERE purpose = \\? AND email LIKE \\?").
 		WithArgs("verify_email", "acct:3:7:%").
@@ -78,25 +107,16 @@ func TestUserUpdateNewEmailClearsVerification(t *testing.T) {
 	if w := send(r, http.MethodPut, `{"email":"new@wapro.test"}`); w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestUserUpdateRefusesAConcurrentEmailChange(t *testing.T) {
 	tenant := uint(3)
-	r, mock, done := userEditor(t, &models.AdminUser{TenantID: &tenant})
-	defer done()
-	expectEmailUniqueness(mock)
-	mock.ExpectBegin()
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
 	// Another edit changed the address (to one MySQL's collation would call equal).
-	expectLockedEmail(mock, "ówner@wapro.test")
+	expectLockedUser(mock, editorRow(3, "owner", "ówner@wapro.test", "Owner"))
 	mock.ExpectRollback()
 	if w := send(r, http.MethodPut, `{"email":"Owner@WAPro.test"}`); w.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d %s", w.Code, w.Body.String())
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -104,20 +124,15 @@ func TestUserUpdateWritesOnlyChangedColumns(t *testing.T) {
 	// A case-only change keeps the verification and revokes nothing, and the untouched
 	// email_verified column is not written back from the stale snapshot.
 	tenant := uint(3)
-	r, mock, done := userEditor(t, &models.AdminUser{TenantID: &tenant})
-	defer done()
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
+	expectLockedUser(mock, ownerRow())
 	expectEmailUniqueness(mock)
-	mock.ExpectBegin()
-	expectLockedEmail(mock, ownerRowEmail)
-	mock.ExpectExec("UPDATE `users` SET `display_name`=\\?,`email`=\\?,`updated_at`=\\? WHERE id = \\?").
-		WithArgs("Renamed", "Owner@WAPro.test", sqlmock.AnyArg(), 7).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `display_name`=?,`email`=?,`updated_at`=?"+scopedUserWhere)).
+		WithArgs("Renamed", "Owner@WAPro.test", sqlmock.AnyArg(), 7, 3).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	if w := send(r, http.MethodPut, `{"displayName":"Renamed","email":"Owner@WAPro.test"}`); w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -127,24 +142,190 @@ func TestWorkspaceAdminCannotRemoveTheAccountOwner(t *testing.T) {
 		"demote": {http.MethodPut, `{"role":"member"}`},
 		"admin":  {http.MethodPut, `{"role":"admin"}`},
 		"delete": {http.MethodDelete, ``},
+		"move":   {http.MethodPut, `{"tenantId":8}`},
 	} {
-		r, mock, done := userEditor(t, &models.AdminUser{TenantID: &tenant})
-		if w := send(r, tc.method, tc.body); w.Code != http.StatusConflict {
-			t.Fatalf("%s: expected 409, got %d %s", name, w.Code, w.Body.String())
+		r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
+		expectLockedUser(mock, ownerRow())
+		mock.ExpectRollback()
+		if w := send(r, tc.method, tc.body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountOwnerProtected.Error()) {
+			t.Fatalf("%s: expected owner protection, got %d %s", name, w.Code, w.Body.String())
 		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		done()
 	}
+}
 
-	// A platform admin can (recovery).
-	r, mock, done := userEditor(t, &models.AdminUser{IsSuperAdmin: true})
-	defer done()
-	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `users` SET `role`=\\?").WillReturnResult(sqlmock.NewResult(0, 1))
+func TestUserEditorRejectsStaleSnapshots(t *testing.T) {
+	tenant := uint(3)
+	workspace := &models.AdminUser{TenantID: &tenant}
+	platform := &models.AdminUser{IsSuperAdmin: true}
+	for _, tc := range []struct {
+		name, method, body string
+		admin              *models.AdminUser
+		locked             *sqlmock.Rows
+	}{
+		{"profile changed", http.MethodPut, `{"displayName":"Edit"}`, workspace, editorRow(3, "member", ownerRowEmail, "Other edit")},
+		{"role changed", http.MethodPut, `{"role":"admin"}`, workspace, editorRow(3, "owner", ownerRowEmail, "Member")},
+		{"owner promoted before delete", http.MethodDelete, "", workspace, editorRow(3, "owner", ownerRowEmail, "Member")},
+		{"email changed before role edit", http.MethodPut, `{"role":"admin"}`, workspace, editorRow(3, "member", "private@wapro.test", "Member")},
+		{"moved before edit", http.MethodPut, `{"phone":"123"}`, workspace, editorRow(9, "owner", "private@wapro.test", "Private")},
+		{"moved before delete", http.MethodDelete, "", workspace, editorRow(9, "owner", "private@wapro.test", "Private")},
+		{"vanished before update", http.MethodPut, `{"status":"inactive"}`, workspace, sqlmock.NewRows([]string{"id"})},
+		{"vanished before delete", http.MethodDelete, "", workspace, sqlmock.NewRows([]string{"id"})},
+		{"platform stale move", http.MethodPut, `{"tenantId":8}`, platform, editorRow(9, "member", ownerRowEmail, "Member")},
+		{"platform stale delete", http.MethodDelete, "", platform, editorRow(3, "admin", ownerRowEmail, "Member")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mock := userEditor(t, tc.admin, memberRow())
+			expectLockedUser(mock, tc.locked)
+			mock.ExpectRollback()
+			w := send(r, tc.method, tc.body)
+			if w.Code != http.StatusConflict || w.Body.String() != `{"code":409,"data":null,"message":"The user changed while saving. Reload and try again"}` {
+				t.Fatalf("expected a generic conflict, got %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func expectDestinationTenant(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `tenants` WHERE id = ?")).
+		WithArgs(8, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(8))
+}
+
+func TestUserEditorScopedWrites(t *testing.T) {
+	tenant := uint(3)
+	workspace := &models.AdminUser{TenantID: &tenant}
+	platform := &models.AdminUser{IsSuperAdmin: true}
+	for _, tc := range []struct {
+		name, body, column string
+		value              any
+		admin              *models.AdminUser
+		row                func() *sqlmock.Rows
+	}{
+		{"profile", `{"displayName":"Renamed"}`, "display_name", "Renamed", workspace, ownerRow},
+		{"role", `{"role":"admin"}`, "role", "admin", workspace, memberRow},
+		{"platform demotion", `{"role":"member"}`, "role", "member", platform, ownerRow},
+		{"platform move", `{"tenantId":8}`, "tenant_id", 8, platform, ownerRow},
+		{"member delete", "", "", nil, workspace, memberRow},
+		{"platform owner delete", "", "", nil, platform, ownerRow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mock := userEditor(t, tc.admin, tc.row())
+			expectLockedUser(mock, tc.row())
+			if tc.column == "tenant_id" {
+				expectDestinationTenant(mock)
+			}
+			method := http.MethodPut
+			if tc.body == "" {
+				method = http.MethodDelete
+				mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `users`"+scopedUserWhere)).
+					WithArgs(7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
+			} else {
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `"+tc.column+"`=?,`updated_at`=?"+scopedUserWhere)).
+					WithArgs(tc.value, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			mock.ExpectCommit()
+			if w := send(r, method, tc.body); w.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUserEditorValidation(t *testing.T) {
+	tenant := uint(3)
+	for _, tc := range []struct {
+		name, method, body string
+		initial            *sqlmock.Rows
+		status             int
+	}{
+		{"invalid email", http.MethodPut, `{"email":"invalid"}`, nil, http.StatusBadRequest},
+		{"unavailable on update", http.MethodPut, `{"role":"admin"}`, sqlmock.NewRows([]string{"id"}), http.StatusNotFound},
+		{"unavailable on delete", http.MethodDelete, "", sqlmock.NewRows([]string{"id"}), http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := userEditor(t, &models.AdminUser{TenantID: &tenant}, tc.initial)
+			if w := send(r, tc.method, tc.body); w.Code != tc.status {
+				t.Fatalf("expected %d, got %d %s", tc.status, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUserUpdateValidationUnderLock(t *testing.T) {
+	tenant := uint(3)
+	workspace := &models.AdminUser{TenantID: &tenant}
+	for _, tc := range []struct {
+		name, body string
+		admin      *models.AdminUser
+		query      string
+		rows       *sqlmock.Rows
+		status     int
+	}{
+		{"invalid destination", `{"tenantId":0}`, workspace, "", nil, http.StatusBadRequest},
+		{"forbidden move", `{"tenantId":8,"email":"new@wapro.test"}`, workspace, "", nil, http.StatusForbidden},
+		{"missing destination", `{"tenantId":8}`, &models.AdminUser{IsSuperAdmin: true},
+			"SELECT * FROM `tenants` WHERE id = ?", sqlmock.NewRows([]string{"id"}), http.StatusBadRequest},
+		{"duplicate email", `{"email":"new@wapro.test"}`, workspace,
+			"SELECT * FROM `users` WHERE email = ? AND tenant_id = ? AND id != ?", sqlmock.NewRows([]string{"id"}).AddRow(8), http.StatusConflict},
+		{"duplicate external ID", `{"externalId":"acct:other"}`, workspace,
+			"SELECT * FROM `users` WHERE external_id = ? AND tenant_id = ? AND id != ?", sqlmock.NewRows([]string{"id"}).AddRow(8), http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mock := userEditor(t, tc.admin, memberRow())
+			expectLockedUser(mock, memberRow())
+			if tc.query != "" {
+				mock.ExpectQuery(regexp.QuoteMeta(tc.query)).WillReturnRows(tc.rows)
+			}
+			mock.ExpectRollback()
+			if w := send(r, http.MethodPut, tc.body); w.Code != tc.status {
+				t.Fatalf("expected %d, got %d %s", tc.status, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUserEditorNoOpStillChecksSnapshot(t *testing.T) {
+	tenant := uint(3)
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
+	expectLockedUser(mock, memberRow())
 	mock.ExpectCommit()
 	if w := send(r, http.MethodPut, `{"role":"member"}`); w.Code != http.StatusOK {
-		t.Fatalf("platform admin: expected 200, got %d %s", w.Code, w.Body.String())
+		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUserEditorZeroRowsAffected(t *testing.T) {
+	tenant := uint(3)
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
+			expectLockedUser(mock, memberRow())
+			body := ""
+			if method == http.MethodPut {
+				body = `{"role":"admin"}`
+				mock.ExpectExec("UPDATE `users`").WillReturnResult(sqlmock.NewResult(0, 0))
+			} else {
+				mock.ExpectExec("DELETE FROM `users`").WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+			mock.ExpectRollback()
+			if w := send(r, method, body); w.Code != http.StatusConflict {
+				t.Fatalf("expected 409, got %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUserUpdateRollsBackWhenRevocationFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	tenant := uint(3)
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
+	expectLockedUser(mock, ownerRow())
+	expectEmailUniqueness(mock)
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
+		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `email_verification_codes` WHERE purpose = ? AND email LIKE ?")).
+		WithArgs("verify_email", "acct:3:7:%").WillReturnError(errors.New("synthetic revocation failure"))
+	mock.ExpectRollback()
+	if w := send(r, http.MethodPut, `{"email":"new@wapro.test"}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d %s", w.Code, w.Body.String())
 	}
 }
