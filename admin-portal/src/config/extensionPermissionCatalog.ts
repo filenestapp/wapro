@@ -65,6 +65,7 @@ export const extensionPermissionModules: ExtensionPermissionModule[] = [
       { key: 'knowledge-base', label: 'Knowledge Base', description: 'Open knowledge base.', module: 'smart' },
       { key: 'todolist', label: 'Todo List', description: 'Open todo list.', module: 'smart' },
       { key: 'workflow', label: 'Workflows', description: 'Open workflow automation.', module: 'smart' },
+      { key: 'message-forwarding', label: 'Auto-forward', description: 'Open Auto-forward rules.', module: 'smart' },
       { key: 'ai-analysis', label: 'AI Analysis', description: 'Open AI analysis tools.', module: 'smart' },
     ],
     operations: [
@@ -77,6 +78,7 @@ export const extensionPermissionModules: ExtensionPermissionModule[] = [
       { key: 'workflow:create', label: 'Create Workflow', description: 'Create workflows.', module: 'smart' },
       { key: 'workflow:update', label: 'Update Workflow', description: 'Update workflows.', module: 'smart' },
       { key: 'workflow:delete', label: 'Delete Workflow', description: 'Delete workflows.', module: 'smart' },
+      { key: 'message-forwarding:update', label: 'Manage Auto-forward', description: 'Create, edit, enable or delete Auto-forward rules.', module: 'smart' },
       { key: 'ai-analysis:run', label: 'Run AI Analysis', description: 'Run AI analysis on conversations.', module: 'smart' },
     ],
   },
@@ -119,3 +121,23 @@ export const defaultExtensionPages = Object.fromEntries(
 export const defaultExtensionOperations = Object.fromEntries(
   extensionPermissionModules.flatMap(module => module.operations.map(operation => [operation.key, true])),
 ) as Record<string, boolean>;
+
+// Catalog keys that a saved role grants only by an explicit true. Auto-forward joined the role
+// catalog after roles had been saved without it (#131), so a saved role that lacks these keys is
+// shown and saved as denied, matching the server. With no saved map, every key keeps its default.
+export const optInExtensionPageKeys = ['message-forwarding'];
+export const optInExtensionOperationKeys = ['message-forwarding:update'];
+
+export function resolveRolePermissionMap(
+  stored: Record<string, boolean> | null | undefined,
+  defaults: Record<string, boolean>,
+  optInKeys: string[],
+): Record<string, boolean> {
+  const resolved = { ...defaults };
+  if (stored) {
+    optInKeys.forEach(key => {
+      resolved[key] = false;
+    });
+  }
+  return { ...resolved, ...(stored || {}) };
+}

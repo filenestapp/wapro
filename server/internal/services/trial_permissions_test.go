@@ -430,39 +430,212 @@ func TestTrialPermissionsRestrictedRoleIntersection(t *testing.T) {
 	}
 }
 
-// Divergence D2: message-forwarding is not in the role page catalog, so a role saved from that
-// catalog cannot deny Auto-forward. The plan alone decides it for restricted members.
-func TestTrialPermissionsRoleCatalogOmitsAutoForward(t *testing.T) {
+// D2 (resolved by #131): Auto-forward is in the role catalog. The page and its operation are
+// denied independently, a locked role keeps no forwarding access, a full role keeps what the
+// plan allows, and a stored role map saved before the keys existed must opt in explicitly.
+func TestTrialPermissionsRoleCatalogControlsAutoForward(t *testing.T) {
+	ctx := context.Background()
+	f := newTrialFixture(t)
+	future := f.now.Add(10 * 24 * time.Hour)
+	// Tenant IDs: 1 Free, 2 Pro trial, 3 paid Pro, 4 expired trial, 7 Business, 8 Business trial.
+	f.seed(2, PlanCodePro, "trialing", timePtr(future), nil)
+	f.seed(3, PlanCodePro, "active", nil, timePtr(future))
+	f.seed(4, PlanCodePro, "trialing", timePtr(f.now.Add(-time.Hour)), nil)
+	f.seed(7, PlanCodeBusiness, "active", nil, timePtr(future))
+	f.seed(8, PlanCodeBusiness, "trialing", timePtr(future), nil)
+
+	const page, op = "message-forwarding", "message-forwarding:update"
+	if !defaultExtensionPages()[page] || !defaultExtensionOperations()[op] {
+		t.Fatalf("role catalog must offer %s and %s", page, op)
+	}
+
+	catalog := func(value bool, drop ...string) (map[string]bool, map[string]bool) {
+		pages, ops := map[string]bool{}, map[string]bool{}
+		for k := range defaultExtensionPages() {
+			pages[k] = value
+		}
+		for k := range defaultExtensionOperations() {
+			ops[k] = value
+		}
+		for _, k := range drop {
+			delete(pages, k)
+			delete(ops, k)
+		}
+		return pages, ops
+	}
+	stored := func(pages, ops map[string]bool) *trialRoleRepo {
+		// Legacy columns all allowed: they only matter when no operations map is stored.
+		perm := &models.WhatsAppRolePermission{RoleID: 50, SmartReply: true, Translate: true, Screenshot: true, QuickReply: true, MessageFunctions: true}
+		if pages != nil {
+			perm.PagesJSON = mustJSON(t, pages)
+		}
+		if ops != nil {
+			perm.OperationsJSON = mustJSON(t, ops)
+		}
+		return &trialRoleRepo{perm: perm}
+	}
+
+	fullPages, fullOps := catalog(true)
+	lockedPages, lockedOps := catalog(false)
+	legacyFullPages, legacyFullOps := catalog(true, page, op)
+	legacyLockedPages, legacyLockedOps := catalog(false, page, op)
+	pageDeniedPages, pageDeniedOps := catalog(true)
+	pageDeniedPages[page] = false
+	opDeniedPages, opDeniedOps := catalog(true)
+	opDeniedOps[op] = false
+
+	type want int
+	const (
+		plan   want = iota // follows the plan
+		denied             // denied on every plan
+	)
+	cases := []struct {
+		name         string
+		role         *trialRoleRepo // nil: no WhatsApp role assigned
+		owner        bool
+		page, op     want
+		othersByPlan bool // every other key equals the plan
+		nothingElse  bool // every other key denied
+	}{
+		{name: "owner without role", owner: true, page: plan, op: plan, othersByPlan: true},
+		{name: "member without role", page: plan, op: plan, othersByPlan: true},
+		{name: "role without stored permissions", role: &trialRoleRepo{err: errors.New("record not found")}, page: plan, op: plan, othersByPlan: true},
+		{name: "full role", role: stored(fullPages, fullOps), page: plan, op: plan, othersByPlan: true},
+		{name: "locked role", role: stored(lockedPages, lockedOps), page: denied, op: denied, nothingElse: true},
+		{name: "page denied only", role: stored(pageDeniedPages, pageDeniedOps), page: denied, op: plan, othersByPlan: true},
+		{name: "operation denied only", role: stored(opDeniedPages, opDeniedOps), page: plan, op: denied, othersByPlan: true},
+		{name: "legacy full role without forwarding keys", role: stored(legacyFullPages, legacyFullOps), page: denied, op: denied, othersByPlan: true},
+		{name: "legacy locked role without forwarding keys", role: stored(legacyLockedPages, legacyLockedOps), page: denied, op: denied, nothingElse: true},
+		{name: "legacy row without stored maps", role: stored(nil, nil), page: denied, op: denied, othersByPlan: true},
+	}
+
+	for _, tenant := range []uint{1, 2, 3, 4, 7, 8} {
+		planSnap, err := f.svc.GetSubscriptionSnapshot(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if business := tenant == 7 || tenant == 8; business && (!planSnap.Pages[page] || !planSnap.Operations[op]) {
+			t.Fatalf("tenant %d: Business plan must grant Auto-forward", tenant)
+		}
+		if free := tenant == 1 || tenant == 4; free && (planSnap.Pages[page] || planSnap.Operations[op]) {
+			t.Fatalf("tenant %d: Free plan must not grant Auto-forward", tenant)
+		}
+		for _, c := range cases {
+			user := &models.User{BaseModel: models.BaseModel{ID: 92}, TenantID: tenant, Role: "user", Status: "active"}
+			if c.owner {
+				user.Role = "owner"
+			}
+			repo := c.role
+			if repo == nil {
+				repo = &trialRoleRepo{}
+			} else {
+				roleID := uint(50)
+				user.WhatsAppRoleID = &roleID
+			}
+			perms, err := newTrialAuth(t, f.svc, user, repo).PermissionsForUser(ctx, user.ID)
+			if err != nil {
+				t.Fatalf("tenant %d %s: %v", tenant, c.name, err)
+			}
+			check := func(kind, key string, w want, got, byPlan bool) {
+				t.Helper()
+				expected := byPlan && w == plan
+				if got != expected {
+					t.Errorf("tenant %d %s: %s %q=%v, want %v", tenant, c.name, kind, key, got, expected)
+				}
+			}
+			check("page", page, c.page, perms.Pages[page], planSnap.Pages[page])
+			check("operation", op, c.op, perms.Operations[op], planSnap.Operations[op])
+			for k, byPlan := range planSnap.Pages {
+				if k == page {
+					continue
+				}
+				if (c.othersByPlan && perms.Pages[k] != byPlan) || (c.nothingElse && perms.Pages[k]) {
+					t.Errorf("tenant %d %s: page %q=%v (plan %v)", tenant, c.name, k, perms.Pages[k], byPlan)
+				}
+			}
+			for k, byPlan := range planSnap.Operations {
+				if k == op {
+					continue
+				}
+				if (c.othersByPlan && perms.Operations[k] != byPlan) || (c.nothingElse && perms.Operations[k]) {
+					t.Errorf("tenant %d %s: operation %q=%v (plan %v)", tenant, c.name, k, perms.Operations[k], byPlan)
+				}
+			}
+		}
+	}
+
+	// Verification required: even a full role falls back to Free, which has no Auto-forward.
+	roleID := uint(50)
+	member := &models.User{BaseModel: models.BaseModel{ID: 93}, TenantID: 7, Role: "user", Status: "active", WhatsAppRoleID: &roleID}
+	auth := newTrialAuth(t, f.svc, member, stored(fullPages, fullOps))
+	auth.SetRequireVerifiedEmail(true)
+	gated, err := auth.PermissionsForUser(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gated.Pages[page] || gated.Operations[op] || !reflect.DeepEqual(allowedTabs(gated.Pages), trialFreeTabs) {
+		t.Errorf("verification required: forwarding page=%v op=%v tabs %v, want Free", gated.Pages[page], gated.Operations[op], allowedTabs(gated.Pages))
+	}
+}
+
+// Editor save → permission refresh: a role saved through the role service is re-read on the next
+// /auth/permissions call, so an explicit denial or a later opt-in applies without a new sign-in.
+func TestTrialPermissionsAutoForwardRoleSaveAndRefresh(t *testing.T) {
 	ctx := context.Background()
 	f := newTrialFixture(t)
 	f.seed(7, PlanCodeBusiness, "active", nil, timePtr(f.now.Add(24*time.Hour)))
 
-	if _, ok := defaultExtensionPages()["message-forwarding"]; ok {
-		t.Skip("role page catalog now includes message-forwarding; D2 resolved")
+	roleID := uint(51)
+	repo := &storingRoleRepo{}
+	roles := NewWhatsAppRoleService(repo)
+	member := &models.User{BaseModel: models.BaseModel{ID: 94}, TenantID: 7, Role: "user", Status: "active", WhatsAppRoleID: &roleID}
+	auth := newTrialAuth(t, f.svc, member, &trialRoleRepo{})
+	auth.roleRepo = repo
+	read := func(step string) (bool, bool) {
+		t.Helper()
+		p, err := auth.PermissionsForUser(ctx, member.ID)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		return p.Pages["message-forwarding"], p.Operations["message-forwarding:update"]
 	}
-	if _, ok := defaultExtensionOperations()["message-forwarding:update"]; ok {
-		t.Fatal("role operation catalog includes message-forwarding:update but not the page")
+	save := func(step string, pages, ops map[string]bool) {
+		t.Helper()
+		if err := roles.UpdateRolePermissions(ctx, 7, roleID, &RolePermissionDTO{Pages: pages, Operations: ops}); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
 	}
-	roleID := uint(42)
-	// Deny every page and operation the role catalog offers.
-	pages, ops := map[string]bool{}, map[string]bool{}
-	for k := range defaultExtensionPages() {
-		pages[k] = false
+
+	if pg, op := read("no stored permissions"); !pg || !op {
+		t.Fatalf("role without stored permissions: page=%v op=%v, want plan (true)", pg, op)
 	}
-	for k := range defaultExtensionOperations() {
-		ops[k] = false
+	// A client that predates the catalog keys saves maps without them: denied.
+	save("legacy save", map[string]bool{"dashboard": true}, map[string]bool{"contacts:sync": true})
+	if pg, op := read("legacy save"); pg || op {
+		t.Errorf("legacy save without forwarding keys: page=%v op=%v, want denied", pg, op)
 	}
-	role := &trialRoleRepo{perm: &models.WhatsAppRolePermission{RoleID: roleID, PagesJSON: mustJSON(t, pages), OperationsJSON: mustJSON(t, ops)}}
-	member := &models.User{BaseModel: models.BaseModel{ID: 91}, TenantID: 7, Role: "user", Status: "active", WhatsAppRoleID: &roleID}
-	perms, err := newTrialAuth(t, f.svc, member, role).PermissionsForUser(ctx, member.ID)
+	dto, err := roles.GetRolePermissions(ctx, 7, roleID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := allowedKeys(perms.Pages); !reflect.DeepEqual(got, []string{"message-forwarding"}) {
-		t.Errorf("fully restricted role on Business keeps pages %v, want only the uncatalogued message-forwarding", got)
+	if v, ok := dto.Pages["message-forwarding"]; !ok || v {
+		t.Errorf("editor reload: page key present=%v value=%v, want explicit false", ok, v)
 	}
-	if got := allowedKeys(perms.Operations); !reflect.DeepEqual(got, []string{"message-forwarding:update"}) {
-		t.Errorf("fully restricted role on Business keeps operations %v, want only message-forwarding:update", got)
+	if v, ok := dto.Operations["message-forwarding:update"]; !ok || v {
+		t.Errorf("editor reload: operation key present=%v value=%v, want explicit false", ok, v)
+	}
+	// Explicit opt-in of the page only.
+	save("page opt-in", map[string]bool{"message-forwarding": true}, map[string]bool{"message-forwarding:update": false})
+	if pg, op := read("page opt-in"); !pg || op {
+		t.Errorf("page opt-in: page=%v op=%v, want true/false", pg, op)
+	}
+	save("full opt-in", map[string]bool{"message-forwarding": true}, map[string]bool{"message-forwarding:update": true})
+	if pg, op := read("full opt-in"); !pg || !op {
+		t.Errorf("full opt-in: page=%v op=%v, want true/true", pg, op)
+	}
+	save("explicit denial", map[string]bool{"message-forwarding": false}, map[string]bool{"message-forwarding:update": false})
+	if pg, op := read("explicit denial"); pg || op {
+		t.Errorf("explicit denial: page=%v op=%v, want denied", pg, op)
 	}
 }
 
