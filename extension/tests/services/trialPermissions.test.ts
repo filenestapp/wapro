@@ -5,7 +5,8 @@
 // WAPRO_PRO_AUTOMATION_POLICY=target (or baseline) to require one policy in isolated validation.
 // All network calls are synthetic (apiClient.request is mocked); nothing is sent.
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_NAV_GROUPS, isPageAllowed, pickGroupPage } from '../../src/components/navGroups';
 import {
@@ -28,7 +29,7 @@ import {
 type Flags = Record<string, boolean>;
 type PlanMatrix = { pages: Flags; operations: Flags };
 
-const BILLING_GO = resolve(process.cwd(), '../server/internal/services/billing_service.go');
+const BILLING_GO = resolve(dirname(fileURLToPath(import.meta.url)), '../../../server/internal/services/billing_service.go');
 
 function parseFlags(block: string, name: 'Pages' | 'Operations'): Flags {
   const start = block.indexOf(`${name}: map[string]bool{`);
@@ -188,6 +189,36 @@ describe('#120 panel tab matrix against the server plan policy', () => {
       expect(p.operations['workflow:create']).toBe(false);
     });
   });
+});
+
+it('restores the bound WhatsApp seat and its eligible tabs when the panel reopens', async () => {
+  const { websocketService } = await import('../../src/services/websocketService');
+  vi.spyOn(websocketService, 'connect').mockRejectedValue(new Error('synthetic offline transport'));
+  vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
+  const identity = (id: number, externalId: string) => ({
+    user: { id, externalId, role: id === 1 ? 'owner' : 'user' },
+    tenant: { id: 7, name: 'Fixture' },
+    token: 'seat-fixture-' + id, permissions: PLANS.pro, subscription: snapshotFor('pro'),
+  });
+  const calls = mockApi({
+    '/auth/login': () => identity(1, 'acct:1'),
+    '/auth/bind-whatsapp': () => identity(2, 'seat@c.us'),
+  });
+  try {
+    await authService.login({ email: 'owner@example.invalid', password: 'fixture' });
+    const bound = await authService.bindWhatsApp({ id: 'seat@c.us' } as Parameters<typeof authService.bindWhatsApp>[0]);
+    expect(bound.user.id).toBe(2);
+    const seen = captureUpdates();
+    expect(authService.restoreSession('seat@c.us')).toBe(true);
+    expect(authService.getUserId()).toBe(2);
+    expect(allowedTabs(seen.at(-1)!.pages)).toEqual(proPolicy().tabs);
+    expect(authService.restoreSession('another@c.us')).toBe(true);
+    expect(allowedTabs(seen.at(-1)!.pages)).toEqual(FREE_TABS);
+    expect(calls).toEqual(['/auth/login', '/auth/bind-whatsapp']);
+  } finally {
+    authService.logout();
+    authService.cleanup();
+  }
 });
 
 describe('#120 sign-in, refresh, offline and logout sequence', () => {
