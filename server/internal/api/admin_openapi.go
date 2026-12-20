@@ -1053,6 +1053,7 @@ func operationResponses(method, path string) gin.H {
 	}
 	if path == "/admin/change-password" {
 		responses["403"] = jsonResponse("A signed-in administrator session is required.", adminMiddlewareError("forbidden"))
+		responses["409"] = errorResponse("Conflict", "The administrator changed before the password update completed.")
 	}
 	if (method == http.MethodPut || method == http.MethodDelete) && (path == "/admin/users/:id" || path == "/admin/admin-users/:id") {
 		responses["409"] = errorResponse("Conflict", "Protected owner or linked administrator identity, conflicting edit or duplicate identity.")
