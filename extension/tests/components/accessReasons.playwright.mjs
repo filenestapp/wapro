@@ -51,6 +51,21 @@ const { outputFiles } = await build({
       const [page, change] = React.useState('settings');
       const [pages, update] = React.useState({ ...window.plan.pages, workflow: false });
       window.allowFlow = () => update(window.plan.pages);
+      window.showPlan = (planCode, currentPage, denied) => {
+        const paid = planCode !== 'free';
+        const business = planCode === 'business';
+        const pages = {
+          settings: true, credentials: business, plugins: business,
+          'knowledge-base': paid, workflow: paid, 'message-forwarding': paid,
+        };
+        window.plan = {
+          tenantId: 1, planCode: paid ? planCode : 'pro', effectivePlanCode: planCode,
+          status: paid ? 'active' : 'trialing', trialEndsAt: paid ? null : '2020-01-01', pages,
+        };
+        window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: window.plan }));
+        update(denied ? { ...pages, [denied]: false } : pages);
+        change(currentPage);
+      };
       return <Layout currentPage={page} onPageChange={change} pagePermissions={pages}><output>{page}</output></Layout>;
     }
     createRoot(document.getElementById('root')).render(<ThemeProvider><TranslationProvider><App /></TranslationProvider></ThemeProvider>);
@@ -104,6 +119,29 @@ try {
         await dialog.waitFor({ state: 'hidden' });
         await tab('tabFlows').press('Enter');
         await page.getByText('workflow', { exact: true }).waitFor();
+        await page.evaluate(() => window.showPlan('pro', 'settings'));
+        await tab('tabPlugins').click();
+        await dialog.getByText(copy.accessBusiness, { exact: true }).waitFor();
+        assert.equal(await dialog.getByText(copy.billingSelectPro).count(), 0);
+        await capture('paid-pro');
+        await page.keyboard.press('Escape');
+
+        await page.evaluate(() => window.showPlan('business', 'settings', 'plugins'));
+        await tab('tabPlugins').click();
+        await dialog.getByText(copy.accessPermissions, { exact: true }).waitFor();
+        assert.equal(await dialog.getByText(copy.billingSelectBusiness).count(), 0);
+        await capture('business-role');
+        await dialog.getByText(copy.accessRefresh, { exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        await tab('tabPlugins').click();
+        await page.getByText('plugins', { exact: true }).waitFor();
+
+        await page.evaluate(() => window.showPlan('free', 'dashboard'));
+        await page.getByRole('button', { name: copy.navAutomation, exact: true }).click();
+        await dialog.getByText(copy.accessAutomation, { exact: true }).waitFor();
+        assert.ok((await dialog.innerText()).includes(copy.accountCenterExpired));
+        assert.ok(!(await dialog.innerText()).includes(copy.billingTrialOffer));
+        await capture('expired');
         assert.deepEqual(errors, []);
         await page.close();
         console.log(mode, language, theme, 'passed');

@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
-import { reasonCopy } from './accessReason';
+import { reasonCopy, showsPlans } from './accessReason';
 
 export default function AccessAction({ reason, onClose, onPlans }) {
   const { t } = useTranslation();
   const [checking, setChecking] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const handleAction = async () => {
-    if (reason === 'pro' || reason === 'business') return onPlans();
+    if (showsPlans(reason)) return onPlans();
     if (reason === 'signIn' || reason === 'verify') {
       onClose?.();
       window.dispatchEvent(reason === 'verify'

@@ -139,9 +139,14 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       window.removeEventListener('offline', sync);
     };
   }, []);
-  const reasonFor = id => accessReason(id, subscription, isAuthenticated, authService.getState?.(), online);
-  const reasonText = id => t(reasonCopy[reasonFor(id)][0]);
-  const explain = feature => openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature });
+  const reasonFor = (id, pageOnly = false) =>
+    accessReason(id, subscription, isAuthenticated, authService.getState?.(), online, pageOnly);
+  const reasonText = (id, pageOnly) => t(reasonCopy[reasonFor(id, pageOnly)][0]);
+  const explain = (feature, pageOnly = false) => {
+    // Contacts and Settings share an ID with their first tab.
+    const target = pageOnly && feature === activeGroup?.id ? { pageOnly: true } : {};
+    openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature, ...target });
+  };
 
   useEffect(() => {
     if (activeGroup) lastVisitedRef.current[activeGroup.id] = currentPage;
@@ -434,9 +439,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => (allowed ? onPageChange(page.id) : explain(page.id))}
-                  title={allowed ? undefined : reasonText(page.id)}
-                  aria-description={allowed ? undefined : reasonText(page.id)}
+                  onClick={() => (allowed ? onPageChange(page.id) : explain(page.id, true))}
+                  title={allowed ? undefined : reasonText(page.id, true)}
+                  aria-description={allowed ? undefined : reasonText(page.id, true)}
                   className={`relative shrink-0 whitespace-nowrap h-12 px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
@@ -460,12 +465,12 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
           {isCurrentAllowed ? children : (
-            <section className="flex flex-1 items-center justify-center overflow-y-auto p-4" role="status">
+            <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">
               <div className="max-w-sm text-center text-sm text-gray-700 dark:text-gray-200">
                 <Lock size={22} className="mx-auto mb-3 text-wa-green" aria-hidden="true" />
-                <p>{reasonText(currentPage)}</p>
+                <p>{reasonText(currentPage, true)}</p>
                 <div className="mt-4">
-                  <AccessAction key={currentPage} reason={reasonFor(currentPage)} onPlans={() => explain(currentPage)} />
+                  <AccessAction key={currentPage} reason={reasonFor(currentPage, true)} onPlans={() => explain(currentPage, true)} />
                 </div>
               </div>
             </section>

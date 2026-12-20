@@ -24,6 +24,12 @@ const trial = {
   trialEndsAt: new Date(Date.now() + 7 * 86400000).toISOString(),
   pages: { ...free.pages, workflow: true, 'message-forwarding': true },
 };
+const paid = { ...trial, status: 'active', trialEndsAt: null };
+const business = {
+  ...paid, effectivePlanCode: 'business',
+  pages: { ...paid.pages, credentials: true, plugins: true },
+  features: { plugins_webhooks: true },
+};
 const state = { userAuth: { tenant: { id: 1 } }, isOnline: true };
 
 describe('navigation lock explanations', () => {
@@ -33,13 +39,14 @@ describe('navigation lock explanations', () => {
         const reason = accessReason(id, free, true, state, true);
         if (['plugins', 'credentials'].includes(id)) expect(reason).toBe('business');
         else if (['dashboard', 'contacts', 'settings', 'message-templates'].includes(id)) expect(reason).toBe('permissions');
+        else if (['workflow', 'message-forwarding'].includes(id)) expect(reason).toBe('compare');
         else expect(reason).toBe('pro');
       }
     }
     expect(accessReason('plugins', trial, true, state, true)).toBe('business');
     expect(accessReason('workflow', trial, true, state, true)).toBe('permissions');
     expect(accessReason('workflow', { ...trial, pages: free.pages }, true, state, true)).toBe('retry');
-    expect(accessReason('workflow', { ...free, status: 'expired' }, true, state, true)).toBe('pro');
+    expect(accessReason('workflow', { ...free, status: 'expired' }, true, state, true)).toBe('compare');
   });
 
   it('does not sell access on unknown, stale, cross-workspace or offline data', () => {
@@ -130,4 +137,61 @@ it('does not mount a denied page reached from a shortcut and keeps quota message
     await act(async () => { window.dispatchEvent(new CustomEvent('billing:paywall-required', { detail: { code, feature: 'plugins' } })); });
     expect(screen.getByText(title)).toBeTruthy();
   }
+});
+
+it('does not advertise a new trial or promise a tier for an expired automation subscription', async () => {
+  await setup({ ...free, planCode: 'pro', status: 'trialing', trialEndsAt: '2020-01-01' }, 'auto-reply');
+  tab('tabFlows');
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('accessAutomation')).toBeTruthy();
+  expect(dialog.getByText(/accountCenterExpired/)).toBeTruthy();
+  expect(dialog.queryByText(/billingTrialOffer|billingTrialBadge|accessPro/)).toBeNull();
+  expect(dialog.getByText('billingProSummary')).toBeTruthy();
+  await act(async () => {});
+});
+
+it('offers only Business for a paid Pro member without integrations', async () => {
+  await setup(paid);
+  tab('spConnections');
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('accessBusiness')).toBeTruthy();
+  expect(dialog.getByText('billingSelectBusiness')).toBeTruthy();
+  expect(dialog.queryByText('billingSelectPro')).toBeNull();
+  expect(dialog.queryByText(/billingTrialBadge/)).toBeNull();
+  await act(async () => {});
+});
+
+it('distinguishes missing Business data from a restricted Business role', async () => {
+  expect(accessReason('plugins', { ...business, pages: free.pages }, true, state, true)).toBe('retry');
+  expect(accessReason('plugins_webhooks', business, true, state, true)).toBe('permissions');
+  const { update, change } = await setup(business, 'settings', { ...business.pages, plugins: false });
+  tab('tabPlugins');
+  expect(screen.getByText('accessPermissions')).toBeTruthy();
+  expect(billingService.listPlans).not.toHaveBeenCalled();
+  update(business.pages);
+  tab('tabPlugins');
+  expect(change).toHaveBeenCalledWith('plugins');
+});
+
+it.each([
+  ['settings', 'navSettings', 'tabGeneral', 'credentials'],
+  ['contacts', 'navContacts', 'tabPeople', 'call-logs'],
+])('uses distinct group and page titles for %s', async (id, group, tabKey, sibling) => {
+  const denied = { ...free.pages, [id]: false, [sibling]: false };
+  const { update } = await setup(free, id, denied);
+  fireEvent.click(screen.getByRole('button', { name: group }));
+  expect(screen.getByRole('dialog', { name: group })).toBeTruthy();
+  update({ ...denied, [sibling]: true });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  tab(tabKey);
+  expect(screen.getByRole('dialog', { name: tabKey })).toBeTruthy();
+});
+
+it('announces only the outcome of a failed retry, not the entire lock section', async () => {
+  await setup(business, 'plugins', { ...business.pages, plugins: false });
+  expect(screen.queryByRole('status')).toBeNull();
+  vi.spyOn(authService, 'getPermissions').mockRejectedValue(new Error('offline'));
+  await act(async () => { fireEvent.click(screen.getByText('accessRefresh')); });
+  expect(screen.getByRole('status').textContent).toBe('accessStillLocked');
+  expect(screen.getByRole('status').querySelector('button')).toBeNull();
 });

@@ -4,7 +4,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
 import { ALL_NAV_GROUPS, permissionKey } from '../navGroups';
 import AccessAction from './AccessAction';
-import { reasonCopy } from './accessReason';
+import { reasonCopy, showsPlans } from './accessReason';
 import { billingService } from '../../services/billingService';
 
 const FALLBACK_PLANS = [
@@ -44,10 +44,10 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const dialog = useRef(null);
   const trigger = useRef(null);
   const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
-  const group = feature && ALL_NAV_GROUPS.find(item => item.id === feature);
+  const group = feature && !paywallDetail.pageOnly && ALL_NAV_GROUPS.find(item => item.id === feature);
   const page = feature && ALL_NAV_GROUPS.flatMap(item => item.pages).find(item => item.id === feature);
-  const reason = (group || page || feature === 'plugins_webhooks') && reasonFor?.(feature);
-  const guidance = reason && reason !== 'business' && reason !== 'pro';
+  const reason = (group || page || feature === 'plugins_webhooks') && reasonFor?.(feature, paywallDetail.pageOnly);
+  const guidance = reason && !showsPlans(reason);
   const nowAllowed = !paywallDetail?.status && pagePermissions && (group?.pages || (page ? [page] : []))
     .some(item => pagePermissions[permissionKey(item.id)] === true);
 
@@ -109,7 +109,10 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const currentPlan = { free: 'billingFreePlan', pro: 'billingProPlan', business: 'billingBusinessPlan' }[effectivePlan];
   const showPlan = reason && !['signIn', 'verify', 'retry'].includes(reason) && currentPlan;
   const trialDays = subscription?.status === 'trialing'
-    ? Math.ceil((Date.parse(subscription.trialEndsAt) - Date.now()) / 86400000) : 0;
+    ? Math.ceil((Date.parse(subscription.trialEndsAt) - Date.now()) / 86400000) : null;
+  const trialEnded = effectivePlan === 'free' && (
+    (trialDays !== null && trialDays <= 0) || (subscription?.status === 'expired' && subscription.trialEndsAt)
+  );
 
   const getHeaderCopy = () => {
     const code = paywallDetail?.code;
@@ -132,7 +135,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       };
     }
     if (reason) {
-      const labelKey = page?.labelKey || group?.labelKey;
+      const labelKey = group?.labelKey || page?.labelKey;
       return {
         title: t(labelKey || 'accessIntegrations'),
         subtitle: t(reasonCopy[reason][0]),
@@ -225,6 +228,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                 <p className="mt-2 text-xs font-medium text-wa-green-dark dark:text-[#B9A8FF]">
                   {t('billingCurrentPlanBadge')} · {t(currentPlan)}
                   {trialDays > 0 && <> · {t('billingTrialBadge', { days: trialDays })}</>}
+                  {trialEnded && <> · {t('accountCenterExpired')}</>}
                 </p>
               )}
             </div>
@@ -337,6 +341,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
 
                       <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-4">
                         {isPro ? t('billingProSummary') : t('billingBusinessSummary')}
+                        {isPro && !isAuthenticated && <> · {t('billingTrialOffer')}</>}
                       </p>
 
                       <ul className="space-y-1.5 mb-5 text-xs text-gray-700 dark:text-gray-300">
