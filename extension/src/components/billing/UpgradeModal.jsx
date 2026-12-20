@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { X, Check, Crown, ExternalLink, Loader2, Sparkles } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { X, Check, Crown, Lock, ExternalLink, Loader2, Sparkles } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
+import { ALL_NAV_GROUPS, permissionKey } from '../navGroups';
+import AccessAction from './AccessAction';
+import { reasonCopy } from './accessReason';
 import { billingService } from '../../services/billingService';
 
 const FALLBACK_PLANS = [
@@ -30,7 +33,7 @@ const formatDollars = (cents) => {
   return `$${amount}`;
 };
 
-const UpgradeModal = ({ subscription = null }) => {
+const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [paywallDetail, setPaywallDetail] = useState(null);
@@ -38,31 +41,57 @@ const UpgradeModal = ({ subscription = null }) => {
   const [plans, setPlans] = useState(FALLBACK_PLANS);
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const dialog = useRef(null);
+  const trigger = useRef(null);
+  const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
+  const group = feature && ALL_NAV_GROUPS.find(item => item.id === feature);
+  const page = feature && ALL_NAV_GROUPS.flatMap(item => item.pages).find(item => item.id === feature);
+  const reason = (group || page || feature === 'plugins_webhooks') && reasonFor?.(feature);
+  const guidance = reason && reason !== 'business' && reason !== 'pro';
+  const nowAllowed = !paywallDetail?.status && pagePermissions && (group?.pages || (page ? [page] : []))
+    .some(item => pagePermissions[permissionKey(item.id)] === true);
+
+  useEffect(() => {
+    if (nowAllowed && !loadingPlan) setIsOpen(false);
+  }, [nowAllowed, loadingPlan]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      if (document.activeElement === document.body) trigger.current?.focus();
+      trigger.current = null;
+      return;
+    }
+    const node = dialog.current;
+    if (node?.showModal) node.showModal();
+    else node?.setAttribute('open', '');
+    return () => node?.close?.();
+  }, [isOpen]);
 
   useEffect(() => {
     const handlePaywall = (event) => {
-      setPaywallDetail(event?.detail || null);
-      setErrorMsg('');
-      setIsOpen(true);
-    };
-    const handleOpenUpgrade = (event) => {
+      if (!dialog.current) trigger.current = document.activeElement;
       setPaywallDetail(event?.detail || null);
       setErrorMsg('');
       setIsOpen(true);
     };
 
+    const close = () => setIsOpen(false);
+    window.addEventListener('auth:session-changed', close);
+    window.addEventListener('billing:email-verification-required', close);
     window.addEventListener('billing:paywall-required', handlePaywall);
-    window.addEventListener('billing:open-upgrade', handleOpenUpgrade);
+    window.addEventListener('billing:open-upgrade', handlePaywall);
     return () => {
+      window.removeEventListener('auth:session-changed', close);
+      window.removeEventListener('billing:email-verification-required', close);
       window.removeEventListener('billing:paywall-required', handlePaywall);
-      window.removeEventListener('billing:open-upgrade', handleOpenUpgrade);
+      window.removeEventListener('billing:open-upgrade', handlePaywall);
     };
   }, []);
 
   useEffect(() => {
     if (!isOpen) return undefined;
     let active = true;
-    billingService.listPlans()
+    if (!guidance) billingService.listPlans()
       .then((serverPlans) => {
         if (!active || !Array.isArray(serverPlans) || serverPlans.length === 0) return;
         const paid = serverPlans.filter((p) => p.code === 'pro' || p.code === 'business');
@@ -70,22 +99,17 @@ const UpgradeModal = ({ subscription = null }) => {
       })
       .catch(() => null);
 
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape' && !loadingPlan) {
-        setIsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      active = false;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, loadingPlan]);
+    return () => { active = false; };
+  }, [isOpen, guidance]);
 
-  if (!isOpen) return null;
+  if (!isOpen || (nowAllowed && !loadingPlan)) return null;
 
   const isAuthenticated = authService.isAuthenticated();
   const effectivePlan = subscription?.effectivePlanCode || 'free';
+  const currentPlan = { free: 'billingFreePlan', pro: 'billingProPlan', business: 'billingBusinessPlan' }[effectivePlan];
+  const showPlan = reason && !['signIn', 'verify', 'retry'].includes(reason) && currentPlan;
+  const trialDays = subscription?.status === 'trialing'
+    ? Math.ceil((Date.parse(subscription.trialEndsAt) - Date.now()) / 86400000) : 0;
 
   const getHeaderCopy = () => {
     const code = paywallDetail?.code;
@@ -107,6 +131,13 @@ const UpgradeModal = ({ subscription = null }) => {
         }),
       };
     }
+    if (reason) {
+      const labelKey = page?.labelKey || group?.labelKey;
+      return {
+        title: t(labelKey || 'accessIntegrations'),
+        subtitle: t(reasonCopy[reason][0]),
+      };
+    }
     if (code === 'UPGRADE_REQUIRED') {
       return {
         title: t('billingModalTitleUpgradeRequired'),
@@ -121,6 +152,7 @@ const UpgradeModal = ({ subscription = null }) => {
 
   const { title, subtitle } = getHeaderCopy();
 
+  const availablePlans = reason === 'business' ? plans.filter(plan => plan.code === 'business') : plans;
   const handleSelectPlan = async (planCode) => {
     setErrorMsg('');
     if (!isAuthenticated) {
@@ -164,25 +196,37 @@ const UpgradeModal = ({ subscription = null }) => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[65] flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
+    <dialog
+      ref={dialog}
+      onCancel={event => {
+        event.preventDefault();
+        if (!loadingPlan) setIsOpen(false);
+      }}
+      className={`m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm ${guidance || reason === 'business' ? 'max-w-md' : 'max-w-2xl'}`}
       role="dialog"
       aria-modal="true"
+      aria-describedby="wapro-access-description"
       aria-labelledby="wapro-upgrade-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl overflow-hidden">
+      <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-xl">
         <div className="flex items-start justify-between px-6 py-5 border-b border-gray-100 dark:border-gray-700 bg-[#FAF9FF] dark:bg-gray-800/80">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-[#5B3BEA] text-white flex items-center justify-center flex-shrink-0">
-              <Crown size={18} />
+              {reason ? <Lock size={18} aria-hidden="true" /> : <Crown size={18} />}
             </div>
             <div>
               <h2 id="wapro-upgrade-modal-title" className="text-lg font-semibold text-[#16132B] dark:text-gray-100">
                 {title}
               </h2>
-              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+              <p id="wapro-access-description" className="text-sm text-gray-600 dark:text-gray-300 mt-1">
                 {subtitle}
               </p>
+              {showPlan && (
+                <p className="mt-2 text-xs font-medium text-wa-green-dark dark:text-[#B9A8FF]">
+                  {t('billingCurrentPlanBadge')} · {t(currentPlan)}
+                  {trialDays > 0 && <> · {t('billingTrialBadge', { days: trialDays })}</>}
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -195,150 +239,157 @@ const UpgradeModal = ({ subscription = null }) => {
           </button>
         </div>
 
-        <div className="p-6">
-          <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
-            <div
-              role="radiogroup"
-              aria-label="Billing interval"
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F0FF] dark:bg-gray-900"
-            >
-              {[
-                { id: 'month', label: t('billingMonthly') },
-                { id: 'year', label: `${t('billingYearly')} · ${t('billingSave20')}` },
-              ].map((opt) => {
-                const selected = interval === opt.id;
+        {guidance ? (
+          <div className="p-5">
+            <AccessAction key={reason} reason={reason} onClose={() => setIsOpen(false)} />
+          </div>
+        ) : (
+          <div className="p-6">
+            <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
+              <div
+                role="radiogroup"
+                aria-label="Billing interval"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F0FF] dark:bg-gray-900"
+              >
+                {[
+                  { id: 'month', label: t('billingMonthly') },
+                  { id: 'year', label: `${t('billingYearly')} · ${t('billingSave20')}` },
+                ].map((opt) => {
+                  const selected = interval === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setInterval(opt.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-[#5B3BEA] text-white shadow-sm'
+                          : 'text-[#4A2BC9] dark:text-[#B9A8FF] hover:bg-white/60 dark:hover:bg-gray-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login' } }));
+                  }}
+                  className="text-xs font-medium text-[#5B3BEA] dark:text-[#B9A8FF] flex items-center gap-1 hover:underline"
+                >
+                  <Sparkles size={13} />
+                  {t('billingAuthSignInTab')}
+                </button>
+              )}
+            </div>
+
+            {errorMsg && (
+              <div className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
+                {errorMsg}
+              </div>
+            )}
+
+            {!availablePlans.length && <p role="status" className="text-sm dark:text-gray-200">{t('accessUnknown')}</p>}
+            <div className={availablePlans.length === 1 ? 'grid' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
+              {availablePlans.map((plan) => {
+                const isPro = plan.code === 'pro';
+                const isCurrent = isAuthenticated && effectivePlan === plan.code && subscription?.status === 'active';
+                const priceCents = interval === 'year' ? plan.priceYearlyCents : plan.priceMonthlyCents;
+                const priceLabel = interval === 'year' ? t('billingPerYear') : t('billingPerMonth');
+                const isBusy = loadingPlan === plan.code;
+
                 return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setInterval(opt.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                      selected
-                        ? 'bg-[#5B3BEA] text-white shadow-sm'
-                        : 'text-[#4A2BC9] dark:text-[#B9A8FF] hover:bg-white/60 dark:hover:bg-gray-800'
+                  <div
+                    key={plan.code}
+                    className={`rounded-xl border p-5 flex flex-col justify-between transition-all ${
+                      isPro
+                        ? 'border-[#5B3BEA] bg-[#FAF9FF] dark:bg-[#7C63F7]/10 shadow-sm'
+                        : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'
                     }`}
                   >
-                    {opt.label}
-                  </button>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <h3 className="text-base font-bold text-[#16132B] dark:text-gray-100">
+                          {plan.name}
+                        </h3>
+                        {isCurrent && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
+                            {t('billingCurrentPlanBadge')}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-baseline gap-1 mb-3">
+                        <span className="text-2xl font-bold text-[#16132B] dark:text-gray-100">
+                          {formatDollars(priceCents)}
+                        </span>
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                          {priceLabel}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-4">
+                        {isPro ? t('billingProSummary') : t('billingBusinessSummary')}
+                      </p>
+
+                      <ul className="space-y-1.5 mb-5 text-xs text-gray-700 dark:text-gray-300">
+                        <li className="flex items-center gap-2">
+                          <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
+                          <span>{t('billingSeatsCount', { used: plan.seatLimit, limit: plan.seatLimit })}</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
+                          <span>{plan.aiCreditsMonthly.toLocaleString()} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(loadingPlan) || isCurrent}
+                      onClick={() => handleSelectPlan(plan.code)}
+                      className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
+                        isCurrent
+                          ? 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400 cursor-not-allowed'
+                          : isPro
+                            ? 'bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'
+                            : 'bg-[#F3F0FF] hover:bg-[#E7E0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/25 dark:hover:bg-[#7C63F7]/35 dark:text-[#B9A8FF]'
+                      }`}
+                    >
+                      {isBusy && <Loader2 size={15} className="animate-spin" />}
+                      <span>{isPro ? t('billingSelectPro') : t('billingSelectBusiness')}</span>
+                      <ExternalLink size={14} />
+                    </button>
+                  </div>
                 );
               })}
             </div>
 
-            {!isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsOpen(false);
-                  window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login' } }));
-                }}
-                className="text-xs font-medium text-[#5B3BEA] dark:text-[#B9A8FF] flex items-center gap-1 hover:underline"
-              >
-                <Sparkles size={13} />
-                {t('billingAuthSignInTab')}
-              </button>
+            {isAuthenticated && subscription?.hasStripeCustomer && (
+              <div className="mt-5 pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-end">
+                <button
+                  type="button"
+                  disabled={Boolean(loadingPlan)}
+                  onClick={handleManagePortal}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B3BEA] hover:text-[#4A2BC9] dark:text-[#B9A8FF]"
+                >
+                  {loadingPlan === 'portal' && <Loader2 size={13} className="animate-spin" />}
+                  <span>{t('billingManageBillingInvoices')}</span>
+                  <ExternalLink size={13} />
+                </button>
+              </div>
             )}
           </div>
-
-          {errorMsg && (
-            <div className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
-              {errorMsg}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {plans.map((plan) => {
-              const isPro = plan.code === 'pro';
-              const isCurrent = isAuthenticated && effectivePlan === plan.code && subscription?.status === 'active';
-              const priceCents = interval === 'year' ? plan.priceYearlyCents : plan.priceMonthlyCents;
-              const priceLabel = interval === 'year' ? t('billingPerYear') : t('billingPerMonth');
-              const isBusy = loadingPlan === plan.code;
-
-              return (
-                <div
-                  key={plan.code}
-                  className={`rounded-xl border p-5 flex flex-col justify-between transition-all ${
-                    isPro
-                      ? 'border-[#5B3BEA] bg-[#FAF9FF] dark:bg-[#7C63F7]/10 shadow-sm'
-                      : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <h3 className="text-base font-bold text-[#16132B] dark:text-gray-100">
-                        {plan.name}
-                      </h3>
-                      {isCurrent && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
-                          {t('billingCurrentPlanBadge')}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-baseline gap-1 mb-3">
-                      <span className="text-2xl font-bold text-[#16132B] dark:text-gray-100">
-                        {formatDollars(priceCents)}
-                      </span>
-                      <span className="text-xs text-gray-500 dark:text-gray-400">
-                        {priceLabel}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mb-4">
-                      {isPro ? t('billingProSummary') : t('billingBusinessSummary')}
-                    </p>
-
-                    <ul className="space-y-1.5 mb-5 text-xs text-gray-700 dark:text-gray-300">
-                      <li className="flex items-center gap-2">
-                        <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                        <span>{t('billingSeatsCount', { used: plan.seatLimit, limit: plan.seatLimit })}</span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                        <span>{plan.aiCreditsMonthly.toLocaleString()} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(loadingPlan) || isCurrent}
-                    onClick={() => handleSelectPlan(plan.code)}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
-                      isCurrent
-                        ? 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400 cursor-not-allowed'
-                        : isPro
-                          ? 'bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'
-                          : 'bg-[#F3F0FF] hover:bg-[#E7E0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/25 dark:hover:bg-[#7C63F7]/35 dark:text-[#B9A8FF]'
-                    }`}
-                  >
-                    {isBusy && <Loader2 size={15} className="animate-spin" />}
-                    <span>{isPro ? t('billingSelectPro') : t('billingSelectBusiness')}</span>
-                    <ExternalLink size={14} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {isAuthenticated && subscription?.hasStripeCustomer && (
-            <div className="mt-5 pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-end">
-              <button
-                type="button"
-                disabled={Boolean(loadingPlan)}
-                onClick={handleManagePortal}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B3BEA] hover:text-[#4A2BC9] dark:text-[#B9A8FF]"
-              >
-                {loadingPlan === 'portal' && <Loader2 size={13} className="animate-spin" />}
-                <span>{t('billingManageBillingInvoices')}</span>
-                <ExternalLink size={13} />
-              </button>
-            </div>
-          )}
-        </div>
+        )}
       </div>
-    </div>
+    </dialog>
   );
 };
 

@@ -22,6 +22,8 @@ import {
   MailCheck,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
+import AccessAction from './billing/AccessAction';
+import { accessReason, reasonCopy } from './billing/accessReason';
 import { useTheme } from '../hooks/useTheme';
 import { useExtensionPermissions } from '../contexts/ExtensionPermissionContext';
 import { InterfaceLanguageSelector } from './ui/LanguageSelector';
@@ -127,6 +129,19 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   }, [onPageChange]);
 
   const activeGroup = findGroupForPage(currentPage);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
+  const reasonFor = id => accessReason(id, subscription, isAuthenticated, authService.getState?.(), online);
+  const reasonText = id => t(reasonCopy[reasonFor(id)][0]);
+  const explain = feature => openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature });
 
   useEffect(() => {
     if (activeGroup) lastVisitedRef.current[activeGroup.id] = currentPage;
@@ -161,9 +176,10 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <li key={group.id}>
         <button
           type="button"
-          onClick={() => (isAllowed ? openGroup(group) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: group.id }))}
+          onClick={() => (isAllowed ? openGroup(group) : explain(group.id))}
           aria-current={isActive ? 'page' : undefined}
-          title={isSidebarCollapsed || !isAllowed ? (isAllowed ? label : t('noPermissionTitle')) : undefined}
+          title={!isAllowed ? reasonText(group.id) : isSidebarCollapsed ? label : undefined}
+          aria-description={!isAllowed ? reasonText(group.id) : undefined}
           aria-label={isSidebarCollapsed ? label : undefined}
           className={`${rowClass} ${isSidebarCollapsed || group === SETTINGS_GROUP ? 'min-h-10' : ''} ${isActive
             ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
@@ -227,7 +243,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       {/* Global API Error Toast & Billing Modals */}
       <ApiErrorToast />
       <AuthModal />
-      <UpgradeModal subscription={subscription} />
+      <UpgradeModal subscription={subscription} pagePermissions={pagePermissions} reasonFor={reasonFor} />
       <AccountEmailModal />
       {account.open && isAuthenticated && <AccountCenter account={account} onPlan={openUpgradeModal} />}
 
@@ -418,8 +434,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => (allowed ? onPageChange(page.id) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: page.id }))}
-                  title={allowed ? undefined : t('noPermissionTitle')}
+                  onClick={() => (allowed ? onPageChange(page.id) : explain(page.id))}
+                  title={allowed ? undefined : reasonText(page.id)}
+                  aria-description={allowed ? undefined : reasonText(page.id)}
                   className={`relative shrink-0 whitespace-nowrap h-12 px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
@@ -442,40 +459,16 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           </div>
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {children}
-          {/* Permission overlay only for page content (navigation remains usable) */}
-          {!isCurrentAllowed && (
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] z-50 flex items-center justify-center">
-              <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 max-w-sm mx-4 text-center border border-gray-200 dark:border-gray-700">
-                <div className="w-10 h-10 rounded-xl bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] flex items-center justify-center mx-auto mb-3">
-                  <Crown size={20} />
-                </div>
-                <div className="text-lg font-semibold text-[#16132B] dark:text-gray-100 mb-1.5">
-                  {t('billingLockedOverlayTitle')}
-                </div>
-                <div className="text-sm text-gray-600 dark:text-gray-300 mb-5">
-                  {t('billingLockedOverlayDesc')}
-                </div>
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openUpgradeModal()}
-                    className="w-full rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] px-4 py-2 text-sm font-semibold text-white transition-colors"
-                  >
-                    {t('billingSelectPro')}
-                  </button>
-                  {!isAuthenticated && (
-                    <button
-                      type="button"
-                      onClick={() => openAuthModal('login')}
-                      className="w-full rounded-xl bg-[#F3F0FF] hover:bg-[#E7E0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] px-4 py-2 text-xs font-semibold transition-colors"
-                    >
-                      {t('billingAuthSignInTab')}
-                    </button>
-                  )}
+          {isCurrentAllowed ? children : (
+            <section className="flex flex-1 items-center justify-center overflow-y-auto p-4" role="status">
+              <div className="max-w-sm text-center text-sm text-gray-700 dark:text-gray-200">
+                <Lock size={22} className="mx-auto mb-3 text-wa-green" aria-hidden="true" />
+                <p>{reasonText(currentPage)}</p>
+                <div className="mt-4">
+                  <AccessAction key={currentPage} reason={reasonFor(currentPage)} onPlans={() => explain(currentPage)} />
                 </div>
               </div>
-            </div>
+            </section>
           )}
         </div>
       </div>
