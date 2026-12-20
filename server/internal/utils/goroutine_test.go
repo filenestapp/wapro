@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,18 +135,18 @@ func TestGoNamedWithContextTimeout(t *testing.T) {
 // TestGoGroup tests group wait
 func TestGoGroup(t *testing.T) {
 	group := utils.NewGoGroup("test-group")
-	count := 0
+	var count atomic.Int32
 
 	for i := 0; i < 5; i++ {
 		group.Go(func() {
-			count++
+			count.Add(1)
 		})
 	}
 
 	panicked := group.Wait()
 
-	if count != 5 {
-		t.Errorf("Expected 5, got %d", count)
+	if got := count.Load(); got != 5 {
+		t.Errorf("Expected 5, got %d", got)
 	}
 	if panicked {
 		t.Error("Group should not have panicked")
