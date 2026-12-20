@@ -73,6 +73,7 @@ export interface WaproResponse<T = any> {
 }
 
 export class ApiError extends Error {
+  private readonly emailRateLimit: boolean;
   status: number;
   code: string | number;
   feature?: string;
@@ -89,10 +90,12 @@ export class ApiError extends Error {
       remaining?: number;
       limit?: number;
       retryAfterSeconds?: number;
+      emailRateLimit?: boolean;
     }
   ) {
     super(message);
     this.name = 'ApiError';
+    this.emailRateLimit = options.emailRateLimit === true;
     this.retryAfterSeconds = options.retryAfterSeconds;
     this.status = options.status;
     this.code = options.code;
@@ -103,7 +106,7 @@ export class ApiError extends Error {
 
   get isCommercialGate(): boolean {
     // Verification-code and sign-in rate limits are not commercial gates.
-    if (this.code === 'RESEND_COOLDOWN' || this.code === 'TOO_MANY_ATTEMPTS') return false;
+    if (this.emailRateLimit || this.code === 'RESEND_COOLDOWN' || this.code === 'TOO_MANY_ATTEMPTS') return false;
     return (
       this.status === 402 ||
       this.status === 429 ||
@@ -331,8 +334,10 @@ export class ApiClient {
     const retryAfterSeconds = typeof data.retryAfterSeconds === 'number'
       ? data.retryAfterSeconds
       : Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : undefined;
-    // Verification-code limits (contract §4.1.1) are not commercial gates.
-    const codeLimit = data.code === 'RESEND_COOLDOWN' || data.code === 'TOO_MANY_ATTEMPTS';
+    // These four authenticated operations also have a numeric per-IP 429.
+    const emailRateLimit = response.status === 429 && typeof (data.code ?? response.status) === 'number' &&
+      /^\/api\/auth\/email\/(verification|attach)\/(send-code|confirm)$/.test(endpoint);
+    const codeLimit = emailRateLimit || data.code === 'RESEND_COOLDOWN' || data.code === 'TOO_MANY_ATTEMPTS';
 
     if (
       !codeLimit && (
@@ -361,6 +366,7 @@ export class ApiClient {
 
     if (!response.ok || (data.code !== 0 && data.code !== 200)) {
       throw new ApiError(data.details || data.message || 'Request failed', {
+        emailRateLimit,
         retryAfterSeconds,
         status: response.status || 500,
         code: data.code ?? response.status ?? 500,

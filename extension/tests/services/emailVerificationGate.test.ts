@@ -10,6 +10,7 @@ import {
   SUBSCRIPTION_STORAGE_KEY,
   billingService,
   getCachedSubscriptionSnapshot,
+  getValidOfflineEntitlementLease,
   markEmailVerified,
 } from '../../src/services/billingService';
 import { authService } from '../../src/services/authService';
@@ -104,6 +105,103 @@ describe('email verification gate in the extension', () => {
     } finally {
       window.removeEventListener('billing:subscription-updated', updated);
     }
+  });
+
+  it.each(['verified', 'new session'])('keeps a cold-cache retry until %s when refresh fails', async (change) => {
+    const updated = vi.fn();
+    window.addEventListener('billing:subscription-updated', updated);
+    try {
+      const refresh = vi.spyOn(apiClient, 'request').mockRejectedValue(new Error('offline'));
+      refuse();
+      refuse();
+      await tick();
+      await tick();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      const marker = getCachedSubscriptionSnapshot();
+      expect(marker).toMatchObject({ effectivePlanCode: 'free', emailVerificationRequired: true });
+      expect(marker).not.toHaveProperty('tenantId');
+      expect(marker).not.toHaveProperty('planCode');
+      expect(marker?.operations).toEqual(authService.getDefaultPermissionSet().operations);
+      expect(getValidOfflineEntitlementLease()).toBeNull();
+      expect(updated.mock.lastCall?.[0].detail).toEqual(marker);
+      if (change === 'verified') markEmailVerified();
+      else window.dispatchEvent(new CustomEvent('auth:session-changed'));
+      expect(getCachedSubscriptionSnapshot()).toBeNull();
+      expect(updated.mock.lastCall?.[0].detail).toBeNull();
+    } finally {
+      window.removeEventListener('billing:subscription-updated', updated);
+    }
+  });
+
+  it('discards paid replies started after a cold refusal but before the first gated snapshot', async () => {
+    const releases: Array<(value: unknown) => void> = [];
+    vi.spyOn(apiClient, 'request').mockImplementation(() => new Promise(resolve => releases.push(resolve)) as any);
+    refuse();
+    await tick();
+    const stale = billingService.getSubscription();
+    releases[0]({ code: 0, data: restricted });
+    await tick();
+    releases[1]({ code: 0, data: { planCode: 'pro', effectivePlanCode: 'pro', entitlementToken: 'stale.lease.sig' } });
+    await stale;
+    expect(getCachedSubscriptionSnapshot()).toEqual(restricted);
+  });
+
+  it('keeps a cold refusal through restoration of the same account and a failed refresh', async () => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    const refresh = vi.spyOn(apiClient, 'request').mockRejectedValue(new Error('offline'));
+    refuse();
+    window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated: true } }));
+    await tick();
+    await tick();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(getCachedSubscriptionSnapshot()).toMatchObject({ effectivePlanCode: 'free', emailVerificationRequired: true });
+    expect(getValidOfflineEntitlementLease()).toBeNull();
+    markEmailVerified();
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
+  });
+
+  it('rechecks the restored account if a pre-restoration refresh was already in flight', async () => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    const release: Array<(value: unknown) => void> = [];
+    vi.spyOn(apiClient, 'request').mockImplementation(() => new Promise(done => { release.push(done); }) as any);
+    refuse();
+    await tick();
+    expect(release).toHaveLength(1);
+    window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated: true } }));
+    await tick();
+    expect(release).toHaveLength(2);
+    const fresh = { planCode: 'pro', effectivePlanCode: 'pro' };
+    release[1]({ code: 0, data: fresh });
+    await tick();
+    release[0]({ code: 0, data: restricted });
+    await tick();
+    expect(getCachedSubscriptionSnapshot()).toEqual(fresh);
+  });
+
+  it('refuses a cached lease when the snapshot requires verification', () => {
+    const payload = btoa(JSON.stringify({ plan: 'pro', exp: 100 }));
+    const cached = { planCode: 'pro', entitlementToken: `fixture.${payload}.fixture` };
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(cached));
+    expect(getValidOfflineEntitlementLease(10)?.planCode).toBe('pro');
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify({ ...cached, emailVerificationRequired: true }));
+    expect(getValidOfflineEntitlementLease(10)).toBeNull();
+  });
+
+  it.each([
+    ['other workspace', 41, 8, true],
+    ['other user', 42, 7, true],
+    ['signed out', 41, 7, false],
+  ] as const)('drops the cold marker and in-flight response on %s', async (_, userId, tenantId, isAuthenticated) => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    let resolve: (value: unknown) => void = () => {};
+    vi.spyOn(apiClient, 'request').mockImplementation(() => new Promise(done => { resolve = done; }) as any);
+    refuse();
+    await tick();
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: userId }, tenant: { id: tenantId } }));
+    window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated } }));
+    resolve({ code: 0, data: restricted });
+    await tick();
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
   });
 
   it('keeps the prompt and Free access when the reload itself is refused', async () => {
