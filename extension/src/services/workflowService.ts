@@ -24,6 +24,12 @@ import {
   WORKFLOW_NODE_TYPES,
 } from '../pages/Workflows/utils/workflowGraph';
 import { createWorkflowNodeContext } from './workflowExecutionContext';
+import {
+  actionBlockedFor,
+  assertWorkflowIntegrationAccess,
+  getCurrentWorkflowAccess,
+  WorkflowIntegrationAccessError,
+} from '../pages/Workflows/utils/workflowAccess';
 
 /**
  * Workflow Service - Executes workflow actions
@@ -62,6 +68,14 @@ class WorkflowService {
 
       debugLogger.log('WorkflowService: Action config parsed', actionConfig);
 
+      // Refuse the whole run before any step if it, or a flow it links to, calls a web address
+      // or uses a saved key or token that the current plan and role do not allow.
+      const access = getCurrentWorkflowAccess();
+      if ((!access.webhooks || !access.readCredentials)
+        && await this.isBlockedByIntegrationAccess(access, actionConfig, new Set([...visitedWorkflowIds, functionId]))) {
+        throw new WorkflowIntegrationAccessError();
+      }
+
       // Step 3: Execute the action using webhook service
       const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds);
 
@@ -76,6 +90,31 @@ class WorkflowService {
         code: -1
       };
     }
+  }
+
+  /**
+   * Whether running this action reaches a step the access does not cover, including through
+   * linked flows. Unreadable linked flows count as blocked, so ambiguous runs fail closed.
+   */
+  private async isBlockedByIntegrationAccess(access: any, actionConfig: any, visited: Set<string>): Promise<boolean> {
+    if (actionBlockedFor(access, actionConfig)) return true;
+    const nodes = Array.isArray(actionConfig?.workflowGraph?.nodes) ? actionConfig.workflowGraph.nodes : [];
+    for (const node of nodes) {
+      if (node?.type !== WORKFLOW_NODE_TYPES.WORKFLOW || !node.data?.workflowId) continue;
+      const linkedId = String(node.data.workflowId);
+      if (visited.has(linkedId)) continue;
+      visited.add(linkedId);
+      try {
+        const linked = await hybridDataProvider.actions.get(linkedId);
+        if (!linked) continue;
+        const linkedConfig = this.parseActionConfig(linked);
+        if (!linkedConfig || await this.isBlockedByIntegrationAccess(access, linkedConfig, visited)) return true;
+      } catch (error) {
+        debugLogger.warn('WorkflowService: Could not read linked flow for access check', error);
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -286,6 +325,9 @@ class WorkflowService {
    * Execute webhook type action
    */
   private async executeWebhookAction(actionConfig: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+    // Recheck right before use: access can change during a run (delays, confirmations, sign-out).
+    assertWorkflowIntegrationAccess(actionConfig);
+
     // Validate action configuration
     if (!actionConfig.webhookUrl) {
       throw new Error('Webhook URL is required');
