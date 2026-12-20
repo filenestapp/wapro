@@ -431,6 +431,10 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 			secs = 1
 		}
 		return http.StatusTooManyRequests, "RESEND_COOLDOWN", "A code was sent recently. Please wait before requesting another.", secs, true
+	case errors.Is(err, repositories.ErrLinkIdentityChanged), errors.Is(err, repositories.ErrCodeNotConsumable):
+		return http.StatusConflict, "ACCOUNT_EMAIL_CHANGED", "The account changed. Start again.", 0, true
+	case errors.Is(err, repositories.ErrLinkAmbiguous), errors.Is(err, ErrAccountMailboxInvalid), errors.Is(err, repositories.ErrRecoveryPending):
+		return http.StatusConflict, "ACCOUNT_RECOVERY_REQUIRED", "Contact platform support to reconcile account ownership.", 0, true
 	case errors.Is(err, ErrInvalidCode):
 		return http.StatusBadRequest, "INVALID_CODE", "The verification code is incorrect.", 0, true
 	case errors.Is(err, ErrCodeExpired):
@@ -461,11 +465,11 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusConflict, "GOOGLE_LINK_REQUIRES_LOGIN", "An account with this email already exists. Sign in to it with your email and password.", 0, true
 	case errors.Is(err, ErrEmailVerificationRequired):
 		return http.StatusForbidden, "EMAIL_VERIFICATION_REQUIRED", "Verify your account email to use this feature.", 0, true
-	case errors.Is(err, ErrAccountEmailExists):
+	case errors.Is(err, ErrAccountEmailExists), errors.Is(err, repositories.ErrAccountOwnerExists):
 		return http.StatusConflict, "ACCOUNT_EMAIL_EXISTS", "This workspace already has an account email. Verify that one instead.", 0, true
-	case errors.Is(err, ErrAttachRequiresAdmin):
+	case errors.Is(err, ErrAttachRequiresAdmin), errors.Is(err, repositories.ErrAttachNotAllowed):
 		return http.StatusForbidden, "ATTACH_REQUIRES_ADMIN", "Ask your workspace admin to add the account email in the WAPro Admin Portal.", 0, true
-	case errors.Is(err, ErrAttachEmailInUse):
+	case errors.Is(err, ErrAttachEmailInUse), errors.Is(err, repositories.ErrEmailInUse):
 		return http.StatusConflict, "EMAIL_IN_USE", "This email is already used by another WAPro account.", 0, true
 	case errors.Is(err, ErrInvalidEmail):
 		return http.StatusBadRequest, "INVALID_EMAIL", "Enter a valid email address.", 0, true

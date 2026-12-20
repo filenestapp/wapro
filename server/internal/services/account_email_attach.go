@@ -138,7 +138,7 @@ func (s *AuthService) SendAttachEmailCode(ctx context.Context, p AttachPrincipal
 	} else if inUse {
 		return ErrAttachEmailInUse
 	}
-	return s.emailCodes.IssueKeyed(ctx, attachCodeKey(p.TenantID, email), email, models.EmailCodePurposeVerifyEmail, locale)
+	return s.emailCodes.issueAccount(ctx, attachCodeKey(p.TenantID, email), email, locale, repositories.AccountCodeScope{TenantID: p.TenantID}, nil)
 }
 
 // AttachAccountEmail checks the code and makes the address the workspace's verified account
