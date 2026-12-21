@@ -30,7 +30,7 @@ const paletteItems = [
   },
 ];
 
-const WorkflowNodePalette = ({ t, collapsed = false, onToggle }) => (
+const WorkflowNodePalette = ({ t, collapsed = false, onToggle, nodeTypes = null }) => (
   <aside className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-sm transition-all ${collapsed ? 'p-2' : 'p-4'}`}>
     <div className={`flex items-center ${collapsed ? 'flex-col gap-2' : 'gap-2'} mb-4`}>
       {!collapsed && (
@@ -61,7 +61,7 @@ const WorkflowNodePalette = ({ t, collapsed = false, onToggle }) => (
     </div>
 
     <div className={collapsed ? 'space-y-2' : 'space-y-3'}>
-      {paletteItems.map(item => {
+      {paletteItems.filter(item => !nodeTypes || nodeTypes.includes(item.type)).map(item => {
         const Icon = item.icon;
         return (
           <div
