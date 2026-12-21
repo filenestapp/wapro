@@ -47,8 +47,12 @@ func TestValidateProductionRequiresResendWhenEmailCodeRequired(t *testing.T) {
 func TestGoogleDesktopClientIDIsAcceptedAudience(t *testing.T) {
 	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "web-id")
 	t.Setenv("GOOGLE_OAUTH_CLIENT_IDS", "ext-id, web-id")
-	t.Setenv("GOOGLE_OAUTH_DESKTOP_CLIENT_ID", "desktop-id")
+	t.Setenv("GOOGLE_OAUTH_DESKTOP_CLIENT_ID", `  "  desktop-id  "  `)
+	t.Setenv("GOOGLE_OAUTH_DESKTOP_CLIENT_SECRET", "  '  test-value  '  ")
 	cfg := Load()
+	if cfg.Auth.GoogleDesktopClientID != "desktop-id" || cfg.Auth.GoogleDesktopClientSecret != "test-value" {
+		t.Fatal("desktop exchange settings must be unquoted and trimmed")
+	}
 	want := []string{"web-id", "ext-id", "desktop-id"}
 	if len(cfg.Auth.GoogleClientIDs) != len(want) {
 		t.Fatalf("got %v, want %v", cfg.Auth.GoogleClientIDs, want)

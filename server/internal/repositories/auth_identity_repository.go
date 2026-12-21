@@ -109,9 +109,6 @@ type AuthIdentityRepository interface {
 	// HasRecoverableIdentity reports whether a password reset for this email would change any
 	// account: a workspace user with this exact email or a RecoverableAdmin.
 	HasRecoverableIdentity(ctx context.Context, email string) (bool, error)
-	// AdminIdentityTaken reports whether any admin user (active or not) has this email or username
-	// under the database's own comparison rules, i.e. whether creating one would collide.
-	AdminIdentityTaken(ctx context.Context, email string) (bool, error)
 	// ResetCredentials consumes the code and resets every identity using the email in one
 	// transaction. It returns ErrCodeNotConsumable or ErrNoIdentityForEmail (rolling back) on failure.
 	ResetCredentials(ctx context.Context, reset CredentialReset) error
@@ -152,7 +149,7 @@ type AuthIdentityRepository interface {
 	// (see attachAdminAllowed). The transaction checks again under locks.
 	AttachAdminAllowed(ctx context.Context, adminUserID, tenantID uint) (bool, error)
 	// AttachEmailTaken reports whether a user or an admin identity other than exceptAdminID uses
-	// email, by database collation as the transaction checks it.
+	// email under database comparison rules. Zero excludes no admin at signup.
 	AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error)
 }
 
@@ -216,16 +213,24 @@ func (r *authIdentityRepository) AttachAdminAllowed(ctx context.Context, adminUs
 }
 
 func (r *authIdentityRepository) AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error) {
-	db := r.db.WithContext(ctx)
-	// LOWER() as a password login compares, in case the column's collation is case-sensitive.
-	var users int64
-	if err := db.Model(&models.User{}).Where("email = ? OR LOWER(email) = ?", email, strings.ToLower(email)).
-		Count(&users).Error; err != nil || users > 0 {
-		return users > 0, err
+	db := r.quiet(ctx)
+	// Include every status and retain the password-login comparison even on
+	// case-sensitive databases. Only an ID is needed for this existence check.
+	var user models.User
+	err := db.Select("id").Where("email = ? OR LOWER(email) = ?", email, strings.ToLower(email)).Take(&user).Error
+	if err == nil {
+		return true, nil
 	}
-	var admins int64
-	err := db.Model(&models.AdminUser{}).Where("(email = ? OR username = ?) AND id <> ?", email, email, exceptAdminID).Count(&admins).Error
-	return admins > 0, err
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
+	}
+	admins := db.Model(&models.AdminUser{}).Where("email = ? OR username = ?", email, email)
+	if exceptAdminID != 0 {
+		admins = admins.Where("id <> ?", exceptAdminID)
+	}
+	var count int64
+	err = admins.Count(&count).Error
+	return count > 0, err
 }
 
 // AttachUserAllowed reports whether extension user u may bind for its workspace, given the
@@ -420,7 +425,7 @@ func sameEmail(a, b string) bool {
 }
 
 func (r *authIdentityRepository) FindUsersByEmail(ctx context.Context, email string) ([]*models.User, error) {
-	return findUsersByEmail(r.db.WithContext(ctx), email)
+	return findUsersByEmail(r.quiet(ctx), email)
 }
 
 func findUsersByEmail(db *gorm.DB, email string) ([]*models.User, error) {
@@ -438,7 +443,7 @@ func findUsersByEmail(db *gorm.DB, email string) ([]*models.User, error) {
 }
 
 func (r *authIdentityRepository) FindAdminUsersByEmail(ctx context.Context, email string) ([]*models.AdminUser, error) {
-	return findAdminUsersByEmail(r.db.WithContext(ctx), email)
+	return findAdminUsersByEmail(r.quiet(ctx), email)
 }
 
 func (r *authIdentityRepository) HasRecoverableIdentity(ctx context.Context, email string) (bool, error) {
@@ -460,13 +465,6 @@ func (r *authIdentityRepository) HasRecoverableIdentity(ctx context.Context, ema
 		}
 	}
 	return false, nil
-}
-
-func (r *authIdentityRepository) AdminIdentityTaken(ctx context.Context, email string) (bool, error) {
-	var count int64
-	err := r.db.WithContext(ctx).Model(&models.AdminUser{}).
-		Where("email = ? OR username = ?", email, email).Count(&count).Error
-	return count > 0, err
 }
 
 func findAdminUsersByEmail(db *gorm.DB, email string) ([]*models.AdminUser, error) {
