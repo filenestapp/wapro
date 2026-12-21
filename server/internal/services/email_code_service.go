@@ -163,7 +163,7 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 		retryAt, err = s.repo.IssueAccountCode(ctx, *account)
 	}
 	if errors.Is(err, repositories.ErrCodeCooldown) {
-		wait := retryAt.Sub(now)
+		wait := retryAt.Sub(s.now())
 		if wait < time.Second {
 			wait = time.Second
 		}
@@ -239,10 +239,10 @@ func (s *EmailCodeService) Check(ctx context.Context, email, purpose, code strin
 	if !hmac.Equal([]byte(row.CodeHash), []byte(s.hash(email, purpose, code))) {
 		recorded, err := s.repo.RecordFailedAttempt(ctx, ref)
 		if err != nil {
-			return repositories.CodeRef{}, err
+			return repositories.CodeRef{}, mailboxCodeError(err)
 		}
 		if !recorded {
-			// Replaced, consumed, expired or locked since we read it.
+			// Replaced, consumed or exhausted since we read it.
 			return repositories.CodeRef{}, ErrInvalidCode
 		}
 		return repositories.CodeRef{}, ErrInvalidCode
@@ -259,18 +259,24 @@ func (s *EmailCodeService) Verify(ctx context.Context, email, purpose, code stri
 	return s.Consume(ctx, ref)
 }
 
-// Consume marks a checked issuance used. It fails with ErrInvalidCode if the issuance was
-// replaced, consumed, expired or locked since Check.
+// Consume marks a checked issuance used, distinguishing expiry from replacement or use.
 func (s *EmailCodeService) Consume(ctx context.Context, ref repositories.CodeRef) error {
 	consumed, err := s.repo.ConsumeCode(ctx, ref)
 	if err != nil {
-		return err
+		return mailboxCodeError(err)
 	}
 	if !consumed {
-		// Replaced, consumed, expired or locked by a concurrent request since we read it.
+		// Replaced, consumed or exhausted by a concurrent request since we read it.
 		return ErrInvalidCode
 	}
 	return nil
+}
+
+func mailboxCodeError(err error) error {
+	if errors.Is(err, repositories.ErrCodeExpired) {
+		return ErrCodeExpired
+	}
+	return err
 }
 
 func buildCodeEmail(email, purpose, code, locale string, ttl time.Duration) MailMessage {

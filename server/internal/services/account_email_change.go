@@ -76,7 +76,7 @@ func (s *AuthService) SendMailboxChangeCode(ctx context.Context, input MailboxCh
 		}
 		approval = &proof
 	}
-	return s.emailCodes.issueAccount(ctx, changeCodeKey(scope, "new"), scope.Change.NewEmail, input.Locale, scope, approval)
+	return mailboxCodeError(s.emailCodes.issueAccount(ctx, changeCodeKey(scope, "new"), scope.Change.NewEmail, input.Locale, scope, approval))
 }
 
 func (s *AuthService) ConfirmMailboxChange(ctx context.Context, input MailboxChange) error {
@@ -123,5 +123,5 @@ func (s *AuthService) confirmMailbox(ctx context.Context, input MailboxChange, i
 	if err != nil {
 		return err
 	}
-	return s.identityRepo.ChangeAccountEmail(ctx, repositories.AccountEmailChange{Scope: scope, Proof: ref, ReplacementPasswordHash: invalidPassword})
+	return mailboxCodeError(s.identityRepo.ChangeAccountEmail(ctx, repositories.AccountEmailChange{Scope: scope, Proof: ref, ReplacementPasswordHash: invalidPassword}))
 }

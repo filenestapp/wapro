@@ -166,7 +166,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, req ResetPasswordReques
 	case errors.Is(err, repositories.ErrCodeNotConsumable), errors.Is(err, repositories.ErrNoIdentityForEmail):
 		return ErrInvalidCode
 	default:
-		return err
+		return mailboxCodeError(err)
 	}
 }
 

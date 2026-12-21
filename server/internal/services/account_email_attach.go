@@ -180,14 +180,6 @@ func (s *AuthService) AttachAccountEmail(ctx context.Context, p AttachPrincipal,
 		}
 		return nil
 	}
-	if inUse, err := s.attachEmailInUse(ctx, p, email); err != nil {
-		return nil, err
-	} else if inUse {
-		if status := boundMeanwhile(); status != nil {
-			return status, nil
-		}
-		return nil, ErrAttachEmailInUse
-	}
 	tenant, err := s.tenantRepo.FindByID(ctx, p.TenantID)
 	if err != nil {
 		return nil, err
@@ -227,5 +219,5 @@ func (s *AuthService) AttachAccountEmail(ctx context.Context, p AttachPrincipal,
 	case errors.Is(err, repositories.ErrEmailInUse):
 		return nil, ErrAttachEmailInUse
 	}
-	return nil, err
+	return nil, mailboxCodeError(err)
 }

@@ -49,6 +49,11 @@ type changeFixture struct {
 // own randomly named schema and does not load application credentials.
 func newChangeFixture(t *testing.T) *changeFixture {
 	t.Helper()
+	return newChangeFixtureWithIsolation(t, "")
+}
+
+func newChangeFixtureWithIsolation(t *testing.T, isolation string) *changeFixture {
+	t.Helper()
 	socket := os.Getenv("WAPRO_TEST_MYSQL_SOCKET")
 	if socket == "" {
 		t.Skip("requires disposable WAPRO_TEST_MYSQL_SOCKET")
@@ -57,7 +62,11 @@ func newChangeFixture(t *testing.T) *changeFixture {
 		t.Fatal("expected a socket")
 	}
 	open := func(name string) *gorm.DB {
-		d, err := gorm.Open(mysql.Open("root@unix("+socket+")/"+name+"?parseTime=true"), &gorm.Config{Logger: logger.Discard, IgnoreRelationshipsWhenMigrating: true})
+		dsn := "root@unix(" + socket + ")/" + name + "?parseTime=true"
+		if isolation != "" {
+			dsn += "&transaction_isolation=%27" + isolation + "%27"
+		}
+		d, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Discard, IgnoreRelationshipsWhenMigrating: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,6 +78,10 @@ func newChangeFixture(t *testing.T) *changeFixture {
 		return d
 	}
 	a := open("")
+	var isolated bool
+	if err := a.Raw("SELECT @@skip_networking").Scan(&isolated).Error; err != nil || !isolated {
+		t.Fatalf("expected a socket-only MySQL fixture: %v", err)
+	}
 	name := "mailbox_test_" + uuid.NewString()
 	if err := a.Exec("CREATE DATABASE `" + name + "`").Error; err != nil {
 		t.Fatal(err)
