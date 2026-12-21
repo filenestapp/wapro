@@ -91,13 +91,14 @@ func (r *memIdentityRepo) AttachAdminAllowed(ctx context.Context, adminUserID, t
 }
 
 func (r *memIdentityRepo) AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error) {
+	r.lookups++
 	for _, u := range r.users.users {
 		if u.Email != "" && NormalizeEmail(u.Email) == NormalizeEmail(email) {
 			return true, nil
 		}
 	}
 	for _, a := range r.admins {
-		if a.ID != exceptAdminID && (NormalizeEmail(a.Email) == NormalizeEmail(email) || NormalizeEmail(a.Username) == NormalizeEmail(email)) {
+		if (exceptAdminID == 0 || a.ID != exceptAdminID) && (NormalizeEmail(a.Email) == NormalizeEmail(email) || NormalizeEmail(a.Username) == NormalizeEmail(email)) {
 			return true, nil
 		}
 	}

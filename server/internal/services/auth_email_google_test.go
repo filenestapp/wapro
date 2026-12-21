@@ -146,12 +146,6 @@ func (r *memIdentityRepo) FindAdminUsersByEmail(ctx context.Context, email strin
 	return out, nil
 }
 
-func (r *memIdentityRepo) AdminIdentityTaken(ctx context.Context, email string) (bool, error) {
-	r.lookups++
-	admins, _ := r.FindAdminUsersByEmail(ctx, email)
-	return len(admins) > 0, nil
-}
-
 func (r *memIdentityRepo) HasRecoverableIdentity(ctx context.Context, email string) (bool, error) {
 	users, _ := r.FindUsersByEmail(ctx, email)
 	if len(users) > 0 {

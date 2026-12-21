@@ -102,33 +102,10 @@ func (s *AuthService) SetGoogleAuth(verifier GoogleTokenVerifier, exchanger Goog
 	s.googleExchanger = exchanger
 }
 
-// registrationBlocked reports whether registering this email would fail: a workspace user has
-// it, or an admin identity (email or username, active or not) collides with it.
+// Reserve the same addresses as workspace email binding, without excluding
+// any admin. Inactive users may regain access, but are never login candidates.
 func (s *AuthService) registrationBlocked(ctx context.Context, email string) (bool, error) {
-	users, err := s.identityRepo.FindUsersByEmail(ctx, email)
-	if err != nil {
-		return false, err
-	}
-	if len(users) > 0 {
-		return true, nil
-	}
-	if taken, err := s.passwordLoginCollision(ctx, email); err != nil || taken {
-		return taken, err
-	}
-	return s.identityRepo.AdminIdentityTaken(ctx, email)
-}
-
-// passwordLoginCollision reports whether password login would resolve this email to an existing
-// active user (it matches under the database collation, not exactly), until #65 aligns the two.
-func (s *AuthService) passwordLoginCollision(ctx context.Context, email string) (bool, error) {
-	existing, err := s.userRepo.FindByEmail(ctx, email)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return existing != nil, nil
+	return s.identityRepo.AttachEmailTaken(ctx, email, 0)
 }
 
 // SendEmailCode issues a code. The response does not reveal whether the email is registered:
@@ -274,19 +251,13 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 			if utf8.RuneCountInString(strings.TrimSpace(workspaceName)) > maxNameLength {
 				return nil, ErrNameTooLong
 			}
-			taken, err := s.identityRepo.AdminIdentityTaken(ctx, identity.Email)
-			if err != nil {
+			// A collation-only match reserves the address but cannot establish
+			// ownership. Return the same conflict as email registration before
+			// requesting or consuming any proof for a new workspace.
+			if taken, err := s.registrationBlocked(ctx, identity.Email); err != nil {
 				return nil, err
-			}
-			if taken {
-				// Equivalent under the database's collation; creating the admin would collide.
+			} else if taken {
 				return nil, ErrEmailExists
-			}
-			if collides, err := s.passwordLoginCollision(ctx, identity.Email); err != nil {
-				return nil, err
-			} else if collides {
-				// Password login would resolve this address to an existing account.
-				return nil, ErrGoogleLinkRequiresLogin
 			}
 			if !identity.EmailOwnershipCurrent() {
 				// Google cannot vouch for current ownership of this address, so require the same
