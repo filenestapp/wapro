@@ -5,6 +5,8 @@
 export const GUEST_MAX_RECIPIENTS = 10;
 export const GUEST_MAX_SENDS_PER_DAY = 3;
 export const GUEST_BULK_STORAGE_KEY = 'wapro-guest-bulk-sends';
+export const GUEST_BULK_USAGE_CHANGED = 'bulk:guest-usage-changed';
+export const GUEST_BULK_CAMPAIGN_PAUSED = 'bulk:guest-campaign-paused';
 
 // Guests may use BulkMessage within the limits above, even though the server's Free permissions
 // for an anonymous session turn it off. Applied only to guest (signed-out) permission sets.
@@ -48,13 +50,13 @@ const readUsage = (now: Date): number => {
 };
 
 export const guestBulkLimit = {
-  check(recipientCount: number, now: Date = new Date()): GuestBulkCheck {
+  check(recipientCount: number, now: Date = new Date(), chargedOn?: string): GuestBulkCheck {
     const sendsToday = readUsage(now);
     const sendsRemaining = Math.max(0, GUEST_MAX_SENDS_PER_DAY - sendsToday);
     if (recipientCount > GUEST_MAX_RECIPIENTS) {
       return { allowed: false, reason: 'recipients', sendsToday, sendsRemaining };
     }
-    if (sendsRemaining <= 0) {
+    if (sendsRemaining <= 0 && chargedOn !== localDayKey(now)) {
       return { allowed: false, reason: 'daily-sends', sendsToday, sendsRemaining };
     }
     return { allowed: true, sendsToday, sendsRemaining };
@@ -66,10 +68,12 @@ export const guestBulkLimit = {
     const usage: StoredUsage = { day: localDayKey(now), count: readUsage(now) + 1 };
     try {
       localStorage.setItem(GUEST_BULK_STORAGE_KEY, JSON.stringify(usage));
-      return readUsage(now) === usage.count;
+      if (readUsage(now) !== usage.count) return false;
     } catch {
       return false;
     }
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(GUEST_BULK_USAGE_CHANGED));
+    return true;
   },
 
   reset(): void {

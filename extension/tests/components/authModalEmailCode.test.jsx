@@ -65,6 +65,21 @@ describe('AuthModal email code, reset and Google', () => {
     const input = screen.getByLabelText('Verification code');
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
     expect(document.getElementById(input.getAttribute('aria-describedby')).textContent).toBe('The verification code is incorrect.');
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: '111222' } });
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('focuses the email field when sending a code requires an address', () => {
+    const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue({});
+    renderModal();
+    open({ mode: 'register' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
+    const email = screen.getByLabelText('Work Email');
+    expect(email).toHaveFocus();
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Verification code')).not.toHaveAttribute('aria-invalid');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('resets the password and returns to sign in', async () => {
@@ -78,6 +93,7 @@ describe('AuthModal email code, reset and Google', () => {
     fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'newpassword2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The two passwords do not match.');
+    expect(screen.getByLabelText('Confirm new password')).toHaveFocus();
     expect(reset).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'newpassword1' } });
@@ -141,6 +157,104 @@ describe('AuthModal email code, reset and Google', () => {
     expect(options.isCurrent()).toBe(false);
     await act(async () => finish({}));
     expect(bind).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'seat refusal', 'retry'])('protects an installed session through seat binding (%s)', async (outcome) => {
+    const login = vi.spyOn(authService, 'login').mockResolvedValue({});
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '1@c.us' });
+    let finish;
+    const bind = vi.spyOn(authService, 'bindWhatsApp').mockImplementationOnce(
+      (_user, _locale, options) => new Promise((resolve, reject) => {
+        finish = () => {
+          if (outcome === 'seat refusal') reject({ code: 'SEAT_LIMIT_REACHED' });
+          else if (outcome === 'retry') reject(new Error('Binding unavailable'));
+          else if (options.isCurrent()) resolve({});
+          else reject(new Error('Binding was superseded'));
+        };
+      }),
+    ).mockResolvedValue({});
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    const external = vi.spyOn(billingService, 'openExternalUrl').mockImplementation(() => {});
+    const signedIn = vi.fn();
+    const dismissed = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn);
+    window.addEventListener('auth:dialog-dismissed', dismissed);
+    try {
+      renderModal();
+      open({ mode: 'login', pendingUpgrade: { planCode: 'pro' } });
+      fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      await waitFor(() => expect(finish).toBeDefined());
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      open({ mode: 'register' });
+      expect(dismissed).not.toHaveBeenCalled();
+      expect(checkout).not.toHaveBeenCalled();
+      await act(async () => finish());
+      if (outcome === 'retry') {
+        fireEvent.click(await screen.findByRole('button', { name: 'Retry WhatsApp connection' }));
+        await waitFor(() => expect(bind).toHaveBeenCalledTimes(2));
+        expect(login).toHaveBeenCalledTimes(1);
+      }
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(dismissed).toHaveBeenCalledTimes(outcome === 'seat refusal' ? 1 : 0);
+      expect(signedIn).toHaveBeenCalledTimes(outcome === 'seat refusal' ? 0 : 1);
+      expect(external).toHaveBeenCalledTimes(outcome === 'seat refusal' ? 0 : 1);
+    } finally {
+      window.removeEventListener('auth:dialog-signed-in', signedIn);
+      window.removeEventListener('auth:dialog-dismissed', dismissed);
+    }
+  });
+
+  it.each(['Close', 'Escape', 'reopen'])('allows %s while the post-bind subscription request stalls', async (action) => {
+    vi.spyOn(authService, 'login').mockResolvedValue({});
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    vi.mocked(whatsappService.getCurrentUser).mockResolvedValue({ id: '1@c.us' });
+    const bind = vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
+    let resolvePlan;
+    vi.mocked(billingService.getSubscription).mockImplementationOnce(
+      () => new Promise(resolve => { resolvePlan = resolve; }),
+    );
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    const signedIn = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn);
+    try {
+      renderModal();
+      open({ mode: 'login', pendingUpgrade: { planCode: 'pro' } });
+      fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      await waitFor(() => expect(resolvePlan).toBeDefined());
+      expect(bind).toHaveBeenCalledTimes(1);
+      const close = screen.getByRole('button', { name: 'Close' });
+      expect(close).toBeEnabled();
+      if (action === 'Close') fireEvent.click(close);
+      if (action === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+      if (action !== 'reopen') expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      open({ mode: 'register' });
+      expect(await screen.findByLabelText('Verification code')).toBeInTheDocument();
+      await act(async () => resolvePlan(null));
+      expect(screen.getByLabelText('Verification code')).toBeInTheDocument();
+      expect(checkout).not.toHaveBeenCalled();
+      expect(signedIn).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('auth:dialog-signed-in', signedIn);
+    }
+  });
+
+  it('focuses a missing password without starting sign-in', async () => {
+    const login = vi.spyOn(authService, 'login').mockResolvedValue({});
+    renderModal();
+    open({ mode: 'login' });
+    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    expect(screen.getByLabelText('Password')).toHaveFocus();
+    expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
+    expect(login).not.toHaveBeenCalled();
   });
 
   it('clears the code when the email changes and the password on close', async () => {

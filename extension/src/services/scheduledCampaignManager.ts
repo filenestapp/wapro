@@ -8,6 +8,7 @@ import { getDataProvider, localDataProvider, hybridDataProvider } from './dataPr
 import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { captureBulkSession } from "./bulkDispatchSession";
 import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
+import { GUEST_BULK_CAMPAIGN_PAUSED } from "./guestBulkLimit";
 
 // Campaigns being taken in this panel, shared by every manager instance, so two managers never
 // dispatch the same campaign. (Two panels are separate contexts; see the PR notes.)
@@ -116,11 +117,15 @@ class ScheduledCampaignManager {
                     // Only if nobody started it meanwhile (another panel may have taken it).
                     const latest = await campaignService.get(id).catch(() => null);
                     if (!session.current() || latest?.status !== 'scheduled') return;
-                    await campaignService.update(campaign.id!, {
+                    const paused = await campaignService.update(campaign.id!, {
                         status: 'paused',
                         pausedAt: new Date(),
                         failureReason: GUEST_LIMIT_REASON,
                     });
+                    if (typeof window !== 'undefined' && session.current() && paused?.status === 'paused' &&
+                        paused.failureReason === GUEST_LIMIT_REASON) {
+                        window.dispatchEvent(new CustomEvent(GUEST_BULK_CAMPAIGN_PAUSED, { detail: id }));
+                    }
                     return;
                 }
 
