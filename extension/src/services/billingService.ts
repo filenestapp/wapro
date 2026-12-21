@@ -138,17 +138,12 @@ export function cacheSubscriptionSnapshot(snapshot: CachedSubscription | null): 
     else localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
   } catch {
     // If quota prevents the downgrade, discard the old lease and still notify the UI.
-    if (snapshot && !snapshot.emailVerificationRequired) return;
     try { localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY); } catch { /* Storage unavailable. */ }
   }
   if (typeof window !== 'undefined') {
+    // Only authService publishes role-filtered permissions. A subscription
+    // update may reduce those grants, never replace them with a plan map.
     window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
-    if (!snapshot) return;
-    const permissions = normalizeExtensionPermissions({
-      pages: snapshot.pages,
-      operations: snapshot.operations,
-    });
-    window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
   }
 }
 
@@ -191,7 +186,8 @@ export function getValidOfflineEntitlementLease(
   }
 
   const claims = parseJwtPayload(snapshot.entitlementToken);
-  if (!claims || typeof claims.exp !== 'number' || claims.exp <= nowSec) {
+  if (!claims || !Number.isFinite(claims.exp) || claims.exp <= nowSec ||
+      (claims.tenantId != null && claims.tenantId !== snapshot.tenantId)) {
     return null;
   }
 
@@ -299,6 +295,8 @@ export const billingService = {
       const cached = getCachedSubscriptionSnapshot();
       return cached && 'verificationOnly' in cached ? null : cached;
     }
+    const scope = verificationScope();
+    if (scope && snapshot.tenantId != null && !scope.startsWith(`${snapshot.tenantId}:`)) return null;
     if (snapshot.emailVerificationRequired) {
       const cached = getCachedSubscriptionSnapshot();
       // The cold-cache marker predates the first authoritative response.

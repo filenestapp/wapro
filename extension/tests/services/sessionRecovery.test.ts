@@ -95,7 +95,21 @@ describe('commercial startup during an API outage', () => {
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
   });
 
+  it('cannot restore paid permissions from a legacy session with no role snapshot', async () => {
+    const exp = Math.floor(Date.now() / 1000) + 900;
+    const claims = btoa(JSON.stringify({ exp, operations: { messageFunctions: true } }));
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify({
+      tenantId: tenant.id, entitlementToken: 'fixture.' + claims + '.fixture',
+    }));
+    await appStartupManager.initialize(seat, 'en');
+    expect(authService.getState().lastPermissions?.operations.messageFunctions).toBe(false);
+    expect(authService.isAuthenticated()).toBe(true);
+  });
+
   it('keeps a valid lease only until expiry during repeated outages', async () => {
+    localStorage.setItem('wapro-auth-session', JSON.stringify({
+      ...JSON.parse(session), permissions: { pages: {}, operations: { messageFunctions: true } },
+    }));
     const exp = Math.floor(Date.now() / 1000) + 20;
     const claims = btoa(JSON.stringify({ exp, operations: { messageFunctions: true } }));
     const snapshot = JSON.stringify({ tenantId: tenant.id, entitlementToken: 'fixture.' + claims + '.fixture' });

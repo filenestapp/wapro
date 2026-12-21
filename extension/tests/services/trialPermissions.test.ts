@@ -120,6 +120,15 @@ function mockApi(routes: Record<string, () => unknown>) {
   return calls;
 }
 
+function startProSession() {
+  const user = { id: 4, externalId: 'seat@c.us', role: 'user' };
+  const permissions = restrictedMember(PLANS.pro);
+  localStorage.setItem('wa-plus-auth-token', 'synthetic-access-token');
+  localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant: { id: 7 }, permissions }));
+  cacheSubscriptionSnapshot(snapshotFor('pro'));
+  expect(authService.restoreSession(user.externalId)).toBe(true);
+}
+
 let cleanups: Array<() => void> = [];
 
 beforeEach(() => {
@@ -132,6 +141,7 @@ afterEach(() => {
   authService.stopPermissionsUpdate();
   apiClient.setAuthToken(null);
   authService._state.isAuthenticated = false;
+  authService._state.userAuth = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -223,7 +233,7 @@ it('restores the bound WhatsApp seat and its eligible tabs when the panel reopen
 
 describe('#120 sign-in, refresh, offline and logout sequence', () => {
   it('unlocks a previously locked signed-in session on the next permissions refresh', async () => {
-    apiClient.setAuthToken('synthetic-access-token');
+    startProSession();
     let reply: PlanMatrix = PLANS.free;
     mockApi({ '/auth/permissions': () => reply });
     const seen = captureUpdates();
@@ -237,7 +247,7 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
   });
 
   it('keeps role denials from /auth/permissions in authService state', async () => {
-    apiClient.setAuthToken('synthetic-access-token');
+    startProSession();
     mockApi({ '/auth/permissions': () => restrictedMember(PLANS.pro) });
     const p = await authService.getPermissions();
     expect(p.pages['bulk-message']).toBe(false);
@@ -245,12 +255,9 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     expect(authService._state.lastPermissions?.pages['bulk-message']).toBe(false);
   });
 
-  // Divergence D1 (follow-up): the subscription refresh republishes plan-only pages as panel
-  // permissions, so a restricted member regains role-denied tabs until the next /auth/permissions.
-  it('D1: background polling publishes plan-only subscription pages after role-filtered permissions', async () => {
+  it('keeps the role denial after the subscription phase of a background poll', async () => {
     vi.useFakeTimers();
-    apiClient.setAuthToken('synthetic-access-token');
-    authService._state.isAuthenticated = true;
+    startProSession();
     const calls = mockApi({
       '/auth/permissions': () => restrictedMember(PLANS.pro),
       '/billing/subscription': () => snapshotFor('pro'),
@@ -261,23 +268,29 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(calls).toEqual(['/auth/permissions', '/billing/subscription']);
-    expect(seen).toHaveLength(2);
-    expect(seen[0].pages['bulk-message']).toBe(false);
-    // Last event the panel applies: role denial lost.
-    expect(seen[1].pages['bulk-message']).toBe(true);
-    expect(seen[1].operations['bulk-message:send']).toBe(true);
-    // authService still holds the role-filtered set: the two layers disagree.
+    expect(seen.length).toBeGreaterThan(0);
+    for (const update of seen) {
+      expect(update.pages['bulk-message']).toBe(false);
+      expect(update.operations['bulk-message:send']).toBe(false);
+      expect(update.pages['knowledge-base']).toBe(true);
+    }
     expect(authService._state.lastPermissions?.pages['bulk-message']).toBe(false);
   });
 
-  it('D1 offline: the leased fallback carries plan pages only, not role denials', async () => {
+  it('does not publish paid permissions for a token without a session', async () => {
+    apiClient.setAuthToken('synthetic-access-token');
+    mockApi({ '/auth/permissions': () => PLANS.business });
+    expect(await authService.getPermissions()).toEqual(PLANS.free);
+  });
+
+  it('never grants a plan-only lease without matching cached role permissions', async () => {
     apiClient.setAuthToken('synthetic-access-token');
     cacheSubscriptionSnapshot(snapshotFor('pro'));
     mockApi({});
     vi.mocked(apiClient.request).mockRejectedValue(new Error('synthetic offline'));
     const p = await authService.getPermissions();
-    expect(allowedTabs(p.pages)).toEqual(proPolicy().tabs);
-    expect(p.pages['bulk-message']).toBe(true);
+    expect(allowedTabs(p.pages)).toEqual(FREE_TABS);
+    expect(p.pages['bulk-message']).toBe(false);
   });
 
   it('falls back to Free when the lease is expired or missing', async () => {
@@ -349,5 +362,150 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     new APIError('quota', 429, 'AI_QUOTA_EXCEEDED', { feature: 'ai.translator', remaining: 0, limit: 2000 });
     new APIError('upgrade', 402, 'UPGRADE_REQUIRED', { feature: 'plugins_webhooks' });
     expect(paywalls.map((p) => `${p.status} ${p.code}`)).toEqual(['429 AI_QUOTA_EXCEEDED', '402 UPGRADE_REQUIRED']);
+  });
+});
+
+describe('role-bound session recovery', () => {
+  const session = (id: number, permissions: PlanMatrix) => ({
+    user: { id: 4, externalId: 'seat@c.us', role: 'user' },
+    tenant: { id, name: 'Synthetic workspace' },
+    token: 'fixture-' + id,
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    permissions,
+  });
+
+  beforeEach(async () => {
+    const { websocketService } = await import('../../src/services/websocketService');
+    vi.spyOn(websocketService, 'connect').mockRejectedValue(new Error('no realtime in unit tests'));
+    vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    authService.logout();
+    authService.cleanup();
+  });
+
+  it('applies revocation before a later snapshot and after offline restore', async () => {
+    const plan = snapshotFor('business');
+    const role = restrictedMember(PLANS.business);
+    mockApi({
+      '/auth/login': () => ({ ...session(7, PLANS.business), subscription: plan }),
+      '/auth/permissions': () => role,
+      '/billing/subscription': () => plan,
+    });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    await billingService.getSubscription();
+    await authService.getPermissions();
+    await billingService.getSubscription();
+    expect(authService.restoreSession('seat@c.us')).toBe(true);
+    const restored = authService.getState().lastPermissions!;
+    expect(restored.pages['bulk-message']).toBe(false);
+    expect(restored.operations['bulk-message:send']).toBe(false);
+    expect(restored.pages.workflow).toBe(true);
+    cacheSubscriptionSnapshot(snapshotFor('free'));
+    expect(authService.getState().lastPermissions?.pages.workflow).toBe(false);
+    cacheSubscriptionSnapshot(plan);
+    expect(authService.getState().lastPermissions?.pages.workflow).toBe(false);
+    await authService.getPermissions();
+    expect(authService.getState().lastPermissions?.pages.workflow).toBe(true);
+  });
+
+  it('caps a broad permissions reply before publishing, even if the next billing read fails', async () => {
+    mockApi({
+      '/auth/login': () => ({ ...session(7, PLANS.free), subscription: snapshotFor('free') }),
+      '/auth/permissions': () => PLANS.business,
+      '/billing/subscription': () => { throw new Error('billing unavailable'); },
+    });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    const seen = captureUpdates();
+    const permissions = await authService.getPermissions();
+    await expect(billingService.getSubscription()).rejects.toThrow('billing unavailable');
+    expect(permissions).toEqual(PLANS.free);
+    expect(seen).toEqual([PLANS.free]);
+    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).permissions).toEqual(PLANS.free);
+  });
+
+  it('restores only the latest confirmed grants on a plan change without waiting for the next poll', async () => {
+    const role = restrictedMember(PLANS.business);
+    mockApi({
+      '/auth/login': () => ({ ...session(7, role), subscription: snapshotFor('business') }),
+      '/auth/permissions': () => role,
+    });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    cacheSubscriptionSnapshot(snapshotFor('free'));
+    const seen = captureUpdates();
+    await authService.getPermissions();
+    expect(seen.at(-1)).toEqual(PLANS.free);
+    cacheSubscriptionSnapshot(snapshotFor('business'));
+    expect(seen.at(-1)).toEqual(role);
+    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).permissions).toEqual(role);
+    cacheSubscriptionSnapshot(snapshotFor('free'));
+    cacheSubscriptionSnapshot(snapshotFor('business'));
+    expect(seen.at(-1)).toEqual(role);
+    expect(seen.every(p => !p.operations['bulk-message:send'])).toBe(true);
+  });
+
+  it('discards the online permission ceiling on logout, tenant switch or failed role refresh', async () => {
+    const business = snapshotFor('business');
+    mockApi({
+      '/auth/login': () => ({ ...session(7, PLANS.business), subscription: business }),
+      '/auth/permissions': () => { throw new Error('offline'); },
+      '/auth/bind-tenant': () => session(8, PLANS.free),
+    });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    await authService.getPermissions();
+    cacheSubscriptionSnapshot(snapshotFor('free'));
+    cacheSubscriptionSnapshot(business);
+    expect(authService.getState().lastPermissions).toEqual(PLANS.free);
+    await authService.bindToTenant('new-workspace');
+    cacheSubscriptionSnapshot({ ...business, tenantId: 8 });
+    expect(authService.getState().lastPermissions).toEqual(PLANS.free);
+    authService.logout();
+    cacheSubscriptionSnapshot(business);
+    expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
+  });
+
+  it('rejects a lease for another tenant or WhatsApp seat', async () => {
+    mockApi({ '/auth/login': () => ({ ...session(7, PLANS.business), subscription: snapshotFor('business') }) });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    expect(authService.restoreSession('different@c.us')).toBe(true);
+    expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
+    cacheSubscriptionSnapshot(snapshotFor('business', { tenantId: 8 }));
+    expect(authService.restoreSession('seat@c.us')).toBe(true);
+    expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
+  });
+
+  it.each(['success', 'failure'])('ignores superseded role reads on late %s', async outcome => {
+    startProSession();
+    let finish!: () => void;
+    const older = new Promise((resolve, reject) => {
+      finish = () => outcome === 'success' ? resolve({ data: PLANS.business }) : reject(new Error('offline'));
+    });
+    vi.spyOn(apiClient, 'request').mockReturnValueOnce(older as any)
+      .mockResolvedValueOnce({ data: restrictedMember(PLANS.business) } as any);
+    const pending = authService.getPermissions();
+    const latest = await authService.getPermissions();
+    finish();
+    expect(await pending).toEqual(latest);
+    expect(authService.getState().lastPermissions?.pages['bulk-message']).toBe(false);
+  });
+
+  it('installs destination identity and permissions and rejects delayed plan data on a tenant bind', async () => {
+    const destination = session(8, PLANS.free);
+    const source = { ...session(7, PLANS.business), subscription: snapshotFor('business') };
+    let release!: () => void;
+    const late = new Promise(resolve => { release = () => resolve({ data: source.subscription }); });
+    vi.spyOn(apiClient, 'request').mockResolvedValueOnce({ data: source } as any)
+      .mockReturnValueOnce(late as any).mockResolvedValueOnce({ data: destination } as any);
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    const pending = billingService.getSubscription();
+    await authService.bindToTenant('workspace-eight');
+    release();
+    expect(await pending).toBeNull();
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
+    expect(authService.getState().userAuth?.tenant?.id).toBe(8);
+    expect(authService.getState().lastPermissions).toEqual(PLANS.free);
+    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).tenant.id).toBe(8);
+    expect(apiClient.getAuthToken()).toBe(destination.token);
   });
 });
