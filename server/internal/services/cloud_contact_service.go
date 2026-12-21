@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,17 +44,9 @@ type CloudContactSyncResult struct {
 }
 
 type CloudContactService interface {
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudContactDTO, error)
-	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudContactUpsert) (CloudContactSyncResult, error)
-
-	// CRUD operations for contact management (using tenant)
-	ListContacts(ctx context.Context, tenant *models.Tenant, filter ContactFilter) ([]models.CloudContact, error)
+	// Tenant-wide lookup for the read-only admin chat check.
 	GetContact(ctx context.Context, tenant *models.Tenant, externalID string) (*models.CloudContact, error)
-	CreateContact(ctx context.Context, tenant *models.Tenant, input CreateContactInput) (*models.CloudContact, error)
-	UpdateContact(ctx context.Context, tenant *models.Tenant, externalID string, input UpdateContactInput) (*models.CloudContact, error)
-	DeleteContact(ctx context.Context, tenant *models.Tenant, externalID string) error
-
-	// CRUD operations for contact management (using user - optimized)
+	ImportContactsByUser(ctx context.Context, user *models.User, inputs []CreateContactInput) (added, updated int, err error)
 	ListContactsByUser(ctx context.Context, user *models.User, filter ContactFilter) ([]models.CloudContact, error)
 	GetContactByUser(ctx context.Context, user *models.User, externalID string) (*models.CloudContact, error)
 	CreateContactByUser(ctx context.Context, user *models.User, input CreateContactInput) (*models.CloudContact, error)
@@ -66,10 +60,12 @@ type CloudContactService interface {
 }
 
 type CreateContactInput struct {
-	ExternalID  string
-	ContactInfo map[string]any
-	CustomData  map[string]any
-	IsActive    bool
+	AllowRestore bool
+	HasActive    bool
+	ExternalID   string
+	ContactInfo  map[string]any
+	CustomData   map[string]any
+	IsActive     bool
 }
 
 type UpdateContactInput struct {
@@ -90,99 +86,6 @@ type cloudContactService struct {
 
 func NewCloudContactService(repo repositories.CloudContactRepository) CloudContactService {
 	return &cloudContactService{contacts: repo}
-}
-
-func (s *cloudContactService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudContactDTO, error) {
-	records, err := s.contacts.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, err
-	}
-
-	dtos := make([]CloudContactDTO, 0, len(records))
-	for i := range records {
-		dto, err := makeContactDTO(&records[i])
-		if err != nil {
-			return nil, err
-		}
-		dtos = append(dtos, dto)
-	}
-
-	return dtos, nil
-}
-
-func (s *cloudContactService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudContactUpsert) (CloudContactSyncResult, error) {
-	result := CloudContactSyncResult{}
-
-	for _, input := range inputs {
-		contactID := strings.TrimSpace(input.ID)
-		if contactID == "" {
-			continue
-		}
-
-		upsertModel, err := dtoToCloudContactModel(input, tenant.ID, user.ID)
-		if err != nil {
-			return result, err
-		}
-
-		existing, err := s.contacts.FindByExternalID(ctx, tenant.ID, contactID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return result, err
-		}
-
-		if existing == nil || errors.Is(err, gorm.ErrRecordNotFound) {
-			if err := s.contacts.Create(ctx, upsertModel); err != nil {
-				return result, err
-			}
-			dto, dtoErr := makeContactDTO(upsertModel)
-			if dtoErr != nil {
-				return result, dtoErr
-			}
-			result.Synced = append(result.Synced, dto)
-			continue
-		}
-
-		// Determine which record is most recent
-		if upsertModel.DataUpdatedAt.After(existing.DataUpdatedAt) || upsertModel.Version > existing.Version {
-			existing.ContactInfo = upsertModel.ContactInfo
-			existing.CustomData = upsertModel.CustomData
-			existing.Server = upsertModel.Server
-			existing.DisplayName = upsertModel.DisplayName
-			existing.Phone = upsertModel.Phone
-			existing.IsActive = upsertModel.IsActive
-			existing.Version = upsertModel.Version
-			existing.DataUpdatedAt = upsertModel.DataUpdatedAt
-			existing.Source = defaultSource(upsertModel.Source)
-			existing.IsDeleted = upsertModel.IsDeleted
-			existing.LegacyPayload = nil
-
-			if err := s.contacts.Update(ctx, existing); err != nil {
-				return result, err
-			}
-
-			dto, dtoErr := makeContactDTO(existing)
-			if dtoErr != nil {
-				return result, dtoErr
-			}
-			result.Synced = append(result.Synced, dto)
-			continue
-		}
-
-		if upsertModel.DataUpdatedAt.Equal(existing.DataUpdatedAt) && upsertModel.Version == existing.Version {
-			dto, dtoErr := makeContactDTO(existing)
-			if dtoErr != nil {
-				return result, dtoErr
-			}
-			result.Synced = append(result.Synced, dto)
-		} else {
-			dto, dtoErr := makeContactDTO(existing)
-			if dtoErr != nil {
-				return result, dtoErr
-			}
-			result.Conflicts = append(result.Conflicts, dto)
-		}
-	}
-
-	return result, nil
 }
 
 func dtoToCloudContactModel(dto CloudContactDTO, tenantID, userID uint) (*models.CloudContact, error) {
@@ -365,64 +268,6 @@ func defaultSource(source string) string {
 	return trimmed
 }
 
-// CRUD operations implementation
-
-func (s *cloudContactService) ListContacts(ctx context.Context, tenant *models.Tenant, filter ContactFilter) ([]models.CloudContact, error) {
-	// For now, let's use a simple implementation that extends the existing repository methods
-	// We'll need to create a ListWithFilter method in the repository or use direct DB access
-	// For simplicity, let's use the existing ListSince method with a zero time to get all contacts
-	allContacts, err := s.contacts.ListSince(ctx, tenant.ID, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-
-	// Filter out deleted contacts and apply search filter
-	var filtered []models.CloudContact
-	for _, contact := range allContacts {
-		if contact.IsDeleted {
-			continue
-		}
-
-		if filter.Search != "" {
-			// Simple search in external ID and contact info
-			searchTerm := strings.ToLower(filter.Search)
-			if !strings.Contains(strings.ToLower(contact.ContactExternalID), searchTerm) {
-				var contactInfo map[string]any
-				if len(contact.ContactInfo) > 0 {
-					json.Unmarshal(contact.ContactInfo, &contactInfo)
-					found := false
-					for _, v := range contactInfo {
-						if str, ok := v.(string); ok && strings.Contains(strings.ToLower(str), searchTerm) {
-							found = true
-							break
-						}
-					}
-					if !found {
-						continue
-					}
-				} else {
-					continue
-				}
-			}
-		}
-
-		filtered = append(filtered, contact)
-	}
-
-	// Apply pagination
-	start := filter.Offset
-	if start >= len(filtered) {
-		return []models.CloudContact{}, nil
-	}
-
-	end := start + filter.Limit
-	if filter.Limit <= 0 || end > len(filtered) {
-		end = len(filtered)
-	}
-
-	return filtered[start:end], nil
-}
-
 func (s *cloudContactService) GetContact(ctx context.Context, tenant *models.Tenant, externalID string) (*models.CloudContact, error) {
 	contact, err := s.contacts.FindByExternalID(ctx, tenant.ID, externalID)
 	if err != nil {
@@ -437,221 +282,198 @@ func (s *cloudContactService) GetContact(ctx context.Context, tenant *models.Ten
 	return contact, nil
 }
 
-func (s *cloudContactService) CreateContact(ctx context.Context, tenant *models.Tenant, input CreateContactInput) (*models.CloudContact, error) {
-	// Convert ContactInfo to JSON
-	contactInfoJSON, err := mapToJSON(input.ContactInfo)
-	if err != nil {
-		return nil, err
-	}
-
-	// Convert CustomData to JSON
-	customDataJSON, err := mapToJSON(input.CustomData)
-	if err != nil {
-		return nil, err
-	}
-
-	server, displayName, phone := extractContactIndexedFields(input.ContactInfo)
-
-	contact := &models.CloudContact{
-		TenantID:          tenant.ID,
-		ContactExternalID: input.ExternalID,
-		ContactInfo:       contactInfoJSON,
-		CustomData:        customDataJSON,
-		Server:            server,
-		DisplayName:       displayName,
-		Phone:             phone,
-		IsActive:          input.IsActive,
-		Version:           1,
-		DataUpdatedAt:     time.Now().UTC(),
-		Source:            "api",
-		IsDeleted:         false,
-	}
-
-	if err := s.contacts.Create(ctx, contact); err != nil {
-		return nil, err
-	}
-
-	return contact, nil
-}
-
-func (s *cloudContactService) UpdateContact(ctx context.Context, tenant *models.Tenant, externalID string, input UpdateContactInput) (*models.CloudContact, error) {
-	contact, err := s.GetContact(ctx, tenant, externalID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Update ContactInfo if provided
-	if input.ContactInfo != nil {
-		contactInfoJSON, err := mapToJSON(input.ContactInfo)
-		if err != nil {
-			return nil, err
-		}
-		contact.ContactInfo = contactInfoJSON
-		applyContactIndexedFields(contact, input.ContactInfo)
-	}
-
-	// Update CustomData if provided
-	if input.CustomData != nil {
-		customDataJSON, err := mapToJSON(input.CustomData)
-		if err != nil {
-			return nil, err
-		}
-		contact.CustomData = customDataJSON
-	}
-
-	// Update IsActive if provided
-	if input.IsActive != nil {
-		contact.IsActive = *input.IsActive
-	}
-
-	// Update version and timestamp
-	contact.Version++
-	contact.DataUpdatedAt = time.Now().UTC()
-
-	if err := s.contacts.Update(ctx, contact); err != nil {
-		return nil, err
-	}
-
-	return contact, nil
-}
-
-func (s *cloudContactService) DeleteContact(ctx context.Context, tenant *models.Tenant, externalID string) error {
-	contact, err := s.GetContact(ctx, tenant, externalID)
-	if err != nil {
-		return err
-	}
-
-	// Soft delete
-	contact.IsDeleted = true
-	contact.Version++
-	contact.DataUpdatedAt = time.Now().UTC()
-
-	return s.contacts.Update(ctx, contact)
-}
-
-// User-based methods (optimized API approach)
-
 func (s *cloudContactService) ListContactsByUser(ctx context.Context, user *models.User, filter ContactFilter) ([]models.CloudContact, error) {
 	repoFilter := repositories.ContactFilter{
 		Search: filter.Search,
 		Limit:  filter.Limit,
 		Offset: filter.Offset,
 	}
-	return s.contacts.ListByUserID(ctx, user.ID, repoFilter)
+	return s.contacts.ListByUserID(ctx, user.TenantID, user.ID, repoFilter)
+}
+
+func activeContact(c *models.CloudContact, err error) (*models.CloudContact, error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && c.IsDeleted) {
+		return nil, ErrCloudContactNotFound
+	}
+	return c, err
 }
 
 func (s *cloudContactService) GetContactByUser(ctx context.Context, user *models.User, externalID string) (*models.CloudContact, error) {
-	contact, err := s.contacts.FindByUserIDAndExternalID(ctx, user.ID, externalID)
+	return activeContact(s.contacts.FindOwned(ctx, user.TenantID, user.ID, externalID))
+}
+
+func insertContact(tx repositories.ContactWriter, user *models.User, input CreateContactInput) (*models.CloudContact, error) {
+	c, err := dtoToCloudContactModel(CloudContactDTO{
+		ID: input.ExternalID, ContactInfo: input.ContactInfo, CustomData: input.CustomData,
+		IsActive: input.IsActive, Source: "extension",
+	}, user.TenantID, user.ID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrCloudContactNotFound
-		}
 		return nil, err
 	}
-	return contact, nil
+	return c, tx.Create(c)
 }
 
 func (s *cloudContactService) CreateContactByUser(ctx context.Context, user *models.User, input CreateContactInput) (*models.CloudContact, error) {
-	contact := &models.CloudContact{
-		TenantID:          user.TenantID,
-		UserID:            user.ID,
-		ContactExternalID: input.ExternalID,
-		IsActive:          input.IsActive,
-		Version:           1,
-		DataUpdatedAt:     time.Now().UTC(),
-		Source:            "extension",
-		IsDeleted:         false,
-	}
-
-	// Encode ContactInfo as JSON
-	if len(input.ContactInfo) > 0 {
-		contactInfoJSON, err := json.Marshal(input.ContactInfo)
-		if err != nil {
-			return nil, err
+	var c *models.CloudContact
+	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
+		var err error
+		c, err = tx.Find(input.ExternalID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c, err = insertContact(tx, user, input)
+			return err
 		}
-		contact.ContactInfo = contactInfoJSON
-		applyContactIndexedFields(contact, input.ContactInfo)
-	} else {
-		contact.ContactInfo = nil
-	}
-
-	// Encode CustomData as JSON
-	if len(input.CustomData) > 0 {
-		customDataJSON, err := json.Marshal(input.CustomData)
-		if err != nil {
-			return nil, err
+		// A retried POST must not replace an existing contact or advance its version.
+		if err != nil || !c.IsDeleted {
+			return err
 		}
-		contact.CustomData = customDataJSON
-	} else {
-		contact.CustomData = nil
-	}
-
-	if err := s.contacts.Create(ctx, contact); err != nil {
+		if !input.AllowRestore {
+			return ErrCloudContactNotFound
+		}
+		c.IsDeleted = false
+		c.Source = "extension"
+		return updateContact(tx, c, UpdateContactInput{ContactInfo: input.ContactInfo, CustomData: input.CustomData, IsActive: &input.IsActive})
+	})
+	if err != nil {
 		return nil, err
 	}
+	return c, nil
+}
 
-	return contact, nil
+// The legacy importer has no version or explicit restore operation.
+func (s *cloudContactService) ImportContactsByUser(ctx context.Context, user *models.User, inputs []CreateContactInput) (int, int, error) {
+	added, updated := 0, 0
+	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
+		for _, input := range inputs {
+			c, err := tx.Find(input.ExternalID)
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				if _, err = insertContact(tx, user, input); err != nil {
+					return err
+				}
+				added++
+			case err != nil:
+				return err
+			case c.IsDeleted:
+				continue
+			default:
+				patch := UpdateContactInput{ContactInfo: input.ContactInfo, CustomData: input.CustomData}
+				if input.HasActive {
+					patch.IsActive = &input.IsActive
+				}
+				// A retry carries no version. Compare the supplied fields before writing.
+				same, err := matchesContactPatch(c, patch)
+				if err != nil {
+					return err
+				}
+				if same {
+					updated++
+					continue
+				}
+				if err = updateContact(tx, c, patch); err != nil {
+					return err
+				}
+				updated++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return added, updated, nil
+}
+
+func matchesContactPatch(c *models.CloudContact, patch UpdateContactInput) (bool, error) {
+	if patch.IsActive != nil && c.IsActive != *patch.IsActive {
+		return false, nil
+	}
+	dto, err := makeContactDTO(c)
+	if err != nil {
+		return false, err
+	}
+	contains := func(current, fields map[string]any) bool {
+		for k, v := range fields {
+			if old, ok := current[k]; !ok || !reflect.DeepEqual(old, v) {
+				return false
+			}
+		}
+		return true
+	}
+	return contains(dto.ContactInfo, patch.ContactInfo) && contains(dto.CustomData, patch.CustomData), nil
+}
+
+func mergeContactFields(c *models.CloudContact, info, custom map[string]any) error {
+	// A partial import must not erase fields omitted by the client.
+	if len(info) > 0 {
+		fields, err := jsonToMap(c.ContactInfo)
+		if err != nil {
+			return err
+		}
+		maps.Copy(fields, info)
+		c.ContactInfo, err = mapToJSON(fields)
+		if err != nil {
+			return err
+		}
+		applyContactIndexedFields(c, fields)
+	}
+	if len(custom) > 0 {
+		fields, err := jsonToMap(c.CustomData)
+		if err != nil {
+			return err
+		}
+		maps.Copy(fields, custom)
+		c.CustomData, err = mapToJSON(fields)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func updateContact(tx repositories.ContactWriter, c *models.CloudContact, input UpdateContactInput) error {
+	if err := mergeContactFields(c, input.ContactInfo, input.CustomData); err != nil {
+		return err
+	}
+	if input.IsActive != nil {
+		c.IsActive = *input.IsActive
+	}
+	c.Version++
+	c.DataUpdatedAt = time.Now().UTC()
+	return tx.Update(c)
 }
 
 func (s *cloudContactService) UpdateContactByUser(ctx context.Context, user *models.User, externalID string, input UpdateContactInput) (*models.CloudContact, error) {
-	contact, err := s.GetContactByUser(ctx, user, externalID)
+	var c *models.CloudContact
+	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
+		var err error
+		c, err = activeContact(tx.Find(externalID))
+		if err != nil {
+			return err
+		}
+		return updateContact(tx, c, input)
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	// Update ContactInfo if provided
-	if len(input.ContactInfo) > 0 {
-		contactInfoJSON, err := json.Marshal(input.ContactInfo)
-		if err != nil {
-			return nil, err
-		}
-		contact.ContactInfo = contactInfoJSON
-		applyContactIndexedFields(contact, input.ContactInfo)
-	}
-
-	// Update CustomData if provided
-	if len(input.CustomData) > 0 {
-		customDataJSON, err := json.Marshal(input.CustomData)
-		if err != nil {
-			return nil, err
-		}
-		contact.CustomData = customDataJSON
-	}
-
-	// Update IsActive if provided
-	if input.IsActive != nil {
-		contact.IsActive = *input.IsActive
-	}
-
-	// Update version and timestamp
-	contact.Version++
-	contact.DataUpdatedAt = time.Now().UTC()
-
-	if err := s.contacts.Update(ctx, contact); err != nil {
-		return nil, err
-	}
-
-	return contact, nil
+	return c, nil
 }
 
 func (s *cloudContactService) DeleteContactByUser(ctx context.Context, user *models.User, externalID string) error {
-	contact, err := s.GetContactByUser(ctx, user, externalID)
-	if err != nil {
-		return err
-	}
-
-	// Soft delete
-	contact.IsDeleted = true
-	contact.Version++
-	contact.DataUpdatedAt = time.Now().UTC()
-
-	return s.contacts.Update(ctx, contact)
+	return s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
+		c, err := tx.Find(externalID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrCloudContactNotFound
+		}
+		if err != nil || c.IsDeleted {
+			return err
+		}
+		c.IsDeleted = true
+		return updateContact(tx, c, UpdateContactInput{})
+	})
 }
 
-// Sync operations implementation (user-based)
-
 func (s *cloudContactService) PullByUser(ctx context.Context, user *models.User, since time.Time) ([]CloudContactDTO, error) {
-	records, err := s.contacts.ListSinceByUserID(ctx, user.ID, since)
+	records, err := s.contacts.ListSinceByUserID(ctx, user.TenantID, user.ID, since)
 	if err != nil {
 		return nil, err
 	}
@@ -668,109 +490,68 @@ func (s *cloudContactService) PullByUser(ctx context.Context, user *models.User,
 }
 
 func (s *cloudContactService) PushByUser(ctx context.Context, user *models.User, inputs []CloudContactUpsert) (CloudContactSyncResult, error) {
-	result := CloudContactSyncResult{
-		Synced:    make([]CloudContactDTO, 0),
-		Conflicts: make([]CloudContactDTO, 0),
-	}
-
-	for _, input := range inputs {
-		if strings.TrimSpace(input.ID) == "" {
-			continue
-		}
-
-		// Find existing contact by user ID and external ID
-		existing, err := s.contacts.FindByUserIDAndExternalID(ctx, user.ID, input.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return result, err
-		}
-
-		if existing == nil || errors.Is(err, gorm.ErrRecordNotFound) {
-			// Create new contact
-			if input.Deleted {
-				continue // Skip deleted items for new records
-			}
-
-			contactInfoJSON, err := json.Marshal(input.ContactInfo)
-			if err != nil {
-				return result, err
-			}
-
-			customDataJSON, err := json.Marshal(input.CustomData)
-			if err != nil {
-				return result, err
-			}
-
-			contact := &models.CloudContact{
-				TenantID:          user.TenantID,
-				UserID:            user.ID,
-				ContactExternalID: input.ID,
-				ContactInfo:       datatypes.JSON(contactInfoJSON),
-				CustomData:        datatypes.JSON(customDataJSON),
-				IsActive:          input.IsActive,
-				Version:           input.Version,
-				DataUpdatedAt:     input.UpdatedAt,
-				Source:            "client",
-				IsDeleted:         input.Deleted,
-			}
-			applyContactIndexedFields(contact, input.ContactInfo)
-
-			if err := s.contacts.Create(ctx, contact); err != nil {
-				return result, err
-			}
-
-			dto, err := makeContactDTO(contact)
-			if err != nil {
-				return result, err
-			}
-			result.Synced = append(result.Synced, dto)
-		} else {
-			if input.Version == existing.Version {
-				// Skip update if versions are the same
+	result := CloudContactSyncResult{Synced: []CloudContactDTO{}, Conflicts: []CloudContactDTO{}}
+	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
+		for _, input := range inputs {
+			if strings.TrimSpace(input.ID) == "" {
 				continue
 			}
-
-			// Update existing contact
-			if input.Version < existing.Version {
-				// Conflict: client version is older
-				dto, err := makeContactDTO(existing)
-				if err != nil {
-					return result, err
+			c, err := tx.Find(input.ID)
+			conflict := false
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				if input.Deleted {
+					continue
 				}
-				result.Conflicts = append(result.Conflicts, dto)
+				input.Source = "client"
+				c, err = dtoToCloudContactModel(input, user.TenantID, user.ID)
+				if err != nil {
+					return err
+				}
+				if err = tx.Create(c); err != nil {
+					return err
+				}
+			case err != nil:
+				return err
+			case c.IsDeleted:
+				// Automatic imports can increment both version and timestamp.
+				// Only a deliberate individual add may restore the original row.
+				conflict = !input.Deleted
+			case input.Version < c.Version:
+				conflict = true
+			case input.Version == c.Version:
 				continue
+			default:
+				if !input.Deleted {
+					if err = mergeContactFields(c, input.ContactInfo, input.CustomData); err != nil {
+						return err
+					}
+				}
+				c.IsActive, c.IsDeleted = input.IsActive, input.Deleted
+				c.Version, c.Source = input.Version, "client"
+				c.DataUpdatedAt = input.UpdatedAt.UTC()
+				if c.DataUpdatedAt.IsZero() {
+					c.DataUpdatedAt = time.Now().UTC()
+				}
+				if err = tx.Update(c); err != nil {
+					return err
+				}
 			}
-
-			contactInfoJSON, err := json.Marshal(input.ContactInfo)
+			dto, err := makeContactDTO(c)
 			if err != nil {
-				return result, err
+				return err
 			}
-
-			customDataJSON, err := json.Marshal(input.CustomData)
-			if err != nil {
-				return result, err
+			if conflict {
+				result.Conflicts = append(result.Conflicts, dto)
+			} else {
+				result.Synced = append(result.Synced, dto)
 			}
-
-			existing.ContactInfo = datatypes.JSON(contactInfoJSON)
-			existing.CustomData = datatypes.JSON(customDataJSON)
-			applyContactIndexedFields(existing, input.ContactInfo)
-			existing.IsActive = input.IsActive
-			existing.Version = input.Version
-			existing.DataUpdatedAt = input.UpdatedAt
-			existing.Source = "client"
-			existing.IsDeleted = input.Deleted
-
-			if err := s.contacts.Update(ctx, existing); err != nil {
-				return result, err
-			}
-
-			dto, err := makeContactDTO(existing)
-			if err != nil {
-				return result, err
-			}
-			result.Synced = append(result.Synced, dto)
 		}
+		return nil
+	})
+	if err != nil {
+		return CloudContactSyncResult{}, err
 	}
-
 	return result, nil
 }
 

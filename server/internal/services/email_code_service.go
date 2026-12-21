@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,14 +42,15 @@ const (
 
 // EmailCodeService issues and verifies one-time email codes.
 type EmailCodeService struct {
-	repo        repositories.AuthIdentityRepository
-	mailer      Mailer
-	secret      []byte
-	now         func() time.Time
-	dispatch    func(func())
-	ttl         time.Duration
-	cooldown    time.Duration
-	maxAttempts int
+	repo           repositories.AuthIdentityRepository
+	mailer         Mailer
+	secret         []byte
+	now            func() time.Time
+	dispatch       func(func())
+	ttl            time.Duration
+	cooldown       time.Duration
+	maxAttempts    int
+	recoveryOrigin string
 }
 
 // NewEmailCodeService creates the service. secret keys the code hash.
@@ -63,6 +65,17 @@ func NewEmailCodeService(repo repositories.AuthIdentityRepository, mailer Mailer
 		cooldown:    emailCodeCooldown,
 		maxAttempts: emailCodeMaxAttempts,
 	}
+}
+
+// SetRecoveryPortalOrigin accepts only a configured HTTPS origin. Never
+// derive recovery links from an incoming Host or forwarded header.
+func (s *EmailCodeService) SetRecoveryPortalOrigin(raw string) {
+	s.recoveryOrigin = ""
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
+		return
+	}
+	s.recoveryOrigin = "https://" + u.Host
 }
 
 // NormalizeEmail lower-cases and trims an email address.
@@ -99,17 +112,19 @@ func generateSixDigitCode() (string, error) {
 // depend on whether an account exists, in content or in timing.
 func (s *EmailCodeService) Issue(ctx context.Context, email, purpose, locale string, shouldDeliver func(context.Context) (bool, error)) error {
 	email = NormalizeEmail(email)
-	return s.issue(ctx, email, email, purpose, locale, shouldDeliver)
+	return s.issue(ctx, email, email, purpose, locale, shouldDeliver, nil)
 }
 
-// IssueKeyed stores a code under key (instead of the address) and emails it to address. The key
-// scopes the code's cooldown, attempts and redemption: a verify_email code belongs to one
-// account, not to every account that uses the mailbox.
-func (s *EmailCodeService) IssueKeyed(ctx context.Context, key, address, purpose, locale string) error {
-	return s.issue(ctx, NormalizeEmail(key), NormalizeEmail(address), purpose, locale, nil)
+// Authenticated issuances share a delivery budget by recipient, while
+// attempts and redemption remain isolated by workspace, purpose and address.
+func (s *EmailCodeService) issueAccount(ctx context.Context, key, address, locale string, scope repositories.AccountCodeScope, proof *repositories.CodeRef) error {
+	address = NormalizeEmail(address)
+	digest := sha256.Sum256([]byte(address))
+	req := repositories.AccountCodeIssue{Scope: scope, OldProof: proof, MailboxKey: hex.EncodeToString(digest[:]), Cooldown: s.cooldown}
+	return s.issue(ctx, key, address, models.EmailCodePurposeVerifyEmail, locale, nil, &req)
 }
 
-func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, locale string, shouldDeliver func(context.Context) (bool, error)) error {
+func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, locale string, shouldDeliver func(context.Context) (bool, error), account *repositories.AccountCodeIssue) error {
 	if !storablePurpose(purpose) {
 		return ErrInvalidPurpose
 	}
@@ -122,7 +137,31 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 		return err
 	}
 	now := s.now()
-	retryAt, err := s.repo.IssueCode(ctx, email, purpose, s.hash(email, purpose, code), hex.EncodeToString(issuanceBytes), now, now.Add(s.ttl), s.cooldown)
+	var retryAt time.Time
+	hash, nonce := s.hash(email, purpose, code), hex.EncodeToString(issuanceBytes)
+	var recoveryToken string
+	if account == nil {
+		retryAt, err = s.repo.IssueCode(ctx, email, purpose, hash, nonce, now, now.Add(s.ttl), s.cooldown)
+	} else {
+		if account.Scope.Change != nil {
+			if _, logsMail := s.mailer.(*LogMailer); logsMail {
+				return ErrEmailCodeUnavailable
+			}
+		}
+		if account.Scope.Change != nil && account.Scope.Change.Recovery {
+			if s.recoveryOrigin == "" {
+				return ErrEmailCodeUnavailable
+			}
+			token := make([]byte, 32)
+			if _, err := rand.Read(token); err != nil {
+				return err
+			}
+			recoveryToken = hex.EncodeToString(token)
+			account.RecoveryDigest = recoveryDigest(recoveryToken)
+		}
+		account.Code = models.EmailVerificationCode{Email: email, Purpose: purpose, CodeHash: hash, Issuance: nonce, ExpiresAt: now.Add(s.ttl), LastSentAt: now}
+		retryAt, err = s.repo.IssueAccountCode(ctx, *account)
+	}
 	if errors.Is(err, repositories.ErrCodeCooldown) {
 		wait := retryAt.Sub(now)
 		if wait < time.Second {
@@ -134,6 +173,24 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 		return err
 	}
 	msg := buildCodeEmail(address, purpose, code, locale, s.ttl)
+	if account != nil && account.Scope.Change != nil {
+		target := account.Scope.Change.NewEmail
+		if strings.HasPrefix(strings.ToLower(locale), "zh") {
+			msg.Subject = "WAPro 账户邮箱变更"
+			msg.Text = fmt.Sprintf("此验证码用于将 WAPro 账户邮箱更改为 %s。仅在你本人申请变更的管理后台输入，请勿向他人透露。\n\n%s", target, msg.Text)
+		} else {
+			msg.Subject = "WAPro account email change"
+			msg.Text = fmt.Sprintf("This code authorizes changing the WAPro account email to %s. Only enter it in the Admin Portal for a change you requested. Do not share this code.\n\n%s", target, msg.Text)
+		}
+	}
+	if recoveryToken != "" {
+		link := s.recoveryOrigin + "/recover-account#" + recoveryToken
+		if strings.HasPrefix(strings.ToLower(locale), "zh") {
+			msg.Text = fmt.Sprintf("你申请恢复工作区 %d 的账户。请亲自打开以下链接，核对工作区并输入本邮件中的验证码。请勿将链接或验证码发给客服或其他人。\n%s\n\n%s", account.Scope.TenantID, link, msg.Text)
+		} else {
+			msg.Text = fmt.Sprintf("You requested account recovery for workspace %d. Open this link yourself and enter the code below. Never share the link or code with support or anyone else.\n%s\n\n%s", account.Scope.TenantID, link, msg.Text)
+		}
+	}
 	s.dispatch(func() {
 		sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -148,7 +205,7 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 			}
 		}
 		if err := s.mailer.Send(sendCtx, msg); err != nil {
-			log.Printf("email code delivery failed purpose=%s: %v", purpose, err)
+			log.Printf("email code delivery failed purpose=%s", purpose)
 		}
 	})
 	return nil

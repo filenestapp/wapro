@@ -6,6 +6,7 @@ import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
 
 import App from './App';
+import RecoveryPage from './pages/Recovery';
 import { IntlProvider } from './i18n';
 import { LocaleProvider, useLocale } from './contexts/LocaleContext';
 import { AuthProvider } from './contexts/AuthContext';
@@ -13,6 +14,11 @@ import { ThemeProvider, usePortalTheme } from './contexts/ThemeContext';
 import './styles/tokens.css';
 import './styles.css';
 import './styles/portal.css';
+
+// Read the fragment once before routing, including under StrictMode.
+const recovering = window.location.pathname === '/recover-account';
+const token = recovering ? window.location.hash.slice(1) : '';
+if (recovering) window.history.replaceState(null, '', '/recover-account');
 
 const Root: React.FC = () => {
   const { locale } = useLocale();
@@ -47,7 +53,7 @@ const Root: React.FC = () => {
     >
       <IntlProvider locale={locale}>
         <AntdApp>
-          <App />
+          {recovering ? <RecoveryPage token={token} /> : <AuthProvider><App /></AuthProvider>}
         </AntdApp>
       </IntlProvider>
     </ConfigProvider>
@@ -59,9 +65,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <LocaleProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <Root />
-          </AuthProvider>
+          <Root />
         </ThemeProvider>
       </LocaleProvider>
     </BrowserRouter>

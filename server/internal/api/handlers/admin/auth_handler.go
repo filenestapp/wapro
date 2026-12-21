@@ -102,6 +102,9 @@ func (h *AdminAuthHandler) Me(c *gin.Context) {
 
 // ChangePassword handles password change
 func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
+	if !requireAdminSession(c) {
+		return
+	}
 	user, exists := middleware.GetAdminUser(c)
 	if !exists {
 		response.UnauthorizedError(c, h.t(c, "error.auth.required"))
@@ -115,6 +118,9 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	err := h.adminService.ChangePassword(c.Request.Context(), user.ID, req)
+	if writeAdminEditConflict(c, err) {
+		return
+	}
 	if err != nil {
 		switch err {
 		case services.ErrInvalidCredentials:
@@ -263,6 +269,9 @@ func (h *AdminUserHandler) DeleteUser(c *gin.Context) {
 	}
 
 	err = h.adminService.DeleteUser(c.Request.Context(), uint(id))
+	if writeAdminEditConflict(c, err) {
+		return
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.user.deleteFailed"), err)
 		return

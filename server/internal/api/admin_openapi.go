@@ -50,7 +50,7 @@ func BuildAdminOpenAPISpec(routes gin.RoutesInfo) gin.H {
 			}
 		}
 		// Sending and confirming account-email codes needs an Admin Portal session (#64, #72).
-		if route.Method == "POST" && strings.HasPrefix(route.Path, "/admin/auth/email/") {
+		if route.Method == "POST" && (strings.HasPrefix(route.Path, "/admin/auth/email/") || route.Path == "/admin/change-password") {
 			operation["security"] = []gin.H{
 				{"BearerAuth": []string{}},
 			}
@@ -234,6 +234,21 @@ func adminOpenAPISchemas() gin.H {
 			"description": "Optional body: the language of the verification email.",
 			"properties": gin.H{
 				"locale": gin.H{"type": "string", "example": "en"},
+			},
+		},
+		"RecoveryConfirmation": gin.H{
+			"type": "object", "required": []string{"email", "token", "code"},
+			"properties": gin.H{"email": gin.H{"type": "string", "format": "email"}, "token": gin.H{"type": "string", "pattern": "^[0-9a-f]{64}$", "writeOnly": true}, "code": gin.H{"type": "string", "pattern": "^[0-9]{6}$", "writeOnly": true}},
+		},
+		"MailboxChangeRequest": gin.H{
+			"type": "object", "required": []string{"email"},
+			"description": "Send to the current mailbox without a code. Submit that code to send to the new mailbox. Platform recovery instead supplies tenantId and caseReference. Confirmation requires the new code.",
+			"properties": gin.H{
+				"email":         gin.H{"type": "string", "format": "email", "description": "The new account mailbox."},
+				"code":          gin.H{"type": "string", "pattern": "^[0-9]{6}$", "description": "Current proof on the second send, new proof on confirmation."},
+				"locale":        gin.H{"type": "string", "description": "Email language."},
+				"tenantId":      gin.H{"type": "integer", "minimum": 1, "description": "Workspace identifier for platform recovery only."},
+				"caseReference": gin.H{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$", "description": "Required manual recovery reference for platform operators only."},
 			},
 		},
 		"AccountAttachSendRequest": gin.H{
@@ -1036,6 +1051,13 @@ func operationResponses(method, path string) gin.H {
 			codedErrorSchema("ErrorEnvelope", 500, "Unexpected server-side error."),
 		}})
 	}
+	if path == "/admin/change-password" {
+		responses["403"] = jsonResponse("A signed-in administrator session is required.", adminMiddlewareError("forbidden"))
+		responses["409"] = errorResponse("Conflict", "The administrator changed before the password update completed.")
+	}
+	if (method == http.MethodPut || method == http.MethodDelete) && (path == "/admin/users/:id" || path == "/admin/admin-users/:id") {
+		responses["409"] = errorResponse("Conflict", "Protected owner or linked administrator identity, conflicting edit or duplicate identity.")
+	}
 	// Authentication and verification run before the GET method rejection.
 	if method == http.MethodGet && path == "/admin/mcp" {
 		return gin.H{
@@ -1074,7 +1096,7 @@ func addAccountEmailResponses(responses gin.H, method, path string) {
 		badCode, badMessage = "EMAIL_TOO_LONG", "The account email is too long."
 	}
 	responses["403"] = jsonResponse("API keys cannot send or confirm email codes.", adminMiddlewareError("forbidden"))
-	if strings.HasPrefix(path, "/admin/auth/email/attach/") {
+	if strings.HasPrefix(path, "/admin/auth/email/attach/") || strings.HasPrefix(path, "/admin/auth/email/transfer/") {
 		responses["403"] = jsonResponse("A binding-capable user session is required.", gin.H{"anyOf": []gin.H{
 			adminMiddlewareError("forbidden"),
 			codedErrorSchema("AuthErrorEnvelope", "ATTACH_REQUIRES_ADMIN", "Only the built-in admin role may bind."),
@@ -1084,6 +1106,10 @@ func addAccountEmailResponses(responses gin.H, method, path string) {
 		if !send {
 			badMessage += " Confirmation also rejects invalid or expired codes."
 		}
+	}
+	if strings.HasPrefix(path, "/admin/auth/email/transfer/") || strings.HasPrefix(path, "/admin/auth/email/verification/") {
+		conflict = gin.H{"anyOf": []gin.H{conflict, codedErrorSchema("AuthErrorEnvelope", "ACCOUNT_EMAIL_CHANGED", "Restart the change."), codedErrorSchema("AuthErrorEnvelope", "ACCOUNT_RECOVERY_REQUIRED", "Manual reconciliation required.")}}
+		badMessage = "Invalid target or verification code."
 	}
 	responses["409"] = jsonResponse("Conflict", conflict)
 	responses["400"] = jsonResponse("Bad Request", gin.H{"oneOf": []gin.H{
@@ -1106,6 +1132,11 @@ func addAccountEmailResponses(responses gin.H, method, path string) {
 		}}
 	}
 	responses["429"] = limited
+	if path == "/admin/auth/email/recovery/confirm" {
+		delete(responses, "403")
+		delete(responses, "409")
+		responses["429"] = jsonResponse("Too Many Requests", codedErrorSchema("ErrorEnvelope", 429, "Too many requests"))
+	}
 }
 
 func operationSuccessResponse(method, path string) gin.H {
@@ -1144,6 +1175,12 @@ func operationSuccessResponse(method, path string) gin.H {
 			"type":  "array",
 			"items": schemaRef("Contact"),
 		}, listExampleForPath(path))
+	case "POST /admin/auth/email/recovery/confirm", "POST /admin/auth/email/transfer/send-code", "POST /admin/auth/email/transfer/confirm":
+		stages := []string{"current", "new", "pending"}
+		if strings.HasSuffix(path, "/confirm") {
+			stages = []string{"complete"}
+		}
+		return successDataResponse("Mailbox change stage.", gin.H{"type": "object", "required": []string{"stage"}, "properties": gin.H{"stage": gin.H{"type": "string", "enum": stages}}}, gin.H{"stage": stages[0]})
 	case "POST /admin/auth/email/attach/send-code":
 		return successDataResponse("Code sent to the address.", gin.H{"type": "object", "properties": gin.H{"sent": gin.H{"type": "boolean", "example": true}}},
 			gin.H{"sent": true})
@@ -1184,6 +1221,9 @@ func operationRequestBody(method, path string) gin.H {
 
 	schemaName := requestSchemaName(method, path)
 	schema := schemaRef(schemaName)
+	if path == "/admin/auth/email/transfer/confirm" {
+		schema = gin.H{"allOf": []gin.H{schema, {"required": []string{"code"}}}}
+	}
 	return gin.H{
 		"required": !strings.HasPrefix(path, "/admin/auth/email/verification/"),
 		"content": gin.H{
@@ -1432,6 +1472,8 @@ func schemaNameForPath(path string) string {
 
 func requestSchemaName(method, path string) string {
 	switch {
+	case path == "/admin/auth/email/recovery/confirm":
+		return "RecoveryConfirmation"
 	case path == "/admin/login":
 		return "LoginRequest"
 	case path == "/admin/register":
@@ -1448,6 +1490,8 @@ func requestSchemaName(method, path string) string {
 		return "AccountVerificationSendRequest"
 	case path == "/admin/auth/email/verification/confirm":
 		return "AccountVerificationConfirmRequest"
+	case strings.HasPrefix(path, "/admin/auth/email/transfer/"):
+		return "MailboxChangeRequest"
 	case path == "/admin/auth/email/attach/send-code":
 		return "AccountAttachSendRequest"
 	case path == "/admin/auth/email/attach/confirm":
@@ -1496,8 +1540,13 @@ func requestSchemaName(method, path string) string {
 }
 
 func operationDescription(method, path string) string {
+	if strings.HasPrefix(path, "/admin/auth/email/transfer/") {
+		return "Requires a signed-in workspace administrator and proof of both addresses. Platform operators can only initiate recovery with a manual case reference. The recipient confirms separately. The recipient budget is 5/hour and 10/24h with 60 seconds between sends."
+	}
 	if isPublicAdminOpenAPIRoute(path) {
 		switch path {
+		case "/admin/auth/email/recovery/confirm":
+			return "Only the intended recipient can submit the private recovery link token, email and code. No session required."
 		case "/admin/login":
 			return "Authenticate an admin user and create a 24-hour admin session token."
 		case "/admin/register":
@@ -1525,7 +1574,7 @@ func operationDescription(method, path string) string {
 
 func isPublicAdminOpenAPIRoute(path string) bool {
 	switch path {
-	case "/admin/login", "/admin/register", "/admin/openapi.json", "/admin/swagger.json":
+	case "/admin/auth/email/recovery/confirm", "/admin/login", "/admin/register", "/admin/openapi.json", "/admin/swagger.json":
 		return true
 	default:
 		return false
@@ -1936,6 +1985,11 @@ func requestExample(method, path string) gin.H {
 		return gin.H{"locale": "en"}
 	case "AccountVerificationConfirmRequest":
 		return gin.H{"code": "123456"}
+	case "MailboxChangeRequest":
+		if strings.HasSuffix(path, "/confirm") {
+			return gin.H{"email": "new@example.com", "code": "123456"}
+		}
+		return gin.H{"email": "new@example.com", "locale": "en"}
 	case "AccountAttachSendRequest":
 		return gin.H{"email": "owner@example.com", "locale": "en"}
 	case "AccountAttachConfirmRequest":
@@ -2192,6 +2246,7 @@ func summaryForRoute(method, path string) string {
 
 func routeSummaries() map[string]string {
 	return map[string]string{
+		"POST /admin/auth/email/recovery/confirm":           "Complete account recovery as the recipient",
 		"POST /admin/login":                                 "Admin login",
 		"POST /admin/register":                              "Self-serve workspace registration",
 		"GET /admin/billing/subscription":                   "Get workspace subscription and usage",
@@ -2204,6 +2259,8 @@ func routeSummaries() map[string]string {
 		"POST /admin/auth/email/verification/send-code":     "Email a code to verify the account email",
 		"POST /admin/auth/email/verification/confirm":       "Verify the account email with a code",
 		"POST /admin/auth/email/attach/send-code":           "Email a code to bind an account email",
+		"POST /admin/auth/email/transfer/send-code":         "Send an account mailbox change code",
+		"POST /admin/auth/email/transfer/confirm":           "Confirm the new account mailbox",
 		"POST /admin/auth/email/attach/confirm":             "Bind and verify the account email",
 		"GET /admin/openapi.json":                           "Get Admin OpenAPI JSON",
 		"GET /admin/swagger.json":                           "Get Admin Swagger JSON",
@@ -2246,6 +2303,8 @@ func adminRoutePermission(method, path string) string {
 		"POST /admin/auth/email/verification/send-code":     "",
 		"POST /admin/auth/email/verification/confirm":       "",
 		"POST /admin/auth/email/attach/send-code":           "",
+		"POST /admin/auth/email/transfer/send-code":         "",
+		"POST /admin/auth/email/transfer/confirm":           "",
 		"POST /admin/auth/email/attach/confirm":             "",
 		"GET /admin/openapi.json":                           "",
 		"GET /admin/swagger.json":                           "",
