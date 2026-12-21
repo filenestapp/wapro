@@ -437,6 +437,20 @@ class ApiService {
     return expectShape(res, isAccountEmailStatus(res) && res.emailVerified === true);
   }
 
+  async changeMailbox(action: 'send-code' | 'confirm', data: {
+    email: string;
+    locale: string;
+    code?: string;
+    tenantId?: number;
+    caseReference?: string;
+  }) {
+    const res = await this.request<{ stage: 'current' | 'new' | 'pending' | 'complete' }>({
+      method: 'POST', url: `/admin/auth/email/transfer/${action}`, data,
+    });
+    const expected = action === 'confirm' ? 'complete' : data.tenantId ? 'pending' : data.code ? 'new' : 'current';
+    return expectShape(res, isRecord(res) && res.stage === expected);
+  }
+
   async resetPassword(data: { email: string; code: string; newPassword: string }) {
     const res = await this.request<{ reset: boolean }>({
       method: 'POST',

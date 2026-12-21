@@ -3,6 +3,8 @@ import { ApiError } from '../services/api';
 
 // Contract §4.1.1 string codes plus client-side codes, mapped to localized messages.
 const AUTH_ERROR_MESSAGES: Record<string, { id: string; defaultMessage: string }> = {
+  ACCOUNT_RECOVERY_REQUIRED: { id: 'mailbox.recoveryNeeded', defaultMessage: 'The current mailbox or linked account needs manual review. Contact platform support.' },
+  ACCOUNT_EMAIL_CHANGED: { id: 'mailbox.changed', defaultMessage: 'The account changed. Start again.' },
   INVALID_CODE: { id: 'auth.error.INVALID_CODE', defaultMessage: 'The verification code is incorrect.' },
   CODE_EXPIRED: { id: 'auth.error.CODE_EXPIRED', defaultMessage: 'The verification code has expired. Request a new one.' },
   TOO_MANY_ATTEMPTS: { id: 'auth.error.TOO_MANY_ATTEMPTS', defaultMessage: 'Too many wrong attempts. Request a new code.' },

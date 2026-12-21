@@ -1,6 +1,6 @@
 import type { WAContact } from '../types/whatsapp';
 import { debugLogger } from '../utils/debug';
-import { apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
+import { apiClient } from './apiClient';
 import { websocketService } from './websocketService';
 import { initializeWebSocketEvents } from './websocketEvents';
 import {
@@ -14,6 +14,7 @@ import {
   cacheSubscriptionSnapshot,
   emailVerificationGeneration,
   getValidOfflineEntitlementLease,
+  getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
 import { guestBulkLimit, withGuestBulkAllowance } from './guestBulkLimit';
@@ -138,24 +139,9 @@ interface BindToTenantPayload {
   tenantCode: string;
 }
 
-interface BindToTenantResponse {
-  user: {
-    id: string;
-    displayName: string;
-    phone: string;
-    locale: string;
-    role: string;
-  };
-  tenant: {
-    id: number;
-    code: string;
-    name: string;
-  };
-  permissions: ExtensionPermissionSet;
-  token: string;
-  refreshToken?: string;
-  expiresAt: number;
-}
+// The tenant bind handler returns the same principal, new tokens, and the
+// destination workspace's effective permissions, without a subscription.
+type BindToTenantResponse = IdentifyUserResponse & { tenant: TenantInfo };
 
 const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => ({
   user: {
@@ -196,6 +182,50 @@ function requireAccountEmailStatus(data: AccountEmailStatus | undefined | null, 
   return data;
 }
 
+// The server returns role-filtered grants. Keep that ceiling separate from
+// the displayed intersection. A restored session must confirm its own grants.
+const onlineGrants = new WeakMap<IdentifyUserResponse, ExtensionPermissionSet>();
+
+function intersectPermissions(role: ExtensionPermissionSet, plan: ExtensionPermissionSet): ExtensionPermissionSet {
+  const intersect = (grants: Record<string, boolean>, limits: Record<string, boolean>) =>
+    Object.fromEntries(Object.keys(limits).map(key => [key, grants[key] === true && limits[key] === true]));
+  return {
+    pages: intersect(role.pages, plan.pages),
+    operations: intersect(role.operations, plan.operations),
+  };
+}
+
+function limitToPlan(
+  grants: ExtensionPermissionSet,
+  session: IdentifyUserResponse,
+  snapshot: ReturnType<typeof getCachedSubscriptionSnapshot>,
+) {
+  const sameWorkspace = snapshot && 'tenantId' in snapshot && session.tenant?.id === snapshot.tenantId;
+  const plan = sameWorkspace && !snapshot.emailVerificationRequired ? snapshot : null;
+  return intersectPermissions(grants, normalizeExtensionPermissions(plan));
+}
+
+function offlinePermissions(session: Pick<IdentifyUserResponse, 'user' | 'tenant' | 'permissions'>, externalId?: string) {
+  const free = normalizeExtensionPermissions();
+  const { user, tenant, permissions } = session;
+  if (!permissions?.pages || !permissions?.operations || !user?.id || !tenant?.id ||
+      (externalId && externalId !== user.externalId)) return free;
+  const snapshot = getCachedSubscriptionSnapshot();
+  const lease = snapshot && 'tenantId' in snapshot && snapshot.tenantId === tenant.id
+    ? getValidOfflineEntitlementLease() : null;
+  return intersectPermissions(normalizeExtensionPermissions(permissions), lease?.permissions || free);
+}
+
+function persistSession(session: IdentifyUserResponse) {
+  const { user, tenant, expiresAt, permissions } = session;
+  try {
+    localStorage.setItem(SESSION_USER_KEY, JSON.stringify({ user, tenant, expiresAt, permissions }));
+  } catch {
+    // A failed write must not leave a less restrictive role available for restart.
+    try { localStorage.removeItem(SESSION_USER_KEY); } catch { /* Storage unavailable. */ }
+  }
+}
+
 export const authService = {
   _state: {
     isOnline: true,
@@ -215,6 +245,7 @@ export const authService = {
   // Bumped whenever the signed-in account changes (sign-in, sign-out). A request that started
   // under an older value must not install its answer.
   _sessionGeneration: 0,
+  _permissionRequest: 0,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -235,6 +266,7 @@ export const authService = {
 
   _emitPermissionsUpdated(permissions: ExtensionPermissionSet): void {
     this._state.lastPermissions = permissions;
+    if (this._state.userAuth) this._state.userAuth.permissions = permissions;
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: permissions }));
     }
@@ -244,31 +276,31 @@ export const authService = {
     if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
       throw new Error('Unexpected sign-in response');
     }
+    if (data.subscription && data.subscription.tenantId !== data.tenant?.id) {
+      throw new Error('Workspace mismatch in sign-in response');
+    }
     this._sessionGeneration += 1;
-    const normalizedPerms = normalizeExtensionPermissions(data.permissions);
+    const role = normalizeExtensionPermissions(data.permissions);
+    if (!data.guest) onlineGrants.set(data, role);
+    const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
     // Signed in: the guest BulkMessage allowance no longer applies (contract §4.1.2).
     guestBulkLimit.reset();
     data.permissions = normalizedPerms;
 
     if (data.token) {
       apiClient.setAuthToken(data.token);
-      if (data.refreshToken) {
-        apiClient.setRefreshToken(data.refreshToken);
-      }
+      apiClient.setRefreshToken(data.refreshToken || null);
       if (data.expiresAt) {
         apiClient.setTokenExpiresAt(data.expiresAt);
       }
       try {
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        if (data.refreshToken) {
-          localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
-        }
-        localStorage.setItem(SESSION_USER_KEY, JSON.stringify({
-          user: data.user,
-          tenant: data.tenant,
-          expiresAt: data.expiresAt,
-        }));
+        if (data.refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
+        else localStorage.removeItem(REFRESH_TOKEN_KEY);
+        persistSession(data);
       } catch (storageError) {
+        // A partially saved token and an old role must never be restored together.
+        try { localStorage.removeItem(SESSION_USER_KEY); } catch { /* Storage unavailable. */ }
         debugLogger.warn('AuthService: Failed to persist auth session:', storageError);
       }
 
@@ -281,16 +313,15 @@ export const authService = {
         });
     }
 
-    if (data.subscription) {
-      cacheSubscriptionSnapshot(data.subscription);
-    }
-
     this._state.lastIdentifyResult = data;
     this._state.userAuth = data;
     this._state.userId = data.user?.id || 0;
     this._state.isOnline = true;
     this._state.isAuthenticated = Boolean(data.token && !data.guest);
 
+    // Never carry the previous workspace's plan through a token-only bind.
+    this._state.lastPermissions = normalizedPerms;
+    cacheSubscriptionSnapshot(data.subscription || null);
     this._emitPermissionsUpdated(normalizedPerms);
     this._emitSessionChanged(startupManaged);
 
@@ -301,13 +332,12 @@ export const authService = {
   },
 
   _buildGuestFallback(currentUser: WAContact, locale?: string, startupManaged = false): IdentifyUserResponse {
-    const lease = getValidOfflineEntitlementLease();
-    const permissions = withGuestBulkAllowance(lease ? lease.permissions : this.getDefaultPermissionSet());
+    const permissions = withGuestBulkAllowance(this.getDefaultPermissionSet());
 
     const guestResponse: IdentifyUserResponse = {
       guest: true,
       requiresAuth: true,
-      plan: lease?.planCode || 'free',
+      plan: 'free',
       user: {
         id: 0,
         externalId: currentUser.id,
@@ -339,9 +369,8 @@ export const authService = {
     const session = this._state.userAuth;
     if (!session) return;
     this._state.isOnline = false;
-    const lease = session.user?.externalId === externalId ? getValidOfflineEntitlementLease() : null;
-    session.permissions = lease?.permissions || this.getDefaultPermissionSet();
-    this._emitPermissionsUpdated(session.permissions);
+    onlineGrants.delete(session);
+    this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
 
   restoreSession(externalId?: string): boolean {
@@ -361,9 +390,7 @@ export const authService = {
         if (parsed?.expiresAt) {
           apiClient.setTokenExpiresAt(parsed.expiresAt);
         }
-        const lease = !externalId || parsed.user?.externalId === externalId
-          ? getValidOfflineEntitlementLease() : null;
-        const permissions = lease?.permissions || this.getDefaultPermissionSet();
+        const permissions = offlinePermissions(parsed, externalId);
         this._state.userAuth = {
           user: parsed.user,
           tenant: parsed.tenant,
@@ -662,30 +689,41 @@ export const authService = {
    */
   async getPermissions(): Promise<ExtensionPermissionSet> {
     if (!apiClient.getAuthToken()) {
-      const lease = getValidOfflineEntitlementLease();
-      const permissions = withGuestBulkAllowance(lease ? lease.permissions : this.getDefaultPermissionSet());
+      const permissions = withGuestBulkAllowance(this.getDefaultPermissionSet());
       this._emitPermissionsUpdated(permissions);
       return permissions;
     }
 
+    const request = ++this._permissionRequest;
+    const generation = emailVerificationGeneration();
+    const stale = () => request !== this._permissionRequest || generation !== emailVerificationGeneration();
+    const current = () => this._state.lastPermissions || this.getDefaultPermissionSet();
     try {
-      const generation = emailVerificationGeneration();
       const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
-      if (generation !== emailVerificationGeneration()) {
-        // The verification state changed meanwhile; this reply is from before it.
-        return this._state.lastPermissions || this.getDefaultPermissionSet();
-      }
-      const permissions = normalizeExtensionPermissions(response.data);
+      if (stale()) return current();
+      const grants = normalizeExtensionPermissions(response.data);
       this._state.isOnline = true;
+      const session = this._state.userAuth;
+      if (!session || !this.isAuthenticated()) {
+        const free = intersectPermissions(grants, this.getDefaultPermissionSet());
+        const permissions = session?.guest ? withGuestBulkAllowance(free) : free;
+        this._emitPermissionsUpdated(permissions);
+        return permissions;
+      }
+      onlineGrants.set(session, grants);
+      const permissions = limitToPlan(grants, session, getCachedSubscriptionSnapshot());
       this._emitPermissionsUpdated(permissions);
+      persistSession(session);
       return permissions;
     } catch (error) {
+      if (stale()) return current();
       debugLogger.warn('AuthService: Failed to get permissions, checking offline entitlement lease:', error);
       this._state.isOnline = false;
-      const lease = getValidOfflineEntitlementLease();
-      const fallbackPermissions = lease ? lease.permissions : this.getDefaultPermissionSet();
-      this._emitPermissionsUpdated(fallbackPermissions);
-      return fallbackPermissions;
+      const session = this._state.userAuth;
+      if (session) onlineGrants.delete(session);
+      const fallback = session && this.isAuthenticated() ? offlinePermissions(session) : this.getDefaultPermissionSet();
+      this._emitPermissionsUpdated(fallback);
+      return fallback;
     }
   },
 
@@ -695,24 +733,16 @@ export const authService = {
   },
 
   async bindToTenant(tenantCode: string): Promise<BindToTenantResponse> {
+    const generation = this._sessionGeneration;
     const payload: BindToTenantPayload = { tenantCode };
     const response = await apiClient.request<BindToTenantResponse, BindToTenantPayload>('/auth/bind-tenant', {
       method: 'POST',
       body: payload,
     });
-    if (response.data) {
-      response.data.permissions = normalizeExtensionPermissions(response.data.permissions);
-    }
-    if (response.data?.token) {
-      apiClient.setAuthToken(response.data.token);
-      if (response.data.refreshToken) {
-        apiClient.setRefreshToken(response.data.refreshToken);
-      }
-      if (response.data.expiresAt) {
-        apiClient.setTokenExpiresAt(response.data.expiresAt);
-      }
-    }
-    return response.data!;
+    if (generation !== this._sessionGeneration) throw new StaleSignInError();
+    if (!response.data?.tenant?.id) throw new Error('Missing workspace in bind response');
+    this._applyAuthenticatedSession(response.data);
+    return response.data;
   },
 
   getDefaultPermissions(): Record<string, boolean> {
@@ -805,6 +835,7 @@ export const authService = {
   handleNetworkOffline(): void {
     debugLogger.log('AuthService: Network went offline');
     this._state.isOnline = false;
+    if (this._state.userAuth) onlineGrants.delete(this._state.userAuth);
   },
 
   handleNetworkRecovery(): void {
@@ -868,12 +899,22 @@ apiClient.setSignedInCheck(() => authService.isAuthenticated());
 
 export type { IdentifyUserResponse };
 
-// Contract §4.1 item 10: a request refused until the account email is verified switches the
-// panel's permissions to Free at once (billingService drops the offline lease on the same event).
 if (typeof window !== 'undefined') {
-  window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, () => {
-    if (authService.isAuthenticated()) {
-      authService._emitPermissionsUpdated(authService.getDefaultPermissionSet());
+  window.addEventListener('billing:subscription-updated', (event) => {
+    const snapshot = (event as CustomEvent<SubscriptionSnapshot | null>).detail;
+    if (!snapshot) return;
+    if (!snapshot.emailVerificationRequired && !authService.isAuthenticated()) return;
+    const state = authService.getState();
+    const session = state.userAuth;
+    const grants = session && onlineGrants.get(session);
+    if (session && grants) {
+      authService._emitPermissionsUpdated(limitToPlan(grants, session, snapshot));
+      persistSession(session);
+      return;
     }
+    // Without a fresh server read, a plan can only narrow the existing access.
+    const current = normalizeExtensionPermissions(state.lastPermissions);
+    const plan = normalizeExtensionPermissions(snapshot.emailVerificationRequired ? null : snapshot);
+    authService._emitPermissionsUpdated(intersectPermissions(current, plan));
   });
 }

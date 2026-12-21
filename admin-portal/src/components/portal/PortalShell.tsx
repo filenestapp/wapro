@@ -21,6 +21,7 @@ import {
   SunOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import { useIntl } from 'react-intl';
 import { BsLayoutSidebarInset, BsLayoutSidebarInsetReverse } from 'react-icons/bs';
 
 import type { PortalNavSection, PortalRoleMode, PortalRouteKey } from '../../types/portal';
@@ -45,6 +46,7 @@ interface PortalShellProps {
   onThemeModeChange: (mode: PortalThemeMode) => void;
   onNavigate: (key: PortalRouteKey) => void;
   onLogout: () => Promise<void>;
+  onChangeMailbox?: () => void;
   children: React.ReactNode;
 }
 
@@ -64,6 +66,7 @@ const PortalShell: React.FC<PortalShellProps> = ({
   onThemeModeChange,
   onNavigate,
   onLogout,
+  onChangeMailbox,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -92,7 +95,13 @@ const PortalShell: React.FC<PortalShellProps> = ({
     setMobileMenuOpen(false);
   };
 
+  const intl = useIntl();
   const userMenuItems: MenuProps['items'] = [
+    ...(onChangeMailbox ? [{
+      key: 'mailbox',
+      icon: <SafetyCertificateOutlined />,
+      label: intl.formatMessage({ id: mode === 'control' ? 'mailbox.recover' : 'mailbox.change' }),
+    }] : []),
     {
       key: 'logout',
       icon: <LogoutOutlined />,
@@ -195,6 +204,10 @@ const PortalShell: React.FC<PortalShellProps> = ({
           menu={{
             items: userMenuItems,
             onClick: async ({ key }) => {
+              if (key === 'mailbox') {
+                setMobileMenuOpen(false);
+                onChangeMailbox?.();
+              }
               if (key === 'logout') {
                 await onLogout();
               }

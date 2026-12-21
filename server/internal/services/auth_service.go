@@ -426,88 +426,65 @@ func (s *AuthService) IdentifyUser(ctx context.Context, req IdentifyUserRequest)
 	}, nil
 }
 
-// PermissionsForUser 获取用户权限
+// PermissionsForUser returns role grants limited by the current workspace plan.
 func (s *AuthService) PermissionsForUser(ctx context.Context, userID uint) (*ExtensionPermissionSet, error) {
 	user, err := s.userRepo.FindByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
+	permissions, _ := s.permissionsAndSubscription(ctx, user)
+	return permissions, nil
+}
 
-	// 如果用户有 WhatsAppRoleID，从角色获取权限
+func (s *AuthService) rolePermissions(ctx context.Context, user *models.User) *ExtensionPermissionSet {
 	if user.WhatsAppRoleID != nil && *user.WhatsAppRoleID > 0 {
 		rolePermission, err := s.roleRepo.GetRolePermission(ctx, *user.WhatsAppRoleID)
 		if err == nil && rolePermission != nil {
-			// 构建权限 map
-			permissionSet := &ExtensionPermissionSet{
-				Pages:      defaultExtensionPages(),
-				Operations: legacyOperationsFromRolePermission(rolePermission),
-			}
-
-			// 解析 pages JSON
-			if rolePermission.PagesJSON != "" {
-				var pages map[string]bool
-				if err := json.Unmarshal([]byte(rolePermission.PagesJSON), &pages); err == nil {
-					permissionSet.Pages = pages
-				}
-			}
-			if rolePermission.OperationsJSON != "" {
-				var operations map[string]bool
-				if err := json.Unmarshal([]byte(rolePermission.OperationsJSON), &operations); err == nil {
-					permissionSet.Operations = operations
-				}
-			}
-
-			return s.applySubscriptionEntitlements(ctx, user.TenantID, permissionSet), nil
+			return decodeRolePermissionSet(rolePermission)
 		}
 	}
 
-	// WhatsApp extension RBAC is role-based. If no WhatsApp role is assigned,
-	// legacy users.permissions must not restrict extension pages or operations.
-	base := &ExtensionPermissionSet{
+	// Without a WhatsApp role, legacy users.permissions does not restrict extension pages.
+	return &ExtensionPermissionSet{
 		Pages:      defaultExtensionPages(),
 		Operations: defaultExtensionOperations(),
 	}
-	return s.applySubscriptionEntitlements(ctx, user.TenantID, base), nil
 }
 
-func (s *AuthService) applySubscriptionEntitlements(ctx context.Context, tenantID uint, perms *ExtensionPermissionSet) *ExtensionPermissionSet {
-	if perms == nil {
-		perms = &ExtensionPermissionSet{
-			Pages:      defaultExtensionPages(),
-			Operations: defaultExtensionOperations(),
-		}
-	}
-	if s.billingService == nil {
-		return perms
-	}
-	if tenantID == 0 {
+// Use the same read for the permissions and subscription in an auth response.
+// When billing is unavailable, Free is still an upper bound on the role.
+func (s *AuthService) permissionsAndSubscription(ctx context.Context, user *models.User) (*ExtensionPermissionSet, *SubscriptionSnapshot) {
+	if user.TenantID == 0 {
 		guest := FreeGuestPermissionSet()
-		return &guest
+		return &guest, nil
 	}
-	snapshot, err := s.billingService.GetSubscriptionSnapshot(ctx, tenantID)
-	if err != nil || snapshot == nil {
-		return perms
-	}
-	filteredPages := make(map[string]bool, len(snapshot.Pages))
-	for k, allowedByPlan := range snapshot.Pages {
-		roleAllowed, hasRoleKey := perms.Pages[k]
-		if !hasRoleKey {
-			roleAllowed = true
+	var snapshot *SubscriptionSnapshot
+	if s.billingService != nil {
+		current, err := s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID)
+		if err == nil && current != nil && current.TenantID == user.TenantID &&
+			current.Pages != nil && current.Operations != nil {
+			snapshot = current
 		}
-		filteredPages[k] = allowedByPlan && roleAllowed
 	}
-	filteredOps := make(map[string]bool, len(snapshot.Operations))
-	for k, allowedByPlan := range snapshot.Operations {
-		roleAllowed, hasRoleKey := perms.Operations[k]
-		if !hasRoleKey {
-			roleAllowed = true
+	role := s.rolePermissions(ctx, user)
+	var plan ExtensionPermissionSet
+	if snapshot == nil {
+		plan = FreeGuestPermissionSet()
+	} else {
+		plan = ExtensionPermissionSet{Pages: snapshot.Pages, Operations: snapshot.Operations}
+	}
+	filter := func(allowed, grants map[string]bool) map[string]bool {
+		result := make(map[string]bool, len(allowed))
+		for key, enabled := range allowed {
+			granted, present := grants[key]
+			result[key] = enabled && (!present || granted)
 		}
-		filteredOps[k] = allowedByPlan && roleAllowed
+		return result
 	}
 	return &ExtensionPermissionSet{
-		Pages:      filteredPages,
-		Operations: filteredOps,
-	}
+		Pages:      filter(plan.Pages, role.Pages),
+		Operations: filter(plan.Operations, role.Operations),
+	}, snapshot
 }
 
 // RegisterSelfServe creates a new workspace tenant, owner admin account, user account, and trial subscription.
@@ -931,15 +908,12 @@ func (s *AuthService) buildSelfServeAuthResult(ctx context.Context, user *models
 	if err != nil {
 		return nil, err
 	}
-	perms, err := s.PermissionsForUser(ctx, user.ID)
-	if err != nil {
-		guest := FreeGuestPermissionSet()
-		perms = &guest
+	// Recheck membership before applying the workspace's grants.
+	current, err := s.userRepo.FindByID(ctx, user.ID)
+	if err != nil || current == nil || current.TenantID != tenant.ID {
+		return nil, ErrUserNotFound
 	}
-	var snapshot *SubscriptionSnapshot
-	if s.billingService != nil {
-		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID)
-	}
+	perms, snapshot := s.permissionsAndSubscription(ctx, current)
 	return &SelfServeAuthResult{
 		User:         user,
 		Tenant:       tenant,

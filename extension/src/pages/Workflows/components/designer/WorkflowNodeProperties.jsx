@@ -10,6 +10,7 @@ const WorkflowNodeProperties = ({
   credentials = [],
   messageTemplates = [],
   readOnly = false,
+  showCredentials = false,
   t,
 }) => {
   if (!node) {
@@ -76,6 +77,7 @@ const WorkflowNodeProperties = ({
             node={node}
             updateData={updateData}
             credentials={credentials}
+            showCredentials={showCredentials}
             readOnly={readOnly}
             t={t}
           />
@@ -124,7 +126,7 @@ const Field = ({ label, children, help }) => (
   </label>
 );
 
-const WebhookFields = ({ node, updateData, credentials, readOnly, t }) => (
+const WebhookFields = ({ node, updateData, credentials, showCredentials, readOnly, t }) => (
   <>
     <Field label={t('webhookUrl') || 'Webhook URL'}>
       <input
@@ -163,20 +165,22 @@ const WebhookFields = ({ node, updateData, credentials, readOnly, t }) => (
         />
       </Field>
     </div>
-    <Field label={t('credential') || 'Credential'}>
-      <select
-        value={node.data?.credentialId || ''}
-        onChange={(event) => updateData({ credentialId: event.target.value, token: event.target.value ? '' : node.data?.token || '' })}
-        disabled={readOnly}
-        className="workflow-designer-input"
-      >
-        <option value="">{t('selectCredential') || 'No credential'}</option>
-        {credentials.map(credential => (
-          <option key={credential.id} value={credential.id}>{credential.name}</option>
-        ))}
-      </select>
-    </Field>
-    {!node.data?.credentialId && (
+    {showCredentials && (
+      <Field label={t('credential') || 'Credential'}>
+        <select
+          value={node.data?.credentialId || ''}
+          onChange={(event) => updateData({ credentialId: event.target.value, token: event.target.value ? '' : node.data?.token || '' })}
+          disabled={readOnly}
+          className="workflow-designer-input"
+        >
+          <option value="">{t('selectCredential') || 'No credential'}</option>
+          {credentials.map(credential => (
+            <option key={credential.id} value={credential.id}>{credential.name}</option>
+          ))}
+        </select>
+      </Field>
+    )}
+    {showCredentials && !node.data?.credentialId && (
       <Field label={`${t('token') || 'Token'} (${t('optional') || 'optional'})`}>
         <input
           type="password"

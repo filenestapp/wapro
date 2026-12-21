@@ -154,7 +154,12 @@ class WorkflowSchedulerService {
         workflowId: workflow.id
       };
 
-      await workflowService.executeWorkflow(workflow.id, context);
+      // executeWorkflow reports failures (including access refusals) as a non-zero code rather
+      // than throwing, so only code 0 counts as a successful run.
+      const result = await workflowService.executeWorkflow(workflow.id, context);
+      if (result?.code !== 0) {
+        throw new Error(result?.message || 'Workflow run did not complete');
+      }
       executionSuccess = true;
 
       debugLogger.log(`[WorkflowScheduler] Successfully executed workflow: ${workflow.name}`);

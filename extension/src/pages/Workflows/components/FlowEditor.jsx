@@ -153,6 +153,9 @@ const FlowEditor = ({
   setForm,
   saving,
   canUpdate,
+  locked = false,
+  integrationsAllowed = false,
+  credentialsAllowed = false,
   workflows,
   messageTemplates,
   labels,
@@ -198,6 +201,7 @@ const FlowEditor = ({
 
   const chooseType = (type) => {
     if (type === form.actionType) return;
+    if (type === 'webhook' && !integrationsAllowed) return;
     change(type === 'message'
       ? { actionType: 'message', webhookUrl: '', credentialId: '', manualToken: '', method: 'POST', nextWorkflowId: '', contactFilters: form.contactFilters || { ...EMPTY_FILTERS } }
       : { actionType: 'webhook', messageTemplateId: '', customMessage: '', contactFilters: null });
@@ -210,6 +214,8 @@ const FlowEditor = ({
 
   const validate = (draft) => {
     if (!draft.name?.trim()) return t('fpNeedName');
+    if (draft.actionType === 'webhook' && !integrationsAllowed) return t('fpIntegrationLocked');
+    if (draft.actionType === 'webhook' && !credentialsAllowed && (draft.credentialId || draft.manualToken)) return t('fpIntegrationLocked');
     if (draft.actionType === 'webhook' && !draft.webhookUrl?.trim()) return t('fpNeedAddress');
     if (draft.actionType === 'message' && !draft.messageTemplateId && !draft.customMessage?.trim()) return t('fpNeedMessage');
     if (trigger === 'schedule') {
@@ -245,6 +251,11 @@ const FlowEditor = ({
       </div>
 
       <fieldset disabled={!canUpdate} className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 py-5">
+        {locked && (
+          <p role="note" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-200">
+            {t('fpIntegrationLocked')}
+          </p>
+        )}
         <Section>
           <div>
           <label htmlFor="fp-name" className="block text-sm font-medium text-[#16132B] dark:text-gray-100">{t('fpName')}</label>
@@ -297,10 +308,12 @@ const FlowEditor = ({
             </div>
           ) : (
             <>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <Choice name="fp-type" value="webhook" checked={form.actionType !== 'message'} onChange={() => chooseType('webhook')} title={t('fpTypeWebhook')} hint={t('fpTypeWebhookHint')} />
-                <Choice name="fp-type" value="message" checked={form.actionType === 'message'} onChange={() => chooseType('message')} title={t('fpTypeMessage')} hint={t('fpTypeMessageHint')} />
-              </div>
+              {(integrationsAllowed || form.actionType !== 'message') && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Choice name="fp-type" value="webhook" checked={form.actionType !== 'message'} onChange={() => chooseType('webhook')} disabled={!integrationsAllowed} title={t('fpTypeWebhook')} hint={t('fpTypeWebhookHint')} />
+                  <Choice name="fp-type" value="message" checked={form.actionType === 'message'} onChange={() => chooseType('message')} title={t('fpTypeMessage')} hint={t('fpTypeMessageHint')} />
+                </div>
+              )}
 
               {form.actionType !== 'message' ? (
                 <>
@@ -387,7 +400,7 @@ const FlowEditor = ({
           )}
         </Section>
 
-        {!isChart && form.actionType !== 'message' && (
+        {!isChart && form.actionType !== 'message' && integrationsAllowed && (
           <section className="rounded-xl border border-gray-200 dark:border-gray-700">
             <button
               type="button"
@@ -405,7 +418,7 @@ const FlowEditor = ({
               <div className="space-y-4 border-t border-gray-100 px-4 py-4 dark:border-gray-700">
                 {waproPath ? (
                   <p className="text-sm text-gray-600 dark:text-gray-300">{t('fpWaproSignIn')}</p>
-                ) : (
+                ) : credentialsAllowed && (
                 <>
                 <Field label={t('fpSignIn')} hint={t('fpSignInHint')} htmlFor="fp-cred">
                   <div className="flex gap-2">
@@ -414,9 +427,11 @@ const FlowEditor = ({
                       {missingKey && <option value={form.credentialId}>{t('fpMissingKey')}</option>}
                       {credentials.map((credential) => <option key={credential.id} value={credential.id}>{credential.name}</option>)}
                     </select>
-                    <button type="button" onClick={onNewCredential} className="h-10 whitespace-nowrap rounded-xl border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">
-                      {t('fpNewKey')}
-                    </button>
+                    {onNewCredential && (
+                      <button type="button" onClick={onNewCredential} className="h-10 whitespace-nowrap rounded-xl border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">
+                        {t('fpNewKey')}
+                      </button>
+                    )}
                   </div>
                 </Field>
                 {!form.credentialId && (
@@ -447,7 +462,7 @@ const FlowEditor = ({
       </fieldset>
 
       <div className="flex items-center gap-2 border-t border-gray-100 px-5 py-3 dark:border-gray-700">
-        {onDelete && canUpdate && (
+        {onDelete && (canUpdate || locked) && (
           <button type="button" onClick={onDelete} className="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-[#B42318] hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20">
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             {t('lbDelete')}

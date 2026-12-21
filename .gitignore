@@ -93,6 +93,7 @@ amplify/
 
 docs/*
 !docs/COMMERCIAL_CONTRACT.md
+!docs/ACCOUNT_EMAIL_TRANSFER.md
 !docs/EXTENSION_DESIGN_SPEC.md
 !docs/ISSUE_BACKLOG.md
 build/

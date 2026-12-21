@@ -136,4 +136,6 @@ export default {
   fpWaproSignIn: "Las solicitudes al servidor de WA Pro usan tu sesión; no hace falta clave ni token.",
   fpMissingKey: "Clave no encontrada",
   fpMissingKeyHint: "No se encuentra la clave que usa este flujo (quizá se eliminó). Elige otra o Sin clave guardada.",
+  fpIntegrationLocked: "Este flujo envía a tu sistema, lo que requiere WAPro Business y acceso de tu administrador. Se conserva tal cual, no se ejecutará y aún puedes eliminarlo.",
+  fpIntegrationSkipped: "Se omitieron {count} flujos que envían a tu sistema. Requieren WAPro Business y acceso de tu administrador.",
 };
