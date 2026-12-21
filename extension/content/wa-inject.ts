@@ -3,6 +3,7 @@
 import { PostMessage } from '../src/types/whatsapp';
 import { debugLogger } from './utils/debug';
 import { WAInjectService } from './services/WAInjectService';
+import { serveFollowUp } from './services/smartFollowUp';
 import { postMessageToWindow } from './utils/utils';
 
 // Global reference to the service instance
@@ -38,6 +39,11 @@ function initializeWAInject(requestId: string|undefined = undefined) {
 window.addEventListener('message', async (event: MessageEvent) => {
   if (event?.source && event.source !== window) return;
   const message = event.data as PostMessage;
+  if (message?.type === 'SMART_FOLLOW_UP_HOST' && event.source === window &&
+      event.origin === window.location.origin && event.ports[0]) {
+    serveFollowUp(event.ports[0]);
+    return;
+  }
   if (message.type === 'WA_PLUS_INIT_REQUEST') {
     debugLogger.log('Received init request from content script');
     initializeWAInject(message.requestId);

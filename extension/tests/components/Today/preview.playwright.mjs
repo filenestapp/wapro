@@ -1,0 +1,659 @@
+// Run from extension/ with PLAYWRIGHT_PATH pointing at an installed playwright package.
+// All browser requests are intercepted. No WhatsApp session or live APIs are used.
+import { createRequire } from 'node:module'
+import { readFile, mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import postcss from 'postcss'
+import tailwind from 'tailwindcss'
+import config from '../../../tailwind.config.js'
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+const output = process.env.TODAY_EVIDENCE
+const builtHost = process.env.USE_BUILT_HOST === '1'
+if (output) await mkdir(output, { recursive: true })
+const screen = async (p,name) => {
+  if (output) await p.screenshot({path:resolve(output,name+'.png')})
+}
+const css = (await postcss([tailwind(config)]).process(await readFile('src/index.css','utf8'),{from:undefined})).css
+const services = {
+  database: 'export const getCurrentDatabase=()=>window.todos,getDatabaseForUser=()=>window.todos',
+  whatsapp: 'export default window.wa',
+  todoService: 'export const todoService=window.todos',
+  authService: 'export const authService=window.auth',
+  apiClient: 'export const apiClient=window.api',
+  useTranslation: 'export const useTranslation=()=>window.translator',
+  functions: 'export const GetTodoBadgeCount=async()=>({pendingCount:0,overdueCount:0}),isBirthdayToday=()=>false',
+  debug: 'export const debugLogger=console',
+  ...Object.fromEntries(['contactService','campaignService','timeBasedReplyService'].map(name=>[name,'export const '+name+'={list:async()=>[]}'])),
+}
+const setup = () => {
+  document.documentElement.dataset.waProDesktop='true'
+  const owner='100@c.us'
+  const now=Math.floor(Date.now()/1000)
+  const date=(days,hour)=>{const d=new Date();d.setDate(d.getDate()-days);d.setHours(hour,0,0,0);return d.getTime()/1000}
+  const chats=['David Chen','Maria Lopez','John Smith','Sofia Ruiz','Rafael Costa'].map((name,i)=>({
+    formattedTitle:name,id:(200+i)+'@c.us',t:now
+  }))
+  if(location.search.includes('lang=pt'))chats[0].formattedTitle='EmpresaInternacionalDeFornecimentoDeEquipamentos'.repeat(3)
+  const msg=(n,fromMe,body,t)=>({id:{_serialized:String(n),fromMe},type:'chat',body,t})
+  const inputs=[
+    [msg(1,false,'Can you quote for ten units?',date(1,15)),msg(2,true,'I will send you the quote tomorrow at 10 am.',date(1,16))],
+    [msg(3,false,'Escríbeme el viernes a las 10:30.',date(3,15))],
+    [msg(4,true,'SGD 1,500 for 10 chairs.',date(2,9))],
+    [msg(5,false,'No me escribas más.',now)],
+    []
+  ]
+  const store=['Confirm shipping quantities','Prepare the meeting notes'].map((title,i)=>({id:'t'+i,title,contactIds:[],dueDate:new Date((now+3600*(i+1))*1000)}))
+  const upcoming=location.search.includes('case=future')
+  if(upcoming)inputs[1][0].body='Escríbeme el lunes a las 10:30.'
+  window.calls={reads:[],ai:0,sends:0,inserts:0}
+  window.store=store
+  window.inputs=inputs
+  window.WPP={conn:{getMyUserId:()=>owner},chat:{
+    list:async()=>chats,
+    get:id=>chats.find(c=>c.id===id),
+    async getMessages(id){
+      window.calls.reads.push(id)
+      if(window.delay)await new Promise(r=>setTimeout(r,window.delay))
+      return inputs[chats.findIndex(c=>c.id===id)]
+    },
+    getActiveChat:()=>chats[window.active??2],
+    setInputText:text=>{window.calls.inserts++;document.querySelector('[contenteditable]').textContent=text},
+    sendTextMessage:()=>window.calls.sends++
+  }}
+  window.auth={getSessionGeneration:()=>window.generation||0,getState:()=>({userId:1,lastPermissions:{operations:{smartReply:true,'todolist:create':true,'todolist:update':true}}})}
+  window.todos={list:async()=>[...store],create:async(data)=>{const row={...data,id:'new'+store.length};store.push(row);return row},
+    update:async(id,data)=>Object.assign(store.find(t=>t.id===id),data)}
+  window.api={request:async()=>{window.calls.ai++;if(window.quota)throw {status:429};return {code:0,data:{type:'reply',replyContent:'Any questions about the quote?'}}}}
+  window.wa={
+    on(){},off(){},getConnectionInfo:()=>({ready:true,user:{id:owner}}),
+    request:async(type,{chatId})=>{if(type==='OPEN_CHAT')window.active=chats.findIndex(c=>c.id===chatId)},
+    sendToContent(type,payload,requestId){window.postMessage({type,payload,requestId},location.origin)},
+    getWaitingChats:async()=>upcoming?[1,3,4].map(i=>({
+      chatId:chats[i].id,name:chats[i].formattedTitle,kind:'text',unreadCount:1,
+      timestamp:inputs[i][0]?.t??now,lastMessage:inputs[i][0]?.body??'Can I collect my order?'
+    })):['Chen','Lucas Silva','Aisha Rahman'].map((name,i)=>({
+      name,chatId:(500+i)+'@c.us',kind:'text',timestamp:now-1000*(3-i),unreadCount:2-i,
+      lastMessage:['Can you deliver on Saturday?','Tem o modelo azul em estoque?','Can I collect my order this afternoon?'][i]
+    }))
+  }
+}
+const script = (await build({
+  stdin:{resolveDir:process.cwd(),loader:'jsx',contents:`
+    import React from 'react'
+    import {createRoot} from 'react-dom/client'
+    import {ExtensionPermissionProvider} from './src/contexts/ExtensionPermissionContext'
+    import {followUpEvent} from './content/services/smartFollowUp/bridge'
+    import {serveFollowUp} from './content/services/smartFollowUp'
+    import Today from './src/pages/Today'
+    import {translations} from './src/i18n/translations'
+    window.addEventListener('message',e=>{
+      if(e.data.type==='SMART_FOLLOW_UP')followUpEvent(e,null)
+      if(!${builtHost} && e.data.type==='SMART_FOLLOW_UP_HOST')serveFollowUp(e.ports[0])
+      if(e.data.type==='PANEL_MESSAGE')window.postMessage(e.data.message,location.origin)
+    })
+    const lang=new URLSearchParams(location.search).get('lang')
+    const t=(key,args={})=>(translations[lang][key]||key).replace(/[{](\\w+)[}]/g,(_,k)=>args[k])
+    window.translator={currentLanguage:lang,t}
+    window.t=t
+    createRoot(document.getElementById('root')).render(<ExtensionPermissionProvider pagePermissions={{todolist:true}} operationPermissions={{smartReply:true,'todolist:create':true,'todolist:update':true}}><Today onPageChange={()=>{}}/></ExtensionPermissionProvider>)
+  `},
+  bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},
+  plugins:[{name:'synthetic',setup(builder){
+    builder.onResolve({filter:/^\./},args=>{
+      const name=args.path.split('/').pop()
+      if(Object.hasOwn(services,name) && (args.path.includes("/services/") || args.path.includes("/hooks/") || args.path.includes("/utils/") || args.importer.endsWith("/smartFollowUp.ts")))return {path:name,namespace:'synthetic'}
+    })
+    builder.onLoad({filter:/.*/,namespace:'synthetic'},args=>({contents:services[args.path]}))
+  }}]
+})).outputFiles[0].text
+const browser=await chromium.launch({channel:'chrome',headless:true})
+try {
+ const page=await browser.newPage({timezoneId:'Asia/Singapore'})
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.setDefaultTimeout(3000)
+ await page.clock.setFixedTime(new Date('2026-12-18T02:30:00Z'))
+ await page.route('**/*',route=>{
+   if(!route.request().url().startsWith('https://fixture.test/')){errors.push('unexpected request');return route.abort()}
+   return route.fulfill({contentType:'text/html',body:'<style>'+css+'</style><div class="flex flex-col h-screen" id="root"></div><div id="main"><footer><div contenteditable="true" role="textbox"></div></footer></div>'})
+ })
+ async function open(lang,width,dark=false,future=false){
+   await page.setViewportSize({width,height:730})
+   await page.goto('https://fixture.test/?desktop=true&lang='+lang+(future?'&case=future':''))
+   await page.evaluate(setup)
+   if(dark)await page.evaluate(()=>document.documentElement.classList.add('dark'))
+   if (builtHost) await page.addScriptTag({path:resolve('dist/content/wa-inject.js')})
+   await page.addScriptTag({content:script})
+   await page.locator('h1').filter({hasText:future?'3':'5'}).waitFor()
+ }
+ const label=key=>page.evaluate(k=>window.t(k),key)
+ const click=async (key,where=page)=>where.getByRole('button',{name:await label(key),exact:true}).first().click()
+ const dlg=page.locator('dialog')
+ async function scan(){
+   await click('sf_find')
+   await click('sf_select')
+   await click('sf_start')
+   await dlg.getByText(await label('sf_results'),{exact:true}).waitFor()
+ }
+ async function check(exp,expected){assert.deepEqual(await page.evaluate(exp),expected,exp)}
+ // A narrower search discards hidden selections, even if the user later clears the search.
+ await open('zh',690)
+ await page.evaluate(async()=>{
+   const chats=await window.WPP.chat.list()
+   const t=Math.floor(Date.now()/1000)
+   chats.push({id:'701@c.us',formattedTitle:'Meta AI',t},
+     {id:{_serialized:'702@lid',isBot:()=>true},formattedTitle:'Automated assistant',t})
+ })
+ await click('sf_find')
+ const search=dlg.getByRole('searchbox')
+ const startScan=dlg.getByRole('button',{name:await label('sf_start'),exact:true})
+ await search.waitFor()
+ assert.equal(await dlg.getByRole('checkbox').count(),5)
+ assert.equal(await dlg.getByRole('checkbox',{name:/Meta AI|Automated assistant/}).count(),0)
+ await screen(page,'picker-eligible')
+ await dlg.getByRole('checkbox',{name:'David Chen'}).check()
+ await search.fill('no-such-chat')
+ assert.equal(await startScan.isDisabled(),true)
+ assert.equal(await dlg.getByText('已选 0 个',{exact:true}).count(),1)
+ await check('window.calls.reads',[])
+ await screen(page,'picker-no-match')
+ await search.clear()
+ assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),0)
+ await click('sf_select',dlg)
+ await search.fill('  MARIA  ')
+ assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),1)
+ assert.equal(await dlg.getByText('已选 1 个',{exact:true}).count(),1)
+ await search.clear()
+ assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),1)
+ await search.fill('Maria')
+ await screen(page,'picker-one-match')
+ await startScan.click()
+ await dlg.getByText(await label('sf_results'),{exact:true}).waitFor()
+ await check('window.calls',{reads:['201@c.us'],ai:0,sends:0,inserts:0})
+ await page.keyboard.press('Escape')
+
+ for(const [lang,width,dark] of [['zh',690,false],['en',440,true],['pt',320,false],['es',690,true]]){
+   await open(lang,width,dark)
+   await check('window.calls.reads.length',0)
+   await scan()
+   await check('window.calls.ai',0)
+   // The opt-out from the first run survives reloads and changes of UI language.
+   await check('window.calls.reads.length',lang==='zh'?5:4)
+   if(lang!=='zh')await check('window.calls.reads.includes("203@c.us")',false)
+   await check('window.store.length',2)
+   assert.equal(await dlg.locator('blockquote').count(),3)
+   if(lang==='en'){
+     const seller=dlg.locator('blockquote').filter({hasText:'I will send you the quote'}).locator('..')
+     assert.match(await seller.innerText(),/Dec 18.*10:00\s*AM/i)
+   }
+   assert((await dlg.innerText()).includes('Rafael'))
+   await check('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth',true)
+   await screen(page,lang+'-scan')
+   await page.keyboard.press('Escape')
+   await page.locator('h1').filter({hasText:'8'}).waitFor()
+   await check('document.querySelector("#root>div").scrollWidth <= innerWidth',true)
+   await screen(page,lang+'-today')
+ }
+ await open('en',690)
+ await page.evaluate(()=>window.delay=180)
+ await click('sf_find');await click('sf_select');await click('sf_start');await click('sf_cancel')
+ await page.waitForTimeout(230)
+ await check('window.calls.reads.length',1)
+ await page.evaluate(()=>window.delay=0)
+ await scan()
+ await click('sf_remind',dlg)
+ await page.locator('input[type=datetime-local]').fill('2026-12-18T14:00')
+ await click('sf_save',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await check('window.store[2].autoExecute',false)
+ await check('window.store[2].messageId','2')
+ await scan();assert.equal(await dlg.locator('blockquote').count(),2)
+ await page.keyboard.press('Escape')
+ await click('sf_ignore')
+ await clickByPrefix('sf_ignored')
+ await click('sf_restore')
+ async function clickByPrefix(key){await page.getByRole('button',{name:new RegExp('^'+await label(key))}).first().click()}
+ await page.getByRole('button',{name:/John Smith/}).first().click()
+ await click('sf_ai',dlg);await click('sf_generate',dlg)
+ await dlg.locator('textarea').fill('Edited draft')
+ await screen(page,'draft')
+ await page.evaluate(()=>document.querySelector('[contenteditable]').textContent='Do not overwrite')
+ await click('sf_insert',dlg)
+ await dlg.getByText(await label('sf_occupied')).waitFor()
+ await check('window.calls.inserts',0)
+ await page.evaluate(()=>document.querySelector('[contenteditable]').textContent='')
+ await click('sf_insert',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await check('document.querySelector("[contenteditable]").textContent','Edited draft')
+ await check('window.calls.sends',0)
+ await check('window.calls.ai',1)
+ await check('window.store.length',3)
+ await page.getByRole('button',{name:/John Smith/}).first().click()
+ await click('sf_ai',dlg)
+ await page.evaluate(()=>window.inputs[2].push({id:{_serialized:'late',fromMe:false},body:'Stop messaging me',type:'chat',t:Math.floor(Date.now()/1000)}))
+ await click('sf_insert',dlg)
+ await dlg.getByText(await label('sf_stale')).first().waitFor()
+ await check('window.calls.inserts',1)
+ await page.keyboard.press('Escape')
+ await clickByPrefix('sf_oldDrafts')
+ await check('document.querySelector("dialog textarea").value','Edited draft')
+ await check('document.querySelector("dialog textarea").readOnly',true)
+ await page.keyboard.press('Escape')
+ await click('sf_find')
+ await dlg.waitFor({state:"visible"})
+ await check("document.querySelector('dialog').innerText.includes('John Smith')",false)
+ await page.keyboard.press('Escape')
+ await page.getByRole('button',{name:/Maria Lopez/}).first().click()
+ await click('sf_remind',dlg)
+ await page.locator('input[type=datetime-local]').fill('2026-12-18T15:00')
+ await click('sf_save',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await check('window.store.length',4)
+ await page.evaluate(()=>window.inputs[1].push({id:{_serialized:'rescheduled',fromMe:false},body:'Mejor el lunes.',type:'chat',t:Math.floor(Date.now()/1000)}))
+ await scan()
+ await click('sf_reschedule',dlg)
+ await page.locator('input[type=datetime-local]').fill('2026-12-21T10:00')
+ await click('sf_reschedule',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await check('window.store.length',4)
+ await check('window.store[3].messageId','rescheduled')
+ await check("window.store[3].dueDate.getDate()",21)
+ await page.evaluate(()=>{window.generation=2;window.dispatchEvent(new Event('auth:session-changed'))})
+ await check('document.body.innerText.includes("John Smith")',false)
+ await open('en',440,true)
+ await page.evaluate(()=>window.quota=true)
+ await scan()
+ await click('sf_ai',dlg);await click('sf_generate',dlg)
+ await page.getByText(await label('sf_quota')).waitFor()
+ await check('window.calls.ai',1)
+ await check('window.calls.inserts',0)
+ await check('window.calls.sends',0)
+ await check('JSON.stringify(localStorage).includes("I will send")',false)
+ await open('en',690)
+ await page.evaluate(()=>{
+   window.inputs[0]=[{id:{_serialized:'greeting',fromMe:false},type:'chat',body:'Thanks!',t:Math.floor(Date.now()/1000)}]
+ })
+ await click('sf_find')
+ await dlg.getByRole('checkbox').first().check()
+ await click('sf_start')
+ await dlg.getByText(await label('sf_none')).waitFor()
+ await check('window.calls.reads.length',1)
+ await page.keyboard.press('Escape')
+ await check('window.calls.ai',0)
+ await click('sf_find')
+ await dlg.getByRole('checkbox').nth(1).check()
+ await click('sf_start')
+ await click('sf_done',dlg)
+ await page.keyboard.press('Escape')
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ await check('window.calls.sends',0)
+ await check('window.store.length',2)
+ // Reproduce the Dev findings with the same customer messages in both queues.
+ await page.evaluate(()=>localStorage.clear())
+ await open('zh',690,false,true)
+ await check('window.calls.reads.length',0)
+ const waiting=page.locator('section').filter({has:page.getByRole('heading',{name:await label('todayWaitingTitle')})})
+ assert(!(await waiting.innerText()).includes('Maria Lopez'))
+ assert(!(await waiting.innerText()).includes('Sofia Ruiz'))
+ assert((await waiting.innerText()).includes('Rafael Costa'))
+ await scan()
+ const futureRow=dlg.locator('blockquote').filter({hasText:'lunes'}).locator('../..')
+ assert.equal(await futureRow.getByRole('button',{name:await label('sf_ai')}).count(),0)
+ assert.equal(await futureRow.getByRole('button',{name:await label('todayOpenChat')}).count(),0)
+ await screen(page,'upcoming-scan')
+ await page.keyboard.press('Escape')
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ assert(!(await waiting.innerText()).includes('Sofia Ruiz'))
+ await page.locator('summary').filter({hasText:await label('sf_stopped')}).click()
+ await page.getByText('Sofia Ruiz',{exact:true}).waitFor()
+ await screen(page,'upcoming-today')
+ await click('sf_reviewTime')
+ assert.equal(await dlg.getByRole('button',{name:await label('sf_ai')}).count(),0)
+ await click('sf_reviewTime',dlg)
+ await check('document.querySelector("input[type=datetime-local]").min','2026-12-21T10:30')
+ await click('sf_save',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await page.getByText(await label('sf_planned')).waitFor()
+ await check('window.store.length',3)
+ await check('window.calls.ai',0)
+ await check('window.calls.inserts',0)
+ await check('window.calls.sends',0)
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ // Simulate waking at the previously confirmed time without a new scan.
+ await page.clock.setFixedTime(new Date('2026-12-21T02:30:00Z'))
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+ await page.locator('h1').filter({hasText:'6'}).waitFor()
+ assert.equal(await page.getByText(await label('sf_planned')).count(),0)
+ await check('window.calls.ai',0)
+ await check('window.store.length',3)
+ async function scanOne(name) {
+   await click('sf_find')
+   await dlg.getByRole('checkbox',{name}).check()
+   await click('sf_start')
+   await dlg.getByText(await label('sf_results'),{exact:true}).waitFor()
+ }
+
+ // The original message was sent yesterday. Test decisions at 10:30 local today.
+ const morning = new Date('2026-12-18T02:30:00Z')
+ for (const [name,body,held,due] of [
+   ['two-days','请明天或后天再联系我','sf_confirmTime'],
+   ['named-zone','Call me tomorrow at 9 am London time.','sf_confirmTime'],
+   ['bare-zone','Call me tomorrow at 4 pm London.','sf_confirmTime'],
+   ['unresolved-hour','Llámame mañana a la una.','sf_confirmTime'],
+   ['partial-clock','明天下午两点半左右再联系我','sf_confirmTime'],
+   ['compact-pm','Please call me tomorrow at 4pm.','sf_upcoming','16:00'],
+   ['spaced-pm','Please call me tomorrow at 4 pm.','sf_upcoming','16:00'],
+   ['half-hour','请明天下午两点半再联系我','sf_upcoming','14:30'],
+   ['preference-tomorrow','还是明天下午三点联系我','sf_upcoming','15:00'],
+   ['preference-choice','明天下午三点还是四点联系我？','sf_confirmTime'],
+   ['portuguese-clock','Me chama amanhã às 16h30.','sf_upcoming','16:30'],
+   ['noon','Call me tomorrow at noon.','sf_upcoming','12:00'],
+ ]) {
+   await page.clock.setFixedTime(morning)
+   await page.evaluate(()=>localStorage.clear())
+   await open('zh',690)
+   await page.evaluate(text=>{
+     Object.assign(window.inputs[1][0],{body:text,t:Math.floor(Date.now()/1000)-86400})
+     window.active=1
+   },body)
+   await scanOne('Maria Lopez')
+   assert((await dlg.innerText()).includes(await label(held)))
+   for (const key of ['sf_ai','sf_generate','sf_insert']) {
+     assert.equal(await dlg.getByRole('button',{name:await label(key),exact:true}).count(),0)
+   }
+   await screen(page,name)
+   await page.keyboard.press('Escape')
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   await page.getByRole('heading',{name:new RegExp(await label(held))}).waitFor()
+   await click('sf_reviewTime')
+   await click('sf_reviewTime',dlg)
+   const input=dlg.locator('input[type=datetime-local]')
+   await check('document.querySelector("input[type=datetime-local]").value',due?'2026-12-18T'+due:'')
+   if (due) assert.equal(await input.getAttribute('min'),'2026-12-18T'+due)
+   else assert(await dlg.getByRole('button',{name:await label('sf_save')}).isDisabled())
+   await page.keyboard.press('Escape')
+   const advance=async ms=>{
+     await page.clock.setFixedTime(new Date(ms))
+     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+   }
+   const boundary=Date.parse('2026-12-18T'+(due||'23:59')+':00+08:00')
+   const reply=page.getByRole('button',{name:await label('sf_ai'),exact:true})
+   await advance(boundary-60000)
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   assert.equal(await reply.count(),0)
+   await advance(boundary)
+   await page.locator('h1').filter({hasText:due?'6':'5'}).waitFor()
+   assert.equal(await reply.count(),due?1:0)
+   if (!due) await page.getByRole('heading',{name:new RegExp(await label(held))}).waitFor()
+   if (name==='half-hour') await screen(page,'half-hour-due')
+   await check('window.calls.ai + window.calls.inserts + window.calls.sends',0)
+ }
+
+ // The correction is a separate customer message. Never reuse the due 09:00 request.
+ for (const [key,initial,update,when] of [
+   ['vague-zh','请明天上午九点联系我','换个时间吧。',''],
+   ['vague-en','Call me tomorrow at 9am.',"Let's do it some other time.",''],
+   ['en-zone','Call me tomorrow at 9am.','Actually, tomorrow at 2pm London time.',''],
+   ['en-later','Call me tomorrow at 9am.','Actually, tomorrow at 5pm.','17:00'],
+   ['zh-later','请明天上午九点联系我','换到明天下午两点半吧。','14:30'],
+   ['zh-agenda','请明天上午九点联系我','换到明天下午两点半吧，到时聊报价。','14:30'],
+   ['monday','请明天上午九点联系我','那还是周一下午三点吧。','2026-12-21T15:00'],
+   ['choice','请明天上午九点联系我','明天还是周一下午三点？',''],
+   ['wednesday','请明天上午九点联系我','我们还是周三上午十点联系。','2026-12-23T10:00'],
+   ['topic-first','Call me tomorrow at 9am.','Can we reschedule the quote call to Monday at 5pm?',''],
+   ['uncertain','Call me tomorrow at 9am.','Would Friday afternoon work for you?',''],
+   ['en-agenda','Call me tomorrow at 9am.','Actually, move it to tomorrow at 5pm to discuss the quote.','17:00'],
+   ['en-agenda-zone','Call me tomorrow at 9am.','Move it to tomorrow at 5pm London time to discuss the quote.',''],
+   ['pt-later','Me chama amanhã às 09:00.','Pode ser amanhã às 16h30?','16:30'],
+ ]) {
+   await page.clock.setFixedTime(morning)
+   await page.evaluate(()=>localStorage.clear())
+   await open('zh',690)
+   await page.evaluate(([first,last])=>{
+     const t=Math.floor(Date.now()/1000)-86400
+     Object.assign(window.inputs[1][0],{body:first,t})
+     window.inputs[1].push({id:{_serialized:'change',fromMe:false},body:last,type:'chat',t:t+60})
+     window.active=1
+   },[initial,update])
+   await scanOne('Maria Lopez')
+   assert.equal(await dlg.locator('blockquote span[dir=auto]').innerText(),update)
+   assert.equal(await dlg.getByRole('button',{name:await label('sf_ai')}).count(),0)
+   await screen(page,'change-'+key)
+   await click('sf_reviewTime',dlg)
+   const local=when && (when.includes('T') ? when : '2026-12-18T'+when)
+   await check('document.querySelector("input[type=datetime-local]").value',local)
+   if(!local) assert(await dlg.getByRole('button',{name:await label('sf_save')}).isDisabled())
+   await page.keyboard.press('Escape')
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   if(local){
+     const ms=Date.parse(local+':00+08:00')
+     await page.clock.setFixedTime(new Date(ms-60000))
+     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+     await page.locator('h1').filter({hasText:'5'}).waitFor()
+     assert.equal(await page.getByRole('button',{name:await label('sf_ai'),exact:true}).count(),0)
+     await page.clock.setFixedTime(new Date(ms))
+     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+     await page.locator('h1').filter({hasText:'6'}).waitFor()
+     await page.getByRole('button',{name:await label('sf_ai'),exact:true}).waitFor()
+   }
+   await check('window.calls.ai + window.calls.inserts + window.calls.sends',0)
+   await check('window.store.length',2)
+ }
+
+ // Keep one linked reminder and reject a draft opened before the customer changed the time.
+ await page.clock.setFixedTime(morning)
+ await page.evaluate(()=>localStorage.clear())
+ await open('zh',690)
+ await page.evaluate(()=>{
+   Object.assign(window.inputs[1][0],{body:'请今天上午11点联系我',t:Math.floor(Date.now()/1000)-60})
+   window.active=1
+ })
+ await scanOne('Maria Lopez')
+ await click('sf_reviewTime',dlg)
+ await click('sf_save',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await page.getByText(await label('sf_planned')).waitFor()
+ const savedId=await page.evaluate(()=>window.store[2].id)
+ await page.clock.setFixedTime(new Date('2026-12-18T03:00:00Z'))
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+ await page.getByRole('button',{name:/^Maria Lopez · /}).click()
+ await click('sf_ai',dlg)
+ await click('sf_generate',dlg)
+ await dlg.locator('textarea').fill('Earlier appointment')
+ await page.evaluate(()=>window.inputs[1].push({
+   id:{_serialized:'updated-time',fromMe:false},type:'chat',body:'明天还是周一下午三点？',t:Math.floor(Date.now()/1000)
+ }))
+ await click('sf_insert',dlg)
+ await dlg.getByText(await label('sf_stale')).first().waitFor()
+ await check('window.calls.inserts',0)
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ await page.keyboard.press('Escape')
+ await scanOne('Maria Lopez')
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ await dlg.getByText('明天还是周一下午三点？',{exact:true}).waitFor()
+ assert.equal(await dlg.getByRole('button',{name:await label('sf_ai')}).count(),0)
+ await check('window.store[2].messageId','3')
+ await screen(page,'pending-replacement')
+ await page.keyboard.press('Escape')
+ await page.evaluate(()=>window.inputs[1].push({
+   id:{_serialized:'confirmed-time',fromMe:false},type:'chat',body:'换到今天下午两点半吧，到时聊报价。',t:Math.floor(Date.now()/1000)+1
+ }))
+ await scanOne('Maria Lopez')
+ await page.locator('h1').filter({hasText:'5'}).waitFor()
+ await check('window.store[2].messageId','3')
+ await click('sf_reschedule',dlg)
+ await check('document.querySelector("input[type=datetime-local]").value','2026-12-18T14:30')
+ await screen(page,'change-saved-reminder')
+ await click('sf_reschedule',dlg)
+ await dlg.waitFor({state:'hidden'})
+ await page.getByText(await label('sf_planned')).waitFor()
+ await check('window.store.length',3)
+ await check('window.store[2].id',savedId)
+ await check('window.store[2].messageId','confirmed-time')
+ await check('window.store[2].dueDate.toISOString()','2026-12-18T06:30:00.000Z')
+ await check('window.calls.ai',1)
+ await check('window.calls.inserts + window.calls.sends',0)
+
+ // Simulate a full panel reload, retaining the saved tasks and account flags.
+ // The waiting fixture omits Maria after the read acknowledgement.
+ async function reloadWithTasks(){
+   const copy=await page.evaluate(()=>JSON.stringify([window.inputs,window.store]))
+   await page.reload()
+   await page.evaluate(setup)
+   await page.evaluate(data=>{
+     const [inputs,store]=JSON.parse(data)
+     window.inputs.splice(0,window.inputs.length,...inputs)
+     window.store.splice(0,window.store.length,...store.map(t=>({...t,dueDate:new Date(t.dueDate)})))
+   },copy)
+   if(builtHost)await page.addScriptTag({path:resolve('dist/content/wa-inject.js')})
+   await page.addScriptTag({content:script})
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   await check('window.calls.reads.length',0)
+ }
+
+ for(const body of ['换个时间吧。','换到今天下午两点半吧。']){
+   await page.clock.setFixedTime(morning)
+   await page.evaluate(()=>localStorage.clear())
+   await open('zh',690)
+   await page.evaluate(()=>{
+     Object.assign(window.inputs[1][0],{body:'请今天上午十一点联系我',t:Math.floor(Date.now()/1000)-60})
+   })
+   await scanOne('Maria Lopez')
+   await click('sf_reviewTime',dlg)
+   await click('sf_save',dlg)
+   await dlg.waitFor({state:'hidden'})
+   await page.getByText(await label('sf_planned')).waitFor()
+   const originalId=await page.evaluate(()=>window.store[2].id)
+   await page.clock.setFixedTime(new Date('2026-12-18T03:02:00Z'))
+   await page.evaluate(text=>{
+     const t=Math.floor(Date.now()/1000)
+     window.inputs[1].push(
+       {id:{_serialized:'replacement',fromMe:false},type:'chat',body:text,t:t-1200},
+       {id:{_serialized:'ack',fromMe:false},type:'chat',body:'谢谢！',t})
+   },body)
+   await scanOne('Maria Lopez')
+   assert.equal(await dlg.locator('blockquote span[dir=auto]').innerText(),body)
+   await page.keyboard.press('Escape')
+   const saved=await page.evaluate(()=>JSON.stringify(localStorage))
+   assert(!saved.includes(body) && !saved.includes('Maria Lopez'))
+   await reloadWithTasks()
+   await page.getByText(await label('sf_stale')).waitFor()
+   assert.equal(await page.locator('li').filter({hasText:'Maria Lopez'}).count(),0)
+   assert.equal(await page.getByRole('button',{name:await label('sf_ai')}).count(),0)
+   await screen(page,'reloaded-hold')
+   await click('sf_scanChat')
+   assert(await dlg.getByRole('checkbox',{name:'Maria Lopez'}).isChecked())
+   await check('window.calls.reads.length',0)
+   await click('sf_start')
+   await dlg.getByText(body,{exact:true}).waitFor()
+   await click('sf_reschedule',dlg)
+   await page.locator('input[type=datetime-local]').fill('2026-12-18T14:30')
+   await click('sf_reschedule',dlg)
+   await dlg.waitFor({state:'hidden'})
+   await page.getByText(await label('sf_planned')).waitFor()
+   await check('window.store.length',3)
+   await check('window.store[2].id',originalId)
+   await check('window.store[2].messageId','replacement')
+   await check('JSON.stringify(localStorage).includes("supersededAt")',false)
+   await reloadWithTasks()
+   await page.getByText(await label('sf_planned')).waitFor()
+   await page.clock.setFixedTime(new Date('2026-12-18T06:30:00Z'))
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+   await page.locator('h1').filter({hasText:'6'}).waitFor()
+   assert.equal(await page.locator('li').filter({hasText:'Maria Lopez'}).count(),1)
+   await check('window.calls.ai + window.calls.inserts + window.calls.sends',0)
+ }
+
+ // An outstanding seller promise can be acted on even without a promised time.
+ await page.clock.setFixedTime(morning)
+ await open('zh',690)
+ await page.evaluate(()=>{window.inputs[0][1].body='I will send the quote.'})
+ await scanOne('David Chen')
+ assert((await dlg.innerText()).includes(await label('sf_noTimeSet')))
+ await page.keyboard.press('Escape')
+ await page.locator('h1').filter({hasText:'6'}).waitFor()
+ await page.getByText(await label('sf_noTimeSet'),{exact:true}).waitFor()
+ await screen(page,'undated-promise')
+
+ // Unresolved callbacks must be review-only before confirmation, including the waiting preview.
+ for(const [lang,width,body] of [
+   ['zh',690,'请下周再联系我'],
+   ['en',440,'Please contact me tomorrow at 4 pm my time'],
+   ['es',690,'Llámame la próxima semana.'],
+   ['pt',320,'Me chama na próxima semana.']
+ ]){
+   await page.clock.setFixedTime(new Date('2026-12-18T02:30:00Z'))
+   await page.evaluate(()=>localStorage.clear())
+   await open(lang,width,width<500)
+   await page.evaluate(text=>{
+     window.inputs[1][0].body=text
+     window.inputs[1][0].t=Math.floor(Date.now()/1000)-20
+     window.active=1
+   },body)
+   await scanOne('Maria Lopez')
+   const forbidden=async root=>{
+     for(const key of ['sf_ai','sf_generate','sf_insert','todayOpenChat']){
+       assert.equal(await root.getByRole('button',{name:await label(key),exact:true}).count(),0,key)
+     }
+   }
+   await forbidden(dlg)
+   await screen(page,lang+'-pending-result')
+   await page.keyboard.press('Escape')
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   await page.getByRole('heading',{name:new RegExp(await label('sf_confirmTime'))}).waitFor()
+   await forbidden(page.locator('section').first())
+   await check('document.querySelector("#root>div").scrollWidth <= innerWidth',true)
+   await screen(page,lang+'-pending')
+   await click('sf_reviewTime')
+   await forbidden(dlg)
+   await click('sf_reviewTime',dlg)
+   await check('document.querySelector("input[type=datetime-local]").value','')
+   assert(await dlg.getByRole('button',{name:await label('sf_save')}).isDisabled())
+   await screen(page,lang+'-confirm')
+   await page.keyboard.press('Escape')
+   await check('window.store.length',2)
+   await click('sf_reviewTime')
+   await click('sf_reviewTime',dlg)
+   await page.locator('input[type=datetime-local]').fill('2026-12-21T10:00')
+   await click('sf_save',dlg)
+   await dlg.waitFor({state:'hidden'})
+   await page.getByText(await label('sf_planned')).waitFor()
+   await page.locator('h1').filter({hasText:'5'}).waitFor()
+   await scan()
+   assert.equal(await dlg.locator('blockquote').filter({hasText:body}).count(),0)
+   await page.keyboard.press('Escape')
+   await check('window.store.length',3)
+   await check('window.calls.ai',0)
+   await check('window.calls.inserts',0)
+   await page.clock.setFixedTime(new Date('2026-12-21T02:00:00Z'))
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+   const taskButton=page.getByRole('button',{name:/^Maria Lopez · /})
+   await taskButton.click()
+   await click('sf_ai',dlg)
+   await click('sf_generate',dlg)
+   await dlg.locator('textarea').fill('Confirmed time only')
+   await click('sf_insert',dlg)
+   await dlg.waitFor({state:'hidden'})
+   await check('window.calls.ai',1)
+   await check('window.calls.inserts',1)
+   await check('window.calls.sends',0)
+
+   // A completed linked reminder stays closed when its source is scanned again.
+   await page.locator('li').filter({hasText:'Maria Lopez'}).locator('button[aria-label]').click()
+   await page.waitForFunction(()=>window.store[2].completed===true)
+   await scanOne('Maria Lopez')
+   await dlg.getByText(await label('sf_none')).waitFor()
+   await page.keyboard.press('Escape')
+   assert.equal(await page.getByRole('heading',{name:new RegExp(await label('sf_confirmTime'))}).count(),0)
+   await check('window.store.length',3)
+   await check('window.calls.ai',1)
+   await check('window.calls.inserts',1)
+   await check('window.calls.sends',0)
+ }
+ assert.deepEqual(errors,[])
+ console.log('Today synthetic browser journey passed at 690, 440 and 320px in four locales and both themes.')
+} finally {await browser.close()}

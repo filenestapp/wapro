@@ -14,6 +14,7 @@ import { WAProService } from '../services/WAProService';
 import { PermissionService } from '../services/PermissionService';
 import { ChatMessageObserverUI } from '../services/chatMessage/ChatMessageObserverUI';
 import { MessageForwardingService } from '../services/messageForwarding/MessageForwardingService';
+import { followUpEvent } from '../services/smartFollowUp/bridge';
 
 export class EventListener {
 
@@ -59,6 +60,11 @@ export class EventListener {
     debugLogger.log('EventListener initialized');
 
     window.addEventListener('message', async (event: MessageEvent) => {
+      if (event.data?.type === 'SMART_FOLLOW_UP') {
+        followUpEvent(event, this.mainUI.iframe);
+        return;
+      }
+      if (event.data?.channel === 'WA_PRO_DESKTOP_BRIDGE' && event.data?.message?.type === 'SMART_FOLLOW_UP_RESULT') return;
       // if('react-devtools-content-script' == event?.data?.source) return;
       debugLogger.log('Content script received message event:', event);
       const message = event.data as PostMessage;

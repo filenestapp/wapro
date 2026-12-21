@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cake, Check, Clock, MessageCircle, Plus, Send } from 'lucide-react';
+import { SmartFollowUp } from './SmartFollowUp';
+import { useSmartFollowUp, useTodaySession } from './useSmartFollowUp';
 import { useTranslation } from '../../hooks/useTranslation';
 import whatsappService from '../../services/whatsapp';
 import { todoService } from '../../services/todoService';
@@ -16,7 +18,6 @@ import {
   enabledReplies,
   filterDismissedWaiting,
   loadDismissedWaiting,
-  pickTodayTodos,
   saveDismissedWaiting,
 } from './todayModel';
 
@@ -66,8 +67,8 @@ function messagePreview(chat, t) {
 
 const Section = ({ title, count, aside, children }) => (
   <section className="rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-    <header className="flex items-center gap-2 px-4 pt-4 pb-2">
-      <h2 className="text-[15px] font-semibold text-[#16132B] dark:text-gray-100">{title}</h2>
+    <header className="flex flex-wrap items-center gap-2 px-4 pt-3 pb-2">
+      <h2 className="min-w-0 break-words text-[15px] font-semibold text-[#16132B] dark:text-gray-100">{title}</h2>
       {count > 0 && (
         <span className="rounded-full bg-[#F3F0FF] px-2 text-xs font-semibold leading-5 text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">
           {count}
@@ -83,7 +84,7 @@ const Empty = ({ children }) => (
   <p className="px-2 pb-3 pt-1 text-sm text-gray-500 dark:text-gray-400">{children}</p>
 );
 
-const Today = ({ onPageChange }) => {
+const TodayView = ({ onPageChange }) => {
   const { t, currentLanguage } = useTranslation();
   const [now, setNow] = useState(() => new Date());
   const [waiting, setWaiting] = useState([]);
@@ -123,11 +124,32 @@ const Today = ({ onPageChange }) => {
     };
   }, [load]);
 
-  const visibleWaiting = useMemo(() => filterDismissedWaiting(waiting, dismissedWaiting), [waiting, dismissedWaiting]);
-  const todayTodos = useMemo(() => pickTodayTodos(todos, now), [todos, now]);
+  const refreshTodos = useCallback(async () => {
+    const rows = await todoService.list();
+    setTodos(rows);
+    const { pendingCount, overdueCount } = await GetTodoBadgeCount(rows);
+    const badge = { pendingCount, overdueCount };
+    whatsappService.sendToContent('TODO_BADGE_UPDATE', badge);
+    window.postMessage({ type: 'TODO_BADGE_UPDATE', payload: badge }, '*');
+  }, []);
+  const followUp = useSmartFollowUp(todos, refreshTodos, filterDismissedWaiting(waiting, dismissedWaiting), now);
+  const { waiting: visibleWaiting, todayTodos, count: pendingCount } = followUp;
+  // Reclassify as the first appointment becomes due, even if the chat refresh is slow.
+  const nextCallback = followUp.nextCallback;
+  useEffect(() => {
+    if (!Number.isFinite(nextCallback)) return;
+    const updateClock = () => setNow(new Date());
+    const delay = Math.max(0, nextCallback - Date.now());
+    const timer = setTimeout(updateClock, Math.min(delay, 2147483647));
+    document.addEventListener('visibilitychange', updateClock);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
+  }, [nextCallback]);
+
   const running = useMemo(() => activeCampaigns(campaigns), [campaigns]);
   const autoReplies = useMemo(() => enabledReplies(replies, now), [replies, now]);
-  const pendingCount = visibleWaiting.length + todayTodos.length;
 
   const openChat = async (chatId) => {
     try {
@@ -148,12 +170,7 @@ const Today = ({ onPageChange }) => {
   const completeTodo = async (todo) => {
     try {
       await todoService.update(todo.id, { completed: true });
-      const rows = await todoService.list();
-      setTodos(rows);
-      const { pendingCount: pending, overdueCount } = await GetTodoBadgeCount(rows);
-      const badge = { pendingCount: pending, overdueCount };
-      whatsappService.sendToContent('TODO_BADGE_UPDATE', badge);
-      window.postMessage({ type: 'TODO_BADGE_UPDATE', payload: badge }, '*');
+      await refreshTodos();
     } catch (error) {
       debugLogger.error('[Today] complete to-do failed:', error);
     }
@@ -167,12 +184,12 @@ const Today = ({ onPageChange }) => {
   const dateLabel = now.toLocaleDateString(DATE_LOCALES[currentLanguage] || undefined, { month: 'long', day: 'numeric', weekday: 'long' });
 
   return (
-    <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-6 dark:bg-gray-900">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <header className="flex flex-wrap items-end gap-3">
-          <div className="min-w-0 flex-1">
+    <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-3 sm:p-5 dark:bg-gray-900">
+      <div className="mx-auto flex max-w-3xl flex-col gap-3">
+        <header className="flex flex-wrap items-end justify-between gap-2">
+          <div className="min-w-0 flex-[1_1_210px]">
             <p className="text-sm text-gray-500 dark:text-gray-400">{dateLabel}</p>
-            <h1 className="mt-1 text-2xl font-semibold text-[#16132B] dark:text-gray-50">
+            <h1 className="mt-1 text-xl sm:text-2xl font-semibold text-[#16132B] dark:text-gray-50">
               {!loaded
                 ? t('todayLoading')
                 : pendingCount > 0
@@ -183,12 +200,14 @@ const Today = ({ onPageChange }) => {
           <button
             type="button"
             onClick={() => onPageChange?.('bulk-message')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#5B3BEA] px-4 py-2 text-sm font-medium text-white hover:bg-[#4A2BC9] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
+            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-[#4A2BC9] hover:bg-[#F3F0FF] dark:border-gray-600 dark:bg-gray-800 dark:text-[#B9A8FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
           >
             <Send className="h-4 w-4" aria-hidden="true" />
             {t('todayNewBulk')}
           </button>
         </header>
+
+        <SmartFollowUp model={followUp} openChat={openChat} />
 
         <Section title={t('todayWaitingTitle')} count={visibleWaiting.length} aside={visibleWaiting.length > 1 ? t('todayWaitingSort') : null}>
           {visibleWaiting.length === 0 ? (
@@ -198,11 +217,11 @@ const Today = ({ onPageChange }) => {
               {visibleWaiting.map((chat) => {
                 const wait = describeWait(chat.timestamp, now.getTime());
                 return (
-                  <li key={chat.chatId} className="group flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                  <li key={chat.chatId} className="group flex flex-wrap items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <span className={`flex h-9 w-9 flex-none items-center justify-center rounded-full text-sm font-semibold ${avatarTone(chat.name)}`} aria-hidden="true">
                       {initialOf(chat.name)}
                     </span>
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-[1_1_80px]">
                       <span className="flex items-center gap-1.5 truncate text-sm font-medium text-[#16132B] dark:text-gray-100">
                         <span className="truncate">{chat.name}</span>
                         {chat.unreadCount > 0 && (
@@ -220,18 +239,19 @@ const Today = ({ onPageChange }) => {
                       type="button"
                       onClick={() => dismissChat(chat)}
                       aria-label={t('todayDismissWaitingAria', { name: chat.name })}
-                      className="inline-flex flex-none items-center gap-1 rounded-full border border-transparent px-2.5 py-1 text-xs font-medium text-gray-500 hover:border-gray-200 hover:bg-white hover:text-[#16132B] dark:text-gray-400 dark:hover:border-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-100"
+                      className="inline-flex flex-none items-center gap-1 rounded-full border border-transparent px-1.5 sm:px-2.5 py-1 text-xs font-medium text-gray-500 hover:border-gray-200 hover:bg-white hover:text-[#16132B] dark:text-gray-400 dark:hover:border-gray-600 dark:hover:bg-gray-700 dark:hover:text-gray-100"
                     >
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t('todayDismissWaiting')}
+                      <span className="sr-only sm:not-sr-only">{t('todayDismissWaiting')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => openChat(chat.chatId)}
-                      className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] hover:bg-[#F3F0FF] dark:border-gray-600 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/20"
+                      title={t('todayOpenChat')}
+                      className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 px-1.5 sm:px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] hover:bg-[#F3F0FF] dark:border-gray-600 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/20"
                     >
                       <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t('todayOpenChat')}
+                      <span className="sr-only sm:not-sr-only">{t('todayOpenChat')}</span>
                     </button>
                   </li>
                 );
@@ -255,6 +275,7 @@ const Today = ({ onPageChange }) => {
             <ul>
               {todayTodos.map(({ todo, due }) => {
                 const d = describeDue(due, now);
+                const callback = followUp.itemFor(todo);
                 return (
                   <li key={todo.id} className="flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <button
@@ -266,7 +287,12 @@ const Today = ({ onPageChange }) => {
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-sm text-[#16132B] dark:text-gray-100">{todo.title}</span>
+                      {callback ? (
+                        <button type="button" className="block max-w-full break-words text-left text-sm font-medium text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]"
+                          onClick={() => followUp.show(callback)}>
+                          {todo.title}
+                        </button>
+                      ) : <span className="block text-sm text-[#16132B] dark:text-gray-100">{todo.title}</span>}
                       <span className={`mt-0.5 block text-xs ${d.late ? 'text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
                         {t(d.key, { count: d.value, time: d.time })}
                       </span>
@@ -345,4 +371,7 @@ const Today = ({ onPageChange }) => {
   );
 };
 
-export default Today;
+export default function Today(props) {
+  const session = useTodaySession();
+  return <TodayView key={session} {...props} />;
+}
