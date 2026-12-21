@@ -18,8 +18,10 @@
 | Plan Code | Name | Monthly Price | Yearly Price | Base WhatsApp Seats | Monthly AI Credits | Cloud Storage | Key Features |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `free` | Free | `$0` | `$0` | `1` | `50` | `100 MB` | Local productivity (`dashboard`, `contacts`, `message-templates`, `settings`), basic AI (`50` credits/mo). `cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`. |
-| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`. `plugins_webhooks=false`. |
-| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Unlocks all features including `plugins_webhooks` (`plugins`, `credentials`, `workflow`, `message-forwarding`, Zoho/HTTP proxy). |
+| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the Business integration actions inside Flows (plugin and webhook calls, Zoho, the external HTTP proxy `POST /api/proxy`) stay Business-only and answer `402 UPGRADE_REQUIRED`. |
+| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, Zoho/HTTP proxy and the integration actions inside Flows that use them). |
+
+Plan entitlements (`features`, `pages`, `operations` and the entitlement lease) are computed from the effective plan code on every snapshot, so a plan rule change applies to stored subscriptions without a data change. Leases issued before such a change keep their old claims until they are refreshed (at most 24 hours). The plan catalog (`GET /api/billing/plans`) reads the stored plan rows, which the server rewrites from the code defaults at startup.
 
 ---
 
