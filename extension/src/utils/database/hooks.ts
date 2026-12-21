@@ -1,3 +1,4 @@
+import { reconcileCsvDownload } from '../../services/csvCampaignRecovery';
 import type { WAProDatabase } from './schema';
 import { normalizeDateValue, normalizeKnowledgeTags } from './normalizers';
 
@@ -59,6 +60,10 @@ export const registerHooks = (db: WAProDatabase) => {
 
   db.campaigns.hook('updating', (modifications, _primKey, existing) => {
     ensureUpdatedAt(modifications);
+    const recovered = reconcileCsvDownload(existing, modifications);
+    // Dexie applies returned changes over the requested value. Include the
+    // timestamp added to the diff above, and let CSV protections win last.
+    if (recovered) return { ...modifications, ...recovered };
     return withVersionBump(modifications, existing);
   });
 

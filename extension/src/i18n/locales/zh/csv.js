@@ -1,5 +1,6 @@
 export default {
     csvBlockedRecipient: '请先从 CSV 中移除已屏蔽或标记为垃圾信息的联系人。',
+    csvRecoveryBlocked: '无法核对原始 CSV 行，已停止恢复。请先核对聊天记录，再重新导入尚未发送的行。',
     csvUnconfirmed: '无法确认是否已送达。请先查看聊天记录，再决定是否重新发送。',
     bulkSessionChanged: '账户或权限已变更，群发已停止。请重新核对收件人。',
   // CSV Upload
