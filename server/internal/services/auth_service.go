@@ -437,27 +437,9 @@ func (s *AuthService) PermissionsForUser(ctx context.Context, userID uint) (*Ext
 	if user.WhatsAppRoleID != nil && *user.WhatsAppRoleID > 0 {
 		rolePermission, err := s.roleRepo.GetRolePermission(ctx, *user.WhatsAppRoleID)
 		if err == nil && rolePermission != nil {
-			// 构建权限 map
-			permissionSet := &ExtensionPermissionSet{
-				Pages:      defaultExtensionPages(),
-				Operations: legacyOperationsFromRolePermission(rolePermission),
-			}
-
-			// 解析 pages JSON
-			if rolePermission.PagesJSON != "" {
-				var pages map[string]bool
-				if err := json.Unmarshal([]byte(rolePermission.PagesJSON), &pages); err == nil {
-					permissionSet.Pages = pages
-				}
-			}
-			if rolePermission.OperationsJSON != "" {
-				var operations map[string]bool
-				if err := json.Unmarshal([]byte(rolePermission.OperationsJSON), &operations); err == nil {
-					permissionSet.Operations = operations
-				}
-			}
-
-			return s.applySubscriptionEntitlements(ctx, user.TenantID, permissionSet), nil
+			// Every role catalog key is resolved here, so a key missing from the stored maps
+			// cannot fall through to the plan as allowed (#131).
+			return s.applySubscriptionEntitlements(ctx, user.TenantID, decodeRolePermissionSet(rolePermission)), nil
 		}
 	}
 
