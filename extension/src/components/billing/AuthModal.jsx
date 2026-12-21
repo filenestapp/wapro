@@ -324,7 +324,7 @@ const AuthModal = () => {
         await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', { isCurrent });
       } catch (bindErr) {
         if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
-          if (isCurrent()) setIsOpen(false);
+          if (isCurrent()) close();
           return;
         }
         throw bindErr;

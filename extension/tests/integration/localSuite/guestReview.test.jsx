@@ -8,11 +8,12 @@ import CsvModals from '../../../src/pages/BulkMessage/components/CsvModals'
 import AuthModal from '../../../src/components/billing/AuthModal'
 import { admitGuestDispatch } from '../../../src/services/guestBulkGate'
 import { authService } from '../../../src/services/authService'
+import whatsappService from '../../../src/services/whatsapp'
 import { campaignService } from '../../../src/services/campaignService'
 
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear() })
 
-it('returns to the same CSV preview after Escape closes the real sign-in dialog', async () => {
+it.each(['Escape', 'seat refusal'])('returns to the same CSV preview after %s closes sign-in', async reason => {
   const deliver = vi.fn()
   const create = vi.spyOn(campaignService, 'addCampaign').mockRejectedValue(new Error('Unexpected dispatch'))
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(false)
@@ -35,7 +36,18 @@ it('returns to the same CSV preview after Escape closes the real sign-in dialog'
   fireEvent.click(await screen.findByRole('button', { name: 'Send Message' }))
   expect(await screen.findByText(/at most 10 recipients/)).toBeInTheDocument()
   expect(screen.queryByText('Confirm CSV Send')).not.toBeInTheDocument()
-  fireEvent.keyDown(window, { key: 'Escape' })
+  if (reason === 'seat refusal') {
+    vi.spyOn(authService, 'login').mockResolvedValue({})
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: 'seat@c.us' })
+    const bind = vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue({ code: 'SEAT_LIMIT_REACHED' })
+    fireEvent.click(screen.getByText('Sign In'))
+    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'qa@example.invalid' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'synthetic-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }))
+    await waitFor(() => expect(bind).toHaveBeenCalledOnce())
+  } else {
+    fireEvent.keyDown(window, { key: 'Escape' })
+  }
   expect(await screen.findByText('Confirm CSV Send')).toBeInTheDocument()
   expect(screen.getByText('12025550110')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))

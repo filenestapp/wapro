@@ -1,3 +1,4 @@
+import type { CampaignContactRecord, DbCampaign } from '../types/whatsapp'
 import { authService } from './authService'
 
 // A pending dispatch belongs to the session and workspace that admitted it.
@@ -22,5 +23,24 @@ export function captureBulkSession() {
     assertCurrent() {
       if (!current()) throw new Error('Bulk send stopped because the session or permissions changed')
     },
+  }
+}
+
+// A successful transport call can outlive the original workspace. Persist a
+// non-replayable row before handing it to the transport. Replace it with the
+// actual result only while that session is current. Never mutate the live rows.
+export async function checkpointCsvAttempt(
+  rows: CampaignContactRecord[], index: number, reason: string,
+  save: (checkpoint: CampaignContactRecord[]) => Promise<DbCampaign | null>,
+) {
+  const row = rows[index]
+  if (!row?.contactId || row.status !== 'pending') throw new Error('Invalid CSV attempt')
+  const checkpoint = rows.slice()
+  checkpoint[index] = { ...row, status: 'failed', error: reason }
+  const stored = await save(checkpoint)
+  const saved = Array.isArray(stored?.contactResults) ? stored.contactResults[index] : null
+  if (!stored || stored.status !== 'running' || saved?.contactId !== row.contactId ||
+      saved.status !== 'failed' || saved.error !== reason) {
+    throw new Error('Cannot confirm the CSV delivery checkpoint')
   }
 }
