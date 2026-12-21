@@ -1,4 +1,6 @@
-import { DbCampaign } from "../types/whatsapp";
+import type { CampaignContactRecord, DbCampaign } from "../types/whatsapp";
+import type { captureBulkSession } from './bulkDispatchSession';
+import { getRecipientSafetyFlags } from '../pages/BulkMessage/utils/recipientSafety';
 import { debugLogger } from '../utils/debug';
 import { convertArrayToMapFormat, convertContactIdToKey, convertUrlToBase64 } from "../utils/common";
 import { parseContent, replacePlaceholders } from "../utils/functions";
@@ -69,7 +71,8 @@ class SendCampaignMessage {
     constructor(
         campaign: DbCampaign,
         messageDelay: number,
-        progressCallback: any
+        progressCallback: any,
+        private readonly dispatchSession?: ReturnType<typeof captureBulkSession>
     ) {
         this.campaign = campaign;
         this.messageDelay = Math.max(Number(messageDelay) || MIN_MESSAGE_DELAY_SECONDS, MIN_MESSAGE_DELAY_SECONDS);
@@ -92,6 +95,11 @@ class SendCampaignMessage {
         this.sentCount = this.successCount + this.errorCount;
         this.startIndex = this.messageCount > 0 ? Math.floor(this.sentCount / this.messageCount) : 0;
         this.startSubIndex = this.messageCount > 0 ? this.sentCount % this.messageCount : 0;
+        if (this.csvRows()) {
+            // CSV dispatch sends one configured payload per row, including
+            // repeated recipients. A content/media count is not a row cursor.
+            this.sendTotalCount = this.contactCount;
+        }
         this.progressCallback = progressCallback;
     }
 
@@ -106,6 +114,7 @@ class SendCampaignMessage {
     }
 
     public async pause(): Promise<DbCampaign> {
+        this.dispatchSession?.assertCurrent();
         this.isPaused = true;
         // Flush pending DB writes before pausing
         await this.flushDBWrite(true);
@@ -123,6 +132,7 @@ class SendCampaignMessage {
 
     public async resume(): Promise<DbCampaign> {
         this.isPaused = false;
+        this.dispatchSession?.assertCurrent();
         if (this.campaign.status === 'paused') {
             // Save current progress and resume
             const updatedCampaign = await campaignService.updateCampaign(this.campaign.id!, {
@@ -169,10 +179,19 @@ class SendCampaignMessage {
         throw new Error('Invalid media data: cannot prepare for WhatsApp');
     };
 
-    public async sendWhatsAppMessage(contactId: string, message: string, type = 'text', media = null) {
+    public async sendWhatsAppMessage(contactId: string, message: string, type = 'text', media: any = null, row?: CampaignContactRecord) {
         try {
 
-            const contact = await contactService.get(contactId);
+            const stored = await contactService.get(contactId);
+            this.dispatchSession?.assertCurrent();
+            const contact = stored && row?.placeholders ? {
+                ...stored,
+                contactInfo: {
+                    ...stored.contactInfo,
+                    name: row.placeholders.name || stored.contactInfo?.name || contactId.split('@')[0],
+                },
+                customData: { ...stored.customData, placeholders: row.placeholders },
+            } : stored;
             const blockReason = this.getContactBlockReason(contact);
             if (blockReason) {
                 throw new Error(blockReason);
@@ -203,6 +222,7 @@ class SendCampaignMessage {
                     }))
                 };
 
+                this.dispatchSession?.assertCurrent();
                 const result = await whatsappService.request('SEND_LIST_MESSAGE', {
                     contactId: contactId,
                     listConfig: listOptions
@@ -244,6 +264,7 @@ class SendCampaignMessage {
                     eventOptions.callType = this.eventConfig.callType;
                 }
 
+                this.dispatchSession?.assertCurrent();
                 const result = await whatsappService.request('SEND_EVENT_MESSAGE', {
                     contactId: contactId,
                     options: eventOptions
@@ -287,6 +308,7 @@ class SendCampaignMessage {
                 }
 
                 // Send file message using SEND_FILE_MESSAGE
+                this.dispatchSession?.assertCurrent();
                 const result = await whatsappService.request('SEND_FILE_MESSAGE', {
                     contactId: contactId,
                     file: preparedMedia,
@@ -302,6 +324,7 @@ class SendCampaignMessage {
                 if (!message) {
                     throw new Error('Message is empty');
                 }
+                this.dispatchSession?.assertCurrent();
                 const result = await whatsappService.request('SEND_MESSAGE', {
                     contactId: contactId,
                     message: replacePlaceholders(message, contact!)
@@ -321,17 +344,20 @@ class SendCampaignMessage {
     private getContactBlockReason(contact: any): string {
         if (!contact) return 'Contact not found';
         if (contact.contactInfo?.spam) return 'Skipped contact marked as spam';
-        if (contact.contactInfo?.isContactBlocked) return 'Skipped blocked contact';
+        if (getRecipientSafetyFlags(contact).isHardBlocked) return 'Skipped blocked contact';
         return '';
     }
 
     public async updateCampaign(payload: any): Promise<DbCampaign> {
+        this.dispatchSession?.assertCurrent();
         let updatedCampaign = await campaignService.get(this.campaign.id!);
+        this.dispatchSession?.assertCurrent();
         if (updatedCampaign && ['completed', 'cancelled'].includes(updatedCampaign.status)) {
             return updatedCampaign;
         } else {
             updatedCampaign = await campaignService.updateCampaign(this.campaign.id!, payload);
         }
+        this.dispatchSession?.assertCurrent();
         this.campaign = updatedCampaign!;
         this.throttledProgressCallback();
         return updatedCampaign!;
@@ -369,7 +395,7 @@ class SendCampaignMessage {
         const now = Date.now();
         if (now - this.lastProgressTime >= SendCampaignMessage.PROGRESS_THROTTLE_MS) {
             this.lastProgressTime = now;
-            this.progressCallback(this.getSendStatus());
+            this.progressCallback?.(this.getSendStatus());
         }
     }
 
@@ -436,8 +462,73 @@ class SendCampaignMessage {
         return true;
     }
 
+    private csvRows(): CampaignContactRecord[] | null {
+        const rows = this.campaign.contactResults;
+        if (!Array.isArray(rows)) return null;
+        return rows.some(row => row?.placeholders != null || row?.csvMessageType) ? rows : null;
+    }
+
+    // A contact-keyed map collapses repeated phone numbers and discards CSV
+    // values. Resume using the saved records and never re-roll random text.
+    private async resumeCsv(rows: CampaignContactRecord[]): Promise<DbCampaign> {
+        const valid = rows.filter(row => row.contactId);
+        if (rows.length !== this.contactCount || valid.length !== this.contactCount ||
+            valid.some((row, i) => row.contactId !== this.campaign.contactIds[i])) {
+            throw new Error('CSV rows do not match campaign recipients');
+        }
+        const parsed = parseContent(this.campaign.messageContent || '');
+        const kind = valid[0]?.csvMessageType || parsed.type;
+        if (!valid.length || valid.some(row => !row.placeholders || row.csvMessageType !== valid[0]?.csvMessageType)) {
+            throw new Error('Missing or inconsistent CSV row data');
+        }
+        if (!['list', 'event', 'media', 'random-text', 'text'].includes(kind) ||
+            ((kind === 'list' || kind === 'event') && kind !== parsed.type)) {
+            throw new Error('Unsupported CSV message format');
+        }
+        if (kind === 'list') this.listConfig = parsed.content;
+        if (kind === 'event') this.eventConfig = parsed.content;
+        this.successCount = rows.filter(row => row.status === 'success' || row.status === 'sent').length;
+        this.errorCount = rows.filter(row => row.status === 'failed').length;
+        this.sentCount = this.successCount + this.errorCount;
+        for (const row of rows) {
+            if (!row.contactId || row.status !== 'pending') continue;
+            this.dispatchSession?.assertCurrent();
+            if (await this.checkPause()) return this.campaign;
+            try {
+                const text = row.messageContent ?? this.campaign.messageContent ?? '';
+                const media = kind === 'media' ? this.campaign.messageMedia?.[0] : null;
+                if (kind === 'media' && !media) throw new Error('Missing CSV attachment');
+                if (kind === 'random-text' && !row.messageContent) throw new Error('Missing CSV variant');
+                const result = await this.sendWhatsAppMessage(row.contactId, text,
+                    kind === 'random-text' ? 'text' : kind, media, row);
+                if (result?.messageSendResult !== 'OK') throw new Error('CSV delivery failed');
+                row.status = 'success';
+                row.messageId = result.id;
+                row.sentAt = new Date();
+                row.error = undefined;
+                this.successCount++;
+            } catch (error) {
+                this.dispatchSession?.assertCurrent();
+                row.status = 'failed';
+                row.error = error instanceof Error ? error.message : 'CSV delivery failed';
+                this.errorCount++;
+            }
+            this.sentCount++;
+            const saved = await this.updateCampaign({ contactResults: rows, successCount: this.successCount, failedCount: this.errorCount });
+            if (saved.status === 'cancelled' || saved.status === 'completed' || saved.status === 'paused') return saved;
+            if (await this.pauseForSafetyIfNeeded(rows)) return this.campaign;
+            if (this.sentCount < this.sendTotalCount) await this.makeDelay();
+        }
+        this.lastProgressTime = 0;
+        return this.updateCampaign({ status: 'completed', completedAt: new Date(), contactResults: rows,
+            successCount: this.successCount, failedCount: this.errorCount });
+    }
+
     public async process(): Promise<DbCampaign> {
         try {
+            this.dispatchSession?.assertCurrent();
+            const rows = this.csvRows();
+            if (rows) return await this.resumeCsv(rows);
             if (this.messageCount <= 0) {
                 throw new Error('Campaign has no sendable content');
             }
@@ -460,6 +551,7 @@ class SendCampaignMessage {
                     return this.campaign;
                 }
 
+                this.dispatchSession?.assertCurrent();
                 const contactId = this.campaign.contactIds[i];
                 const contactKey = convertContactIdToKey(contactId);
                 const { type: currentMessageType, content: currentMessageContent } = parseContent(this.campaign.messageContent!);
@@ -747,6 +839,7 @@ class SendCampaignMessage {
                 failedCount: this.errorCount
             });
         } catch (error: any) {
+            if (this.dispatchSession && !this.dispatchSession.current()) throw error;
             this.lastProgressTime = 0; // Reset throttle for error callback
             return this.updateCampaign({
                 status: 'failed',
@@ -764,7 +857,8 @@ export default SendCampaignMessage;
 export const createSendCampaignMessage = (
     campaign: DbCampaign,
     messageDelay: number = 3,
-    progressCallback?: any
+    progressCallback?: any,
+    dispatchSession?: ReturnType<typeof captureBulkSession>
 ) => {
-    return new SendCampaignMessage(campaign, messageDelay, progressCallback);
+    return new SendCampaignMessage(campaign, messageDelay, progressCallback, dispatchSession);
 };

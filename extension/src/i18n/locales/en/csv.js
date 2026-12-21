@@ -1,4 +1,6 @@
 export default {
+    csvBlockedRecipient: 'Remove blocked or spam recipients from the CSV before sending.',
+    bulkSessionChanged: 'Sending stopped because the account or permissions changed. Review the recipients before continuing.',
   // CSV Upload
     uploadCSVFile: 'Upload CSV File',
     csvUploadTitle: 'Upload CSV File',
