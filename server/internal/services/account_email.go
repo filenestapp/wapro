@@ -141,7 +141,7 @@ func (s *AuthService) VerifyAccountEmail(ctx context.Context, tenantID uint, cod
 				return s.statusFor(current), nil
 			}
 		}
-		return nil, err
+		return nil, mailboxCodeError(err)
 	}
 	owner.EmailVerified = true
 	return s.statusFor(owner), nil
