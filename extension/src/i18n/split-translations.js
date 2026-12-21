@@ -3,8 +3,11 @@
  * Usage: node split-translations.js
  */
 
-const fs = require('fs');
-const path = require('path');
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Define module sections based on comments in the original file
 const MODULE_DEFINITIONS = [
@@ -95,7 +98,6 @@ function writeModuleFile(moduleName, enContent, zhContent) {
   // Write English file
   const enFilePath = path.join(enDir, `${moduleName}.js`);
   const enFileContent = `export default {\n  ${enContent}\n};\n`;
-import { debugLogger } from '../utils/debug';
   fs.writeFileSync(enFilePath, enFileContent, 'utf-8');
 
   // Write Chinese file
@@ -103,7 +105,7 @@ import { debugLogger } from '../utils/debug';
   const zhFileContent = `export default {\n  ${zhContent}\n};\n`;
   fs.writeFileSync(zhFilePath, zhFileContent, 'utf-8');
 
-  debugLogger.log(`✓ Created ${moduleName}.js for both languages`);
+  console.log(`✓ Created ${moduleName}.js for both languages`);
 }
 
 function createIndexFiles() {
@@ -121,7 +123,7 @@ function createIndexFiles() {
   const zhExport = `export default {\n  ${modules.map(m => `...${m}`).join(',\n  ')}\n};\n`;
   fs.writeFileSync(zhIndexPath, `${zhImports}\n\n${zhExport}`, 'utf-8');
 
-  debugLogger.log('✓ Created index files');
+  console.log('✓ Created index files');
 }
 
 function createMainTranslationsFile() {
@@ -135,15 +137,20 @@ export const translations = {
 };
 `;
   fs.writeFileSync(mainFilePath, content, 'utf-8');
-  debugLogger.log('✓ Created new translations.js file (saved as translations-new.js)');
+  console.log('✓ Created new translations.js file (saved as translations-new.js)');
 }
 
 function main() {
-  debugLogger.log('Starting translation file split...\n');
+  console.log('Starting translation file split...\n');
 
   const fileContent = readOriginalFile();
   const enContent = extractLanguageContent(fileContent, 'en');
   const zhContent = extractLanguageContent(fileContent, 'zh');
+  if (!enContent || !zhContent) {
+    console.log('No legacy translation blocks found. Existing locale files are unchanged.');
+    return;
+  }
+
 
   MODULE_DEFINITIONS.forEach(module => {
     const enModuleContent = extractModuleContent(enContent, module.startComment, module.endComment);
@@ -157,12 +164,12 @@ function main() {
   createIndexFiles();
   createMainTranslationsFile();
 
-  debugLogger.log('\n✓ Translation file split complete!');
-  debugLogger.log('\nNext steps:');
-  debugLogger.log('1. Review the generated files in locales/en/ and locales/zh/');
-  debugLogger.log('2. Backup your original translations.js file');
-  debugLogger.log('3. Replace translations.js with translations-new.js');
-  debugLogger.log('4. Update any imports if needed');
+  console.log('\n✓ Translation file split complete!');
+  console.log('\nNext steps:');
+  console.log('1. Review the generated files in locales/en/ and locales/zh/');
+  console.log('2. Backup your original translations.js file');
+  console.log('3. Replace translations.js with translations-new.js');
+  console.log('4. Update any imports if needed');
 }
 
 main();

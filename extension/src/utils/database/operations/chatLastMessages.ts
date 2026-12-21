@@ -128,4 +128,4 @@ export const chatLastMessagesOperations = {
   }
 };
 // Export type for IDE support
-export type ChatLastMessagesOps = ReturnType<typeof createchatLastMessagesOps>;
+export type ChatLastMessagesOps = typeof chatLastMessagesOperations;

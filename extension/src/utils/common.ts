@@ -169,7 +169,7 @@ export async function getImageDimensions(file: File): Promise<{ width: number; h
       resolve({ width: img.width, height: img.height });
       URL.revokeObjectURL(url);   // 🔥 释放内存
     };
-    img.onerror = (e) => {
+    img.onerror = () => {
       URL.revokeObjectURL(url);
       resolve({ width: 0, height: 0 });
     };

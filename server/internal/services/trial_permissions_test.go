@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -501,7 +502,7 @@ func TestTrialPermissionsRoleCatalogControlsAutoForward(t *testing.T) {
 	}{
 		{name: "owner without role", owner: true, page: plan, op: plan, othersByPlan: true},
 		{name: "member without role", page: plan, op: plan, othersByPlan: true},
-		{name: "role without stored permissions", role: &trialRoleRepo{err: errors.New("record not found")}, page: plan, op: plan, othersByPlan: true},
+		{name: "role without stored permissions", role: &trialRoleRepo{err: gorm.ErrRecordNotFound}, page: plan, op: plan, othersByPlan: true},
 		{name: "full role", role: stored(fullPages, fullOps), page: plan, op: plan, othersByPlan: true},
 		{name: "locked role", role: stored(lockedPages, lockedOps), page: denied, op: denied, nothingElse: true},
 		{name: "page denied only", role: stored(pageDeniedPages, pageDeniedOps), page: denied, op: plan, othersByPlan: true},

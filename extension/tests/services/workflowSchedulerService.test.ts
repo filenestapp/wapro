@@ -617,3 +617,48 @@ describe('workflowSchedulerService - isCacheValid realistic cache window', () =>
     expect(isCacheValid(0, FIVE_MINUTES)).toBe(false)
   })
 })
+
+// ---------------------------------------------------------------------------
+// 9. Run outcome: executeWorkflow reports failures as a non-zero code
+// ---------------------------------------------------------------------------
+describe('workflowSchedulerService - run outcome recording', () => {
+  const scheduledFlow = {
+    id: 'flow-scheduled',
+    name: 'Synthetic scheduled flow',
+    action: JSON.stringify({ customMessage: 'Hi', schedule: { enabled: true, intervalMinutes: 5, failureCount: 0 } }),
+  }
+
+  const runWith = async (result: unknown) => {
+    const { default: scheduler } = await import('../../src/services/workflowSchedulerService')
+    const { workflowService } = await import('../../src/services/workflowService')
+    const { hybridDataProvider } = await import('../../src/services/dataProviders/hybridProvider')
+    vi.spyOn(workflowService, 'executeWorkflow').mockResolvedValue(result as any)
+    vi.spyOn(hybridDataProvider.actions, 'get').mockResolvedValue(scheduledFlow as any)
+    const update = vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue(undefined as any)
+    await scheduler.executeWorkflow(scheduledFlow)
+    return JSON.parse((update.mock.calls[0][1] as any).action).schedule
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('records a refused run (non-zero code) as a failure, not a success', async () => {
+    const schedule = await runWith({ code: -1, message: 'WORKFLOW_INTEGRATION_ACCESS_DENIED', data: null })
+    expect(schedule.failureCount).toBe(1)
+    expect(schedule.lastError).toBe('WORKFLOW_INTEGRATION_ACCESS_DENIED')
+  })
+
+  it('records a missing result as a failure', async () => {
+    const schedule = await runWith(undefined)
+    expect(schedule.failureCount).toBe(1)
+    expect(schedule.lastError).toBeTruthy()
+  })
+
+  it('records code 0 as a success', async () => {
+    const schedule = await runWith({ code: 0, message: 'sent', data: null })
+    expect(schedule.failureCount).toBe(0)
+    expect(schedule.lastError).toBeNull()
+    expect(schedule.runCount).toBe(1)
+  })
+})

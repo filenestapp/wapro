@@ -1,0 +1,228 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import Layout from '../../src/components/Layout';
+import { ThemeProvider } from '../../src/hooks/useTheme';
+import { TranslationProvider } from '../../src/hooks/useTranslation';
+import { authService } from '../../src/services/authService';
+import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
+import { apiClient } from '../../src/services/apiClient';
+import * as common from '../../src/utils/common';
+import { settingService } from '../../src/services/settingService';
+
+const trial = {
+  tenantId: 1, planCode: 'pro', effectivePlanCode: 'pro', status: 'trialing',
+  trialEndsAt: new Date(Date.now() + 3.5 * 86400000).toISOString(),
+  aiCreditsUsed: 13, aiCreditsRemaining: 1987, aiCreditsLimit: 2000, seatsUsed: 0, seatLimit: 1,
+};
+const seat = {
+  tenant: { id: 1, name: 'Studio' }, subscription: trial,
+  user: { role: 'user', displayName: 'Chat alias', externalId: 'seat@c.us', email: 'seat@example.invalid' },
+};
+const verified = { emailHint: 'a***@example.invalid', emailVerified: true, verificationRequired: true };
+const event = (type, detail) => act(() => { window.dispatchEvent(new CustomEvent(type, { detail })); });
+const button = name => screen.getByRole('button', { name });
+const open = () => {
+  fireEvent.click(button('My account'));
+  return within(screen.getByRole('dialog', { name: 'My account' }));
+};
+const panel = () => render(
+  <ThemeProvider><TranslationProvider>
+    <Layout currentPage="dashboard" pagePermissions={{ dashboard: true }} onPageChange={vi.fn()} />
+  </TranslationProvider></ThemeProvider>,
+);
+
+describe('shared account center', () => {
+  let session, generation;
+  function change(next) {
+    session = next;
+    generation++;
+    event('auth:session-changed', { isAuthenticated: Boolean(next) });
+  }
+
+  beforeEach(() => {
+    // jsdom does not implement modal dialogs. Exercise native behavior in Chrome.
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    session = seat;
+    generation = 1;
+    vi.spyOn(settingService, 'getSetting').mockImplementation(async key => key === 'language' ? 'en' : 'light');
+    vi.spyOn(common, 'loadVersionInfo').mockResolvedValue({});
+    vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => Boolean(session));
+    vi.spyOn(authService, 'getSessionGeneration').mockImplementation(() => generation);
+    vi.spyOn(authService, 'getState').mockImplementation(() => ({ userAuth: session }));
+    vi.spyOn(authService, 'logout').mockImplementation(() => change(null));
+    vi.spyOn(authService, 'getAccountEmailStatus').mockResolvedValue(verified);
+    vi.spyOn(apiClient, 'request').mockImplementation(async path => {
+      if (path === '/billing/subscription') return { data: session.subscription };
+      throw new Error('Unexpected request');
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    delete HTMLDialogElement.prototype.showModal;
+    delete HTMLDialogElement.prototype.close;
+    localStorage.clear();
+  });
+
+  it('uses account hints, never seat identity, and tracks trial, paid and expired snapshots', async () => {
+    panel();
+    const view = open();
+    expect(await view.findByText(verified.emailHint)).toBeVisible();
+    expect(view.queryByText(/seat@|Chat alias/)).toBeNull();
+    for (const value of ['Studio', 'Member', '4', '13', '1,987', '2,000', '0 / 1']) expect(view.getByText(value)).toBeVisible();
+    const paid = { ...trial, status: 'active', currentPeriodEnd: '2030-06-12T12:00:00Z', hasStripeCustomer: true };
+    event('billing:subscription-updated', paid);
+    expect(view.getByText(/Jun 12, 2030/)).toBeVisible();
+    expect(view.queryByText('Trial days left')).toBeNull();
+    expect(view.getByRole('button', { name: 'Manage plan' })).toBeVisible();
+    event('billing:subscription-updated', { ...trial, trialEndsAt: '2000-01-01T00:00:00Z', effectivePlanCode: 'free' });
+    expect(view.getByText('Your trial has ended.')).toBeVisible();
+    expect(view.getByText('0')).toBeVisible();
+    expect(view.getByText('Free')).toBeVisible();
+  });
+
+  it('clears guest and switched sessions, ignoring old replies and unscoped credit values', async () => {
+    session = null;
+    cacheSubscriptionSnapshot(trial);
+    panel();
+    expect(screen.queryByText('My account')).toBeNull();
+    expect(button('Sign in / Free trial')).toBeVisible();
+    change(seat);
+    let oldEmail, oldPlan;
+    authService.getAccountEmailStatus.mockReturnValueOnce(new Promise(resolve => { oldEmail = resolve; }));
+    apiClient.request.mockReturnValueOnce(new Promise(resolve => { oldPlan = resolve; }));
+    const first = open();
+    fireEvent.click(first.getByRole('button', { name: 'Sign out' }));
+    event('billing:subscription-updated', trial);
+    expect(screen.queryByText(/Studio|1987|My account/)).toBeNull();
+    change({ tenant: { id: 2, name: 'Other' }, user: { role: 'admin' }, subscription: { tenantId: 2 } });
+    authService.getAccountEmailStatus.mockResolvedValue({ ...verified, emailHint: 'b***@example.invalid' });
+    const next = open();
+    expect(await next.findByText('b***@example.invalid')).toBeVisible();
+    await act(async () => { oldEmail(verified); oldPlan({ data: trial }); });
+    event('billing:subscription-updated', trial);
+    event('billing:credits-updated', { remaining: 1987, limit: 2000 });
+    expect(screen.queryByText(/Studio|1,?987|a\*\*\*|50 \/ 50/)).toBeNull();
+    expect(next.getByText('Other')).toBeVisible();
+    expect(next.getAllByText('Unavailable').length).toBeGreaterThan(3);
+    change(seat);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Other')).toBeNull();
+  });
+
+  it('retries failures, shows a gate separately from the subscription and opens verification', async () => {
+    session = { ...seat, subscription: { ...trial, effectivePlanCode: 'free', emailVerificationRequired: true } };
+    authService.getAccountEmailStatus.mockRejectedValueOnce(new Error('private diagnostic'))
+      .mockResolvedValue({ ...verified, emailVerified: false });
+    apiClient.request.mockRejectedValueOnce(new TypeError('private diagnostic'));
+    panel();
+    const view = open();
+    fireEvent.click(await view.findByRole('button', { name: 'Try again' }));
+    expect(await view.findByText('Unverified')).toBeVisible();
+    expect(view.queryByText(/private diagnostic/)).toBeNull();
+    expect(view.getByText('Pro')).toBeVisible();
+    expect(view.getByText('Free')).toBeVisible();
+    expect(view.getByText(/Verify the account email/)).toBeVisible();
+    fireEvent.click(view.getByRole('button', { name: 'Verify email' }));
+    expect(await screen.findByText('Verify your account email')).toBeVisible();
+  });
+
+  it('keeps a cold verification prompt across remounts without carrying over another account or a paid snapshot', async () => {
+    session = { ...seat, user: { ...seat.user, id: 7 }, subscription: undefined };
+    const marker = {
+      verificationOnly: true, verificationScope: '1:7', emailVerificationRequired: true,
+      effectivePlanCode: 'free',
+    };
+    const first = panel();
+    await act(async () => { cacheSubscriptionSnapshot(marker); });
+    expect(button('Verify email')).toBeVisible();
+    expect(screen.getByText('Free')).toBeVisible();
+    first.unmount();
+    await act(async () => { panel(); });
+    expect(button('Verify email')).toBeVisible();
+    change({ ...session, user: { ...session.user, id: 8 } });
+    expect(screen.queryByRole('button', { name: 'Verify email' })).toBeNull();
+    event('billing:subscription-updated', marker);
+    expect(screen.queryByRole('button', { name: 'Verify email' })).toBeNull();
+    event('billing:subscription-updated', { ...marker, verificationScope: '1:8' });
+    expect(button('Verify email')).toBeVisible();
+    event('billing:subscription-updated', null);
+    expect(screen.queryByRole('button', { name: 'Verify email' })).toBeNull();
+    expect(screen.queryByText('Pro')).toBeNull();
+  });
+
+  it('does not publish plan grants over role restrictions when viewing the account', async () => {
+    const permissions = vi.fn();
+    const eventName = 'auth:permissions-updated';
+    window.addEventListener(eventName, permissions);
+    try {
+      session = { ...seat, subscription: { ...trial, pages: { workflow: true }, aiCreditsUsed: 34 } };
+      panel();
+      const view = open();
+      expect(await view.findByText('Verified')).toBeVisible();
+      expect(view.getByText('34')).toBeVisible();
+      expect(permissions).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(eventName, permissions);
+    }
+  });
+
+  it('opens the existing binding dialog only for a confirmed missing email', async () => {
+    authService.getAccountEmailStatus.mockRejectedValue({ code: 'NO_ACCOUNT_EMAIL' });
+    panel();
+    const view = open();
+    fireEvent.click(await view.findByRole('button', { name: 'Add an account email' }));
+    expect(await screen.findByLabelText('Work Email')).toBeVisible();
+  });
+
+  it('rejects a different tenant cache and only uses an email owner as an offline fallback', async () => {
+    session = {
+      tenant: { id: 2 }, user: { role: 'owner', email: 'owner@example.invalid', externalId: 'acct:fixture' },
+    };
+    generation = 0;
+    cacheSubscriptionSnapshot(trial);
+    panel();
+    event('offline');
+    const view = open();
+    expect(view.getByText('owner@example.invalid')).toBeVisible();
+    expect(view.queryByText('Pro')).toBeNull();
+    expect(view.queryByText('Verified')).toBeNull();
+    await act(async () => {});
+  });
+
+  it('discards a superseded email lookup after manual refresh', async () => {
+    let stale;
+    authService.getAccountEmailStatus.mockReturnValueOnce(new Promise(resolve => { stale = resolve; }));
+    panel();
+    const view = open();
+    fireEvent.click(view.getByRole('button', { name: 'Refresh account' }));
+    expect(await view.findByText('Verified')).toBeVisible();
+    await act(async () => { stale({ ...verified, emailVerified: false }); });
+    expect(view.queryByText('Unverified')).toBeNull();
+  });
+
+  it('isolates restored data by tenant and falls back to Free offline without a lease', async () => {
+    generation = 0;
+    session = { ...seat, subscription: undefined };
+    cacheSubscriptionSnapshot(trial);
+    panel();
+    event('offline');
+    const view = open();
+    expect(view.getByText(/Offline/)).toBeVisible();
+    expect(view.getByText('Free')).toBeVisible();
+    expect(view.getByText('Pro')).toBeVisible();
+    expect(apiClient.request).not.toHaveBeenCalled();
+    expect(authService.getAccountEmailStatus).not.toHaveBeenCalled();
+    session = seat;
+    event('online');
+    expect(await view.findByText('Verified')).toBeVisible();
+    expect(view.getAllByText('Pro')).toHaveLength(2);
+    vi.spyOn(billingService, 'listPlans').mockResolvedValue([]);
+    fireEvent.click(view.getByRole('button', { name: 'Upgrade' }));
+    expect(await screen.findByText('Choose your WAPro plan')).toBeVisible();
+  });
+});

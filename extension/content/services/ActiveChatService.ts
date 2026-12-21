@@ -11,7 +11,6 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
   private smartReplyButtonsUI: SmartReplyButtonsUI;
   private ChatMessageObserverUI: ChatMessageObserverUI | null = null;
   private WAPro: any;
-  private currentUser: any;
   private activationTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -20,9 +19,8 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     this.ChatMessageObserverUI = ChatMessageObserverUI.getInstance();
   }
 
-  public setWAPro(waPro: any, currentUser: any): void {
+  public setWAPro(waPro: any, _currentUser: any): void {
     this.WAPro = waPro;
-    this.currentUser = currentUser;
   }
 
   public handleActiveChatChange(chatId : string, customData: CustomData, contactInfo: WAContact): void {

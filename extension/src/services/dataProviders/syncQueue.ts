@@ -2,14 +2,8 @@ import { DbSyncQueue } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { db } from '../../utils/database';
 import { authService } from '../authService';
-import { networkManager } from '../networkManager';
 
-/**
- * 同步队列管理器
- * 用于管理失败的远程同步操作，支持重试机制
- * 队列持久化到 IndexedDB，浏览器重启后可恢复
- */
-
+/** Failed sync operations are retried by the periodic queue worker. */
 interface QueueItem {
   id: string;
   operation: () => Promise<any>;
@@ -24,17 +18,12 @@ interface QueueItem {
 class SyncQueueManager {
   private queue: QueueItem[] = [];
   private processing: boolean = false;
-  private maxRetries: number = 3;
-  private retryDelay: number = 5000; // 5秒
-  private maxRetryDelay: number = 60000; // 60秒
+  private readonly retryPolicy = { maxRetries: 3, retryDelay: 5000 };
   private processInterval: number = 30000; // 30秒
   private intervalId: NodeJS.Timeout | null = null;
 
   constructor() {
     this.startPeriodicProcessing();
-    // this.loadQueueFromDatabase().catch(error => {
-    //   debugLogger.error('Failed to load queue from database:', error);
-    // });
   }
 
   /**
@@ -100,11 +89,11 @@ class SyncQueueManager {
           debugLogger.error('Failed to update retry count:', err);
         });
 
-        if (item.retryCount >= this.maxRetries) {
+        if (item.retryCount >= this.retryPolicy.maxRetries) {
           debugLogger.error(`Max retries reached for ${item.operationType} ${item.entityType}:`, error);
           successfulItems.push(item.id!); // 移除达到最大重试次数的项目
         } else {
-          debugLogger.warn(`Retry ${item.retryCount}/${this.maxRetries} for ${item.operationType} ${item.entityType}:`, error);
+          debugLogger.warn(`Retry ${item.retryCount}/${this.retryPolicy.maxRetries} for ${item.operationType} ${item.entityType}:`, error);
         }
       }
     }
@@ -125,17 +114,6 @@ class SyncQueueManager {
    * 处理单个队列项目
    */
   private async processItem(item: QueueItem): Promise<void> {
-    // 计算延迟时间（指数退避）
-    // const delay = Math.min(
-    //   this.retryDelay * Math.pow(2, item.retryCount),
-    //   this.maxRetryDelay
-    // );
-
-    // if (item.retryCount > 0) {
-    //   debugLogger.log(`Waiting ${delay}ms before retry for ${item.operationType} ${item.entityType}`);
-    //   await new Promise(resolve => setTimeout(resolve, delay));
-    // }
-
     await item.operation();
   }
 
@@ -250,39 +228,6 @@ class SyncQueueManager {
   }
 
   /**
-   * 从数据库加载队列
-   */
-  private async loadQueueFromDatabase(): Promise<void> {
-    try {
-      const items = await db.syncQueue.toArray();
-
-      if (items.length === 0) {
-        debugLogger.log('No sync queue items found in database');
-        return;
-      }
-
-      debugLogger.log(`Loading ${items.length} items from sync queue database...`);
-
-      // 注意：operation 函数无法序列化，需要在 APP 初始化时通过 rebuildOperations 重建
-      // 这里只加载元数据，等待重建操作函数
-      this.queue = items.map(dbItem => ({
-        id: dbItem.id,
-        operation: () => Promise.resolve(), // 占位符，需要在 APP 初始化时重建
-        operationType: dbItem.operationType,
-        entityType: dbItem.entityType,
-        entityId: dbItem.entityId,
-        timestamp: dbItem.timestamp,
-        retryCount: 0,
-        lastError: ''
-      }));
-
-      debugLogger.log(`Loaded ${items.length} queue items from database (operations need to be rebuilt)`);
-    } catch (error) {
-      debugLogger.error('Failed to load sync queue from database:', error);
-    }
-  }
-
-  /**
    * 从数据库中删除队列项
    */
   private async removeItemsFromDatabase(items: string[]): Promise<void> {
@@ -347,14 +292,14 @@ class SyncQueueManager {
    * 设置最大重试次数
    */
   setMaxRetries(maxRetries: number) {
-    this.maxRetries = maxRetries;
+    this.retryPolicy.maxRetries = maxRetries;
   }
 
   /**
-   * 设置重试延迟
+   * Keep the configured retry delay for compatibility. Processing uses the periodic interval.
    */
   setRetryDelay(retryDelay: number) {
-    this.retryDelay = retryDelay;
+    this.retryPolicy.retryDelay = retryDelay;
   }
 
   /**

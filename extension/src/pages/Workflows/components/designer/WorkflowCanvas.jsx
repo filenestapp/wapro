@@ -48,6 +48,7 @@ const WorkflowCanvas = ({
   setSelectedEdgeId,
   renderNodePropertyPopover,
   readOnly = false,
+  nodeTypes = null,
   t,
 }) => {
   const canvasRef = useRef(null);
@@ -136,7 +137,7 @@ const WorkflowCanvas = ({
     if (readOnly) return;
 
     const nodeType = event.dataTransfer.getData('application/x-workflow-node');
-    if (!nodeType) return;
+    if (!nodeType || (nodeTypes && !nodeTypes.includes(nodeType))) return;
 
     const rect = canvasRef.current.getBoundingClientRect();
     const node = createWorkflowNode(nodeType, {

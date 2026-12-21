@@ -12,6 +12,8 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
 
+var ErrRolePermissionsUnavailable = errors.New("role permissions unavailable")
+
 type WhatsAppRoleDTO struct {
 	ID          uint   `json:"id"`
 	TenantID    uint   `json:"tenantId"`
@@ -215,7 +217,11 @@ func (s *whatsAppRoleService) GetRolePermissions(ctx context.Context, tenantID, 
 				Operations:       defaultExtensionOperations(),
 			}, nil
 		}
-		return nil, err
+		return nil, ErrRolePermissionsUnavailable
+	}
+	decoded := decodeRolePermissionSet(perm)
+	if decoded.RoleUnavailable {
+		return nil, ErrRolePermissionsUnavailable
 	}
 
 	dto := &RolePermissionDTO{
@@ -226,7 +232,6 @@ func (s *whatsAppRoleService) GetRolePermissions(ctx context.Context, tenantID, 
 		MessageFunctions: perm.MessageFunctions,
 	}
 
-	decoded := decodeRolePermissionSet(perm)
 	dto.Pages = decoded.Pages
 	dto.Operations = decoded.Operations
 
@@ -241,12 +246,11 @@ func (s *whatsAppRoleService) UpdateRolePermissions(ctx context.Context, tenantI
 	}
 
 	perm, err := s.roleRepo.GetRolePermission(ctx, roleID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-
-	if perm == nil || perm.ID == 0 {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		perm = &models.WhatsAppRolePermission{RoleID: roleID}
+	} else if err != nil || decodeRolePermissionSet(perm).RoleUnavailable {
+		// Never overwrite an unreadable row with the editor's defaults.
+		return ErrRolePermissionsUnavailable
 	}
 
 	perm.SmartReply = permissions.SmartReply
@@ -414,16 +418,21 @@ var (
 // decodeRolePermissionSet turns a stored role permission row into a map with every role catalog
 // key. Explicit stored keys (including keys outside the catalog) are kept as stored. A missing
 // catalog key is denied when it is an opt-in key and otherwise keeps its legacy default (allowed,
-// or the legacy columns for operations when no operations JSON was stored). Missing or invalid
-// JSON is treated as no stored map.
+// or the legacy columns for operations when no operations JSON was stored).
 func decodeRolePermissionSet(perm *models.WhatsAppRolePermission) *ExtensionPermissionSet {
-	pages := decodeRolePermissionMap(perm.PagesJSON)
+	if perm == nil {
+		return unavailableRolePermissions()
+	}
+	pages, pagesOK := decodeRolePermissionMap(perm.PagesJSON)
+	operations, operationsOK := decodeRolePermissionMap(perm.OperationsJSON)
+	if !pagesOK || !operationsOK {
+		return unavailableRolePermissions()
+	}
 	if pages == nil {
 		pages = map[string]bool{}
 	}
 	fillRoleCatalogKeys(pages, defaultExtensionPages(), optInRolePageKeys)
 
-	operations := decodeRolePermissionMap(perm.OperationsJSON)
 	if operations == nil {
 		operations = map[string]bool{}
 		for k, v := range legacyOperationsFromRolePermission(perm) {
@@ -437,15 +446,34 @@ func decodeRolePermissionSet(perm *models.WhatsAppRolePermission) *ExtensionPerm
 	return &ExtensionPermissionSet{Pages: pages, Operations: operations}
 }
 
-func decodeRolePermissionMap(raw string) map[string]bool {
+func unavailableRolePermissions() *ExtensionPermissionSet {
+	pages, operations := defaultExtensionPages(), defaultExtensionOperations()
+	for key := range pages {
+		pages[key] = false
+	}
+	for key := range operations {
+		operations[key] = false
+	}
+	return &ExtensionPermissionSet{RoleUnavailable: true, Pages: pages, Operations: operations}
+}
+
+func decodeRolePermissionMap(raw string) (map[string]bool, bool) {
 	if raw == "" {
-		return nil
+		return nil, true // Legacy row without a JSON column value.
 	}
-	var out map[string]bool
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil
+	// Unmarshalling null into a bool would silently accept a corrupted grant.
+	var values map[string]*bool
+	if err := json.Unmarshal([]byte(raw), &values); err != nil || values == nil {
+		return nil, false
 	}
-	return out
+	out := make(map[string]bool, len(values))
+	for key, value := range values {
+		if value == nil {
+			return nil, false
+		}
+		out[key] = *value
+	}
+	return out, true
 }
 
 func fillRoleCatalogKeys(stored, catalog, optIn map[string]bool) {

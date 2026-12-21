@@ -22,7 +22,6 @@ import { ChatStripUI } from './ChatStripUI';
 export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   private chatId: any;
   private customData?: CustomData;
-  private contactInfo?: WAContact;
   private waPro: any;
   private aiAssistantManager: AIAssistantManager;
   private buttonManager: ButtonManager;
@@ -38,7 +37,6 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     super();
     this.chatId = '';
     this.customData = undefined;
-    this.contactInfo = undefined;
     this.aiAssistantManager = AIAssistantManager.getInstance();
     this.buttonManager = ButtonManager.getInstance();
     this.screenshotManager = ScreenshotManager.getInstance();
@@ -117,7 +115,6 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     this.chatId = chatId;
     this.customData = customData;
     this.waPro = waPro;
-    this.contactInfo = contactInfo;
 
     // Initialize AIAssistantManager with context
     this.aiAssistantManager.initialize(
@@ -214,10 +211,10 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
         onQuickReply: (btn) => {
           this.quickReplyManager.showQuickReplyPopup(btn);
         },
-        onAIAnalysis: (btn) => {
+        onAIAnalysis: () => {
           // Handled by createAIAnalysisButton logic in ButtonManager
         },
-        onSettings: (btn) => {
+        onSettings: () => {
           // Handled by createSettingsButton logic in ButtonManager
         }
       });

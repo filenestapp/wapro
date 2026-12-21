@@ -169,7 +169,7 @@ const applyDatabaseSchema = (db: WAProDatabase) => {
       else if (version === 32) {
         // Remove globalDailyStats from stores to delete it
         const { globalDailyStats, ...storesWithoutGlobalStats } = stores;
-        db.version(version).stores(storesWithoutGlobalStats).upgrade(async (trans: any) => {
+        db.version(version).stores(storesWithoutGlobalStats).upgrade(async () => {
           console.log(`[Database] Version 32: Removed globalDailyStats table with old primary key`);
         });
       }

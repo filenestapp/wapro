@@ -30,6 +30,51 @@ export interface FieldData {
 
 type SelectOptionInput = string | { value?: string; label?: string };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function legacyOptions(options: unknown): SelectOptionInput[] | undefined {
+  if (!Array.isArray(options)) return undefined;
+  const result: SelectOptionInput[] = [];
+  for (const option of options) {
+    if (typeof option === 'string' || typeof option === 'number') {
+      result.push(String(option));
+    } else if (isRecord(option) && ('value' in option || 'label' in option)) {
+      // Legacy backends also return numeric IDs. DOM option values are strings.
+      result.push({
+        value: String(option.value ?? option.label ?? ''),
+        label: String(option.label ?? option.value ?? ''),
+      });
+    }
+  }
+  return result;
+}
+
+function legacyMetadata(field: Record<string, unknown>) {
+  const { type, options, required } = field;
+  const dependsOn = field.depends_on || field.dependsOn;
+  const values = field.values_by_dependency || field.valuesByDependency;
+  const choices = field.options_by_dependency || field.optionsByDependency;
+  const optionsByDependency = isRecord(choices)
+    ? Object.fromEntries(Object.entries(choices).flatMap(([key, list]) => {
+        const normalized = legacyOptions(list);
+        return normalized ? [[key, normalized] as const] : [];
+      }))
+    : undefined;
+  const fieldType: FieldData['type'] = type === 'select' || type === 'date' || type === 'datetime'
+    || type === 'textarea' || type === 'number' ? type : 'string';
+  return {
+    type: fieldType,
+    options: legacyOptions(options),
+    required: required === true,
+    dependsOn: typeof dependsOn === 'string' ? dependsOn : undefined,
+    valuesByDependency: isRecord(values)
+      ? Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v ?? '')])) : undefined,
+    optionsByDependency,
+  };
+}
+
 /**
  * Editable field with input element reference
  */
@@ -112,19 +157,14 @@ export class FieldEditor extends Singleton<FieldEditor> {
       } else if (typeof data === 'object' && data !== null) {
         // Legacy format handling
         Object.entries(data).forEach(([key, value]) => {
-          if (typeof value === 'object' && value !== null && 'name' in value && 'value' in value) {
+          if (isRecord(value) && 'name' in value && 'value' in value) {
             // Format: {name: xxx, value: xxx} (with optional type/options/required)
             fields.push({
               key: key,
               name: String(value.name),
               value: String(value.value ?? ''),
               originalKey: key,
-              type: value.type || 'string',
-              options: value.options,
-              required: value.required || false,
-              dependsOn: value.depends_on || value.dependsOn,
-              valuesByDependency: value.values_by_dependency || value.valuesByDependency,
-              optionsByDependency: value.options_by_dependency || value.optionsByDependency
+              ...legacyMetadata(value),
             });
           } else if (typeof value === 'object' && value !== null) {
             // Nested object - stringify it
@@ -427,7 +467,8 @@ export class FieldEditor extends Singleton<FieldEditor> {
 
       field.selectElement.addEventListener('change', () => {
         const changedKey = getFieldKey(field);
-        const updates = getDependentFieldUpdates(changedKey, field.selectElement!.value, fields);
+        const updates: Pick<FieldData, 'key' | 'value' | 'options'>[] =
+          getDependentFieldUpdates(changedKey, field.selectElement!.value, fields);
         updates.forEach(update => {
           const target = fields.find(item => getFieldKey(item) === update.key);
           if (!target) {

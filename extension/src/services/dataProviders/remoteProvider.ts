@@ -225,15 +225,6 @@ const prepareSyncContact = (
   deleted: false,
 });
 
-const toDbContactFromSync = (item: SyncContactResponseItem): DbContact => ({
-  id: item.id,
-  contactInfo: item.payload?.contactInfo,
-  customData: mergeWithDefaults(item.payload?.customData),
-  isActive: item.payload?.isActive ?? true,
-  updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined,
-  version: item.version ?? 1,
-});
-
 const toDbKnowledgeEntry = (entry: KnowledgeDto): DbKnowledgeEntry => ({
   id: entry.id,
   title: entry.title,
@@ -442,8 +433,6 @@ class RemoteContactProvider implements ContactDataProvider {
     }
 
     options.onProgress?.({ current: 0, total, phase: 'loading-remote' });
-    // const existingContacts = await this.fetchAllContacts();
-    // const existingMap = new Map(existingContacts.map(contact => [contact.id, contact]));
 
     options.onProgress?.({ current: 0, total, phase: 'preparing' });
 
@@ -484,15 +473,6 @@ class RemoteContactProvider implements ContactDataProvider {
       const synced = response.data?.synced ?? [];
       syncedCount += synced.length;
       updatedCount = syncedCount;
-      // Heuristics: treat all new IDs not previously known as added.
-      // synced.forEach(item => {
-      //   if (!existingMap.has(item.id)) {
-      //     addedCount += 1;
-      //   } else {
-      //     updatedCount += 1;
-      //   }
-      //   existingMap.set(item.id, toDbContactFromSync(item));
-      // });
 
       options.onProgress?.({
         current: Math.min(i + batch.length, total),
@@ -506,26 +486,6 @@ class RemoteContactProvider implements ContactDataProvider {
     return { syncedCount, addedCount, updatedCount };
   }
 
-  private async fetchAllContacts(): Promise<DbContact[]> {
-    const collected: DbContact[] = [];
-    const response = await apiClient.request<{ contacts: SyncContactResponseItem[] }>(
-      '/user/sync/contacts'
-    );
-    const items = response.data?.contacts ?? [];
-    items.forEach(item => {
-      const payload = item.payload ?? { contactInfo: undefined, customData: undefined };
-      const contact: DbContact = {
-        id: item.id,
-        contactInfo: payload.contactInfo,
-        customData: mergeWithDefaults(payload.customData),
-        isActive: payload.isActive ?? true,
-        updatedAt: item.updatedAt ? new Date(item.updatedAt) : undefined,
-      } as DbContact;
-      collected.push(contact);
-    });
-
-    return collected;
-  }
 }
 
 class RemoteKnowledgeProvider implements KnowledgeDataProvider {

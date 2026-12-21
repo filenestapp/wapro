@@ -43,6 +43,8 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
       - run: npm ci
+      - name: Type-check the extension
+        run: ./node_modules/.bin/tsc --noEmit
       - run: npm test
       - run: npm run build:prod
 
@@ -91,6 +93,9 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.module }}/package-lock.json
       - run: npm ci
+      - name: Test tenant role permissions
+        if: matrix.module == 'admin-portal'
+        run: node --test tests/tenantRoleConfig.test.mjs
       - run: npm run build
 
   e2e:

@@ -401,7 +401,7 @@ export class TableEditor extends Singleton<TableEditor> {
   /**
    * Format nested value for display summary
    */
-  private formatNestedValue(value: any, definition: CellDefinition | undefined): string {
+  private formatNestedValue(value: any, _definition: CellDefinition | undefined): string {
     if (!value) return 'Empty';
 
     if (Array.isArray(value)) {
@@ -422,7 +422,7 @@ export class TableEditor extends Singleton<TableEditor> {
   private createNestedDetail(
     value: any,
     definition: CellDefinition | undefined,
-    summaryElement: HTMLElement
+    _summaryElement: HTMLElement
   ): HTMLElement {
     const detail = document.createElement('div');
     detail.className = 'nested-detail';
@@ -448,7 +448,7 @@ export class TableEditor extends Singleton<TableEditor> {
       const thead = document.createElement('thead');
       const headerRow = document.createElement('tr');
       headerRow.style.cssText = 'background: #e9ecef;';
-      definition.nestedNames?.forEach((name, i) => {
+      definition.nestedNames?.forEach(name => {
         const th = document.createElement('th');
         th.textContent = name;
         th.style.cssText = 'padding: 8px; text-align: left; border: 1px solid #dee2e6;';
@@ -461,7 +461,7 @@ export class TableEditor extends Singleton<TableEditor> {
       const tbody = document.createElement('tbody');
       value.forEach((row: any) => {
         const tr = document.createElement('tr');
-        definition.nestedKeys?.forEach((key, i) => {
+        definition.nestedKeys?.forEach(key => {
           const td = document.createElement('td');
           td.textContent = row[key] ?? '';
           td.style.cssText = 'padding: 8px; border: 1px solid #dee2e6;';
@@ -503,34 +503,6 @@ export class TableEditor extends Singleton<TableEditor> {
     }
 
     return detail;
-  }
-
-  /**
-   * Get cell value from input control
-   */
-  private getCellValue(cell: HTMLElement): any {
-    const cellType = cell.dataset.cellType || 'text';
-
-    if (cellType === 'nested') {
-      return (cell as any)._nestedValue;
-    }
-
-    if (cell.tagName === 'SELECT') {
-      return (cell as HTMLSelectElement).value;
-    }
-
-    const input = cell as HTMLInputElement;
-
-    // Handle date/datetime inputs
-    if (cellType === 'date' || cellType === 'datetime') {
-      if (input.value) {
-        // Return ISO string format for consistent date handling
-        return new Date(input.value).toISOString();
-      }
-      return null;
-    }
-
-    return input.value;
   }
 
   private makeInputReadonly(inputElement: HTMLElement): void {
@@ -1224,7 +1196,7 @@ export class TableEditor extends Singleton<TableEditor> {
       rows.forEach((row, rowIndex) => {
         lines.push(`📦 *Content ${rowIndex + 1}*`);
 
-        tableData.keys.forEach((key, colIndex) => {
+        tableData.keys.forEach((_key, colIndex) => {
           const td = row.children[colIndex] as HTMLElement;
           if (!td) return;
 

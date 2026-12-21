@@ -2,7 +2,7 @@ import type { DbTimeBasedReply } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { t } from '../../utils/translation';
 import { remoteDataProvider, localDataProvider } from '../dataProvider';
-import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
+import { isCloudSyncEnabled } from '../syncTimeManager';
 
 export interface TimeBasedReplySyncOptions {
   batchSize?: number;
@@ -33,22 +33,6 @@ export interface TimeBasedReplyConflict {
 class TimeBasedReplySyncManager {
   private issyncing = false;
   private intervalId: ReturnType<typeof setInterval> | null = null;
-
-  private get module(): SyncModule {
-    return getModuleByKey('timeBasedReplies') || {
-      key: 'timeBasedReplies',
-      name: 'Time Based Replies',
-      storageKey: 'cloudTimeBasedRepliesLastSync'
-    };
-  }
-
-  private get storageKey(): string {
-    return this.module.storageKey;
-  }
-
-  private get syncInterval(): number {
-    return this.module.syncInterval || 5 * 60_000;
-  }
 
   /**
    * 执行timeBasedReplies的双向同步
@@ -358,7 +342,7 @@ class TimeBasedReplySyncManager {
   /**
    * 解决冲突
    */
-  private async resolveConflicts(conflicts: TimeBasedReplyConflict[], options: TimeBasedReplySyncOptions): Promise<number> {
+  private async resolveConflicts(conflicts: TimeBasedReplyConflict[], _options: TimeBasedReplySyncOptions): Promise<number> {
     let resolvedCount = 0;
 
     for (const conflict of conflicts) {

@@ -5,6 +5,7 @@ import WorkflowNodePalette from './WorkflowNodePalette';
 import WorkflowNodePropertyPopover from './WorkflowNodePropertyPopover';
 import WorkflowNodeProperties from './WorkflowNodeProperties';
 import { parseActionData } from '../../utils/workflowHelpers';
+import { flowBlockedFor } from '../../utils/workflowAccess';
 import { getDesignerGridClassName, shouldShowNodePropertyPopover } from './designerLayout';
 import {
   convertActionToWorkflowGraph,
@@ -34,6 +35,8 @@ const WorkflowDesigner = ({
   canCreate,
   onSaveGraph,
   onCreateGraph,
+  integrationsAllowed = false,
+  credentialsAllowed = false,
   credentials,
   messageTemplates,
   availableLabels,
@@ -54,7 +57,11 @@ const WorkflowDesigner = ({
   const isCreatingWorkflow = selectedWorkflowId === NEW_WORKFLOW_ID;
   const selectedExistingWorkflow = editableWorkflows.find(workflow => String(workflow.id) === selectedWorkflowId) || editableWorkflows[0] || null;
   const selectedWorkflow = isCreatingWorkflow ? draftWorkflow : selectedExistingWorkflow;
-  const canSaveCurrentWorkflow = isCreatingWorkflow ? canCreate : canUpdate;
+  // A saved flow whose web address steps, keys or tokens this plan and role cannot use stays as it is, read-only.
+  const integrationLocked = !isCreatingWorkflow
+    && flowBlockedFor({ webhooks: integrationsAllowed, readCredentials: integrationsAllowed && credentialsAllowed }, selectedExistingWorkflow);
+  const canSaveCurrentWorkflow = !integrationLocked && (isCreatingWorkflow ? canCreate : canUpdate);
+  const nodeTypes = integrationsAllowed ? mobileNodeTypes : mobileNodeTypes.filter(type => type !== WORKFLOW_NODE_TYPES.WEBHOOK);
 
   useEffect(() => {
     if (!selectedWorkflowId && !draftWorkflow && editableWorkflows[0]?.id) {
@@ -108,6 +115,7 @@ const WorkflowDesigner = ({
   };
 
   const addMobileNode = (type) => {
+    if (!nodeTypes.includes(type)) return;
     const node = createWorkflowNode(type, { x: 280, y: 160 + (graph?.nodes.length || 0) * 90 }, getDefaultNodeData(type));
     setGraph(prev => insertNodeBeforeEnd(prev, node));
     setSelectedNodeId(node.id);
@@ -262,6 +270,12 @@ const WorkflowDesigner = ({
           </div>
         </div>
 
+        {integrationLocked && (
+          <p role="note" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-200">
+            {t('fpIntegrationLocked')}
+          </p>
+        )}
+
         <div className={`mt-4 flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${validation.valid ? 'bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-200' : 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-200'}`}>
           {validation.valid ? <CheckCircle2 size={16} className="mt-0.5" /> : <AlertTriangle size={16} className="mt-0.5" />}
           <div>
@@ -277,6 +291,7 @@ const WorkflowDesigner = ({
           <div className={getDesignerGridClassName(paletteCollapsed)}>
             <WorkflowNodePalette
               t={t}
+              nodeTypes={nodeTypes}
               collapsed={paletteCollapsed}
               onToggle={() => setPaletteCollapsed(prev => !prev)}
             />
@@ -288,6 +303,7 @@ const WorkflowDesigner = ({
               selectedEdgeId={selectedEdgeId}
               setSelectedEdgeId={setSelectedEdgeId}
               readOnly={!canSaveCurrentWorkflow}
+              nodeTypes={nodeTypes}
               t={t}
               renderNodePropertyPopover={(node, style) => (
                 shouldShowNodePropertyPopover({ selectedNode: node, isDesktop: true }) && (
@@ -299,6 +315,7 @@ const WorkflowDesigner = ({
                     workflows={workflows}
                     currentWorkflowId={selectedWorkflow?.id}
                     credentials={credentials}
+                    showCredentials={integrationsAllowed && credentialsAllowed}
                     messageTemplates={messageTemplates}
                     availableLabels={availableLabels}
                     availableCustomTags={availableCustomTags}
@@ -316,7 +333,7 @@ const WorkflowDesigner = ({
                 {t('addStep') || 'Add Step'}
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {mobileNodeTypes.map(type => (
+                {nodeTypes.map(type => (
                   <button
                     key={type}
                     type="button"
@@ -358,6 +375,7 @@ const WorkflowDesigner = ({
                 workflows={workflows}
                 currentWorkflowId={selectedWorkflow?.id}
                 credentials={credentials}
+                showCredentials={integrationsAllowed && credentialsAllowed}
                 messageTemplates={messageTemplates}
                 availableLabels={availableLabels}
                 availableCustomTags={availableCustomTags}
