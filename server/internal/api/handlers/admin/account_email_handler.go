@@ -1,14 +1,14 @@
 package admin
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/request"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
@@ -75,7 +75,7 @@ func (h *AccountEmailHandler) SendCode(c *gin.Context) {
 	var req struct {
 		Locale string `json:"locale"`
 	}
-	if err := bindOptionalJSON(c, &req); err != nil {
+	if err := request.OptionalObject(c, &req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
@@ -95,7 +95,7 @@ func (h *AccountEmailHandler) Confirm(c *gin.Context) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	if err := bindOptionalJSON(c, &req); err != nil {
+	if err := request.OptionalObject(c, &req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
@@ -107,29 +107,10 @@ func (h *AccountEmailHandler) Confirm(c *gin.Context) {
 // are for the signed-in person, whatever an integration key is allowed to read (issue #64).
 func requireAdminSession(c *gin.Context) bool {
 	if key, ok := middleware.GetAdminAPIKey(c); ok && key != nil {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden", "message": "Sign in to the Admin Portal to verify the account email; API keys cannot."})
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden", "message": "Sign in to the Admin Portal to perform this action."})
 		return false
 	}
 	return true
-}
-
-// bindOptionalJSON decodes a JSON body when there is one; an empty body leaves req unchanged.
-func bindOptionalJSON(c *gin.Context, req interface{}) error {
-	if c.Request.Body == nil {
-		return nil
-	}
-	dec := json.NewDecoder(c.Request.Body)
-	err := dec.Decode(req)
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected data after the JSON body")
-	}
-	return nil
 }
 
 func writeAccountEmailError(c *gin.Context, err error) bool {
@@ -216,4 +197,109 @@ func (h *AccountEmailHandler) AttachConfirm(c *gin.Context) {
 	}
 	status, err := h.auth.AttachAccountEmail(c.Request.Context(), p, req.Email, req.Code)
 	writeAccountEmailResult(c, status, err)
+}
+
+type transferEmailRequest struct {
+	Email         string `json:"email" binding:"required"`
+	Code          string `json:"code" binding:"omitempty,len=6,number"`
+	Locale        string `json:"locale"`
+	TenantID      uint   `json:"tenantId"`
+	CaseReference string `json:"caseReference"`
+}
+
+func (h *AccountEmailHandler) TransferSend(c *gin.Context)    { h.transfer(c, false) }
+func (h *AccountEmailHandler) TransferConfirm(c *gin.Context) { h.transfer(c, true) }
+
+func (h *AccountEmailHandler) transfer(c *gin.Context, confirm bool) {
+	if !requireAdminSession(c) {
+		return
+	}
+	scope, ok := middleware.GetAdminScope(c)
+	if !ok || scope.User == nil || scope.User.ID == 0 {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if h.auth == nil {
+		writeAccountEmailError(c, services.ErrEmailCodeUnavailable)
+		return
+	}
+	var req transferEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil || (confirm && req.Code == "") {
+		response.BadRequestError(c, "Invalid email change request")
+		return
+	}
+	input := services.MailboxChange{AdminID: scope.User.ID, NewEmail: req.Email, Code: req.Code, Locale: req.Locale}
+	if scope.IsSuperAdmin {
+		if confirm {
+			writeAccountEmailError(c, services.ErrAttachRequiresAdmin)
+			return
+		}
+		if req.TenantID == 0 || req.CaseReference == "" || req.Code != "" {
+			response.BadRequestError(c, "Recovery requires a workspace and a case reference")
+			return
+		}
+		input.Recovery = true
+		input.CaseReference = req.CaseReference
+		input.TenantID = req.TenantID
+	} else {
+		if req.TenantID != 0 || req.CaseReference != "" || scope.TenantID == nil || !repositories.AttachAdminRole(scope.User) {
+			writeAccountEmailError(c, services.ErrAttachRequiresAdmin)
+			return
+		}
+		input.TenantID = *scope.TenantID
+	}
+	var err error
+	stage := "new"
+	if confirm {
+		err = h.auth.ConfirmMailboxChange(c.Request.Context(), input)
+		stage = "complete"
+	} else {
+		if input.Recovery {
+			stage = "pending"
+		} else if req.Code == "" {
+			stage = "current"
+		}
+		err = h.auth.SendMailboxChangeCode(c.Request.Context(), input)
+	}
+	if err != nil {
+		if !writeAccountEmailError(c, err) {
+			response.InternalServerError(c, "Account email change failed", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{"stage": stage})
+}
+
+// CompleteRecovery needs both proofs from the recipient. A portal session
+// cannot replace either proof and does not select the workspace.
+func (h *AccountEmailHandler) CompleteRecovery(c *gin.Context) {
+	var req struct {
+		Token string `json:"token" binding:"required,len=64,hexadecimal"`
+		Email string `json:"email" binding:"required"`
+		Code  string `json:"code" binding:"required,len=6,number"`
+	}
+	c.Header("Cache-Control", "no-store")
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, "Invalid recovery request")
+		return
+	}
+	if h.auth == nil {
+		writeAccountEmailError(c, services.ErrEmailCodeUnavailable)
+		return
+	}
+	if err := h.auth.CompleteRecovery(c.Request.Context(), req.Token, req.Email, req.Code); err != nil {
+		if errors.Is(err, services.ErrEmailCodeUnavailable) {
+			writeAccountEmailError(c, err)
+			return
+		}
+		if _, _, _, _, known := services.AuthErrorPayload(err); !known {
+			// Log only the failure type. SQL errors can include private values.
+			response.InternalServerError(c, "Recovery could not be processed", fmt.Errorf("recovery failure (%T)", err))
+			return
+		}
+		// Never disclose account, case or administrator state.
+		writeAccountEmailError(c, services.ErrInvalidCode)
+		return
+	}
+	response.Success(c, gin.H{"stage": "complete"})
 }

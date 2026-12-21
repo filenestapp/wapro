@@ -211,7 +211,10 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 		IsActive:    true,
 	}
 
-	if err := s.sessionRepo.Create(ctx, session); err != nil {
+	if err := s.sessionRepo.CreateForLogin(ctx, session, user); err != nil {
+		if errors.Is(err, repositories.ErrLinkIdentityChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrInvalidCredentials
+		}
 		return nil, err
 	}
 
@@ -498,6 +501,7 @@ func (s *AdminAuthService) UpdateUser(ctx context.Context, id uint, req UpdateUs
 		return nil, err
 	}
 
+	original := *user
 	// Update fields
 	if req.Email != "" {
 		user.Email = req.Email
@@ -513,7 +517,7 @@ func (s *AdminAuthService) UpdateUser(ctx context.Context, id uint, req UpdateUs
 	}
 	user.UpdatedBy = &updatedBy
 
-	if err := s.userRepo.Update(ctx, user); err != nil {
+	if err := s.userRepo.ApplyAdminEdit(ctx, original, user); err != nil {
 		return nil, err
 	}
 
@@ -535,12 +539,13 @@ func (s *AdminAuthService) ChangePassword(ctx context.Context, userID uint, req 
 		return ErrInvalidCredentials
 	}
 
+	previousHash := user.PasswordHash
 	// Set new password
 	if err := user.SetPassword(req.NewPassword); err != nil {
 		return err
 	}
 
-	return s.userRepo.Update(ctx, user)
+	return s.userRepo.ReplacePassword(ctx, user.ID, previousHash, user.PasswordHash)
 }
 
 // ListUsers lists all users with pagination

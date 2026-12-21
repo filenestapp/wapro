@@ -88,6 +88,9 @@ func RecoverableAdmin(a *models.AdminUser, email string) bool {
 // AuthIdentityRepository stores email verification codes, Google identity links and
 // credential changes. Every write that guards a security decision is conditional.
 type AuthIdentityRepository interface {
+	FindRecovery(context.Context, string) (*models.AccountEmailRecovery, error)
+	IssueAccountCode(context.Context, AccountCodeIssue) (time.Time, error)
+	ChangeAccountEmail(context.Context, AccountEmailChange) error
 	// IssueCode replaces the code for email+purpose unless one was sent within cooldown.
 	// On cooldown it returns ErrCodeCooldown and the time when a new code may be requested.
 	IssueCode(ctx context.Context, email, purpose, codeHash, issuance string, now, expiresAt time.Time, cooldown time.Duration) (time.Time, error)
@@ -973,6 +976,9 @@ func (r *authIdentityRepository) attachAccountOwner(ctx context.Context, ref Cod
 		}
 		if !ok {
 			return ErrCodeNotConsumable
+		}
+		if err := RevokeAccountCodes(tx, owner.TenantID); err != nil {
+			return err
 		}
 		if err := tx.Create(owner).Error; err != nil {
 			return err
