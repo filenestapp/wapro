@@ -33,11 +33,10 @@ func lockMailboxChange(tx *gorm.DB, tenant *models.Tenant, owner *models.User, c
 		change.AdminID == 0 || change.NewEmail == "" || sameEmail(change.NewEmail, owner.Email) {
 		return nil, ErrLinkIdentityChanged
 	}
-	oldLogin := func(db *gorm.DB) *gorm.DB {
-		return mailboxAdminScope(owner.Email)(db.Where("tenant_id = ?", tenant.ID))
-	}
-	newLogin := mailboxAdminScope(change.NewEmail)
-	admins, err := lockMailboxRows[models.AdminUser](tx, mailboxIDScope(change.AdminID), newLogin, oldLogin)
+	oldLogin := mailboxAdminScopes(owner.Email, tenant.ID)
+	newLogin := mailboxAdminScopes(change.NewEmail, 0)
+	scopes := append([]mailboxRowScope{mailboxIDScope(change.AdminID)}, newLogin...)
+	admins, err := lockMailboxRows[models.AdminUser](tx, append(scopes, oldLogin...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -64,17 +63,17 @@ func lockMailboxChange(tx *gorm.DB, tenant *models.Tenant, owner *models.User, c
 			return nil, ErrAttachNotAllowed
 		}
 	}
-	var taken []uint
 	lock := clause.Locking{Strength: "UPDATE"}
-	if err := newLogin(tx.Model(&models.AdminUser{}).Clauses(lock)).Pluck("id", &taken).Error; err != nil {
+	taken, err := mailboxMatchingIDs[models.AdminUser](tx.Clauses(lock), newLogin...)
+	if err != nil {
 		return nil, err
 	}
 	if targetTaken || len(taken) != 0 {
 		return nil, ErrEmailInUse
 	}
 	// Only migrate the linked workspace login.
-	var linked []models.AdminUser
-	if err := oldLogin(tx.Clauses(lock)).Find(&linked).Error; err != nil {
+	linked, err := mailboxMatchingIDs[models.AdminUser](tx.Clauses(lock), oldLogin...)
+	if err != nil {
 		return nil, err
 	}
 	if len(linked) == 0 {
@@ -83,8 +82,17 @@ func lockMailboxChange(tx *gorm.DB, tenant *models.Tenant, owner *models.User, c
 		}
 		return nil, nil
 	}
-	a := &linked[0]
-	if len(linked) != 1 || !RecoverableAdmin(a, owner.Email) ||
+	if len(linked) != 1 {
+		return nil, ErrLinkAmbiguous
+	}
+	i := slices.IndexFunc(admins, func(a models.AdminUser) bool {
+		return a.ID == linked[0]
+	})
+	if i == -1 {
+		return nil, errMailboxScopeChanged
+	}
+	a := &admins[i]
+	if !RecoverableAdmin(a, owner.Email) ||
 		(tenant.AdminUserID != nil && *tenant.AdminUserID != a.ID) ||
 		(!change.Recovery && actor.ID != a.ID) {
 		return nil, ErrLinkAmbiguous

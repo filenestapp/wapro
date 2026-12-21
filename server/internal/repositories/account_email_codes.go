@@ -107,11 +107,19 @@ func lockAccountScope(tx *gorm.DB, scope AccountCodeScope) (*models.Tenant, *mod
 	var targetTaken bool
 	if scope.Change != nil {
 		target := scope.Change.NewEmail
-		if _, err := lockMailboxRows[models.User](tx, mailboxUserScopes(target, []uint{scope.TenantID})...); err != nil {
+		userScopes, err := mailboxUserScopes(tx, target, []uint{scope.TenantID})
+		if err != nil {
 			return nil, nil, false, err
 		}
-		var ids []uint
-		if err := emailCandidates(tx.Model(&models.User{}).Clauses(lock), target).Pluck("id", &ids).Error; err != nil {
+		if _, err := lockMailboxRows[models.User](tx, userScopes...); err != nil {
+			return nil, nil, false, err
+		}
+		emailScope, err := mailboxEmailScope(tx, "users", target)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		ids, err := mailboxMatchingIDs[models.User](tx.Clauses(lock), emailScope)
+		if err != nil {
 			return nil, nil, false, err
 		}
 		targetTaken = len(ids) != 0

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,61 @@ func seedMailboxResetCode(t *testing.T, f *changeFixture) repositories.CodeRef {
 		t.Fatal(err)
 	}
 	return repositories.CodeRef{ID: code.ID, Issuance: code.Issuance, MaxAttempts: emailCodeMaxAttempts}
+}
+
+func TestMailboxResetLeavesUnrelatedRowsWritableMySQL(t *testing.T) {
+	testMailboxIsolation(t, func(t *testing.T, f *changeFixture) {
+		ctx := mailboxTestContext(t)
+		other := models.Tenant{Code: "unrelated", ExternalID: "unrelated", IsActive: true}
+		if err := f.db.Create(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		users := make([]models.User, 512)
+		admins := make([]models.AdminUser, len(users))
+		for i := range users {
+			address := fmt.Sprintf("unrelated-%03d@example.test", i)
+			users[i] = models.User{TenantID: other.ID, ExternalID: address, Email: address, Status: "active"}
+			admins[i] = models.AdminUser{TenantID: &other.ID, Username: address, Email: address, PasswordHash: "synthetic"}
+		}
+		if err := f.db.Create(&users).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Create(&admins).Error; err != nil {
+			t.Fatal(err)
+		}
+		ref := seedMailboxResetCode(t, f)
+		hold := f.db.WithContext(ctx).Begin()
+		defer hold.Rollback()
+		var proof models.EmailVerificationCode
+		if err := hold.Clauses(clause.Locking{Strength: "UPDATE"}).First(&proof, ref.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() {
+			result <- f.identityRepo.ResetCredentials(ctx, repositories.CredentialReset{
+				Email: f.owner.Email, Code: ref, PasswordHash: "replacement",
+			})
+		}()
+		// Reset has acquired its user and admin locks by the time it waits for proof.
+		waitForMailboxRowLock(t, ctx, f.db, "email_verification_codes")
+		for _, row := range []any{&users[256], &admins[256]} {
+			err := f.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"}).First(row).Error; err != nil {
+					return err
+				}
+				return tx.Model(row).UpdateColumn("display_name", "concurrent edit").Error
+			})
+			if err != nil {
+				t.Errorf("unrelated %T was not writable: %v", row, err)
+			}
+		}
+		if err := hold.Commit().Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := mailboxResult(t, ctx, result); err != nil {
+			t.Fatalf("reset failed: %v", err)
+		}
+	})
 }
 
 func TestMailboxResetCompetitionAndRollbackMySQL(t *testing.T) {
@@ -380,6 +436,55 @@ func TestGoogleMailboxLinkIsolationMySQL(t *testing.T) {
 				!got.EmailVerified || got.Password != "" || got.CredentialVersion != 1 {
 				t.Fatalf("exact link attempt %d: %v", i+1, err)
 			}
+		}
+	})
+}
+
+func TestMailboxCaseSensitiveColumnsMySQL(t *testing.T) {
+	testMailboxIsolation(t, func(t *testing.T, f *changeFixture) {
+		ctx := mailboxTestContext(t)
+		for _, statement := range []string{
+			"ALTER TABLE users MODIFY email VARCHAR(191) COLLATE utf8mb4_bin",
+			"ALTER TABLE admin_users MODIFY email VARCHAR(191) COLLATE utf8mb4_bin NOT NULL",
+		} {
+			if err := f.db.Exec(statement).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		other := models.Tenant{Code: "other", ExternalID: "other", IsActive: true}
+		if err := f.db.Create(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		upper := strings.ToUpper(f.owner.Email)
+		duplicate := models.User{TenantID: other.ID, ExternalID: "acct:duplicate", Email: upper, Status: "active"}
+		if err := f.db.Create(&duplicate).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Model(f.owner).UpdateColumn("google_sub", nil).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Model(f.operator).UpdateColumn("email", upper).Error; err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.identityRepo.LinkGoogle(ctx, repositories.GoogleLink{
+			UserID: f.owner.ID, TenantID: f.workspace.ID, Email: f.owner.Email, Subject: "synthetic-subject",
+		})
+		if !errors.Is(err, repositories.ErrLinkAmbiguous) {
+			t.Fatalf("linking a mailbox with a case variant: %v", err)
+		}
+		ref := seedMailboxResetCode(t, f)
+		if err := f.identityRepo.ResetCredentials(ctx, repositories.CredentialReset{
+			Email: f.owner.Email, Code: ref, PasswordHash: "replacement",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var user models.User
+		if err := f.db.First(&user, duplicate.ID).Error; err != nil || user.Password != "replacement" {
+			t.Fatalf("case-variant user was not reset: %v", err)
+		}
+		var admin models.AdminUser
+		if err := f.db.First(&admin, f.operator.ID).Error; err != nil || admin.PasswordHash != "replacement" {
+			t.Fatalf("case-variant admin was not reset: %v", err)
 		}
 	})
 }

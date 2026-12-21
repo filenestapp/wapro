@@ -512,7 +512,10 @@ func (r *authIdentityRepository) ResetCredentials(ctx context.Context, reset Cre
 	return r.mailboxTransaction(ctx, []string{mailboxLockKey(reset.Email)}, func(tx *gorm.DB) error {
 		// Discover which workspaces may need revocation, including an admin-only
 		// recovery. Validate this set after locking users, tenants and admins.
-		adminScope := func(db *gorm.DB) *gorm.DB { return emailCandidates(db, reset.Email) }
+		adminScope, err := mailboxEmailScope(tx, "admin_users", reset.Email)
+		if err != nil {
+			return err
+		}
 		expectedUsers, err := findUsersByEmail(tx, reset.Email)
 		if err != nil {
 			return err
@@ -534,7 +537,11 @@ func (r *authIdentityRepository) ResetCredentials(ctx context.Context, reset Cre
 		}
 		slices.Sort(tenantIDs)
 		tenantIDs = slices.Compact(tenantIDs)
-		users, err := lockMailboxRows[models.User](tx, mailboxUserScopes(reset.Email, tenantIDs)...)
+		userScopes, err := mailboxUserScopes(tx, reset.Email, tenantIDs)
+		if err != nil {
+			return err
+		}
+		users, err := lockMailboxRows[models.User](tx, userScopes...)
 		if err != nil {
 			return err
 		}
@@ -625,7 +632,11 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 		// Lock the candidate email range at REPEATABLE READ as well as the workspace.
 		// The range protects the exact-match decision from concurrent identity
 		// mutations that do not use the mailbox row.
-		users, err := lockMailboxRows[models.User](tx, mailboxUserScopes(link.Email, []uint{link.TenantID})...)
+		userScopes, err := mailboxUserScopes(tx, link.Email, []uint{link.TenantID})
+		if err != nil {
+			return err
+		}
+		users, err := lockMailboxRows[models.User](tx, userScopes...)
 		if err != nil {
 			return err
 		}
@@ -664,8 +675,12 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 		clear := !user.EmailVerified
 		var adminIDs, versionIDs []uint
 		if clear {
+			adminScope, err := mailboxEmailScope(tx, "admin_users", link.Email)
+			if err != nil {
+				return err
+			}
 			admins, err := lockMailboxRows[models.AdminUser](tx, func(db *gorm.DB) *gorm.DB {
-				return emailCandidates(db.Where("tenant_id = ?", link.TenantID), link.Email)
+				return adminScope(db.Where("tenant_id = ?", link.TenantID))
 			})
 			if err != nil {
 				return err
@@ -726,7 +741,11 @@ func (r *authIdentityRepository) CreateOwnerIdentities(ctx context.Context, admi
 			admin.ID = 0
 		}
 		if owner.Email != "" {
-			users, err := lockMailboxRows[models.User](tx, mailboxUserScopes(owner.Email, nil)...)
+			emailScope, err := mailboxEmailScope(tx, "users", owner.Email)
+			if err != nil {
+				return err
+			}
+			users, err := lockMailboxRows[models.User](tx, emailScope)
 			if err != nil {
 				return err
 			}
@@ -740,7 +759,7 @@ func (r *authIdentityRepository) CreateOwnerIdentities(ctx context.Context, admi
 			return err
 		}
 		if owner.Email != "" {
-			admins, err := lockMailboxRows[models.AdminUser](tx, mailboxAdminScope(owner.Email))
+			admins, err := lockMailboxRows[models.AdminUser](tx, mailboxAdminScopes(owner.Email, 0)...)
 			if err != nil {
 				return err
 			}
@@ -940,7 +959,11 @@ func retryOnDeadlock(fn func() error) error {
 }
 
 func (r *authIdentityRepository) attachAccountOwner(tx *gorm.DB, ref CodeRef, owner *models.User, binder AttachBinder) error {
-	users, err := lockMailboxRows[models.User](tx, mailboxUserScopes(owner.Email, []uint{owner.TenantID})...)
+	userScopes, err := mailboxUserScopes(tx, owner.Email, []uint{owner.TenantID})
+	if err != nil {
+		return err
+	}
+	users, err := lockMailboxRows[models.User](tx, userScopes...)
 	if err != nil {
 		return err
 	}
@@ -962,9 +985,12 @@ func (r *authIdentityRepository) attachAccountOwner(tx *gorm.DB, ref CodeRef, ow
 	}
 	// Include collation and password-login matches in availability. Workspace
 	// seats from the other search scope do not reserve an address on their own.
-	var reserved []uint
-	if err := emailCandidates(tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "UPDATE"}), owner.Email).
-		Pluck("id", &reserved).Error; err != nil {
+	emailScope, err := mailboxEmailScope(tx, "users", owner.Email)
+	if err != nil {
+		return err
+	}
+	reserved, err := mailboxMatchingIDs[models.User](tx.Clauses(clause.Locking{Strength: "UPDATE"}), emailScope)
+	if err != nil {
 		return err
 	}
 	taken := len(reserved) != 0
@@ -976,7 +1002,7 @@ func (r *authIdentityRepository) attachAccountOwner(tx *gorm.DB, ref CodeRef, ow
 	if !tenant.IsActive {
 		return ErrAttachNotAllowed
 	}
-	adminScopes := []mailboxRowScope{mailboxAdminScope(owner.Email)}
+	adminScopes := mailboxAdminScopes(owner.Email, 0)
 	if binder.AdminUserID != 0 {
 		adminScopes = append(adminScopes, mailboxIDScope(binder.AdminUserID))
 	}
