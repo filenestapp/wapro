@@ -26,6 +26,34 @@ export function captureBulkSession() {
   }
 }
 
+// The server flattens a map of contact -> ordered receipts. Group order is
+// arbitrary, but the occurrence within each group identifies a repeated row.
+function confirmedAttempt(
+  expected: CampaignContactRecord[], index: number, reason: string, stored: DbCampaign | null,
+) {
+  const receipts = stored?.contactResults
+  if (stored?.status !== 'running' || !Array.isArray(receipts) || receipts.length !== expected.length) return false
+
+  const contact = expected[index].contactId
+  const counts = new Map<string, number>()
+  let occurrence = 0
+  for (const [i, row] of expected.entries()) {
+    counts.set(row.contactId, (counts.get(row.contactId) ?? 0) + 1)
+    if (i < index && row.contactId === contact) occurrence++
+  }
+
+  let confirmed = false
+  for (const receipt of receipts) {
+    const remaining = counts.get(receipt?.contactId)
+    if (!remaining) return false
+    counts.set(receipt.contactId, remaining - 1)
+    if (receipt.contactId === contact && occurrence-- === 0) {
+      confirmed = receipt.status === 'failed' && receipt.error === reason
+    }
+  }
+  return confirmed
+}
+
 // A successful transport call can outlive the original workspace. Persist a
 // non-replayable row before handing it to the transport. Replace it with the
 // actual result only while that session is current. Never mutate the live rows.
@@ -38,9 +66,7 @@ export async function checkpointCsvAttempt(
   const checkpoint = rows.slice()
   checkpoint[index] = { ...row, status: 'failed', error: reason }
   const stored = await save(checkpoint)
-  const saved = Array.isArray(stored?.contactResults) ? stored.contactResults[index] : null
-  if (!stored || stored.status !== 'running' || saved?.contactId !== row.contactId ||
-      saved.status !== 'failed' || saved.error !== reason) {
+  if (!confirmedAttempt(rows, index, reason, stored)) {
     throw new Error('Cannot confirm the CSV delivery checkpoint')
   }
 }
