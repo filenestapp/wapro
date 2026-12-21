@@ -5,6 +5,7 @@ import { createSendCampaignMessage } from "./sendCampaignMessage";
 import { authService } from "./authService";
 import { getCurrentDatabase } from '../utils/database';
 import { getDataProvider, localDataProvider, hybridDataProvider } from './dataProvider';
+import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { captureBulkSession } from "./bulkDispatchSession";
 import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
 
@@ -96,6 +97,10 @@ class ScheduledCampaignManager {
             if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
             let recover: ReturnType<typeof localClaimRecovery>;
             try {
+                if (cannotResumeCsv(campaign)) {
+                    await campaignService.update(id, { status: 'paused', pausedAt: new Date(), failureReason: CSV_RECOVERY_BLOCKED });
+                    return;
+                }
                 debugLogger.log(`Processing scheduled campaign ${campaign.name} with ${campaign.contactIds?.length || 0} contacts`);
 
                 // Option A: a guest campaign is charged to the guest allowance when it runs. Over

@@ -1,3 +1,4 @@
+import { reconcileCsvDownload } from '../../services/csvCampaignRecovery';
 import type { WAProDatabase } from './schema';
 import { normalizeDateValue, normalizeKnowledgeTags } from './normalizers';
 
@@ -59,7 +60,7 @@ export const registerHooks = (db: WAProDatabase) => {
 
   db.campaigns.hook('updating', (modifications, _primKey, existing) => {
     ensureUpdatedAt(modifications);
-    return withVersionBump(modifications, existing);
+    return reconcileCsvDownload(existing, modifications) ?? withVersionBump(modifications, existing);
   });
 
   db.logs.hook('creating', (_primKey, obj) => {

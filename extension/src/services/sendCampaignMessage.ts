@@ -1,4 +1,5 @@
 import type { CampaignContactRecord, DbCampaign } from "../types/whatsapp";
+import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { checkpointCsvAttempt, type captureBulkSession } from './bulkDispatchSession';
 import { t } from '../utils/translation';
 import { getRecipientSafetyFlags } from '../pages/BulkMessage/utils/recipientSafety';
@@ -134,6 +135,7 @@ class SendCampaignMessage {
     public async resume(): Promise<DbCampaign> {
         this.isPaused = false;
         this.dispatchSession?.assertCurrent();
+        if (cannotResumeCsv(this.campaign)) return this.process();
         if (this.campaign.status === 'paused') {
             // Save current progress and resume
             const updatedCampaign = await campaignService.updateCampaign(this.campaign.id!, {
@@ -539,6 +541,9 @@ class SendCampaignMessage {
     public async process(): Promise<DbCampaign> {
         try {
             this.dispatchSession?.assertCurrent();
+            if (cannotResumeCsv(this.campaign)) {
+                return await this.updateCampaign({ status: 'failed', failureReason: CSV_RECOVERY_BLOCKED });
+            }
             const rows = this.csvRows();
             if (rows) return await this.resumeCsv(rows);
             if (this.messageCount <= 0) {

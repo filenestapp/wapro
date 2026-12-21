@@ -13,6 +13,7 @@ import { contactService } from '../../services/contactService';
 import { captureBulkSession } from '../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
+import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
 import { GUEST_LIMIT_PARAMS, GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
 import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import SendCampaignMessage, { createSendCampaignMessage } from '../../services/sendCampaignMessage';
@@ -744,6 +745,10 @@ const BulkMessage = () => {
           return;
         }
 
+        if (cannotResumeCsv(existingCampaign)) {
+          showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
+          return;
+        }
         campaignId = resumeCampaignId;
 
         // Update campaign status to running
@@ -1231,6 +1236,10 @@ const BulkMessage = () => {
       await checkAndShowNextPausedCampaign();
       return;
     }
+    if (cannotResumeCsv(current)) {
+      showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
+      return;
+    }
     // A guest may resume a campaign already charged as a guest send; any other campaign (paused
     // while signed in, or from before the limit) is charged now.
     const admission = admitGuestDispatch({
@@ -1520,6 +1529,9 @@ const BulkMessage = () => {
               </button>
             </div>
 
+            {cannotResumeCsv(pausedCampaign) && (
+              <p role="alert" className="mb-2 text-sm text-yellow-900 dark:text-yellow-100">{t('csvRecoveryBlocked')}</p>
+            )}
             {pausedCampaign.failureReason === GUEST_LIMIT_REASON && (
               <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-yellow-800 dark:text-yellow-200">
                 <span>{t('guestBulkCampaignPaused', GUEST_LIMIT_PARAMS)}</span>
@@ -1560,7 +1572,7 @@ const BulkMessage = () => {
                 <button
                   onClick={handleResumeClick}
                   className="btn-primary flex items-center text-sm"
-                  disabled={isSending}
+                  disabled={isSending || cannotResumeCsv(pausedCampaign)}
                 >
                   <Play size={14} className="mr-1" />
                   {isSending ? t('sending') : t('resumeSending')}
