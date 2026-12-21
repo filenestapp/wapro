@@ -435,7 +435,7 @@ export class WAProService extends Singleton<WAProService> {
       // Priority: has active chat > @c.us > first in list
       const dedupedRawContacts: Array<{ contact: any; formattedPhone: string; duplicateIds?: string[] }> = [];
 
-      for (const [phone, contactList] of phoneMap) {
+      for (const contactList of phoneMap.values()) {
         if (contactList.length === 1) {
           // No duplicates, add as-is
           dedupedRawContacts.push({ ...contactList[0], duplicateIds: undefined });

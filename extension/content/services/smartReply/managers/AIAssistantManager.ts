@@ -25,7 +25,6 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
 
   // Animation state
   private animating: boolean = false;
-  private animationInterval?: number;
   private buttonRef?: HTMLElement;
   private animationChatId: string = '';
 

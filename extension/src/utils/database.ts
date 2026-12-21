@@ -14,7 +14,6 @@ import {
   DbMediaTag,
   DbMessage,
   DbMessageIndexEntry,
-  DbPlugin,
   DbSetting,
   DbTimeBasedReply,
   DbTodo,
@@ -189,7 +188,7 @@ export const getCurrentDatabase = (): WAProDatabase => {
   if (!currentDb) {
     // Return a safe proxy that throws on access instead of at module load
     return new Proxy({} as WAProDatabase, {
-      get(target, prop) {
+      get(_target, prop) {
         throw new Error(`Database not initialized. Attempted to access '${String(prop)}' before initialization. Call initializeDatabase(userId) first.`);
       }
     });
@@ -205,7 +204,7 @@ export const getCurrentLogger = () => {
   if (!currentLogger) {
     // Return a safe proxy that throws on access instead of at module load
     return new Proxy({} as any, {
-      get(target, prop) {
+      get(_target, prop) {
         throw new Error(`Logger not initialized. Attempted to access '${String(prop)}' before initialization. Call initializeDatabase(userId) first.`);
       }
     });
@@ -261,7 +260,7 @@ export const closeAllDatabases = async () => {
 // Export lazy database instance for backward compatibility
 // Will throw error if accessed before initialization
 export const db = new Proxy({} as WAProDatabase, {
-  get(target, prop) {
+  get(_target, prop) {
     const currentDb = getCurrentDatabase();
     return currentDb[prop as keyof WAProDatabase];
   }

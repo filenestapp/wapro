@@ -1,4 +1,3 @@
-import { debugLogger } from '../../../utils/debug';
 import { t } from '../../i18nService';
 
 /**
@@ -261,22 +260,19 @@ export class RegionSelector {
    * Setup all event handlers
    */
   private setupEventHandlers(
-    originalCanvas: HTMLCanvasElement,
+    _originalCanvas: HTMLCanvasElement,
     overlay: HTMLDivElement,
-    preview: HTMLCanvasElement,
+    _preview: HTMLCanvasElement,
     captionContainer: HTMLDivElement,
     captionInput: HTMLInputElement,
     resolve: (region: SelectedRegion | null) => void,
     confirmBtn: HTMLButtonElement,
     cancelBtn: HTMLButtonElement
   ): void {
-    let isMouseDown = false;
-
     // Mouse down - start selection
     overlay.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return; // Only left click
 
-      isMouseDown = true;
       this.isSelecting = true;
       this.startX = e.clientX;
       this.startY = e.clientY;
@@ -316,11 +312,10 @@ export class RegionSelector {
     });
 
     // Mouse up - complete selection
-    overlay.addEventListener('mouseup', (e) => {
+    overlay.addEventListener('mouseup', () => {
       if (!this.isSelecting) return;
 
       this.isSelecting = false;
-      isMouseDown = false;
 
       // Show caption input after selection
       if (this.selectedRegion && this.selectedRegion.width > 10 && this.selectedRegion.height > 10) {

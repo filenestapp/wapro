@@ -1017,7 +1017,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   // Handle translate message
   private async handleTranslateMessage(
-    func: any,
+    _func: any,
     button: HTMLElement,
     messageId: string,
     messageText: string,
@@ -1099,10 +1099,10 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   // Handle email message
   private async handleEmailMessage(
-    func: any,
+    _func: any,
     button: HTMLElement,
     messageId: string,
-    messageText: string,
+    _messageText: string,
     messageElement: HTMLElement
   ): Promise<void> {
     try {
@@ -1421,7 +1421,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   }
 
   // Generate cache key for function results
-  private generateFunctionCacheKey(functionName: string, messageId: string, messageText: string): string {
+  private generateFunctionCacheKey(functionName: string, messageId: string, _messageText: string): string {
     // Create a hash of the message text to handle long messages
     //true_6586424504@c.us_3A2151484E8556834F5F_out
     // Extract 3A2151484E8556834F5F from message ID
@@ -1481,111 +1481,13 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
   }
 
   // Format structured data to readable text
-  private formatResultData(data: any): string {
-    if (typeof data === 'string') {
-      return data;
-    }
-
-    if (!data || typeof data !== 'object') {
-      return JSON.stringify(data, null, 2);
-    }
-
-    // Handle generic object formatting
-    return this.formatGenericObject(data);
-  }
-
   // Format generic object to readable text
-  private formatGenericObject(obj: any): string {
-    if (!obj || typeof obj !== 'object') {
-      return String(obj);
-    }
-
-    let formatted = '';
-
-    const formatValue = (key: string, value: any, indent: string = ''): string => {
-      if (Array.isArray(value)) {
-        if (value.length === 0) return `${indent}${key}: []\n`;
-        let result = `${indent}${key}:\n`;
-        value.forEach((item, index) => {
-          if (typeof item === 'object') {
-            result += `${indent}  ${index + 1}.\n`;
-            Object.entries(item).forEach(([k, v]) => {
-              result += formatValue(k, v, indent + '    ');
-            });
-          } else {
-            result += `${indent}  - ${item}\n`;
-          }
-        });
-        return result;
-      } else if (typeof value === 'object' && value !== null) {
-        let result = `${indent}${key}:\n`;
-        Object.entries(value).forEach(([k, v]) => {
-          result += formatValue(k, v, indent + '  ');
-        });
-        return result;
-      } else {
-        return `${indent}${key}: ${value}\n`;
-      }
-    };
-
-    // Skip the 'data' wrapper if it exists
-    const dataToFormat = obj.data || obj;
-    Object.entries(dataToFormat).forEach(([key, value]) => {
-      formatted += formatValue(key, value);
-    });
-
-    return formatted;
-  }
-
 
   // Modal methods extracted to ModalManager class
   // Use this.modalManager.showFunctionResultModal() to display function results
 
   // Send message directly without requiring resultData
-  private async sendMessage(messageContent: string, shouldQuote: boolean, messageId?: string): Promise<void> {
-    try {
-      debugLogger.log('Sending message:', { messageContent, shouldQuote, messageId });
-
-      if (!this.currentChatId) {
-        throw new Error('No active chat');
-      }
-
-      if (shouldQuote && messageId) {
-        await this.waPro?.sendMessage(this.currentChatId, messageContent, {
-          'quotedMsg': messageId
-        });
-      } else {
-        await this.waPro?.sendMessage(this.currentChatId, messageContent);
-      }
-
-      toast.success(contentI18n.t('sendMessage') || 'Message sent successfully');
-    } catch (error) {
-      debugLogger.error('Error sending message:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      toast.error(`Failed to send message: ${errorMessage}`);
-      throw error;
-    }
-  }
-
   // Check if data is in table format
-  private isTableFormat(data: any): boolean {
-    try {
-      const extractedData = data?.data || data;
-      if (typeof extractedData !== 'object' || extractedData === null || Array.isArray(extractedData)) {
-        return false;
-      }
-
-      return extractedData.type === 'table' &&
-             Array.isArray(extractedData.keys) &&
-             Array.isArray(extractedData.names) &&
-             Array.isArray(extractedData.items) &&
-             extractedData.keys.length === extractedData.names.length &&
-             extractedData.items.length > 0;
-    } catch {
-      return false;
-    }
-  }
-
 
 
 
@@ -1600,7 +1502,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
 
   // Extract message content including media
-  private async extractMessageContent(messageElement: HTMLElement, messageId: string): Promise<{
+  private async extractMessageContent(messageElement: HTMLElement, _messageId: string): Promise<{
     text: string;
     attachments: Array<{ name: string; data: string; type: string }>;
   }> {

@@ -53,7 +53,6 @@ interface PublicConfigSyncPayload {
 }
 
 class SyncManager {
-  private currentUser: WAContact | null = null;
   private userAuth: IdentifyUserResponse | null = null;
   private syncSettings: SyncSettings;
   private syncInterval: NodeJS.Timeout | null = null;
@@ -137,10 +136,9 @@ class SyncManager {
     }
   }
 
-  // 初始化用户和权限
-  async initializeUser(currentUser: WAContact, locale?: string): Promise<boolean> {
+  // Initialize sync for the active user.
+  async initializeUser(_currentUser: WAContact, _locale?: string): Promise<boolean> {
     try {
-      this.currentUser = currentUser;
 
       // Check if cloud sync is enabled
       const cloudSyncEnabled = await isCloudSyncEnabled();

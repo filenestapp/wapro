@@ -101,4 +101,4 @@ export const excludeMessageIdsOperations = {
   }
 };
 // Export type for IDE support
-export type ExcludeMessageIdsOps = ReturnType<typeof createexcludeMessageIdsOps>;
+export type ExcludeMessageIdsOps = typeof excludeMessageIdsOperations;

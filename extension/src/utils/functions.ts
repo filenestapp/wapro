@@ -144,7 +144,7 @@ export function getDaysUntilBirthday(birthday: string | undefined): number {
 // }
 
 export function getRelativeTimeInMinutes(relativeData: { base: string; offset: string; unit: string }): number {
-  const { base, offset, unit } = relativeData;
+  const { offset, unit } = relativeData;
   const offsetNum = parseInt(offset);
 
   // Convert offset to hours based on unit

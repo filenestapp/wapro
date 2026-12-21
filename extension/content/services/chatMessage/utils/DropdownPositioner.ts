@@ -49,7 +49,7 @@ export class DropdownPositioner extends Singleton<DropdownPositioner> {
   calculatePosition(
     button: HTMLElement,
     dropdownHeight: number,
-    dropdownWidth?: number
+    _dropdownWidth?: number
   ): DropdownPosition {
     const buttonRect = this.getButtonRect(button);
     const viewport = this.getViewportInfo();
@@ -140,7 +140,7 @@ export class DropdownPositioner extends Singleton<DropdownPositioner> {
   private calculateInitialPosition(
     buttonRect: ButtonRect,
     position: 'above' | 'below' | 'center',
-    dropdownHeight: number
+    _dropdownHeight: number
   ): DropdownPosition {
     // Horizontal position: always to the right of button (8px spacing)
     const left = buttonRect.right + 8;

@@ -1,6 +1,3 @@
-import { debugLogger } from '../../../utils/debug';
-import { t } from '../../i18nService';
-
 /**
  * ScreenshotCapture - Handles screenshot capture operations
 

@@ -157,7 +157,6 @@ class WorkflowService {
         result = await this.executeWebhookAction(actionConfig, context);
       }
       return result;
-      //return await this.executeNextWorkflowIfConfigured(actionConfig, context, result, visitedWorkflowIds);
     } catch (error) {
       debugLogger.error('WorkflowService: Action execution failed', error);
       throw error;
@@ -198,23 +197,6 @@ class WorkflowService {
       message: 'Workflow graph completed',
       code: 0
     };
-  }
-
-  private async executeNextWorkflowIfConfigured(
-    actionConfig: any,
-    context: WorkflowContext,
-    currentResult: ApiResponse<any>,
-    visitedWorkflowIds: Set<string>
-  ): Promise<ApiResponse<any>> {
-    if (currentResult.code !== 0 || !actionConfig.nextWorkflowId) {
-      return currentResult;
-    }
-
-    debugLogger.log('WorkflowService: Executing linked workflow', {
-      nextWorkflowId: actionConfig.nextWorkflowId
-    });
-
-    return await this.executeWorkflow(String(actionConfig.nextWorkflowId), context, visitedWorkflowIds);
   }
 
   private async executeWorkflowNode(

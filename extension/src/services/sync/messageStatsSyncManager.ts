@@ -2,14 +2,11 @@ import { debugLogger } from '../../utils/debug';
 import { db } from '../../utils/database';
 import { chatListSyncManager } from './chatListSyncManager';
 import messageStatsService from '../messageStatsService';
-import type { ChatMessage } from '../../types/whatsapp';
-
 /**
  * Message Statistics Sync Manager
  * Handles syncing message statistics from WhatsApp to local database
  */
 class MessageStatsSyncManager {
-  private isProcessing = false;
   private processingQueue = new Map<string, Promise<void>>();
 
   /**
