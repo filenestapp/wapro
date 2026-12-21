@@ -18,6 +18,7 @@ import { apiClient } from './services/apiClient';
 import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvider';
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
+import RoleAvailabilityNotice from './components/RoleAvailabilityNotice';
 import TodoList from './pages/TodoList/index';
 import Today from './pages/Today/index';
 import Contacts from './pages/Contacts/index';
@@ -44,8 +45,6 @@ import { debugLogger } from './utils/debug';
 import { websocketService } from './services/websocketService';
 import { ExtensionPermissionProvider } from './contexts/ExtensionPermissionContext';
 import {
-  defaultExtensionOperations,
-  defaultExtensionPages,
   normalizeExtensionPermissions,
   type ExtensionPermissionSet,
 } from './config/extensionPermissions';
@@ -73,8 +72,8 @@ type PageType =
 function AppContent(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<PageType>('dashboard');
   const [totalContacts, setTotalContacts] = useState<number>(0);
-  const [pagePermissions, setPagePermissions] = useState<Record<string, boolean>>(defaultExtensionPages);
-  const [operationPermissions, setOperationPermissions] = useState<Record<string, boolean>>(defaultExtensionOperations);
+  const [permissions, setPermissions] = useState(() => normalizeExtensionPermissions(authService.getState().lastPermissions));
+  const { pages: pagePermissions, operations: operationPermissions, roleUnavailable } = permissions;
   const [appStartupState, setAppStartupState] = useState<AppStartupState | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(true);
   const [syncedContacts, setSyncedContacts] = useState<number>(0);
@@ -87,7 +86,7 @@ function AppContent(): JSX.Element {
   const userInfoRetryDelayRef = useRef(5000);
   const contactSyncInProgressRef = useRef<Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> | null>(null);
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const latestPermissionsRef = useRef<ExtensionPermissionSet>(normalizeExtensionPermissions());
+  const latestPermissionsRef = useRef<ExtensionPermissionSet>(permissions);
   const { currentLanguage, t, loading: translationLoading } = useTranslation();
 
   // State for todo creation from message
@@ -289,8 +288,7 @@ function AppContent(): JSX.Element {
           const normalizedPermissions = normalizeExtensionPermissions(permissions);
           debugLogger.log('Permissions updated:', normalizedPermissions);
           latestPermissionsRef.current = normalizedPermissions;
-          setPagePermissions(normalizedPermissions.pages);
-          setOperationPermissions(normalizedPermissions.operations);
+          setPermissions(normalizedPermissions);
         }
       });
       if (!mountedRef.current) return;
@@ -301,8 +299,7 @@ function AppContent(): JSX.Element {
       if (authState?.lastIdentifyResult?.permissions) {
         const normalizedPermissions = normalizeExtensionPermissions(authState.lastIdentifyResult.permissions);
         latestPermissionsRef.current = normalizedPermissions;
-        setPagePermissions(normalizedPermissions.pages);
-        setOperationPermissions(normalizedPermissions.operations);
+        setPermissions(normalizedPermissions);
       }
       if (authState?.lastIdentifyResult?.token) {
         try {
@@ -353,10 +350,9 @@ function AppContent(): JSX.Element {
       if (!mountedRef.current) return;
       debugLogger.error('App initialization failed:', error);
 
-      // Set default permissions so the app can continue running.
-      latestPermissionsRef.current = normalizeExtensionPermissions();
-      setPagePermissions(latestPermissionsRef.current.pages);
-      setOperationPermissions(latestPermissionsRef.current.operations);
+      // Preserve a known role restriction even if another startup task failed.
+      latestPermissionsRef.current = normalizeExtensionPermissions(authService.getState().lastPermissions);
+      setPermissions(latestPermissionsRef.current);
     } finally {
       readyHandlingRef.current = false;
     }
@@ -415,14 +411,7 @@ function AppContent(): JSX.Element {
         if (!cancelled && result?.pages) {
           const normalizedPermissions = normalizeExtensionPermissions(result);
           latestPermissionsRef.current = normalizedPermissions;
-          setPagePermissions(prev => {
-            const same = JSON.stringify(prev) === JSON.stringify(normalizedPermissions.pages);
-            return same ? prev : normalizedPermissions.pages;
-          });
-          setOperationPermissions(prev => {
-            const same = JSON.stringify(prev) === JSON.stringify(normalizedPermissions.operations);
-            return same ? prev : normalizedPermissions.operations;
-          });
+          setPermissions(normalizedPermissions);
         }
       } catch (error) {
         debugLogger.warn('Fallback permissions fetch failed:', error);
@@ -446,8 +435,7 @@ function AppContent(): JSX.Element {
       const customEvent = event as CustomEvent<ExtensionPermissionSet>;
       const normalized = normalizeExtensionPermissions(customEvent?.detail);
       latestPermissionsRef.current = normalized;
-      setPagePermissions(normalized.pages);
-      setOperationPermissions(normalized.operations);
+      setPermissions(normalized);
       whatsappService.sendToContent('APP_READY', {
         permissions: normalized,
       });
@@ -556,6 +544,10 @@ function AppContent(): JSX.Element {
 
   if (translationLoading) {
     return <LoadingScreen total={totalContacts} processPerSecond={50} />;
+  }
+
+  if (roleUnavailable) {
+    return <RoleAvailabilityNotice onClose={handleClose} />;
   }
 
   return (

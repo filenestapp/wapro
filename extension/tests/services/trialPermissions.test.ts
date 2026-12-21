@@ -385,6 +385,59 @@ describe('role-bound session recovery', () => {
     authService.cleanup();
   });
 
+  it('keeps a role outage through login, lease, offline and incomplete retries until a fresh read', async () => {
+    const blocked = { ...PLANS.business, roleUnavailable: true };
+    const plan = snapshotFor('business');
+    const restricted = restrictedMember(PLANS.business);
+    let reply: unknown = null;
+    const denied = () => {
+      const current = authService.getState().lastPermissions!;
+      expect(current.roleUnavailable).toBe(true);
+      expect([...Object.values(current.pages), ...Object.values(current.operations)].some(Boolean)).toBe(false);
+    };
+    mockApi({
+      '/auth/login': () => ({ ...session(7, blocked), subscription: plan }),
+      '/auth/permissions': () => {
+        if (!reply) throw new Error('offline');
+        return reply;
+      },
+      '/auth/bind-tenant': () => session(8, blocked),
+    });
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    denied();
+    cacheSubscriptionSnapshot(plan);
+    expect(authService.restoreSession('seat@c.us')).toBe(true);
+    denied();
+    await authService.getPermissions();
+    denied();
+    reply = { pages: {}, operations: {} };
+    await authService.getPermissions();
+    denied();
+    reply = restricted;
+    expect(await authService.getPermissions()).toEqual(restricted);
+    reply = blocked;
+    await authService.getPermissions();
+    denied();
+    await authService.bindToTenant('workspace-eight');
+    denied();
+    authService.logout();
+    expect(authService.getState().lastPermissions?.roleUnavailable).toBeUndefined();
+  });
+
+  it('ignores a late retry from a different workspace', async () => {
+    const blocked = { ...PLANS.business, roleUnavailable: true };
+    let release!: () => void;
+    const late = new Promise(resolve => { release = () => resolve({ data: PLANS.business }); });
+    vi.spyOn(apiClient, 'request').mockResolvedValueOnce({ data: session(7, blocked) } as any)
+      .mockReturnValueOnce(late as any).mockResolvedValueOnce({ data: session(8, blocked) } as any);
+    await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+    const pending = authService.getPermissions();
+    await authService.bindToTenant('workspace-eight');
+    release();
+    expect((await pending).roleUnavailable).toBe(true);
+    expect(authService.getState().lastPermissions?.pages.contacts).toBe(false);
+  });
+
   it('applies revocation before a later snapshot and after offline restore', async () => {
     const plan = snapshotFor('business');
     const role = restrictedMember(PLANS.business);

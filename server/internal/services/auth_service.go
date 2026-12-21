@@ -44,8 +44,9 @@ type IdentifyUserResult struct {
 }
 
 type ExtensionPermissionSet struct {
-	Pages      map[string]bool `json:"pages"`
-	Operations map[string]bool `json:"operations"`
+	RoleUnavailable bool            `json:"roleUnavailable,omitempty"`
+	Pages           map[string]bool `json:"pages"`
+	Operations      map[string]bool `json:"operations"`
 }
 
 type AuthService struct {
@@ -438,9 +439,15 @@ func (s *AuthService) PermissionsForUser(ctx context.Context, userID uint) (*Ext
 
 func (s *AuthService) rolePermissions(ctx context.Context, user *models.User) *ExtensionPermissionSet {
 	if user.WhatsAppRoleID != nil && *user.WhatsAppRoleID > 0 {
+		if s.roleRepo == nil {
+			return unavailableRolePermissions()
+		}
 		rolePermission, err := s.roleRepo.GetRolePermission(ctx, *user.WhatsAppRoleID)
-		if err == nil && rolePermission != nil {
+		if err == nil {
 			return decodeRolePermissionSet(rolePermission)
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return unavailableRolePermissions()
 		}
 	}
 
@@ -472,6 +479,16 @@ func (s *AuthService) permissionsAndSubscription(ctx context.Context, user *mode
 		plan = FreeGuestPermissionSet()
 	} else {
 		plan = ExtensionPermissionSet{Pages: snapshot.Pages, Operations: snapshot.Operations}
+	}
+	if role.RoleUnavailable {
+		// Include plan-only keys and the full role catalog for older clients.
+		for key := range plan.Pages {
+			role.Pages[key] = false
+		}
+		for key := range plan.Operations {
+			role.Operations[key] = false
+		}
+		return role, snapshot
 	}
 	filter := func(allowed, grants map[string]bool) map[string]bool {
 		result := make(map[string]bool, len(allowed))
