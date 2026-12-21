@@ -421,7 +421,9 @@ func TestTrialPermissionsRestrictedRoleIntersection(t *testing.T) {
 			t.Fatalf("tenant %d: plan should grant bulk-message", tenant)
 		}
 		claims := &EntitlementClaims{}
-		if _, err := jwt.ParseWithClaims(plan.EntitlementToken, claims, func(*jwt.Token) (any, error) { return f.svc.signingSecret, nil }); err != nil {
+		if _, err := jwt.ParseWithClaims(plan.EntitlementToken, claims, func(*jwt.Token) (any, error) {
+			return f.svc.signingSecret, nil
+		}, jwt.WithTimeFunc(func() time.Time { return f.now })); err != nil {
 			t.Fatalf("tenant %d: lease: %v", tenant, err)
 		}
 		if !reflect.DeepEqual(claims.Pages, plan.Pages) || !claims.Pages["bulk-message"] {

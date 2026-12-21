@@ -203,6 +203,7 @@ func containsRef(value any, ref string) bool {
 
 func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 	routeKeys := []string{
+		"POST /admin/auth/email/recovery/confirm",
 		"POST /admin/login",
 		"POST /admin/logout",
 		"GET /admin/me",
@@ -212,6 +213,8 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"POST /admin/auth/email/verification/confirm",
 		"POST /admin/auth/email/attach/send-code",
 		"POST /admin/auth/email/attach/confirm",
+		"POST /admin/auth/email/transfer/send-code",
+		"POST /admin/auth/email/transfer/confirm",
 		"GET /admin/openapi.json",
 		"GET /admin/swagger.json",
 		"POST /admin/mcp",
@@ -389,7 +392,7 @@ func TestAdminOpenAPIEmailResponseShapes(t *testing.T) {
 		t.Error("missing verificationRequired boolean or auth envelope on status 409")
 	}
 
-	for _, flow := range []string{"verification", "attach"} {
+	for _, flow := range []string{"verification", "attach", "transfer"} {
 		for _, action := range []string{"send-code", "confirm"} {
 			path := "/admin/auth/email/" + flow + "/" + action
 			responses := paths[path].(gin.H)["post"].(gin.H)["responses"].(gin.H)
@@ -413,5 +416,27 @@ func TestAdminOpenAPIEmailResponseShapes(t *testing.T) {
 				t.Errorf("%s incorrectly documents a resend cooldown header", path)
 			}
 		}
+	}
+}
+
+func TestAccountTransferProtectedEditorSchemas(t *testing.T) {
+	paths := BuildAdminOpenAPISpec(adminOpenAPIRoutesForTest())["paths"].(gin.H)
+	for _, p := range []string{"/admin/users/{id}", "/admin/admin-users/{id}"} {
+		for _, method := range []string{"put", "delete"} {
+			if paths[p].(gin.H)[method].(gin.H)["responses"].(gin.H)["409"] == nil {
+				t.Fatalf("missing conflict response for %s %s", method, p)
+			}
+		}
+	}
+	password := paths["/admin/change-password"].(gin.H)["post"].(gin.H)
+	if password["responses"].(gin.H)["409"] == nil {
+		t.Fatal("missing password conflict response")
+	}
+	security := password["security"].([]gin.H)
+	if len(security) != 1 || security[0]["BearerAuth"] == nil {
+		t.Fatal("password changes require a signed-in administrator")
+	}
+	if len(paths["/admin/auth/email/recovery/confirm"].(gin.H)["post"].(gin.H)["security"].([]gin.H)) != 0 {
+		t.Fatal("recovery must be accessible by the recipient")
 	}
 }

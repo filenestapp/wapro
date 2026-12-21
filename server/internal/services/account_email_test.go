@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
@@ -371,4 +372,19 @@ func TestBillingFailureStillWithholdsPaidEntitlements(t *testing.T) {
 	if err != nil || snap == nil || !snap.EmailVerificationRequired || snap.EntitlementToken != "" || snap.Pages["bulk-message"] {
 		t.Fatalf("an unverified workspace gets a Free snapshot even when billing fails: %+v %v", snap, err)
 	}
+}
+
+// Unit fixtures reuse the existing challenge store. Real transactional
+// delivery and ownership checks are exercised in the MySQL integration test.
+func (r *memIdentityRepo) IssueAccountCode(ctx context.Context, req repositories.AccountCodeIssue) (time.Time, error) {
+	c := req.Code
+	return r.IssueCode(ctx, c.Email, c.Purpose, c.CodeHash, c.Issuance, c.LastSentAt, c.ExpiresAt, req.Cooldown)
+}
+
+func (r *memIdentityRepo) ChangeAccountEmail(context.Context, repositories.AccountEmailChange) error {
+	return errors.New("use the isolated MySQL transfer fixture")
+}
+
+func (r *memIdentityRepo) FindRecovery(context.Context, string) (*models.AccountEmailRecovery, error) {
+	return nil, errors.New("use the isolated MySQL transfer fixture")
 }

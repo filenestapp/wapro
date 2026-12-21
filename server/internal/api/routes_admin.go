@@ -49,6 +49,8 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	adminGroup := router.Group("/admin")
 	{
 		// Public admin routes
+		adminAccountEmail := admin.NewAccountEmailHandler(deps.AuthService)
+		adminGroup.POST("/auth/email/recovery/confirm", middleware.RateLimit("admin_recovery_complete", 10, time.Minute), adminAccountEmail.CompleteRecovery)
 		adminGroup.POST("/login", middleware.RateLimit("admin_login", 15, time.Minute), adminAuth.Login)
 		adminGroup.POST("/register", middleware.RateLimit("admin_register", 10, time.Minute), adminBilling.Register)
 		allowPublicSwagger := deps.Config == nil ||
@@ -74,12 +76,14 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			// Auth routes
 			protected.POST("/logout", adminAuth.Logout)
 			protected.GET("/me", adminAuth.Me)
-			adminAccountEmail := admin.NewAccountEmailHandler(deps.AuthService)
+
 			protected.GET("/auth/email/verification", adminAccountEmail.Status)
 			protected.POST("/auth/email/verification/send-code", middleware.RateLimit("admin_account_verify_send", 10, time.Minute), adminAccountEmail.SendCode)
 			protected.POST("/auth/email/verification/confirm", middleware.RateLimit("admin_account_verify_confirm", 10, time.Minute), adminAccountEmail.Confirm)
 			protected.POST("/auth/email/attach/send-code", middleware.RateLimit("admin_account_attach_send", 10, time.Minute), adminAccountEmail.AttachSendCode)
 			protected.POST("/auth/email/attach/confirm", middleware.RateLimit("admin_account_attach_confirm", 10, time.Minute), adminAccountEmail.AttachConfirm)
+			protected.POST("/auth/email/transfer/send-code", middleware.RateLimit("admin_email_transfer_send", 10, time.Minute), adminAccountEmail.TransferSend)
+			protected.POST("/auth/email/transfer/confirm", middleware.RateLimit("admin_email_transfer_confirm", 10, time.Minute), adminAccountEmail.TransferConfirm)
 			protected.POST("/change-password", adminAuth.ChangePassword)
 			adminMCP := NewAdminMCPServer(router)
 			protected.POST("/mcp", adminMCP.Handle)
