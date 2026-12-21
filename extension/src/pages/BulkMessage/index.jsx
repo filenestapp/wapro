@@ -10,6 +10,8 @@ import whatsappService from '../../services/whatsapp';
 import { apiClient } from '../../services/apiClient';
 import { uploadMediaFiles as uploadMediaUtility } from '../../services/mediaService';
 import { contactService } from '../../services/contactService';
+import { captureBulkSession } from '../../services/bulkDispatchSession';
+import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
 import { GUEST_LIMIT_PARAMS, GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
 import { openSignInPrompt } from '../../services/auth/signInPrompt';
@@ -480,6 +482,8 @@ const BulkMessage = () => {
   // Helper function to send WhatsApp message (from original)
   const sendWhatsAppMessage = async (contactOrContactId, message, type = 'text', media = null, listConfig = null, eventConfig = null) => {
     try {
+      const session = captureBulkSession();
+      session.assertCurrent();
       // Handle both contact object and contactId string
       let contact;
       let contactId;
@@ -493,6 +497,13 @@ const BulkMessage = () => {
         contact = contactOrContactId;
         contactId = contact.id;
       }
+
+      const request = async (action, payload) => {
+        const live = await contactService.get(contactId);
+        session.assertCurrent();
+        if (!live || getRecipientSafetyFlags(live).isHardBlocked) throw new Error(t('csvBlockedRecipient'));
+        return whatsappService.request(action, payload);
+      };
 
       // Placeholder replacement function
       // const replacePlaceholders = (text, contact) => {
@@ -522,7 +533,7 @@ const BulkMessage = () => {
           }))
         };
 
-        const result = await whatsappService.request('SEND_LIST_MESSAGE', {
+        const result = await request('SEND_LIST_MESSAGE', {
           contactId: contactId,
           listConfig: listOptions
         });
@@ -554,7 +565,7 @@ const BulkMessage = () => {
           eventOptions.callType = eventConfig.callType;
         }
 
-        const result = await whatsappService.request('SEND_EVENT_MESSAGE', {
+        const result = await request('SEND_EVENT_MESSAGE', {
           contactId: contactId,
           options: eventOptions
         });
@@ -594,7 +605,7 @@ const BulkMessage = () => {
         }
 
         // Send file message using SEND_FILE_MESSAGE
-        const result = await whatsappService.request('SEND_FILE_MESSAGE', {
+        const result = await request('SEND_FILE_MESSAGE', {
           contactId: contactId,
           file: preparedMedia,
           caption: replacePlaceholders(captionText, contact)
@@ -606,7 +617,7 @@ const BulkMessage = () => {
         return result;
       } else {
         // Send text message
-        const result = await whatsappService.request('SEND_MESSAGE', {
+        const result = await request('SEND_MESSAGE', {
           contactId: contactId,
           message: replacePlaceholders(message, contact)
         });
@@ -711,20 +722,20 @@ const BulkMessage = () => {
   // Main sending function (refactored to use SendCampaignMessage service)
   // guestChargedOn: the day this send was counted against the guest allowance (stored on the
   // campaign so a same-day resume is not counted again).
-  const sendMessagesMain = async (resumeMode = false, resumeCampaignId = null, startIndex = 0, guestChargedOn = undefined) => {
+  const sendMessagesMain = async (resumeMode = false, resumeCampaignId = null, admittedRecipients = null, guestChargedOn = undefined, session = captureBulkSession()) => {
     let campaignId;
     let uploadedMedia = []; // Will be populated with uploaded media URLs
     let existingCampaign = null;// SendCampaignMessage instance
 
     try {
       // Load existing campaign first if in resume mode
+      session.assertCurrent();
       if (resumeMode && resumeCampaignId) {
-        // existingCampaign = await campaignService.get(resumeCampaignId);
-        existingCampaign = pausedCampaign;
-        if (!existingCampaign) {
-          existingCampaign = await campaignService.get(resumeCampaignId);
-        }
-        if (!existingCampaign) {
+        existingCampaign = await campaignService.get(resumeCampaignId);
+        session.assertCurrent();
+        if (!existingCampaign || existingCampaign.status !== 'paused' ||
+            !admittedRecipients?.length || existingCampaign.contactIds?.length !== admittedRecipients.length ||
+            admittedRecipients.some((id, index) => existingCampaign.contactIds[index] !== id)) {
           showToast({
             title: t('error'),
             message: t('pausedCampaignNotFound'),
@@ -793,6 +804,7 @@ const BulkMessage = () => {
           uploadedMedia = await uploadMediaFiles(messageMedia);
         }
 
+        session.assertCurrent();
         let contactResults = {};
         selectedContacts.forEach(contactId => {
           const contactKey = convertContactIdToKey(contactId);
@@ -877,6 +889,7 @@ const BulkMessage = () => {
         existingCampaign = newCampaign;
       }
 
+      session.assertCurrent();
       // Initialize SendCampaignMessage service with progress callback
       senderRef.current = createSendCampaignMessage(
         existingCampaign,
@@ -975,7 +988,8 @@ const BulkMessage = () => {
               break;
           }
 
-        }
+        },
+        session
       );
 
       // Set initial progress using the service's calculated status
@@ -997,6 +1011,12 @@ const BulkMessage = () => {
           // Process all messages using the SendCampaignMessage service
           await senderRef.current.process();
         } catch (error) {
+          if (!session.current()) {
+            setIsSending(false);
+            senderRef.current = null;
+            showToast({ title: t('warning'), message: t('bulkSessionChanged'), type: 'warning' });
+            return;
+          }
           debugLogger.error('Message sending failed:', error);
           setIsSending(false);
           showToast({
@@ -1013,6 +1033,10 @@ const BulkMessage = () => {
       debugLogger.error('Campaign error:', error);
       setIsSending(false);
 
+      if (!session.current()) {
+        showToast({ title: t('warning'), message: t('bulkSessionChanged'), type: 'warning' });
+        return;
+      }
       if (campaignId) {
         // Update campaign with error status
         await campaignService.updateCampaign(campaignId, {
@@ -1110,6 +1134,7 @@ const BulkMessage = () => {
     if (!checkMessageContentVaild()) {
       return;
     }
+    const session = captureBulkSession();
     const safetyBlock = shouldBlockBulkSend(recipientSafetySummary);
     if (safetyBlock?.reason === 'hard-blocked') {
       showToast({
@@ -1151,6 +1176,10 @@ const BulkMessage = () => {
       });
       if (!confirmed) return;
     }
+    if (!session.current()) {
+      showToast({ type: 'warning', message: t('bulkSessionChanged') });
+      return;
+    }
     // An immediate send is charged now; a scheduled one when it becomes due.
     let guestChargedOn;
     if (!isScheduled) {
@@ -1159,7 +1188,7 @@ const BulkMessage = () => {
       guestChargedOn = admission.chargedOn;
     }
     // Send immediately with the complete sending logic
-    await sendMessagesMain(false, null, 0, guestChargedOn);
+    await sendMessagesMain(false, null, null, guestChargedOn, session);
   };
 
   const handlePauseClick = async () => {
@@ -1191,8 +1220,13 @@ const BulkMessage = () => {
       return;
     }
 
+    const session = captureBulkSession();
     // Check the campaign as it is now (sync or another panel may have changed it), not the card.
     const current = await campaignService.get(pausedCampaign.id).catch(() => null);
+    if (!session.current()) {
+      showToast({ type: 'warning', message: t('bulkSessionChanged') });
+      return;
+    }
     if (!current || current.status !== 'paused') {
       await checkAndShowNextPausedCampaign();
       return;
@@ -1216,6 +1250,7 @@ const BulkMessage = () => {
     }
 
     try {
+      session.assertCurrent();
       // Use sendMessagesMain for resume functionality
       setIsPaused(false);
       if (senderRef.current) {
@@ -1225,7 +1260,7 @@ const BulkMessage = () => {
         senderRef.current = null;
       }
       // Create new sender instance for resume
-      await sendMessagesMain(true, pausedCampaign.id);
+      await sendMessagesMain(true, current.id, current.contactIds, undefined, session);
 
 
       // After completion, check for next paused campaigns (excluding the current one)

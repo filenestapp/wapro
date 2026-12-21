@@ -233,6 +233,7 @@ const AuthModal = () => {
     setGooglePending(null);
     resetFields();
     setIsOpen(false);
+    window.dispatchEvent(new Event('auth:dialog-dismissed'));
   };
 
   // Escape closes; Tab stays inside the dialog.

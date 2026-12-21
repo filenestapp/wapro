@@ -1,4 +1,6 @@
 export default {
+    csvBlockedRecipient: 'Elimina del CSV los contactos bloqueados o marcados como spam antes de enviar.',
+    bulkSessionChanged: 'El envío se detuvo por un cambio de cuenta o permisos. Revisa los destinatarios antes de continuar.',
   // CSV Upload
     uploadCSVFile: 'Cargar Archivo CSV',
     csvUploadTitle: 'Cargar Archivo CSV',

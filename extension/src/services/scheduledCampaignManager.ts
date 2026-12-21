@@ -3,6 +3,7 @@ import { debugLogger } from '../utils/debug';
 import { campaignService } from "./campaignService";
 import { createSendCampaignMessage } from "./sendCampaignMessage";
 import { authService } from "./authService";
+import { captureBulkSession } from "./bulkDispatchSession";
 import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
 
 // Campaigns being taken in this panel, shared by every manager instance, so two managers never
@@ -63,9 +64,10 @@ class ScheduledCampaignManager {
     }
 
     private async processClaimedCampaign(id: string) {
+            const session = captureBulkSession();
             // Re-read: another panel or an earlier pass may have started or changed it.
             const campaign = await campaignService.get(id).catch(() => null);
-            if (!campaign || campaign.status !== 'scheduled') return;
+            if (!session.current() || !campaign || campaign.status !== 'scheduled') return;
             // The account (or guest allowance) must allow bulk sends; otherwise it stays scheduled.
             if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
             try {
@@ -83,7 +85,7 @@ class ScheduledCampaignManager {
                 if (!admission.allowed) {
                     // Only if nobody started it meanwhile (another panel may have taken it).
                     const latest = await campaignService.get(id).catch(() => null);
-                    if (latest?.status !== 'scheduled') return;
+                    if (!session.current() || latest?.status !== 'scheduled') return;
                     await campaignService.update(campaign.id!, {
                         status: 'paused',
                         pausedAt: new Date(),
@@ -98,6 +100,7 @@ class ScheduledCampaignManager {
                     ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
                 });
 
+                if (!session.current()) return;
                 // Send messages using SendCampaignMessage service
                 const sender = createSendCampaignMessage(
                     campaign,
@@ -105,12 +108,14 @@ class ScheduledCampaignManager {
                     (status: any) => {
                         // Update progress using the service's callback
                         debugLogger.log(`Campaign ${campaign.name} progress:`, status);
-                    }
+                    },
+                    session
                 );
 
                 // Process all messages using the service
                 await sender.process();
             } catch (error: any) {
+                if (!session.current()) return;
                 debugLogger.error(`Failed to process campaign ${campaign.id}:`, error);
                 await campaignService.update(campaign.id!, {
                     status: 'failed',

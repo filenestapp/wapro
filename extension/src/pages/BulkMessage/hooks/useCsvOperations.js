@@ -1,10 +1,12 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
 import { campaignService } from '../../../services/campaignService';
 import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
 import { parseContent, selectRandomText } from '../../../utils/functions';
+import { captureBulkSession } from '../../../services/bulkDispatchSession';
+import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
 
 /**
@@ -13,6 +15,9 @@ import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
  */
 export const useCsvOperations = (contacts, groups, selectedContacts, setSelectedContacts, setContacts, activeTab, showAlert, showConfirm, showToast, t, sendWhatsAppMessage, onCampaignComplete = null, messageConfig = {}) => {
   const csvInputRef = useRef(null);
+  const csvDispatching = useRef(false);
+  const csvWaitingForSignInRef = useRef(false);
+  const contactsById = useMemo(() => new Map(contacts.map(contact => [contact.id, contact])), [contacts]);
   const [csvData, setCsvData] = useState([]);
   const [showCsvConfirm, setShowCsvConfirm] = useState(false);
   const [csvSending, setCsvSending] = useState(false);
@@ -117,6 +122,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       successMessage = 'processedEntries',
       allowSearchByName = true,
       clearInput = true,
+      dispatchSession = null,
       selectContacts = true
     } = options;
 
@@ -132,6 +138,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       let failedCount = 0;
 
       for (let i = 0; i < entries.length; i++) {
+        dispatchSession?.assertCurrent();
         const entry = entries[i];
         const { phone, name, originalText } = entry;
 
@@ -184,6 +191,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         }
       }
 
+      dispatchSession?.assertCurrent();
       if (newlyCreatedContacts.length > 0) {
         setContacts(prev => {
           const existingIds = new Set(prev.map(contact => contact.id));
@@ -211,7 +219,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
 
   const createCsvContact = useCallback((row) => {
     const contactId = `${row.phone}@c.us`;
-    const existingContact = contacts.find(contact => contact.id === contactId);
+    const existingContact = contactsById.get(contactId);
     return {
       ...(existingContact || {}),
       id: contactId,
@@ -227,7 +235,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         placeholders: row.placeholders || {},
       },
     };
-  }, [contacts]);
+  }, [contactsById]);
 
   const getCsvMessageConfig = useCallback(() => {
     const rawContent = messageConfig.messageContent || '';
@@ -273,6 +281,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           return;
         }
 
+        csvWaitingForSignInRef.current = false;
         setCsvData(parsedData);
         setShowCsvConfirm(true);
       } catch (error) {
@@ -303,7 +312,6 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
   // the message is validated. When refused, the confirmation closes (the CSV stays loaded) so the
   // sign-in prompt is not hidden behind it.
   // A CSV send refused by the guest limit comes back to its confirmation after sign-in.
-  const csvWaitingForSignInRef = useRef(false);
   useEffect(() => {
     // Sent by the sign-in dialog after it has closed, so the confirmation does not cover it.
     const reopen = () => {
@@ -314,11 +322,21 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         setShowCsvConfirm(true);
       }
     };
+    const restoreReview = () => {
+      if (!csvWaitingForSignInRef.current || !csvData.length) return;
+      csvWaitingForSignInRef.current = false;
+      setShowCsvConfirm(true);
+    };
+    window.addEventListener('auth:dialog-dismissed', restoreReview);
     window.addEventListener('auth:dialog-signed-in', reopen);
-    return () => window.removeEventListener('auth:dialog-signed-in', reopen);
+    return () => {
+      window.removeEventListener('auth:dialog-dismissed', restoreReview);
+      window.removeEventListener('auth:dialog-signed-in', reopen);
+    };
   }, [csvData]);
 
   const confirmCsvSend = useCallback(async (admit) => {
+    if (csvDispatching.current || !csvData.length) return;
     const csvMessageConfig = getCsvMessageConfig();
     if (!csvMessageConfig.content && !csvMessageConfig.listConfig && !csvMessageConfig.eventConfig && !csvMessageConfig.media) {
       showAlert({
@@ -329,6 +347,15 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       return;
     }
 
+    const session = captureBulkSession();
+    if (!session.current()) {
+      showAlert({ title: t('warning'), message: t('bulkSessionChanged'), type: 'warning' });
+      return;
+    }
+    if (csvData.some(row => getRecipientSafetyFlags(createCsvContact(row)).isHardBlocked)) {
+      showAlert({ title: t('warning'), message: t('csvBlockedRecipient'), type: 'warning' });
+      return;
+    }
     const admission = typeof admit === 'function' ? admit(csvData.length) : { allowed: true, charged: false };
     if (!admission.allowed) {
       setShowCsvConfirm(false);
@@ -341,8 +368,11 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
     const isRandomText = csvMessageConfig.type === 'random-text';
     const campaignMessageContent = isRandomText
       ? JSON.stringify(csvMessageConfig.content)
-      : messageConfig.messageContent || '';
+      : ['event', 'list'].includes(csvMessageConfig.type)
+        ? JSON.stringify({ ...(csvMessageConfig.listConfig || csvMessageConfig.eventConfig || csvMessageConfig.content), messageType: csvMessageConfig.type })
+        : messageConfig.messageContent || '';
 
+    csvDispatching.current = true;
     setShowCsvConfirm(false);
     setCsvSending(true);
     setCsvSendProgress({
@@ -361,11 +391,13 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       }));
 
       const contactResult = await processContacts(entries, {
+        dispatchSession: session,
         allowSearchByName: false, // CSV should only use phone numbers
         clearInput: false,
         selectContacts: false // We don't need to select them, just ensure they exist
       });
 
+      session.assertCurrent();
       if (contactResult.failed > 0) {
         showAlert({
           title: t('warning'),
@@ -400,6 +432,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           status: 'pending',
           error: null,
           sentAt: null,
+          csvMessageType: csvMessageConfig.type,
           messageContent: isRandomText
             ? selectRandomText(csvMessageConfig.content).selectedText
             : campaignMessageContent,
@@ -422,11 +455,13 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       });
 
       const campaignId = newCampaign.id;
+      session.assertCurrent();
       let sentCount = 0;
       let errorCount = 0;
 
       // Now send messages to valid contacts and update campaign
       for (let i = 0; i < contactResults.length; i++) {
+        session.assertCurrent();
         const contactResult = contactResults[i];
 
         if (!contactResult.contactId) {
@@ -475,6 +510,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           }));
 
         } catch (error) {
+          session.assertCurrent();
           debugLogger.error(`Failed to send to ${contactResult.contactId}:`, error);
 
           // Update contact result as failed
@@ -493,6 +529,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           }));
         }
 
+        session.assertCurrent();
         // Update campaign with current progress
         await campaignService.updateCampaign(campaignId, {
           contactResults: contactResults,
@@ -500,12 +537,14 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           failedCount: errorCount
         });
 
+        session.assertCurrent();
         // Add delay between messages to avoid rate limiting
         if (i < contactResults.length - 1) {
           await new Promise(resolve => setTimeout(resolve, 2000)); // 2 second delay
         }
       }
 
+      session.assertCurrent();
       // Update campaign status as completed
       await campaignService.updateCampaign(campaignId, {
         status: 'completed',
@@ -515,14 +554,15 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         contactResults: contactResults
       });
 
+      session.assertCurrent();
       showAlert({
         title: t('csvSendComplete'),
         message: t('csvSendResult', {
           total: csvData.length,
-          success: csvSendProgress.success,
-          failed: csvSendProgress.failed
+          success: sentCount,
+          failed: errorCount
         }),
-        type: csvSendProgress.failed === 0 ? 'success' : 'warning'
+        type: errorCount === 0 ? 'success' : 'warning'
       });
 
       // Call the completion callback to refresh campaign statistics and history
@@ -534,16 +574,18 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       debugLogger.error('CSV sending error:', error);
       showAlert({
         title: t('error'),
-        message: t('csvSendError'),
+        message: t(session.current() ? 'csvSendError' : 'bulkSessionChanged'),
         type: 'error'
       });
     } finally {
+      csvDispatching.current = false;
       setCsvSending(false);
       setCsvData([]);
     }
   }, [csvData, showAlert, t, processContacts, normalizePhoneNumber, getCsvMessageConfig, messageConfig, createCsvContact, sendWhatsAppMessage, onCampaignComplete]);
 
   const cancelCsvSend = useCallback(() => {
+    csvWaitingForSignInRef.current = false;
     setShowCsvConfirm(false);
     setCsvData([]);
   }, []);

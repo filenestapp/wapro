@@ -51,6 +51,9 @@ export interface DbMediaTag {
 }
 
 export interface CampaignContactRecord {
+  messageContent?: string;
+  placeholders?: Record<string, string>;
+  csvMessageType?: 'text' | 'random-text' | 'list' | 'event' | 'media';
   contactId: string;
   status: 'success' | 'failed' | 'pending' | 'sent';
   error?: string;
