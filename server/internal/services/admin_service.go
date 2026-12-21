@@ -315,20 +315,58 @@ func (s *AdminAuthService) GetAPIKey(ctx context.Context, currentUser *models.Ad
 	return &info, nil
 }
 
-func (s *AdminAuthService) CreateAPIKey(ctx context.Context, currentUser *models.AdminUser, currentAPIKey *models.AdminAPIKey, req CreateAdminAPIKeyRequest) (*CreateAdminAPIKeyResponse, error) {
+// AuthorizeAdminWrite checks the route grant again under the credential transaction.
+func AuthorizeAdminWrite(ctx context.Context, user *models.AdminUser, key *models.AdminAPIKey, permission string) func(*gorm.DB) error {
+	return func(tx *gorm.DB) error {
+		service := AdminAuthService{roleRepo: repositories.NewLockedAdminRoleRepository(tx)}
+		if key != nil {
+			allowed, err := service.CheckAPIKeyPermission(key, permission)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrInsufficientPerms
+			}
+			return nil
+		}
+		permissions, err := service.GetPermissionsForUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		for _, granted := range permissions {
+			if adminPermissionMatches(granted, permission) {
+				return nil
+			}
+		}
+		return ErrInsufficientPerms
+	}
+}
+
+func authorizeAPIKeyGrant(ctx context.Context, actor repositories.AdminWriteCredential, operation string, permissions []string) func(*gorm.DB) error {
+	checkRoute := AuthorizeAdminWrite(ctx, actor.User, actor.APIKey, operation)
+	return func(tx *gorm.DB) error {
+		if err := checkRoute(tx); err != nil {
+			return err
+		}
+		if len(permissions) == 0 {
+			return nil
+		}
+		service := AdminAuthService{roleRepo: repositories.NewLockedAdminRoleRepository(tx)}
+		if err := service.ensureCanGrantPermissions(ctx, actor.User, permissions); err != nil {
+			return err
+		}
+		return service.ensureAPIKeyCanGrantPermissions(actor.APIKey, permissions)
+	}
+}
+
+func (s *AdminAuthService) CreateAPIKey(ctx context.Context, actor repositories.AdminWriteCredential, req CreateAdminAPIKeyRequest) (*CreateAdminAPIKeyResponse, error) {
 	if s.apiKeyRepo == nil {
 		return nil, ErrInvalidAPIKey
 	}
-
+	currentUser := actor.User
 	permissions := normalizePermissions(req.Permissions)
 	if len(permissions) == 0 {
 		return nil, ErrInsufficientPerms
-	}
-	if err := s.ensureCanGrantPermissions(ctx, currentUser, permissions); err != nil {
-		return nil, err
-	}
-	if err := s.ensureAPIKeyCanGrantPermissions(currentAPIKey, permissions); err != nil {
-		return nil, err
 	}
 
 	tenantID := req.TenantID
@@ -338,7 +376,6 @@ func (s *AdminAuthService) CreateAPIKey(ctx context.Context, currentUser *models
 		}
 		tenantID = currentUser.TenantID
 	}
-
 	rawKey, err := generateAdminAPIKey()
 	if err != nil {
 		return nil, err
@@ -349,17 +386,16 @@ func (s *AdminAuthService) CreateAPIKey(ctx context.Context, currentUser *models
 	}
 
 	apiKey := &models.AdminAPIKey{
-		TenantID:    tenantID,
-		AdminUserID: currentUser.ID,
-		Name:        strings.TrimSpace(req.Name),
-		KeyHash:     hashAdminAPIKey(rawKey),
-		KeyPrefix:   keyPrefix(rawKey),
-		Permissions: string(permissionsJSON),
-		IsActive:    true,
-		ExpiresAt:   req.ExpiresAt,
-		CreatedBy:   &currentUser.ID,
+		TenantID: tenantID, AdminUserID: currentUser.ID, Name: strings.TrimSpace(req.Name),
+		KeyHash: hashAdminAPIKey(rawKey), KeyPrefix: keyPrefix(rawKey),
+		Permissions: string(permissionsJSON), IsActive: true, ExpiresAt: req.ExpiresAt, CreatedBy: &currentUser.ID,
 	}
-	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+	actor.Authorize = authorizeAPIKeyGrant(ctx, actor, "api_keys:create", permissions)
+	err = s.apiKeyRepo.WithAdminCredentialWrite(ctx, actor, tenantID, nil, func(tx *gorm.DB, _ *models.AdminAPIKey) error {
+		apiKey.ID = 0
+		return tx.Create(apiKey).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -367,57 +403,55 @@ func (s *AdminAuthService) CreateAPIKey(ctx context.Context, currentUser *models
 	if err != nil {
 		return nil, err
 	}
-
-	return &CreateAdminAPIKeyResponse{
-		APIKey: s.toAPIKeyInfo(created),
-		Key:    rawKey,
-	}, nil
+	return &CreateAdminAPIKeyResponse{APIKey: s.toAPIKeyInfo(created), Key: rawKey}, nil
 }
 
-func (s *AdminAuthService) UpdateAPIKey(ctx context.Context, currentUser *models.AdminUser, currentAPIKey *models.AdminAPIKey, id uint, req UpdateAdminAPIKeyRequest) (*AdminAPIKeyInfo, error) {
+func (s *AdminAuthService) UpdateAPIKey(ctx context.Context, actor repositories.AdminWriteCredential, id uint, req UpdateAdminAPIKeyRequest) (*AdminAPIKeyInfo, error) {
 	if s.apiKeyRepo == nil {
 		return nil, ErrInvalidAPIKey
 	}
-	apiKey, err := s.apiKeyRepo.FindByIDInScope(ctx, id, currentUser.TenantID, s.isSuperAdmin(currentUser))
+	user := actor.User
+	before, err := s.apiKeyRepo.FindByIDInScope(ctx, id, user.TenantID, s.isSuperAdmin(user))
 	if err != nil {
 		return nil, err
 	}
 
-	if req.Name != nil {
-		apiKey.Name = strings.TrimSpace(*req.Name)
-	}
+	var permissions []string
+	var encoded []byte
 	if req.Permissions != nil {
-		permissions := normalizePermissions(*req.Permissions)
+		permissions = normalizePermissions(*req.Permissions)
 		if len(permissions) == 0 {
 			return nil, ErrInsufficientPerms
 		}
-		if err := s.ensureCanGrantPermissions(ctx, currentUser, permissions); err != nil {
-			return nil, err
-		}
-		if err := s.ensureAPIKeyCanGrantPermissions(currentAPIKey, permissions); err != nil {
-			return nil, err
-		}
-		permissionsJSON, err := json.Marshal(permissions)
+		encoded, err = json.Marshal(permissions)
 		if err != nil {
 			return nil, err
 		}
-		apiKey.Permissions = string(permissionsJSON)
 	}
-	if req.Permissions == nil {
-		if err := s.ensureAPIKeyCanManageAPIKey(currentAPIKey, apiKey); err != nil {
-			return nil, err
-		}
-	}
-	if req.IsActive != nil {
-		apiKey.IsActive = *req.IsActive
-	}
-	applyAPIKeyExpirationUpdate(apiKey, req)
-	apiKey.UpdatedBy = &currentUser.ID
 
-	if err := s.apiKeyRepo.Update(ctx, apiKey); err != nil {
+	actor.Authorize = authorizeAPIKeyGrant(ctx, actor, "api_keys:update", permissions)
+	err = s.apiKeyRepo.WithAdminCredentialWrite(ctx, actor, nil, before, func(tx *gorm.DB, key *models.AdminAPIKey) error {
+		if req.Name != nil {
+			key.Name = strings.TrimSpace(*req.Name)
+		}
+		if req.Permissions == nil {
+			if err := s.ensureAPIKeyCanManageAPIKey(actor.APIKey, key); err != nil {
+				return err
+			}
+		} else {
+			key.Permissions = string(encoded)
+		}
+		if req.IsActive != nil {
+			key.IsActive = *req.IsActive
+		}
+		applyAPIKeyExpirationUpdate(key, req)
+		key.UpdatedBy = &user.ID
+		return tx.Model(key).Select("name", "permissions", "is_active", "expires_at", "updated_by", "updated_at").Updates(key).Error
+	})
+	if err != nil {
 		return nil, err
 	}
-	updated, err := s.apiKeyRepo.FindByIDInScope(ctx, apiKey.ID, currentUser.TenantID, s.isSuperAdmin(currentUser))
+	updated, err := s.apiKeyRepo.FindByIDInScope(ctx, id, user.TenantID, s.isSuperAdmin(user))
 	if err != nil {
 		return nil, err
 	}
@@ -425,14 +459,19 @@ func (s *AdminAuthService) UpdateAPIKey(ctx context.Context, currentUser *models
 	return &info, nil
 }
 
-func (s *AdminAuthService) DeleteAPIKey(ctx context.Context, currentUser *models.AdminUser, id uint) error {
+func (s *AdminAuthService) DeleteAPIKey(ctx context.Context, actor repositories.AdminWriteCredential, id uint) error {
 	if s.apiKeyRepo == nil {
 		return ErrInvalidAPIKey
 	}
-	if _, err := s.apiKeyRepo.FindByIDInScope(ctx, id, currentUser.TenantID, s.isSuperAdmin(currentUser)); err != nil {
+	user := actor.User
+	before, err := s.apiKeyRepo.FindByIDInScope(ctx, id, user.TenantID, s.isSuperAdmin(user))
+	if err != nil {
 		return err
 	}
-	return s.apiKeyRepo.Deactivate(ctx, id, currentUser.ID)
+	actor.Authorize = AuthorizeAdminWrite(ctx, user, actor.APIKey, "api_keys:delete")
+	return s.apiKeyRepo.WithAdminCredentialWrite(ctx, actor, nil, before, func(tx *gorm.DB, key *models.AdminAPIKey) error {
+		return tx.Model(key).Updates(map[string]any{"is_active": false, "updated_by": user.ID}).Error
+	})
 }
 
 func applyAPIKeyExpirationUpdate(apiKey *models.AdminAPIKey, req UpdateAdminAPIKeyRequest) {
@@ -524,28 +563,19 @@ func (s *AdminAuthService) UpdateUser(ctx context.Context, id uint, req UpdateUs
 	return s.toUserInfoPtr(user), nil
 }
 
-// ChangePassword changes user password
-func (s *AdminAuthService) ChangePassword(ctx context.Context, userID uint, req ChangePasswordRequest) error {
-	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrUserNotFound
-		}
-		return err
+// ChangePassword verifies and replaces the password of the authenticated administrator.
+func (s *AdminAuthService) ChangePassword(ctx context.Context, actor repositories.AdminWriteCredential, req ChangePasswordRequest) error {
+	if actor.APIKey != nil || actor.SessionToken == "" {
+		return ErrInvalidSession
 	}
-
-	// Verify current password
+	user := *actor.User
 	if !user.CheckPassword(req.CurrentPassword) {
 		return ErrInvalidCredentials
 	}
-
-	previousHash := user.PasswordHash
-	// Set new password
 	if err := user.SetPassword(req.NewPassword); err != nil {
 		return err
 	}
-
-	return s.userRepo.ReplacePassword(ctx, user.ID, previousHash, user.PasswordHash)
+	return s.userRepo.ReplaceAuthenticatedPassword(ctx, actor, user.PasswordHash)
 }
 
 // ListUsers lists all users with pagination

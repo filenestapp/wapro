@@ -38,7 +38,7 @@ func TestVerifiedSeatAllowance(t *testing.T) {
 			if err != nil || snapshot.SeatLimit != 3 || snapshot.SeatsUsed != 1 || snapshot.EmailVerificationRequired != tc.blocked {
 				t.Fatalf("incorrect informational snapshot: %+v, %v", snapshot, err)
 			}
-			_, err = f.svc.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: "2000@c.us"})
+			_, err = f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: "2000@c.us"})
 			if tc.blocked {
 				if !errors.Is(err, ErrSeatLimitReached) {
 					t.Fatalf("second seat must be refused, got %v", err)
@@ -67,17 +67,17 @@ func testFirstClaimDuringBillingFailure(t *testing.T, verified bool) {
 	f.svc.SetRequireVerifiedEmail(true)
 	f.svc.SetBillingService(WithVerifiedEmailEntitlements(failingSnapshotBilling{}, f.svc))
 	req := BindWhatsAppRequest{ExternalID: "1000@c.us"}
-	if _, err := f.svc.BindWhatsAppAccount(ctx, owner.ID, req); err != nil {
+	if _, err := f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, req); err != nil {
 		t.Fatalf("first Free seat: %v", err)
 	}
 	req.DisplayName = "Rebound"
-	if _, err := f.svc.BindWhatsAppAccount(ctx, owner.ID, req); err != nil {
+	if _, err := f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, req); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	if f.users.users[owner.ID].DisplayName != "Rebound" {
 		t.Fatal("profile not refreshed")
 	}
-	_, err := f.svc.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: "2000@c.us"})
+	_, err := f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: "2000@c.us"})
 	if !errors.Is(err, ErrSeatLimitReached) || len(f.users.users) != 1 {
 		t.Fatalf("unexpected second seat: %v", err)
 	}
@@ -91,6 +91,9 @@ func (r *multiSeatUserRepo) WithWhatsAppSeatLock(ctx context.Context, expected *
 	current, err := r.FindByID(ctx, expected.ID)
 	if err != nil {
 		return err
+	}
+	if current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
+		return repositories.ErrStaleUserCredential
 	}
 	return allocate(r, current, owner != nil && owner.EmailVerified)
 }
@@ -113,13 +116,28 @@ func TestVerifiedSeatRechecksOwnerAndKeepsExistingSeats(t *testing.T) {
 	f.svc.SetBillingService(seatTestPlan{})
 	for _, email := range []string{owner.Email, ""} {
 		f.users.users[owner.ID].Email = email
-		_, err := f.svc.BindWhatsAppAccount(ctx, member.ID, BindWhatsAppRequest{ExternalID: "3000@c.us"})
+		_, err := f.svc.BindAuthenticatedWhatsAppAccount(ctx, member, BindWhatsAppRequest{ExternalID: "3000@c.us"})
 		if !errors.Is(err, ErrSeatLimitReached) {
 			t.Fatalf("new seat should be blocked for unverified or missing owner: %v", err)
 		}
 	}
-	_, err := f.svc.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: member.ExternalID, DisplayName: "Existing"})
+	_, err := f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: member.ExternalID, DisplayName: "Existing"})
 	if err != nil || len(f.users.users) != 2 || f.users.users[member.ID].DisplayName != "Existing" {
 		t.Fatalf("existing seat refresh over the Free allowance failed: %v", err)
 	}
+}
+
+func (r *multiSeatUserRepo) MoveAuthenticatedUser(ctx context.Context, expected *models.User, tenantID uint, _ int) (*models.User, error) {
+	current, err := r.FindByID(ctx, expected.ID)
+	if err != nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
+		return nil, repositories.ErrStaleUserCredential
+	}
+	if current.TenantID != tenantID {
+		if models.IsAccountOwner(current) {
+			return nil, repositories.ErrOwnerMove
+		}
+		current.TenantID = tenantID
+		current.CredentialVersion++
+	}
+	return current, r.Update(ctx, current)
 }

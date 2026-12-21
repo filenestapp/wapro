@@ -16,6 +16,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
 
 // Issue #64: the user editor writes only the columns it changes, a new email address loses the
@@ -64,6 +65,7 @@ func userEditor(t *testing.T, admin *models.AdminUser, initial *sqlmock.Rows) (*
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	h := NewAdminUsersHandler(db, i18n.NewManager("en"))
+	h.authorizeWrite = func(*gorm.DB, repositories.AdminWriteCredential) error { return nil }
 	setAdmin := func(c *gin.Context) {
 		c.Set(string(middleware.AdminUserContextKey), admin)
 		c.Next()
@@ -84,8 +86,11 @@ func expectEmailUniqueness(mock sqlmock.Sqlmock) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 }
 
-func expectLockedUser(mock sqlmock.Sqlmock, rows *sqlmock.Rows) {
+func expectLockedUser(mock sqlmock.Sqlmock, rows *sqlmock.Rows, mailboxLocks int) {
 	mock.ExpectBegin()
+	for range mailboxLocks {
+		mock.ExpectExec("INSERT INTO .account_email_budgets.").WillReturnResult(sqlmock.NewResult(0, 1))
+	}
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT * FROM `users` WHERE id = ? AND tenant_id = ? LIMIT ? FOR UPDATE")).
 		WithArgs(7, 3, 1).WillReturnRows(rows)
 }
@@ -95,9 +100,9 @@ const scopedUserWhere = " WHERE id = ? AND tenant_id = ?"
 func TestUserUpdateNewEmailClearsVerification(t *testing.T) {
 	tenant := uint(3)
 	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
-	expectLockedUser(mock, memberRow())
+	expectLockedUser(mock, memberRow(), 2)
 	expectEmailUniqueness(mock)
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `credential_version`=credential_version + 1,`email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
 		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM `email_verification_codes` WHERE purpose = \\? AND email LIKE \\?").
@@ -113,7 +118,7 @@ func TestUserUpdateRefusesAConcurrentEmailChange(t *testing.T) {
 	tenant := uint(3)
 	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
 	// Another edit changed the address (to one MySQL's collation would call equal).
-	expectLockedUser(mock, editorRow(3, "owner", "ówner@wapro.test", "Owner"))
+	expectLockedUser(mock, editorRow(3, "owner", "ówner@wapro.test", "Owner"), 1)
 	mock.ExpectRollback()
 	if w := send(r, http.MethodPut, `{"email":"Owner@WAPro.test"}`); w.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d %s", w.Code, w.Body.String())
@@ -125,7 +130,7 @@ func TestUserUpdateWritesOnlyChangedColumns(t *testing.T) {
 	// email_verified column is not written back from the stale snapshot.
 	tenant := uint(3)
 	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
-	expectLockedUser(mock, ownerRow())
+	expectLockedUser(mock, ownerRow(), 1)
 	expectEmailUniqueness(mock)
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `display_name`=?,`email`=?,`updated_at`=?"+scopedUserWhere)).
 		WithArgs("Renamed", "Owner@WAPro.test", sqlmock.AnyArg(), 7, 3).
@@ -146,7 +151,11 @@ func TestUserEditorCannotRemoveTheAccountOwner(t *testing.T) {
 			"move":   {http.MethodPut, `{"tenantId":8}`},
 		} {
 			r, mock := userEditor(t, actor, ownerRow())
-			expectLockedUser(mock, ownerRow())
+			locks := 0
+			if tc.method == http.MethodDelete {
+				locks = 1
+			}
+			expectLockedUser(mock, ownerRow(), locks)
 			mock.ExpectRollback()
 			if w := send(r, tc.method, tc.body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountOwnerProtected.Error()) {
 				t.Fatalf("%s: expected owner protection, got %d %s", name, w.Code, w.Body.String())
@@ -177,7 +186,11 @@ func TestUserEditorRejectsStaleSnapshots(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, mock := userEditor(t, tc.admin, memberRow())
-			expectLockedUser(mock, tc.locked)
+			locks := 0
+			if tc.method == http.MethodDelete {
+				locks = 1
+			}
+			expectLockedUser(mock, tc.locked, locks)
 			mock.ExpectRollback()
 			w := send(r, tc.method, tc.body)
 			if w.Code != http.StatusConflict || w.Body.String() != `{"code":409,"data":null,"message":"The user changed while saving. Reload and try again"}` {
@@ -210,7 +223,11 @@ func TestUserEditorScopedWrites(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, mock := userEditor(t, tc.admin, tc.row())
-			expectLockedUser(mock, tc.row())
+			locks := 0
+			if tc.body == "" {
+				locks = 1
+			}
+			expectLockedUser(mock, tc.row(), locks)
 			if tc.column == "tenant_id" {
 				expectDestinationTenant(mock)
 			}
@@ -220,7 +237,11 @@ func TestUserEditorScopedWrites(t *testing.T) {
 				mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `users`"+scopedUserWhere)).
 					WithArgs(7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
 			} else {
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `"+tc.column+"`=?,`updated_at`=?"+scopedUserWhere)).
+				columns := ""
+				if tc.column != "display_name" {
+					columns = "`credential_version`=credential_version + 1,"
+				}
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET "+columns+"`"+tc.column+"`=?,`updated_at`=?"+scopedUserWhere)).
 					WithArgs(tc.value, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			mock.ExpectCommit()
@@ -272,7 +293,11 @@ func TestUserUpdateValidationUnderLock(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, mock := userEditor(t, tc.admin, memberRow())
-			expectLockedUser(mock, memberRow())
+			locks := 0
+			if strings.Contains(tc.body, `"email"`) {
+				locks = 2
+			}
+			expectLockedUser(mock, memberRow(), locks)
 			if tc.query != "" {
 				mock.ExpectQuery(regexp.QuoteMeta(tc.query)).WillReturnRows(tc.rows)
 			}
@@ -287,7 +312,7 @@ func TestUserUpdateValidationUnderLock(t *testing.T) {
 func TestUserEditorNoOpStillChecksSnapshot(t *testing.T) {
 	tenant := uint(3)
 	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
-	expectLockedUser(mock, memberRow())
+	expectLockedUser(mock, memberRow(), 0)
 	mock.ExpectCommit()
 	if w := send(r, http.MethodPut, `{"role":"member"}`); w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %s", w.Code, w.Body.String())
@@ -299,7 +324,11 @@ func TestUserEditorZeroRowsAffected(t *testing.T) {
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
-			expectLockedUser(mock, memberRow())
+			locks := 0
+			if method == http.MethodDelete {
+				locks = 1
+			}
+			expectLockedUser(mock, memberRow(), locks)
 			body := ""
 			if method == http.MethodPut {
 				body = `{"role":"admin"}`
@@ -319,9 +348,9 @@ func TestUserUpdateRollsBackWhenRevocationFails(t *testing.T) {
 	t.Chdir(t.TempDir())
 	tenant := uint(3)
 	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
-	expectLockedUser(mock, memberRow())
+	expectLockedUser(mock, memberRow(), 2)
 	expectEmailUniqueness(mock)
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `credential_version`=credential_version + 1,`email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
 		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `email_verification_codes` WHERE purpose = ? AND email LIKE ?")).
 		WithArgs("verify_email", "acct:3:7:%").WillReturnError(errors.New("synthetic revocation failure"))
@@ -342,7 +371,11 @@ func TestUserEditorRequiresMailboxProof(t *testing.T) {
 		{ownerRow, `{"password":"replacement"}`},
 	} {
 		r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, tc.initial())
-		expectLockedUser(mock, tc.initial())
+		locks := 0
+		if strings.Contains(tc.body, `"email"`) {
+			locks = 2
+		}
+		expectLockedUser(mock, tc.initial(), locks)
 		mock.ExpectRollback()
 		if w := send(r, http.MethodPut, tc.body); w.Code != 409 {
 			t.Fatalf("expected 409, got %d", w.Code)

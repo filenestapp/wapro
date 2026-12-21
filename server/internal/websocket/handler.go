@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,7 @@ type Handler struct {
 	hub                  *Hub
 	ginEngine            *gin.Engine
 	auth                 *services.AuthService
-	pendingRequests      map[string]chan *Message
+	pendingRequests      map[string]*pendingResponse
 	pendingRequestsMu    sync.RWMutex
 	userOnlineListener   UserOnlineListener
 	userOnlineListenerMu sync.RWMutex
@@ -52,7 +53,7 @@ func NewHandler(auth *services.AuthService, ginEngine *gin.Engine) *Handler {
 		hub:             hub,
 		ginEngine:       ginEngine,
 		auth:            auth,
-		pendingRequests: make(map[string]chan *Message),
+		pendingRequests: make(map[string]*pendingResponse),
 	}
 }
 
@@ -143,13 +144,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 	userIDStr := fmt.Sprintf("%d", user.ID)
 	tenantID, _ := c.Get(string(middleware.TenantContextKey))
 
-	token := c.GetHeader("Authorization")
-	if token != "" && strings.HasPrefix(token, "Bearer ") {
-		token = token[7:]
-	}
-	if token == "" {
-		token = c.Query("token")
-	}
+	token := middleware.RequestAuthToken(c)
 
 	conn, err := Upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -167,6 +162,11 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 
 	client := NewClient(h.hub, conn, userIDStr, clientConfig)
 	client.SetMetadata("tenantID", tenantID)
+	client.SetMetadata("upgradePrincipal", models.User{
+		BaseModel: models.BaseModel{ID: user.ID}, TenantID: user.TenantID,
+		CredentialVersion: user.CredentialVersion, ExternalID: user.ExternalID, Phone: user.Phone,
+	})
+	client.credentialValid = h.socketCredentialValid
 	// Bridged HTTP requests inherit the upgrade request's client IP, so per-IP rate limits apply
 	// per WebSocket client instead of to one shared empty-IP bucket.
 	client.SetMetadata("clientIP", c.ClientIP())
@@ -246,16 +246,9 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	log.Printf("[WebSocket] Received: %s %s (starting async processing)", loggableAction(msg.Action), msg.ID)
 
-	// Check if this is a response to a pending HTTP request
 	if msg.Type == "response" {
-		h.pendingRequestsMu.RLock()
-		if responseChan, exists := h.pendingRequests[msg.ID]; exists {
-			h.pendingRequestsMu.RUnlock()
-			log.Printf("[WebSocket] Routing response to pending request: %s", msg.ID)
-			responseChan <- msg
-			return
-		}
-		h.pendingRequestsMu.RUnlock()
+		h.deliverPendingResponse(client, msg)
+		return
 	}
 
 	response := h.routeToHTTPHandler(client, msg)
@@ -497,18 +490,8 @@ func (h *Handler) SendEventToUserAndWait(userID, event string, data map[string]i
 	log.Printf("[WebSocket] Sending event to user %s: %s", userID, event)
 
 	requestID := fmt.Sprintf("event_%d_%s", time.Now().UnixNano(), userID)
-	responseChan := make(chan *Message, 1)
-
-	h.pendingRequestsMu.Lock()
-	h.pendingRequests[requestID] = responseChan
-	h.pendingRequestsMu.Unlock()
-
-	defer func() {
-		h.pendingRequestsMu.Lock()
-		delete(h.pendingRequests, requestID)
-		h.pendingRequestsMu.Unlock()
-		close(responseChan)
-	}()
+	pending := &pendingResponse{userID: userID, response: make(chan *Message, 1)}
+	defer h.registerPendingResponse(requestID, pending)()
 
 	payload := make(map[string]interface{}, len(data)+1)
 	for k, v := range data {
@@ -529,7 +512,7 @@ func (h *Handler) SendEventToUserAndWait(userID, event string, data map[string]i
 	defer cancel()
 
 	select {
-	case response := <-responseChan:
+	case response := <-pending.response:
 		log.Printf("[WebSocket] Event response received: %s", requestID)
 		if response.Success {
 			return response.Data, nil
@@ -581,69 +564,59 @@ func (h *Handler) GetPendingMessages(c *gin.Context) {
 // - params: request parameters
 //
 // Returns the response data from the extension, or error if timeout/failure
-func (h *Handler) SendRequestToUserAndWait(userID string, action string, params map[string]interface{}) (interface{}, error) {
-	log.Printf("[WebSocket] Sending request to user %s: %s", userID, action)
+func (h *Handler) SendRequestToUserAndWait(userID string, _ string, params map[string]interface{}) (interface{}, error) {
+	return h.sendWhatsAppCommand(context.Background(), userID, nil, params)
+}
 
-	// Generate request ID for response correlation
+// SendWhatsAppCommandForUser requires the connection to match the original principal.
+func (h *Handler) SendWhatsAppCommandForUser(ctx context.Context, user *models.User, params map[string]interface{}) (interface{}, error) {
+	return h.sendWhatsAppCommand(ctx, strconv.FormatUint(uint64(user.ID), 10), user, params)
+}
+
+func (h *Handler) sendWhatsAppCommand(ctx context.Context, userID string, expected *models.User, params map[string]interface{}) (interface{}, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
 	requestID := fmt.Sprintf("http_%d_%s", time.Now().UnixNano(), userID)
-
-	// Create response channel for this request
-	responseChan := make(chan *Message, 1)
-
-	// Register the pending request
-	h.pendingRequestsMu.Lock()
-	h.pendingRequests[requestID] = responseChan
-	h.pendingRequestsMu.Unlock()
-
-	// Clean up the channel when done
-	defer func() {
-		h.pendingRequestsMu.Lock()
-		delete(h.pendingRequests, requestID)
-		h.pendingRequestsMu.Unlock()
-		close(responseChan)
-	}()
-
-	// Add request ID to params for response correlation
-	paramsWithID := make(map[string]interface{})
+	payload := make(map[string]interface{}, len(params)+1)
 	for k, v := range params {
-		paramsWithID[k] = v
+		payload[k] = v
 	}
-	paramsWithID["requestId"] = requestID
-
-	// Create WebSocket event message (type: 'event' triggers frontend event handlers)
-	// Use event name 'whatsapp.cmd' which maps to the registered handler
-	msg := NewEvent("whatsapp.cmd", paramsWithID)
-
-	// Convert message to JSON
-	data, err := msg.ToJSON()
+	payload["requestId"] = requestID
+	data, err := NewEvent("whatsapp.cmd", payload).ToJSON()
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	// 只发送到该用户最新的一个活跃连接：sendTextMessage 是“只能执行一次”的
-	// 指令，广播到同一账号的多个扩展连接会造成重复发送。
-	if !h.hub.SendToUserNewest(userID, data) {
-		return nil, fmt.Errorf("WhatsApp extension is not connected for user %s", userID)
-	}
-
-	log.Printf("[WebSocket] Event sent: whatsapp.cmd (id: %s)", requestID)
-
-	// Wait for response with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	select {
-	case response := <-responseChan:
-		log.Printf("[WebSocket] Response received: %s", requestID)
-		if response.Success {
-			return response.Data, nil
-		} else {
-			return nil, fmt.Errorf("extension error: %s", response.Error)
+	clients := h.hub.GetUserClients(userID)
+	for i := len(clients) - 1; i >= 0; i-- {
+		client := clients[i]
+		user := h.currentSocketUser(ctx, client)
+		if user == nil || (expected != nil && !sameSocketCredential(expected, user)) {
+			continue
 		}
-	case <-ctx.Done():
-		log.Printf("[WebSocket] Request timeout: %s", requestID)
-		return nil, fmt.Errorf("request timeout after 30 seconds")
+		pending := &pendingResponse{userID: userID, user: user, client: client, response: make(chan *Message, 1)}
+		remove := h.registerPendingResponse(requestID, pending)
+		if !client.trySend(data) {
+			remove()
+			continue
+		}
+		defer remove()
+		select {
+		case response := <-pending.response:
+			current := h.currentSocketUser(ctx, client)
+			if current == nil || !sameSocketCredential(user, current) {
+				return nil, services.ErrInvalidToken
+			}
+			if !response.Success {
+				return nil, fmt.Errorf("extension error: %s", response.Error)
+			}
+			return response.Data, nil
+		case <-ctx.Done():
+			return nil, fmt.Errorf("request timeout after 30 seconds: %w", ctx.Err())
+		}
 	}
+	return nil, fmt.Errorf("WhatsApp extension is not connected for user %s", userID)
 }
 
 // SendWhatsAppCommandToUser sends a WhatsApp command to a specific user via WebSocket
@@ -713,7 +686,6 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	}
 
 	// Construct WebSocket request for bidirectional communication
-	action := "POST:/whatsapp/cmd"
 	params := map[string]interface{}{
 		"namespace": request.Namespace,
 		"function":  request.Function,
@@ -742,7 +714,7 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		request.UserID, len(userClients))
 
 	// Send request and wait for response (bidirectional flow)
-	result, err := h.SendRequestToUserAndWait(request.UserID, action, params)
+	result, err := h.SendWhatsAppCommandForUser(c.Request.Context(), adminUser, params)
 	if err != nil {
 		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d): %v",
 			request.UserID, adminUser.ID, err)

@@ -11,6 +11,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -73,7 +74,7 @@ func (h *AdminAPIKeyHandler) Get(c *gin.Context) {
 }
 
 func (h *AdminAPIKeyHandler) Create(c *gin.Context) {
-	currentUser, exists := middleware.GetAdminUser(c)
+	_, exists := middleware.GetAdminUser(c)
 	if !exists {
 		response.UnauthorizedError(c, h.t(c, "error.auth.required"))
 		return
@@ -85,8 +86,7 @@ func (h *AdminAPIKeyHandler) Create(c *gin.Context) {
 		return
 	}
 
-	currentAPIKey, _ := middleware.GetAdminAPIKey(c)
-	result, err := h.adminService.CreateAPIKey(c.Request.Context(), currentUser, currentAPIKey, req)
+	result, err := h.adminService.CreateAPIKey(c.Request.Context(), adminWriteCredential(c, ""), req)
 	if err != nil {
 		h.handleAPIKeyError(c, err)
 		return
@@ -96,7 +96,7 @@ func (h *AdminAPIKeyHandler) Create(c *gin.Context) {
 }
 
 func (h *AdminAPIKeyHandler) Update(c *gin.Context) {
-	currentUser, exists := middleware.GetAdminUser(c)
+	_, exists := middleware.GetAdminUser(c)
 	if !exists {
 		response.UnauthorizedError(c, h.t(c, "error.auth.required"))
 		return
@@ -113,8 +113,7 @@ func (h *AdminAPIKeyHandler) Update(c *gin.Context) {
 		return
 	}
 
-	currentAPIKey, _ := middleware.GetAdminAPIKey(c)
-	apiKey, err := h.adminService.UpdateAPIKey(c.Request.Context(), currentUser, currentAPIKey, id, req)
+	apiKey, err := h.adminService.UpdateAPIKey(c.Request.Context(), adminWriteCredential(c, ""), id, req)
 	if err != nil {
 		h.handleAPIKeyError(c, err)
 		return
@@ -124,7 +123,7 @@ func (h *AdminAPIKeyHandler) Update(c *gin.Context) {
 }
 
 func (h *AdminAPIKeyHandler) Delete(c *gin.Context) {
-	currentUser, exists := middleware.GetAdminUser(c)
+	_, exists := middleware.GetAdminUser(c)
 	if !exists {
 		response.UnauthorizedError(c, h.t(c, "error.auth.required"))
 		return
@@ -135,7 +134,7 @@ func (h *AdminAPIKeyHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.adminService.DeleteAPIKey(c.Request.Context(), currentUser, id); err != nil {
+	if err := h.adminService.DeleteAPIKey(c.Request.Context(), adminWriteCredential(c, ""), id); err != nil {
 		h.handleAPIKeyError(c, err)
 		return
 	}
@@ -154,6 +153,8 @@ func (h *AdminAPIKeyHandler) parseID(c *gin.Context) (uint, bool) {
 
 func (h *AdminAPIKeyHandler) handleAPIKeyError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, repositories.ErrLinkIdentityChanged):
+		response.Error(c, http.StatusConflict, http.StatusConflict, "Credentials changed. Refresh and try again.")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.NotFoundError(c, "API key not found")
 	case errors.Is(err, services.ErrInsufficientPerms):

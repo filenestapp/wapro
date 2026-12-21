@@ -61,45 +61,80 @@ var ErrProtectedAdminIdentity = errors.New("linked administrator identity is pro
 
 // ApplyAdminEdit prevents a concurrent profile save from restoring an old
 // mailbox or password after ownership changes. A nil replacement is deletion.
-func (r *AdminUserRepository) ApplyAdminEdit(ctx context.Context, before models.AdminUser, next *models.AdminUser) error {
+func (r *AdminUserRepository) ApplyAdminEdit(ctx context.Context, before models.AdminUser, next *models.AdminUser, actors ...AdminWriteCredential) error {
 	before.Tenant = nil
-	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Transaction(func(tx *gorm.DB) error {
-		lock := clause.Locking{Strength: "UPDATE"}
-		identityChange := next == nil || next.Email != before.Email || next.Username != before.Username ||
-			next.PasswordHash != before.PasswordHash || !reflect.DeepEqual(next.TenantID, before.TenantID) ||
-			next.IsSuperAdmin != before.IsSuperAdmin || next.Role != before.Role || next.IsActive != before.IsActive
-		if identityChange && before.TenantID != nil && *before.TenantID != 0 {
-			owner, err := findAccountOwner(tx.Clauses(lock), *before.TenantID)
+	db := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
+	return retryOnDeadlock(func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			lock := clause.Locking{Strength: "UPDATE"}
+			if err := lockAdminMailboxes(tx, &before, next); err != nil {
+				return err
+			}
+			identityChange := next == nil || !sameAdminCredential(next, &before)
+			var tenantIDs []uint
+			for _, admin := range []*models.AdminUser{&before, next} {
+				if admin != nil && admin.TenantID != nil && *admin.TenantID != 0 {
+					tenantIDs = append(tenantIDs, *admin.TenantID)
+				}
+			}
+			if identityChange && len(tenantIDs) != 0 {
+				var users []uint
+				if err := tx.Model(&models.User{}).Clauses(lock).Where("tenant_id IN ?", tenantIDs).
+					Order("id").Pluck("id", &users).Error; err != nil {
+					return err
+				}
+				var tenants []models.Tenant
+				if err := tx.Clauses(lock).Select("id", "admin_user_id").Where("id IN ?", tenantIDs).
+					Order("id").Find(&tenants).Error; err != nil {
+					return err
+				}
+				for _, tenant := range tenants {
+					if tenant.AdminUserID != nil && *tenant.AdminUserID == before.ID {
+						return errors.Join(ErrProtectedAdminIdentity, ErrLinkIdentityChanged)
+					}
+					owner, err := findAccountOwner(tx, tenant.ID)
+					if err != nil {
+						return err
+					}
+					if owner != nil && (adminMatchesOwner(&before, owner, tenant.ID) || adminMatchesOwner(next, owner, tenant.ID)) {
+						return errors.Join(ErrProtectedAdminIdentity, ErrLinkIdentityChanged)
+					}
+				}
+			}
+
+			ids := []uint{before.ID}
+			for _, actor := range actors {
+				ids = append(ids, actor.originalAdmin().ID)
+			}
+			admins, err := lockAdminUsers(tx, ids)
 			if err != nil {
 				return err
 			}
-			if owner != nil {
-				var tenant models.Tenant
-				if err := tx.Clauses(lock).Select("id", "admin_user_id").Where("id = ?", *before.TenantID).Take(&tenant).Error; err != nil {
+			current := admins[before.ID]
+			if current == nil || !sameAdminCredential(current, &before) || current.DisplayName != before.DisplayName {
+				return ErrLinkIdentityChanged
+			}
+			for _, actor := range actors {
+				if err := actor.validateProof(tx, admins); err != nil {
 					return err
 				}
-				if (tenant.AdminUserID != nil && *tenant.AdminUserID == before.ID) ||
-					sameEmail(before.Email, owner.Email) || sameEmail(before.Username, owner.Email) ||
-					(next != nil && (sameEmail(next.Email, owner.Email) || sameEmail(next.Username, owner.Email))) {
-					return errors.Join(ErrProtectedAdminIdentity, ErrLinkIdentityChanged)
+			}
+			if identityChange {
+				if err := revokeAdminCredentials(tx, []uint{before.ID}); err != nil {
+					return err
 				}
 			}
-		}
-		var current models.AdminUser
-		if err := tx.Clauses(lock).Where("id = ?", before.ID).Take(&current).Error; err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(current, before) {
-			return ErrLinkIdentityChanged
-		}
-		if next == nil {
-			return tx.Delete(&current).Error
-		}
-		if next.ID != current.ID {
-			return ErrLinkIdentityChanged
-		}
-		return tx.Model(&current).Select("username", "email", "password_hash", "display_name", "tenant_id", "role", "is_active", "is_super_admin", "updated_by").Updates(next).Error
+			if next == nil {
+				return tx.Delete(current).Error
+			}
+			return tx.Model(current).Select("username", "email", "password_hash", "display_name", "tenant_id", "role", "is_active", "is_super_admin", "updated_by").Updates(next).Error
+		})
 	})
+}
+
+func adminMatchesOwner(admin *models.AdminUser, owner *models.User, tenantID uint) bool {
+	return admin != nil && admin.TenantID != nil && *admin.TenantID == tenantID &&
+		(sameEmail(admin.Email, owner.Email) || sameEmail(admin.Username, owner.Email))
 }
 
 // A self-service password change must still match the checked password.
@@ -154,7 +189,8 @@ func (r *AdminUserRepository) UpdateLastLogin(ctx context.Context, id uint) erro
 
 // Admin Role Repository
 type AdminRoleRepository struct {
-	db *gorm.DB
+	db        *gorm.DB
+	lockReads bool
 }
 
 func NewAdminRoleRepository(db *gorm.DB) *AdminRoleRepository {
@@ -176,11 +212,20 @@ func (r *AdminRoleRepository) FindByID(ctx context.Context, id uint) (*models.Ad
 	return &role, err
 }
 
+// NewLockedAdminRoleRepository uses current role grants in a credential transaction.
+func NewLockedAdminRoleRepository(tx *gorm.DB) *AdminRoleRepository {
+	return &AdminRoleRepository{db: tx, lockReads: true}
+}
+
 // FindByNameInScope finds a role by name within tenant scope, falling back to global roles.
 func (r *AdminRoleRepository) FindByNameInScope(ctx context.Context, name string, tenantID *uint) (*models.AdminRole, error) {
+	db := r.db.WithContext(ctx)
+	if r.lockReads {
+		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
 	if tenantID != nil {
 		var scopedRole models.AdminRole
-		err := r.db.WithContext(ctx).
+		err := db.
 			Preload("Tenant").
 			Where("name = ? AND tenant_id = ? AND is_active = ?", name, *tenantID, true).
 			First(&scopedRole).Error
@@ -193,7 +238,7 @@ func (r *AdminRoleRepository) FindByNameInScope(ctx context.Context, name string
 	}
 
 	var globalRole models.AdminRole
-	err := r.db.WithContext(ctx).
+	err := db.
 		Preload("Tenant").
 		Where("name = ? AND tenant_id IS NULL AND is_active = ?", name, true).
 		First(&globalRole).Error

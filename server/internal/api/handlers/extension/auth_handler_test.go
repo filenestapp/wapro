@@ -66,31 +66,28 @@ func (joinTenantFixture) FindByCode(context.Context, string) (*models.Tenant, er
 	return &models.Tenant{BaseModel: models.BaseModel{ID: 2}, IsActive: true}, nil
 }
 
-type joinUserFixture struct{ repositories.UserRepository }
-
-func (joinUserFixture) FindByID(context.Context, uint) (*models.User, error) {
-	return &models.User{BaseModel: models.BaseModel{ID: 7}, TenantID: 1, Status: "active", ExternalID: "7@c.us", CredentialVersion: 3}, nil
-}
-
-type fullDestination struct {
-	repositories.AuthIdentityRepository
+type joinUserFixture struct {
+	repositories.UserRepository
 	t *testing.T
 }
 
-func (f fullDestination) MoveUserToTenant(_ context.Context, id, from, to uint, policy *repositories.SeatMovePolicy) (bool, error) {
-	if id != 7 || from != 1 || to != 2 || policy == nil || policy.VerifiedLimit != 1 || policy.CredentialVersion != 3 {
-		f.t.Fatal("wrong allocation policy")
+func (joinUserFixture) FindByID(context.Context, uint) (*models.User, error) {
+	return &models.User{BaseModel: models.BaseModel{ID: 7}, TenantID: 1, CredentialVersion: 3}, nil
+}
+
+func (f joinUserFixture) MoveAuthenticatedUser(_ context.Context, user *models.User, to uint, limit int) (*models.User, error) {
+	if user.ID != 7 || user.TenantID != 1 || user.CredentialVersion != 3 || to != 2 || limit != 1 {
+		f.t.Fatal("wrong allocation policy or credential version")
 	}
-	return false, repositories.ErrDestinationFull
+	return nil, repositories.ErrDestinationFull
 }
 
 func TestDestinationSeatRefusal(t *testing.T) {
-	auth := services.NewAuthService(joinUserFixture{}, joinTenantFixture{}, nil, uuid.NewString(), 0, 0, 0)
-	auth.SetIdentityRepository(fullDestination{t: t})
+	auth := services.NewAuthService(joinUserFixture{t: t}, joinTenantFixture{}, nil, uuid.NewString(), 0, 0, 0)
 	auth.SetRequireVerifiedEmail(true)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-	c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 7}})
+	c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 7}, TenantID: 1, CredentialVersion: 3})
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/auth/bind-tenant", strings.NewReader(`{"tenantCode":"test"}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	NewAuthHandler(auth, nil).BindToTenant(c)

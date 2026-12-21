@@ -21,10 +21,10 @@ import (
 )
 
 var (
-	ErrInvalidToken    = errors.New("invalid token")
-	ErrEmailExists     = errors.New("email already registered")
-	ErrWeakPassword    = errors.New("password must be at least 8 characters")
-	ErrTenantInactive  = errors.New("workspace is inactive")
+	ErrInvalidToken   = errors.New("invalid token")
+	ErrEmailExists    = errors.New("email already registered")
+	ErrWeakPassword   = errors.New("password must be at least 8 characters")
+	ErrTenantInactive = errors.New("workspace is inactive")
 )
 
 type IdentifyUserRequest struct {
@@ -50,23 +50,23 @@ type ExtensionPermissionSet struct {
 }
 
 type AuthService struct {
-	userRepo           repositories.UserRepository
-	tenantRepo         repositories.TenantRepository
-	roleRepo           repositories.WhatsAppRoleRepository
-	adminUserRepo      *repositories.AdminUserRepository
-	adminSessionRepo   *repositories.AdminSessionRepository
-	billingService     BillingService
-	allowLegacyIdentify bool
-	identityRepo       repositories.AuthIdentityRepository
-	emailCodes         *EmailCodeService
-	requireEmailCode   bool
+	userRepo             repositories.UserRepository
+	tenantRepo           repositories.TenantRepository
+	roleRepo             repositories.WhatsAppRoleRepository
+	adminUserRepo        *repositories.AdminUserRepository
+	adminSessionRepo     *repositories.AdminSessionRepository
+	billingService       BillingService
+	allowLegacyIdentify  bool
+	identityRepo         repositories.AuthIdentityRepository
+	emailCodes           *EmailCodeService
+	requireEmailCode     bool
 	requireVerifiedEmail bool // issue #64; see account_email.go
-	googleVerifier     GoogleTokenVerifier
-	googleExchanger    GoogleCodeExchanger
-	jwtSecret          []byte
-	accessTokenExpiry  time.Duration
-	refreshTokenExpiry time.Duration
-	refreshThreshold   time.Duration
+	googleVerifier       GoogleTokenVerifier
+	googleExchanger      GoogleCodeExchanger
+	jwtSecret            []byte
+	accessTokenExpiry    time.Duration
+	refreshTokenExpiry   time.Duration
+	refreshThreshold     time.Duration
 }
 
 type SelfServeRegisterRequest struct {
@@ -92,14 +92,14 @@ type BindWhatsAppRequest struct {
 }
 
 type SelfServeAuthResult struct {
-	User         *models.User          `json:"user"`
-	Tenant       *models.Tenant        `json:"tenant"`
-	Token        string                `json:"token"`
-	RefreshToken string                `json:"refreshToken,omitempty"`
-	AdminToken   string                `json:"adminToken,omitempty"`
-	ExpiresAt    int64                 `json:"expiresAt"`
+	User         *models.User            `json:"user"`
+	Tenant       *models.Tenant          `json:"tenant"`
+	Token        string                  `json:"token"`
+	RefreshToken string                  `json:"refreshToken,omitempty"`
+	AdminToken   string                  `json:"adminToken,omitempty"`
+	ExpiresAt    int64                   `json:"expiresAt"`
 	Permissions  *ExtensionPermissionSet `json:"permissions,omitempty"`
-	Subscription *SubscriptionSnapshot `json:"subscription,omitempty"`
+	Subscription *SubscriptionSnapshot   `json:"subscription,omitempty"`
 }
 
 func (s *AuthService) SetAdminRepositories(adminUserRepo *repositories.AdminUserRepository, adminSessionRepo *repositories.AdminSessionRepository) {
@@ -795,114 +795,88 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 	return s.buildSelfServeAuthResult(ctx, user, tenant)
 }
 
-// BindWhatsAppAccount binds a WhatsApp identity to the authenticated user's workspace within seat limits.
+// BindWhatsAppAccount resolves a user by ID for internal callers.
 func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req BindWhatsAppRequest) (*SelfServeAuthResult, error) {
+	user, err := s.userRepo.FindByID(ctx, userID)
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	return s.BindAuthenticatedWhatsAppAccount(ctx, user, req)
+}
+
+// BindAuthenticatedWhatsAppAccount uses the original principal throughout the write.
+func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user *models.User, req BindWhatsAppRequest) (*SelfServeAuthResult, error) {
 	extID := strings.TrimSpace(req.ExternalID)
 	if extID == "" {
 		return nil, errors.New("externalId is required")
 	}
-
-	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil || user == nil {
-		return nil, ErrUserNotFound
-	}
-	if user.TenantID == 0 {
+	if user == nil || user.ID == 0 || user.TenantID == 0 {
 		return nil, errors.New("please sign in to a workspace first")
 	}
 	tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
 	if err != nil || tenant == nil || !tenant.IsActive {
 		return nil, ErrTenantInactive
 	}
-
 	patch := repositories.WhatsAppProfileUpdate{
 		DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
 		Locale: profileValue(req.Locale), ProfileImage: profileValue(req.ProfileImage),
 	}
-	// An existing seat is a profile refresh, even when over quota.
-	seat := user
-	if user.ExternalID != extID {
-		seat, err = s.userRepo.FindByExternalIDAndTenant(ctx, extID, tenant.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-	}
-	if seat != nil {
-		seat, err = s.userRepo.UpdateWhatsAppProfile(ctx, seat, patch)
-	} else {
-		seat, err = s.allocateWhatsAppSeat(ctx, user, extID, patch)
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrUserNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.buildSelfServeAuthResult(ctx, seat, tenant)
-}
-
-func (s *AuthService) allocateWhatsAppSeat(ctx context.Context, user *models.User, extID string, patch repositories.WhatsAppProfileUpdate) (*models.User, error) {
-	// The billing service uses its own connection. Fetch its informational
-	// plan limits outside the seat transaction, never while holding row locks.
+	// The billing service uses a separate connection.
 	var snapshot *SubscriptionSnapshot
 	if s.billingService != nil {
-		if current, err := s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID); err == nil {
-			snapshot = current
-		}
+		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID)
 	}
-	claim := func(repo repositories.UserRepository, current *models.User) (*models.User, error) {
-		if strings.HasPrefix(current.ExternalID, "acct:") || current.ExternalID == "" {
-			first := patch
-			first.ClaimExternalID = extID
-			return repo.UpdateWhatsAppProfile(ctx, current, first)
-		}
-		seat := &models.User{TenantID: current.TenantID, ExternalID: extID, Role: "user", Status: "active"}
-		patch.ApplyTo(seat)
-		return seat, repo.Create(ctx, seat)
-	}
-
-	if !s.RequireVerifiedEmail() {
-		if snapshot != nil && snapshot.SeatsUsed >= int64(snapshot.SeatLimit) {
-			return nil, ErrSeatLimitReached
-		}
-		return claim(s.userRepo, user)
-	}
-
-	var bound *models.User
-	err := s.userRepo.WithWhatsAppSeatLock(ctx, user, func(repo repositories.UserRepository, current *models.User, verified bool) error {
-		bound = nil
-		// A concurrent bind of the same identity must be idempotent.
-		existing, err := repo.FindByExternalIDAndTenant(ctx, extID, user.TenantID)
+	var seat *models.User
+	err = s.userRepo.WithWhatsAppSeatLock(ctx, user, func(repo repositories.UserRepository, current *models.User, verified bool) error {
+		seat = nil
+		existing, err := repo.FindByExternalIDAndTenant(ctx, extID, current.TenantID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 		if existing != nil {
-			bound, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)
+			seat, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)
 			return err
 		}
 
-		// See commercial contract sections 2 and 4.1. Paid limits remain
-		// visible in the snapshot, but only verification unlocks extra seats.
-		limit := 1
-		if verified {
-			limit = verifiedSeatLimit(snapshot)
+		limit := 0
+		limited := s.RequireVerifiedEmail() || snapshot != nil
+		if s.RequireVerifiedEmail() {
+			limit = 1
+			if verified {
+				limit = verifiedSeatLimit(snapshot)
+			}
+		} else if snapshot != nil {
+			limit = snapshot.SeatLimit
 		}
-		used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, user.TenantID)
-		if err != nil {
+		if limited {
+			used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, current.TenantID)
+			if err != nil {
+				return err
+			}
+			if used >= int64(limit) {
+				return ErrSeatLimitReached
+			}
+		}
+
+		if current.ExternalID == "" || strings.HasPrefix(current.ExternalID, "acct:") {
+			first := patch
+			first.ClaimExternalID = extID
+			seat, err = repo.UpdateWhatsAppProfile(ctx, current, first)
 			return err
 		}
-		if used >= int64(limit) {
-			return ErrSeatLimitReached
-		}
-		bound, err = claim(repo, current)
-		return err
+		seat = &models.User{TenantID: current.TenantID, ExternalID: extID, Role: "user", Status: "active"}
+		patch.ApplyTo(seat)
+		return repo.Create(ctx, seat)
 	})
-	if errors.Is(err, repositories.ErrSeatTenantInactive) {
+	switch {
+	case errors.Is(err, repositories.ErrSeatTenantInactive):
 		return nil, ErrTenantInactive
-	}
-	if err != nil {
+	case errors.Is(err, repositories.ErrStaleUserCredential):
+		return nil, ErrInvalidToken
+	case err != nil:
 		return nil, err
 	}
-	return bound, nil
+	return s.buildSelfServeAuthResult(ctx, seat, tenant)
 }
 
 // Binding leaves unspecified or blank profile values intact.
@@ -1007,83 +981,72 @@ func verifiedSeatLimit(snapshot *SubscriptionSnapshot) int {
 	return 1
 }
 
-// BindToTenant joins an active workspace by code.
+// BindToTenant resolves a user by ID for internal callers without an authenticated request.
 func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode string) (*IdentifyUserResult, error) {
+	user, err := s.userRepo.FindByID(ctx, userID)
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	return s.BindAuthenticatedUserToTenant(ctx, user, tenantCode)
+}
+
+// BindAuthenticatedUserToTenant joins by code under the authenticated credential version.
+func (s *AuthService) BindAuthenticatedUserToTenant(ctx context.Context, expected *models.User, tenantCode string) (*IdentifyUserResult, error) {
+	// Reject stale membership before resolving destination plan data. The write
+	// still uses expected and repeats the checks after acquiring the locks.
+	current, err := s.userRepo.FindByID(ctx, expected.ID)
+	if err != nil || current == nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
+		return nil, ErrInvalidToken
+	}
 	tenant, err := s.tenantRepo.FindByCode(ctx, tenantCode)
 	if err != nil {
 		return nil, errors.New("tenant not found")
 	}
 	if !tenant.IsActive {
-		return nil, errors.New("tenant is inactive")
+		return nil, ErrTenantInactive
 	}
 
-	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
-		return nil, errors.New("user not found")
-	}
-	// An account owner stays in its own workspace: the workspace's verification state and admin
-	// identity follow it (issue #64).
-	if models.IsAccountOwner(user) && user.TenantID != 0 && user.TenantID != tenant.ID {
-		return nil, ErrAccountOwnerCannotMove
-	}
-
-	// Resolve plan metadata outside the allocation transaction.
-	var policy *repositories.SeatMovePolicy
+	var limit int
 	if s.RequireVerifiedEmail() {
-		if s.identityRepo == nil {
-			return nil, errors.New("workspace move requires identity storage")
-		}
 		var snapshot *SubscriptionSnapshot
-		if s.billingService != nil && user.TenantID != tenant.ID {
+		if s.billingService != nil && expected.TenantID != tenant.ID {
 			if current, err := s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID); err == nil && current != nil && current.TenantID == tenant.ID {
 				snapshot = current
 			}
 		}
-		policy = &repositories.SeatMovePolicy{CredentialVersion: user.CredentialVersion, VerifiedLimit: verifiedSeatLimit(snapshot)}
-	}
-	if s.identityRepo != nil {
-		// Conditional write of tenant_id only, so the owner rule holds against concurrent changes
-		// and no other column is overwritten from this read.
-		moved, err := s.identityRepo.MoveUserToTenant(ctx, user.ID, user.TenantID, tenant.ID, policy)
-		if errors.Is(err, repositories.ErrDestinationFull) {
-			return nil, ErrSeatLimitReached
-		}
-		if errors.Is(err, repositories.ErrSeatTenantInactive) {
-			return nil, ErrTenantInactive
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !moved {
-			if current, findErr := s.userRepo.FindByID(ctx, userID); findErr == nil && models.IsAccountOwner(current) && current.TenantID != 0 {
-				return nil, ErrAccountOwnerCannotMove
-			}
-			return nil, errors.New("user changed while binding; try again")
-		}
-		user.TenantID = tenant.ID
-	} else {
-		user.TenantID = tenant.ID
-		if err := s.userRepo.Update(ctx, user); err != nil {
-			return nil, err
-		}
+		limit = verifiedSeatLimit(snapshot)
 	}
 
-	token, expiresAt, err := s.GenerateTokenWithExpiry(user.ID, tenant.ID)
-	if err != nil {
+	mover, ok := s.userRepo.(interface {
+		MoveAuthenticatedUser(context.Context, *models.User, uint, int) (*models.User, error)
+	})
+	if !ok {
+		return nil, errors.New("workspace move requires credential storage")
+	}
+	user, err := mover.MoveAuthenticatedUser(ctx, expected, tenant.ID, limit)
+	switch {
+	case errors.Is(err, repositories.ErrDestinationFull):
+		return nil, ErrSeatLimitReached
+	case errors.Is(err, repositories.ErrSeatTenantInactive):
+		return nil, ErrTenantInactive
+	case errors.Is(err, repositories.ErrOwnerMove):
+		return nil, ErrAccountOwnerCannotMove
+	case errors.Is(err, repositories.ErrStaleUserCredential):
+		return nil, ErrInvalidToken
+	case err != nil:
 		return nil, err
 	}
 
-	refreshToken, err := s.GenerateRefreshToken(user.ID, tenant.ID)
+	token, expiresAt, err := s.signAccessToken(user.ID, tenant.ID, user.CredentialVersion)
 	if err != nil {
 		return nil, err
 	}
-
+	refreshToken, err := s.signToken(user.ID, tenant.ID, user.CredentialVersion, s.refreshTokenExpiry)
+	if err != nil {
+		return nil, err
+	}
 	return &IdentifyUserResult{
-		User:         user,
-		Tenant:       tenant,
-		Token:        token,
-		RefreshToken: refreshToken,
-		ExpiresAt:    expiresAt,
+		User: user, Tenant: tenant, Token: token, RefreshToken: refreshToken, ExpiresAt: expiresAt,
 	}, nil
 }
 
@@ -1128,4 +1091,22 @@ func (s *AuthService) getDefaultPermissions(role string) map[string]bool {
 			"users":     false,
 		}
 	}
+}
+
+// IssueWhatsAppLoginToken signs the version that the WhatsApp proof verified.
+// A credential change between this check and signing also invalidates the token.
+func (s *AuthService) IssueWhatsAppLoginToken(ctx context.Context, proved *models.User) (string, int64, error) {
+	current, err := s.userRepo.FindByID(ctx, proved.ID)
+	if err != nil || current == nil || current.TenantID != proved.TenantID ||
+		current.CredentialVersion != proved.CredentialVersion || current.ExternalID != proved.ExternalID ||
+		current.Phone != proved.Phone {
+		return "", 0, ErrInvalidToken
+	}
+	if proved.TenantID != 0 {
+		tenant, err := s.tenantRepo.FindByID(ctx, proved.TenantID)
+		if err != nil || tenant == nil || !tenant.IsActive {
+			return "", 0, ErrInvalidToken
+		}
+	}
+	return s.signAccessToken(proved.ID, proved.TenantID, proved.CredentialVersion)
 }

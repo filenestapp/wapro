@@ -308,7 +308,7 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 	auth.SetBillingService(billing)
 
 	// Bind seat #2 (empty Email)
-	res2, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{
+	res2, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
 		ExternalID:  "6586424504@c.us",
 		DisplayName: "Seat Two",
 		Phone:       "6586424504",
@@ -324,7 +324,7 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 	}
 
 	// Idempotent re-bind of seat #2 by workspace owner should NOT increment seatsUsed
-	res2Repeat, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{
+	res2Repeat, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
 		ExternalID:  "6586424504@c.us",
 		DisplayName: "Seat Two Updated",
 	})
@@ -336,7 +336,7 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 	}
 
 	// Bind seat #3 (second empty-email seat in the same tenant)
-	res3, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{
+	res3, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
 		ExternalID:  "6599990003@c.us",
 		DisplayName: "Seat Three",
 		Phone:       "6599990003",
@@ -349,7 +349,7 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 	}
 
 	// Seat #4 must be rejected with ErrSeatLimitReached
-	_, err = auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{
+	_, err = auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
 		ExternalID: "6599990004@c.us",
 	})
 	if err != ErrSeatLimitReached {
@@ -380,7 +380,7 @@ func TestBindFirstSeatAndRepeatKeepOmittedValues(t *testing.T) {
 		{ExternalID: " seat ", DisplayName: " Person ", Phone: " ", ProfileImage: "image"},
 		{ExternalID: "seat", DisplayName: " "},
 	} {
-		got, err := service.BindWhatsAppAccount(context.Background(), owner.ID, req)
+		got, err := service.BindAuthenticatedWhatsAppAccount(context.Background(), owner, req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,7 +435,7 @@ func TestAuthBillingOutageLoginAndSeatRebind(t *testing.T) {
 				}
 			}
 			check(f.svc.LoginWithEmail(ctx, owner.Email, string(password)))
-			check(f.svc.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: owner.ExternalID}))
+			check(f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: owner.ExternalID}))
 		}
 	}
 }

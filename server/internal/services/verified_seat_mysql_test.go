@@ -19,6 +19,11 @@ import (
 // server's Unix socket. Never read application configuration or use TCP.
 func newSeatDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
+	return newSeatDatabaseWithDefault(t, false)
+}
+
+func newSeatDatabaseWithDefault(t *testing.T, readCommitted bool) *gorm.DB {
+	t.Helper()
 	socket := os.Getenv("WAPRO_TEST_MYSQL_SOCKET")
 	if socket == "" {
 		t.Skip("set WAPRO_TEST_MYSQL_SOCKET to a disposable MySQL socket")
@@ -28,7 +33,11 @@ func newSeatDatabase(t *testing.T) *gorm.DB {
 		t.Fatal("expected a Unix socket")
 	}
 	connect := func(schema string) *gorm.DB {
-		db, err := gorm.Open(mysql.Open("root@unix("+socket+")/"+schema+"?parseTime=true"), &gorm.Config{Logger: logger.Discard, IgnoreRelationshipsWhenMigrating: true})
+		dsn := "root@unix(" + socket + ")/" + schema + "?parseTime=true"
+		if readCommitted {
+			dsn += "&transaction_isolation=%27READ-COMMITTED%27"
+		}
+		db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Discard, IgnoreRelationshipsWhenMigrating: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,12 +83,16 @@ func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
 	defer cancel()
 	race := func(callerID uint, a, b string, wantLimit int) {
 		t.Helper()
+		caller, err := users.FindByID(ctx, callerID)
+		if err != nil {
+			t.Fatal(err)
+		}
 		start := make(chan struct{})
 		results := make(chan error, 2)
 		for _, id := range []string{a, b} {
 			go func(external string) {
 				<-start
-				_, err := auth.BindWhatsAppAccount(ctx, callerID, BindWhatsAppRequest{ExternalID: external})
+				_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, caller, BindWhatsAppRequest{ExternalID: external})
 				results <- err
 			}(id)
 		}
@@ -125,8 +138,11 @@ func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
 	if err := db.Model(&paid).UpdateColumn("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err := auth.allocateWhatsAppSeat(ctx, &first, "8000@c.us", repositories.WhatsAppProfileUpdate{})
-	if !errors.Is(err, ErrTenantInactive) {
+	err := users.WithWhatsAppSeatLock(ctx, &first, func(repositories.UserRepository, *models.User, bool) error {
+		t.Error("allocation callback ran for an inactive workspace")
+		return nil
+	})
+	if !errors.Is(err, repositories.ErrSeatTenantInactive) {
 		t.Fatalf("deactivated mid-bind: %v", err)
 	}
 }
@@ -139,7 +155,18 @@ func (seatTestPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*
 }
 
 func TestDestinationSeatMySQL(t *testing.T) {
-	db := newSeatDatabase(t)
+	t.Run("default", func(t *testing.T) { testDestinationSeat(t, newSeatDatabase(t)) })
+	t.Run("read committed", func(t *testing.T) {
+		db := newSeatDatabaseWithDefault(t, true)
+		var isolation string
+		if err := db.Raw("SELECT @@transaction_isolation").Scan(&isolation).Error; err != nil || isolation != "READ-COMMITTED" {
+			t.Fatalf("session default %q: %v", isolation, err)
+		}
+		testDestinationSeat(t, db)
+	})
+}
+
+func testDestinationSeat(t *testing.T, db *gorm.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	users := repositories.NewUserRepository(db)
@@ -239,7 +266,7 @@ func TestDestinationSeatMySQL(t *testing.T) {
 	check(paid, 3)
 	dest, owner := workspace("contested", false)
 	race(func() error { return move(b, dest) }, func() error {
-		_, err := s.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: "5000@c.us"})
+		_, err := s.BindAuthenticatedWhatsAppAccount(ctx, &owner, BindWhatsAppRequest{ExternalID: "5000@c.us"})
 		return err
 	})
 	check(dest, 1)

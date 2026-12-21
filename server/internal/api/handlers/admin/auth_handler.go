@@ -4,12 +4,14 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -105,7 +107,7 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 	if !requireAdminSession(c) {
 		return
 	}
-	user, exists := middleware.GetAdminUser(c)
+	_, exists := middleware.GetAdminUser(c)
 	if !exists {
 		response.UnauthorizedError(c, h.t(c, "error.auth.required"))
 		return
@@ -117,7 +119,7 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	err := h.adminService.ChangePassword(c.Request.Context(), user.ID, req)
+	err := h.adminService.ChangePassword(c.Request.Context(), adminWriteCredential(c, ""), req)
 	if writeAdminEditConflict(c, err) {
 		return
 	}
@@ -132,6 +134,20 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	response.Ok(c)
+}
+
+func adminWriteCredential(c *gin.Context, permission string) repositories.AdminWriteCredential {
+	user, _ := middleware.GetAdminUser(c)
+	key, _ := middleware.GetAdminAPIKey(c)
+	var token string
+	if scheme, value, ok := strings.Cut(c.GetHeader("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		token = value
+	}
+	actor := repositories.AdminWriteCredential{User: user, APIKey: key, SessionToken: token}
+	if permission != "" {
+		actor.Authorize = services.AuthorizeAdminWrite(c.Request.Context(), user, key, permission)
+	}
+	return actor
 }
 
 // AdminUserHandler handles admin user management
