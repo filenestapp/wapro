@@ -49,6 +49,33 @@ beforeEach(async () => {
 afterEach(async () => { await fixture.db!.delete() })
 
 describe('CSV recovery after a versioned server download', () => {
+  it.each(['valid', 'conflict', 'metadata-only', 'explicit-time'])(
+    'keeps sync metadata and advances the next local version for %s updates', async mode => {
+      const db = fixture.db!
+      const before = await read()
+      const localTime = new Date(before.updatedAt!.getTime() + 10_000)
+      const suppliedTime = new Date(localTime.getTime() - 2_000)
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(localTime)
+        const patch: Partial<DbCampaign> = { version: 6, name: 'CSV Campaign Renamed', messageDelay: 42 }
+        if (mode !== 'metadata-only') patch.contactResults = mode === 'conflict' ? [summary[0]] : summary
+        if (mode === 'explicit-time') patch.updatedAt = suppliedTime
+        await db.campaigns.update('fixture', patch)
+        const saved = await read()
+        expect(saved).toMatchObject({
+          version: 6, name: patch.name, messageDelay: 42, contactResults: rows,
+          updatedAt: mode === 'explicit-time' ? suppliedTime : localTime,
+        })
+        expect(cannotResumeCsv(saved)).toBe(mode === 'conflict')
+        await db.campaigns.update('fixture', { status: 'cancelled' })
+        expect(await read()).toMatchObject({ version: 7, status: 'cancelled' })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('retains two distinct rows and only sends the pending variant', async () => {
     await fixture.db!.campaigns.update('fixture', { version: 3, contactResults: summary })
     const stored = await read()
