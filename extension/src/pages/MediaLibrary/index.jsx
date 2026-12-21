@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { debugLogger } from '../../utils/debug';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
-import { mediaService } from '../../services/mediaService';
+import { mediaAccept, mediaService } from '../../services/mediaService';
+import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 
 // Import custom hooks
 import { useMediaLibrary } from './hooks/useMediaLibrary';
@@ -36,7 +37,7 @@ import { calculateChecksumFromUrl } from '../../utils/common';
  */
 const MediaLibrary = () => {
   const { t } = useTranslation();
-  const { showAlert, showToast, showConfirm } = useNotification();
+  const { showToast, showConfirm } = useNotification();
 
   // Refs for file input
   const fileInputRef = useRef(null);
@@ -49,7 +50,9 @@ const MediaLibrary = () => {
   const [previewMedia, setPreviewMedia] = useState(null);
 
   // Initialize all custom hooks
-  const mediaHook = useMediaLibrary(showAlert, t);
+  const { hasOperation } = useExtensionPermissions();
+  const canUpload = hasOperation('media-library:upload');
+  const mediaHook = useMediaLibrary(showToast, t, canUpload);
   const {
     mediaFiles,
     loading,
@@ -64,7 +67,6 @@ const MediaLibrary = () => {
     fileInputRef: hookFileInputRef,
     dropZoneRef: hookDropZoneRef,
     loadMediaFiles,
-    uploadMediaFile,
     deleteMediaFile,
     updateMediaFile,
     handleFileSelect,
@@ -180,9 +182,8 @@ const MediaLibrary = () => {
     try {
       await deleteMediaFile(media.id);
       removeFromSelection([media.id]);
-      showToast({ title: t('success'), message: t('mediaDeleted'), type: 'success' });
     } catch (error) {
-      showToast({ title: t('error'), message: t('failedToDeleteMedia'), type: 'error' });
+      debugLogger.error('Could not remove media', error);
     }
   };
 
@@ -241,7 +242,7 @@ const MediaLibrary = () => {
       {/* Header */}
       <MediaLibraryHeader
         stats={stats}
-        onAddMedia={() => setShowAddModal(true)}
+        onAddMedia={canUpload && !loading ? () => setShowAddModal(true) : undefined}
         onRefresh={refreshData}
       />
 
@@ -289,7 +290,7 @@ const MediaLibrary = () => {
         onSort={handleSort}
         onSelectAll={handleSelectAll}
         onToggleBatchOps={() => setShowBatchOperations(!showBatchOperations)}
-        onFileUpload={() => fileInputRef.current?.click()}
+        onFileUpload={canUpload ? () => fileInputRef.current?.click() : undefined}
       />
 
       {/* Hidden file input */}
@@ -297,7 +298,8 @@ const MediaLibrary = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx"
+        accept={mediaAccept}
+        disabled={!canUpload || loading}
         onChange={handleFileInputChange}
         className="hidden"
       />
@@ -360,25 +362,26 @@ const MediaLibrary = () => {
           <EmptyState
             searchTerm={searchTerm}
             selectedType={selectedType}
-            onAddMedia={() => setShowAddModal(true)}
-            onFileUpload={() => fileInputRef.current?.click()}
+            onAddMedia={canUpload && !loading ? () => setShowAddModal(true) : undefined}
+            onFileUpload={canUpload ? () => fileInputRef.current?.click() : undefined}
           />
         )}
       </div>
 
       {/* Media Add/Edit Modal */}
-      {(showAddModal || editingMedia) && (
+      {((showAddModal && canUpload) || editingMedia) && (
         <MediaModal
           media={editingMedia}
           isOpen={showAddModal || !!editingMedia}
           mediaService={mediaService}
           showAlert={showToast}
+          onUpload={handleFileSelect}
           onClose={() => {
             setShowAddModal(false);
             setEditingMedia(null);
           }}
           onSave={() => {
-            loadMediaFiles();
+            if (editingMedia) loadMediaFiles();
             setShowAddModal(false);
             setEditingMedia(null);
           }}

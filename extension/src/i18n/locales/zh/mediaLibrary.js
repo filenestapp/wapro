@@ -4,6 +4,11 @@ export default {
   mediaLibraryDescription: '管理您的媒体文件，用于批量消息和模板',
 
   // Media Management
+  mediaChooseFiles: "选择文件",
+  mediaUploadHint: "可选择多个文件，每个文件不超过 50 MB。点击「添加」后上传。",
+  mediaRemoveSelected: "移除 {name}",
+  mediaUploadSummary: "已添加 {added} 个，重复 {duplicates} 个，失败 {failed} 个。",
+  mediaSessionChanged: "账号已切换，请关闭窗口后重新选择文件。",
   uploadFiles: '上传文件',
   browseLibrary: '浏览媒体库',
   dragAndDropFiles: '将文件拖放到此处',

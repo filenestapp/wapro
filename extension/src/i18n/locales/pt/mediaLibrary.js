@@ -4,6 +4,11 @@ export default {
   mediaLibraryDescription: 'Gerencie seus arquivos de mídia para envio em massa e modelos',
 
   // Media Management
+  mediaChooseFiles: "Escolher arquivos",
+  mediaUploadHint: "Escolha um ou mais arquivos de até 50 MB cada. Clique em Adicionar para enviar.",
+  mediaRemoveSelected: "Remover {name}",
+  mediaUploadSummary: "Adicionados {added}, já existentes {duplicates}, falhas {failed}.",
+  mediaSessionChanged: "A conta mudou. Feche esta janela e selecione os arquivos novamente.",
   uploadFiles: 'Carregar Arquivos',
   browseLibrary: 'Explorar Biblioteca',
   dragAndDropFiles: 'Arraste e solte arquivos aqui',

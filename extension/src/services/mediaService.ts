@@ -37,7 +37,7 @@ export const mediaService = {
   async findByChecksum(checksum?: string | null): Promise<MediaFile | null> {
     if (!checksum) return null;
     const matches = await this.list({ checksum, limit: 1 });
-    return matches[0] || null;
+    return matches.find(file => file.checksum === checksum) ?? null;
   },
 
   async upload(file: File, metadata?: Partial<MediaFile>): Promise<MediaFile> {
@@ -170,7 +170,7 @@ export const mediaService = {
     if (mimeType.startsWith('image/')) return 'image';
     if (mimeType.startsWith('video/')) return 'video';
     if (mimeType.startsWith('audio/')) return 'audio';
-    if (mimeType.includes('pdf') || mimeType.includes('document')) return 'document';
+    if (isDocument(mimeType)) return 'document';
     return 'other';
   },
 
@@ -189,6 +189,7 @@ export const mediaService = {
  * @returns Promise<MediaFile[]> - Array of uploaded media information
  */
 export async function uploadMediaFiles(media: { data: string; type: string; name: string; size?: number; checksum?: string; chatId?: string; messageId?: string }): Promise<MediaFile> {
+  const session = mediaSession();
   try {
       // Convert base64 to blob without using fetch (avoids CSP issues)
       const base64Data = media.data.includes(',') ? media.data.split(',')[1] : media.data;
@@ -202,13 +203,6 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
       const file = new File([blob], media.name, { type: media.type });
 
       const checksum = media.checksum || await calculateFileChecksum(file);
-
-      // if (checksum) {
-      //   const existing = await mediaService.findByChecksum(checksum);
-      //   if (existing) {
-      //     return existing;
-      //   }
-      // }
 
       let derivedDimensions: { width: number; height: number } | undefined;
       if (media.type.startsWith('image/')) {
@@ -224,22 +218,29 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
       formData.append('file', file);
 
       // Upload to server
-      const uploadResponse = await apiClient.request('/upload', {
+      assertSession(session);
+      const uploadResponse = await apiClient.request<Partial<Omit<MediaFile, 'id'>> & {
+        fileUrl?: string; fileSize?: number;
+      }>('/upload', {
         method: 'POST',
         body: formData
       });
 
-      // Extract media information from server response
-      const mediaInfo = uploadResponse.data as any;
+      assertSession(session);
+      const mediaInfo = uploadResponse.data;
+      if (typeof mediaInfo?.fileUrl !== 'string' || !mediaInfo.fileUrl.trim()) {
+        throw new Error('Missing file URL in upload response');
+      }
 
       // Transform to MediaFile format
       const mediaFile: MediaFile = {
-        id: mediaInfo.id || crypto.randomUUID(),
+        // The upload row has a numeric key. The media API and local library share a separate string ID.
+        id: authService.generateUniqueId('media'),
         name: mediaInfo.name || media.name,
         originalName: media.name,
         type: mediaService.getMediaType(media.type),
-        size: mediaInfo.size || media.size || file.size,
-        url: mediaInfo.fileUrl || media.data,
+        size: mediaInfo.fileSize ?? mediaInfo.size ?? media.size ?? file.size,
+        url: mediaInfo.fileUrl,
         localPath: mediaInfo.localPath || "",
         mimeType: media.type,
         chatId: mediaInfo.chatId || media.chatId,
@@ -264,97 +265,101 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
     }
 }
 
-/**
- * Store uploaded media information in local database
- * This is the second step in the two-step upload process
- * @param mediaFiles - Array of media files to store
- * @param metadata - Optional additional metadata for each file
- * @returns Promise<MediaFile[]> - Array of stored media files
- */
-export async function storeMediaInLibrary(
-  mediaFile: MediaFile,
-  metadata?: Partial<MediaFile>
-): Promise<MediaFile> {
-  try {
-      const fileMetadata = metadata || {};
-      if (mediaFile.checksum) {
-        const existing = await mediaService.findByChecksum(mediaFile.checksum);
-        if (existing) {
-          const needsMetadataUpdate = (fileMetadata.chatId && fileMetadata.chatId !== existing.chatId) ||
-            (fileMetadata.messageId && fileMetadata.messageId !== existing.messageId);
-          if (needsMetadataUpdate) {
-            return mediaService.update(existing.id, {
-              chatId: fileMetadata.chatId ?? existing.chatId,
-              messageId: fileMetadata.messageId ?? existing.messageId
-            });
-          }
-          return existing;
-        }
-      }
-
-      // Prepare media data for storage
-      const mediaData: MediaFile = {
-        ...mediaFile,
-        ...fileMetadata,
-        id: mediaFile.id, // Preserve original ID from upload
-        createdAt: new Date(mediaFile.createdAt),
-        updatedAt: new Date(),
-      };
-
-      // Store in local database using mediaService
-      const storedFile = await mediaService.create(mediaData);
-      return storedFile;
-    } catch (error) {
-      debugLogger.error('Failed to store media file in library:', mediaFile.name, error);
-      throw new Error(`Failed to store ${mediaFile.name} in library: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+// Recheck the owner after asynchronous file reads and network requests.
+export function mediaSession(): string {
+  const { userAuth, userId } = authService.getState();
+  return JSON.stringify([authService.getSessionGeneration(), userAuth?.tenant?.id, userId]);
 }
 
-/**
- * Complete two-step media upload process: upload to server, then store in local database
- * @param mediaArray - Array of media objects with base64 data
- * @param metadata - Optional additional metadata for each file
- * @returns Promise<MediaFile[]> - Array of uploaded and stored media files
- */
+function assertSession(session: string) {
+  if (session !== mediaSession()) throw new Error('Media session changed');
+}
+
+async function findStored(
+  checksum: string | undefined,
+  metadata: Partial<MediaFile> | undefined,
+  session: string
+): Promise<MediaFile | null> {
+  if (!checksum) return null;
+  const existing = await mediaService.findByChecksum(checksum);
+  assertSession(session);
+  if (!existing) return null;
+  // Do not replace a saved name, description or tags on a duplicate import.
+  if ((metadata?.chatId && metadata.chatId !== existing.chatId) ||
+      (metadata?.messageId && metadata.messageId !== existing.messageId)) {
+    return mediaService.update(existing.id, {
+      chatId: metadata.chatId ?? existing.chatId,
+      messageId: metadata.messageId ?? existing.messageId
+    });
+  }
+  return existing;
+}
+
+async function persistMedia(
+  file: MediaFile, metadata: Partial<MediaFile> | undefined, session: string
+): Promise<StoredMediaResult> {
+  assertSession(session);
+  const existing = await findStored(file.checksum, metadata, session);
+  assertSession(session);
+  if (existing) return { file: existing, isDuplicate: true };
+  const created = await mediaService.create({
+    ...file, ...metadata, id: file.id,
+    createdAt: new Date(file.createdAt), updatedAt: new Date()
+  });
+  assertSession(session);
+  return { file: created, isDuplicate: false };
+}
+
+export async function storeMediaInLibrary(
+  mediaFile: MediaFile, metadata?: Partial<MediaFile>
+): Promise<MediaFile> {
+  return (await persistMedia(mediaFile, metadata, mediaSession())).file;
+}
+
+type PreparedMedia = Parameters<typeof uploadMediaFiles>[0];
+const pendingUploads = new Map<string, Promise<StoredMediaResult>>();
+
+async function uploadOne(media: PreparedMedia, metadata: Partial<MediaFile> | undefined, session: string) {
+  const existing = await findStored(media.checksum, metadata, session);
+  assertSession(session);
+  if (existing) return { file: existing, isDuplicate: true };
+  const uploaded = await uploadMediaFiles(media);
+  return persistMedia(uploaded, metadata, session);
+}
+
 export async function uploadAndStoreMedia(
-  mediaArray: Array<{ data: string; type: string; name: string; size?: number; checksum?: string; chatId?: string; messageId?: string }>,
+  mediaArray: PreparedMedia[],
   metadata?: Partial<MediaFile> | Array<Partial<MediaFile>>
 ): Promise<StoredMediaResult[]> {
-  try {
-    const storedFiles: StoredMediaResult[] = [];
-    // Step 1: Upload files to server
-    for (let i = 0; i < mediaArray.length; i++) {
-      const media = mediaArray[i];
-      const metadataForFile = Array.isArray(metadata) ? metadata[i] : metadata;
-      if (media.checksum) {
-        const existing = await mediaService.findByChecksum(media.checksum);
-        if (existing) {
-          let resolvedExisting = existing;
-          const needsMetadataUpdate = metadataForFile && (
-            (metadataForFile.chatId && metadataForFile.chatId !== existing.chatId) ||
-            (metadataForFile.messageId && metadataForFile.messageId !== existing.messageId)
-          );
-          if (needsMetadataUpdate) {
-            resolvedExisting = await mediaService.update(existing.id, {
-              chatId: metadataForFile.chatId ?? existing.chatId,
-              messageId: metadataForFile.messageId ?? existing.messageId
-            });
-          }
-          storedFiles.push({ file: resolvedExisting, isDuplicate: true });
-          continue;
-        }
-      }
-      const uploadedFile = await uploadMediaFiles(media);
-      // Step 2: Store in local database
-      const storedFile = await storeMediaInLibrary(uploadedFile, metadataForFile);  
-      storedFiles.push({ file: storedFile, isDuplicate: false });
+  const session = mediaSession();
+  const results: StoredMediaResult[] = [];
+  for (const [index, media] of mediaArray.entries()) {
+    assertSession(session);
+    const info = Array.isArray(metadata) ? metadata[index] : metadata;
+    const key = media.checksum && session + ':' + media.checksum;
+    const pending = key && pendingUploads.get(key);
+    if (pending) {
+      const { file } = await pending;
+      assertSession(session);
+      results.push({ file, isDuplicate: true });
+      continue;
     }
-
-    return storedFiles;
-  } catch (error) {
-    debugLogger.error('Failed to complete media upload and storage:', error);
-    throw error;
+    const upload = uploadOne(media, info, session);
+    if (key) pendingUploads.set(key, upload);
+    try {
+      results.push(await upload);
+    } finally {
+      if (key) pendingUploads.delete(key);
+    }
   }
+  return results;
+}
+
+export const mediaAccept = 'image/*,video/*,audio/*,.pdf,.txt,.doc,.docx';
+
+function isDocument(type: string) {
+  return ['application/pdf', 'text/plain', 'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(type);
 }
 
 /**
@@ -369,7 +374,7 @@ export async function processFilesForUpload(files: FileList | File[]): Promise<A
   for (const file of fileArray) {
     try {
       // Validate file type
-      const isValidType = file.type.match(/^(image|video|audio)/) || file.type === 'application/pdf';
+      const isValidType = /^(image|video|audio)\//.test(file.type) || isDocument(file.type);
       if (!isValidType) {
         debugLogger.warn(`Skipping invalid file type: ${file.type}`);
         continue;

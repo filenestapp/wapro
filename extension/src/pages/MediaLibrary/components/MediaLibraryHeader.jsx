@@ -40,6 +40,7 @@ const MediaLibraryHeader = ({ stats, onAddMedia, onRefresh }) => {
         </button>
         <button
           type="button"
+          disabled={!onAddMedia}
           onClick={onAddMedia}
           className="btn-primary inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-0 text-sm"
         >

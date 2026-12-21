@@ -42,7 +42,7 @@ const EmptyState = ({ searchTerm, selectedType, onAddMedia, onFileUpload }) => {
       </p>
 
       <div className="flex items-center justify-center gap-3">
-        {!isFiltered && (
+        {!isFiltered && onAddMedia && (
           <>
             <button
               onClick={onAddMedia}
@@ -57,6 +57,7 @@ const EmptyState = ({ searchTerm, selectedType, onAddMedia, onFileUpload }) => {
         )}
 
         <button
+          disabled={!onFileUpload}
           onClick={onFileUpload}
           className="px-4 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark transition-colors flex items-center gap-2"
         >
