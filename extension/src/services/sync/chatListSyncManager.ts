@@ -165,25 +165,6 @@ class ChatListSyncManager {
 
   
   /**
-   * 步骤2: 保存同步时间戳和聊天追踪信息
-   */
-  private async saveChatSyncTracking(timestamp: number, chatTrackingInfo: ChatTrackingInfo[]): Promise<void> {
-    try {
-      const trackingData = {
-        syncTimestamp: timestamp,
-        syncTime: new Date(timestamp).toISOString(),
-        chats: chatTrackingInfo
-      };
-      await settingService.setSetting(CHAT_SYNC_TRACKING_KEY, JSON.stringify(trackingData));
-
-      debugLogger.log(`Saved chat sync tracking for ${chatTrackingInfo.length} chats`);
-
-    } catch (error) {
-      debugLogger.error('Failed to save chat sync tracking:', error);
-    }
-  }
-
-  /**
    * 获取聊天追踪信息
    */
   async getChatSyncTracking(): Promise<{ syncTimestamp: number; chats: ChatTrackingInfo[] } | null> {
@@ -265,14 +246,6 @@ class ChatListSyncManager {
       debugLogger.error('Failed to check if chat needs sync:', error);
       return true;
     }
-  }
-
-  /**
-   * 获取最后同步时间
-   */
-  private async getLastSync(): Promise<string | null> {
-    const setting = await db.settings.get(this.storageKey);
-    return setting?.value ?? null;
   }
 
   /**

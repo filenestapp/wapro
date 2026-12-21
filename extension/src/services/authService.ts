@@ -187,6 +187,7 @@ function requireAccountEmailStatus(data: AccountEmailStatus | undefined | null, 
 const onlineGrants = new WeakMap<IdentifyUserResponse, ExtensionPermissionSet>();
 
 function intersectPermissions(role: ExtensionPermissionSet, plan: ExtensionPermissionSet): ExtensionPermissionSet {
+  if (role.roleUnavailable) return normalizeExtensionPermissions(role);
   const intersect = (grants: Record<string, boolean>, limits: Record<string, boolean>) =>
     Object.fromEntries(Object.keys(limits).map(key => [key, grants[key] === true && limits[key] === true]));
   return {
@@ -696,10 +697,21 @@ export const authService = {
 
     const request = ++this._permissionRequest;
     const generation = emailVerificationGeneration();
-    const stale = () => request !== this._permissionRequest || generation !== emailVerificationGeneration();
+    const sessionGeneration = this._sessionGeneration;
+    const stale = () => request !== this._permissionRequest || generation !== emailVerificationGeneration()
+      || sessionGeneration !== this._sessionGeneration;
     const current = () => this._state.lastPermissions || this.getDefaultPermissionSet();
     try {
       const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
+      // A partial or empty retry must not restore permissive legacy defaults.
+      if (current().roleUnavailable && !response.data?.roleUnavailable) {
+        for (const kind of ['pages', 'operations'] as const) {
+          const flags = response.data?.[kind];
+          if (!flags || !Object.keys(this.getDefaultPermissionSet()[kind]).every(key => typeof flags[key] === 'boolean')) {
+            throw new Error('Incomplete role permissions');
+          }
+        }
+      }
       if (stale()) return current();
       const grants = normalizeExtensionPermissions(response.data);
       this._state.isOnline = true;

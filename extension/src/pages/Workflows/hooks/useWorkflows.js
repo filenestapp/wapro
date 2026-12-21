@@ -85,8 +85,8 @@ export const useWorkflows = (t, { success, error, warning }) => {
     }
   }, [error, loadWorkflows, t, workflows]);
 
-  const exportWorkflows = useCallback((format = 'json') => {
-    const customWorkflows = workflows.filter(workflow => !workflow.isDefault);
+  const exportWorkflows = useCallback((format = 'json', include = () => true) => {
+    const customWorkflows = workflows.filter(workflow => !workflow.isDefault && include(workflow));
     if (customWorkflows.length === 0) {
       warning(t('warning'), t('noWorkflowsToExport'));
       return;

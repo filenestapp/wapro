@@ -17,10 +17,13 @@ import {
   Crown,
   Sparkles,
   LogOut,
+  UserCircle,
   Lock,
   MailCheck,
 } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
+import AccessAction from './billing/AccessAction';
+import { accessReason, reasonCopy } from './billing/accessReason';
 import { useTheme } from '../hooks/useTheme';
 import { useExtensionPermissions } from '../contexts/ExtensionPermissionContext';
 import { InterfaceLanguageSelector } from './ui/LanguageSelector';
@@ -30,7 +33,8 @@ import AuthModal from './billing/AuthModal';
 import UpgradeModal from './billing/UpgradeModal';
 import AccountEmailModal from './billing/AccountEmailModal';
 import { authService } from '../services/authService';
-import { getCachedSubscriptionSnapshot } from '../services/billingService';
+import AccountCenter, { planLabel, usageCount } from './billing/AccountCenter';
+import { useAccountCenter } from './billing/AccountCenterSession';
 import { loadVersionInfo } from '../utils/common';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
 import {
@@ -67,9 +71,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   const [badgeCounts, setBadgeCounts] = useState({ pendingCount: 0, overdueCount: 0 });
   const [versionInfo, setVersionInfo] = useState({});
   const [isContactsSyncing, setIsContactsSyncing] = useState(false);
-  const [subscription, setSubscription] = useState(() => getCachedSubscriptionSnapshot());
-  const [creditsMeter, setCreditsMeter] = useState(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(() => authService.isAuthenticated());
+  const account = useAccountCenter();
+  const subscription = account.session?.snapshot;
+  const isAuthenticated = Boolean(account.session);
   // Last page visited in each group, so returning to a group reopens the same tab.
   const lastVisitedRef = useRef({});
 
@@ -115,39 +119,34 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     };
     window.addEventListener('contacts-sync-status', handleContactsSyncStatus);
 
-    const handleSubscriptionUpdated = (event) => {
-      const snap = event?.detail || null;
-      setSubscription(snap);
-      if (snap && Number.isFinite(snap.aiCreditsRemaining) && Number.isFinite(snap.aiCreditsLimit)) {
-        setCreditsMeter({ remaining: snap.aiCreditsRemaining, limit: snap.aiCreditsLimit });
-      }
-    };
-    const handleCreditsUpdated = (event) => {
-      const { remaining, limit } = event?.detail || {};
-      if (Number.isFinite(remaining) && Number.isFinite(limit)) {
-        setCreditsMeter({ remaining, limit });
-      }
-    };
-    const handleSessionChanged = (event) => {
-      setIsAuthenticated(Boolean(event?.detail?.isAuthenticated ?? authService.isAuthenticated()));
-    };
-    window.addEventListener('billing:subscription-updated', handleSubscriptionUpdated);
-    window.addEventListener('billing:credits-updated', handleCreditsUpdated);
-    window.addEventListener('auth:session-changed', handleSessionChanged);
-
     return () => {
       mounted = false;
       clearInterval(id);
       window.removeEventListener('message', onMsg);
       window.removeEventListener('navigateToContact', handleNavigateToContact);
       window.removeEventListener('contacts-sync-status', handleContactsSyncStatus);
-      window.removeEventListener('billing:subscription-updated', handleSubscriptionUpdated);
-      window.removeEventListener('billing:credits-updated', handleCreditsUpdated);
-      window.removeEventListener('auth:session-changed', handleSessionChanged);
     };
   }, [onPageChange]);
 
   const activeGroup = findGroupForPage(currentPage);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
+  const reasonFor = (id, pageOnly = false) =>
+    accessReason(id, subscription, isAuthenticated, authService.getState?.(), online, pageOnly);
+  const reasonText = (id, pageOnly) => t(reasonCopy[reasonFor(id, pageOnly)][0]);
+  const explain = (feature, pageOnly = false) => {
+    // Contacts and Settings share an ID with their first tab.
+    const target = pageOnly && feature === activeGroup?.id ? { pageOnly: true } : {};
+    openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature, ...target });
+  };
 
   useEffect(() => {
     if (activeGroup) lastVisitedRef.current[activeGroup.id] = currentPage;
@@ -182,9 +181,10 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <li key={group.id}>
         <button
           type="button"
-          onClick={() => (isAllowed ? openGroup(group) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: group.id }))}
+          onClick={() => (isAllowed ? openGroup(group) : explain(group.id))}
           aria-current={isActive ? 'page' : undefined}
-          title={isSidebarCollapsed || !isAllowed ? (isAllowed ? label : t('noPermissionTitle')) : undefined}
+          title={!isAllowed ? reasonText(group.id) : isSidebarCollapsed ? label : undefined}
+          aria-description={!isAllowed ? reasonText(group.id) : undefined}
           aria-label={isSidebarCollapsed ? label : undefined}
           className={`${rowClass} ${isSidebarCollapsed || group === SETTINGS_GROUP ? 'min-h-10' : ''} ${isActive
             ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
@@ -230,30 +230,27 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail }));
   };
 
-  const effectivePlan = subscription?.effectivePlanCode || 'free';
-  const planBadgeLabel =
-    effectivePlan === 'business'
-      ? t('billingBusinessPlan')
-      : effectivePlan === 'pro'
-        ? t('billingProPlan')
-        : t('billingFreePlan');
+  const { effectivePlan, managePlan } = account;
+  const planBadgeLabel = planLabel(t, effectivePlan);
   const trialDaysLeft = (() => {
     if (subscription?.status !== 'trialing' || !subscription?.trialEndsAt) return null;
     const diffMs = new Date(subscription.trialEndsAt).getTime() - Date.now();
     if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
     return Math.max(1, Math.ceil(diffMs / 86_400_000));
   })();
-  const creditsRemaining = creditsMeter?.remaining ?? subscription?.aiCreditsRemaining ?? 50;
-  const creditsLimit = creditsMeter?.limit ?? subscription?.aiCreditsLimit ?? 50;
-  const creditsPercent = creditsLimit > 0 ? Math.min(100, Math.max(0, Math.round((creditsRemaining / creditsLimit) * 100))) : 0;
+  const creditsRemaining = usageCount(subscription?.aiCreditsRemaining);
+  const creditsLimit = usageCount(subscription?.aiCreditsLimit);
+  const creditsPercent = creditsLimit > 0 && creditsRemaining !== null
+    ? Math.min(100, Math.round((creditsRemaining / creditsLimit) * 100)) : null;
 
   return (
     <div className="flex h-screen bg-gray-50 dark:bg-gray-900">
       {/* Global API Error Toast & Billing Modals */}
       <ApiErrorToast />
       <AuthModal />
-      <UpgradeModal subscription={subscription} />
+      <UpgradeModal subscription={subscription} pagePermissions={pagePermissions} reasonFor={reasonFor} />
       <AccountEmailModal />
+      {account.open && isAuthenticated && <AccountCenter account={account} onPlan={openUpgradeModal} />}
 
       {/* Sidebar */}
       <nav
@@ -281,7 +278,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <ul className="flex-1 space-y-0.5 px-2 py-3">{NAV_GROUPS.map(renderNavItem)}</ul>
 
-          <div className="px-2 py-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
+          <div className="px-2 py-1.5 border-t border-gray-200 dark:border-gray-700 space-y-2">
             {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (
               <button
                 type="button"
@@ -293,65 +290,79 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                 <MailCheck size={16} />
               </button>
             )}
-            {isSidebarCollapsed ? (
+            {!isAuthenticated ? (
               <button
                 type="button"
-                onClick={() => (isAuthenticated ? openUpgradeModal() : openAuthModal('register'))}
-                title={isAuthenticated ? `${planBadgeLabel} · ${creditsRemaining}/${creditsLimit}` : t('billingSignInCta')}
-                aria-label={isAuthenticated ? t('billingUpgradeCta') : t('billingSignInCta')}
-                className="w-full flex items-center justify-center py-2 rounded-lg bg-[#F3F0FF] text-[#5B3BEA] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] transition-colors"
+                onClick={() => openAuthModal('register')}
+                title={t('billingSignInCta')}
+                aria-label={t('billingSignInCta')}
+                className={`${rowClass} bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white`}
               >
-                {isAuthenticated ? <Crown size={16} /> : <Sparkles size={16} />}
+                <Sparkles size={16} aria-hidden="true" className="shrink-0" />
+                {!isSidebarCollapsed && t('billingSignInCta')}
               </button>
             ) : (
-              <div className="rounded-xl border border-[#5B3BEA]/20 bg-[#FAF9FF] dark:bg-[#7C63F7]/10 dark:border-[#7C63F7]/30 p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Crown size={13} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                    <span className="text-xs font-semibold text-[#16132B] dark:text-gray-100 truncate">
-                      {planBadgeLabel}
-                    </span>
+              <div className={isSidebarCollapsed ? '' : 'rounded-xl border border-[#5B3BEA]/20 bg-[#FAF9FF] dark:bg-[#7C63F7]/10 dark:border-[#7C63F7]/30 p-2 space-y-1'}>
+                <button
+                  type="button"
+                  onClick={account.show}
+                  aria-haspopup="dialog"
+                  aria-label={t('accountCenterTitle')}
+                  title={isSidebarCollapsed ? t('accountCenterTitle') : undefined}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg p-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green bg-[#F3F0FF] text-[#4A2BC9] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] dark:hover:bg-gray-700"
+                >
+                  <UserCircle size={17} aria-hidden="true" />
+                  {!isSidebarCollapsed && t('accountCenterTitle')}
+                </button>
+                {!isSidebarCollapsed && <>
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Crown size={13} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
+                      <span className="text-xs font-semibold text-[#16132B] dark:text-gray-100 truncate">
+                        {planBadgeLabel}
+                      </span>
+                    </div>
+                    {trialDaysLeft !== null && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
+                        {t('billingTrialBadge', { days: trialDaysLeft })}
+                      </span>
+                    )}
                   </div>
-                  {trialDaysLeft !== null && (
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/30 dark:text-[#B9A8FF]">
-                      {t('billingTrialBadge', { days: trialDaysLeft })}
-                    </span>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
+                      <span>{t('billingCreditsLabel')}</span>
+                      <span className="font-medium tabular-nums">
+                        {creditsRemaining !== null && creditsLimit !== null
+                          ? t('billingCreditsCount', { remaining: creditsRemaining, limit: creditsLimit })
+                          : t('accountCenterUnavailable')}
+                      </span>
+                    </div>
+                    {creditsPercent !== null && <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#5B3BEA] dark:bg-[#7C63F7] transition-all"
+                        style={{ width: `${creditsPercent}%` }}
+                      />
+                    </div>}
+                  </div>
+
+                  {subscription?.emailVerificationRequired && (
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
+                      className="w-full rounded-lg border border-[#5B3BEA] px-2.5 py-1.5 text-[11px] font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
+                    >
+                      {t('accountEmailVerifyCta')}
+                    </button>
                   )}
-                </div>
 
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
-                    <span>{t('billingCreditsLabel')}</span>
-                    <span className="font-medium tabular-nums">
-                      {t('billingCreditsCount', { remaining: creditsRemaining, limit: creditsLimit })}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#5B3BEA] dark:bg-[#7C63F7] transition-all"
-                      style={{ width: `${creditsPercent}%` }}
-                    />
-                  </div>
-                </div>
-
-                {isAuthenticated && subscription?.emailVerificationRequired && (
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
-                    className="w-full rounded-lg border border-[#5B3BEA] px-2.5 py-1.5 text-[11px] font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
-                  >
-                    {t('accountEmailVerifyCta')}
-                  </button>
-                )}
-
-                {isAuthenticated ? (
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => openUpgradeModal()}
                       className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
                     >
-                      {effectivePlan === 'free' || trialDaysLeft !== null ? t('billingUpgradeCta') : t('billingManageCta')}
+                      {managePlan ? t('billingManageCta') : t('billingUpgradeCta')}
                     </button>
                     <button
                       type="button"
@@ -363,15 +374,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                       <LogOut size={13} />
                     </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('register')}
-                    className="w-full rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
-                  >
-                    {t('billingSignInCta')}
-                  </button>
-                )}
+                </>}
               </div>
             )}
           </div>
@@ -436,8 +439,9 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => (allowed ? onPageChange(page.id) : openUpgradeModal({ code: 'UPGRADE_REQUIRED', feature: page.id }))}
-                  title={allowed ? undefined : t('noPermissionTitle')}
+                  onClick={() => (allowed ? onPageChange(page.id) : explain(page.id, true))}
+                  title={allowed ? undefined : reasonText(page.id, true)}
+                  aria-description={allowed ? undefined : reasonText(page.id, true)}
                   className={`relative shrink-0 whitespace-nowrap h-12 px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
@@ -460,40 +464,16 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           </div>
         )}
         <div className="flex-1 flex flex-col overflow-hidden relative">
-          {children}
-          {/* Permission overlay only for page content (navigation remains usable) */}
-          {!isCurrentAllowed && (
-            <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px] z-50 flex items-center justify-center">
-              <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6 max-w-sm mx-4 text-center border border-gray-200 dark:border-gray-700">
-                <div className="w-10 h-10 rounded-xl bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] flex items-center justify-center mx-auto mb-3">
-                  <Crown size={20} />
-                </div>
-                <div className="text-lg font-semibold text-[#16132B] dark:text-gray-100 mb-1.5">
-                  {t('billingLockedOverlayTitle')}
-                </div>
-                <div className="text-sm text-gray-600 dark:text-gray-300 mb-5">
-                  {t('billingLockedOverlayDesc')}
-                </div>
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openUpgradeModal()}
-                    className="w-full rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] px-4 py-2 text-sm font-semibold text-white transition-colors"
-                  >
-                    {t('billingSelectPro')}
-                  </button>
-                  {!isAuthenticated && (
-                    <button
-                      type="button"
-                      onClick={() => openAuthModal('login')}
-                      className="w-full rounded-xl bg-[#F3F0FF] hover:bg-[#E7E0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] px-4 py-2 text-xs font-semibold transition-colors"
-                    >
-                      {t('billingAuthSignInTab')}
-                    </button>
-                  )}
+          {isCurrentAllowed ? children : (
+            <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">
+              <div className="max-w-sm text-center text-sm text-gray-700 dark:text-gray-200">
+                <Lock size={22} className="mx-auto mb-3 text-wa-green" aria-hidden="true" />
+                <p>{reasonText(currentPage, true)}</p>
+                <div className="mt-4">
+                  <AccessAction key={currentPage} reason={reasonFor(currentPage, true)} onPlans={() => explain(currentPage, true)} />
                 </div>
               </div>
-            </div>
+            </section>
           )}
         </div>
       </div>

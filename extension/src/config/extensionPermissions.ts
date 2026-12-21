@@ -1,4 +1,5 @@
 export type ExtensionPermissionSet = {
+  roleUnavailable?: boolean;
   pages: Record<string, boolean>;
   operations: Record<string, boolean>;
 };
@@ -64,13 +65,13 @@ export const defaultExtensionOperations: Record<string, boolean> = {
 
 export const normalizeExtensionPermissions = (
   permissions?: Partial<ExtensionPermissionSet> | null
-): ExtensionPermissionSet => ({
-  pages: {
-    ...defaultExtensionPages,
-    ...(permissions?.pages || {}),
-  },
-  operations: {
-    ...defaultExtensionOperations,
-    ...(permissions?.operations || {}),
-  },
-});
+): ExtensionPermissionSet => {
+  const pages = { ...defaultExtensionPages, ...permissions?.pages };
+  const operations = { ...defaultExtensionOperations, ...permissions?.operations };
+  if (permissions?.roleUnavailable) {
+    for (const key of Object.keys(pages)) pages[key] = false;
+    for (const key of Object.keys(operations)) operations[key] = false;
+    return { roleUnavailable: true, pages, operations };
+  }
+  return { pages, operations };
+};

@@ -76,8 +76,12 @@ const PERMISSION_SOURCE = {
   'auto-reply': 'knowledge-base',
 };
 
+export function permissionKey(pageId) {
+  return PERMISSION_SOURCE[pageId] || pageId;
+}
+
 export function isPageAllowed(pagePermissions, pageId) {
-  return (pagePermissions || {})[PERMISSION_SOURCE[pageId] || pageId] !== false;
+  return (pagePermissions || {})[permissionKey(pageId)] !== false;
 }
 
 /**

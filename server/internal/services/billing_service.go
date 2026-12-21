@@ -821,7 +821,7 @@ func (s *billingService) defaultPlanDefinitions() []models.Plan {
 		{
 			Code:                 PlanCodePro,
 			Name:                 "Pro",
-			Description:          "Cloud sync, bulk campaigns, AI assistant & translation, and analytics for power sellers.",
+			Description:          "Cloud sync, bulk campaigns, AI assistant & translation, analytics, Flows and Auto-forward for power sellers.",
 			Currency:             "usd",
 			PriceMonthlyCents:    1900,
 			PriceYearlyCents:     18200,
@@ -836,7 +836,7 @@ func (s *billingService) defaultPlanDefinitions() []models.Plan {
 		{
 			Code:                 PlanCodeBusiness,
 			Name:                 "Business",
-			Description:          "Multi-seat team workspace, webhooks, plugins, workflows, and shared admin portal.",
+			Description:          "Everything in Pro plus a multi-seat team workspace, webhooks, plugins, Flow integrations, and shared admin portal.",
 			Currency:             "usd",
 			PriceMonthlyCents:    4900,
 			PriceYearlyCents:     47000,
@@ -971,6 +971,10 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 			},
 		}
 	case PlanCodePro:
+		// Pro (active trial or paid) includes ordinary Flows (workflow) and Auto-forward
+		// (message-forwarding). Business integrations stay Business-only: plugins_webhooks,
+		// credentials and plugins remain false, so Flow steps that call webhooks, plugins,
+		// Zoho or an external proxy are still unavailable on Pro.
 		return PlanEntitlements{
 			Features: map[string]bool{
 				"cloud_sync":       true,
@@ -985,14 +989,14 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 				"contacts":           true,
 				"bulk-message":       true,
 				"message-templates":  true,
-				"message-forwarding": false,
+				"message-forwarding": true,
 				"media-library":      true,
 				"call-logs":          true,
 				"stats-history":      true,
 				"message-stats":      true,
 				"knowledge-base":     true,
 				"todolist":           true,
-				"workflow":           false,
+				"workflow":           true,
 				"ai-analysis":        true,
 				"credentials":        false,
 				"plugins":            false,
@@ -1008,7 +1012,7 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 				"message-templates:create":  true,
 				"message-templates:update":  true,
 				"message-templates:delete":  true,
-				"message-forwarding:update": false,
+				"message-forwarding:update": true,
 				"media-library:upload":      true,
 				"media-library:delete":      true,
 				"call-logs:delete":          true,
@@ -1019,9 +1023,9 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 				"todolist:create":           true,
 				"todolist:update":           true,
 				"todolist:delete":           true,
-				"workflow:create":           false,
-				"workflow:update":           false,
-				"workflow:delete":           false,
+				"workflow:create":           true,
+				"workflow:update":           true,
+				"workflow:delete":           true,
 				"ai-analysis:run":           true,
 				"settings:update":           true,
 				"credentials:update":        false,

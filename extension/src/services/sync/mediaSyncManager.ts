@@ -118,10 +118,6 @@ class MediaSyncManager {
     return this.mediaTagsModule.storageKey;
   }
 
-  private get mediaTagsSyncInterval(): number {
-    return this.mediaTagsModule.syncInterval || 5 * 60_000;
-  }
-
   startInterval() {
     if (this.intervalId !== null) return;
     this.intervalId = window.setInterval(() => void this.syncAll(), this.mediaSyncInterval);

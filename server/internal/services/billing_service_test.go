@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -358,4 +359,438 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 
 func (r *fakeUserRepo) UpdateWhatsAppProfile(context.Context, *models.User, repositories.WhatsAppProfileUpdate) (*models.User, error) {
 	return nil, gorm.ErrRecordNotFound
+}
+
+// Issue #122: Pro (active trial and paid) gains exactly the Flows and Auto-forward pages and their
+// four operations. Every other Business-only entitlement stays Business-only.
+var (
+	proAutomationPages      = []string{"workflow", "message-forwarding"}
+	proAutomationOperations = []string{"workflow:create", "workflow:update", "workflow:delete", "message-forwarding:update"}
+	// Business integrations that must remain unavailable on Pro.
+	businessOnlyFeatures   = []string{"plugins_webhooks"}
+	businessOnlyPages      = []string{"credentials", "plugins"}
+	businessOnlyOperations = []string{"credentials:update", "plugins:create", "plugins:update", "plugins:delete"}
+)
+
+func trueKeys(m map[string]bool) map[string]bool {
+	out := make(map[string]bool)
+	for k, v := range m {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func setOf(keys ...[]string) map[string]bool {
+	out := make(map[string]bool)
+	for _, list := range keys {
+		for _, k := range list {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// assertGrantDiff checks that got grants exactly base plus added, with no other key changing.
+func assertGrantDiff(t *testing.T, label string, base, got map[string]bool, added map[string]bool) {
+	t.Helper()
+	want := trueKeys(base)
+	for k := range added {
+		want[k] = true
+	}
+	have := trueKeys(got)
+	for k := range want {
+		if !have[k] {
+			t.Errorf("%s: expected %q to be granted", label, k)
+		}
+	}
+	for k := range have {
+		if !want[k] {
+			t.Errorf("%s: unexpected grant %q", label, k)
+		}
+	}
+}
+
+func assertProAutomation(t *testing.T, label string, pages, ops map[string]bool, want bool) {
+	t.Helper()
+	for _, k := range proAutomationPages {
+		if pages[k] != want {
+			t.Errorf("%s: page %q = %v, want %v", label, k, pages[k], want)
+		}
+	}
+	for _, k := range proAutomationOperations {
+		if ops[k] != want {
+			t.Errorf("%s: operation %q = %v, want %v", label, k, ops[k], want)
+		}
+	}
+}
+
+func assertBusinessOnlyDenied(t *testing.T, label string, features, pages, ops map[string]bool) {
+	t.Helper()
+	for _, k := range businessOnlyFeatures {
+		if features[k] {
+			t.Errorf("%s: feature %q must stay Business-only", label, k)
+		}
+	}
+	for _, k := range businessOnlyPages {
+		if pages[k] {
+			t.Errorf("%s: page %q must stay Business-only", label, k)
+		}
+	}
+	for _, k := range businessOnlyOperations {
+		if ops[k] {
+			t.Errorf("%s: operation %q must stay Business-only", label, k)
+		}
+	}
+}
+
+// preIssue122Pro reconstructs the Pro grants before #122: Business minus the automation and
+// integration keys. Used to prove the change adds exactly two pages and four operations.
+func preIssue122Pro() PlanEntitlements {
+	biz := entitlementsForPlanCode(PlanCodeBusiness)
+	withheldPages := setOf(proAutomationPages, businessOnlyPages)
+	withheldOps := setOf(proAutomationOperations, businessOnlyOperations)
+	withheldFeatures := setOf(businessOnlyFeatures)
+	out := PlanEntitlements{Features: map[string]bool{}, Pages: map[string]bool{}, Operations: map[string]bool{}}
+	for k, v := range biz.Features {
+		out.Features[k] = v && !withheldFeatures[k]
+	}
+	for k, v := range biz.Pages {
+		out.Pages[k] = v && !withheldPages[k]
+	}
+	for k, v := range biz.Operations {
+		out.Operations[k] = v && !withheldOps[k]
+	}
+	return out
+}
+
+func TestProPlanAddsOnlyFlowsAndAutoForward(t *testing.T) {
+	pro := entitlementsForPlanCode(PlanCodePro)
+	biz := entitlementsForPlanCode(PlanCodeBusiness)
+	free := entitlementsForPlanCode(PlanCodeFree)
+	before := preIssue122Pro()
+
+	// Same key universe across plans, so no grant can hide behind a missing key.
+	for _, plan := range []struct {
+		name string
+		ent  PlanEntitlements
+	}{{"pro", pro}, {"free", free}} {
+		if len(plan.ent.Features) != len(biz.Features) || len(plan.ent.Pages) != len(biz.Pages) || len(plan.ent.Operations) != len(biz.Operations) {
+			t.Fatalf("%s key sets differ from business", plan.name)
+		}
+	}
+
+	assertGrantDiff(t, "pro features", before.Features, pro.Features, nil)
+	assertGrantDiff(t, "pro pages", before.Pages, pro.Pages, setOf(proAutomationPages))
+	assertGrantDiff(t, "pro operations", before.Operations, pro.Operations, setOf(proAutomationOperations))
+	if got := len(trueKeys(pro.Pages)) - len(trueKeys(before.Pages)); got != 2 {
+		t.Errorf("expected exactly 2 new Pro page grants, got %d", got)
+	}
+	if got := len(trueKeys(pro.Operations)) - len(trueKeys(before.Operations)); got != 4 {
+		t.Errorf("expected exactly 4 new Pro operation grants, got %d", got)
+	}
+	assertBusinessOnlyDenied(t, "pro", pro.Features, pro.Pages, pro.Operations)
+
+	// Business keeps every grant, Free gains nothing.
+	for k, v := range biz.Pages {
+		if !v {
+			t.Errorf("business page %q must stay granted", k)
+		}
+	}
+	for k, v := range biz.Operations {
+		if !v {
+			t.Errorf("business operation %q must stay granted", k)
+		}
+	}
+	if !biz.Features["plugins_webhooks"] {
+		t.Error("business must keep plugins_webhooks")
+	}
+	assertProAutomation(t, "free", free.Pages, free.Operations, false)
+	assertBusinessOnlyDenied(t, "free", free.Features, free.Pages, free.Operations)
+	guest := FreeGuestPermissionSet()
+	assertProAutomation(t, "guest", guest.Pages, guest.Operations, false)
+}
+
+func newIssue122Billing(t *testing.T, now time.Time) (*billingService, *fakeBillingRepo, *config.Config) {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Security.JWTSecret = "test-jwt-secret-122"
+	cfg.Billing.EntitlementSigningKey = "test-entitlement-secret-122"
+	cfg.Billing.DefaultTrialDays = 14
+	repo := newFakeBillingRepo()
+	svc := NewBillingService(repo, &fakeTenantRepo{tenants: map[uint]*models.Tenant{}}, &fakeUserRepo{seatsByTenant: map[uint]int64{}}, nil, cfg).(*billingService)
+	svc.nowFn = func() time.Time { return now }
+	return svc, repo, cfg
+}
+
+func parseLease(t *testing.T, token string, cfg *config.Config, now time.Time) *EntitlementClaims {
+	t.Helper()
+	claims := &EntitlementClaims{}
+	parsed, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
+		return []byte(cfg.Billing.EntitlementSigningKey), nil
+	}, jwt.WithTimeFunc(func() time.Time { return now }))
+	if err != nil || !parsed.Valid {
+		t.Fatalf("invalid entitlement lease: %v", err)
+	}
+	return claims
+}
+
+func TestProSubscriptionsGrantFlowsAndAutoForward(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	future := now.Add(10 * 24 * time.Hour)
+	past := now.Add(-time.Hour)
+
+	cases := []struct {
+		name      string
+		sub       *models.Subscription // nil: no stored subscription
+		wantPlan  string
+		wantGrant bool
+	}{
+		{"active trial", &models.Subscription{PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &future}, PlanCodePro, true},
+		{"paid pro", &models.Subscription{PlanCode: PlanCodePro, Status: "active", CurrentPeriodEnd: &future}, PlanCodePro, true},
+		{"paid pro past_due grace", &models.Subscription{PlanCode: PlanCodePro, Status: "past_due", CurrentPeriodEnd: &future}, PlanCodePro, true},
+		{"expired trial", &models.Subscription{PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &past}, PlanCodeFree, false},
+		{"canceled after period", &models.Subscription{PlanCode: PlanCodePro, Status: "canceled", CurrentPeriodEnd: &past}, PlanCodeFree, false},
+		{"free", &models.Subscription{PlanCode: PlanCodeFree, Status: "free"}, PlanCodeFree, false},
+		{"no subscription row", nil, PlanCodeFree, false},
+		{"business", &models.Subscription{PlanCode: PlanCodeBusiness, Status: "active", CurrentPeriodEnd: &future}, PlanCodeBusiness, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, cfg := newIssue122Billing(t, now)
+			if err := svc.SeedDefaultPlans(ctx); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			if tc.sub != nil {
+				tc.sub.TenantID = 9
+				repo.subsByTenant[9] = tc.sub
+			}
+			snap, err := svc.GetSubscriptionSnapshot(ctx, 9)
+			if err != nil {
+				t.Fatalf("snapshot: %v", err)
+			}
+			if snap.EffectivePlanCode != tc.wantPlan {
+				t.Fatalf("effective plan = %s, want %s", snap.EffectivePlanCode, tc.wantPlan)
+			}
+			assertProAutomation(t, "snapshot", snap.Pages, snap.Operations, tc.wantGrant)
+			lease := parseLease(t, snap.EntitlementToken, cfg, now)
+			assertProAutomation(t, "lease", lease.Pages, lease.Operations, tc.wantGrant)
+			if tc.wantPlan != PlanCodeBusiness {
+				assertBusinessOnlyDenied(t, "snapshot", snap.Features, snap.Pages, snap.Operations)
+				assertBusinessOnlyDenied(t, "lease", lease.Features, lease.Pages, lease.Operations)
+				if err := svc.CheckFeature(ctx, 9, "plugins_webhooks"); !errors.Is(err, ErrUpgradeRequired) {
+					t.Fatalf("plugins_webhooks must require Business, got %v", err)
+				}
+			}
+		})
+	}
+
+	t.Run("guest tenant", func(t *testing.T) {
+		svc, _, _ := newIssue122Billing(t, now)
+		snap, err := svc.GetSubscriptionSnapshot(ctx, 0)
+		if err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		assertProAutomation(t, "guest", snap.Pages, snap.Operations, false)
+		if snap.EntitlementToken != "" {
+			t.Fatal("guest must not receive a lease")
+		}
+	})
+}
+
+func TestFreshTrialLeaseRefreshAndExpiry(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	svc, _, cfg := newIssue122Billing(t, now)
+	if err := svc.SeedDefaultPlans(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := svc.EnsureTenantSubscription(ctx, 11, true); err != nil {
+		t.Fatalf("EnsureTenantSubscription: %v", err)
+	}
+	snap, err := svc.GetSubscriptionSnapshot(ctx, 11)
+	if err != nil || snap.Status != "trialing" {
+		t.Fatalf("fresh trial snapshot: %+v %v", snap, err)
+	}
+	assertProAutomation(t, "fresh trial", snap.Pages, snap.Operations, true)
+	assertProAutomation(t, "fresh trial lease", parseLease(t, snap.EntitlementToken, cfg, now).Pages,
+		parseLease(t, snap.EntitlementToken, cfg, now).Operations, true)
+
+	// A lease refreshed later in the trial keeps the grants.
+	later := now.Add(13 * 24 * time.Hour)
+	svc.nowFn = func() time.Time { return later }
+	refreshed, err := svc.GetSubscriptionSnapshot(ctx, 11)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	claims := parseLease(t, refreshed.EntitlementToken, cfg, later)
+	assertProAutomation(t, "refreshed lease", claims.Pages, claims.Operations, true)
+
+	// After the trial ends, a refreshed lease withdraws them.
+	expired := now.Add(15 * 24 * time.Hour)
+	svc.nowFn = func() time.Time { return expired }
+	afterTrial, err := svc.GetSubscriptionSnapshot(ctx, 11)
+	if err != nil {
+		t.Fatalf("after trial: %v", err)
+	}
+	claims = parseLease(t, afterTrial.EntitlementToken, cfg, expired)
+	assertProAutomation(t, "expired lease", claims.Pages, claims.Operations, false)
+
+	// A free signup without a trial gets none.
+	if _, err := svc.EnsureTenantSubscription(ctx, 12, false); err != nil {
+		t.Fatalf("EnsureTenantSubscription free: %v", err)
+	}
+	freeSnap, _ := svc.GetSubscriptionSnapshot(ctx, 12)
+	assertProAutomation(t, "free signup", freeSnap.Pages, freeSnap.Operations, false)
+}
+
+// Existing workspaces: plan rows persisted before #122 still carry the old Pro entitlements
+// JSON. Snapshots and leases are computed from code, so a stored Pro subscription gains the
+// grants without a data change; SeedDefaultPlans at startup rewrites the stored plan JSON that
+// ListPlans reports.
+func TestExistingWorkspaceWithStoredPreIssue122ProPlan(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	future := now.Add(30 * 24 * time.Hour)
+	svc, repo, cfg := newIssue122Billing(t, now)
+
+	stale, err := json.Marshal(preIssue122Pro())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.plans[PlanCodePro] = &models.Plan{BaseModel: models.BaseModel{ID: 2}, Code: PlanCodePro, Name: "Pro",
+		Description: "old", PriceMonthlyCents: 1900, PriceYearlyCents: 18200, SeatLimit: 1, AICreditsMonthly: 2000,
+		StorageLimitMB: 2048, EntitlementsJSON: string(stale), IsActive: true}
+	repo.subsByTenant[21] = &models.Subscription{TenantID: 21, PlanID: 2, PlanCode: PlanCodePro, Status: "active",
+		SeatLimit: 1, AICreditsLimit: 2000, CurrentPeriodEnd: &future}
+
+	// Before the startup seed runs, the snapshot already follows the code-defined entitlements.
+	snap, err := svc.GetSubscriptionSnapshot(ctx, 21)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	assertProAutomation(t, "stored pro snapshot", snap.Pages, snap.Operations, true)
+	claims := parseLease(t, snap.EntitlementToken, cfg, now)
+	assertProAutomation(t, "stored pro lease", claims.Pages, claims.Operations, true)
+
+	// The plan catalog still shows the stale stored JSON until the seed rewrites it.
+	plans, err := svc.ListPlans(ctx)
+	if err != nil {
+		t.Fatalf("ListPlans: %v", err)
+	}
+	for _, p := range plans {
+		if p.Code == PlanCodePro && p.Features["plugins_webhooks"] {
+			t.Fatal("stale Pro catalog must not report plugins_webhooks")
+		}
+	}
+
+	if err := svc.SeedDefaultPlans(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	var stored PlanEntitlements
+	if err := json.Unmarshal([]byte(repo.plans[PlanCodePro].EntitlementsJSON), &stored); err != nil {
+		t.Fatalf("stored entitlements: %v", err)
+	}
+	assertProAutomation(t, "seeded pro plan", stored.Pages, stored.Operations, true)
+	assertBusinessOnlyDenied(t, "seeded pro plan", stored.Features, stored.Pages, stored.Operations)
+	// Stripe price ID preservation is a property of the GORM repository, not this fake.
+	if p := repo.plans[PlanCodePro]; p.PriceMonthlyCents != 1900 || p.PriceYearlyCents != 18200 ||
+		p.AICreditsMonthly != 2000 || p.SeatLimit != 1 || p.StorageLimitMB != 2048 {
+		t.Fatalf("seed must not change Pro prices or limits: %+v", p)
+	}
+	if sub := repo.subsByTenant[21]; sub.PlanCode != PlanCodePro || sub.Status != "active" {
+		t.Fatalf("stored subscription must be untouched: %+v", sub)
+	}
+}
+
+type issue122RoleRepo struct {
+	authTestRoleRepo
+	perm *models.WhatsAppRolePermission
+}
+
+func (r *issue122RoleRepo) GetRolePermission(ctx context.Context, roleID uint) (*models.WhatsAppRolePermission, error) {
+	return r.perm, nil
+}
+
+func TestProAutomationIntersectsWithRoles(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	future := now.Add(10 * 24 * time.Hour)
+	billing, repo, _ := newIssue122Billing(t, now)
+	repo.subsByTenant[31] = &models.Subscription{TenantID: 31, PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &future}
+
+	roleID := uint(5)
+	allPages, _ := json.Marshal(entitlementsForPlanCode(PlanCodeBusiness).Pages)
+	allOps, _ := json.Marshal(entitlementsForPlanCode(PlanCodeBusiness).Operations)
+	restrictedPages := entitlementsForPlanCode(PlanCodeBusiness).Pages
+	restrictedOps := entitlementsForPlanCode(PlanCodeBusiness).Operations
+	for _, k := range proAutomationPages {
+		restrictedPages[k] = false
+	}
+	for _, k := range proAutomationOperations {
+		restrictedOps[k] = false
+	}
+	rPages, _ := json.Marshal(restrictedPages)
+	rOps, _ := json.Marshal(restrictedOps)
+
+	cases := []struct {
+		name      string
+		roleID    *uint
+		perm      *models.WhatsAppRolePermission
+		wantGrant bool
+	}{
+		{"no role", nil, nil, true},
+		{"full role", &roleID, &models.WhatsAppRolePermission{RoleID: roleID, PagesJSON: string(allPages), OperationsJSON: string(allOps)}, true},
+		{"restricted role", &roleID, &models.WhatsAppRolePermission{RoleID: roleID, PagesJSON: string(rPages), OperationsJSON: string(rOps)}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			auth := NewAuthService(
+				&authTestUserRepo{user: &models.User{BaseModel: models.BaseModel{ID: 40}, TenantID: 31, Role: "user", Status: "active", WhatsAppRoleID: tc.roleID}},
+				nil, &issue122RoleRepo{perm: tc.perm}, "test-secret", 0, 0, 0,
+			)
+			auth.SetBillingService(billing)
+			perms, err := auth.PermissionsForUser(ctx, 40)
+			if err != nil {
+				t.Fatalf("PermissionsForUser: %v", err)
+			}
+			assertProAutomation(t, tc.name, perms.Pages, perms.Operations, tc.wantGrant)
+			// A role can never lift Business-only integrations on Pro.
+			assertBusinessOnlyDenied(t, tc.name, nil, perms.Pages, perms.Operations)
+		})
+	}
+}
+
+func TestUnverifiedProWorkspaceGetsNoAutomationWhileEnforced(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	future := now.Add(10 * 24 * time.Hour)
+	f := newAuthFixture(t, false)
+	res := registerUnverified(t, f, "flows@wapro.test")
+	billing, repo, _ := newIssue122Billing(t, now)
+	repo.subsByTenant[res.Tenant.ID] = &models.Subscription{TenantID: res.Tenant.ID, PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &future}
+	gated := WithVerifiedEmailEntitlements(billing, f.svc)
+
+	snap, err := gated.GetSubscriptionSnapshot(ctx, res.Tenant.ID)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	assertProAutomation(t, "enforcement off", snap.Pages, snap.Operations, true)
+
+	f.svc.SetRequireVerifiedEmail(true)
+	snap, err = gated.GetSubscriptionSnapshot(ctx, res.Tenant.ID)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	assertProAutomation(t, "unverified enforced", snap.Pages, snap.Operations, false)
+	if snap.EntitlementToken != "" {
+		t.Fatal("unverified enforced workspace must not receive a lease")
+	}
+
+	f.users.users[res.User.ID].EmailVerified = true
+	snap, _ = gated.GetSubscriptionSnapshot(ctx, res.Tenant.ID)
+	assertProAutomation(t, "verified enforced", snap.Pages, snap.Operations, true)
+	assertBusinessOnlyDenied(t, "verified enforced", snap.Features, snap.Pages, snap.Operations)
 }

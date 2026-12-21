@@ -604,7 +604,7 @@ export class MessageService extends Singleton<MessageService> {
     workflowId: string,
     incomingMessage: ChatMessage,
     chatId: string,
-    contactData: any,
+    _contactData: any,
     contextMessages: any[]
   ): Promise<any> {
     try {
@@ -625,7 +625,7 @@ export class MessageService extends Singleton<MessageService> {
     }
   }
 
-  private async executeFunction(func: any, incomingMessage: ChatMessage, chatId: string, contactData: any) {
+  private async executeFunction(func: any, incomingMessage: ChatMessage, chatId: string, _contactData: any) {
     try {
       incomingMessage = await this.hydrateQuotedMessage(incomingMessage);
 
@@ -878,14 +878,12 @@ export class MessageService extends Singleton<MessageService> {
 
       // Get contact data to check AI Assistant enabled state
       debugLogger.log('[CallStateChange] Getting contact data for', chatId);
-      const responseData = await ApiProxyService.getInstance().sendToIframe({
+      await ApiProxyService.getInstance().sendToIframe({
         type: 'GET_CONTACT_DATA_REQUEST',
         payload: {
           contactId: chatId,
         }
       });
-      const contactData = responseData?.payload?.contactData;
-
       const callAutoReplyConfig = resolveCallAutoReplyConfig({
         callOutcome: callInfo.callOutcome,
         settings: AutoReplyService.getInstance().getCallAutoReplySettings(),

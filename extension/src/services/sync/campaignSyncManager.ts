@@ -52,9 +52,6 @@ class CampaignSyncManager {
     return this.module.storageKey;
   }
 
-  private get syncInterval(): number {
-    return this.module.syncInterval || 5 * 60_000;
-  }
   /**
    * 获取上次同步时间
    */
@@ -402,7 +399,7 @@ class CampaignSyncManager {
   /**
    * 解决冲突
    */
-  private async resolveConflicts(conflicts: CampaignConflict[], options: CampaignSyncOptions): Promise<number> {
+  private async resolveConflicts(conflicts: CampaignConflict[], _options: CampaignSyncOptions): Promise<number> {
     let resolvedCount = 0;
 
     for (const conflict of conflicts) {

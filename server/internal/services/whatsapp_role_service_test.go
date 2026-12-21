@@ -80,16 +80,15 @@ func TestDecodeRolePermissionSetResolvesEveryCatalogKey(t *testing.T) {
 	}
 }
 
-func TestDecodeRolePermissionSetLegacyColumnsAndInvalidJSON(t *testing.T) {
+func TestDecodeRolePermissionSetLegacyColumns(t *testing.T) {
 	perm := &models.WhatsAppRolePermission{
-		PagesJSON:  `not json`,
 		SmartReply: false, Translate: true, Screenshot: true, QuickReply: false, MessageFunctions: false,
 	}
 	got := decodeRolePermissionSet(perm)
 	wantPages := defaultExtensionPages()
 	wantPages["message-forwarding"] = false
 	if !reflect.DeepEqual(got.Pages, wantPages) {
-		t.Errorf("invalid pages JSON: got %v, want catalog defaults with Auto-forward denied", got.Pages)
+		t.Errorf("absent pages JSON: got %v, want catalog defaults with Auto-forward denied", got.Pages)
 	}
 	for k, want := range map[string]bool{
 		"smartReply": false, "translate": true, "screenshot": true, "quickReply": false,

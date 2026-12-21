@@ -6,8 +6,6 @@ interface CacheEntry {
   lastUpdated: number;
 }
 
-const CACHE_TTL = 5 * 60 * 1000;
-
 const cache = new Map<string, CacheEntry>();
 
 export const contactCache = {

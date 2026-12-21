@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Table,
   Button,
@@ -22,6 +22,8 @@ import {
 } from 'antd';
 import { EditOutlined, EyeOutlined, DeleteOutlined, PlusOutlined, SafetyOutlined, AppstoreOutlined, UserOutlined, SettingOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useIntl } from 'react-intl';
+import { defaultExtensionOperations, defaultExtensionPages } from '../config/extensionPermissionCatalog';
+import { loadRoleForm, mergeRoleChanges, type RoleSnapshot, type RoleValues } from './tenantRoleConfig';
 import apiService from '../services/api';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
@@ -73,12 +75,12 @@ interface Action {
   priority: number;
 }
 
-interface RoleActionAssignment {
-  id: number;
-  roleId: number;
-  actionId: number;
-  checked: number;
-  action: Action;
+async function readRole(tenantId: number, roleId: number): Promise<RoleSnapshot> {
+  const [permissions, assignments] = await Promise.all([
+    apiService.getRolePermissions(tenantId, roleId),
+    apiService.getRoleActions(tenantId, roleId),
+  ]);
+  return loadRoleForm(permissions.permissions, assignments.actions, defaultExtensionPages, defaultExtensionOperations);
 }
 
 const TenantManagement: React.FC = () => {
@@ -108,8 +110,12 @@ const TenantManagement: React.FC = () => {
   const [editRoleForm] = Form.useForm();
   const [configForm] = Form.useForm();
   const [actions, setActions] = useState<Action[]>([]);
-  const [selectedRoleActions, setSelectedRoleActions] = useState<RoleActionAssignment[]>([]);
-  const [selectedRolePermissions, setSelectedRolePermissions] = useState<any>(null);
+  const [snapshot, setSnapshot] = useState<RoleSnapshot | null>(null);
+  const [savingRole, setSavingRole] = useState(false);
+  const saving = useRef(false);
+  const configRequest = useRef(0);
+  const activeTenant = useRef<number | null>(null);
+  useEffect(() => () => { configRequest.current++; activeTenant.current = null; }, []);
 
   useEffect(() => {
     loadAdminUsers();
@@ -206,29 +212,22 @@ const TenantManagement: React.FC = () => {
   // WhatsApp Role Management Functions
   const openRolesModal = async (tenant: Tenant) => {
     setSelectedTenant(tenant);
+    activeTenant.current = tenant.id;
+    configRequest.current++;
+    setRoles([]);
     setRolesModalVisible(true);
     await loadRoles(tenant.id);
-    await loadActions(tenant.id);
   };
 
   const loadRoles = async (tenantId: number) => {
     setRolesLoading(true);
     try {
       const response = await apiService.getWhatsAppRoles(tenantId);
-      setRoles(response.roles || []);
+      if (activeTenant.current === tenantId) setRoles(response.roles || []);
     } catch (error: any) {
       message.error(error.message || 'Failed to load roles');
     } finally {
-      setRolesLoading(false);
-    }
-  };
-
-  const loadActions = async (tenantId: number) => {
-    try {
-      const response = await apiService.getActions(tenantId, 1, 1000);
-      setActions(response.data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load actions');
+      if (activeTenant.current === tenantId) setRolesLoading(false);
     }
   };
 
@@ -271,6 +270,7 @@ const TenantManagement: React.FC = () => {
   };
 
   const openEditRoleModal = (role: WhatsAppRole) => {
+    configRequest.current++;
     setSelectedRole(role);
     editRoleForm.setFieldsValue({
       name: role.name,
@@ -280,82 +280,65 @@ const TenantManagement: React.FC = () => {
     setEditRoleModalVisible(true);
   };
 
-  const openConfigModal = async (role: WhatsAppRole) => {
-    if (!selectedTenant) return;
-    setSelectedRole(role);
-
-    const [actionsResponse, permissionsResponse] = await Promise.all([
-      apiService.getRoleActions(selectedTenant.id, role.id),
-      apiService.getRolePermissions(selectedTenant.id, role.id),
-    ]);
-
-    const roleActionsData = actionsResponse.actions || [];
-    const permissionsData = permissionsResponse.permissions;
-
-    setSelectedRoleActions(roleActionsData);
-    setSelectedRolePermissions(permissionsData);
-
-    // Get checked action IDs - use actionId directly from the data structure
-    const checkedActionIds = roleActionsData
-      .filter(ra => ra.checked === 1)
-      .map(ra => ra.actionId);
-
-    configForm.setFieldsValue({
-      smartReply: permissionsData?.smartReply ?? true,
-      translate: permissionsData?.translate ?? true,
-      screenshot: permissionsData?.screenshot ?? true,
-      quickReply: permissionsData?.quickReply ?? true,
-      messageFunctions: permissionsData?.messageFunctions ?? true,
-      page_dashboard: permissionsData?.pages?.dashboard ?? true,
-      page_contacts: permissionsData?.pages?.contacts ?? true,
-      page_bulkMessage: permissionsData?.pages?.['bulk-message'] ?? true,
-      page_knowledgeBase: permissionsData?.pages?.['knowledge-base'] ?? true,
-      page_todolist: permissionsData?.pages?.todolist ?? true,
-      page_settings: permissionsData?.pages?.settings ?? true,
-      actionIds: checkedActionIds,
-    });
-
-    setConfigModalVisible(true);
+  const closeConfigModal = () => {
+    configRequest.current++;
+    setConfigModalVisible(false);
+    setSelectedRole(null);
+    setSnapshot(null);
+    setActions([]);
+    configForm.resetFields();
   };
 
-  const handleUpdateRoleConfig = async (values: any) => {
-    if (!selectedTenant || !selectedRole) return;
-
+  const openConfigModal = async (role: WhatsAppRole) => {
+    if (!selectedTenant) return;
+    const tenantId = selectedTenant.id;
+    const request = ++configRequest.current;
     try {
-      const permissionsData = {
-        smartReply: values.smartReply,
-        translate: values.translate,
-        screenshot: values.screenshot,
-        quickReply: values.quickReply,
-        messageFunctions: values.messageFunctions,
-        pages: {
-          dashboard: values.page_dashboard,
-          contacts: values.page_contacts,
-          'bulk-message': values.page_bulkMessage,
-          'knowledge-base': values.page_knowledgeBase,
-          todolist: values.page_todolist,
-          settings: values.page_settings,
-        },
-      };
-
-      const checkedActionIds = values.actionIds || [];
-      const actionIdsData = {
-        actionIds: actions.map(a => a.id),
-        checked: checkedActionIds,
-      };
-
-      await Promise.all([
-        apiService.updateRolePermissions(selectedTenant.id, selectedRole.id, permissionsData),
-        apiService.updateRoleActions(selectedTenant.id, selectedRole.id, actionIdsData),
+      const [roleData, catalog] = await Promise.all([
+        readRole(tenantId, role.id),
+        apiService.getActions(tenantId, 1, 100),
       ]);
+      if (request !== configRequest.current || activeTenant.current !== tenantId) return;
+      if (!Array.isArray(catalog.data)) throw new Error('Missing action catalog');
+      setActions(catalog.data);
+      setSnapshot(roleData);
+      setSelectedRole(role);
+      configForm.setFieldsValue(roleData.values);
+      setConfigModalVisible(true);
+    } catch {
+      if (request === configRequest.current) {
+        message.error(intl.locale === 'zh'
+          ? '暂时无法读取角色权限。请重新点击配置按钮重试。'
+          : 'Role permissions are unavailable. Select Configure again to retry.');
+      }
+    }
+  };
 
+  const handleUpdateRoleConfig = async (values: RoleValues) => {
+    if (!selectedTenant || !selectedRole || !snapshot || saving.current) return;
+    saving.current = true;
+    const { id: tenantId } = selectedTenant;
+    const { id: roleId } = selectedRole;
+    const request = configRequest.current;
+    setSavingRole(true);
+    try {
+      // Re-read immediately before saving. This editor displays only part of the catalog.
+      const current = await readRole(tenantId, roleId);
+      if (request !== configRequest.current || activeTenant.current !== tenantId) return;
+      const changes = mergeRoleChanges(snapshot, current, values, actions.map(action => action.id));
+      if (changes.permissions) await apiService.updateRolePermissions(tenantId, roleId, changes.permissions);
+      if (request !== configRequest.current || activeTenant.current !== tenantId) return;
+      if (changes.actions) await apiService.updateRoleActions(tenantId, roleId, changes.actions);
       message.success('Role configuration updated successfully');
-      setConfigModalVisible(false);
-      setSelectedRole(null);
-      configForm.resetFields();
-      loadRoles(selectedTenant.id);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update role configuration');
+      closeConfigModal();
+      loadRoles(tenantId);
+    } catch {
+      message.error(intl.locale === 'zh'
+        ? '无法确认角色配置已保存。请重新打开配置，核对权限后重试。'
+        : 'Could not confirm the role settings. Reopen Configure and check the permissions before retrying.');
+    } finally {
+      saving.current = false;
+      setSavingRole(false);
     }
   };
 
@@ -749,6 +732,8 @@ const TenantManagement: React.FC = () => {
         title={`WhatsApp Roles - ${selectedTenant?.name || ''}`}
         open={rolesModalVisible}
         onCancel={() => {
+          activeTenant.current = null;
+          configRequest.current++;
           setRolesModalVisible(false);
           setSelectedTenant(null);
           setRoles([]);
@@ -925,13 +910,9 @@ const TenantManagement: React.FC = () => {
       <Modal
         title={`Configure Permissions & Actions - ${selectedRole?.name}`}
         open={configModalVisible}
-        onCancel={() => {
-          setConfigModalVisible(false);
-          setSelectedRole(null);
-          setSelectedRoleActions([]);
-          setSelectedRolePermissions(null);
-          configForm.resetFields();
-        }}
+        confirmLoading={savingRole}
+        cancelButtonProps={{ disabled: savingRole }}
+        onCancel={() => { if (!saving.current) closeConfigModal(); }}
         onOk={() => configForm.submit()}
         width={900}
       >
