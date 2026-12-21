@@ -74,6 +74,9 @@ type Client struct {
 	// User ID (from JWT token)
 	UserID string
 
+	// Reuse the regular ping cycle to retire idle authenticated connections.
+	credentialValid func(*Client) bool
+
 	// Client configuration
 	Config *ClientConfig
 
@@ -86,7 +89,6 @@ type Client struct {
 	// Flag to track if client is closed
 	closed bool
 }
-
 
 var (
 	originCheckerMu sync.RWMutex
@@ -125,15 +127,15 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID string, config ...*ClientC
 	}
 
 	return &Client{
-		Hub:        hub,
-		Conn:       conn,
-		Send:       make(chan []byte, 256),
-		ID:         uuid.New().String(),
-		UserID:     userID,
-		Config:     clientConfig,
-		Metadata:   make(map[string]interface{}),
-		sendMutex:  sync.RWMutex{},
-		closed:     false,
+		Hub:       hub,
+		Conn:      conn,
+		Send:      make(chan []byte, 256),
+		ID:        uuid.New().String(),
+		UserID:    userID,
+		Config:    clientConfig,
+		Metadata:  make(map[string]interface{}),
+		sendMutex: sync.RWMutex{},
+		closed:    false,
 	}
 }
 
@@ -185,10 +187,12 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 // WritePump pumps messages from the hub to the websocket connection.
 func (c *Client) WritePump() {
 	ticker := time.NewTicker(pingPeriod)
-	defer func() {
-		ticker.Stop()
-		c.Conn.Close()
-	}()
+	defer ticker.Stop()
+	c.writePump(ticker.C)
+}
+
+func (c *Client) writePump(heartbeat <-chan time.Time) {
+	defer c.Conn.Close()
 
 	// Panic protection for write loop
 	defer func() {
@@ -257,7 +261,10 @@ func (c *Client) WritePump() {
 				}
 			}
 
-		case <-ticker.C:
+		case <-heartbeat:
+			if c.credentialValid != nil && !c.credentialValid(c) {
+				return
+			}
 			c.Conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return

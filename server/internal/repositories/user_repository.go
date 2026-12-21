@@ -182,23 +182,20 @@ func (r *userRepository) WithWhatsAppSeatLock(ctx context.Context, expected *mod
 	db := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
 	return retryOnDeadlock(func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
-			if err := lockSeatDestination(tx, expected.TenantID); err != nil {
+			if err := lockCredentialWorkspace(tx, expected, expected.TenantID); err != nil {
 				return err
 			}
 			locked := &userRepository{db: tx}
-			current, err := locked.FindByID(ctx, expected.ID)
+			current, err := lockedCredentialUser(tx, expected)
 			if err != nil {
 				return err
-			}
-			if current == nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
-				return gorm.ErrRecordNotFound
 			}
 			owner, err := findAccountOwner(tx, expected.TenantID)
 			if err != nil {
 				return err
 			}
 			return allocate(locked, current, owner != nil && owner.EmailVerified)
-		})
+		}, (&authIdentityRepository{db: db}).gapLockTx())
 	})
 }
 

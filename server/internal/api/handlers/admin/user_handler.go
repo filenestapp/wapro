@@ -11,13 +11,16 @@ import (
 	"unicode"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 )
@@ -43,9 +46,10 @@ type UserResponse struct {
 }
 
 type AdminUsersHandler struct {
-	db         *gorm.DB
-	translator *i18n.Manager
-	wsHandler  *websocket.Handler
+	db             *gorm.DB
+	translator     *i18n.Manager
+	wsHandler      *websocket.Handler
+	authorizeWrite func(*gorm.DB, repositories.AdminWriteCredential) error
 }
 
 func NewAdminUsersHandler(db *gorm.DB, translator *i18n.Manager, wsHandlers ...*websocket.Handler) *AdminUsersHandler {
@@ -54,9 +58,10 @@ func NewAdminUsersHandler(db *gorm.DB, translator *i18n.Manager, wsHandlers ...*
 		wsHandler = wsHandlers[0]
 	}
 	return &AdminUsersHandler{
-		db:         db,
-		translator: translator,
-		wsHandler:  wsHandler,
+		db:             db,
+		translator:     translator,
+		wsHandler:      wsHandler,
+		authorizeWrite: repositories.LockAdminWriteActor,
 	}
 }
 
@@ -255,24 +260,16 @@ func (h *AdminUsersHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Check if external ID already exists for this tenant
-	var existingUser models.User
-	if err := h.db.Where("external_id = ? AND tenant_id = ?", req.ExternalID, req.TenantID).First(&existingUser).Error; err == nil {
-		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.user.externalIdExists"))
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		response.BadRequestError(c, "Invalid password")
 		return
 	}
-
-	// Check if email already exists for this tenant
-	if err := h.db.Where("email = ? AND tenant_id = ?", req.Email, req.TenantID).First(&existingUser).Error; err == nil {
-		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.user.emailExists"))
-		return
-	}
-
 	user := &models.User{
 		TenantID:     req.TenantID,
 		ExternalID:   req.ExternalID,
 		Email:        req.Email,
-		Password:     req.Password, // Note: User model doesn't have SetPassword method like AdminUser
+		Password:     string(hash),
 		DisplayName:  req.DisplayName,
 		Phone:        req.Phone,
 		Role:         req.Role,
@@ -292,8 +289,32 @@ func (h *AdminUsersHandler) Create(c *gin.Context) {
 		user.Locale = "en"
 	}
 
-	if err := h.db.Create(user).Error; err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	db := h.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: gormlogger.Discard})
+	err = repositories.RetryCredentialWrite(func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := repositories.LockCredentialMailboxes(tx, user.Email); err != nil {
+				return err
+			}
+			// Check the address after acquiring the mailbox lock. The tenant-scoped
+			// unique index also arbitrates concurrent external ID inserts.
+			var matches int64
+			if err := tx.Model(&models.User{}).Where("email = ? AND tenant_id = ?", user.Email, user.TenantID).Count(&matches).Error; err != nil {
+				return err
+			}
+			if matches > 0 {
+				return errEditEmailExists
+			}
+			user.ID = 0
+			if err := tx.Create(user).Error; err != nil {
+				if repositories.IsDuplicateKey(err) {
+					return errEditExternalIDExists
+				}
+				return err
+			}
+			return h.authorizeWrite(tx, adminWriteCredential(c, "users:create"))
+		})
+	})
+	if !h.userWriteSucceeded(c, err) {
 		return
 	}
 
@@ -380,16 +401,31 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 	}
 
 	if req.Password != nil {
-		user.Password = *req.Password // Note: User model doesn't have SetPassword method
+		hash, err := bcrypt.GenerateFromPassword([]byte(*req.Password), bcrypt.DefaultCost)
+		if err != nil {
+			response.BadRequestError(c, "Invalid password")
+			return
+		}
+		user.Password = string(hash)
 		changed["password"] = user.Password
 	}
 
-	saved := h.withLockedUser(c, &original, func(tx *gorm.DB, current *models.User) error {
+	saved := h.withLockedUser(c, &original, user.Email, func(tx *gorm.DB, current *models.User) error {
 		if reflect.DeepEqual(current, &user) {
 			return nil
 		}
 		if err := validateUserUpdate(c, tx, current, &user); err != nil {
 			return err
+		}
+		if err := h.authorizeWrite(tx, adminWriteCredential(c, "users:update")); err != nil {
+			return err
+		}
+		// Phone and external ID bind WhatsApp proofs. Permission changes must
+		// also retire older grants. Display-only edits preserve the session.
+		if emailAddressChanged || current.TenantID != user.TenantID || current.ExternalID != user.ExternalID ||
+			current.Phone != user.Phone || current.Password != user.Password || current.Role != user.Role ||
+			current.Status != user.Status || current.Permissions != user.Permissions {
+			changed["credential_version"] = gorm.Expr("credential_version + 1")
 		}
 		result := tx.Model(&models.User{}).Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Updates(changed)
 		if result.Error != nil {
@@ -442,7 +478,7 @@ func validateUserUpdate(c *gin.Context, tx *gorm.DB, current, next *models.User)
 		if !middleware.CanAdminAccessTenant(c, next.TenantID) {
 			return middleware.ErrAdminTenantForbidden
 		}
-		if err := tx.Where("id = ?", next.TenantID).First(&models.Tenant{}).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", next.TenantID).First(&models.Tenant{}).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errEditTenantNotFound
 			}
@@ -486,24 +522,35 @@ func (h *AdminUsersHandler) userForEdit(c *gin.Context, id uint) (models.User, b
 
 // withLockedUser checks the snapshot used to prepare the edit before any write. A move
 // out of scope and a deletion must be indistinguishable to the original workspace.
-func (h *AdminUsersHandler) withLockedUser(c *gin.Context, original *models.User, edit func(*gorm.DB, *models.User) error) bool {
-	err := h.db.Transaction(func(tx *gorm.DB) error {
-		var current models.User
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND tenant_id = ?", original.ID, original.TenantID).Take(&current).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errUserChangedConcurrently
-		}
-		if err != nil {
-			return err
-		}
-		// Compare values (including nullable fields) exactly in Go. MySQL collation
-		// can equate distinct addresses and timestamps can miss concurrent edits.
-		if !middleware.CanAdminAccessTenant(c, current.TenantID) || !reflect.DeepEqual(original, &current) {
-			return errUserChangedConcurrently
-		}
-		return edit(tx, &current)
+func (h *AdminUsersHandler) withLockedUser(c *gin.Context, original *models.User, nextEmail string, edit func(*gorm.DB, *models.User) error) bool {
+	err := repositories.RetryCredentialWrite(func() error {
+		return h.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: gormlogger.Discard}).Transaction(func(tx *gorm.DB) error {
+			if original.Email != nextEmail {
+				if err := repositories.LockCredentialMailboxes(tx, original.Email, nextEmail); err != nil {
+					return err
+				}
+			}
+			var current models.User
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND tenant_id = ?", original.ID, original.TenantID).Take(&current).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errUserChangedConcurrently
+			}
+			if err != nil {
+				return err
+			}
+			// Compare values (including nullable fields) exactly in Go. MySQL collation
+			// can equate distinct addresses and timestamps can miss concurrent edits.
+			if !middleware.CanAdminAccessTenant(c, current.TenantID) || !reflect.DeepEqual(original, &current) {
+				return errUserChangedConcurrently
+			}
+			return edit(tx, &current)
+		})
 	})
+	return h.userWriteSucceeded(c, err)
+}
+
+func (h *AdminUsersHandler) userWriteSucceeded(c *gin.Context, err error) bool {
 	switch {
 	case err == nil:
 		return true
@@ -513,6 +560,8 @@ func (h *AdminUsersHandler) withLockedUser(c *gin.Context, original *models.User
 		response.BadRequestError(c, h.t(c, err.Error()))
 	case errors.Is(err, errEditExternalIDExists), errors.Is(err, errEditEmailExists):
 		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, err.Error()))
+	case errors.Is(err, repositories.ErrLinkIdentityChanged), errors.Is(err, services.ErrInsufficientPerms):
+		writeAdminEditConflict(c, err)
 	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected), errors.Is(err, errUseAccountTransfer):
 		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
 	default:
@@ -534,9 +583,12 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deleted := h.withLockedUser(c, &original, func(tx *gorm.DB, current *models.User) error {
+	deleted := h.withLockedUser(c, &original, "", func(tx *gorm.DB, current *models.User) error {
 		if models.IsAccountOwner(current) {
 			return errAccountOwnerProtected
+		}
+		if err := h.authorizeWrite(tx, adminWriteCredential(c, "users:delete")); err != nil {
+			return err
 		}
 		result := tx.Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Delete(&models.User{})
 		if result.Error != nil {

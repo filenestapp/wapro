@@ -13,13 +13,7 @@ import (
 // AuthResolver ensures each request is associated with an authenticated user/tenant pair.
 func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Try to get token from Authorization header first
-		token := extractBearerToken(c.GetHeader("Authorization"))
-
-		// If not in header, try to get from query parameter (for WebSocket connections)
-		if token == "" {
-			token = c.Query("token")
-		}
+		token := RequestAuthToken(c)
 
 		if token == "" {
 			response.UnauthorizedError(c, "error.auth.missingToken")
@@ -40,6 +34,14 @@ func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 		c.Set(string(TenantContextKey), tenant)
 		c.Next()
 	}
+}
+
+// RequestAuthToken uses the same header precedence for HTTP and WebSocket upgrades.
+func RequestAuthToken(c *gin.Context) string {
+	if token := extractBearerToken(c.GetHeader("Authorization")); token != "" {
+		return token
+	}
+	return c.Query("token")
 }
 
 func extractBearerToken(header string) string {

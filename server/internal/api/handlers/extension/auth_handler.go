@@ -184,9 +184,11 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 		return
 	}
 
-	res, err := h.auth.BindWhatsAppAccount(c.Request.Context(), user.ID, req)
+	res, err := h.auth.BindAuthenticatedWhatsAppAccount(c.Request.Context(), user, req)
 	if err != nil {
 		switch {
+		case errors.Is(err, services.ErrInvalidToken):
+			response.UnauthorizedError(c, "Invalid token")
 		case errors.Is(err, services.ErrSeatLimitReached):
 			c.JSON(http.StatusPaymentRequired, gin.H{
 				"code":    "SEAT_LIMIT_REACHED",
@@ -287,7 +289,11 @@ func (h *AuthHandler) BindToTenant(c *gin.Context) {
 		return
 	}
 
-	result, err := h.auth.BindToTenant(c.Request.Context(), user.ID, payload.TenantCode)
+	result, err := h.auth.BindAuthenticatedUserToTenant(c.Request.Context(), user, payload.TenantCode)
+	if errors.Is(err, services.ErrInvalidToken) {
+		response.UnauthorizedError(c, "Invalid token")
+		return
+	}
 	if errors.Is(err, services.ErrSeatLimitReached) {
 		c.JSON(http.StatusPaymentRequired, gin.H{"code": "SEAT_LIMIT_REACHED", "message": "The destination workspace has reached its WhatsApp seat limit."})
 		return

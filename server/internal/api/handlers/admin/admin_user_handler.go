@@ -14,6 +14,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
 // AdminAdminUserResponse represents the admin user data structure expected by the admin portal
@@ -246,6 +247,10 @@ func (h *AdminAdminUsersHandler) Create(c *gin.Context) {
 }
 
 func writeAdminEditConflict(c *gin.Context, err error) bool {
+	if errors.Is(err, services.ErrInsufficientPerms) {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Insufficient permissions")
+		return true
+	}
 	if errors.Is(err, repositories.ErrProtectedAdminIdentity) {
 		response.Error(c, http.StatusConflict, http.StatusConflict, "This administrator is linked to the workspace owner. You cannot change the linked identity or delete it here.")
 		return true
@@ -375,7 +380,7 @@ func (h *AdminAdminUsersHandler) Update(c *gin.Context) {
 	}
 
 	if updated {
-		if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), original, &user); err != nil {
+		if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), original, &user, adminWriteCredential(c, "admin_users:update")); err != nil {
 			if writeAdminEditConflict(c, err) {
 				return
 			}
@@ -408,7 +413,7 @@ func (h *AdminAdminUsersHandler) Delete(c *gin.Context) {
 	}
 
 	// Hard delete for AdminUser (since AdminUser doesn't use soft delete)
-	if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), user, nil); err != nil {
+	if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), user, nil, adminWriteCredential(c, "admin_users:delete")); err != nil {
 		if writeAdminEditConflict(c, err) {
 			return
 		}
