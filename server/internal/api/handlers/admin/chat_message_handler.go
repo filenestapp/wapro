@@ -362,12 +362,12 @@ func (h *AdminChatMessageHandler) GetMessagesByPhone(c *gin.Context) {
 		return
 	}
 
-	userID, err := h.adminContactService.FindWhatsAppUserIDByPhone(c.Request.Context(), tenantID, phone)
+	user, err := h.adminContactService.FindWhatsAppUserByPhone(c.Request.Context(), tenantID, phone)
 	if err != nil {
 		response.InternalServerError(c, "failed to find WhatsApp user by phone", err)
 		return
 	}
-	if userID == nil {
+	if user == nil {
 		response.Success(c, services.PhoneChatMessagesResult{
 			Phone:    phone,
 			Dates:    map[string]map[string]services.PhoneChatMessagesEntry{},
@@ -376,7 +376,6 @@ func (h *AdminChatMessageHandler) GetMessagesByPhone(c *gin.Context) {
 		return
 	}
 
-	user := &models.User{BaseModel: models.BaseModel{ID: *userID}}
 	contacts, err := h.contactService.ListContactsByUser(c.Request.Context(), user, services.ContactFilter{})
 	if err != nil {
 		response.InternalServerError(c, "failed to list contacts for WhatsApp user", err)
@@ -389,14 +388,14 @@ func (h *AdminChatMessageHandler) GetMessagesByPhone(c *gin.Context) {
 		return
 	}
 	data.Phone = phone
-	data.UserID = *userID
+	data.UserID = user.ID
 	if h.callLogService != nil {
 		callLogs, err := h.callLogService.ListByUserAndDateRange(c.Request.Context(), user, startTimestamp, endTimestamp)
 		if err != nil {
 			response.InternalServerError(c, "failed to list call logs for WhatsApp user", err)
 			return
 		}
-		services.AddCallLogsToPhoneChatMessagesResult(&data, contacts, callLogs, *userID)
+		services.AddCallLogsToPhoneChatMessagesResult(&data, contacts, callLogs, user.ID)
 	}
 
 	response.Success(c, data)

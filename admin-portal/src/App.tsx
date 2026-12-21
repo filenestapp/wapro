@@ -7,6 +7,7 @@ import { useLocale } from './contexts/LocaleContext';
 import { useAuth } from './contexts/AuthContext';
 import { usePortalTheme } from './contexts/ThemeContext';
 import PortalShell from './components/portal/PortalShell';
+import MailboxChangeDialog from './components/auth/MailboxChangeDialog';
 import AccountEmailBanner from './components/auth/AccountEmailBanner';
 import UserSubPageLayout from './components/UserSubPageLayout';
 import AdminUserManagement from './pages/AdminUserManagement';
@@ -47,6 +48,8 @@ const App: React.FC = () => {
   const navigate = useNavigate();
   const isStandaloneSwagger = location.pathname === '/swagger';
 
+  const [changingMailbox, setChangingMailbox] = React.useState(false);
+  const canChangeMailbox = isSuperAdmin || user?.role === 'admin';
   const roleMode = isSuperAdmin ? 'control' : 'workspace';
 
   const availableSections = useMemo<PortalNavSection[]>(() => {
@@ -237,7 +240,15 @@ const App: React.FC = () => {
       onThemeModeChange={setThemeMode}
       onNavigate={(key) => navigate(`/${key}`)}
       onLogout={logout}
+      onChangeMailbox={canChangeMailbox ? () => setChangingMailbox(true) : undefined}
     >
+      {changingMailbox && canChangeMailbox && (
+        <MailboxChangeDialog
+          key={user?.id}
+          recovery={isSuperAdmin}
+          onClose={() => setChangingMailbox(false)}
+        />
+      )}
       {!isSuperAdmin && <AccountEmailBanner locale={locale} canBind={user?.role === 'admin'} />}
       {renderPage()}
     </PortalShell>

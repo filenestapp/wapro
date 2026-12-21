@@ -182,8 +182,10 @@ function requireAccountEmailStatus(data: AccountEmailStatus | undefined | null, 
   return data;
 }
 
-// Role-filtered grants are the upper bound. A plan refresh or an offline
-// lease may remove access but must never add a grant the role did not have.
+// The server returns role-filtered grants. Keep that ceiling separate from
+// the displayed intersection. A restored session must confirm its own grants.
+const onlineGrants = new WeakMap<IdentifyUserResponse, ExtensionPermissionSet>();
+
 function intersectPermissions(role: ExtensionPermissionSet, plan: ExtensionPermissionSet): ExtensionPermissionSet {
   const intersect = (grants: Record<string, boolean>, limits: Record<string, boolean>) =>
     Object.fromEntries(Object.keys(limits).map(key => [key, grants[key] === true && limits[key] === true]));
@@ -191,6 +193,16 @@ function intersectPermissions(role: ExtensionPermissionSet, plan: ExtensionPermi
     pages: intersect(role.pages, plan.pages),
     operations: intersect(role.operations, plan.operations),
   };
+}
+
+function limitToPlan(
+  grants: ExtensionPermissionSet,
+  session: IdentifyUserResponse,
+  snapshot: ReturnType<typeof getCachedSubscriptionSnapshot>,
+) {
+  const sameWorkspace = snapshot && 'tenantId' in snapshot && session.tenant?.id === snapshot.tenantId;
+  const plan = sameWorkspace && !snapshot.emailVerificationRequired ? snapshot : null;
+  return intersectPermissions(grants, normalizeExtensionPermissions(plan));
 }
 
 function offlinePermissions(session: Pick<IdentifyUserResponse, 'user' | 'tenant' | 'permissions'>, externalId?: string) {
@@ -269,9 +281,8 @@ export const authService = {
     }
     this._sessionGeneration += 1;
     const role = normalizeExtensionPermissions(data.permissions);
-    const normalizedPerms = data.subscription
-      ? intersectPermissions(role, normalizeExtensionPermissions(data.subscription.emailVerificationRequired ? null : data.subscription))
-      : role;
+    if (!data.guest) onlineGrants.set(data, role);
+    const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
     // Signed in: the guest BulkMessage allowance no longer applies (contract §4.1.2).
     guestBulkLimit.reset();
     data.permissions = normalizedPerms;
@@ -358,6 +369,7 @@ export const authService = {
     const session = this._state.userAuth;
     if (!session) return;
     this._state.isOnline = false;
+    onlineGrants.delete(session);
     this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
 
@@ -689,17 +701,26 @@ export const authService = {
     try {
       const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
       if (stale()) return current();
-      const permissions = normalizeExtensionPermissions(response.data);
+      const grants = normalizeExtensionPermissions(response.data);
       this._state.isOnline = true;
-      this._emitPermissionsUpdated(permissions);
       const session = this._state.userAuth;
-      if (session && this.isAuthenticated()) persistSession(session);
+      if (!session || !this.isAuthenticated()) {
+        const free = intersectPermissions(grants, this.getDefaultPermissionSet());
+        const permissions = session?.guest ? withGuestBulkAllowance(free) : free;
+        this._emitPermissionsUpdated(permissions);
+        return permissions;
+      }
+      onlineGrants.set(session, grants);
+      const permissions = limitToPlan(grants, session, getCachedSubscriptionSnapshot());
+      this._emitPermissionsUpdated(permissions);
+      persistSession(session);
       return permissions;
     } catch (error) {
       if (stale()) return current();
       debugLogger.warn('AuthService: Failed to get permissions, checking offline entitlement lease:', error);
       this._state.isOnline = false;
       const session = this._state.userAuth;
+      if (session) onlineGrants.delete(session);
       const fallback = session && this.isAuthenticated() ? offlinePermissions(session) : this.getDefaultPermissionSet();
       this._emitPermissionsUpdated(fallback);
       return fallback;
@@ -814,6 +835,7 @@ export const authService = {
   handleNetworkOffline(): void {
     debugLogger.log('AuthService: Network went offline');
     this._state.isOnline = false;
+    if (this._state.userAuth) onlineGrants.delete(this._state.userAuth);
   },
 
   handleNetworkRecovery(): void {
@@ -883,8 +905,16 @@ if (typeof window !== 'undefined') {
     if (!snapshot) return;
     if (!snapshot.emailVerificationRequired && !authService.isAuthenticated()) return;
     const state = authService.getState();
-    const role = normalizeExtensionPermissions(state.lastPermissions);
+    const session = state.userAuth;
+    const grants = session && onlineGrants.get(session);
+    if (session && grants) {
+      authService._emitPermissionsUpdated(limitToPlan(grants, session, snapshot));
+      persistSession(session);
+      return;
+    }
+    // Without a fresh server read, a plan can only narrow the existing access.
+    const current = normalizeExtensionPermissions(state.lastPermissions);
     const plan = normalizeExtensionPermissions(snapshot.emailVerificationRequired ? null : snapshot);
-    authService._emitPermissionsUpdated(intersectPermissions(role, plan));
+    authService._emitPermissionsUpdated(intersectPermissions(current, plan));
   });
 }

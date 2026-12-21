@@ -19,7 +19,7 @@ import (
 )
 
 // Issue #64: the user editor writes only the columns it changes, a new email address loses the
-// verification of the old one, and a workspace admin cannot take away the account owner.
+// verification of the old one, and even a platform admin cannot remove the account owner.
 
 const ownerRowEmail = "owner@wapro.test"
 
@@ -94,8 +94,8 @@ const scopedUserWhere = " WHERE id = ? AND tenant_id = ?"
 
 func TestUserUpdateNewEmailClearsVerification(t *testing.T) {
 	tenant := uint(3)
-	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
-	expectLockedUser(mock, ownerRow())
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
+	expectLockedUser(mock, memberRow())
 	expectEmailUniqueness(mock)
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
 		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).
@@ -136,19 +136,21 @@ func TestUserUpdateWritesOnlyChangedColumns(t *testing.T) {
 	}
 }
 
-func TestWorkspaceAdminCannotRemoveTheAccountOwner(t *testing.T) {
+func TestUserEditorCannotRemoveTheAccountOwner(t *testing.T) {
 	tenant := uint(3)
-	for name, tc := range map[string]struct{ method, body string }{
-		"demote": {http.MethodPut, `{"role":"member"}`},
-		"admin":  {http.MethodPut, `{"role":"admin"}`},
-		"delete": {http.MethodDelete, ``},
-		"move":   {http.MethodPut, `{"tenantId":8}`},
-	} {
-		r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
-		expectLockedUser(mock, ownerRow())
-		mock.ExpectRollback()
-		if w := send(r, tc.method, tc.body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountOwnerProtected.Error()) {
-			t.Fatalf("%s: expected owner protection, got %d %s", name, w.Code, w.Body.String())
+	for _, actor := range []*models.AdminUser{{TenantID: &tenant}, {IsSuperAdmin: true}} {
+		for name, tc := range map[string]struct{ method, body string }{
+			"demote": {http.MethodPut, `{"role":"member"}`},
+			"admin":  {http.MethodPut, `{"role":"admin"}`},
+			"delete": {http.MethodDelete, ``},
+			"move":   {http.MethodPut, `{"tenantId":8}`},
+		} {
+			r, mock := userEditor(t, actor, ownerRow())
+			expectLockedUser(mock, ownerRow())
+			mock.ExpectRollback()
+			if w := send(r, tc.method, tc.body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), errAccountOwnerProtected.Error()) {
+				t.Fatalf("%s: expected owner protection, got %d %s", name, w.Code, w.Body.String())
+			}
 		}
 	}
 }
@@ -202,10 +204,9 @@ func TestUserEditorScopedWrites(t *testing.T) {
 	}{
 		{"profile", `{"displayName":"Renamed"}`, "display_name", "Renamed", workspace, ownerRow},
 		{"role", `{"role":"admin"}`, "role", "admin", workspace, memberRow},
-		{"platform demotion", `{"role":"member"}`, "role", "member", platform, ownerRow},
-		{"platform move", `{"tenantId":8}`, "tenant_id", 8, platform, ownerRow},
+		{"platform move", `{"tenantId":8}`, "tenant_id", 8, platform, memberRow},
 		{"member delete", "", "", nil, workspace, memberRow},
-		{"platform owner delete", "", "", nil, platform, ownerRow},
+		{"platform member delete", "", "", nil, platform, memberRow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, mock := userEditor(t, tc.admin, tc.row())
@@ -317,8 +318,8 @@ func TestUserEditorZeroRowsAffected(t *testing.T) {
 func TestUserUpdateRollsBackWhenRevocationFails(t *testing.T) {
 	t.Chdir(t.TempDir())
 	tenant := uint(3)
-	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, ownerRow())
-	expectLockedUser(mock, ownerRow())
+	r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, memberRow())
+	expectLockedUser(mock, memberRow())
 	expectEmailUniqueness(mock)
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET `email`=?,`email_verified`=?,`updated_at`=?"+scopedUserWhere)).
 		WithArgs("new@wapro.test", false, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -327,5 +328,24 @@ func TestUserUpdateRollsBackWhenRevocationFails(t *testing.T) {
 	mock.ExpectRollback()
 	if w := send(r, http.MethodPut, `{"email":"new@wapro.test"}`); w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUserEditorRequiresMailboxProof(t *testing.T) {
+	tenant := uint(3)
+	for _, tc := range []struct {
+		initial func() *sqlmock.Rows
+		body    string
+	}{
+		{ownerRow, `{"email":"other@example.test"}`},
+		{memberRow, `{"role":"owner"}`},
+		{ownerRow, `{"password":"replacement"}`},
+	} {
+		r, mock := userEditor(t, &models.AdminUser{TenantID: &tenant}, tc.initial())
+		expectLockedUser(mock, tc.initial())
+		mock.ExpectRollback()
+		if w := send(r, http.MethodPut, tc.body); w.Code != 409 {
+			t.Fatalf("expected 409, got %d", w.Code)
+		}
 	}
 }

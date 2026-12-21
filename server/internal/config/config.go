@@ -60,6 +60,7 @@ type Config struct {
 		// verified (issue #64). Turn it on only after the clients can verify an existing account.
 		RequireVerifiedEmail bool
 		EmailCodeSecret      string
+		RecoveryPortalOrigin string
 		// emailCodeSecretSet records that AUTH_EMAIL_CODE_SECRET was given (not the JWT fallback).
 		emailCodeSecretSet        bool
 		GoogleClientIDs           []string
@@ -165,6 +166,7 @@ func Load() *Config {
 		cfg.Billing.EntitlementSigningKey = cfg.Security.JWTSecret
 	}
 
+	cfg.Auth.RecoveryPortalOrigin = strings.TrimSpace(getEnv("ADMIN_PORTAL_ORIGIN", ""))
 	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
 	cfg.Auth.RequireVerifiedEmail = getEnv("AUTH_REQUIRE_VERIFIED_EMAIL", "false") == "true"
 	cfg.Auth.EmailCodeSecret = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("AUTH_EMAIL_CODE_SECRET", "")), `"'`))

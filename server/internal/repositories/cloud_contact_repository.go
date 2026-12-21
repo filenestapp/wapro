@@ -3,7 +3,6 @@ package repositories
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,18 +23,21 @@ type ContactFilter struct {
 }
 
 type CloudContactRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudContact, error)
+	// Tenant-wide lookup is read-only and used for admin access checks.
 	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudContact, error)
-	FindByTenantAndUser(ctx context.Context, tenantID, userID uint) ([]*models.CloudContact, error)
-	Create(ctx context.Context, contact *models.CloudContact) error
-	Update(ctx context.Context, contact *models.CloudContact) error
-	Upsert(ctx context.Context, contact *models.CloudContact) (*models.CloudContact, error)
-
-	// User-based methods (optimized for userID queries)
-	ListByUserID(ctx context.Context, userID uint, filter ContactFilter) ([]models.CloudContact, error)
-	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudContact, error)
-	ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudContact, error)
 	FindByPhone(ctx context.Context, tenantID *uint, phone string) ([]models.CloudContact, error)
+	ListByUserID(ctx context.Context, tenantID, userID uint, filter ContactFilter) ([]models.CloudContact, error)
+	ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudContact, error)
+	FindOwned(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudContact, error)
+	WithOwner(ctx context.Context, tenantID, userID uint, fn func(ContactWriter) error) error
+}
+
+// ContactWriter is bound to one owner and one database transaction.
+// Find includes exact tombstones so a retry never inserts over a deletion.
+type ContactWriter interface {
+	Find(externalID string) (*models.CloudContact, error)
+	Create(contact *models.CloudContact) error
+	Update(contact *models.CloudContact) error
 }
 
 type cloudContactRepository struct {
@@ -46,22 +48,10 @@ func NewCloudContactRepository(db *gorm.DB) CloudContactRepository {
 	return &cloudContactRepository{db: db}
 }
 
-func (r *cloudContactRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudContact, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var contacts []models.CloudContact
-	if err := query.Find(&contacts).Error; err != nil {
-		return nil, err
-	}
-	return contacts, nil
-}
-
 func (r *cloudContactRepository) FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudContact, error) {
 	var contact models.CloudContact
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND contact_external_id = ?", tenantID, externalID).
+		Where("tenant_id = ? AND contact_external_id = ? AND is_deleted = ?", tenantID, externalID, false).
 		First(&contact).Error; err == nil {
 		return &contact, nil
 	} else if err != gorm.ErrRecordNotFound {
@@ -71,86 +61,75 @@ func (r *cloudContactRepository) FindByExternalID(ctx context.Context, tenantID 
 	return r.findByTenantLookupValue(ctx, tenantID, externalID)
 }
 
-func (r *cloudContactRepository) Create(ctx context.Context, contact *models.CloudContact) error {
+type contactWriter struct {
+	repo             *cloudContactRepository
+	ctx              context.Context
+	tenantID, userID uint
+}
+
+func (r *cloudContactRepository) WithOwner(ctx context.Context, tenantID, userID uint, fn func(ContactWriter) error) error {
+	if tenantID == 0 || userID == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize competing imports even when the contact has no row to lock yet.
+		// The seat must still belong to the workspace when the transaction starts.
+		var owner models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("tenant_id = ? AND id = ?", tenantID, userID).Take(&owner).Error; err != nil {
+			return err
+		}
+		return fn(&contactWriter{repo: &cloudContactRepository{db: tx}, ctx: ctx, tenantID: tenantID, userID: userID})
+	})
+}
+
+func (w *contactWriter) Find(externalID string) (*models.CloudContact, error) {
+	return w.repo.FindOwned(w.ctx, w.tenantID, w.userID, externalID)
+}
+
+func (w *contactWriter) Create(contact *models.CloudContact) error {
+	if contact.ID != 0 || contact.TenantID != w.tenantID || contact.UserID != w.userID || strings.TrimSpace(contact.ContactExternalID) == "" {
+		return gorm.ErrInvalidData
+	}
 	if contact.DataUpdatedAt.IsZero() {
 		contact.DataUpdatedAt = time.Now().UTC()
 	}
 	sanitizeCloudContactPhoneForWrite(contact, "create")
-	if err := r.db.WithContext(ctx).Create(contact).Error; err != nil {
+	if err := w.repo.db.Create(contact).Error; err != nil {
 		return err
 	}
-	return r.syncContactMappings(ctx, contact)
+	return w.repo.syncContactMappings(w.ctx, contact)
 }
 
-func (r *cloudContactRepository) Update(ctx context.Context, contact *models.CloudContact) error {
-	if contact.DataUpdatedAt.IsZero() {
-		contact.DataUpdatedAt = time.Now().UTC()
+func (w *contactWriter) Update(contact *models.CloudContact) error {
+	if contact.ID == 0 || contact.TenantID != w.tenantID || contact.UserID != w.userID {
+		return gorm.ErrInvalidData
 	}
 	sanitizeCloudContactPhoneForWrite(contact, "update")
-	if err := r.db.WithContext(ctx).Save(contact).Error; err != nil {
-		return err
+	// Save can fall back to INSERT on zero affected rows. Never replace an unrelated identity.
+	result := w.repo.db.Model(contact).
+		Where("tenant_id = ? AND user_id = ? AND contact_external_id = ?", w.tenantID, w.userID, contact.ContactExternalID).
+		Select("*").Omit("id", "created_at", "tenant_id", "user_id", "contact_external_id").
+		Updates(contact)
+	if result.Error != nil {
+		return result.Error
 	}
-	return r.syncContactMappings(ctx, contact)
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return w.repo.syncContactMappings(w.ctx, contact)
 }
 
-func (r *cloudContactRepository) FindByTenantAndUser(ctx context.Context, tenantID, userID uint) ([]*models.CloudContact, error) {
-	var contacts []*models.CloudContact
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND user_id = ? AND is_deleted = ?", tenantID, userID, false).
-		Order("data_updated_at DESC").
-		Find(&contacts).Error
-	if err != nil {
-		return nil, err
-	}
-	return contacts, nil
-}
-
-func (r *cloudContactRepository) Upsert(ctx context.Context, contact *models.CloudContact) (*models.CloudContact, error) {
-	if contact.DataUpdatedAt.IsZero() {
-		contact.DataUpdatedAt = time.Now().UTC()
-	}
-
-	existing, err := r.FindByExternalID(ctx, contact.TenantID, contact.ContactExternalID)
-	if err != nil && err != gorm.ErrRecordNotFound {
-		return nil, err
-	}
-
-	if existing != nil {
-		existing.ContactInfo = contact.ContactInfo
-		existing.CustomData = contact.CustomData
-		existing.Server = contact.Server
-		existing.DisplayName = contact.DisplayName
-		existing.Phone = contact.Phone
-		existing.IsActive = contact.IsActive
-		existing.Version = contact.Version
-		existing.DataUpdatedAt = contact.DataUpdatedAt
-		existing.Source = contact.Source
-		existing.IsDeleted = contact.IsDeleted
-		existing.LegacyPayload = nil
-
-		if err := r.Update(ctx, existing); err != nil {
-			return nil, err
-		}
-		return existing, nil
-	}
-
-	contact.LegacyPayload = nil
-	if err := r.Create(ctx, contact); err != nil {
-		return nil, err
-	}
-	return contact, nil
-}
-
-func (r *cloudContactRepository) ListByUserID(ctx context.Context, userID uint, filter ContactFilter) ([]models.CloudContact, error) {
+func (r *cloudContactRepository) ListByUserID(ctx context.Context, tenantID, userID uint, filter ContactFilter) ([]models.CloudContact, error) {
 	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND is_deleted = ?", userID, false).
+		Where("tenant_id = ? AND user_id = ? AND is_deleted = ?", tenantID, userID, false).
 		Order("data_updated_at DESC")
 
 	// Apply search filter
 	if filter.Search != "" {
 		searchTerm := "%" + filter.Search + "%"
 		query = query.Where(
-			"contact_external_id ILIKE ? OR contact_info::text ILIKE ?",
+			"contact_external_id LIKE ? OR CAST(contact_info AS CHAR) LIKE ?",
 			searchTerm, searchTerm,
 		)
 	}
@@ -170,28 +149,32 @@ func (r *cloudContactRepository) ListByUserID(ctx context.Context, userID uint, 
 	return contacts, nil
 }
 
-func (r *cloudContactRepository) FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudContact, error) {
+func (r *cloudContactRepository) FindOwned(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudContact, error) {
 	var contact models.CloudContact
-	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND contact_external_id = ? AND is_deleted = ?", userID, externalID, false)
-
-	// Debug logging
-	fmt.Printf("DEBUG REPO: Querying contact - UserID: %d, ExternalID: '%s', IsDeleted: false\n", userID, externalID)
-
-	if err := query.First(&contact).Error; err == nil {
-		fmt.Printf("DEBUG REPO: Contact found - ID: %d, ExternalID: '%s'\n", contact.ID, contact.ContactExternalID)
+	key := strings.TrimSpace(externalID)
+	db := r.db.WithContext(ctx)
+	err := db.Where("tenant_id = ? AND user_id = ? AND contact_external_id = ?", tenantID, userID, key).
+		Take(&contact).Error
+	if err == nil {
 		return &contact, nil
-	} else if err != gorm.ErrRecordNotFound {
-		fmt.Printf("DEBUG REPO: Query failed - Error: %v\n", err)
+	}
+	if err != gorm.ErrRecordNotFound {
 		return nil, err
 	}
 
-	return r.findByUserLookupValue(ctx, userID, externalID)
+	// An alias is usable only if both the mapping and its target have the same owner.
+	err = db.Joins("JOIN cloud_contact_mappings m ON m.contact_id = cloud_contacts.id AND m.tenant_id = cloud_contacts.tenant_id AND m.user_id = cloud_contacts.user_id").
+		Where("m.tenant_id = ? AND m.user_id = ? AND m.lookup_value = ? AND cloud_contacts.is_deleted = ?", tenantID, userID, key, false).
+		Take(&contact).Error
+	if err != nil {
+		return nil, err
+	}
+	return &contact, nil
 }
 
-func (r *cloudContactRepository) ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudContact, error) {
+func (r *cloudContactRepository) ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudContact, error) {
 	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND data_updated_at > ?", userID, since).
+		Where("tenant_id = ? AND user_id = ? AND data_updated_at > ?", tenantID, userID, since).
 		Order("data_updated_at ASC")
 
 	var contacts []models.CloudContact
@@ -249,21 +232,7 @@ func (r *cloudContactRepository) findByTenantLookupValue(ctx context.Context, te
 		First(&mapping).Error; err != nil {
 		return nil, err
 	}
-	if mapping.Contact.ID == 0 || mapping.Contact.IsDeleted {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return &mapping.Contact, nil
-}
-
-func (r *cloudContactRepository) findByUserLookupValue(ctx context.Context, userID uint, lookupValue string) (*models.CloudContact, error) {
-	var mapping models.CloudContactMapping
-	if err := r.db.WithContext(ctx).
-		Preload("Contact").
-		Where("user_id = ? AND lookup_value = ?", userID, strings.TrimSpace(lookupValue)).
-		First(&mapping).Error; err != nil {
-		return nil, err
-	}
-	if mapping.Contact.ID == 0 || mapping.Contact.IsDeleted {
+	if mapping.Contact.ID == 0 || mapping.Contact.TenantID != tenantID || mapping.Contact.IsDeleted {
 		return nil, gorm.ErrRecordNotFound
 	}
 	return &mapping.Contact, nil
@@ -274,16 +243,16 @@ func (r *cloudContactRepository) syncContactMappings(ctx context.Context, contac
 		return nil
 	}
 	db := r.db.WithContext(ctx)
-	if err := db.Where("contact_id = ?", contact.ID).Delete(&models.CloudContactMapping{}).Error; err != nil {
-		return err
-	}
+	owned := db.Where("tenant_id = ? AND user_id = ? AND contact_id = ?", contact.TenantID, contact.UserID, contact.ID)
 	if contact.IsDeleted {
-		return nil
+		return owned.Delete(&models.CloudContactMapping{}).Error
 	}
-
 	identifiers := cloudContactMappingIdentifiers(contact)
 	if len(identifiers) == 0 {
-		return nil
+		return gorm.ErrInvalidData
+	}
+	if err := owned.Where("lookup_value NOT IN ?", identifiers).Delete(&models.CloudContactMapping{}).Error; err != nil {
+		return err
 	}
 
 	mappings := make([]models.CloudContactMapping, 0, len(identifiers))
@@ -299,20 +268,14 @@ func (r *cloudContactRepository) syncContactMappings(ctx context.Context, contac
 		})
 	}
 
-	return db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "tenant_id"},
-			{Name: "user_id"},
-			{Name: "lookup_value"},
-		},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"contact_id",
-			"lookup_type",
-			"contact_external_id",
-			"phone",
-			"updated_at",
-		}),
-	}).Create(&mappings).Error
+	// Keep aliases already owned by a different canonical row. Refresh only
+	// our own rows, retaining their IDs across retries.
+	if err := db.Model(&models.CloudContactMapping{}).
+		Where("tenant_id = ? AND user_id = ? AND contact_id = ?", contact.TenantID, contact.UserID, contact.ID).
+		Updates(map[string]any{"phone": contact.Phone, "contact_external_id": contact.ContactExternalID}).Error; err != nil {
+		return err
+	}
+	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&mappings).Error
 }
 
 func cloudContactMappingIdentifiers(contact *models.CloudContact) []string {
