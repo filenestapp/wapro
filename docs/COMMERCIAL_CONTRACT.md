@@ -18,8 +18,10 @@
 | Plan Code | Name | Monthly Price | Yearly Price | Base WhatsApp Seats | Monthly AI Credits | Cloud Storage | Key Features |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `free` | Free | `$0` | `$0` | `1` | `50` | `100 MB` | Local productivity (`dashboard`, `contacts`, `message-templates`, `settings`), basic AI (`50` credits/mo). `cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`. |
-| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`. `plugins_webhooks=false`. |
-| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Unlocks all features including `plugins_webhooks` (`plugins`, `credentials`, `workflow`, `message-forwarding`, Zoho/HTTP proxy). |
+| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the Business integration actions inside Flows (plugin and webhook calls, Zoho, the external HTTP proxy `POST /api/proxy`) stay Business-only and answer `402 UPGRADE_REQUIRED`. |
+| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, Zoho/HTTP proxy and the integration actions inside Flows that use them). |
+
+Plan entitlements (`features`, `pages`, `operations` and the entitlement lease) are computed from the effective plan code on every snapshot, so a plan rule change applies to stored subscriptions without a data change. Leases issued before such a change keep their old claims until they are refreshed (at most 24 hours). The plan catalog (`GET /api/billing/plans`) reads the stored plan rows, which the server rewrites from the code defaults at startup.
 
 ---
 
@@ -39,7 +41,7 @@ Standard success responses wrap data as:
 | HTTP Status | `code` Field | Trigger Condition | Required Client Action |
 | --- | --- | --- | --- |
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
-| `402` | `SEAT_LIMIT_REACHED` | `POST /api/auth/bind-whatsapp` exceeds `subscription.seatLimit` | Prompt user to upgrade plan or increase seats |
+| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding or a move into another workspace exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
 Response headers returned on successful metered `/api/user/ai/*` requests:
@@ -55,13 +57,25 @@ Payload returned on `402 UPGRADE_REQUIRED`:
 }
 ```
 
-Payload returned on `402 SEAT_LIMIT_REACHED`:
+Clients handle `402 SEAT_LIMIT_REACHED` by its status and code. The message identifies the operation.
+
+**Direct binding** through `POST /api/auth/bind-whatsapp`
 ```json
 {
   "code": "SEAT_LIMIT_REACHED",
   "message": "WhatsApp seat limit reached for your current plan. Please upgrade to add more accounts."
 }
 ```
+
+**Destination workspace** through `POST /api/auth/bind-tenant`
+```json
+{
+  "code": "SEAT_LIMIT_REACHED",
+  "message": "The destination workspace has reached its WhatsApp seat limit."
+}
+```
+
+A failed join leaves the user's existing workspace and credentials unchanged. The destination workspace administrator manages its capacity.
 
 Payload returned on `429 AI_QUOTA_EXCEEDED`:
 ```json
@@ -116,7 +130,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
    - Response `data`: Same shape as `/api/auth/register` (`adminToken` omitted).
 4. **`POST /api/auth/bind-whatsapp`** (Bearer JWT required)
    - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "..." }`
-   - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if over `seatLimit`.
+   - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if the effective limit in item 10 would be exceeded.
 5. **`GET /api/auth/permissions`** (Bearer JWT required)
    - Response `data`: `{ "pages": Record<string, boolean>, "operations": Record<string, boolean> }` (role permissions intersected with plan entitlements).
 
@@ -143,14 +157,35 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
    - Response: same as item 8. Errors: `400 INVALID_REDIRECT_URI` plus the errors of item 8.
 
 10. **Account email verification** (issue #64)
-   - A workspace's verification state is that of its account: the user whose role is exactly `owner` and whose email is not empty (the one with the lowest id if there are several; normally the user that registered the workspace with email + password or Google). Every other user of the workspace (WhatsApp seats, other users) and the workspace's Admin Portal admins inherit that account's verification; their own emails, if any, are not verified separately. A password reset (item 7) or a Google link (item 8) also marks the account verified. Changing the account's email address in the Admin Portal user editor clears its verification and revokes its outstanding `verify_email` codes (a change of letter case does neither); the editor answers `409` if the address changed while it was saving. A workspace admin cannot demote the account owner, clear its email, move it to another workspace or delete it (`409`); a platform super admin can, for recovery. An account owner cannot join another workspace with `POST /api/auth/bind-tenant` (`409`).
+   - A workspace uses the verification state of the lowest-ID user with role exactly `owner` and a nonempty email address. Members, WhatsApp seats and portal administrators inherit that state. Password reset (item 7) and Google linking (item 8) also verify the account.
+   - The user editor cannot create a new owner or promote a member to a mailbox-bearing owner. It cannot replace an owner's email or password. No administrator, including a platform super admin, can demote, disable, move, delete or clear the email of an owner. Case-only address edits retain verification. The admin editor protects the linked or primary administrator's username, email, password, role, platform status, workspace and active status, including deletion. Display-name edits remain available. A signed-in administrator can change their own password with their current password through `POST /admin/change-password`. API keys receive `403`. Protected mutations and concurrent edits return `409` after request validation.
+   - An account owner cannot join another workspace through `POST /api/auth/bind-tenant` (`409`). When verification is enforced, new WhatsApp seat allocations and moves into a different workspace share the destination limit. An unverified workspace has one Free seat. Verified workspaces use their available plan limit. The server checks capacity under lock and returns `402 SEAT_LIMIT_REACHED` without changing membership if full. Retrying in the same workspace does not allocate a seat. If the subscription cannot be read while verification is enforced, existing seats can reconnect and the first Free seat remains available. Further seat allocations, including those for verified workspaces, wait until the subscription can be read again. The plan limit then applies to verified workspaces.
    - Extension JWT: `GET /api/auth/email/verification`, `POST /api/auth/email/verification/send-code` (`{ "locale": "en" }`, optional), `POST /api/auth/email/verification/confirm` (`{ "code": "123456" }`). Admin Portal: the same three under `/admin/auth/email/verification`; send-code and confirm need a signed-in session (an API key gets `403`), the status works with either. Send-code and confirm are rate-limited `10/min` per IP.
-   - Both request bodies are optional JSON; an empty body is accepted, and a malformed body or data after the JSON object gets `400` with a numeric code.
+   - Both verification POSTs accept an empty body or one JSON object. Literal `null`, arrays, malformed JSON and trailing data return numeric `400`. An invalid stored address requires platform assistance before delivery.
    - Response `data` (all three): `{ "emailHint": "o***@example.com", "emailVerified": false, "verificationRequired": true }`. `emailHint` keeps the domain and, when the local part is longer than one character, its first character (`***@example.com` otherwise); `verificationRequired` mirrors the server's `AUTH_REQUIRE_VERIFIED_EMAIL`.
-   - Send-code emails a `verify_email` code to the account email (6 digits, 10 minutes, 5 attempts, a 60-second resend cooldown). The code, its cooldown and its attempts belong to this workspace, this account and this address: they are separate from the public register and reset codes of the same mailbox, and a code stops working if the account or its address changes. An already verified account gets its status and no email. Confirm marks the account verified in the same transaction that consumes the code; confirming an already verified account succeeds without a code, and so does a confirmation that loses a race to another confirmation of the same account and address. `verify_email` codes are never issued by item 6 (`400 INVALID_PURPOSE`) and are not accepted by register, reset or Google.
+   - A `verify_email` code is valid for ten minutes with five attempts. It is scoped to the workspace, account and address. It cannot be obtained from item 6 or used for registration, reset or Google sign-in. Confirming a verified account is idempotent, including a concurrent confirmation of that same account and address. Sending to a verified account returns its status without another delivery.
+   - Authenticated verification, binding, address change and manual recovery share one recipient budget across workspaces. Trim and lowercase the address. Allow one message every 60 seconds, five per rolling hour and ten per rolling 24 hours. A committed issuance counts even if transport later fails. A rolled-back issuance does not count. A throttled request returns `429 RESEND_COOLDOWN` with `Retry-After` and `retryAfterSeconds` for the longest applicable wait. Per-IP throttles and the public registration and reset flows remain separate. A successful issuance supersedes earlier codes for the same challenge. A code stops working when its account or address changes.
    - Trial and entitlements: the trial still starts, and its end date is still counted, from registration (`BILLING_DEFAULT_TRIAL_DAYS`, 14 by default). While verification is enforced, an unverified workspace cannot use its trial or paid plan: the feature routes are refused (§4.1.2), and every subscription snapshot it receives (`GET /api/billing/subscription` and the `subscription` of the sign-in responses) reports the real plan, status, trial end and limits (informational only) but Free `features`/`pages`/`operations`, no entitlement lease (`entitlementToken` omitted) and `"emailVerificationRequired": true`; this also holds if the subscription cannot be read. `GET /api/auth/permissions` and the sign-in `permissions` carry only Free `pages`/`operations`, with no marker. Clients drop any cached lease when they see the marker or a `403 EMAIL_VERIFICATION_REQUIRED`. A lease issued before enforcement was switched on stays valid offline until it expires (at most 24 hours). With `AUTH_EMAIL_CODE_REQUIRED=true`, new email accounts are verified at registration.
    - Binding an account email (#72; owner decision 2026-12-18): a workspace with no account email (`409 NO_ACCOUNT_EMAIL` above, e.g. a legacy WhatsApp-only workspace) binds one with `POST /api/auth/email/attach/send-code` `{ "email": "owner@example.com", "locale": "en" }` (response `data`: `{ "sent": true }`) and `POST /api/auth/email/attach/confirm` `{ "email": "owner@example.com", "code": "123456" }` (response `data`: the status above, verified); Admin Portal: the same two under `/admin/auth/email/attach/` (session only). The code (`verify_email`, same limits as above) goes to the new address and belongs to this workspace and address. Who may bind: in the Admin Portal a signed-in admin of an active workspace whose effective role is the built-in `admin` (not a viewer, a custom role, or a workspace-defined role named `admin`; API keys get `403 {"error":"forbidden","message":...}`); in the extension only the only active user of the workspace (account owners not counted; a seat's role is not trusted for this, since it can come along from another workspace), so shared workspaces bind in the Admin Portal; guests and platform admins get `409 NO_ACCOUNT_EMAIL`, anyone else `403 ATTACH_REQUIRES_ADMIN`. Who may bind is checked before anything about the workspace's email is answered, and again under the workspace's locks at confirm (a second seat joining in between makes confirm fail). The address must be a plain valid address (`400 INVALID_EMAIL`, `400 EMAIL_TOO_LONG`) not used by any user or any admin identity other than the binding admin, who may bind its own address (`409 EMAIL_IN_USE`, checked at send and again at confirm; this tells an authorized binder that the address is taken, which is accepted so the binder can pick another, and is limited to authorized binders and the rate limits); a workspace that already has an account email gets `409 ACCOUNT_EMAIL_EXISTS` (also for a confirmation that loses a race with a concurrent one, unless it passed the code check before the other committed, in which case it succeeds; clients then reload the status above). In the Admin Portal, `GET /admin/auth/email/verification` answering `409 NO_ACCOUNT_EMAIL` also carries `verificationRequired` (boolean), so the portal offers binding only while verification is enforced. Confirm checks the code before it answers anything about the address. Confirm creates the workspace's account owner (a new user, role `owner`, the address, `emailVerified=true`, no password: set one with a password reset, item 7) with the workspace row locked and the code consumed in the same transaction; the signed-in user's own identity does not change. When an Admin Portal admin binds and has no email yet, that admin gets the address, so a password reset recovers it too. The workspace's billing email is set to the address when it was empty. Send-code and confirm are rate-limited `10/min` per IP.
    - Errors: `409 NO_ACCOUNT_EMAIL` (no account email in the workspace, including guests and platform admins), `503 EMAIL_CODE_UNAVAILABLE`, `429 RESEND_COOLDOWN` (with `Retry-After`), the per-IP limit (`429`, numeric code), `400 EMAIL_TOO_LONG`, §4.1.1 code errors.
+
+11. **Account email change and platform recovery** (#127)
+
+An active built-in workspace admin starts a change in a signed-in session. The designated primary administrator must match when present. A custom role, viewer or API key cannot authorize a transfer. Each POST below has a separate limit of ten requests per minute per IP. The successful response contains the listed `data.stage`.
+
+| POST route | Caller and input | Stage |
+| --- | --- | --- |
+| `/admin/auth/email/transfer/send-code` | Workspace admin supplies new `email` and optional `locale` to request proof at the current address | `current` |
+| `/admin/auth/email/transfer/send-code` | Same admin and new `email` with the current mailbox's six-digit `code` | `new` |
+| `/admin/auth/email/transfer/confirm` | Same admin and new `email` with the new mailbox's `code` | `complete` |
+| `/admin/auth/email/transfer/send-code` | Platform admin supplies `tenantId`, verified `caseReference`, new `email` and optional `locale` after manual ownership checks | `pending` |
+| `/admin/auth/email/recovery/confirm` | Recipient supplies `email`, private link `token` and six-digit `code` without a portal session | `complete` |
+
+The non-sensitive case reference must match `^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$`. It records an external human check. The platform operator cannot complete recovery. The recipient gets a ten-minute private link to `/recover-account` at the configured HTTPS `ADMIN_PORTAL_ORIGIN`. The page removes the token fragment and requires explicit confirmation. Never share the link or code with support. Missing or invalid origin configuration disables manual recovery. Log-only mail disables both transfers.
+
+A pending manual recovery blocks ordinary restarts until it expires or completes. Authorized recovery restarts invalidate prior requests. Proofs bind the initiating actor, case, owner, workspace, credential version, old and new addresses, issuance and stage. Stale or invalid recipient proofs return `400 INVALID_CODE` without disclosing identity details. A transaction detecting a changed owner or spent proof during self-service returns `409 ACCOUNT_EMAIL_CHANGED`. Storage failures return `500` and roll back the transfer.
+
+Completion verifies the new address in place, clears the previous Google association, replaces the owner and linked administrator passwords, invalidates previous workspace user tokens and revokes linked admin sessions and API keys. The recipient resets the password at the new address. Challenge consumption, identity changes and audit insertion commit together. Billing contacts, subscriptions and business records remain unchanged. This does not promise disconnection of already-open sockets.
 
 #### 4.1.1 Auth Error Payload
 
@@ -179,6 +214,8 @@ The auth errors in the table below use a string `code`. Other errors named in §
 | `400` | `INVALID_REDIRECT_URI` | Desktop redirect URI is not a loopback address |
 | `503` | `GOOGLE_NOT_CONFIGURED` | Google sign-in is not configured |
 | `403` | `EMAIL_VERIFICATION_REQUIRED` | The workspace's account email is not verified and the server enforces verification (§4.1.2); verify with §4.1 item 10 |
+| `409` | `ACCOUNT_EMAIL_CHANGED` | Account state changed during verification or transfer. Refresh and restart. |
+| `409` | `ACCOUNT_RECOVERY_REQUIRED` | Stored address or linked identity needs reconciliation, or manual recovery is pending. Contact platform support. |
 | `409` | `NO_ACCOUNT_EMAIL` | §4.1 item 10: the workspace has no account email to verify (bind one) |
 | `409` | `ACCOUNT_EMAIL_EXISTS` | §4.1 item 10: the workspace already has an account email; verify it instead of binding one |
 | `409` | `EMAIL_IN_USE` | §4.1 item 10: another account or admin already uses the address being bound |

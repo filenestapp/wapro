@@ -243,6 +243,10 @@ func (h *AdminUsersHandler) Create(c *gin.Context) {
 		return
 	}
 	req.TenantID = scopedTenantID
+	if req.Role == "owner" {
+		response.Error(c, http.StatusConflict, http.StatusConflict, errUseAccountTransfer.Error())
+		return
+	}
 
 	// Check if tenant exists
 	var tenant models.Tenant
@@ -395,7 +399,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 			return errUserChangedConcurrently
 		}
 		if emailAddressChanged {
-			// Revoke codes in the original workspace, including during platform recovery.
+			// Revoke codes in the original workspace, even when moving a non-owner.
 			return tx.Where("purpose = ? AND email LIKE ?", models.EmailCodePurposeVerifyEmail,
 				services.AccountCodeKeyPrefix(current.TenantID, current.ID)+"%").
 				Delete(&models.EmailVerificationCode{}).Error
@@ -408,11 +412,12 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 }
 
 var (
+	errUseAccountTransfer      = errors.New("Use the account email change or platform recovery flow")
 	errEditTenantNotFound      = errors.New("error.tenant.notFound")
 	errEditExternalIDExists    = errors.New("error.user.externalIdExists")
 	errEditEmailExists         = errors.New("error.user.emailExists")
 	errUserChangedConcurrently = errors.New("The user changed while saving. Reload and try again")
-	errAccountOwnerProtected   = errors.New("This user holds the workspace's account email; only a platform admin can remove, move or demote it")
+	errAccountOwnerProtected   = errors.New("The workspace owner cannot be removed, disabled, moved or demoted here")
 )
 
 // validateUserUpdate runs after locking the source user. Check access before
@@ -421,7 +426,16 @@ func validateUserUpdate(c *gin.Context, tx *gorm.DB, current, next *models.User)
 	if next.TenantID != current.TenantID && next.TenantID == 0 {
 		return middleware.ErrAdminTenantIDInvalid
 	}
-	if removesAccountOwner(current, next) && !isPlatformAdmin(c) {
+	// Proof of a different mailbox must go through the dedicated flow.
+	// Also cover promotion and filling a legacy owner's blank address.
+	if models.IsAccountOwner(next) && (!models.IsAccountOwner(current) ||
+		services.NormalizeEmail(current.Email) != services.NormalizeEmail(next.Email)) {
+		return errUseAccountTransfer
+	}
+	if models.IsAccountOwner(current) && current.Password != next.Password {
+		return errUseAccountTransfer
+	}
+	if models.IsAccountOwner(current) && (!models.IsAccountOwner(next) || current.TenantID != next.TenantID || current.Status != next.Status) {
 		return errAccountOwnerProtected
 	}
 	if next.TenantID != current.TenantID {
@@ -499,27 +513,12 @@ func (h *AdminUsersHandler) withLockedUser(c *gin.Context, original *models.User
 		response.BadRequestError(c, h.t(c, err.Error()))
 	case errors.Is(err, errEditExternalIDExists), errors.Is(err, errEditEmailExists):
 		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, err.Error()))
-	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected):
+	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected), errors.Is(err, errUseAccountTransfer):
 		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
 	default:
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 	}
 	return false
-}
-
-// removesAccountOwner reports whether an edit takes away a workspace's account owner (issue #64):
-// the workspace's verification state and recovery depend on it, so a workspace admin cannot
-// demote it, clear its email or move it to another workspace.
-func removesAccountOwner(before, after *models.User) bool {
-	if !models.IsAccountOwner(before) {
-		return false
-	}
-	return !models.IsAccountOwner(after) || after.TenantID != before.TenantID
-}
-
-func isPlatformAdmin(c *gin.Context) bool {
-	scope, ok := middleware.GetAdminScope(c)
-	return ok && scope.IsSuperAdmin
 }
 
 // Delete removes a user.
@@ -536,7 +535,7 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 		return
 	}
 	deleted := h.withLockedUser(c, &original, func(tx *gorm.DB, current *models.User) error {
-		if models.IsAccountOwner(current) && !isPlatformAdmin(c) {
+		if models.IsAccountOwner(current) {
 			return errAccountOwnerProtected
 		}
 		result := tx.Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Delete(&models.User{})

@@ -265,13 +265,13 @@
       "name": "Pro",
       "description": "For busy sellers who run campaigns and want AI help.",
       "cta": "Start free trial",
-      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|AI replies, translation and analysis|Team admin portal|Priority support"
+      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|Flows and Auto-forward|AI replies, translation and analysis|Team admin portal|Priority support"
     },
     "business": {
       "name": "Business",
       "description": "For teams that share WhatsApp work and connect other tools.",
       "cta": "Start Business",
-      "features": "Everything in Pro|Plugins and webhook flows|Credentials and workflow automation|Message forwarding|CRM connections such as Zoho|Business support"
+      "features": "Everything in Pro|Plugins and webhooks|Integration steps in Flows|Credentials for connected tools|CRM connections such as Zoho|Business support"
     },
     "desktopNote": "Prefer an app?",
     "desktopLink": "Download for Windows or macOS",
@@ -284,9 +284,9 @@
       "q3": "Is WA Pro only for shops?",
       "a3": "No. It fits any team with lots of WhatsApp conversations: shops, service businesses, sales teams, schools and communities.",
       "q4": "Can we connect our other tools?",
-      "a4": "Yes, on Business. Plugins and webhook workflows connect chats to your CRM, order system or automation platform.",
+      "a4": "Yes, on Business. Plugins, webhooks and integration steps in Flows connect chats to your CRM, order system or automation platform. Pro includes Flows and Auto-forward without these integrations.",
       "q5": "How does the 14-day Pro trial work?",
-      "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, and 2,000 monthly AI credits. If you stay on Free afterward, your local contacts and templates remain on your device.",
+      "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. If you stay on Free afterward, your local contacts and templates remain on your device.",
       "q6": "How do monthly AI credits work?",
       "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Credits reset every billing month.",
       "q7": "Can we add more WhatsApp seats to Business?",
@@ -336,7 +336,7 @@
         "cloudSync": "Cloud sync & cloud media library",
         "bulkCampaigns": "Bulk campaigns & scheduling",
         "teamPortal": "Team admin portal",
-        "pluginsWebhooks": "Plugins, webhooks, workflows & CRM"
+        "pluginsWebhooks": "Plugins, webhooks, CRM & Flow integrations"
       }
     }
   },

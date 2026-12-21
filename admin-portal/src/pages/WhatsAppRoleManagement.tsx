@@ -23,7 +23,14 @@ import { EditOutlined, DeleteOutlined, PlusOutlined, AppstoreOutlined, SafetyOut
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
-import { defaultExtensionOperations, defaultExtensionPages, extensionPermissionModules } from '../config/extensionPermissionCatalog';
+import {
+  defaultExtensionOperations,
+  defaultExtensionPages,
+  extensionPermissionModules,
+  optInExtensionOperationKeys,
+  optInExtensionPageKeys,
+  resolveRolePermissionMap,
+} from '../config/extensionPermissionCatalog';
 
 interface RolePermission {
   smartReply: boolean;
@@ -208,10 +215,7 @@ const WhatsAppRoleManagement: React.FC = () => {
     if (!selectedRole || !tenantId) return;
 
     try {
-      const operations = {
-        ...defaultExtensionOperations,
-        ...(values.operations || {}),
-      };
+      const operations = resolveRolePermissionMap(values.operations, defaultExtensionOperations, optInExtensionOperationKeys);
       // Update permissions
       const permissionsData = {
         smartReply: !!operations.smartReply,
@@ -219,10 +223,7 @@ const WhatsAppRoleManagement: React.FC = () => {
         screenshot: !!operations.screenshot,
         quickReply: !!operations.quickReply,
         messageFunctions: !!operations.messageFunctions,
-        pages: {
-          ...defaultExtensionPages,
-          ...(values.pages || {}),
-        },
+        pages: resolveRolePermissionMap(values.pages, defaultExtensionPages, optInExtensionPageKeys),
         operations,
       };
       await apiService.updateRolePermissions(tenantId, selectedRole.id, permissionsData);
@@ -284,12 +285,9 @@ const WhatsAppRoleManagement: React.FC = () => {
 
     // Set form values immediately with the loaded data
     configForm.setFieldsValue({
-      pages: {
-        ...defaultExtensionPages,
-        ...(permissionsData.pages || {}),
-      },
+      pages: resolveRolePermissionMap(permissionsData.pages, defaultExtensionPages, optInExtensionPageKeys),
       operations: {
-        ...defaultExtensionOperations,
+        ...resolveRolePermissionMap(permissionsData.operations, defaultExtensionOperations, optInExtensionOperationKeys),
         smartReply: permissionsData.smartReply ?? true,
         translate: permissionsData.translate ?? true,
         screenshot: permissionsData.screenshot ?? true,

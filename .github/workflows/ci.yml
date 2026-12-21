@@ -26,7 +26,8 @@ jobs:
           cache-dependency-path: server/go.sum
           cache: true
       - run: go build ./...
-      - run: go test ./...
+      - name: Run Go tests with isolated MySQL
+        run: bash scripts/run-mysql-integration.sh
 
   extension:
     runs-on: ubuntu-latest

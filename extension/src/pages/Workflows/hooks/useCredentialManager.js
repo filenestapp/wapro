@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { credentialService } from '../../../services/credentialService';
 
@@ -12,29 +12,51 @@ const initialCredentialForm = {
   apiKeyValue: ''
 };
 
-export const useCredentialManager = (t, { success, error, warning }) => {
+/**
+ * Saved keys for web address steps. When `canRead` / `canCreate` are false nothing is read or
+ * created, and loaded keys are dropped as soon as access goes away. Callers that pass no access
+ * options (the Plugins page, which is itself gated) keep the previous behaviour.
+ */
+export const useCredentialManager = (t, { success, error, warning }, { canRead = true, canCreate = true } = {}) => {
   const [credentials, setCredentials] = useState([]);
   const [showCredentialModal, setShowCredentialModal] = useState(false);
   const [credentialFormData, setCredentialFormData] = useState({ ...initialCredentialForm });
+  const canReadRef = useRef(canRead);
+  canReadRef.current = canRead;
 
   const resetCredentialForm = useCallback(() => {
     setCredentialFormData({ ...initialCredentialForm });
   }, []);
 
   const loadCredentials = useCallback(async () => {
+    if (!canRead) {
+      setCredentials([]);
+      return;
+    }
     try {
       const creds = await credentialService.getAllCredentials();
-      setCredentials(creds);
+      // Access may have been withdrawn while the list was loading.
+      setCredentials(canReadRef.current ? creds : []);
     } catch (err) {
       debugLogger.error('Failed to load credentials:', err);
     }
-  }, []);
+  }, [canRead]);
 
   useEffect(() => {
     loadCredentials();
   }, [loadCredentials]);
 
+  useEffect(() => {
+    if (canCreate) return;
+    setShowCredentialModal(false);
+    setCredentialFormData({ ...initialCredentialForm });
+  }, [canCreate]);
+
   const createCredential = useCallback(async () => {
+    if (!canCreate) {
+      warning(t('warning'), t('fpNoPermission'));
+      return null;
+    }
     if (!credentialFormData.name.trim()) {
       warning(t('warning'), t('credentialNameRequired'));
       return null;
@@ -87,7 +109,7 @@ export const useCredentialManager = (t, { success, error, warning }) => {
       error(t('error'), t('failedToAddCredential'));
       return null;
     }
-  }, [credentialFormData, error, loadCredentials, resetCredentialForm, success, t, warning]);
+  }, [canCreate, credentialFormData, error, loadCredentials, resetCredentialForm, success, t, warning]);
 
   return {
     credentials,

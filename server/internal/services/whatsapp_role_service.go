@@ -226,19 +226,9 @@ func (s *whatsAppRoleService) GetRolePermissions(ctx context.Context, tenantID, 
 		MessageFunctions: perm.MessageFunctions,
 	}
 
-	// Parse pages JSON
-	if perm.PagesJSON != "" {
-		json.Unmarshal([]byte(perm.PagesJSON), &dto.Pages)
-	}
-	if dto.Pages == nil {
-		dto.Pages = defaultExtensionPages()
-	}
-	if perm.OperationsJSON != "" {
-		json.Unmarshal([]byte(perm.OperationsJSON), &dto.Operations)
-	}
-	if dto.Operations == nil {
-		dto.Operations = legacyOperationsFromRolePermission(perm)
-	}
+	decoded := decodeRolePermissionSet(perm)
+	dto.Pages = decoded.Pages
+	dto.Operations = decoded.Operations
 
 	return dto, nil
 }
@@ -340,62 +330,64 @@ func toWhatsAppRoleDTO(role *models.WhatsAppRole) WhatsAppRoleDTO {
 
 func defaultExtensionPages() map[string]bool {
 	return map[string]bool{
-		"dashboard":         true,
-		"contacts":          true,
-		"bulk-message":      true,
-		"message-templates": true,
-		"media-library":     true,
-		"call-logs":         true,
-		"stats-history":     true,
-		"message-stats":     true,
-		"knowledge-base":    true,
-		"todolist":          true,
-		"workflow":          true,
-		"ai-analysis":       true,
-		"credentials":       true,
-		"plugins":           true,
-		"settings":          true,
-		"destiny":           true,
+		"dashboard":          true,
+		"contacts":           true,
+		"bulk-message":       true,
+		"message-templates":  true,
+		"media-library":      true,
+		"call-logs":          true,
+		"stats-history":      true,
+		"message-stats":      true,
+		"knowledge-base":     true,
+		"todolist":           true,
+		"workflow":           true,
+		"message-forwarding": true,
+		"ai-analysis":        true,
+		"credentials":        true,
+		"plugins":            true,
+		"settings":           true,
+		"destiny":            true,
 	}
 }
 
 func defaultExtensionOperations() map[string]bool {
 	return map[string]bool{
-		"contacts:sync":            true,
-		"contacts:create":          true,
-		"contacts:update":          true,
-		"contacts:delete":          true,
-		"bulk-message:send":        true,
-		"bulk-message:create":      true,
-		"message-templates:create": true,
-		"message-templates:update": true,
-		"message-templates:delete": true,
-		"media-library:upload":     true,
-		"media-library:delete":     true,
-		"call-logs:delete":         true,
-		"analytics:export":         true,
-		"knowledge-base:create":    true,
-		"knowledge-base:update":    true,
-		"knowledge-base:delete":    true,
-		"todolist:create":          true,
-		"todolist:update":          true,
-		"todolist:delete":          true,
-		"workflow:create":          true,
-		"workflow:update":          true,
-		"workflow:delete":          true,
-		"ai-analysis:run":          true,
-		"settings:update":          true,
-		"credentials:update":       true,
-		"plugins:create":           true,
-		"plugins:update":           true,
-		"plugins:delete":           true,
-		"smartReply":               true,
-		"translate":                true,
-		"screenshot":               true,
-		"quickReply":               true,
-		"contactSettings":          true,
-		"email":                    true,
-		"messageFunctions":         true,
+		"contacts:sync":             true,
+		"contacts:create":           true,
+		"contacts:update":           true,
+		"contacts:delete":           true,
+		"bulk-message:send":         true,
+		"bulk-message:create":       true,
+		"message-templates:create":  true,
+		"message-templates:update":  true,
+		"message-templates:delete":  true,
+		"media-library:upload":      true,
+		"media-library:delete":      true,
+		"call-logs:delete":          true,
+		"analytics:export":          true,
+		"knowledge-base:create":     true,
+		"knowledge-base:update":     true,
+		"knowledge-base:delete":     true,
+		"todolist:create":           true,
+		"todolist:update":           true,
+		"todolist:delete":           true,
+		"workflow:create":           true,
+		"workflow:update":           true,
+		"workflow:delete":           true,
+		"message-forwarding:update": true,
+		"ai-analysis:run":           true,
+		"settings:update":           true,
+		"credentials:update":        true,
+		"plugins:create":            true,
+		"plugins:update":            true,
+		"plugins:delete":            true,
+		"smartReply":                true,
+		"translate":                 true,
+		"screenshot":                true,
+		"quickReply":                true,
+		"contactSettings":           true,
+		"email":                     true,
+		"messageFunctions":          true,
 	}
 }
 
@@ -409,4 +401,58 @@ func legacyOperationsFromRolePermission(perm *models.WhatsAppRolePermission) map
 	operations["contactSettings"] = perm.MessageFunctions
 	operations["email"] = perm.MessageFunctions
 	return operations
+}
+
+// Role catalog keys that a stored role grants only by an explicit true. Auto-forward was added to
+// the role catalog after roles had been saved without it (#131); those roles must not gain it
+// silently, so a missing key denies it instead of falling back to the catalog default.
+var (
+	optInRolePageKeys      = map[string]bool{"message-forwarding": true}
+	optInRoleOperationKeys = map[string]bool{"message-forwarding:update": true}
+)
+
+// decodeRolePermissionSet turns a stored role permission row into a map with every role catalog
+// key. Explicit stored keys (including keys outside the catalog) are kept as stored. A missing
+// catalog key is denied when it is an opt-in key and otherwise keeps its legacy default (allowed,
+// or the legacy columns for operations when no operations JSON was stored). Missing or invalid
+// JSON is treated as no stored map.
+func decodeRolePermissionSet(perm *models.WhatsAppRolePermission) *ExtensionPermissionSet {
+	pages := decodeRolePermissionMap(perm.PagesJSON)
+	if pages == nil {
+		pages = map[string]bool{}
+	}
+	fillRoleCatalogKeys(pages, defaultExtensionPages(), optInRolePageKeys)
+
+	operations := decodeRolePermissionMap(perm.OperationsJSON)
+	if operations == nil {
+		operations = map[string]bool{}
+		for k, v := range legacyOperationsFromRolePermission(perm) {
+			if !optInRoleOperationKeys[k] {
+				operations[k] = v
+			}
+		}
+	}
+	fillRoleCatalogKeys(operations, defaultExtensionOperations(), optInRoleOperationKeys)
+
+	return &ExtensionPermissionSet{Pages: pages, Operations: operations}
+}
+
+func decodeRolePermissionMap(raw string) map[string]bool {
+	if raw == "" {
+		return nil
+	}
+	var out map[string]bool
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func fillRoleCatalogKeys(stored, catalog, optIn map[string]bool) {
+	for k, def := range catalog {
+		if _, ok := stored[k]; ok {
+			continue
+		}
+		stored[k] = def && !optIn[k]
+	}
 }

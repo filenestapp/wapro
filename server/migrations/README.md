@@ -107,3 +107,14 @@ After execution, repeat the dry run, compare checksums and inspect the indexes.
 Do not mark every pending version as applied or modify a published SQL file.
 MySQL DDL can commit independently of the migration ledger. If interrupted,
 inspect the schema and ledger before resuming.
+
+### Contact identity
+
+`20261220_001_contact_owner_identity_mysql.sql` scopes external IDs to a tenant and user.
+Stop contact writers and verify a restorable backup first. The preflight rejects null keys,
+blank external IDs and duplicate owner tuples, including soft-deleted records. Investigate
+any rejected rows before continuing. The migration moves existing global external ID
+uniqueness to the owner tuple in one ALTER and preserves the baseline lookup index.
+Run it on existing GORM databases as well as SQL baseline installations. AutoMigrate
+alone cannot remove the old unique index. Do not restore global uniqueness after
+different owners have stored the same external ID.

@@ -20,6 +20,7 @@ import { useWorkflows } from './hooks/useWorkflows';
 import { useCredentialManager } from './hooks/useCredentialManager';
 import { buildWorkflowPayload, initialWorkflowState, parseActionData } from './utils/workflowHelpers';
 import { getTerminalLinkedWorkflowId } from './utils/workflowGraph';
+import { actionBlockedFor, flowBlockedFor, graphBlockedFor, useWorkflowAccess } from './utils/workflowAccess';
 import { flowSentence, flowType, groupFlows } from './utils/flowSentences';
 
 const GROUPS = ['schedule', 'chat', 'backend'];
@@ -47,10 +48,11 @@ const toForm = (workflow) => {
 const Workflows = () => {
   const { t } = useTranslation();
   const { toasts, hideToast, success, error, warning } = useToast();
-  const { hasOperation } = useExtensionPermissions();
+  const { hasOperation, pagePermissions, operationPermissions } = useExtensionPermissions();
   const canCreate = hasOperation('workflow:create');
   const canUpdate = hasOperation('workflow:update');
   const canDelete = hasOperation('workflow:delete');
+  const access = useWorkflowAccess(pagePermissions, operationPermissions);
 
   const { loading, workflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
     useWorkflows(t, { success, error, warning });
@@ -62,7 +64,7 @@ const Workflows = () => {
     setCredentialFormData,
     createCredential,
     resetCredentialForm,
-  } = useCredentialManager(t, { success, error, warning });
+  } = useCredentialManager(t, { success, error, warning }, { canRead: access.readCredentials, canCreate: access.createCredentials });
 
   const [messageTemplates, setMessageTemplates] = useState([]);
   const [labels, setLabels] = useState([]);
@@ -135,8 +137,17 @@ const Workflows = () => {
     }
   };
 
-  const openNew = () => setEditor({ mode: 'create', form: { ...initialWorkflowState, schedule: { ...initialWorkflowState.schedule } } });
+  // Without integration access a new flow starts as a message flow, never as an unusable web address form.
+  const openNew = () => setEditor({
+    mode: 'create',
+    form: {
+      ...initialWorkflowState,
+      ...(access.webhooks ? {} : { actionType: 'message' }),
+      schedule: { ...initialWorkflowState.schedule },
+    },
+  });
   const openEdit = (workflow) => setEditor({ mode: 'edit', form: toForm(workflow), original: workflow });
+  const editorLocked = Boolean(editor?.original) && flowBlockedFor(access, editor.original);
   const closeEditor = useCallback(() => setEditor(null), []);
   const setForm = useCallback((update) => setEditor((current) => (current ? { ...current, form: update(current.form) } : current)), []);
 
@@ -145,9 +156,13 @@ const Workflows = () => {
       warning(t('warning'), t('fpNoPermission'));
       return;
     }
+    const payload = buildWorkflowPayload({ ...draft, label: draft.label || 'frontend', description: draft.description || '' }, editor.original?.action || null);
+    if (editorLocked || actionBlockedFor(access, payload.action)) {
+      warning(t('warning'), t('fpIntegrationLocked'));
+      return;
+    }
     setSaving(true);
     try {
-      const payload = buildWorkflowPayload({ ...draft, label: draft.label || 'frontend', description: draft.description || '' }, editor.original?.action || null);
       const ok = editor.mode === 'create' ? await createWorkflow(payload) : await updateWorkflow(draft.id, payload);
       if (ok) {
         setEditor(null);
@@ -179,6 +194,7 @@ const Workflows = () => {
   };
 
   const newCredential = async () => {
+    if (!access.createCredentials) return;
     const created = await createCredential();
     if (created) setForm((form) => ({ ...form, credentialId: created.id }));
   };
@@ -209,15 +225,20 @@ const Workflows = () => {
         }))
         .filter((workflow) => workflow.name || workflow.action);
       if (!normalized.length) throw new Error('empty');
+      // Flows that send to your system, or carry keys or tokens, are not imported without that access.
+      const allowed = normalized.filter((workflow) => !flowBlockedFor(access, workflow));
+      const skipped = normalized.length - allowed.length;
+      if (skipped) warning(t('warning'), t('fpIntegrationSkipped', { count: skipped }));
+      if (!allowed.length) return;
       setConfirm({
         isOpen: true,
         title: t('importWorkflows'),
-        message: t('confirmImportWorkflows').replace('{count}', normalized.length),
+        message: t('confirmImportWorkflows').replace('{count}', allowed.length),
         type: 'warning',
         confirmText: t('import'),
         onConfirm: async () => {
           setConfirm({ isOpen: false });
-          await importWorkflows(normalized);
+          await importWorkflows(allowed);
         },
       });
     } catch (err) {
@@ -230,7 +251,11 @@ const Workflows = () => {
     const { mode } = transfer;
     setTransfer({ isOpen: false, mode: 'export' });
     if (mode === 'export') {
-      exportWorkflows(format);
+      // Flows this plan and role cannot use (web address steps, or keys and tokens in them) stay out of the file.
+      const blocked = (workflow) => flowBlockedFor(access, workflow);
+      const skipped = workflows.filter(blocked).length;
+      if (skipped) warning(t('warning'), t('fpIntegrationSkipped', { count: skipped }));
+      exportWorkflows(format, (workflow) => !blocked(workflow));
       return;
     }
     setImportFormat(format);
@@ -250,6 +275,10 @@ const Workflows = () => {
       warning(t('warning'), t('fpNoPermission'));
       return;
     }
+    if (graphBlockedFor(access, graph) || flowBlockedFor(access, workflow)) {
+      warning(t('warning'), t('fpIntegrationLocked'));
+      return;
+    }
     try {
       await updateWorkflow(workflow.id, { action: JSON.stringify(graphActionData(parseActionData(workflow.action), graph)) });
       await refreshScheduler();
@@ -262,6 +291,10 @@ const Workflows = () => {
   const createGraph = async (workflow, graph) => {
     if (!canCreate) {
       warning(t('warning'), t('fpNoPermission'));
+      return null;
+    }
+    if (graphBlockedFor(access, graph)) {
+      warning(t('warning'), t('fpIntegrationLocked'));
       return null;
     }
     const created = await createWorkflow({
@@ -382,7 +415,9 @@ const Workflows = () => {
               canCreate={canCreate}
               onSaveGraph={saveGraph}
               onCreateGraph={createGraph}
-              credentials={credentials}
+              integrationsAllowed={access.webhooks}
+              credentialsAllowed={access.readCredentials}
+              credentials={access.readCredentials ? credentials : []}
               messageTemplates={messageTemplates}
               availableLabels={labels}
               availableCustomTags={tags}
@@ -461,13 +496,16 @@ const Workflows = () => {
               form={editor.form}
               setForm={setForm}
               saving={saving}
-              canUpdate={editor.mode === 'create' ? canCreate : canUpdate}
+              canUpdate={!editorLocked && (editor.mode === 'create' ? canCreate : canUpdate)}
+              locked={editorLocked}
+              integrationsAllowed={access.webhooks}
+              credentialsAllowed={access.readCredentials}
               workflows={workflows}
               messageTemplates={messageTemplates}
               labels={labels}
               tags={tags}
-              credentials={credentials}
-              onNewCredential={() => setShowCredentialModal(true)}
+              credentials={access.readCredentials ? credentials : []}
+              onNewCredential={access.createCredentials ? () => setShowCredentialModal(true) : null}
               onOpenChart={() => {
                 setEditor(null);
                 setView('designer');
@@ -494,7 +532,7 @@ const Workflows = () => {
       />
       <CredentialModal
         t={t}
-        isOpen={showCredentialModal}
+        isOpen={access.createCredentials && showCredentialModal}
         onClose={() => {
           setShowCredentialModal(false);
           resetCredentialForm();

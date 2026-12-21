@@ -24,7 +24,8 @@ var (
 	ErrEmailVerificationRequired = errors.New("email verification required")
 	// ErrNoAccountEmail: the workspace has no account with an email (a legacy WhatsApp-only
 	// workspace), so there is nothing to verify.
-	ErrNoAccountEmail = errors.New("workspace has no account email")
+	ErrNoAccountEmail        = errors.New("workspace has no account email")
+	ErrAccountMailboxInvalid = errors.New("stored account email requires manual recovery")
 )
 
 // AccountEmailStatus describes the verification state of a workspace's account email.
@@ -82,11 +83,11 @@ func (s *AuthService) SendAccountVerificationCode(ctx context.Context, tenantID 
 	if s.emailCodes == nil {
 		return nil, ErrEmailCodeUnavailable
 	}
-	email := NormalizeEmail(owner.Email)
-	if err := validateEmailLength(email); err != nil {
-		return nil, err
+	email, err := normalizeAttachEmail(owner.Email)
+	if err != nil {
+		return nil, ErrAccountMailboxInvalid
 	}
-	if err := s.emailCodes.IssueKeyed(ctx, accountCodeKey(tenantID, owner.ID, email), email, models.EmailCodePurposeVerifyEmail, locale); err != nil {
+	if err := s.emailCodes.issueAccount(ctx, accountCodeKey(tenantID, owner.ID, email), email, locale, repositories.AccountCodeScope{TenantID: tenantID, OwnerID: owner.ID, OwnerEmail: email}, nil); err != nil {
 		return nil, err
 	}
 	return s.statusFor(owner), nil
@@ -119,6 +120,9 @@ func (s *AuthService) VerifyAccountEmail(ctx context.Context, tenantID uint, cod
 	}
 	if s.emailCodes == nil {
 		return nil, ErrEmailCodeUnavailable
+	}
+	if _, err := normalizeAttachEmail(owner.Email); err != nil {
+		return nil, ErrAccountMailboxInvalid
 	}
 	key := accountCodeKey(tenantID, owner.ID, owner.Email)
 	ref, err := s.emailCodes.Check(ctx, key, models.EmailCodePurposeVerifyEmail, code)
