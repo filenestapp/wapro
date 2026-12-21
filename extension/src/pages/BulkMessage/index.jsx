@@ -14,8 +14,8 @@ import { captureBulkSession } from '../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
 import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
-import { GUEST_LIMIT_PARAMS, GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
-import { openSignInPrompt } from '../../services/auth/signInPrompt';
+import { GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
+import { GUEST_BULK_CAMPAIGN_PAUSED } from '../../services/guestBulkLimit';
 import SendCampaignMessage, { createSendCampaignMessage } from '../../services/sendCampaignMessage';
 import Prompt from '../../components/ui/Prompt';
 import CampaignModal from '../../components/campaign/CampaignModal';
@@ -44,6 +44,7 @@ import { summarizeMessage } from './utils/bulkSteps';
 import MessagePreviewModal from './components/MessagePreviewModal';
 import CsvModals from './components/CsvModals';
 import CampaignProgressBar from './components/CampaignProgressBar';
+import GuestQuotaPause from './components/GuestQuotaPause';
 
 // Import functions from utils
 import {
@@ -297,6 +298,8 @@ const BulkMessage = () => {
   // Pause/Resume additional states from backup
   const [resumeFromIndex, setResumeFromIndex] = useState(0);
   const pauseRequestRef = useRef(false);
+  const resumeInProgressRef = useRef(false);
+  const [resuming, setResuming] = useState(false);
 
   // Track if template selection has been processed to avoid infinite loops
   const templateSelectionProcessedRef = useRef(false);
@@ -341,6 +344,22 @@ const BulkMessage = () => {
     handlePause
     // handleResume removed - using sendMessagesMain directly
   } = sendingHook;
+
+  useEffect(() => {
+    let active = true;
+    const onQuotaPause = async ({ detail: id }) => {
+      const session = captureBulkSession();
+      const campaign = await campaignService.get(id).catch(() => null);
+      if (!active || !session.current() || campaign?.status !== 'paused' ||
+          campaign.failureReason !== GUEST_LIMIT_REASON) return;
+      setPausedCampaign((previous) => !previous || previous.id === id ? campaign : previous);
+    };
+    window.addEventListener(GUEST_BULK_CAMPAIGN_PAUSED, onQuotaPause);
+    return () => {
+      active = false;
+      window.removeEventListener(GUEST_BULK_CAMPAIGN_PAUSED, onQuotaPause);
+    };
+  }, [setPausedCampaign]);
 
   // Campaign modal state
   const [selectedCampaignForModal, setSelectedCampaignForModal] = useState(null);
@@ -1219,12 +1238,23 @@ const BulkMessage = () => {
 
 
   const handleResumeClick = async () => {
-    if (!pausedCampaign) return;
+    if (!pausedCampaign || isSending || resumeInProgressRef.current) return;
     if (!canSendBulkMessage) {
       showToast({ type: 'error', message: t('noPermissionTitle') });
       return;
     }
 
+    resumeInProgressRef.current = true;
+    setResuming(true);
+    try {
+      await resumePausedCampaign();
+    } finally {
+      resumeInProgressRef.current = false;
+      setResuming(false);
+    }
+  };
+
+  const resumePausedCampaign = async () => {
     const session = captureBulkSession();
     // Check the campaign as it is now (sync or another panel may have changed it), not the card.
     const current = await campaignService.get(pausedCampaign.id).catch(() => null);
@@ -1247,7 +1277,10 @@ const BulkMessage = () => {
       recipientCount: current.contactIds?.length || 0,
       chargedOn: current.guestChargedOn,
     });
-    if (!admission.allowed) return;
+    if (!admission.allowed) {
+      setPausedCampaign(current);
+      return;
+    }
     if (admission.charged || current.failureReason === GUEST_LIMIT_REASON) {
       // Best effort: if this cannot be saved, a later resume is counted again (never fewer).
       await campaignService.updateCampaign(pausedCampaign.id, {
@@ -1532,17 +1565,8 @@ const BulkMessage = () => {
             {cannotResumeCsv(pausedCampaign) && (
               <p role="alert" className="mb-2 text-sm text-yellow-900 dark:text-yellow-100">{t('csvRecoveryBlocked')}</p>
             )}
-            {pausedCampaign.failureReason === GUEST_LIMIT_REASON && (
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-yellow-800 dark:text-yellow-200">
-                <span>{t('guestBulkCampaignPaused', GUEST_LIMIT_PARAMS)}</span>
-                <button
-                  type="button"
-                  onClick={() => openSignInPrompt('guestBulkCampaignPaused', GUEST_LIMIT_PARAMS)}
-                  className="font-semibold underline hover:no-underline"
-                >
-                  {t('authSignInToContinue')}
-                </button>
-              </div>
+            {pausedCampaign.failureReason === GUEST_LIMIT_REASON && !cannotResumeCsv(pausedCampaign) && (
+              <GuestQuotaPause campaign={pausedCampaign} t={t} />
             )}
 
             {/* Progress Section */}
@@ -1572,7 +1596,7 @@ const BulkMessage = () => {
                 <button
                   onClick={handleResumeClick}
                   className="btn-primary flex items-center text-sm"
-                  disabled={isSending || cannotResumeCsv(pausedCampaign)}
+                  disabled={isSending || resuming || cannotResumeCsv(pausedCampaign)}
                 >
                   <Play size={14} className="mr-1" />
                   {isSending ? t('sending') : t('resumeSending')}

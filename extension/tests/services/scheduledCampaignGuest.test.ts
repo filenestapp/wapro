@@ -23,6 +23,7 @@ vi.mock('../../src/services/sendCampaignMessage', () => ({
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager';
 import { authService } from '../../src/services/authService';
 import { GUEST_LIMIT_REASON } from '../../src/services/guestBulkGate';
+import { GUEST_BULK_CAMPAIGN_PAUSED, guestBulkLimit } from '../../src/services/guestBulkLimit';
 
 const due = (id: string, contacts: number) => ({
   id,
@@ -70,6 +71,28 @@ describe('scheduled campaigns and the guest limit', () => {
     expect(store.campaigns.get('big')).toMatchObject({ status: 'paused', failureReason: GUEST_LIMIT_REASON });
     // Background check: no dialog pops up; the campaign card shows the reason.
     expect(opened).toBe(0);
+  });
+
+  it('announces a persisted quota pause and leaves it paused after sign-in', async () => {
+    for (let i = 0; i < 3; i += 1) guestBulkLimit.record();
+    const announced = vi.fn();
+    window.addEventListener(GUEST_BULK_CAMPAIGN_PAUSED, announced);
+    try {
+      store.campaigns.set('daily', due('daily', 3));
+      const manager = new ScheduledCampaignManager();
+      await manager.checkScheduledCampaigns();
+      expect(announced).toHaveBeenCalledTimes(1);
+      expect(announced.mock.calls[0][0].detail).toBe('daily');
+      expect(store.campaigns.get('daily')).toMatchObject({
+        id: 'daily', status: 'paused', failureReason: GUEST_LIMIT_REASON,
+      });
+      vi.mocked(authService.isAuthenticated).mockReturnValue(true);
+      await manager.checkScheduledCampaigns();
+      expect(store.sends).toEqual([]);
+      expect(store.campaigns.get('daily').status).toBe('paused');
+    } finally {
+      window.removeEventListener(GUEST_BULK_CAMPAIGN_PAUSED, announced);
+    }
   });
 
   it('without bulk-message:send (e.g. a Free account) a due campaign stays scheduled', async () => {

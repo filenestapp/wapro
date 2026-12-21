@@ -38,7 +38,7 @@ const googleErrorKey = (reason) => ({
 }[reason] || 'authErrorGoogleFailed');
 
 // Email field + "Send code" with the resend countdown (contract §4.1 item 6).
-const CodeInput = ({ id, email, purpose, value, onChange, error, onError, t, locale, emailReadOnly, onSendingChange }) => {
+const CodeInput = ({ id, email, purpose, value, onChange, error, onError, onEmailError, t, locale, emailReadOnly, onSendingChange }) => {
   const [sending, setSendingState] = useState(false);
   const setSending = (next) => {
     setSendingState(next);
@@ -69,7 +69,8 @@ const CodeInput = ({ id, email, purpose, value, onChange, error, onError, t, loc
   const send = async () => {
     const target = (email || '').trim();
     if (!EMAIL_PATTERN.test(target)) {
-      onError(t(emailReadOnly ? 'authGoogleEmailRequired' : 'authErrorEmailInvalid'));
+      if (emailReadOnly) onError(t('authGoogleEmailRequired'));
+      else onEmailError(t('authErrorEmailInvalid'));
       return;
     }
     const targetKey = emailKey(target);
@@ -83,7 +84,9 @@ const CodeInput = ({ id, email, purpose, value, onChange, error, onError, t, loc
       const wait = authErrorCode(error) === 'RESEND_COOLDOWN' ? retryAfterSeconds(error) : undefined;
       if (wait) resendDeadlines.set(targetKey, Date.now() + wait * 1000);
       if (mounted.current && currentKey.current === targetKey) {
-        onError(authErrorMessage(t, error, 'sendCode'));
+        const message = authErrorMessage(t, error, 'sendCode');
+        if (!emailReadOnly && authErrorCode(error) === 'EMAIL_TOO_LONG') onEmailError(message);
+        else onError(message);
       }
     } finally {
       if (mounted.current) {
@@ -148,6 +151,7 @@ const AuthModal = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
+  const [fieldError, setFieldError] = useState(null);
   const [displayName, setDisplayName] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
   const [pendingUpgrade, setPendingUpgrade] = useState(null);
@@ -155,6 +159,11 @@ const AuthModal = () => {
   const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [finishStep, setFinishStep] = useState(null);
+  const finishing = finishStep !== null;
+  const [bindingRetry, setBindingRetry] = useState(null);
+  const bindingRef = useRef(false);
+  const errorFocusRef = useRef(null);
   // A verification code is being (re)sent; submitting waits for it. Owned by CodeInput, which
   // clears it when the send finishes or the field unmounts.
   const [codeSending, setCodeSending] = useState(false);
@@ -173,11 +182,20 @@ const AuthModal = () => {
   const locale = apiLocale(currentLanguage);
   const googleAvailable = isGoogleSignInAvailable();
 
-  const resetFields = () => {
+  const resetCredentials = () => {
     setPassword('');
     setCode('');
-    setCodeError('');
     setConfirmPassword('');
+    setGooglePending(null);
+  };
+
+  const resetFields = () => {
+    resetCredentials();
+    setCodeError('');
+    setFieldError(null);
+    setBindingRetry(null);
+    setFinishStep(null);
+    errorFocusRef.current = null;
     setErrorMsg('');
     setSuccessMsg('');
   };
@@ -185,6 +203,7 @@ const AuthModal = () => {
   // A code belongs to the address it was sent to.
   const changeEmail = (value) => {
     setEmail(value);
+    clearFieldError('email');
     setCode('');
     setCodeError('');
   };
@@ -192,12 +211,12 @@ const AuthModal = () => {
   const switchMode = (next) => {
     attemptRef.current += 1;
     setMode(next);
-    setGooglePending(null);
     resetFields();
   };
 
   useEffect(() => {
     const handleOpen = (event) => {
+      if (bindingRef.current) return;
       const detail = event?.detail || {};
       // Opening again replaces any sign-in still waiting for the browser.
       if (googleBusyRef.current) cancelGoogleCredentialRequest();
@@ -209,7 +228,6 @@ const AuthModal = () => {
       } else {
         setNotice(typeof detail.notice === 'string' && detail.notice ? { text: detail.notice } : null);
       }
-      setGooglePending(null);
       setSubmitting(false);
       setGoogleBusy(false);
       resetFields();
@@ -230,7 +248,6 @@ const AuthModal = () => {
     if (googleBusyRef.current) cancelGoogleCredentialRequest();
     setSubmitting(false);
     setGoogleBusy(false);
-    setGooglePending(null);
     resetFields();
     setIsOpen(false);
     window.dispatchEvent(new Event('auth:dialog-dismissed'));
@@ -241,12 +258,16 @@ const AuthModal = () => {
     if (!isOpen) return undefined;
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
-        close();
+        event.preventDefault();
+        if (!bindingRef.current) close();
         return;
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
       const items = tabbable(dialogRef.current);
-      if (items.length === 0) return;
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
       const first = items[0];
       const last = items[items.length - 1];
       if (event.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
@@ -285,7 +306,17 @@ const AuthModal = () => {
   useEffect(() => {
     setErrorMsg('');
     setCodeError('');
+    setFieldError(null);
   }, [currentLanguage]);
+
+  useEffect(() => {
+    if (finishing) {
+      dialogRef.current?.focus();
+    } else if (!submitting && !googleBusy && errorFocusRef.current) {
+      dialogRef.current?.querySelector(`#${errorFocusRef.current}`)?.focus();
+      errorFocusRef.current = null;
+    }
+  }, [finishing, submitting, googleBusy, fieldError, codeError]);
 
   if (!isOpen) return null;
 
@@ -317,24 +348,47 @@ const AuthModal = () => {
 
   // After any sign-in: bind the open WhatsApp account, refresh the plan, continue to checkout.
   const completeSignIn = async (isCurrent) => {
-    const activeWaUser = await resolveActiveWhatsAppUser();
     if (!isCurrent()) return;
-    if (activeWaUser?.id) {
-      try {
-        await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', { isCurrent });
-      } catch (bindErr) {
-        if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
-          if (isCurrent()) close();
+    // The credentials are installed. Keep this attempt current until seat binding settles.
+    bindingRef.current = true;
+    setFinishStep('binding');
+    const installedGeneration = authService.getSessionGeneration();
+    const sessionCurrent = (generation) => isCurrent() && authService.getSessionGeneration() === generation;
+    try {
+      const activeWaUser = await resolveActiveWhatsAppUser();
+      if (!sessionCurrent(installedGeneration)) return;
+      if (bindingRetry !== null && !activeWaUser?.id) return;
+      if (activeWaUser?.id) {
+        try {
+          await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', {
+            isCurrent: () => sessionCurrent(installedGeneration),
+          });
+        } catch (bindErr) {
+          if (!sessionCurrent(installedGeneration)) return;
+          if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
+            close();
+          } else {
+            setBindingRetry(installedGeneration);
+            resetCredentials();
+          }
           return;
         }
-        throw bindErr;
       }
+    } finally {
+      bindingRef.current = false;
+      setFinishStep(null);
     }
 
-    if (!isCurrent()) return;
+    // A slow plan refresh must not lock the dialog. A dismissal or a new
+    // sign-in invalidates this attempt, including any pending checkout.
     const generation = authService.getSessionGeneration();
-    await billingService.getSubscription().catch(() => null);
-    if (!isCurrent()) return;
+    setFinishStep('subscription');
+    try {
+      await billingService.getSubscription().catch(() => null);
+    } finally {
+      if (isCurrent()) setFinishStep(null);
+    }
+    if (!sessionCurrent(generation)) return;
     setIsOpen(false);
     resetFields();
 
@@ -344,7 +398,7 @@ const AuthModal = () => {
           planCode: pendingUpgrade.planCode,
           interval: pendingUpgrade.interval || 'month',
         });
-        billingService.openExternalUrl(checkoutUrl);
+        if (sessionCurrent(generation)) billingService.openExternalUrl(checkoutUrl);
       }
     } finally {
       // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
@@ -355,6 +409,15 @@ const AuthModal = () => {
     }
   };
 
+  const retryBinding = async () => {
+    if (bindingRef.current) return;
+    if (authService.getSessionGeneration() !== bindingRetry) {
+      close();
+      return;
+    }
+    await completeSignIn(beginAttempt()).catch((error) => showError(error, 'login'));
+  };
+
   const beginAttempt = () => {
     attemptRef.current += 1;
     const attempt = attemptRef.current;
@@ -363,22 +426,51 @@ const AuthModal = () => {
 
   const showError = (error, operation) => {
     const message = authErrorMessage(t, error, operation);
-    if (CODE_FIELD_ERRORS.has(authErrorCode(error))) {
-      setCodeError(message);
+    const errorCode = authErrorCode(error);
+    if (CODE_FIELD_ERRORS.has(errorCode) && mode !== 'login') {
+      showFieldError('code', message);
+    } else if (errorCode === 'EMAIL_TOO_LONG' &&
+        (operation !== 'google' || (mode === 'googleVerify' && !googlePending?.credential))) {
+      showFieldError('email', message);
+    } else if (errorCode === 'PASSWORD_TOO_LONG' && operation !== 'google') {
+      showFieldError('password', message);
     } else {
       setErrorMsg(message);
     }
   };
 
+  const fieldId = (field) => `wapro-auth-${mode === 'googleVerify' ? 'google-' : ''}${field}`;
+  const showFieldError = (field, message) => {
+    errorFocusRef.current = fieldId(field);
+    if (field === 'code') setCodeError(message);
+    else setFieldError({ field, message });
+  };
+  const clearFieldError = (field) => setFieldError((previous) => previous?.field === field ? null : previous);
+  const fieldErrorProps = (field) => fieldError?.field === field ? {
+    'aria-invalid': true,
+    'aria-describedby': `${fieldId(field)}-error`,
+  } : {};
+  const fieldErrorText = (field) => fieldError?.field === field && (
+    <p id={`${fieldId(field)}-error`} role="alert" className="mt-1 text-[11px] text-[#B42318] dark:text-red-300">
+      {fieldError.message}
+    </p>
+  );
+  const changeCode = (value) => {
+    setCode(value);
+    setCodeError('');
+  };
+
   const validateForm = () => {
-    if (!EMAIL_PATTERN.test(email.trim())) return t('authErrorEmailInvalid');
-    if (mode === 'register' || mode === 'reset') {
-      if (!CODE_PATTERN.test(code)) return t('authCodeInvalidFormat');
-      if ([...password].length < 8) return t('billingAuthPasswordHint');
-      if (new TextEncoder().encode(password).length > 72) return t('authErrorPasswordTooLong');
+    if (!EMAIL_PATTERN.test(email.trim())) return ['email', 'authErrorEmailInvalid'];
+    if (mode === 'login') {
+      if (!password) return ['password', 'authPasswordRequired'];
+    } else {
+      if (!CODE_PATTERN.test(code)) return ['code', 'authCodeInvalidFormat'];
+      if ([...password].length < 8) return ['password', 'billingAuthPasswordHint'];
+      if (new TextEncoder().encode(password).length > 72) return ['password', 'authErrorPasswordTooLong'];
     }
-    if (mode === 'reset' && password !== confirmPassword) return t('authPasswordMismatch');
-    return '';
+    if (mode === 'reset' && password !== confirmPassword) return ['password-confirm', 'authPasswordMismatch'];
+    return null;
   };
 
   const handleSubmit = async (event) => {
@@ -387,10 +479,11 @@ const AuthModal = () => {
     if (codeSending) return;
     setErrorMsg('');
     setCodeError('');
+    setFieldError(null);
     setSuccessMsg('');
     const invalid = validateForm();
     if (invalid) {
-      setErrorMsg(invalid);
+      showFieldError(invalid[0], t(invalid[1]));
       return;
     }
     const isCurrent = beginAttempt();
@@ -490,6 +583,7 @@ const AuthModal = () => {
   const startGoogle = async () => {
     const isCurrent = beginAttempt();
     setErrorMsg('');
+    setFieldError(null);
     setSuccessMsg('');
     setGoogleBusy(true);
     let credential;
@@ -523,19 +617,22 @@ const AuthModal = () => {
   const submitGoogleVerify = async (event) => {
     event.preventDefault();
     if (codeSending) return;
+    setErrorMsg('');
+    setFieldError(null);
+    setCodeError('');
     // Desktop: the second Google authorization must match this address, so it is required.
     if (!googlePending?.credential && !EMAIL_PATTERN.test(email.trim())) {
-      setErrorMsg(t('authErrorEmailInvalid'));
+      showFieldError('email', t('authErrorEmailInvalid'));
       return;
     }
     if (!CODE_PATTERN.test(code)) {
-      setCodeError(t('authCodeInvalidFormat'));
+      showFieldError('code', t('authCodeInvalidFormat'));
       return;
     }
     await handleGoogleVerify(code);
   };
 
-  const busy = submitting || googleBusy;
+  const busy = submitting || googleBusy || finishing;
   const isDesktopGoogleVerify = mode === 'googleVerify' && !googlePending?.credential;
 
   const tabs = [
@@ -550,7 +647,7 @@ const AuthModal = () => {
       aria-modal="true"
       aria-labelledby="wapro-auth-modal-title"
     >
-      <div ref={dialogRef} className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl">
+      <div ref={dialogRef} tabIndex={-1} className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-gray-700 bg-[#FAF9FF] dark:bg-gray-800/80">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#5B3BEA] text-white flex items-center justify-center">
@@ -569,7 +666,8 @@ const AuthModal = () => {
           </div>
           <button
             type="button"
-            onClick={close}
+            onClick={() => { if (!bindingRef.current) close(); }}
+            disabled={finishStep === 'binding'}
             aria-label={t('close')}
             className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
@@ -577,6 +675,23 @@ const AuthModal = () => {
           </button>
         </div>
 
+        {finishing && (
+          <div className="p-6">
+            <p role="status" className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+              <Loader2 size={16} className="animate-spin" />
+              {t('authFinishingSignIn')}
+            </p>
+          </div>
+        )}
+        {!finishing && bindingRetry !== null && (
+          <div className="p-6">
+              <p role="alert" className="mb-3 text-sm text-[#B42318] dark:text-red-300">{t('authWhatsAppBindingFailed')}</p>
+              <button type="button" autoFocus onClick={retryBinding} className="btn-primary w-full">
+                {t('authWhatsAppBindingRetry')}
+              </button>
+          </div>
+        )}
+        {!finishing && bindingRetry === null && (
         <div className="p-6">
           {(mode === 'login' || mode === 'register') && (
             <div
@@ -656,8 +771,10 @@ const AuthModal = () => {
                     value={email}
                     onChange={(e) => changeEmail(e.target.value)}
                     placeholder="you@gmail.com"
+                    {...fieldErrorProps('email')}
                     className={INPUT_CLASS}
                   />
+                  {fieldErrorText('email')}
                 </div>
               )}
               <CodeInput
@@ -665,9 +782,10 @@ const AuthModal = () => {
                 email={email}
                 purpose="register"
                 value={code}
-                onChange={setCode}
+                onChange={changeCode}
                 error={codeError}
                 onError={setCodeError}
+                onEmailError={(message) => showFieldError('email', message)}
                 t={t}
                 locale={locale}
                 onSendingChange={setCodeSending}
@@ -754,8 +872,10 @@ const AuthModal = () => {
                     value={email}
                     onChange={(e) => changeEmail(e.target.value)}
                     placeholder="you@company.com"
+                    {...fieldErrorProps('email')}
                     className={INPUT_CLASS}
                   />
+                  {fieldErrorText('email')}
                 </div>
 
                 {(mode === 'register' || mode === 'reset') && (
@@ -764,9 +884,10 @@ const AuthModal = () => {
                     email={email}
                     purpose={mode === 'reset' ? 'reset_password' : 'register'}
                     value={code}
-                    onChange={setCode}
+                    onChange={changeCode}
                     error={codeError}
                     onError={setCodeError}
+                    onEmailError={(message) => showFieldError('email', message)}
                     t={t}
                     locale={locale}
                     onSendingChange={setCodeSending}
@@ -783,11 +904,13 @@ const AuthModal = () => {
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }}
                     placeholder="••••••••"
+                    {...fieldErrorProps('password')}
                     className={INPUT_CLASS}
                   />
-                  {mode !== 'login' && (
+                  {fieldErrorText('password')}
+                  {mode !== 'login' && fieldError?.field !== 'password' && (
                     <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
                       {t('billingAuthPasswordHint')}
                     </p>
@@ -805,10 +928,12 @@ const AuthModal = () => {
                       autoComplete="new-password"
                       required
                       value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onChange={(e) => { setConfirmPassword(e.target.value); clearFieldError('password-confirm'); }}
                       placeholder="••••••••"
+                      {...fieldErrorProps('password-confirm')}
                       className={INPUT_CLASS}
                     />
+                    {fieldErrorText('password-confirm')}
                   </div>
                 )}
 
@@ -847,6 +972,7 @@ const AuthModal = () => {
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );
