@@ -59,6 +59,7 @@ type AdminContactPaginatedResult struct {
 type AdminContactService interface {
 	ListContacts(ctx context.Context, filter AdminContactFilter) (*AdminContactPaginatedResult, error)
 	FindWhatsAppUserIDByPhone(ctx context.Context, tenantID *uint, phone string) (*uint, error)
+	FindWhatsAppUserByPhone(ctx context.Context, tenantID *uint, phone string) (*models.User, error)
 	WhatsAppUserBelongsToTenant(ctx context.Context, userID uint, tenantID uint) (bool, error)
 	FindChatContactsByPhone(ctx context.Context, tenantID *uint, phone string) ([]models.CloudContact, error)
 	GetContactsByChatID(ctx context.Context, tenantID *uint, chatID string) ([]AdminContactContact, error)
@@ -282,12 +283,22 @@ func adminContactByChatIDConditions(tenantID *uint, chatID string) ([]string, []
 }
 
 func (s *adminContactService) FindWhatsAppUserIDByPhone(ctx context.Context, tenantID *uint, phone string) (*uint, error) {
+	user, err := s.FindWhatsAppUserByPhone(ctx, tenantID, phone)
+	if err != nil || user == nil {
+		return nil, err
+	}
+	return &user.ID, nil
+}
+
+// FindWhatsAppUserByPhone returns both owner keys from the same scoped lookup.
+// A platform search can omit the tenant, but contact reads must use the matched one.
+func (s *adminContactService) FindWhatsAppUserByPhone(ctx context.Context, tenantID *uint, phone string) (*models.User, error) {
 	tokens := adminUserPhoneLookupTokens(phone)
 	if len(tokens) == 0 {
 		return nil, nil
 	}
 
-	query := s.db.WithContext(ctx).Model(&models.User{})
+	query := s.db.WithContext(ctx).Model(&models.User{}).Select("id", "tenant_id")
 	if tenantID != nil {
 		query = query.Where("tenant_id = ?", *tenantID)
 	}
@@ -299,7 +310,7 @@ func (s *adminContactService) FindWhatsAppUserIDByPhone(ctx context.Context, ten
 		}
 		return nil, err
 	}
-	return &user.ID, nil
+	return &user, nil
 }
 
 func (s *adminContactService) WhatsAppUserBelongsToTenant(ctx context.Context, userID uint, tenantID uint) (bool, error) {
