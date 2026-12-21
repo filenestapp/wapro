@@ -3,9 +3,11 @@ package repositories
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -55,14 +57,73 @@ func (r *AdminUserRepository) FindByEmail(ctx context.Context, email string) (*m
 	return &user, err
 }
 
-// Update updates an admin user
-func (r *AdminUserRepository) Update(ctx context.Context, user *models.AdminUser) error {
-	return r.db.WithContext(ctx).Save(user).Error
+var ErrProtectedAdminIdentity = errors.New("linked administrator identity is protected")
+
+// ApplyAdminEdit prevents a concurrent profile save from restoring an old
+// mailbox or password after ownership changes. A nil replacement is deletion.
+func (r *AdminUserRepository) ApplyAdminEdit(ctx context.Context, before models.AdminUser, next *models.AdminUser) error {
+	before.Tenant = nil
+	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Transaction(func(tx *gorm.DB) error {
+		lock := clause.Locking{Strength: "UPDATE"}
+		identityChange := next == nil || next.Email != before.Email || next.Username != before.Username ||
+			next.PasswordHash != before.PasswordHash || !reflect.DeepEqual(next.TenantID, before.TenantID) ||
+			next.IsSuperAdmin != before.IsSuperAdmin || next.Role != before.Role || next.IsActive != before.IsActive
+		if identityChange && before.TenantID != nil && *before.TenantID != 0 {
+			owner, err := findAccountOwner(tx.Clauses(lock), *before.TenantID)
+			if err != nil {
+				return err
+			}
+			if owner != nil {
+				var tenant models.Tenant
+				if err := tx.Clauses(lock).Select("id", "admin_user_id").Where("id = ?", *before.TenantID).Take(&tenant).Error; err != nil {
+					return err
+				}
+				if (tenant.AdminUserID != nil && *tenant.AdminUserID == before.ID) ||
+					sameEmail(before.Email, owner.Email) || sameEmail(before.Username, owner.Email) ||
+					(next != nil && (sameEmail(next.Email, owner.Email) || sameEmail(next.Username, owner.Email))) {
+					return errors.Join(ErrProtectedAdminIdentity, ErrLinkIdentityChanged)
+				}
+			}
+		}
+		var current models.AdminUser
+		if err := tx.Clauses(lock).Where("id = ?", before.ID).Take(&current).Error; err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, before) {
+			return ErrLinkIdentityChanged
+		}
+		if next == nil {
+			return tx.Delete(&current).Error
+		}
+		if next.ID != current.ID {
+			return ErrLinkIdentityChanged
+		}
+		return tx.Model(&current).Select("username", "email", "password_hash", "display_name", "tenant_id", "role", "is_active", "is_super_admin", "updated_by").Updates(next).Error
+	})
+}
+
+// A self-service password change must still match the checked password.
+func (r *AdminUserRepository) ReplacePassword(ctx context.Context, id uint, expected, replacement string) error {
+	res := r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Model(&models.AdminUser{}).
+		Where("id = ? AND is_active = ? AND BINARY password_hash = BINARY ?", id, true, expected).Update("password_hash", replacement)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return ErrLinkIdentityChanged
+	}
+	return nil
 }
 
 // Delete soft deletes an admin user
 func (r *AdminUserRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Model(&models.AdminUser{}).Where("id = ?", id).Update("is_active", false).Error
+	current, err := r.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	inactive := *current
+	inactive.IsActive = false
+	return r.ApplyAdminEdit(ctx, *current, &inactive)
 }
 
 // List lists admin users with pagination
@@ -173,6 +234,23 @@ func NewAdminSessionRepository(db *gorm.DB) *AdminSessionRepository {
 // The insert carries the bearer token, so its SQL is never logged.
 func (r *AdminSessionRepository) Create(ctx context.Context, session *models.AdminSession) error {
 	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Create(session).Error
+}
+
+// CreateForLogin serializes session issuance against mailbox transfer and
+// credential revocation. Never persist a session for a pre-transfer password.
+func (r *AdminSessionRepository) CreateForLogin(ctx context.Context, session *models.AdminSession, checked *models.AdminUser) error {
+	return r.db.WithContext(ctx).Session(&gorm.Session{Logger: gormlogger.Discard}).Transaction(func(tx *gorm.DB) error {
+		var current models.AdminUser
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", session.AdminUserID).Take(&current).Error; err != nil {
+			return err
+		}
+		if current.ID != checked.ID || !current.IsActive || current.PasswordHash != checked.PasswordHash ||
+			current.Email != checked.Email || current.Username != checked.Username || current.Role != checked.Role ||
+			current.IsSuperAdmin != checked.IsSuperAdmin || (!(current.IsSuperAdmin || current.Role == "super_admin") && !reflect.DeepEqual(current.TenantID, checked.TenantID)) {
+			return ErrLinkIdentityChanged
+		}
+		return tx.Create(session).Error
+	})
 }
 
 // FindByToken finds a session by token
