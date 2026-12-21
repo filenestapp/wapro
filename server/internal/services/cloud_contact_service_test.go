@@ -64,3 +64,36 @@ func TestExtractContactIndexedFieldsSkipsOverlongPhone(t *testing.T) {
 		t.Fatalf("expected overlong phone to be skipped, got length %d", len(phone))
 	}
 }
+
+func TestCloudContactPartialImportPreservesOmittedFields(t *testing.T) {
+	c, err := dtoToCloudContactModel(CloudContactDTO{
+		ID: "fixture@lid", IsActive: true,
+		ContactInfo: map[string]any{"phone": "123", "name": "before"},
+		CustomData:  map[string]any{"notes": "original", "customTags": []any{"tag"}},
+	}, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := UpdateContactInput{ContactInfo: map[string]any{"name": "after"}, CustomData: map[string]any{"customTags": []any{"tag"}}}
+	if same, err := matchesContactPatch(c, patch); err != nil || same {
+		t.Fatalf("missed change, err=%v", err)
+	}
+	if err := mergeContactFields(c, patch.ContactInfo, patch.CustomData); err != nil {
+		t.Fatal(err)
+	}
+	if same, err := matchesContactPatch(c, patch); err != nil || !same {
+		t.Fatalf("missed retry, err=%v", err)
+	}
+	dto, err := makeContactDTO(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DisplayName != "after" || c.Phone != "123" || dto.CustomData["notes"] != "original" {
+		t.Fatal("lost fields on partial import")
+	}
+	inactive := false
+	patch.IsActive = &inactive
+	if same, err := matchesContactPatch(c, patch); err != nil || same {
+		t.Fatalf("missed explicit inactive flag, err=%v", err)
+	}
+}

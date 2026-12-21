@@ -1,14 +1,13 @@
 package extension
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/request"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
@@ -119,26 +118,6 @@ type AccountVerificationConfirmRequest struct {
 	Code string `json:"code"`
 }
 
-// bindOptionalJSON decodes a JSON body when there is one; an empty body (including a chunked or
-// WebSocket-bridged request without Content-Length) leaves req unchanged.
-func bindOptionalJSON(c *gin.Context, req interface{}) error {
-	if c.Request.Body == nil {
-		return nil
-	}
-	dec := json.NewDecoder(c.Request.Body)
-	err := dec.Decode(req)
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected data after the JSON body")
-	}
-	return nil
-}
-
 // AccountEmailStatus handles GET /api/auth/email/verification.
 func (h *AuthHandler) AccountEmailStatus(c *gin.Context) {
 	user := h.mustUser(c)
@@ -156,7 +135,7 @@ func (h *AuthHandler) SendAccountVerificationCode(c *gin.Context) {
 		return
 	}
 	var req AccountVerificationSendRequest
-	if err := bindOptionalJSON(c, &req); err != nil {
+	if err := request.OptionalObject(c, &req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
@@ -171,7 +150,7 @@ func (h *AuthHandler) ConfirmAccountVerification(c *gin.Context) {
 		return
 	}
 	var req AccountVerificationConfirmRequest
-	if err := bindOptionalJSON(c, &req); err != nil {
+	if err := request.OptionalObject(c, &req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
