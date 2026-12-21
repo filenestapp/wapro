@@ -1,4 +1,5 @@
 // Image compression utilities for WhatsApp media handling
+import { debugLogger } from './debug';
 
 export interface ImageCompressionConfig {
   enabled: boolean;

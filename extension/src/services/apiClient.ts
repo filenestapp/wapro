@@ -1,4 +1,4 @@
-import type { ApiResponse, DbContact, HttpMethod, PaginatedResponse, RequestOptions, ServerErrorResponse } from '../types/whatsapp';
+import type { ApiResponse, HttpMethod, PaginatedResponse, RequestOptions, ServerErrorResponse } from '../types/whatsapp';
 import { debugLogger } from '../utils/debug';
 import { API_BASE_URL } from '../config/apiConfig';
 import { websocketService } from './websocketService';

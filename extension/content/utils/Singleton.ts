@@ -1,4 +1,4 @@
-export abstract class Singleton<T> {
+export abstract class Singleton<_T> {
     private static instances: Map<Function, any> = new Map();
 
     protected constructor() {

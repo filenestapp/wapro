@@ -152,9 +152,9 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
     if (!this.iframe && this.mainUI?.iframe) {
       this.setIframe(this.mainUI?.iframe);
     }
-    if (!this.isDesktopRuntime() && (!this.iframe || !this.iframe.contentWindow)) {
-      throw new Error('Iframe not available for API proxy');
-    }
+    const desktop = this.isDesktopRuntime();
+    const target = desktop ? window : this.iframe?.contentWindow;
+    if (!target) throw new Error('Iframe not available for API proxy');
 
     message = makeMessageRequestId(message);
     // Only set response to 'API_RESPONSE' if not already set
@@ -163,7 +163,7 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
     }
 
     // Use transferables for zero-copy transfer if provided
-    if (this.isDesktopRuntime()) {
+    if (desktop) {
       window.postMessage(
         {
           channel: 'WA_PRO_DESKTOP_BRIDGE',
@@ -173,9 +173,9 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
         window.location.origin
       );
     } else if (transferables && transferables.length > 0) {
-      this.iframe.contentWindow.postMessage(message, '*', transferables);
+      target.postMessage(message, '*', transferables);
     } else {
-      this.iframe.contentWindow.postMessage(message, '*');
+      target.postMessage(message, '*');
     }
 
     const requestId = message.requestId!;

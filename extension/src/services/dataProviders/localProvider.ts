@@ -1022,7 +1022,7 @@ class LocalPluginProvider implements PluginDataProvider {
     return { addedIds, updatedIds };
   }
 
-  async callWebhook(webhookUrl: string, credentialId?: string, contactId?: string): Promise<{ name: string; content: string; link?: string }> {
+  async callWebhook(_webhookUrl: string, _credentialId?: string, _contactId?: string): Promise<{ name: string; content: string; link?: string }> {
     return {
       name: '',
       content: '',

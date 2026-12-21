@@ -82,11 +82,10 @@ export const messageIndexOperations = {
   },
 
   /**
-   * 删除指定campaign的所有消息索引
+   * Delete the campaign index entries and return their count.
    */
   async removeByCampaign(campaignId: string): Promise<number> {
-    const keys = await db.messageIndex.where('campaignId').equals(campaignId).primaryKeys();
-    return await db.messageIndex.bulkDelete(keys);
+    return db.messageIndex.where('campaignId').equals(campaignId).delete();
   },
 
   /**

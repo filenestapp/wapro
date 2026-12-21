@@ -42,11 +42,8 @@ export class ButtonManager extends Singleton<ButtonManager> {
     showSettingsBtn: true,
   };
 
-  private waPro?: WAProService;
   private chatId: string = '';
   private customData?: any;
-  private contactInfo?: any;
-
   constructor() {
     super();
   }
@@ -54,11 +51,9 @@ export class ButtonManager extends Singleton<ButtonManager> {
   /**
    * Initialize manager with chat context
    */
-  initialize(waPro: WAProService, chatId: string, customData?: any, contactInfo?: any): void {
-    this.waPro = waPro;
+  initialize(_waPro: WAProService, chatId: string, customData?: any, _contactInfo?: any): void {
     this.chatId = chatId;
     this.customData = customData;
-    this.contactInfo = contactInfo;
   }
 
   /**
@@ -307,7 +302,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
   /**
    * Create Settings button
    */
-  createSettingsButton(onClick: (btn: HTMLElement) => void): HTMLElement {
+  createSettingsButton(_onClick: (btn: HTMLElement) => void): HTMLElement {
     const settingsBtn = document.createElement('button');
     const iconUrl = chrome.runtime.getURL('assets/functions/settings.svg');
     settingsBtn.innerHTML = `
@@ -357,7 +352,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
   /**
    * Create AI Analysis button
    */
-  createAIAnalysisButton(onClick: (btn: HTMLElement) => void): HTMLElement {
+  createAIAnalysisButton(_onClick: (btn: HTMLElement) => void): HTMLElement {
     const aiAnalysisBtn = document.createElement('button');
     const iconUrl = chrome.runtime.getURL('assets/functions/brain.svg');
     aiAnalysisBtn.innerHTML = `

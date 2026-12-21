@@ -767,8 +767,8 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
    * (This state is for future enhancements - currently not used)
    */
   private async handleKnowledgeEntryState(
-    messageId: string,
-    messageBody: string,
+    _messageId: string,
+    _messageBody: string,
     chatId: string,
     context: ConversationContext,
     knowledgeData: KnowledgeData

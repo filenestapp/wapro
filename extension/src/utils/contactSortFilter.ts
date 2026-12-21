@@ -1,5 +1,3 @@
-import { debugLogger } from '../utils/debug';
-
 export interface ContactFilterOptions {
   cedFilterDays?: number; // Filter by CED within X days (default: 90 days)
   enableCedFilter?: boolean; // Enable/disable CED filter

@@ -125,7 +125,7 @@ export const registerHooks = (db: WAProDatabase) => {
 
   db.knowledgeEntries.hook('updating', (modifications, _primKey, existing) => {
     ensureUpdatedAt(modifications);
-    if (modifications.tags !== undefined) {
+    if ('tags' in modifications && modifications.tags !== undefined) {
       modifications.tags = normalizeKnowledgeTags(modifications.tags);
     }
     return withVersionBump(modifications, existing);

@@ -5,7 +5,6 @@ import { NotificationProvider } from './contexts/NotificationContext';
 import {
   initializeDatabase,
   closeUserDatabase,
-  db,
   getCurrentDatabase,
 } from './utils/database';
 import { attachCrashLoggerToDB } from './utils/crashLogger';

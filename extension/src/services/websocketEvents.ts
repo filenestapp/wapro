@@ -13,7 +13,7 @@ import { todoService } from './todoService';
 /**
  * Campaign completed event handler
  */
-const handleCampaignCompleted = (event: string, data: any) => {
+const handleCampaignCompleted = (_event: string, data: any) => {
   debugLogger.log('[WebSocket Event] Campaign completed:', data);
   // TODO: Show notification or update UI
 };
@@ -21,7 +21,7 @@ const handleCampaignCompleted = (event: string, data: any) => {
 /**
  * Message received event handler
  */
-const handleMessageReceived = (event: string, data: any) => {
+const handleMessageReceived = (_event: string, data: any) => {
   debugLogger.log('[WebSocket Event] Message received:', data);
   // TODO: Update message list or show notification
 };
@@ -29,7 +29,7 @@ const handleMessageReceived = (event: string, data: any) => {
 /**
  * Sync completed event handler
  */
-const handleSyncCompleted = (event: string, data: any) => {
+const handleSyncCompleted = (_event: string, data: any) => {
   debugLogger.log('[WebSocket Event] Sync completed:', data);
   // Trigger data refresh if needed
 };
@@ -37,7 +37,7 @@ const handleSyncCompleted = (event: string, data: any) => {
 /**
  * Contact updated event handler
  */
-const handleContactUpdated = (event: string, data: any) => {
+const handleContactUpdated = (_event: string, data: any) => {
   debugLogger.log('[WebSocket Event] Contact updated:', data);
   // TODO: Refresh contact list
 };
@@ -45,7 +45,7 @@ const handleContactUpdated = (event: string, data: any) => {
 /**
  * Message sent event handler
  */
-const handleMessageSent = (event: string, data: any) => {
+const handleMessageSent = (_event: string, data: any) => {
   debugLogger.log('[WebSocket Event] Message sent:', data);
   // TODO: Update message status
 };
