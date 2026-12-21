@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -177,6 +179,10 @@ func (h *WhatsAppRoleHandler) GetRolePermissions(c *gin.Context) {
 
 	permissions, err := h.roleService.GetRolePermissions(c.Request.Context(), tenant.ID, uint(roleID))
 	if err != nil {
+		if errors.Is(err, services.ErrRolePermissionsUnavailable) {
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Role permissions unavailable. Please retry.")
+			return
+		}
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
@@ -214,6 +220,10 @@ func (h *WhatsAppRoleHandler) UpdateRolePermissions(c *gin.Context) {
 	}
 
 	if err := h.roleService.UpdateRolePermissions(c.Request.Context(), tenant.ID, uint(roleID), permissions); err != nil {
+		if errors.Is(err, services.ErrRolePermissionsUnavailable) {
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Role permissions unavailable. Please retry.")
+			return
+		}
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}

@@ -39,11 +39,11 @@ type identifyPayload struct {
 }
 
 type identifyResponse struct {
-	User         identifyUserResponse `json:"user"`
-	Permissions  map[string]any       `json:"permissions"`
-	Token        string               `json:"token"`
-	RefreshToken string               `json:"refreshToken,omitempty"`
-	ExpiresAt    int64                `json:"expiresAt"`
+	User         identifyUserResponse             `json:"user"`
+	Permissions  *services.ExtensionPermissionSet `json:"permissions"`
+	Token        string                           `json:"token"`
+	RefreshToken string                           `json:"refreshToken,omitempty"`
+	ExpiresAt    int64                            `json:"expiresAt"`
 }
 
 type identifyUserResponse struct {
@@ -114,10 +114,7 @@ func (h *AuthHandler) Identify(c *gin.Context) {
 			Locale:      result.User.Locale,
 			Role:        result.User.Role,
 		},
-		Permissions: map[string]any{
-			"pages":      permissions.Pages,
-			"operations": permissions.Operations,
-		},
+		Permissions:  permissions,
 		Token:        result.Token,
 		RefreshToken: result.RefreshToken,
 		ExpiresAt:    result.ExpiresAt,
@@ -231,10 +228,7 @@ func formatSelfServeAuthResponse(res *services.SelfServeAuthResult) gin.H {
 		payload["adminToken"] = res.AdminToken
 	}
 	if res.Permissions != nil {
-		payload["permissions"] = map[string]any{
-			"pages":      res.Permissions.Pages,
-			"operations": res.Permissions.Operations,
-		}
+		payload["permissions"] = res.Permissions
 	}
 	if res.Subscription != nil {
 		payload["subscription"] = res.Subscription
@@ -253,7 +247,7 @@ func (h *AuthHandler) Permissions(c *gin.Context) {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
-	response.Success(c, gin.H{"pages": permissions.Pages, "operations": permissions.Operations})
+	response.Success(c, permissions)
 }
 
 // t translates a key using the locale from the context.
@@ -267,12 +261,12 @@ type bindToTenantPayload struct {
 }
 
 type bindToTenantResponse struct {
-	User         identifyUserResponse `json:"user"`
-	Tenant       tenantResponse       `json:"tenant"`
-	Permissions  map[string]any       `json:"permissions"`
-	Token        string               `json:"token"`
-	RefreshToken string               `json:"refreshToken,omitempty"`
-	ExpiresAt    int64                `json:"expiresAt"`
+	User         identifyUserResponse             `json:"user"`
+	Tenant       tenantResponse                   `json:"tenant"`
+	Permissions  *services.ExtensionPermissionSet `json:"permissions"`
+	Token        string                           `json:"token"`
+	RefreshToken string                           `json:"refreshToken,omitempty"`
+	ExpiresAt    int64                            `json:"expiresAt"`
 }
 
 type tenantResponse struct {
@@ -328,10 +322,7 @@ func (h *AuthHandler) BindToTenant(c *gin.Context) {
 			Code: result.Tenant.Code,
 			Name: result.Tenant.Name,
 		},
-		Permissions: map[string]any{
-			"pages":      permissions.Pages,
-			"operations": permissions.Operations,
-		},
+		Permissions:  permissions,
 		Token:        result.Token,
 		RefreshToken: result.RefreshToken,
 		ExpiresAt:    result.ExpiresAt,

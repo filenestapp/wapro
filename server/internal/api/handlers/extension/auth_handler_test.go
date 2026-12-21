@@ -99,3 +99,26 @@ func TestDestinationSeatRefusal(t *testing.T) {
 		t.Fatal("missing seat limit response", w.Code)
 	}
 }
+
+func TestRoleAvailabilityAuthPayloads(t *testing.T) {
+	for _, blocked := range []bool{true, false} {
+		p := &services.ExtensionPermissionSet{RoleUnavailable: blocked, Pages: map[string]bool{"contacts": false}, Operations: map[string]bool{"contacts:update": false}}
+		result := &services.SelfServeAuthResult{User: &models.User{}, Tenant: &models.Tenant{}, Permissions: p}
+		for _, payload := range []any{formatSelfServeAuthResponse(result), identifyResponse{Permissions: p}, bindToTenantResponse{Permissions: p}} {
+			wire, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data struct {
+				Permissions map[string]any `json:"permissions"`
+			}
+			if err = json.Unmarshal(wire, &data); err != nil {
+				t.Fatal(err)
+			}
+			v, ok := data.Permissions["roleUnavailable"]
+			if ok != blocked || (ok && v != true) || data.Permissions["pages"] == nil || data.Permissions["operations"] == nil {
+				t.Errorf("unexpected permissions %+v", data.Permissions)
+			}
+		}
+	}
+}

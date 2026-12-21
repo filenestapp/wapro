@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useIntl } from 'react-intl';
 import {
   Table,
   Card,
@@ -82,6 +83,8 @@ interface TenantOption {
 const WhatsAppRoleManagement: React.FC = () => {
   const { isSuperAdmin, tenantScopeId, user } = useAuth();
   const [roles, setRoles] = useState<WhatsAppRole[]>([]);
+  const configRequest = useRef(0);
+  const { locale } = useIntl();
   const [tenants, setTenants] = useState<TenantOption[]>([]);
   const [actions, setActions] = useState<Action[]>([]);
   const [loading, setLoading] = useState(false);
@@ -96,6 +99,12 @@ const WhatsAppRoleManagement: React.FC = () => {
   const [configForm] = Form.useForm();
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
   const [tenantId, setTenantId] = useState<number | undefined>(tenantScopeId);
+
+  useEffect(() => {
+    setConfigModalVisible(false);
+    setSelectedRolePermissions(null);
+    return () => { configRequest.current += 1; };
+  }, [tenantId]);
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -212,7 +221,7 @@ const WhatsAppRoleManagement: React.FC = () => {
   };
 
   const handleUpdateRoleConfig = async (values: any) => {
-    if (!selectedRole || !tenantId) return;
+    if (!selectedRole || !tenantId || !selectedRolePermissions || !configModalVisible) return;
 
     try {
       const operations = resolveRolePermissionMap(values.operations, defaultExtensionOperations, optInExtensionOperationKeys);
@@ -249,6 +258,7 @@ const WhatsAppRoleManagement: React.FC = () => {
   };
 
   const openEditModal = (role: WhatsAppRole) => {
+    configRequest.current += 1;
     setSelectedRole(role);
     editForm.setFieldsValue({
       name: role.name,
@@ -261,18 +271,26 @@ const WhatsAppRoleManagement: React.FC = () => {
 
   const openConfigModal = async (role: WhatsAppRole) => {
     if (!tenantId) return;
-    setSelectedRole(role);
-
-    // Load permissions and actions, and wait for the actual data
-    const [actionsResponse, permissionsResponse] = await Promise.all([
+    const request = ++configRequest.current;
+    const result = await Promise.all([
       apiService.getRoleActions(tenantId, role.id),
       apiService.getRolePermissions(tenantId, role.id),
-    ]);
+    ]).catch(() => null);
+    if (request !== configRequest.current) return;
 
-    // Update state
-    const roleActionsData = actionsResponse.actions || [];
-    const permissionsData = permissionsResponse.permissions || {};
+    const roleActionsData = result?.[0]?.actions;
+    const permissionsData = result?.[1]?.permissions;
+    const validMap = (map: unknown) => map && typeof map === 'object' && !Array.isArray(map)
+      && Object.keys(map).length > 0 && Object.values(map).every(value => typeof value === 'boolean');
+    if (!Array.isArray(roleActionsData) || permissionsData?.roleUnavailable
+        || !validMap(permissionsData?.pages) || !validMap(permissionsData?.operations)) {
+      message.error(locale === 'zh'
+        ? '暂时无法读取角色权限。请重新点击配置按钮重试。'
+        : 'Role permissions are unavailable. Select Configure again to retry.');
+      return;
+    }
 
+    setSelectedRole(role);
     setSelectedRoleActions(roleActionsData);
     setSelectedRolePermissions(permissionsData);
 
