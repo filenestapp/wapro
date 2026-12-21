@@ -9,7 +9,7 @@ vi.mock('../../src/services/contactService', () => ({ contactService: {} }))
 vi.mock('../../src/services/campaignService', () => ({
   campaignService: {
     addCampaign: vi.fn(async () => ({ id: 'csv-campaign' })),
-    updateCampaign: vi.fn(),
+    updateCampaign: vi.fn(async (id, patch) => structuredClone({ id, status: 'running', ...patch })),
   },
 }))
 
@@ -118,6 +118,11 @@ describe('CSV confirmation in random text mode', () => {
     }
 
     expect(messages).toEqual(['First', 'Second2', 'Third3'])
+    expect(campaignService.updateCampaign).toHaveBeenCalledWith('csv-campaign', expect.objectContaining({
+      contactResults: expect.arrayContaining([expect.objectContaining({
+        status: 'failed', error: 'csvUnconfirmed', messageContent: '{message}2',
+      })]),
+    }))
     expect(campaignService.addCampaign).toHaveBeenCalledWith(expect.objectContaining({
       messageContent: JSON.stringify(variants),
     }))

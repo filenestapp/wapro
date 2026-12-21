@@ -25,7 +25,11 @@ vi.mock('../../../src/services/campaignService', () => ({ campaignService: {
   get: async () => fixture.snapshot,
 } }))
 vi.mock('../../../src/services/whatsapp', () => ({ default: {
-  request: async (type: string, args: { message: string }) => {
+  request: async (type: string, args: { message: string; caption?: string; file?: { data: string } }) => {
+    if (type === 'SEND_FILE_MESSAGE' && args.file?.data) {
+      fixture.deliveries.push('file:' + args.caption)
+      return { messageSendResult: 'OK' }
+    }
     if (type !== 'SEND_MESSAGE') throw new Error('Unexpected transport method')
     fixture.deliveries.push(args.message)
     return { messageSendResult: 'OK' }
@@ -52,7 +56,7 @@ async function upload(text = csv, config: any = { messageContent: '{name}: {mess
   const file = new File([text], 'local.csv', { type: 'text/csv' })
   act(() => hook.result.current.handleCsvUpload({ target: { files: [file], value: '' } }))
   await waitFor(() => expect(hook.result.current.showCsvConfirm).toBe(true))
-  return { ...hook, alerts }
+  return { ...hook, alerts, send }
 }
 
 beforeEach(() => {
@@ -113,6 +117,16 @@ describe('local account, contacts and bulk acceptance', () => {
     expect(final.successCount).toBe(2)
   })
 
+  it('reports missing permission before admission or any dispatch', async () => {
+    const { result, alerts } = await upload()
+    fixture.allowed = false
+    const charge = vi.fn(admit)
+    await act(() => result.current.confirmCsvSend(charge))
+    expect(alerts.at(-1)?.message).toBe('noPermissionTitle')
+    expect(charge).not.toHaveBeenCalled()
+    expect(fixture.create).not.toHaveBeenCalled()
+  })
+
   it('refuses a blocked CSV recipient before reaching the delivery boundary', async () => {
     fixture.contacts.get(id).contactInfo.isContactBlocked = true
     const { result } = await upload('phone,message\n12025550101,Restricted')
@@ -153,12 +167,73 @@ describe('local account, contacts and bulk acceptance', () => {
     expect(fixture.deliveries).toEqual(['Ana: One'])
   })
 
+  it('stops before transport if checkpoint persistence fails or access changes during it', async () => {
+    const { result } = await upload()
+    fixture.update.mockResolvedValueOnce(null)
+    await act(() => result.current.confirmCsvSend(admit))
+    expect(fixture.deliveries).toEqual([])
+    const save = fixture.update.getMockImplementation()!
+    fixture.update.mockImplementationOnce(async (...args) => {
+      const saved = await save(...args)
+      fixture.allowed = false
+      return saved
+    })
+    await act(() => result.current.confirmCsvSend(admit))
+    expect(fixture.deliveries).toEqual([])
+  })
+
+  it('never replays an unconfirmed row after a session change during delivery', async () => {
+    const { result, send } = await upload()
+    send.mockImplementationOnce(async () => {
+      fixture.deliveries.push('First')
+      fixture.generation++
+      return { messageSendResult: 'OK' }
+    })
+    await act(() => result.current.confirmCsvSend(admit))
+    expect(fixture.snapshot.contactResults[0]).toMatchObject({ status: 'failed', error: 'csvUnconfirmed' })
+    expect(fixture.snapshot.contactResults[1].status).toBe('pending')
+    fixture.snapshot.status = 'paused'
+    const sender = createSendCampaignMessage(structuredClone(fixture.snapshot), 10, vi.fn(), captureBulkSession())
+    const final = await sender.resume()
+    expect(fixture.deliveries).toEqual(['First', 'Ben: Second'])
+    expect(final).toMatchObject({ successCount: 1, failedCount: 1 })
+  })
+
+  it('checkpoints a resumed row before a second interruption', async () => {
+    fixture.snapshot = {
+      id: 'retry', status: 'paused', contactIds: [id], messageContent: 'Attempt',
+      contactResults: [{ contactId: id, status: 'pending', placeholders: {} }],
+    }
+    const sender = createSendCampaignMessage(structuredClone(fixture.snapshot), 10, vi.fn(), captureBulkSession())
+    vi.spyOn(sender, 'sendWhatsAppMessage').mockImplementationOnce(async () => {
+      fixture.generation++
+      return { messageSendResult: 'OK' }
+    })
+    await expect(sender.resume()).rejects.toThrow()
+    expect(fixture.snapshot.contactResults[0].status).toBe('failed')
+    fixture.snapshot.status = 'paused'
+    await createSendCampaignMessage(structuredClone(fixture.snapshot), 10, vi.fn(), captureBulkSession()).resume()
+    expect(fixture.deliveries).toEqual([])
+  })
+
+  it('keeps legacy attachments with their caption and refuses unreadable media', async () => {
+    for (const data of ['data:image/png;base64,AA==', '']) {
+      fixture.snapshot = {
+        id: 'media', status: 'paused', contactIds: [id], messageContent: '{message}', messageMedia: [{ data }],
+        contactResults: [{ contactId: id, status: 'pending', placeholders: { message: 'Caption' } }],
+      }
+      const final = await createSendCampaignMessage(fixture.snapshot, 10, vi.fn(), captureBulkSession()).resume()
+      expect(final.failedCount).toBe(data ? 0 : 1)
+    }
+    expect(fixture.deliveries).toEqual(['file:Caption'])
+  })
+
   it('does not continue to the next row after a role is revoked', async () => {
     const { result } = await upload()
     const update = fixture.update.getMockImplementation()!
-    fixture.update.mockImplementationOnce(async (...args) => {
+    fixture.update.mockImplementation(async (...args) => {
       const saved = await update(...args)
-      fixture.allowed = false
+      if (saved.contactResults[0].status === 'success') fixture.allowed = false
       return saved
     })
     vi.useFakeTimers()

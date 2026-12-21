@@ -1,5 +1,6 @@
 export default {
     csvBlockedRecipient: 'Elimina del CSV los contactos bloqueados o marcados como spam antes de enviar.',
+    csvUnconfirmed: 'No se pudo confirmar la entrega. Revisa el chat antes de volver a enviar el mensaje.',
     bulkSessionChanged: 'El envío se detuvo por un cambio de cuenta o permisos. Revisa los destinatarios antes de continuar.',
   // CSV Upload
     uploadCSVFile: 'Cargar Archivo CSV',

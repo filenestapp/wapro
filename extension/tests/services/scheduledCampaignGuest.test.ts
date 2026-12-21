@@ -7,6 +7,7 @@ vi.mock('../../src/services/campaignService', () => ({
     get: vi.fn(async (id: string) => (store.campaigns.has(id) ? { ...store.campaigns.get(id) } : null)),
     update: vi.fn(async (id: string, patch: any) => {
       store.campaigns.set(id, { ...store.campaigns.get(id), ...patch });
+      return { ...store.campaigns.get(id) };
     }),
   },
 }));

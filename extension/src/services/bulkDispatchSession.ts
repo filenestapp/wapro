@@ -1,3 +1,4 @@
+import type { CampaignContactRecord, DbCampaign } from '../types/whatsapp'
 import { authService } from './authService'
 
 // A pending dispatch belongs to the session and workspace that admitted it.
@@ -22,5 +23,50 @@ export function captureBulkSession() {
     assertCurrent() {
       if (!current()) throw new Error('Bulk send stopped because the session or permissions changed')
     },
+  }
+}
+
+// The server flattens a map of contact -> ordered receipts. Group order is
+// arbitrary, but the occurrence within each group identifies a repeated row.
+function confirmedAttempt(
+  expected: CampaignContactRecord[], index: number, reason: string, stored: DbCampaign | null,
+) {
+  const receipts = stored?.contactResults
+  if (stored?.status !== 'running' || !Array.isArray(receipts) || receipts.length !== expected.length) return false
+
+  const contact = expected[index].contactId
+  const counts = new Map<string, number>()
+  let occurrence = 0
+  for (const [i, row] of expected.entries()) {
+    counts.set(row.contactId, (counts.get(row.contactId) ?? 0) + 1)
+    if (i < index && row.contactId === contact) occurrence++
+  }
+
+  let confirmed = false
+  for (const receipt of receipts) {
+    const remaining = counts.get(receipt?.contactId)
+    if (!remaining) return false
+    counts.set(receipt.contactId, remaining - 1)
+    if (receipt.contactId === contact && occurrence-- === 0) {
+      confirmed = receipt.status === 'failed' && receipt.error === reason
+    }
+  }
+  return confirmed
+}
+
+// A successful transport call can outlive the original workspace. Persist a
+// non-replayable row before handing it to the transport. Replace it with the
+// actual result only while that session is current. Never mutate the live rows.
+export async function checkpointCsvAttempt(
+  rows: CampaignContactRecord[], index: number, reason: string,
+  save: (checkpoint: CampaignContactRecord[]) => Promise<DbCampaign | null>,
+) {
+  const row = rows[index]
+  if (!row?.contactId || row.status !== 'pending') throw new Error('Invalid CSV attempt')
+  const checkpoint = rows.slice()
+  checkpoint[index] = { ...row, status: 'failed', error: reason }
+  const stored = await save(checkpoint)
+  if (!confirmedAttempt(rows, index, reason, stored)) {
+    throw new Error('Cannot confirm the CSV delivery checkpoint')
   }
 }

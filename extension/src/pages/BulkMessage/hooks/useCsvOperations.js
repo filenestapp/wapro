@@ -5,7 +5,7 @@ import { campaignService } from '../../../services/campaignService';
 import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
 import { parseContent, selectRandomText } from '../../../utils/functions';
-import { captureBulkSession } from '../../../services/bulkDispatchSession';
+import { captureBulkSession, checkpointCsvAttempt } from '../../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
 
@@ -349,7 +349,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
 
     const session = captureBulkSession();
     if (!session.current()) {
-      showAlert({ title: t('warning'), message: t('bulkSessionChanged'), type: 'warning' });
+      showAlert({ title: t('warning'), message: t('noPermissionTitle'), type: 'warning' });
       return;
     }
     if (csvData.some(row => getRecipientSafetyFlags(createCsvContact(row)).isHardBlocked)) {
@@ -470,6 +470,9 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           continue;
         }
 
+        await checkpointCsvAttempt(contactResults, i, t('csvUnconfirmed'),
+          rows => campaignService.updateCampaign(campaignId, { contactResults: rows }));
+        session.assertCurrent();
         try {
           let messageSendResult;
           const currentRow = csvData[i];

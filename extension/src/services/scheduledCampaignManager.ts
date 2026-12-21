@@ -3,12 +3,36 @@ import { debugLogger } from '../utils/debug';
 import { campaignService } from "./campaignService";
 import { createSendCampaignMessage } from "./sendCampaignMessage";
 import { authService } from "./authService";
+import { getCurrentDatabase } from '../utils/database';
+import { getDataProvider, localDataProvider, hybridDataProvider } from './dataProvider';
 import { captureBulkSession } from "./bulkDispatchSession";
 import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
 
 // Campaigns being taken in this panel, shared by every manager instance, so two managers never
 // dispatch the same campaign. (Two panels are separate contexts; see the PR notes.)
 const claimedCampaignIds = new Set<string>();
+
+// Keep a reference to the database that owns the scheduled row. A stale
+// session must never route a cleanup write through the new provider or token.
+function localClaimRecovery(id: string, started: Date) {
+    const provider = getDataProvider();
+    if (provider !== localDataProvider && provider !== hybridDataProvider) return;
+    const original = getCurrentDatabase();
+    return async () => {
+        try {
+            if (!original.isOpen()) return;
+            await original.transaction('rw', original.campaigns, async () => {
+                const row = await original.campaigns.get(id);
+                if (row?.status !== 'running' || !row.resumedAt ||
+                    new Date(row.resumedAt).getTime() !== started.getTime()) return;
+                await original.campaigns.update(id, { status: 'paused', pausedAt: new Date() });
+            });
+        } catch (error) {
+            // A closed database is reconciled by the existing panel reload path.
+            debugLogger.warn('Unable to pause interrupted local campaign', error);
+        }
+    };
+}
 
 class ScheduledCampaignManager {
     private intervalId: NodeJS.Timeout | null = null;
@@ -70,6 +94,7 @@ class ScheduledCampaignManager {
             if (!session.current() || !campaign || campaign.status !== 'scheduled') return;
             // The account (or guest allowance) must allow bulk sends; otherwise it stays scheduled.
             if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
+            let recover: ReturnType<typeof localClaimRecovery>;
             try {
                 debugLogger.log(`Processing scheduled campaign ${campaign.name} with ${campaign.contactIds?.length || 0} contacts`);
 
@@ -94,13 +119,15 @@ class ScheduledCampaignManager {
                     return;
                 }
 
-                // Update campaign status to running
-                await campaignService.update(campaign.id!, {
-                    status: 'running',
+                const resumedAt = new Date();
+                recover = localClaimRecovery(id, resumedAt);
+                const claimed = await campaignService.update(campaign.id!, {
+                    status: 'running', resumedAt,
                     ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
                 });
 
-                if (!session.current()) return;
+                if (!session.current() || !claimed || claimed.status !== 'running' ||
+                    !claimed.resumedAt || new Date(claimed.resumedAt).getTime() !== resumedAt.getTime()) return;
                 // Send messages using SendCampaignMessage service
                 const sender = createSendCampaignMessage(
                     campaign,
@@ -122,6 +149,8 @@ class ScheduledCampaignManager {
                     failedAt: new Date(),
                     failureReason: error.message || JSON.stringify(error)
                 });
+            } finally {
+                if (recover && !session.current()) await recover();
             }
     }
 }

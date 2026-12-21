@@ -1,5 +1,6 @@
 import type { CampaignContactRecord, DbCampaign } from "../types/whatsapp";
-import type { captureBulkSession } from './bulkDispatchSession';
+import { checkpointCsvAttempt, type captureBulkSession } from './bulkDispatchSession';
+import { t } from '../utils/translation';
 import { getRecipientSafetyFlags } from '../pages/BulkMessage/utils/recipientSafety';
 import { debugLogger } from '../utils/debug';
 import { convertArrayToMapFormat, convertContactIdToKey, convertUrlToBase64 } from "../utils/common";
@@ -477,7 +478,14 @@ class SendCampaignMessage {
             throw new Error('CSV rows do not match campaign recipients');
         }
         const parsed = parseContent(this.campaign.messageContent || '');
-        const kind = valid[0]?.csvMessageType || parsed.type;
+        // Old CSV records have no type discriminator. Never drop a stored
+        // attachment and silently deliver just its caption.
+        const attachments = this.campaign.messageMedia;
+        const legacyMedia = !valid[0]?.csvMessageType && attachments?.length;
+        if (legacyMedia && (attachments.length !== 1 || parsed.type !== 'text')) {
+            throw new Error('Ambiguous legacy CSV attachment');
+        }
+        const kind = valid[0]?.csvMessageType || (legacyMedia ? 'media' : parsed.type);
         if (!valid.length || valid.some(row => !row.placeholders || row.csvMessageType !== valid[0]?.csvMessageType)) {
             throw new Error('Missing or inconsistent CSV row data');
         }
@@ -490,8 +498,12 @@ class SendCampaignMessage {
         this.successCount = rows.filter(row => row.status === 'success' || row.status === 'sent').length;
         this.errorCount = rows.filter(row => row.status === 'failed').length;
         this.sentCount = this.successCount + this.errorCount;
-        for (const row of rows) {
+        for (const [index, row] of rows.entries()) {
             if (!row.contactId || row.status !== 'pending') continue;
+            this.dispatchSession?.assertCurrent();
+            if (await this.checkPause()) return this.campaign;
+            await checkpointCsvAttempt(rows, index, t('csvUnconfirmed'),
+                contactResults => this.updateCampaign({ contactResults }));
             this.dispatchSession?.assertCurrent();
             if (await this.checkPause()) return this.campaign;
             try {
