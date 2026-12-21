@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { debugLogger } from '../../../utils/debug';
+import { useTranslation } from '../../../hooks/useTranslation';
 import { X, Plus, Hash } from 'lucide-react';
 
 const TagSelector = ({
@@ -12,6 +13,7 @@ const TagSelector = ({
   showCreateButton = true,
   className = ''
 }) => {
+  const { t } = useTranslation();
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#3b82f6');
@@ -36,10 +38,8 @@ const TagSelector = ({
         color: newTagColor
       });
 
-      // Add the newly created tag to the media
-      if (mediaId) {
-        await onTagAdd(mediaId, newTag.name);
-      }
+      // Create mode keeps the selection on the draft until the user submits it.
+      await onTagAdd(mediaId, newTag.name);
 
       // Reset form
       setNewTagName('');
@@ -51,7 +51,7 @@ const TagSelector = ({
   };
 
   const handleAddTag = async (tag) => {
-    if (mediaId && !currentTags.includes(tag.name)) {
+    if (!currentTags.includes(tag.name)) {
       try {
         await onTagAdd(mediaId, tag.name);
       } catch (error) {
@@ -61,12 +61,10 @@ const TagSelector = ({
   };
 
   const handleRemoveTag = async (tagName) => {
-    if (mediaId) {
-      try {
-        await onTagRemove(mediaId, tagName);
-      } catch (error) {
-        debugLogger.error('Failed to remove tag:', error);
-      }
+    try {
+      await onTagRemove(mediaId, tagName);
+    } catch (error) {
+      debugLogger.error('Failed to remove tag:', error);
     }
   };
 
@@ -77,7 +75,7 @@ const TagSelector = ({
         <div>
           <div className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-1">
             <Hash size={14} />
-            Current Tags
+            {t('currentTags')}
           </div>
           <div className="flex flex-wrap gap-2">
             {currentTags.map(tagName => {
@@ -89,13 +87,14 @@ const TagSelector = ({
                   style={{ backgroundColor: tag?.color || '#3b82f6' }}
                 >
                   {tagName} {tag?.usageCount !== undefined && `(${tag.usageCount})`}
-                  {mediaId && (
+                  {onTagRemove && (
                     <button
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         handleRemoveTag(tagName);
                       }}
+                      aria-label={`${t('removeTag')} ${tagName}`}
                       className="ml-1 hover:opacity-75 transition-opacity"
                       type="button"
                     >
@@ -110,10 +109,10 @@ const TagSelector = ({
       )}
 
       {/* Available tags */}
-      {availableTags.length > 0 && mediaId && (
+      {availableTags.length > 0 && onTagAdd && (
         <div>
           <div className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-            Available Tags
+            {t('availableTags')}
           </div>
           <div className="flex flex-wrap gap-2">
             {availableTags
@@ -128,7 +127,7 @@ const TagSelector = ({
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium text-white hover:opacity-80 transition-opacity"
                   style={{ backgroundColor: tag.color }}
-                  title={`Add ${tag.name}`}
+                  title={`${t('add')} ${tag.name}`}
                   type="button"
                 >
                   <Plus size={12} />
@@ -164,7 +163,7 @@ const TagSelector = ({
                     }
                   }
                 }}
-                placeholder="Tag name"
+                placeholder={t('tagName')}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-wa-green focus:border-transparent"
                 autoFocus
               />
@@ -201,7 +200,7 @@ const TagSelector = ({
                   className="px-3 py-1 text-sm bg-wa-green text-white rounded-md hover:bg-wa-green-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   type="button"
                 >
-                  Create
+                  {t('createTag')}
                 </button>
                 <button
                   onClick={(e) => {
@@ -214,7 +213,7 @@ const TagSelector = ({
                   className="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600"
                   type="button"
                 >
-                  Cancel
+                  {t('cancel')}
                 </button>
               </div>
             </div>
@@ -229,7 +228,7 @@ const TagSelector = ({
               type="button"
             >
               <Plus size={16} />
-              Create Tag
+              {t('createTag')}
             </button>
           )}
         </div>

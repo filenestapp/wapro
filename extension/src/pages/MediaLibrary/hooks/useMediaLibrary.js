@@ -1,12 +1,15 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { debugLogger } from '../../../utils/debug';
-import { mediaService, uploadAndStoreMedia, processFilesForUpload } from '../../../services/mediaService';
+import { mediaService, mediaSession, uploadAndStoreMedia, processFilesForUpload } from '../../../services/mediaService';
 
 /**
  * Media Library Hook
  * Manages media library state and operations
  */
-export const useMediaLibrary = (showAlert, t) => {
+export const useMediaLibrary = (showAlert, t, canUpload) => {
+  const uploading = useRef(false);
+  const allowed = useRef(canUpload);
+  allowed.current = canUpload;
   const [mediaFiles, setMediaFiles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -59,83 +62,61 @@ export const useMediaLibrary = (showAlert, t) => {
     }
   }, [showAlert, t, loadStats]);
 
-  // Upload media file using two-step process
-  const uploadMediaFile = useCallback(async (file, metadata = {}) => {
+  // Both file pickers and drag-and-drop use the same sequential pipeline.
+  // Return only failed indices so a retry never resubmits the successful files.
+  const handleFileSelect = useCallback(async (selection, metadata = []) => {
+    const files = Array.from(selection || []);
+    if (!files.length || uploading.current || !allowed.current) return null;
+    const session = mediaSession();
+    uploading.current = true;
+    setLoading(true);
+    const failures = [];
+    const results = [];
     try {
-      debugLogger.log('[useMediaLibrary] Starting upload for:', file.name);
-      setLoading(true);
-
-      // Step 1: Process file for upload (convert to base64)
-      debugLogger.log('[useMediaLibrary] Processing file to base64...');
-      const processedFiles = await processFilesForUpload([file]);
-      if (processedFiles.length === 0) {
-        throw new Error('No valid files to upload');
-      }
-
-      debugLogger.log('[useMediaLibrary] File processed, uploading to server...');
-
-      // Step 2: Upload to server and store in local database
-      const uploadResults = await uploadAndStoreMedia(processedFiles, [metadata]);
-
-      debugLogger.log('[useMediaLibrary] Upload results:', uploadResults);
-
-      if (uploadResults.length > 0) {
-        let newlyAddedFiles = [];
-        let duplicateCount = 0;
-        const uploadedFiles = uploadResults.map(result => {
-          if (result.isDuplicate) duplicateCount += 1;
-          return result.file;
-        });
-
-        setMediaFiles(prev => {
-          const existingIds = new Set(prev.map(file => file.id));
-          const uniques = uploadedFiles.filter(file => !existingIds.has(file.id));
-          newlyAddedFiles = uniques;
-          if (uniques.length === 0) {
-            return prev;
-          }
-          return [...uniques, ...prev];
-        });
-
-        if (newlyAddedFiles.length === 0) {
-          showAlert({
-            title: t('info'),
-            message: t('mediaAlreadyExists') || 'This media file already exists in your library.',
-            type: 'info'
-          });
-        } else {
-          const message = duplicateCount > 0
-            ? `${t('mediaUploadedSuccessfully')} (${duplicateCount} ${t('mediaAlreadyExists')})`
-            : t('mediaUploadedSuccessfully');
-          showAlert({
-            title: t('success'),
-            message,
-            type: 'success'
-          });
+      for (const [index, file] of files.entries()) {
+        if (!allowed.current || session !== mediaSession()) return null;
+        try {
+          if (!file.size || file.size > 50 * 1024 * 1024) throw new Error('Invalid file size');
+          const processed = await processFilesForUpload([file]);
+          if (processed.length !== 1) throw new Error('Unsupported media file');
+          if (!allowed.current || session !== mediaSession()) return null;
+          const [result] = await uploadAndStoreMedia(processed, metadata[index]);
+          if (!result?.file) throw new Error('Missing stored media');
+          results.push(result);
+        } catch {
+          failures.push(index);
         }
-
-        return uploadResults[0]?.file;
-      } else {
-        throw new Error('Upload failed - no files were processed');
       }
-    } catch (error) {
-      debugLogger.error('[useMediaLibrary] Failed to upload media:', error);
-      showAlert({
-        title: t('error'),
-        message: error.message || t('failedToUploadMedia'),
-        type: 'error'
-      });
-      throw error;
+      if (session !== mediaSession()) return null;
+      if (results.length) {
+        setMediaFiles(previous => {
+          const unique = new Map(previous.map(file => [file.id, file]));
+          for (const { file } of results) unique.set(file.id, file);
+          return Array.from(unique.values());
+        });
+        void loadStats();
+      }
+
+      const added = results.filter(result => !result.isDuplicate).length;
+      const duplicates = results.length - added;
+      const type = failures.length ? 'error' : added ? 'success' : 'info';
+      const message = files.length > 1
+        ? t('mediaUploadSummary', { added, duplicates, failed: failures.length })
+        : t(failures.length ? 'failedToUploadMedia' : added ? 'mediaUploadedSuccessfully' : 'mediaAlreadyExists');
+      showAlert({ type, title: t(type), message });
+      return failures;
     } finally {
+      uploading.current = false;
       setLoading(false);
     }
-  }, [showAlert, t]);
+  }, [showAlert, t, loadStats]);
 
   // Delete media file
   const deleteMediaFile = useCallback(async (id) => {
     try {
       await mediaService.delete(id);
       setMediaFiles(prev => prev.filter(file => file.id !== id));
+      void loadStats();
       showAlert({
         title: t('success'),
         message: t('mediaDeletedSuccessfully'),
@@ -149,7 +130,7 @@ export const useMediaLibrary = (showAlert, t) => {
         type: 'error'
       });
     }
-  }, [showAlert, t]);
+  }, [showAlert, t, loadStats]);
 
   // Update media file
   const updateMediaFile = useCallback(async (id, updates) => {
@@ -174,50 +155,6 @@ export const useMediaLibrary = (showAlert, t) => {
       throw error;
     }
   }, [showAlert, t]);
-
-  // Handle file selection
-  const handleFileSelect = useCallback(async (files) => {
-    if (!files || files.length === 0) return;
-
-    debugLogger.log('[useMediaLibrary] File selection triggered, files:', files.length);
-
-    // Filter allowed file types
-    const allowedTypes = [
-      'image/',
-      'video/',
-      'audio/',
-      'application/pdf',
-      'text/plain',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    ];
-
-    const validFiles = Array.from(files).filter(file =>
-      allowedTypes.some(type => file.type.startsWith(type))
-    );
-
-    debugLogger.log('[useMediaLibrary] Valid files:', validFiles.length, 'out of', files.length);
-
-    if (validFiles.length === 0) {
-      showAlert({
-        title: t('error'),
-        message: t('noValidFiles'),
-        type: 'error'
-      });
-      return;
-    }
-
-    // Upload each file sequentially to avoid overwhelming the server
-    for (const file of validFiles) {
-      try {
-        debugLogger.log('[useMediaLibrary] Uploading file:', file.name, file.size, file.type);
-        await uploadMediaFile(file);
-      } catch (error) {
-        debugLogger.error('[useMediaLibrary] Failed to upload file:', file.name, error);
-        // Continue with next file even if this one fails
-      }
-    }
-  }, [uploadMediaFile, showAlert, t]);
 
   // Toggle file selection
   const toggleFileSelection = useCallback((id) => {
@@ -328,7 +265,6 @@ export const useMediaLibrary = (showAlert, t) => {
     // Actions
     loadMediaFiles,
     loadStats,
-    uploadMediaFile,
     deleteMediaFile,
     updateMediaFile,
     handleFileSelect,

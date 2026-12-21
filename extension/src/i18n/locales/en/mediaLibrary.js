@@ -4,6 +4,11 @@ export default {
   mediaLibraryDescription: 'Manage your media files for bulk messaging and templates',
 
   // Media Management
+  mediaChooseFiles: "Choose files",
+  mediaUploadHint: "Choose one or more files up to 50 MB each. Select Add to upload.",
+  mediaRemoveSelected: "Remove {name}",
+  mediaUploadSummary: "Added {added}, already in library {duplicates}, failed {failed}.",
+  mediaSessionChanged: "The account changed. Close this window and select the files again.",
   uploadFiles: 'Upload Files',
   browseLibrary: 'Browse Library',
   dragAndDropFiles: 'Drag and drop files here',

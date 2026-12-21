@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { mediaAccept, mediaSession } from '../../../services/mediaService';
 import { debugLogger } from '../../../utils/debug';
 import { useTranslation } from '../../../hooks/useTranslation';
 import Modal from '../../../components/ui/Modal';
@@ -11,7 +13,7 @@ import { tagService } from '../../../services/tagService';
  * Media Modal Component
  * Add/Edit media file modal
  */
-const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave }) => {
+const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave, onUpload }) => {
   const { t } = useTranslation();
   const [formData, setFormData] = useState({
     name: media?.name || '',
@@ -24,6 +26,9 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
 
   const fileInputRef = useRef(null);
 
+  const [selection, setSelection] = useState([]);
+  const [session] = useState(mediaSession);
+  const submitting = useRef(false);
   const isEdit = !!media;
 
   useEffect(() => {
@@ -85,43 +90,47 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!formData.name.trim()) {
-      showAlert({
-        title: t('uploadError'),
-        message: t('mediaNameRequired'),
-        type: 'error'
-      });
+    if (submitting.current || (!isEdit && !selection.length)) return;
+    if (session !== mediaSession()) {
+      showAlert({ title: t('error'), message: t('mediaSessionChanged'), type: 'error' });
+      return;
+    }
+    if (isEdit ? !formData.name.trim() : selection.some(item => !item.name.trim())) {
+      showAlert({ title: t('error'), message: t('mediaNameRequired'), type: 'error' });
       return;
     }
 
+    submitting.current = true;
+    setIsSubmitting(true);
     try {
-      setIsSubmitting(true);
-
-      const updateData = {
-        name: formData.name.trim(),
+      const details = {
         description: formData.description.trim() || undefined,
         tags: formData.tags
       };
-
       if (isEdit) {
-        await mediaService.update(media.id, updateData);
+        await mediaService.update(media.id, { ...details, name: formData.name.trim() });
+        showAlert({ title: t('success'), message: t('mediaFileActionSuccess', { action: t('updated') }), type: 'success' });
+      } else {
+        const failed = await onUpload(
+          selection.map(item => item.file),
+          selection.map(item => ({ ...details, name: item.name.trim() }))
+        );
+        if (!failed) {
+          if (session !== mediaSession()) {
+            showAlert({ title: t('error'), message: t('mediaSessionChanged'), type: 'error' });
+          }
+          return;
+        }
+        if (failed.length) {
+          setSelection(failed.map(index => selection[index]));
+          return;
+        }
       }
-
-      showAlert({
-        title: t('success'),
-        message: t('mediaFileActionSuccess', { action: isEdit ? t('updated') : t('added') }),
-        type: 'success'
-      });
-
       onSave();
-    } catch (error) {
-      debugLogger.error('Failed to save media:', error);
-      showAlert({
-        title: t('error'),
-        message: t('mediaFileActionFailed', { action: isEdit ? t('update') : t('add') }),
-        type: 'error'
-      });
+    } catch {
+      showAlert({ title: t('error'), message: isEdit ? t('mediaFileActionFailed', { action: t('update') }) : t('failedToUploadMedia'), type: 'error' });
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
@@ -193,12 +202,9 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
   };
 
   const handleFileSelect = (e) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      // This would handle file upload for new media
-      // Implementation depends on specific upload requirements
-      debugLogger.log('Files selected:', files);
-    }
+    const items = Array.from(e.target.files || [], file => ({ file, name: file.name }));
+    e.target.value = '';
+    setSelection(previous => [...previous, ...items]);
   };
 
   const footer = (
@@ -206,6 +212,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
       <button
         type="button"
         onClick={onClose}
+        disabled={isSubmitting}
         className="flex-1 px-4 py-2 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
       >
         {t('cancel')}
@@ -213,7 +220,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
       <button
         type="submit"
         form="media-form"
-        disabled={isSubmitting}
+        disabled={isSubmitting || (!isEdit && !selection.length)}
         className="flex-1 px-4 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {isSubmitting ? t('saving') : (isEdit ? t('update') : t('add'))}
@@ -224,79 +231,107 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave })
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!submitting.current) onClose(); }}
       title={isEdit ? t('editMedia') : t('addFiles')}
       size="md"
       footer={footer}
     >
       <form id="media-form" onSubmit={handleSubmit} className="space-y-4">
-        {!isEdit && (
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              {t('selectMedia')}
-            </label>
-            <div className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-4 text-center">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/*,video/*,audio/*,.pdf,.txt,.doc,.docx"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="btn-primary"
-              >
-                {t('clickToUpload')}
-              </button>
-              <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                {t('multipleFilesSupported')}
-              </p>
+        <fieldset disabled={isSubmitting} className="min-w-0 space-y-4">
+          {!isEdit && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                {t('selectMedia')}
+              </label>
+              <div className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-4 text-center">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={mediaAccept}
+                  onChange={handleFileSelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="btn-primary"
+                >
+                  {t(selection.length ? 'clickToAddMoreFiles' : 'mediaChooseFiles')}
+                </button>
+                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  {t('mediaUploadHint')}
+                </p>
+              </div>
+              {selection.map(({ file, name }, index) => (
+                <div className="mt-3 flex min-w-0 items-end gap-2" key={index}>
+                  <label className="min-w-0 flex-1 text-sm font-medium text-gray-700 dark:text-gray-300">
+                    <span className="block truncate" title={file.name}>{t('name')} * · {file.name}</span>
+                    <input
+                      type="text"
+                      value={name}
+                      required
+                      onChange={event => {
+                        const value = event.target.value;
+                        setSelection(items => items.map((item, i) => i === index ? { ...item, name: value } : item));
+                      }}
+                      className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:ring-2 focus:ring-wa-green dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={t('mediaRemoveSelected', { name: file.name })}
+                    onClick={() => setSelection(items => items.filter((_, i) => i !== index))}
+                    className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-600"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              ))}
             </div>
+          )}
+
+          {isEdit && <div>
+            <label htmlFor="name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              {t('name')} *
+            </label>
+            <input
+              type="text"
+              id="name"
+              value={formData.name}
+              onChange={(e) => handleInputChange('name', e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent"
+              placeholder={t('enterMediaName')}
+              required
+            />
+          </div>}
+
+          <div>
+            <label htmlFor="description" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              {t('description')}
+            </label>
+            <textarea
+              id="description"
+              value={formData.description}
+              onChange={(e) => handleInputChange('description', e.target.value)}
+              rows={3}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent resize-none"
+              placeholder={t('enterMediaDescriptionOptional')}
+            />
           </div>
-        )}
 
-        <div>
-          <label htmlFor="name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {t('name')} *
-          </label>
-          <input
-            type="text"
-            id="name"
-            value={formData.name}
-            onChange={(e) => handleInputChange('name', e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent"
-            placeholder={t('enterMediaName')}
-            required
-          />
-        </div>
+          <div>
+            <TagSelector
+              mediaId={media?.id}
+              currentTags={formData.tags}
+              availableTags={availableTags}
+              onTagAdd={handleTagAdd}
+              onTagRemove={handleTagRemove}
+              onTagCreate={handleTagCreate}
+            />
+          </div>
 
-        <div>
-          <label htmlFor="description" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {t('description')}
-          </label>
-          <textarea
-            id="description"
-            value={formData.description}
-            onChange={(e) => handleInputChange('description', e.target.value)}
-            rows={3}
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-wa-green focus:border-transparent resize-none"
-            placeholder={t('enterMediaDescriptionOptional')}
-          />
-        </div>
-
-        <div>
-          <TagSelector
-            mediaId={media?.id}
-            currentTags={formData.tags}
-            availableTags={availableTags}
-            onTagAdd={handleTagAdd}
-            onTagRemove={handleTagRemove}
-            onTagCreate={handleTagCreate}
-          />
-        </div>
+        </fieldset>
 
         {isEdit && media && (
           <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-sm">

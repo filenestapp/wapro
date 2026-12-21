@@ -4,6 +4,11 @@ export default {
   mediaLibraryDescription: 'Administre sus archivos multimedia para envío masivo y plantillas',
 
   // Media Management
+  mediaChooseFiles: "Elegir archivos",
+  mediaUploadHint: "Elige uno o más archivos de hasta 50 MB cada uno. Pulsa Añadir para subirlos.",
+  mediaRemoveSelected: "Quitar {name}",
+  mediaUploadSummary: "Se añadieron {added}, ya existían {duplicates} y fallaron {failed}.",
+  mediaSessionChanged: "La cuenta cambió. Cierra esta ventana y vuelve a elegir los archivos.",
   uploadFiles: 'Cargar Archivos',
   browseLibrary: 'Explorar Biblioteca',
   dragAndDropFiles: 'Arrastre y suelte archivos aquí',
