@@ -428,6 +428,8 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusServiceUnavailable, "EMAIL_CODE_UNAVAILABLE", "Email verification is not available.", 0, true
 	case errors.Is(err, ErrGoogleNotConfigured):
 		return http.StatusServiceUnavailable, "GOOGLE_NOT_CONFIGURED", "Google sign-in is not available.", 0, true
+	case errors.Is(err, ErrGoogleUnavailable):
+		return http.StatusServiceUnavailable, "GOOGLE_UNAVAILABLE", "Google sign-in is temporarily unavailable. Please try again later.", 0, true
 	case errors.Is(err, ErrGoogleEmailUnverified):
 		return http.StatusUnauthorized, "GOOGLE_EMAIL_UNVERIFIED", "Your Google account email is not verified.", 0, true
 	case errors.Is(err, ErrGoogleTokenInvalid):

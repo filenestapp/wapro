@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, message } from 'antd';
 import { useIntl } from 'react-intl';
 import apiService, { type EmailCodePurpose } from '../../services/api';
-import { authErrorCode, authErrorMessage, retryAfterSeconds } from '../../utils/authErrors';
+import { authErrorCode, authErrorMessage, resendWaitLabel, retryAfterSeconds } from '../../utils/authErrors';
 
 // Resend deadlines per address, shared by every button on the page (the server's cooldown is per
 // email across purposes).
@@ -82,7 +82,7 @@ const SendCodeButton: React.FC<SendCodeButtonProps> = ({ purpose, locale, email,
   return (
     <Button size="large" onClick={send} loading={sending} disabled={remaining > 0} data-testid="send-code">
       {remaining > 0
-        ? intl.formatMessage({ id: 'auth.code.resendIn', defaultMessage: 'Resend in {seconds}s' }, { seconds: remaining })
+        ? resendWaitLabel(intl, remaining)
         : sentTo.has(key)
           ? intl.formatMessage({ id: 'auth.code.resend', defaultMessage: 'Resend code' })
           : intl.formatMessage({ id: 'auth.code.send', defaultMessage: 'Send code' })}

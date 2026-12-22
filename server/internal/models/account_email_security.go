@@ -2,7 +2,8 @@ package models
 
 import "time"
 
-// One bounded rolling window per normalized recipient across all workspaces.
+// One bounded rolling window per normalized recipient across all workspaces, and a separate one for
+// its public registration and reset codes.
 // No plaintext mailbox, code, or active credential is stored in this table.
 type AccountEmailBudget struct {
 	MailboxKey string    `gorm:"type:char(64);primaryKey"`

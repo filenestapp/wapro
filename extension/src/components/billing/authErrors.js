@@ -12,6 +12,7 @@ const CODE_KEYS = {
   INVALID_PURPOSE: 'authErrorFailed',
   EMAIL_CODE_UNAVAILABLE: 'authErrorEmailCodeUnavailable',
   GOOGLE_TOKEN_INVALID: 'authErrorGoogleFailed',
+  GOOGLE_UNAVAILABLE: 'authErrorGoogleUnavailable',
   GOOGLE_EMAIL_UNVERIFIED: 'authErrorGoogleEmailUnverified',
   GOOGLE_ACCOUNT_CONFLICT: 'authErrorGoogleConflict',
   GOOGLE_LINK_REQUIRES_LOGIN: 'authErrorGoogleLinkRequiresLogin',
@@ -27,6 +28,15 @@ export const authErrorCode = (error) => (error && typeof error.code === 'string'
 export const retryAfterSeconds = (error) => {
   const value = Number(error?.data?.retryAfterSeconds);
   return Number.isFinite(value) && value > 0 ? Math.ceil(value) : undefined;
+};
+
+/** The label of a resend button that has to wait. Hourly and daily limits are shown as a clock. */
+export const resendWaitLabel = (t, seconds) => {
+  if (seconds < 120) return t('authCodeResendIn', { seconds });
+  const pad = (value) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return t('authCodeResendInTime', { time: `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}` });
 };
 
 /**

@@ -23,6 +23,7 @@ import (
 
 var (
 	ErrGoogleTokenInvalid    = errors.New("google token invalid")
+	ErrGoogleUnavailable     = errors.New("google sign-in is temporarily unavailable")
 	ErrGoogleNotConfigured   = errors.New("google sign-in is not configured")
 	ErrGoogleEmailUnverified = errors.New("google account email is not verified")
 	ErrInvalidRedirectURI    = errors.New("redirect uri must be a loopback address")
@@ -112,6 +113,9 @@ func (v *JWTGoogleVerifier) Verify(ctx context.Context, idToken string) (*Google
 		}
 		return v.keys.Key(ctx, kid)
 	})
+	if errors.Is(err, ErrGoogleUnavailable) {
+		return nil, ErrGoogleUnavailable
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrGoogleTokenInvalid, err)
 	}
@@ -233,7 +237,7 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 	s.mu.Unlock()
 
 	if refresh == nil {
-		if expired { // the last refresh has just failed
+		if expired || now.Before(s.retryAfter) { // the last refresh has just failed
 			return s.staleKey(kid, errGoogleKeysStale)
 		}
 		return nil, errUnknownGoogleKey
@@ -252,7 +256,8 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 	return nil, errUnknownGoogleKey
 }
 
-// staleKey returns a cached key after a failed refresh, or cause when there is none young enough.
+// staleKey returns a cached key after a failed refresh. When there is none young enough, the error is
+// ErrGoogleUnavailable with the cause: the token may be good, but it cannot be checked now.
 // An expired key is only ever a fallback for a failure: Google may have withdrawn it. The age is
 // checked now, not when the caller started waiting.
 func (s *HTTPGoogleKeySource) staleKey(kid string, cause error) (*rsa.PublicKey, error) {
@@ -261,7 +266,7 @@ func (s *HTTPGoogleKeySource) staleKey(kid string, cause error) (*rsa.PublicKey,
 	if key, ok := s.keys[kid]; ok && s.now().Before(s.expires.Add(maxJWKSStale)) {
 		return key, nil
 	}
-	return nil, cause
+	return nil, fmt.Errorf("%w: %w", ErrGoogleUnavailable, cause)
 }
 
 func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
@@ -436,14 +441,21 @@ func (e *HTTPGoogleCodeExchanger) Exchange(ctx context.Context, code, codeVerifi
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", err
+		logger.Warn("Google code exchange failed", map[string]interface{}{"error": err})
+		return "", fmt.Errorf("%w: %w", ErrGoogleUnavailable, err)
 	}
 	defer resp.Body.Close()
 	var body struct {
 		IDToken string `json:"id_token"`
 		Error   string `json:"error"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
+	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
+	// An overloaded or failing Google, or an answer cut on the way, says nothing about the code.
+	if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusOK && decodeErr != nil) {
+		logger.Warn("Google code exchange failed", map[string]interface{}{"status": resp.StatusCode})
+		return "", fmt.Errorf("%w: code exchange answered %d", ErrGoogleUnavailable, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK || body.IDToken == "" {
 		return "", fmt.Errorf("%w: code exchange failed (%d %s)", ErrGoogleTokenInvalid, resp.StatusCode, body.Error)
 	}

@@ -13,6 +13,7 @@ const STRING_CODES = new Set([
   'NAME_TOO_LONG',
   'EMAIL_CODE_UNAVAILABLE',
   'GOOGLE_TOKEN_INVALID',
+  'GOOGLE_UNAVAILABLE',
   'GOOGLE_EMAIL_UNVERIFIED',
   'GOOGLE_ACCOUNT_CONFLICT',
   'GOOGLE_EMAIL_CODE_REQUIRED',
@@ -36,6 +37,15 @@ export interface Msg {
   vars?: Record<string, unknown>;
 }
 
+/** A message about a wait. Hourly and daily limits use the variant of the key with a clock. */
+export function waitMsg(key: 'auth.error.RESEND_COOLDOWN' | 'login.resendIn', seconds: number): Msg {
+  if (seconds < 120) return { key, vars: { seconds } };
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return { key: `${key}Time`, vars: { time: `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}` } };
+}
+
 /**
  * The message for an account sign-in error. `context` picks the meaning of the numeric statuses
  * that differ per endpoint (409 on register: email taken; 401 on login: wrong password).
@@ -49,7 +59,7 @@ export function authErrorMsg(err: unknown, context: 'login' | 'register' | 'rese
   if (typeof code === 'string' && STRING_CODES.has(code)) {
     if (code === 'RESEND_COOLDOWN') {
       return err.retryAfterSeconds
-        ? { key: 'auth.error.RESEND_COOLDOWN', vars: { seconds: err.retryAfterSeconds } }
+        ? waitMsg('auth.error.RESEND_COOLDOWN', err.retryAfterSeconds)
         : { key: 'auth.error.rateLimited' };
     }
     return { key: `auth.error.${code}` };

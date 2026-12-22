@@ -76,8 +76,8 @@ The migrations are not reversed when the server is rolled back.
 
 | Limit | Where it applies |
 | --- | --- |
-| Registration and reset codes: one per 60 seconds for an address | All processes together |
-| Signed-in and recovery messages: 1 per 60 seconds, 5 per hour, 10 per 24 hours for an address | All processes together |
+| Registration and reset codes: 1 per 60 seconds, 5 per hour, 10 per 24 hours for an address | All processes together |
+| Signed-in and recovery messages: the same limits, counted separately | All processes together |
 | Requests per minute for one IP address | Each process separately |
 | Registration codes and reset codes: 30 each, accepted in any 20 seconds | Each process separately |
 | Signed-in and recovery messages: 10 being sent at the same time | Each process separately |
@@ -87,7 +87,7 @@ request for a code gets `503 EMAIL_CODE_UNAVAILABLE`, and no code is stored. Reg
 password reset and signed-in requests cannot take each other's places.
 
 A message lost in a crash or refused by the mail service is not sent again. For registration and reset the
-person asks for a new code after 60 seconds. Signed-in requests may have to wait longer, as told in
+person asks for a new code after 60 seconds, or later when an hourly or daily limit is reached, as told in
 `Retry-After`. A change of the account address may have to start again with the code to the old address.
 
 Every process deletes codes that expired more than 24 hours ago and delivery histories unchanged for
@@ -118,16 +118,3 @@ Every process deletes codes that expired more than 24 hours ago and delivery his
 7. [ ] On every process, an unverified test workspace is limited to Free and a verified one is not.
 
 To undo an activation, set the flags back to `false` in the opposite order and restart every process.
-
-## Open decisions
-
-These change `COMMERCIAL_CONTRACT.md` and need a separate review and the owner's approval:
-
-- **A longer limit for public code requests.** Registration and reset have a 60-second wait for an address.
-  Whether they also get an hourly and daily limit, as signed-in requests have, is open.
-- **A temporary Google failure looks like an invalid Google sign-in.** When Google's keys cannot be loaded and
-  no usable copy is stored, or when Google answers the code exchange with a server error, the client gets
-  `401 GOOGLE_TOKEN_INVALID`. When Google cannot be reached for the exchange, it gets a general `500`. All
-  three could become `503 GOOGLE_UNAVAILABLE`, so clients can offer "try again". An unknown key, a bad
-  signature and a refused code would stay `401`. After a failed exchange the desktop app must start a new
-  authorization, because it cannot know whether the code was used.

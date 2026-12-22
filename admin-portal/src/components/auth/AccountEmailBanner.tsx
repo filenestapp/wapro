@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Form, Input, Modal, Space, message } from 'antd';
 import { useIntl } from 'react-intl';
 import apiService, { ApiError, type AccountEmailStatus } from '../../services/api';
-import { authErrorCode, authErrorMessage, retryAfterSeconds } from '../../utils/authErrors';
+import { authErrorCode, authErrorMessage, resendWaitLabel, retryAfterSeconds } from '../../utils/authErrors';
 import { codeRules } from './codeRules';
 
 // Contract §4.1 item 10 (#64, #72): a workspace admin verifies the workspace's account email, or
@@ -271,7 +271,7 @@ const AccountEmailBanner: React.FC<{ locale: string; canBind: boolean }> = ({ lo
               </Form.Item>
               <Button onClick={sendCode} loading={busy && !codeSentTo} disabled={busy || remaining > 0}>
                 {remaining > 0
-                  ? intl.formatMessage({ id: 'auth.code.resendIn', defaultMessage: 'Resend in {seconds}s' }, { seconds: remaining })
+                  ? resendWaitLabel(intl, remaining)
                   : codeSentTo
                     ? intl.formatMessage({ id: 'auth.code.resend', defaultMessage: 'Resend code' })
                     : intl.formatMessage({ id: 'auth.code.send', defaultMessage: 'Send code' })}

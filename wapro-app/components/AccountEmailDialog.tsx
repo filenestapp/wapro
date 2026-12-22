@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MailCheck, X } from 'lucide-react';
 import { apiClient, type AccountEmailStatus } from '@/lib/api';
-import { authErrorCode, authErrorMsg, type Msg } from '@/lib/authErrors';
+import { authErrorCode, authErrorMsg, waitMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
 import { ErrorBox, NoticeBox, PrimaryButton, TextField, apiLocale, isValidEmail, linkButtonClass } from '@/components/auth/ui';
 
@@ -34,6 +34,7 @@ export default function AccountEmailDialog() {
   const returnFocus = useRef<Element | null>(null);
   const codeInput = useRef<HTMLInputElement>(null);
   const remaining = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const wait = waitMsg('login.resendIn', remaining);
 
   const load = async (current: number) => {
     setStep('loading');
@@ -277,7 +278,7 @@ export default function AccountEmailDialog() {
               />
               <div className="mt-2 flex justify-end">
                 <button type="button" onClick={sendCode} disabled={busy || remaining > 0} className={`tabular-nums ${linkButtonClass}`}>
-                  {remaining > 0 ? t('login.resendIn', { seconds: remaining }) : sentTo ? t('login.resendCode') : t('auth.sendCode')}
+                  {remaining > 0 ? t(wait.key, wait.vars) : sentTo ? t('login.resendCode') : t('auth.sendCode')}
                 </button>
               </div>
             </div>

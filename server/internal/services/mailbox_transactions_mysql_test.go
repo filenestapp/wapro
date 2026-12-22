@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -140,11 +141,99 @@ func TestPublicMailboxCooldownAcrossPurposesMySQL(t *testing.T) {
 			UpdateColumn("last_sent_at", time.Now().Add(-time.Minute-time.Second)).Error; err != nil {
 			t.Fatal(err)
 		}
+		setPublicBudget(t, f, f.owner.Email, time.Minute+time.Second)
 		if err := f.SendEmailCode(ctx, SendEmailCodeRequest{Email: f.owner.Email, Purpose: models.EmailCodePurposeResetPassword}); err != nil {
 			t.Fatalf("authenticated charge affected public cooldown: %v", err)
 		}
 		(<-jobs)()
 	})
+}
+
+func publicBudgetKey(email string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("public\x00"+email)))
+}
+
+// setPublicBudget replaces the public delivery history of an address. ages run from old to new.
+func setPublicBudget(t *testing.T, f *changeFixture, email string, ages ...time.Duration) {
+	t.Helper()
+	now := time.Now()
+	stamps := make([]string, len(ages))
+	for i, age := range ages {
+		stamps[i] = fmt.Sprint(now.Add(-age).UnixMilli())
+	}
+	row := models.AccountEmailBudget{MailboxKey: publicBudgetKey(email), SentAt: "[" + strings.Join(stamps, ",") + "]"}
+	if err := f.db.Save(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublicMailboxLongLimitsMySQL(t *testing.T) {
+	f := newChangeFixture(t)
+	ctx := mailboxTestContext(t)
+	f.emailCodes.dispatch = func(func()) { f.emailCodes.messages.Done() }
+	send := func(email, purpose string) error {
+		return f.SendEmailCode(ctx, SendEmailCodeRequest{Email: email, Purpose: purpose})
+	}
+	code := func(email string) (row models.EmailVerificationCode) {
+		t.Helper()
+		if err := f.db.Where("email = ?", email).Take(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	history := func(email string) string {
+		t.Helper()
+		var row models.AccountEmailBudget
+		if err := f.db.Where("mailbox_key = ?", publicBudgetKey(email)).Take(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.SentAt
+	}
+	hourly := []time.Duration{50 * time.Minute, 40 * time.Minute, 30 * time.Minute, 20 * time.Minute, 10 * time.Minute}
+	var daily []time.Duration
+	for i := range 10 {
+		daily = append(daily, time.Duration(20-i)*time.Hour)
+	}
+	// The answer is the same with and without an account.
+	for _, email := range []string{"nobody@example.test", f.owner.Email} {
+		if err := send(email, models.EmailCodePurposeRegister); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Model(&models.EmailVerificationCode{}).Where("email = ?", email).
+			UpdateColumn("last_sent_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
+		kept := code(email)
+		for _, limit := range []struct {
+			ages []time.Duration
+			wait int
+		}{{hourly, 600}, {daily, 4 * 3600}} {
+			setPublicBudget(t, f, email, limit.ages...)
+			before := history(email)
+			// Both purposes share the limit, and letter case does not matter.
+			for _, purpose := range []string{models.EmailCodePurposeRegister, models.EmailCodePurposeResetPassword} {
+				status, name, _, wait, ok := AuthErrorPayload(send(strings.ToUpper(email), purpose))
+				if !ok || status != 429 || name != "RESEND_COOLDOWN" || wait > limit.wait || wait < limit.wait-10 {
+					t.Fatalf("%s %s: status %d %s, wait %d, want about %d", email, purpose, status, name, wait, limit.wait)
+				}
+			}
+			if now := code(email); now.Issuance != kept.Issuance {
+				t.Fatal("a refused request replaced the code")
+			}
+			if history(email) != before {
+				t.Fatal("a refused request was counted")
+			}
+		}
+		setPublicBudget(t, f, email, append([]time.Duration{61 * time.Minute}, hourly[1:]...)...)
+		if err := send(email, models.EmailCodePurposeRegister); err != nil {
+			t.Fatalf("the oldest message left the window: %v", err)
+		}
+	}
+	// Public requests never use up the budget of a signed-in request.
+	setPublicBudget(t, f, f.owner.Email, daily...)
+	if _, err := f.SendAccountVerificationCode(ctx, f.workspace.ID, "en"); err != nil {
+		t.Fatalf("public limit reached a signed-in request: %v", err)
+	}
 }
 
 func seedMailboxResetCode(t *testing.T, f *changeFixture) repositories.CodeRef {

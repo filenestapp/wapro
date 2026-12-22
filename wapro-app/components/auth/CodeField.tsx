@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { apiClient } from '@/lib/api';
-import { authErrorMsg, type Msg } from '@/lib/authErrors';
+import { authErrorMsg, waitMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
 import { TextField, isValidEmail, linkButtonClass, apiLocale } from './ui';
 
@@ -103,10 +103,11 @@ export default function CodeField({ email, purpose, value, onChange, error, disa
     }
   };
 
+  const wait = waitMsg('login.resendIn', remaining);
   const label = sending
     ? t('login.sending')
     : remaining > 0
-      ? t('login.resendIn', { seconds: remaining })
+      ? t(wait.key, wait.vars)
       : sentHere
         ? t('login.resendCode')
         : t('auth.sendCode');

@@ -165,6 +165,9 @@ type publicAuthGoogle struct {
 }
 
 func (g *publicAuthGoogle) Verify(_ context.Context, idToken string) (*services.GoogleIdentity, error) {
+	if idToken == "token-outage" {
+		return nil, services.ErrGoogleUnavailable
+	}
 	id, ok := g.identities[idToken]
 	if !ok {
 		return nil, services.ErrGoogleTokenInvalid
@@ -176,6 +179,9 @@ func (g *publicAuthGoogle) Exchange(_ context.Context, code, codeVerifier, redir
 	g.mu.Lock()
 	g.exchanges = append(g.exchanges, [3]string{code, codeVerifier, redirectURI})
 	g.mu.Unlock()
+	if code == "code-outage" {
+		return "", services.ErrGoogleUnavailable
+	}
 	return g.tokens[code], nil
 }
 
@@ -655,6 +661,7 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		t.Fatalf("google link: unexpected session: %+v", linked)
 	}
 	expect("google with a rejected token", post("/api/auth/google", `{"idToken":"bogus"}`), http.StatusUnauthorized, "GOOGLE_TOKEN_INVALID", "Google sign-in failed. Please try again.")
+	expect("google during an outage", post("/api/auth/google", `{"idToken":"token-outage"}`), http.StatusServiceUnavailable, "GOOGLE_UNAVAILABLE", "Google sign-in is temporarily unavailable. Please try again later.")
 	expect("google without a token", post("/api/auth/google", `{}`), http.StatusBadRequest, "", "")
 
 	const exchangePath = "/api/auth/google/exchange"
@@ -674,13 +681,17 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		t.Fatalf("exchange: unexpected authorization requests: %v", exchanges)
 	}
 	expect("exchange with a rejected token", post(exchangePath, `{"code":"code-unknown"`+loopback), http.StatusUnauthorized, "GOOGLE_TOKEN_INVALID", "Google sign-in failed. Please try again.")
+	outage := expect("exchange during an outage", post(exchangePath, `{"code":"code-outage"`+loopback), http.StatusServiceUnavailable, "GOOGLE_UNAVAILABLE", "Google sign-in is temporarily unavailable. Please try again later.")
+	if outage.envelope.Retry != 0 || outage.header.Get("Retry-After") != "" {
+		t.Fatal("exchange during an outage: unexpected retry time")
+	}
 	expect("exchange with a public redirect", post(exchangePath, `{"code":"code-desk","codeVerifier":"synthetic-verifier","redirectUri":"https://desktop.example.test/callback"}`), http.StatusBadRequest, "INVALID_REDIRECT_URI", "Redirect URI must be a loopback address.")
 	expect("exchange without a verifier", post(exchangePath, `{"code":"code-desk","redirectUri":"http://127.0.0.1:53682/callback"}`), http.StatusBadRequest, "", "")
 	google.mu.Lock()
 	exchanged := len(google.exchanges)
 	google.mu.Unlock()
-	if exchanged != 3 {
-		t.Fatalf("exchange: %d authorization codes reached the exchanger, want 3", exchanged)
+	if exchanged != 4 {
+		t.Fatalf("exchange: %d authorization codes reached the exchanger, want 4", exchanged)
 	}
 	if left := mail.pending(); left != 0 {
 		t.Fatalf("%d unexpected message(s) were delivered", left)
