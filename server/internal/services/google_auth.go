@@ -200,6 +200,7 @@ const (
 
 var (
 	errUnknownGoogleKey = errors.New("unknown key id")
+	errNoGoogleKeys     = errors.New("google published no usable signing keys")
 	errGoogleKeysStale  = errors.New("google signing keys are unavailable")
 )
 
@@ -275,13 +276,20 @@ func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
 		s.nextUnknown = now.Add(minJWKSRefreshInterval)
 	} else {
 		s.retryAfter = now.Add(jwksRetryInterval)
+		if errors.Is(err, errNoGoogleKeys) {
+			s.keys = nil // an answer, not an outage: every cached key is withdrawn
+		}
 	}
 	r.keys, r.err = keys, err
 	s.inflight = nil
 	s.mu.Unlock()
 	close(r.done)
 	if err != nil {
-		logger.Warn("Google signing key refresh failed", map[string]interface{}{"error": err})
+		if errors.Is(err, errNoGoogleKeys) {
+			logger.Error("Google signing key set has no usable key")
+		} else {
+			logger.Warn("Google signing key refresh failed", map[string]interface{}{"error": err})
+		}
 	}
 }
 
@@ -309,6 +317,9 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
 		return nil, 0, err
 	}
+	if doc.Keys == nil {
+		return nil, 0, errors.New("google jwks: not a key set")
+	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	for _, k := range doc.Keys {
 		if k.Kty != "RSA" || k.Kid == "" {
@@ -329,7 +340,7 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 		keys[k.Kid] = &rsa.PublicKey{N: n, E: int(e.Int64())}
 	}
 	if len(keys) == 0 {
-		return nil, 0, errors.New("google jwks: no usable keys")
+		return nil, 0, errNoGoogleKeys
 	}
 	return keys, parseMaxAge(resp.Header.Get("Cache-Control"), time.Hour), nil
 }

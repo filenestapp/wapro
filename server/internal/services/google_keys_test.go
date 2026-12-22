@@ -39,7 +39,8 @@ type jwksStub struct {
 	reply atomic.Pointer[jwksReply]
 	src   *HTTPGoogleKeySource
 	clock atomic.Int64
-	onHit atomic.Value // func() called for every request
+	onHit atomic.Value           // func() called for every request
+	body  atomic.Pointer[string] // replaces the whole response body
 }
 
 func (s *jwksStub) serve(keys string) {
@@ -68,6 +69,10 @@ func newJWKSStub(t *testing.T, gate <-chan struct{}) *jwksStub {
 		reply := stub.reply.Load()
 		w.Header().Set("Cache-Control", reply.cacheControl)
 		w.WriteHeader(reply.status)
+		if body := stub.body.Load(); body != nil {
+			fmt.Fprint(w, *body)
+			return
+		}
 		fmt.Fprintf(w, `{"keys":[%s]}`, reply.keys)
 	}))
 	t.Cleanup(server.Close)
@@ -244,7 +249,7 @@ func TestGoogleKeysRotationAndUnknownKid(t *testing.T) {
 	stub.mustKey(t, "k2")
 }
 
-func TestGoogleKeysRejectUnusableResponses(t *testing.T) {
+func TestGoogleKeysUnusableSetWithdrawsKeys(t *testing.T) {
 	short := base64.RawURLEncoding.EncodeToString([]byte{0xc1, 0x02, 0x03})
 	for name, keys := range map[string]string{
 		"empty modulus":  `{"kid":"k1","kty":"RSA","n":"","e":"AQAB"}`,
@@ -259,11 +264,24 @@ func TestGoogleKeysRejectUnusableResponses(t *testing.T) {
 			stub.mustKey(t, "k1")
 			stub.serve(keys)
 			stub.at(time.Hour)
-			stub.mustKey(t, "k1") // the working cache survives
+			if err := stub.key(t, "k1"); !errors.Is(err, errNoGoogleKeys) {
+				t.Fatalf("a key missing from a readable key set must be refused: %v", err)
+			}
 			stub.serve(jwk("k2"))
-			stub.at(time.Hour + wantRetry) // and the short retry interval applies
+			stub.at(time.Hour + wantRetry) // the short retry interval applies
 			stub.mustKey(t, "k2")
 		})
+	}
+}
+
+// Without a readable key set nothing is known to be withdrawn, so the cached key stays usable.
+func TestGoogleKeysUnreadableResponseIsAnOutage(t *testing.T) {
+	for _, body := range []string{`{}`, `{"keys":null}`, `<html>`, `{"keys":[`} {
+		stub := newJWKSStub(t, nil)
+		stub.mustKey(t, "k1")
+		stub.body.Store(&body)
+		stub.at(time.Hour)
+		stub.mustKey(t, "k1")
 	}
 }
 

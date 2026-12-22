@@ -117,12 +117,12 @@ func addIdentity(c *gin.Context, fields map[string]interface{}) {
 			fields["userId"] = user.ID
 		}
 	}
-	if v, ok := c.Get(string(AdminUserContextKey)); ok {
-		if admin, ok := v.(*models.AdminUser); ok && admin != nil {
-			fields["adminUserId"] = admin.ID
-			if admin.TenantID != nil {
-				fields["tenantId"] = *admin.TenantID
-			}
+	// Tenant administrators can read their tenant's logs, so platform activity must not carry a
+	// tenant: the scope that authorizes the request decides, not the administrator's profile.
+	if scope, ok := GetAdminScope(c); ok {
+		fields["adminUserId"] = scope.User.ID
+		if scope.TenantID != nil {
+			fields["tenantId"] = *scope.TenantID
 		}
 	}
 }

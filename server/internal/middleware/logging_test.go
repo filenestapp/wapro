@@ -74,20 +74,47 @@ func TestRequestLogsCarryNoContent(t *testing.T) {
 		})
 		r.GET("/api/panic/:id", signIn, func(c *gin.Context) { panic("private-panic") })
 	},
-		httptest.NewRequest(http.MethodPost, "/api/contacts/659zq77317@c.us?private-key", strings.NewReader(`{"note":"private-note"}`)),
-		httptest.NewRequest(http.MethodGet, "/api/panic/659zq77317@c.us", nil),
+		httptest.NewRequest(http.MethodPost, "/api/contacts/6591234567@c.us?private-key", strings.NewReader(`{"note":"private-note"}`)),
+		httptest.NewRequest(http.MethodGet, "/api/panic/6591234567@c.us", nil),
 		httptest.NewRequest("PRIVATE-METHOD", "/api/private-name/zq7731?token=private-query", nil),
 	)
-	checkLogs(t, strings.ToLower(out), []string{"659zq77317", "private", "zq7731"}, nil)
+	checkLogs(t, strings.ToLower(out), []string{"6591234567", "private", "zq7731"}, nil)
 	checkLogs(t, out, nil, []string{"/api/contacts/:id", "code=CONFLICT", `"requestBytes":23`, "1 parameters",
 		"OTHER [unmatched path]", `"statusCode":404`, "Panic recovered", "Request error"})
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.Contains(line, "GET /admin/me") {
-			checkLogs(t, line, nil, []string{`"tenantId":52`, `"adminUserId":63`})
-		}
 		if strings.Contains(line, "/api/contacts/:id") || strings.Contains(line, "Panic recovered") {
 			checkLogs(t, line, nil, []string{`"tenantId":31`, `"userId":47`})
 		}
+	}
+}
+
+// A tenant's administrators can read logs stored under it, so the scope decides, not the profile.
+func TestAdminLogsUseAuthorizationScope(t *testing.T) {
+	profileTenant, keyTenant := uint(52), uint(53)
+	admin := func(role string, key *models.AdminAPIKey) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			c.Set(string(AdminUserContextKey), &models.AdminUser{BaseModel: models.BaseModel{ID: 63}, Role: role, TenantID: &profileTenant})
+			if key != nil {
+				c.Set(string(AdminAPIKeyContextKey), key)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, tenant string
+		signIn       gin.HandlerFunc
+	}{
+		{"tenant administrator", `"tenantId":52`, admin("admin", nil)},
+		{"platform administrator with a profile tenant", "", admin("super_admin", nil)},
+		{"tenant API key of a platform administrator", `"tenantId":53`, admin("super_admin", &models.AdminAPIKey{TenantID: &keyTenant})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := requestLogs(t, func(r *gin.Engine) { r.GET("/admin/me", tc.signIn, func(c *gin.Context) {}) },
+				httptest.NewRequest(http.MethodGet, "/admin/me", nil))
+			checkLogs(t, out, nil, []string{"GET /admin/me", `"adminUserId":63`, tc.tenant})
+			if tc.tenant == "" {
+				checkLogs(t, out, []string{"tenantId"}, nil)
+			}
+		})
 	}
 }
 

@@ -29,6 +29,7 @@ import (
 var (
 	safeFieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z_]{0,39}$`)
 	safeWord      = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.:/\-]{0,63}|[0-9]{1,6})$`)
+	shortNumber   = regexp.MustCompile(`^[0-9]{1,6}$`)
 	longDigits    = regexp.MustCompile(`[0-9]{6,}`)
 	safeTraceID   = regexp.MustCompile(`^[0-9A-Za-z\-]{1,64}$`)
 	safeCode      = regexp.MustCompile(`^(-?[0-9]{1,4}|[A-Z][A-Z0-9_]{0,63})$`)
@@ -55,7 +56,7 @@ var diagnosticFields = map[string]bool{
 // request input, such as a prompt or business type name.
 var wordFields = map[string]bool{
 	"component": true, "handler": true, "operation": true, "environment": true, "version": true,
-	"model": true, "field": true, "sourcefield": true, "errortype": true, "userid": true,
+	"model": true, "field": true, "sourcefield": true, "errortype": true,
 }
 
 // Summary is a content-free description. Only this package can build a non-empty one, so the
@@ -323,6 +324,11 @@ func safeFieldValue(name string, value interface{}) interface{} {
 			}
 		case "useragent":
 			return safeUserAgent(text)
+		case "userid":
+			// Some callers hold numeric IDs as text.
+			if shortNumber.MatchString(text) {
+				return text
+			}
 		case "method":
 			return KnownMethod(text)
 		case "traceid":
@@ -359,20 +365,24 @@ func safeFieldValue(name string, value interface{}) interface{} {
 var (
 	// Checked in order: Edge and Opera also name Chrome, and Chrome also names Safari.
 	userAgentFamilies = []string{"Electron", "Edg", "OPR", "Chrome", "Firefox", "Safari", "okhttp", "curl", "PostmanRuntime", "Go-http-client", "python-requests", "axios", "node"}
-	userAgentVersion  = regexp.MustCompile(`^/([0-9]{1,3})(?:[^0-9]|$)`)
+	userAgentComment  = regexp.MustCompile(`\([^)]*\)`)
+	userAgentVersion  = regexp.MustCompile(`^([0-9]{1,3})(?:[. ]|$)`)
 )
 
 // safeUserAgent keeps the client family and its major version. The header is free text.
 func safeUserAgent(text string) string {
+	products := strings.Fields(userAgentComment.ReplaceAllString(text, " "))
 	for _, family := range userAgentFamilies {
-		i := strings.Index(text, family+"/")
-		if i < 0 {
-			continue
+		for _, product := range products {
+			version, ok := strings.CutPrefix(product, family+"/")
+			if !ok {
+				continue
+			}
+			if m := userAgentVersion.FindStringSubmatch(version); m != nil {
+				return family + " " + m[1]
+			}
+			return family
 		}
-		if m := userAgentVersion.FindStringSubmatch(text[i+len(family):]); m != nil {
-			return family + " " + m[1]
-		}
-		return family
 	}
 	return fmt.Sprintf("other (%d bytes)", len(text))
 }

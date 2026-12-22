@@ -387,7 +387,7 @@ func (h *Handler) parseAction(action string) (method, path string) {
 // splitMethod splits "METHOD:path" when the prefix is an HTTP method.
 func splitMethod(action string) (method, path string, ok bool) {
 	i := strings.Index(action, ":")
-	if i <= 0 || strings.HasPrefix(action, "/") {
+	if i <= 0 || i > len("OPTIONS") {
 		return "", "", false
 	}
 	switch m := strings.ToUpper(action[:i]); m {

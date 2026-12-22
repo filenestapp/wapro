@@ -189,7 +189,7 @@ func TestLoggerDropsContentFromCallers(t *testing.T) {
 	})
 	fields := map[string]interface{}{
 		"taskId": uint(12), "isAlternate": true, "durationMs": int64(34), "aiResponseLength": 56, "handler": "saveContact",
-		"promptName": "privatename", "prompt": "privatename", "businessType": "privatetype", "userAgent": "private/1", "method": "PRIVATE",
+		"userId": "privateref", "promptName": "privatename", "prompt": "privatename", "businessType": "privatetype", "userAgent": "private/1", "method": "PRIVATE",
 		"message": "private words", "chatId": privatePhone + "@c.us", "quotedMessageId": "private-id",
 		"params": nested, "response": nested, "aiResponsePreview": "private words", "afterData": `{"a":"private words"}`,
 		"description": "private words", "url": "https://x.test/?code=private-code", "id": privatePhone, "panic": "private words",
@@ -259,9 +259,11 @@ func TestSafeUserAgentKeepsFamilyOnly(t *testing.T) {
 	for in, want := range map[string]string{
 		"Mozilla/5.0 (someone@wapro.test) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36": "Chrome 143",
 		"Mozilla/5.0 AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0":        "Edg 143",
-		"curl/8":         "curl 8",
-		"curl/123456":    "curl",
-		"session-abcdef": "other (14 bytes)",
+		"curl/8":                   "curl 8",
+		"x (Chrome/123 someone) y": "other (24 bytes)",
+		"notcurl/12":               "other (10 bytes)",
+		"curl/123456":              "curl",
+		"session-abcdef":           "other (14 bytes)",
 	} {
 		if got := safeUserAgent(in); got != want {
 			t.Errorf("safeUserAgent(%q) = %q, want %q", in, got, want)

@@ -245,21 +245,21 @@ func Load() *Config {
 func NormalizeTrustedProxies(proxies []string) ([]string, error) {
 	const minBitsIPv4, minBitsIPv6 = 8, 7 // 10.0.0.0/8 and fc00::/7
 	out := make([]string, 0, len(proxies))
-	for _, entry := range proxies {
+	for i, entry := range proxies {
 		if addr, err := netip.ParseAddr(entry); err == nil && addr.Zone() == "" {
 			out = append(out, addr.Unmap().String())
 			continue
 		}
 		prefix, err := netip.ParsePrefix(entry)
 		if err != nil {
-			return nil, fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range", entry)
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %d is not an IP address or CIDR range", i+1)
 		}
 		addr, bits := prefix.Addr(), prefix.Bits()
 		if addr.Is4In6() {
 			addr, bits = addr.Unmap(), bits-96
 		}
 		if (addr.Is4() && bits < minBitsIPv4) || bits < minBitsIPv6 {
-			return nil, fmt.Errorf("TRUSTED_PROXIES entry %q trusts too many addresses", entry)
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %d trusts too many addresses", i+1)
 		}
 		out = append(out, netip.PrefixFrom(addr, bits).Masked().String())
 	}
