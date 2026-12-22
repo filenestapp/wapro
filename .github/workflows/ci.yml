@@ -5,12 +5,73 @@ name: CI
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    # Daily full run, 02:00 Singapore time.
+    - cron: '0 18 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+
+# A new push to a pull request replaces its older run. Other runs are never cancelled.
+concurrency:
+  group: ${{ github.event.pull_request && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.select.outputs.server }}
+      extension: ${{ steps.select.outputs.extension }}
+      desktop: ${{ steps.select.outputs.desktop }}
+      frontend: ${{ steps.select.outputs.frontend }}
+      e2e: ${{ steps.select.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request is checked out as a merge commit, whose first parent is main.
+          fetch-depth: 2
+      - name: Test the job selection
+        run: bash scripts/ci-affected.test.sh
+      - name: Select the affected jobs
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=''
+          case "$EVENT" in
+            pull_request)
+              if git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then base='HEAD^1'; fi
+              ;;
+            push)
+              if git fetch --no-tags --depth=1 origin "$BEFORE"; then base="$BEFORE"; fi
+              ;;
+            schedule)
+              last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""' || true)"
+              if [[ -n "$last" && "$last" == "$GITHUB_SHA" ]]; then
+                echo 'The last successful daily run already covered this commit.' >> "$GITHUB_STEP_SUMMARY"
+                printf '%s\n' server=false extension=false desktop=false e2e=false 'frontend=[]' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              ;;
+          esac
+          # Without a usable base, every job runs. Renames count as both paths.
+          if [[ -n "$base" ]] && files="$(git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD)"; then
+            selected="$(bash scripts/ci-affected.sh <<<"$files")"
+          else
+            selected="$(bash scripts/ci-affected.sh --all)"
+          fi
+          echo "$selected" >> "$GITHUB_OUTPUT"
+          printf 'Selected jobs:\n\n```\n%s\n```\n' "$selected" >> "$GITHUB_STEP_SUMMARY"
+
   server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -30,6 +91,8 @@ jobs:
         run: bash scripts/run-mysql-integration.sh
 
   extension:
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -49,6 +112,8 @@ jobs:
       - run: npm run build:prod
 
   desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -76,12 +141,14 @@ jobs:
 
   frontend:
     name: ${{ matrix.module }}
+    needs: changes
+    if: needs.changes.outputs.frontend != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        module: [admin-portal, website, wapro-app]
+        module: ${{ fromJSON(needs.changes.outputs.frontend) }}
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -99,6 +166,8 @@ jobs:
       - run: npm run build
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
