@@ -34,17 +34,7 @@ type Logger interface {
 	Debug(msg string, fields ...interface{})
 }
 
-// loggableFields are the standard CRM fields. Custom fields may hold sign-in names or passwords, and
-// messages from Zoho may repeat what they reject, so neither belongs here.
-var loggableFields = map[string]bool{
-	"data": false, "id": true, "name": true,
-	"First_Name": true, "Last_Name": true, "Full_Name": true, "Email": true, "Phone": true, "Mobile": true,
-	"Account_Name": true, "Contact_Name": true, "Deal_Name": true, "Amount": true, "Stage": true,
-	"Pipeline": true, "Closing_Date": true, "Created_Time": true, "Modified_Time": true,
-}
-
 // DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
-// Customer records pass through this client. LOG_SENSITIVE_CONTENT prints loggableFields.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
@@ -123,10 +113,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		if logger.ContentLogging() {
-			logger.PrintContent("[Zoho] Request %s: %s", method, logger.OnlyFields(jsonData, loggableFields))
-		}
-		c.logger.Debug("Request payload", map[string]interface{}{"body": string(jsonData)})
+		c.logger.Debug("Request payload", map[string]interface{}{"length": len(jsonData)})
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
@@ -138,9 +125,9 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 	req.Header.Set("Authorization", fmt.Sprintf("Zoho-oauthtoken %s", c.config.AuthToken))
 	req.Header.Set("Content-Type", "application/json")
 
+	// Bodies and URLs hold customer records and search terms, so no logger receives them.
 	c.logger.Debug("Sending request", map[string]interface{}{
 		"method": method,
-		"url":    url,
 	})
 
 	resp, err := c.httpClient.Do(req)
@@ -160,12 +147,9 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 		return fmt.Errorf("failed to read response body: %w", err)
 	}
 
-	if resp.StatusCode < 300 && logger.ContentLogging() { // an error reply may repeat the credentials it rejects
-		logger.PrintContent("[Zoho] Response: %s", logger.OnlyFields(body, loggableFields))
-	}
 	c.logger.Debug("Response received", map[string]interface{}{
 		"status": resp.StatusCode,
-		"body":   string(body),
+		"length": len(body),
 	})
 
 	// Check for error status codes

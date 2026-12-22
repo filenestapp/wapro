@@ -35,44 +35,42 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// Requests and responses hold customer records. They are printed only with content logging on,
-// always without credentials, and never written to the log files.
-func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
-	status := http.StatusOK
+type recordingLogger struct{ out *strings.Builder }
+
+func (l recordingLogger) Info(msg string, f ...interface{})  { fmt.Fprintln(l.out, msg, f) }
+func (l recordingLogger) Error(msg string, f ...interface{}) { fmt.Fprintln(l.out, msg, f) }
+func (l recordingLogger) Debug(msg string, f ...interface{}) { fmt.Fprintln(l.out, msg, f) }
+
+// Requests and responses hold customer records, and may repeat credentials. They are never logged,
+// whatever the content setting and the logger.
+func TestCustomerDataIsNeverLogged(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(status)
-		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}],"message":"rejected secret-4","status":"secret-6"}`)
+		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}]}`)
 	}))
 	defer server.Close()
 	client, err := NewClient(&Config{BaseURL: server.URL, AuthToken: "secret-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	logger.SetContentLogging(true)
 	defer logger.SetContentLogging(false)
-	for _, tc := range []struct {
-		enabled       bool
-		status        int
-		sends, answer bool
-	}{{false, 200, false, false}, {true, 200, true, true}, {true, 401, true, false}} {
-		logger.SetContentLogging(tc.enabled)
-		status = tc.status
-		out := printed(t, func() {
+	var custom strings.Builder
+	printedOut := printed(t, func() {
+		for _, l := range []Logger{&DefaultLogger{}, recordingLogger{&custom}} {
+			client.SetLogger(l)
 			resp, err := client.doRequest(context.Background(), http.MethodPost, server.URL+"/search?phone=private-phone",
-				map[string]string{"Full_Name": "private name", "Portal_Password": "secret-3", "Portal_Username": "secret-5"})
+				map[string]string{"Full_Name": "private name", "Portal_Password": "secret-3"})
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			if err := client.parseResponse(resp, nil); (err != nil) != (tc.status != 200) {
+			if err := client.parseResponse(resp, nil); err != nil {
 				t.Error(err)
 			}
-		})
-		if strings.Contains(out, "secret-") || strings.Contains(out, "private-phone") {
-			t.Fatalf("%+v: credential or URL printed: %s", tc, out)
 		}
-		if strings.Contains(out, "private name") != tc.sends || strings.Contains(out, "private reply") != tc.answer {
-			t.Fatalf("%+v: wrong content: %s", tc, out)
-		}
+	})
+	if out := printedOut + custom.String(); strings.Contains(out, "secret-") || strings.Contains(out, "private") {
+		t.Fatalf("customer data was logged: %s", out)
 	}
 
 	files, _ := filepath.Glob(filepath.Join(logDir, "*.log"))
@@ -87,7 +85,7 @@ func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
 	if strings.Contains(out, "private") || strings.Contains(out, "secret-") {
 		t.Fatalf("customer data was logged: %s", out)
 	}
-	for i := 0; i < 9; i++ { // three requests with three entries each
+	for i := 0; i < 3; i++ {
 		select {
 		case row := <-dbRows:
 			if strings.Contains(row, "private") || strings.Contains(row, "secret-") {
