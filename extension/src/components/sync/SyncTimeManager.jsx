@@ -8,16 +8,30 @@ import {
   resetModuleSyncTime,
   resetAllSyncTimes,
   getSyncStatusSummary,
-  isCloudSyncEnabled,
+  isCloudSyncTurnedOn,
   setCloudSyncEnabled,
   SYNC_MODULES
 } from '../../services/syncTimeManager';
 import { appStartupManager } from '../../services/appStartupManager';
 import { authService } from '../../services/authService';
+import { billingService, isAccountEmailUnverified, planAllowsCloudSync } from '../../services/billingService';
 import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import { canRunModuleFullSync, runModuleFullSync } from '../../services/sync/moduleFullSyncService';
 import Prompt from '../ui/Prompt';
 import Toast from '../ui/Toast';
+
+// Read the plan again before refusing: the user may have upgraded a moment ago.
+const ensureCloudSyncPlan = async () => {
+  if (planAllowsCloudSync()) return true;
+  await billingService.getSubscription().catch(() => null);
+  if (planAllowsCloudSync()) return true;
+  window.dispatchEvent(isAccountEmailUnverified()
+    ? new CustomEvent('billing:open-account-email')
+    : new CustomEvent('billing:open-upgrade', {
+      detail: { code: 'UPGRADE_REQUIRED', feature: 'cloud_sync' },
+    }));
+  return false;
+};
 
 const SyncTimeManager = () => {
   const { t } = useTranslation();
@@ -28,6 +42,7 @@ const SyncTimeManager = () => {
   const [resetPrompt, setResetPrompt] = useState({ isOpen: false, module: null });
   const [manualSyncPrompt, setManualSyncPrompt] = useState(false);
   const [cloudSyncEnabled, setCloudSyncEnabledState] = useState(true);
+  const [planHasCloudSync, setPlanHasCloudSync] = useState(planAllowsCloudSync);
   const [togglingSync, setTogglingSync] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncingModules, setSyncingModules] = useState({});
@@ -35,6 +50,9 @@ const SyncTimeManager = () => {
   useEffect(() => {
     loadSyncTimes();
     loadCloudSyncStatus();
+    const updatePlan = () => setPlanHasCloudSync(planAllowsCloudSync());
+    window.addEventListener('billing:subscription-updated', updatePlan);
+    return () => window.removeEventListener('billing:subscription-updated', updatePlan);
   }, []);
 
   const loadSyncTimes = async () => {
@@ -55,7 +73,7 @@ const SyncTimeManager = () => {
 
   const loadCloudSyncStatus = async () => {
     try {
-      const enabled = await isCloudSyncEnabled();
+      const enabled = await isCloudSyncTurnedOn();
       setCloudSyncEnabledState(enabled);
     } catch (error) {
       debugLogger.error('Failed to load cloud sync status:', error);
@@ -71,6 +89,7 @@ const SyncTimeManager = () => {
     setTogglingSync(true);
     try {
       const newState = !cloudSyncEnabled;
+      if (newState && !(await ensureCloudSyncPlan())) return;
       await setCloudSyncEnabled(newState);
       setCloudSyncEnabledState(newState);
       // Signed in after this panel started as a guest: sync starts after a restart.
@@ -154,6 +173,7 @@ const SyncTimeManager = () => {
     setSyncing(true);
 
     try {
+      if (!(await ensureCloudSyncPlan())) return;
       const result = await appStartupManager.triggerSyncWithResult();
       if (result?.sessionChanged && authService.isAuthenticated()) {
         showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
@@ -207,6 +227,7 @@ const SyncTimeManager = () => {
 
     setSyncingModules(prev => ({ ...prev, [module.key]: true }));
     try {
+      if (!(await ensureCloudSyncPlan())) return;
       await runModuleFullSync(module);
       await loadSyncTimes();
       success(
@@ -337,7 +358,7 @@ const SyncTimeManager = () => {
                   {t('cloudSync') || 'Cloud Sync'}
                 </h3>
                 <p className="text-sm text-gray-500 dark:text-gray-400">
-                  {cloudSyncEnabled
+                  {cloudSyncEnabled && planHasCloudSync
                     ? (t('cloudSyncEnabledDesc') || 'Data syncs with cloud server')
                     : (t('cloudSyncDisabledDesc') || 'Using local data only')}
                 </p>

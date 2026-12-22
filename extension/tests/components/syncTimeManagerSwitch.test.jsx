@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 const syncMocks = vi.hoisted(() => ({
   getAllSyncTimes: vi.fn(),
   getSyncStatusSummary: vi.fn(),
-  isCloudSyncEnabled: vi.fn(),
+  isCloudSyncTurnedOn: vi.fn(),
   setCloudSyncEnabled: vi.fn(),
   resetModuleSyncTime: vi.fn(),
   resetAllSyncTimes: vi.fn(),
@@ -16,10 +16,15 @@ vi.mock('../../src/services/syncTimeManager', () => ({
   SYNC_MODULES: [],
   getAllSyncTimes: (...args) => syncMocks.getAllSyncTimes(...args),
   getSyncStatusSummary: (...args) => syncMocks.getSyncStatusSummary(...args),
-  isCloudSyncEnabled: (...args) => syncMocks.isCloudSyncEnabled(...args),
+  isCloudSyncTurnedOn: (...args) => syncMocks.isCloudSyncTurnedOn(...args),
   setCloudSyncEnabled: (...args) => syncMocks.setCloudSyncEnabled(...args),
   resetModuleSyncTime: (...args) => syncMocks.resetModuleSyncTime(...args),
   resetAllSyncTimes: (...args) => syncMocks.resetAllSyncTimes(...args),
+}));
+
+vi.mock('../../src/services/billingService', async (importOriginal) => ({
+  ...(await importOriginal()),
+  planAllowsCloudSync: () => true,
 }));
 
 import { TranslationProvider } from '../../src/hooks/useTranslation';
@@ -39,7 +44,7 @@ describe('SyncTimeManager Cloud Sync switch', () => {
       oldestSync: null,
       newestSync: null,
     });
-    syncMocks.isCloudSyncEnabled.mockResolvedValue(false);
+    syncMocks.isCloudSyncTurnedOn.mockResolvedValue(false);
     syncMocks.setCloudSyncEnabled.mockResolvedValue(undefined);
     vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
     vi.spyOn(appStartupManager, 'needsRestartForSync').mockReturnValue(false);
@@ -75,7 +80,7 @@ describe('SyncTimeManager Cloud Sync switch', () => {
   it('uses the localized Cloud Sync name as its accessible label', async () => {
     vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('zh');
-    syncMocks.isCloudSyncEnabled.mockResolvedValue(true);
+    syncMocks.isCloudSyncTurnedOn.mockResolvedValue(true);
 
     render(
       <TranslationProvider>
@@ -128,7 +133,7 @@ describe('SyncTimeManager Cloud Sync switch', () => {
     vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-CN');
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('zh');
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    syncMocks.isCloudSyncEnabled.mockResolvedValue(false);
+    syncMocks.isCloudSyncTurnedOn.mockResolvedValue(false);
     syncMocks.setCloudSyncEnabled.mockRejectedValueOnce(new Error('save failed'));
 
     render(

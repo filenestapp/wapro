@@ -2016,10 +2016,12 @@ class RemoteCallLogProvider implements CallLogDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await this.bulkUpsert([{
-      id,
-      deleted: true
-    } as any]);
+    try {
+      await apiClient.request(`/user/call-logs/${encodeURIComponent(id)}`, { method: 'DELETE', suppressErrorToast: true });
+    } catch (error) {
+      // A call log that was never uploaded needs no removal.
+      if (!(error instanceof APIError && error.status === 404)) throw error;
+    }
   }
 
   async get(_id: string): Promise<DbCallLog | null> {

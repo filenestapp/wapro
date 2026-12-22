@@ -2,6 +2,7 @@ import { DbSyncQueue } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { db } from '../../utils/database';
 import { authService } from '../authService';
+import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 
 /** Failed sync operations are retried by the periodic queue worker. */
 interface QueueItem {
@@ -76,11 +77,20 @@ class SyncQueueManager {
     const successfulItems: string[] = [];
 
     for (const item of itemsToProcess) {
+      // The change is saved locally. Keeping it here could overwrite newer data after an upgrade.
+      if (!planAllowsCloudWrite(item.operationType, item.entityType)) {
+        if (!isAccountEmailUnverified()) successfulItems.push(item.id);
+        continue;
+      }
       try {
         await this.processItem(item);
         successfulItems.push(item.id!);
         debugLogger.log(`Successfully synced ${item.operationType} ${item.entityType}`);
       } catch (error) {
+        if (await isCloudSyncRefusal(error)) {
+          successfulItems.push(item.id);
+          continue;
+        }
         item.lastError = error as string;
         item.retryCount++;
 

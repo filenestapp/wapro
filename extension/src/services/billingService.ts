@@ -1,4 +1,4 @@
-import { apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
+import { APIError, apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
 import {
   normalizeExtensionPermissions,
   type ExtensionPermissionSet,
@@ -145,6 +145,43 @@ export function cacheSubscriptionSnapshot(snapshot: CachedSubscription | null): 
     // update may reduce those grants, never replace them with a plan map.
     window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: snapshot }));
   }
+}
+
+/**
+ * False only when the last snapshot of the signed-in workspace says its plan has no cloud sync.
+ * Without such a snapshot the server decides.
+ */
+export function planAllowsCloudSync(): boolean {
+  const snapshot = getCachedSubscriptionSnapshot();
+  if (!snapshot?.features) return true;
+  const scope = verificationScope();
+  if (scope && 'tenantId' in snapshot && !scope.startsWith(`${snapshot.tenantId}:`)) return true;
+  return snapshot.features.cloud_sync === true;
+}
+
+/**
+ * Whether one local change may be sent to the cloud. Without cloud sync only deletions are, so
+ * earlier cloud copies can still be removed. Plugin routes have their own entitlement.
+ */
+export function planAllowsCloudWrite(operationType: string, entityType: string): boolean {
+  return planAllowsCloudSync() || (operationType === 'delete' && entityType !== 'plugin');
+}
+
+/** The plan is unknown until the account email is verified, so its waiting changes are kept. */
+export function isAccountEmailUnverified(): boolean {
+  return getCachedSubscriptionSnapshot()?.emailVerificationRequired === true;
+}
+
+/**
+ * Whether the server refused a cloud write because the plan has no cloud sync. Rereads the plan,
+ * so that later changes stay local without another request.
+ */
+export async function isCloudSyncRefusal(error: unknown): Promise<boolean> {
+  if (!(error instanceof APIError) || error.code !== 'UPGRADE_REQUIRED' || error.data?.feature !== 'cloud_sync') {
+    return false;
+  }
+  await billingService.getSubscription().catch(() => null);
+  return true;
 }
 
 // Preserve the plan and usage for display. Publish the verification prompt and

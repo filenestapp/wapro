@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   locale: 'en',
   getAllSyncTimes: vi.fn(),
   getSyncStatusSummary: vi.fn(),
-  isCloudSyncEnabled: vi.fn(),
+  isCloudSyncTurnedOn: vi.fn(),
   setCloudSyncEnabled: vi.fn(),
   resetModuleSyncTime: vi.fn(),
   resetAllSyncTimes: vi.fn(),
@@ -37,6 +37,9 @@ const mocks = vi.hoisted(() => ({
   openSignInPrompt: vi.fn(),
   canRunModuleFullSync: vi.fn(),
   runModuleFullSync: vi.fn(),
+  planAllowsCloudSync: vi.fn(),
+  getSubscription: vi.fn(),
+  isAccountEmailUnverified: vi.fn(() => false),
 }));
 
 vi.mock('../../src/hooks/useTranslation', () => ({
@@ -62,7 +65,7 @@ vi.mock('../../src/services/syncTimeManager', async (importOriginal) => {
     ...actual,
     getAllSyncTimes: mocks.getAllSyncTimes,
     getSyncStatusSummary: mocks.getSyncStatusSummary,
-    isCloudSyncEnabled: mocks.isCloudSyncEnabled,
+    isCloudSyncTurnedOn: mocks.isCloudSyncTurnedOn,
     setCloudSyncEnabled: mocks.setCloudSyncEnabled,
     resetModuleSyncTime: mocks.resetModuleSyncTime,
     resetAllSyncTimes: mocks.resetAllSyncTimes,
@@ -92,6 +95,12 @@ vi.mock('../../src/services/sync/moduleFullSyncService', () => ({
   runModuleFullSync: mocks.runModuleFullSync,
 }));
 
+vi.mock('../../src/services/billingService', () => ({
+  planAllowsCloudSync: mocks.planAllowsCloudSync,
+  isAccountEmailUnverified: mocks.isAccountEmailUnverified,
+  billingService: { getSubscription: mocks.getSubscription },
+}));
+
 import SyncTimeManager from '../../src/components/sync/SyncTimeManager';
 
 async function triggerManualSyncFromUI(locale = 'en') {
@@ -113,8 +122,10 @@ describe('SyncTimeManager manual sync feedback', () => {
     vi.clearAllMocks();
     mocks.locale = 'en';
     mocks.isAuthenticated.mockReturnValue(true);
+    mocks.planAllowsCloudSync.mockReset().mockReturnValue(true);
+    mocks.getSubscription.mockResolvedValue(null);
     mocks.needsRestartForSync.mockReturnValue(false);
-    mocks.isCloudSyncEnabled.mockResolvedValue(true);
+    mocks.isCloudSyncTurnedOn.mockResolvedValue(true);
     mocks.canRunModuleFullSync.mockReturnValue(false);
     mocks.getAllSyncTimes.mockResolvedValue([
       {
@@ -335,5 +346,63 @@ describe('SyncTimeManager manual sync feedback', () => {
       }
       expect(locale.manualSyncPartial, `${lang}.manualSyncPartial should interpolate {modules}`).toContain('{modules}');
     }
+  });
+
+  describe('on a plan without cloud sync', () => {
+    const upgrade = vi.fn();
+
+    beforeEach(() => {
+      mocks.planAllowsCloudSync.mockReturnValue(false);
+      window.addEventListener('billing:open-upgrade', upgrade);
+    });
+    afterEach(() => window.removeEventListener('billing:open-upgrade', upgrade));
+
+    it('offers the upgrade instead of a failed manual sync', async () => {
+      await triggerManualSyncFromUI('en');
+
+      await waitFor(() => expect(upgrade).toHaveBeenCalledTimes(1));
+      expect(upgrade.mock.calls[0][0].detail).toEqual({ code: 'UPGRADE_REQUIRED', feature: 'cloud_sync' });
+      expect(mocks.triggerSyncWithResult).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('syncs when the plan was upgraded a moment ago', async () => {
+      mocks.getSubscription.mockImplementation(async () => { mocks.planAllowsCloudSync.mockReturnValue(true); });
+      mocks.triggerSyncWithResult.mockResolvedValue({ ran: true, outcome: 'succeeded', modules: [] });
+
+      await triggerManualSyncFromUI('en');
+
+      await waitFor(() => expect(mocks.triggerSyncWithResult).toHaveBeenCalledTimes(1));
+      expect(mocks.getSubscription).toHaveBeenCalledTimes(1);
+      expect(upgrade).not.toHaveBeenCalled();
+    });
+
+    it('does not turn cloud sync on, and says that only local data is used', async () => {
+      mocks.isCloudSyncTurnedOn.mockResolvedValue(false);
+      const { container } = render(<SyncTimeManager />);
+      await screen.findByText(enSync.cloudSyncDisabledDesc);
+      fireEvent.click(container.querySelector('button.rounded-full'));
+      await waitFor(() => expect(upgrade).toHaveBeenCalledTimes(1));
+      expect(mocks.setCloudSyncEnabled).not.toHaveBeenCalled();
+    });
+
+    it('can still be turned off', async () => {
+      const { container } = render(<SyncTimeManager />);
+      await screen.findByText(enSync.cloudSyncDisabledDesc);
+      await waitFor(() => expect(container.querySelector('button.rounded-full.bg-wa-green')).not.toBeNull());
+      fireEvent.click(container.querySelector('button.rounded-full'));
+      await waitFor(() => expect(mocks.setCloudSyncEnabled).toHaveBeenCalledWith(false));
+      expect(upgrade).not.toHaveBeenCalled();
+    });
+
+    it('asks an unverified account to verify its email instead', async () => {
+      mocks.isAccountEmailUnverified.mockReturnValueOnce(true);
+      const verify = vi.fn();
+      window.addEventListener('billing:open-account-email', verify);
+      await triggerManualSyncFromUI('en');
+      await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+      window.removeEventListener('billing:open-account-email', verify);
+      expect(upgrade).not.toHaveBeenCalled();
+    });
   });
 });
