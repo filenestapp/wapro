@@ -196,6 +196,7 @@ const (
 	minGoogleKeyBits = 2048
 	// jwksFetchTimeout bounds a shared refresh, which outlives the request that started it.
 	jwksFetchTimeout = 10 * time.Second
+	maxJWKSBytes     = 1 << 20
 )
 
 var (
@@ -315,9 +316,12 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 		} `json:"keys"`
 	}
 	// Unmarshal, unlike a decoder, refuses a cut or continued document.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
 	if err != nil {
 		return nil, 0, err
+	}
+	if len(body) > maxJWKSBytes {
+		return nil, 0, errors.New("google jwks: response too large")
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, 0, err

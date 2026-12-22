@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -276,7 +277,8 @@ func TestGoogleKeysUnusableSetWithdrawsKeys(t *testing.T) {
 
 // Without a readable key set nothing is known to be withdrawn, so the cached key stays usable.
 func TestGoogleKeysUnreadableResponseIsAnOutage(t *testing.T) {
-	for _, body := range []string{`{}`, `{"keys":null}`, `<html>`, `{"keys":[`, `{"keys":[]}x`} {
+	for _, body := range []string{`{}`, `{"keys":null}`, `<html>`, `{"keys":[`, `{"keys":[]}x`,
+		`{"keys":[]}` + strings.Repeat(" ", maxJWKSBytes)} {
 		stub := newJWKSStub(t, nil)
 		stub.mustKey(t, "k1")
 		stub.body.Store(&body)
