@@ -63,8 +63,9 @@ func TestAuthResolverReadsQueryTokenOnlyOnWebSocketUpgrade(t *testing.T) {
 	}
 	engine := gin.New()
 	accepted := func(c *gin.Context) { c.Status(http.StatusNoContent) }
-	engine.GET("/api/ordinary", AuthResolver(auth), accepted)
-	engine.GET("/api/ws", AuthResolver(auth), accepted)
+	for _, route := range []string{"/api/ordinary", "/api/ws", "/ws", "/api/ws/pending", "/ws/pending"} {
+		engine.GET(route, AuthResolver(auth), accepted)
+	}
 
 	for _, tc := range []struct {
 		name, target, header string
@@ -75,6 +76,12 @@ func TestAuthResolverReadsQueryTokenOnlyOnWebSocketUpgrade(t *testing.T) {
 		{"missing", "/api/ordinary", "", http.StatusUnauthorized},
 		{"upgrade header", "/api/ws", "Bearer " + token, http.StatusNoContent},
 		{"upgrade query", "/api/ws?token=" + token, "", http.StatusNoContent},
+		{"alias upgrade header", "/ws", "Bearer " + token, http.StatusNoContent},
+		{"alias upgrade query", "/ws?token=" + token, "", http.StatusNoContent},
+		{"pending header", "/api/ws/pending", "Bearer " + token, http.StatusNoContent},
+		{"pending query", "/api/ws/pending?token=" + token, "", http.StatusUnauthorized},
+		{"alias pending header", "/ws/pending", "Bearer " + token, http.StatusNoContent},
+		{"alias pending query", "/ws/pending?token=" + token, "", http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
