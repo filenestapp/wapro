@@ -4,7 +4,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
 import { billingService, markEmailVerified } from '../../services/billingService';
 import { EMAIL_VERIFICATION_REQUIRED_EVENT } from '../../services/apiClient';
-import { authErrorCode, retryAfterSeconds } from './authErrors';
+import { authErrorCode, resendWaitLabel, retryAfterSeconds } from './authErrors';
 
 // Contract §4.1 item 10 (#64, #72): verify the workspace's account email, or bind one when the
 // workspace has none (a WhatsApp-only workspace). Opened by `billing:open-account-email` and by
@@ -379,7 +379,7 @@ const AccountEmailModal = () => {
                     className="flex-shrink-0 rounded-lg border border-[#5B3BEA] px-3 py-2 text-xs font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] disabled:opacity-60 dark:text-[#B9A8FF] dark:hover:bg-gray-700"
                   >
                     {remaining > 0
-                      ? t('authCodeResendIn', { seconds: remaining })
+                      ? resendWaitLabel(t, remaining)
                       : codeSentTo ? t('authCodeResend') : t('authCodeSend')}
                   </button>
                 </div>

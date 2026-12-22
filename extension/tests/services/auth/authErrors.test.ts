@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { APIError } from '../../../src/services/apiClient';
-import { authErrorMessage, retryAfterSeconds } from '../../../src/components/billing/authErrors';
+import { authErrorMessage, resendWaitLabel, retryAfterSeconds } from '../../../src/components/billing/authErrors';
 
 const t = (key: string) => key;
 const apiError = (status: number, code: number | string, data?: unknown) => new APIError('server text', status, code, data, false);
@@ -30,6 +30,20 @@ describe('auth error messages', () => {
     expect(authErrorMessage(t, apiError(0, -2), 'google')).toBe('authErrorGoogleTimeout');
     expect(authErrorMessage(t, apiError(503, 'GOOGLE_NOT_CONFIGURED'), 'google')).toBe('authErrorGoogleNotConfigured');
     expect(authErrorMessage(t, apiError(429, 429), 'google')).toBe('authErrorRateLimited');
+  });
+
+  it('shows a long wait as a clock', () => {
+    const t = (key: string, vars?: object) => `${key} ${JSON.stringify(vars)}`;
+    expect(resendWaitLabel(t, 119)).toBe('authCodeResendIn {"seconds":119}');
+    expect(resendWaitLabel(t, 120)).toBe('authCodeResendInTime {"time":"2:00"}');
+    expect(resendWaitLabel(t, 3599)).toBe('authCodeResendInTime {"time":"59:59"}');
+    expect(resendWaitLabel(t, 39_665)).toBe('authCodeResendInTime {"time":"11:01:05"}');
+  });
+
+  it('tells a Google outage from a refused sign-in', () => {
+    const t = (key: string) => key;
+    expect(authErrorMessage(t, apiError(503, 'GOOGLE_UNAVAILABLE'), 'google')).toBe('authErrorGoogleUnavailable');
+    expect(authErrorMessage(t, apiError(401, 'GOOGLE_TOKEN_INVALID'), 'google')).toBe('authErrorGoogleFailed');
   });
 
   it('reads retryAfterSeconds of a cooldown', () => {

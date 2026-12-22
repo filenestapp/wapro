@@ -14,6 +14,7 @@ const AUTH_ERROR_MESSAGES: Record<string, { id: string; defaultMessage: string }
   NAME_TOO_LONG: { id: 'auth.error.NAME_TOO_LONG', defaultMessage: 'The name is too long (255 characters at most).' },
   EMAIL_CODE_UNAVAILABLE: { id: 'auth.error.EMAIL_CODE_UNAVAILABLE', defaultMessage: 'Email verification is temporarily unavailable. Please try again later.' },
   GOOGLE_TOKEN_INVALID: { id: 'auth.error.GOOGLE_TOKEN_INVALID', defaultMessage: 'Google sign-in failed. Please try again.' },
+  GOOGLE_UNAVAILABLE: { id: 'auth.error.GOOGLE_UNAVAILABLE', defaultMessage: 'Google sign-in is temporarily unavailable. Please try again later.' },
   GOOGLE_EMAIL_UNVERIFIED: { id: 'auth.error.GOOGLE_EMAIL_UNVERIFIED', defaultMessage: 'Your Google account email is not verified.' },
   GOOGLE_ACCOUNT_CONFLICT: { id: 'auth.error.GOOGLE_ACCOUNT_CONFLICT', defaultMessage: 'This sign-in conflicts with an existing account’s Google link.' },
   GOOGLE_LINK_REQUIRES_LOGIN: { id: 'auth.error.GOOGLE_LINK_REQUIRES_LOGIN', defaultMessage: 'An account with this email already exists. Sign in with your email and password.' },
@@ -45,6 +46,18 @@ export const retryAfterSeconds = (err: unknown): number | undefined => {
   if (!(err instanceof ApiError)) return undefined;
   const value = Number(err.data?.retryAfterSeconds);
   return Number.isFinite(value) && value > 0 ? Math.ceil(value) : undefined;
+};
+
+// The label of a resend button that has to wait. Hourly and daily limits are shown as a clock.
+export const resendWaitLabel = (intl: IntlShape, seconds: number): string => {
+  if (seconds < 120) {
+    return intl.formatMessage({ id: 'auth.code.resendIn', defaultMessage: 'Resend in {seconds}s' }, { seconds });
+  }
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const time = `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}`;
+  return intl.formatMessage({ id: 'auth.code.resendInTime', defaultMessage: 'Resend in {time}' }, { time });
 };
 
 // A localized message for a sign-in, registration or recovery error. Server text is never shown

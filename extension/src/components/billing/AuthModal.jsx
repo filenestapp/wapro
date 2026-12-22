@@ -18,7 +18,7 @@ import {
 } from '../../services/auth/googleSignIn';
 import { isDesktopPanelRuntime } from '../../utils/desktopPanelBridge';
 import { emailFromIdToken } from '../../services/auth/googleOAuth';
-import { CODE_FIELD_ERRORS, authErrorCode, authErrorMessage, retryAfterSeconds } from './authErrors';
+import { CODE_FIELD_ERRORS, authErrorCode, authErrorMessage, resendWaitLabel, retryAfterSeconds } from './authErrors';
 
 const INPUT_CLASS =
   'w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-[#5B3BEA] focus:outline-none focus:ring-2 focus:ring-[#5B3BEA]/20';
@@ -144,7 +144,7 @@ const CodeInput = ({ id, email, purpose, value, onChange, error, onError, onEmai
           {sending ? (
             <Loader2 size={14} className="animate-spin" />
           ) : remaining > 0 ? (
-            t('authCodeResendIn', { seconds: remaining })
+            resendWaitLabel(t, remaining)
           ) : sentTo.has(key) ? (
             t('authCodeResend')
           ) : (

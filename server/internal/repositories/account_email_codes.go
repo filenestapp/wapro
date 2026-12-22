@@ -64,7 +64,7 @@ func reserveDelivery(history []int64, now time.Time, cooldown time.Duration) ([]
 }
 
 // The mailbox row is acquired before any identity rows. Charging it here
-// commits together with the proof and only on an authenticated issuance.
+// commits together with the code.
 func chargeMailbox(tx *gorm.DB, key string, now time.Time, cooldown time.Duration) (time.Time, error) {
 	var row models.AccountEmailBudget
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("mailbox_key = ?", key).Take(&row).Error; err != nil {

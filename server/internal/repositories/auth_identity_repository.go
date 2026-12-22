@@ -296,7 +296,8 @@ func (r *authIdentityRepository) IssueCode(ctx context.Context, email, purpose, 
 		Email: normalizedMailbox(email), Purpose: purpose, CodeHash: codeHash, Issuance: issuance,
 		LastSentAt: now, ExpiresAt: expiresAt,
 	}
-	keys := []string{mailboxLockKey(c.Email)}
+	budget := publicMailboxKey(c.Email)
+	keys := []string{mailboxLockKey(c.Email), budget}
 	var retry time.Time
 	start := time.Now()
 	err := r.mailboxTransaction(ctx, keys, func(tx *gorm.DB) error {
@@ -307,6 +308,11 @@ func (r *authIdentityRepository) IssueCode(ctx context.Context, email, purpose, 
 		}
 		// Match DATETIME(3) precision without rounding the issuance into the future.
 		sentAt := now.Add(time.Since(start)).Truncate(time.Millisecond)
+		// Charged for every request, so a refusal does not tell whether the address has an account.
+		retry, err = chargeMailbox(tx, budget, sentAt, cooldown)
+		if err != nil {
+			return err
+		}
 		retry, err = issueMailboxCode(tx, rows, c, sentAt, cooldown)
 		return err
 	})

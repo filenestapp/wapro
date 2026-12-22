@@ -24,12 +24,18 @@ func mailboxLockKey(email string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(normalizedMailbox(email))))
 }
 
+// publicMailboxKey is the delivery budget for registration and reset codes. Anyone can ask for those,
+// so they never use up the budget of signed-in requests for the same address.
+func publicMailboxKey(email string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("public\x00"+normalizedMailbox(email))))
+}
+
 func lockMailbox(tx *gorm.DB, key string) error {
 	if len(key) != 64 {
 		return errors.New("invalid mailbox key")
 	}
 	// The primary-key upsert acquires an exclusive lock, including on a mailbox
-	// with no previous issuance. Public callers never charge this row's budget.
+	// with no previous issuance. Public codes are charged to their own row.
 	row := models.AccountEmailBudget{MailboxKey: key, SentAt: "[]"}
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
 }
