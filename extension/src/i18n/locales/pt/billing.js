@@ -63,6 +63,7 @@ export default {
   billingManageBillingInvoices: 'Gerenciar cobrança e faturas',
   billingSignInToUpgrade: 'Entre primeiro para iniciar o teste ou assinar',
   billingCheckoutError: 'Não foi possível abrir o checkout do Stripe.',
+  billingPortalError: 'Não foi possível abrir o portal de cobrança.',
   apiErrorRouteNotFound: 'O recurso solicitado não está disponível neste servidor.',
   authModalTitle: "Conta WAPro",
   authModeLabel: "Entre ou crie um espaço",

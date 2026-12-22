@@ -63,6 +63,7 @@ export default {
   billingManageBillingInvoices: 'Manage Billing & Invoices',
   billingSignInToUpgrade: 'Sign in first to start your 14-day trial or upgrade',
   billingCheckoutError: 'Unable to open Stripe checkout right now.',
+  billingPortalError: 'Unable to open the billing portal right now.',
   apiErrorRouteNotFound: 'Requested feature endpoint is unavailable on this server.',
   authModalTitle: "WAPro Account",
   authModeLabel: "Sign in or create a workspace",

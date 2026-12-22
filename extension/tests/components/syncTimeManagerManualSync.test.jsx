@@ -1,5 +1,5 @@
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import enSync from '../../src/i18n/locales/en/sync.js';
@@ -106,6 +106,9 @@ async function triggerManualSyncFromUI(locale = 'en') {
 }
 
 describe('SyncTimeManager manual sync feedback', () => {
+  // Prompt closes itself 150 ms after a click. Let the last timer end before the test window is gone.
+  afterAll(() => new Promise((resolve) => setTimeout(resolve, 200)));
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.locale = 'en';
