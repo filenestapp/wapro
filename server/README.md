@@ -27,7 +27,7 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
 | `TENANT_HEADER` | `X-Tenant-ID` | Header carrying the tenant identifier |
 | `DATABASE_DSN` | `root:password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local` | MySQL DSN |
 | `JWT_SECRET` | `change-me` | Secret used to sign JWTs (future use) |
-| `ADMIN_INITIAL_PASSWORD` | empty | Password for the first platform administrator (`admin`), 12 characters to 72 bytes. Not read by the server: run `go run ./cmd/migrate -action=create-admin`. Used only while no platform administrator exists. Without it, none is created. Run it before customers can register, and put the value in single quotes in `.env`, with no apostrophe in the password. Remove it afterwards |
+| `ADMIN_INITIAL_PASSWORD` | empty | Password for the first platform administrator (`admin`): 12 to 72 letters, digits, `-` or `_`. Not read by the server: run `go run ./cmd/migrate -action=create-admin`. Used only while no platform administrator exists. Run it before customers can register, then remove the password |
 | `DESKTOP_UPDATE_R2_PREFIX` | `desktop-updates` | R2 object prefix for desktop releases |
 | `DESKTOP_UPDATE_UPLOAD_URL_EXPIRY` | `1h` | Lifetime of direct R2 upload URLs |
 | `DESKTOP_UPDATE_DOWNLOAD_URL_EXPIRY` | `1h` | Lifetime of private R2 download URLs |

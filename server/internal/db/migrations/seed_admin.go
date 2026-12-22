@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+	"regexp"
 
 	"gorm.io/gorm"
 
@@ -16,6 +14,9 @@ import (
 
 // initialAdminPasswordEnv holds the password for the first platform administrator.
 const initialAdminPasswordEnv = "ADMIN_INITIAL_PASSWORD"
+
+// Only characters that every .env parser and shell keeps as typed, up to the 72 bytes bcrypt accepts.
+var initialAdminPassword = regexp.MustCompile(`\A[A-Za-z0-9_-]{12,72}\z`)
 
 // SeedAdminUser creates the first platform administrator when none exists and the operator supplied a
 // password. Workspace administrators do not count, because customers create them by registering.
@@ -38,10 +39,8 @@ func SeedAdminUser(db *gorm.DB) error {
 		log.Printf("No platform administrator exists and none was created. To create one, set %s and run the migrate command with -action=create-admin.", initialAdminPasswordEnv)
 		return nil
 	}
-	// bcrypt accepts at most 72 bytes. The sign-in form cannot send control characters or invalid UTF-8.
-	if utf8.RuneCountInString(password) < 12 || len(password) > 72 ||
-		!utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
-		return errors.New(initialAdminPasswordEnv + " must have at least 12 characters, at most 72 bytes and no control characters")
+	if !initialAdminPassword.MatchString(password) {
+		return errors.New(initialAdminPasswordEnv + " must have 12 to 72 characters: only letters A-Z and a-z, digits, - and _")
 	}
 
 	adminUser := &models.AdminUser{
