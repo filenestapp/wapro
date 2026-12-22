@@ -507,8 +507,40 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		t.Fatalf("send-code differs by purpose: %s vs %s", ghostReset.body, ghostReply.body)
 	}
 
+	// A signup that fails while it is stored leaves nothing behind and shows no database detail.
+	// The same request works afterwards.
+	failedSignup := func(step, path, body string) {
+		t.Helper()
+		rows := func() (out [3]int64) {
+			t.Helper()
+			for i, table := range []string{"tenants", "users", "admin_users"} {
+				if err := db.Table(table).Count(&out[i]).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			return out
+		}
+		before := rows()
+		if err := db.Exec("CREATE TRIGGER fail_signup BEFORE INSERT ON admin_users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected'").Error; err != nil {
+			t.Fatal(err)
+		}
+		reply := expect(step, post(path, body), http.StatusInternalServerError, "", "")
+		if err := db.Exec("DROP TRIGGER fail_signup").Error; err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(reply.body, "injected") || strings.Contains(reply.body, "45000") {
+			t.Fatalf("%s: the reply shows the database error: %s", step, reply.body)
+		}
+		if after := rows(); after != before {
+			t.Fatalf("%s: rows changed from %v to %v", step, before, after)
+		}
+	}
+
 	// register with codes required
-	created := session("register", expect("register", post(registerPath, fmt.Sprintf(`{"email":"Signup@Example.test","password":%q,"code":%q,"displayName":"Signup Owner","workspaceName":"Signup Workspace","locale":"en"}`, signupPassword, signupCode)), http.StatusOK, "", ""))
+	registerBody := fmt.Sprintf(`{"email":"Signup@Example.test","password":%q,"code":%q,"displayName":"Signup Owner","workspaceName":"Signup Workspace","locale":"en"}`, signupPassword, signupCode)
+	failedSignup("register while storing fails", registerPath, registerBody)
+	failedSignup("portal register while storing fails", "/admin/register", registerBody)
+	created := session("register", expect("register", post(registerPath, registerBody), http.StatusOK, "", ""))
 	if created.User.Email != signupAddress || created.User.Role != "owner" || !created.User.EmailVerified || created.AdminToken == "" {
 		t.Fatalf("register: unexpected session: %+v", created)
 	}
@@ -578,7 +610,9 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	verification("secured route with a token from after the reset", afterReset.Token, http.StatusOK)
 
 	// google and google/exchange
-	fresh := session("google new account", expect("google new account", post("/api/auth/google", `{"idToken":"token-fresh","workspaceName":"Fresh Workspace","locale":"en"}`), http.StatusOK, "", ""))
+	freshBody := `{"idToken":"token-fresh","workspaceName":"Fresh Workspace","locale":"en"}`
+	failedSignup("google while storing fails", "/api/auth/google", freshBody)
+	fresh := session("google new account", expect("google new account", post("/api/auth/google", freshBody), http.StatusOK, "", ""))
 	if fresh.User.Email != freshAddress || fresh.User.Role != "owner" || !fresh.User.EmailVerified || fresh.AdminToken == "" {
 		t.Fatalf("google: unexpected session: %+v", fresh)
 	}
