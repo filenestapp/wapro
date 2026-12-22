@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => ({
   canRunModuleFullSync: vi.fn(),
   runModuleFullSync: vi.fn(),
   planAllowsCloudSync: vi.fn(),
-  getSubscription: vi.fn(),
+  rereadPlan: vi.fn(),
   isAccountEmailUnverified: vi.fn(() => false),
 }));
 
@@ -98,7 +98,7 @@ vi.mock('../../src/services/sync/moduleFullSyncService', () => ({
 vi.mock('../../src/services/billingService', () => ({
   planAllowsCloudSync: mocks.planAllowsCloudSync,
   isAccountEmailUnverified: mocks.isAccountEmailUnverified,
-  billingService: { getSubscription: mocks.getSubscription },
+  rereadPlan: mocks.rereadPlan,
 }));
 
 import SyncTimeManager from '../../src/components/sync/SyncTimeManager';
@@ -123,7 +123,7 @@ describe('SyncTimeManager manual sync feedback', () => {
     mocks.locale = 'en';
     mocks.isAuthenticated.mockReturnValue(true);
     mocks.planAllowsCloudSync.mockReset().mockReturnValue(true);
-    mocks.getSubscription.mockResolvedValue(null);
+    mocks.rereadPlan.mockResolvedValue(undefined);
     mocks.needsRestartForSync.mockReturnValue(false);
     mocks.isCloudSyncTurnedOn.mockResolvedValue(true);
     mocks.canRunModuleFullSync.mockReturnValue(false);
@@ -367,13 +367,13 @@ describe('SyncTimeManager manual sync feedback', () => {
     });
 
     it('syncs when the plan was upgraded a moment ago', async () => {
-      mocks.getSubscription.mockImplementation(async () => { mocks.planAllowsCloudSync.mockReturnValue(true); });
+      mocks.rereadPlan.mockImplementation(async () => { mocks.planAllowsCloudSync.mockReturnValue(true); });
       mocks.triggerSyncWithResult.mockResolvedValue({ ran: true, outcome: 'succeeded', modules: [] });
 
       await triggerManualSyncFromUI('en');
 
       await waitFor(() => expect(mocks.triggerSyncWithResult).toHaveBeenCalledTimes(1));
-      expect(mocks.getSubscription).toHaveBeenCalledTimes(1);
+      expect(mocks.rereadPlan).toHaveBeenCalledTimes(1);
       expect(upgrade).not.toHaveBeenCalled();
     });
 

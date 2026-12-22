@@ -14,7 +14,7 @@ import {
 } from '../../services/syncTimeManager';
 import { appStartupManager } from '../../services/appStartupManager';
 import { authService } from '../../services/authService';
-import { billingService, isAccountEmailUnverified, planAllowsCloudSync } from '../../services/billingService';
+import { isAccountEmailUnverified, planAllowsCloudSync, rereadPlan } from '../../services/billingService';
 import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import { canRunModuleFullSync, runModuleFullSync } from '../../services/sync/moduleFullSyncService';
 import Prompt from '../ui/Prompt';
@@ -23,7 +23,7 @@ import Toast from '../ui/Toast';
 // Read the plan again before refusing: the user may have upgraded a moment ago.
 const ensureCloudSyncPlan = async () => {
   if (planAllowsCloudSync()) return true;
-  await billingService.getSubscription().catch(() => null);
+  await rereadPlan();
   if (planAllowsCloudSync()) return true;
   window.dispatchEvent(isAccountEmailUnverified()
     ? new CustomEvent('billing:open-account-email')

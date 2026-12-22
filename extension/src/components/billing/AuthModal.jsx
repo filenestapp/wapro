@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { GoogleAccountMismatchError, authService } from '../../services/authService';
-import { billingService } from '../../services/billingService';
+import { billingService, rereadPlan } from '../../services/billingService';
 import {
   EMAIL_VERIFICATION_REQUIRED,
   EMAIL_VERIFICATION_REQUIRED_EVENT,
@@ -424,7 +424,7 @@ const AuthModal = () => {
     const generation = authService.getSessionGeneration();
     setFinishStep('subscription');
     try {
-      await billingService.getSubscription().catch(() => null);
+      await rereadPlan();
     } finally {
       if (isCurrent()) setFinishStep(null);
     }

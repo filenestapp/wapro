@@ -6,7 +6,7 @@ import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import UpgradeModal from '../../src/components/billing/UpgradeModal';
 import { authService } from '../../src/services/authService';
-import { billingService } from '../../src/services/billingService';
+import { PLAN_READ_WAIT_MS, billingService } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { APIError, EMAIL_VERIFICATION_REQUIRED_EVENT } from '../../src/services/apiClient';
 import * as googleSignIn from '../../src/services/auth/googleSignIn';
@@ -89,6 +89,35 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       expect(screen.queryByRole('dialog', { name: 'Choose your WAPro plan' })).not.toBeInTheDocument();
     } finally {
       window.removeEventListener('auth:dialog-signed-in', signedIn);
+    }
+  });
+
+  it('still opens the checkout after sign-in when the plan request stalls', async () => {
+    signInSucceeds('login');
+    billingService.getSubscription.mockReturnValue(new Promise(() => {}));
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession')
+      .mockResolvedValue('https://checkout.stripe.com/c/pay/cs_test_slow');
+    const openWindow = vi.spyOn(window, 'open').mockReturnValue(null);
+
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', {
+      mode: 'login',
+      pendingUpgrade: { planCode: 'pro', interval: 'year' },
+    });
+    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      await act(() => vi.advanceTimersByTimeAsync(PLAN_READ_WAIT_MS - 1));
+      expect(billingService.getSubscription).toHaveBeenCalled();
+      expect(checkout).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(checkout).toHaveBeenCalledTimes(1);
+      expect(openWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

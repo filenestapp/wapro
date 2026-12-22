@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
 
@@ -24,7 +24,7 @@ vi.mock('../../src/services/dataProviders/remoteProvider', () => ({
 
 import { authService } from '../../src/services/authService';
 import { APIError } from '../../src/services/apiClient';
-import { SUBSCRIPTION_STORAGE_KEY, billingService, planAllowsCloudSync } from '../../src/services/billingService';
+import { PLAN_READ_WAIT_MS, SUBSCRIPTION_STORAGE_KEY, billingService, planAllowsCloudSync, rereadPlan } from '../../src/services/billingService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../../src/services/syncTimeManager';
 import { HybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { localDataProvider } from '../../src/services/dataProviders/localProvider';
@@ -140,5 +140,41 @@ describe('cloud sync follows the plan', () => {
     await syncQueue.processQueue();
     expect(upload).not.toHaveBeenCalled();
     expect(syncQueue.getQueueSize()).toBe(1);
+  });
+
+  describe('reading the plan again', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.mocked(billingService.getSubscription).mockRestore();
+    });
+
+    it('stops waiting for a stalled answer, which still counts when it arrives', async () => {
+      vi.useFakeTimers();
+      plan(true);
+      let answer = () => {};
+      vi.spyOn(billingService, 'getSubscription').mockImplementation(() => new Promise((resolve) => {
+        answer = () => { plan(false); resolve(null); };
+      }));
+      const done = vi.fn();
+      const reading = rereadPlan().then(done);
+
+      await vi.advanceTimersByTimeAsync(PLAN_READ_WAIT_MS - 1);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await reading;
+      expect(planAllowsCloudSync()).toBe(true);
+
+      answer();
+      expect(planAllowsCloudSync()).toBe(false);
+    });
+
+    it('goes on at once after an answer or a failure and leaves no timer', async () => {
+      vi.useFakeTimers();
+      const read = vi.spyOn(billingService, 'getSubscription').mockResolvedValueOnce(null);
+      await rereadPlan();
+      read.mockRejectedValueOnce(new Error('offline'));
+      await rereadPlan();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });
