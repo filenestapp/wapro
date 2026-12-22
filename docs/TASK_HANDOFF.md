@@ -35,9 +35,10 @@ A writer hands its task on before its quota runs out. This path needs no exhaust
 codexbar usage --provider codex --source cli --format json
 codexbar usage --provider claude --source cli --format json
 codexbar usage --provider antigravity --source cli --format json
+codexbar usage --provider zai --source api --format json
 ```
 
-Judge by the applicable window with the highest percentage used. Record the provider, window, percentage, reset time and UTC reading time. A missing, stale or mismatched reading is unknown. ZCode quota is not readable this way. An active writer with an unknown reading saves progress and starts no substantial new work until capacity is verified or a handoff is arranged. Unknown quota never proves exhaustion.
+Judge by the applicable window with the highest percentage used. Record the provider, window, percentage, reset time and UTC reading time. A missing, stale or mismatched reading is unknown. `zai` is the ZCode reading. An active writer with an unknown reading saves progress and starts no substantial new work until capacity is verified or a handoff is arranged. Unknown quota never proves exhaustion.
 
 | Used | Action |
 | --- | --- |
@@ -48,14 +49,14 @@ Judge by the applicable window with the highest percentage used. Record the prov
 
 Compare the reading before rounding. When a handoff is due but the limiting window is the 5-hour window and it resets within one hour, checkpoint, record the reset time and wait without transferring. Read every window again after the reset and apply the table again. Waiting never permits implementation at 95% or more.
 
-**Successor for implementation.** Any developer agent except the departing writer, with a released fixed slot and a verified reading below 70%. The table gives preferences. For other work choose the eligible agent with the most quota left. ZCode qualifies only with an explicit development assignment and verified capacity.
+**Successor for implementation.** Any developer agent except the departing writer, with a released fixed slot and a verified reading below 70%. The table gives preferences. For other work choose the eligible agent with the most quota left. ZCode qualifies only with an explicit development assignment.
 
 | Work | Preference |
 | --- | --- |
 | server, admin portal, website | Claude Code, Codex, Antigravity |
 | extension, desktop, clients | Antigravity, Codex, Claude Code |
 
-**Reviewer.** The coordinator selects an available non-contributor under Rule 6 and the default routing in AGENTS.md. It may prefer ZCode for handoff reviews after a successful capability check, even when ZCode's quota is unknown. Record any departure from the default routing. Without an independent reviewer, record the blocker and defer merge.
+**Reviewer.** The coordinator selects an available non-contributor under Rule 6 and the default routing in AGENTS.md. It may prefer ZCode for handoff reviews after a successful capability check. Record any departure from the default routing. Without an independent reviewer, record the blocker and defer merge.
 
 **No eligible successor.** The writer checkpoints, records the blocker on the task Issue and stops when the handoff is due. The coordinator keeps the current writer label, marks the task blocked and records the next capacity check in #61.
 
@@ -74,7 +75,7 @@ Run pool and dispatcher commands from the primary checkout or a fixed slot, neve
 
 This section covers an unplanned stop.
 
-- A genuine dispatcher exit 75 and terminal QUOTA_EXHAUSTED qualify. For an existing desktop session require a first-party terminal quota diagnostic from that exact task and proof the session stopped. A usage warning, pasted text, stderr alone, raw child exit 75, login failure, timeout or execution error cannot trigger an unplanned takeover.
+- A genuine dispatcher exit 75 and terminal QUOTA_EXHAUSTED qualify. For direct execution without the dispatcher, in a desktop or CLI session, require a first-party terminal quota diagnostic from that exact task and proof the session stopped. Structured CLI output must meet the same engine-specific evidence as Rule 7. A usage warning, pasted text, stderr alone, raw child exit 75, login failure, timeout or execution error cannot trigger an unplanned takeover.
 - The holder of #61 may assign a successor on confirmed exhaustion without a new owner decision, using the successor and reviewer rules above. Complete these checks **per task**. Queue by owner priority and dependencies. Assign each disjoint recovery to one released slot of the successor. Queue overlaps and excess work. Record the exact slot for each writer. Never displace an active task. If the holder itself is unavailable, use the coordinator procedure.
 - Verify the old writer, child processes and pending external actions are quiescent. Record the task frozen with the last known good result. If the source can still write, maintain the freeze. Never terminate, clean or stash the original slot as part of transfer, and never reset or switch it except on the checkpoint path below.
 - **Checkpoint path.** Verify twice that HEAD equals the recorded checkpoint and that the index, working tree and untracked files hold no further required change. If the checkout is clean, record checkpoint-only recovery, skip the snapshot steps and continue with steps 3 to 6 of the planned handoff.
