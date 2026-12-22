@@ -3,6 +3,11 @@ import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { GoogleAccountMismatchError, authService } from '../../services/authService';
 import { billingService } from '../../services/billingService';
+import {
+  EMAIL_VERIFICATION_REQUIRED,
+  EMAIL_VERIFICATION_REQUIRED_EVENT,
+  isPaywallErrorCode,
+} from '../../services/apiClient';
 import whatsappService from '../../services/whatsapp';
 import {
   GoogleSignInError,
@@ -39,6 +44,16 @@ const googleErrorKey = (reason) => ({
   timeout: 'authErrorGoogleTimeout',
   in_progress: 'authErrorGoogleInProgress',
 }[reason] || 'authErrorGoogleFailed');
+
+const CHECKOUT_DIALOG_EVENTS = [
+  EMAIL_VERIFICATION_REQUIRED_EVENT,
+  'billing:paywall-required',
+  'billing:open-account-email',
+];
+
+const isCheckoutHandledByAnotherDialog = (error) =>
+  error?.code === EMAIL_VERIFICATION_REQUIRED ||
+  ((error?.status === 402 || error?.status === 429) && isPaywallErrorCode(error?.code));
 
 // Email field + "Send code" with the resend countdown (contract §4.1 item 6).
 const CodeInput = ({ id, email, purpose, value, onChange, error, onError, onEmailError, t, locale, emailReadOnly, onSendingChange }) => {
@@ -414,22 +429,39 @@ const AuthModal = () => {
       if (isCurrent()) setFinishStep(null);
     }
     if (!sessionCurrent(generation)) return;
+    const upgrade = pendingUpgrade;
+    setPendingUpgrade(null);
     setIsOpen(false);
     resetFields();
 
-    try {
-      if (pendingUpgrade?.planCode) {
+    const checkoutCurrent = () => sessionCurrent(generation) && authService.isAuthenticated();
+    let reopenUpgrade = null;
+    if (upgrade?.planCode) {
+      const interval = upgrade.interval === 'year' ? 'year' : 'month';
+      let anotherDialogOpened = false;
+      const markAnotherDialog = () => { anotherDialogOpened = true; };
+      for (const name of CHECKOUT_DIALOG_EVENTS) window.addEventListener(name, markAnotherDialog);
+      try {
         const checkoutUrl = await billingService.createCheckoutSession({
-          planCode: pendingUpgrade.planCode,
-          interval: pendingUpgrade.interval || 'month',
+          planCode: upgrade.planCode,
+          interval,
         });
-        if (sessionCurrent(generation)) billingService.openExternalUrl(checkoutUrl);
+        if (checkoutCurrent()) billingService.openExternalUrl(checkoutUrl);
+      } catch (error) {
+        if (checkoutCurrent() && !anotherDialogOpened && !isCheckoutHandledByAnotherDialog(error)) {
+          reopenUpgrade = { checkoutFailed: true, interval };
+        }
+      } finally {
+        for (const name of CHECKOUT_DIALOG_EVENTS) window.removeEventListener(name, markAnotherDialog);
       }
-    } finally {
-      // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
-      // unless the user signed out or another sign-in started meanwhile.
-      if (isCurrent() && authService.isAuthenticated() && authService.getSessionGeneration() === generation) {
-        window.dispatchEvent(new CustomEvent('auth:dialog-signed-in'));
+    }
+
+    // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
+    // unless the user signed out or another sign-in started meanwhile.
+    if (checkoutCurrent()) {
+      window.dispatchEvent(new CustomEvent('auth:dialog-signed-in'));
+      if (reopenUpgrade && checkoutCurrent()) {
+        window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: reopenUpgrade }));
       }
     }
   };

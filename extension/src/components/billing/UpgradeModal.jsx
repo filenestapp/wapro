@@ -41,6 +41,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const [plans, setPlans] = useState(FALLBACK_PLANS);
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [checkoutFailed, setCheckoutFailed] = useState(false);
   const dialog = useRef(null);
   const trigger = useRef(null);
   const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
@@ -69,9 +70,14 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
 
   useEffect(() => {
     const handlePaywall = (event) => {
+      const detail = event?.detail || null;
       if (!dialog.current) trigger.current = document.activeElement;
-      setPaywallDetail(event?.detail || null);
+      setPaywallDetail(detail);
       setErrorMsg('');
+      setCheckoutFailed(event?.type === 'billing:open-upgrade' && Boolean(detail?.checkoutFailed));
+      if (event?.type === 'billing:open-upgrade' && (detail?.interval === 'month' || detail?.interval === 'year')) {
+        setInterval(detail.interval);
+      }
       setIsOpen(true);
     };
 
@@ -158,6 +164,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const availablePlans = reason === 'business' ? plans.filter(plan => plan.code === 'business') : plans;
   const handleSelectPlan = async (planCode) => {
     setErrorMsg('');
+    setCheckoutFailed(false);
     if (!isAuthenticated) {
       setIsOpen(false);
       window.dispatchEvent(new CustomEvent('billing:open-auth', {
@@ -186,6 +193,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
 
   const handleManagePortal = async () => {
     setErrorMsg('');
+    setCheckoutFailed(false);
     setLoadingPlan('portal');
     try {
       const portalUrl = await billingService.createPortalSession();
@@ -294,9 +302,9 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
               )}
             </div>
 
-            {errorMsg && (
-              <div className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
-                {errorMsg}
+            {(errorMsg || checkoutFailed) && (
+              <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
+                {errorMsg || t('billingCheckoutError')}
               </div>
             )}
 
