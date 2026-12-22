@@ -3,6 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { t } from '../../utils/translation';
 import { remoteDataProvider, localDataProvider } from '../dataProvider';
 import { isCloudSyncEnabled } from '../syncTimeManager';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 export interface TimeBasedReplySyncOptions {
   batchSize?: number;
@@ -16,7 +17,7 @@ export interface TimeBasedReplySyncProgress {
   message: string;
 }
 
-export interface TimeBasedReplySyncResult {
+export interface TimeBasedReplySyncResult extends ModuleSyncResult {
   uploaded: number;
   downloaded: number;
   conflicts: number;
@@ -39,7 +40,13 @@ class TimeBasedReplySyncManager {
    */
   async performSync(options: TimeBasedReplySyncOptions = {}): Promise<TimeBasedReplySyncResult> {
     if (this.issyncing) {
-      throw new Error('TimeBasedReply sync already in progress');
+      return {
+        status: 'skipped',
+        uploaded: 0,
+        downloaded: 0,
+        conflicts: 0,
+        errors: []
+      };
     }
 
     // Check if cloud sync is enabled
@@ -47,6 +54,7 @@ class TimeBasedReplySyncManager {
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping timeBasedReply sync');
       return {
+        status: 'skipped',
         uploaded: 0,
         downloaded: 0,
         conflicts: 0,
@@ -57,6 +65,7 @@ class TimeBasedReplySyncManager {
     this.issyncing = true;
     debugLogger.log('timeBasedReplySyncManager performSync');
     const result: TimeBasedReplySyncResult = {
+      status: 'failed',
       uploaded: 0,
       downloaded: 0,
       conflicts: 0,
@@ -102,7 +111,7 @@ class TimeBasedReplySyncManager {
           message: t('uploadingChanges') + ' (' + toUpload.length + ' items)'
         });
 
-        result.uploaded = await this.uploadTimeBasedReplies(toUpload, options);
+        result.uploaded = await this.uploadTimeBasedReplies(toUpload, options, result.errors);
       }
 
       // 5. 下载远程变更
@@ -114,7 +123,7 @@ class TimeBasedReplySyncManager {
           message: t('downloadingChanges') + ' (' + toDownload.length + ' items)'
         });
 
-        result.downloaded = await this.downloadTimeBasedReplies(toDownload, options);
+        result.downloaded = await this.downloadTimeBasedReplies(toDownload, options, result.errors);
       }
 
       // 6. 处理冲突
@@ -126,7 +135,12 @@ class TimeBasedReplySyncManager {
           message: t('resolvingConflicts') + ' (' + conflicts.length + ' conflicts)'
         });
 
-        result.conflicts = await this.resolveConflicts(conflicts, options);
+        result.conflicts = await this.resolveConflicts(conflicts, options, result.errors);
+      }
+
+      if (result.errors.length > 0) {
+        result.status = 'failed';
+        return result;
       }
 
       options.onProgress?.({
@@ -136,12 +150,15 @@ class TimeBasedReplySyncManager {
         message: t('syncCompleted')
       });
 
+      result.status = 'succeeded';
       return result;
 
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown sync error';
+      debugLogger.warn('TimeBasedReply sync failed:', error);
       result.errors.push(errorMessage);
-      throw error;
+      result.status = 'failed';
+      return result;
     } finally {
       this.issyncing = false;
     }
@@ -228,7 +245,7 @@ class TimeBasedReplySyncManager {
   /**
    * 上传本地变更到远程
    */
-  private async uploadTimeBasedReplies(replies: DbTimeBasedReply[], options: TimeBasedReplySyncOptions): Promise<number> {
+  private async uploadTimeBasedReplies(replies: DbTimeBasedReply[], options: TimeBasedReplySyncOptions, errors: string[] = []): Promise<number> {
     const batchSize = options.batchSize || 10;
     let uploadedCount = 0;
 
@@ -276,6 +293,7 @@ class TimeBasedReplySyncManager {
 
       } catch (error) {
         debugLogger.error(`Failed to upload time-based reply batch starting at ${i}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to upload time-based reply batch');
         // 继续处理其他批次
       }
     }
@@ -286,7 +304,7 @@ class TimeBasedReplySyncManager {
   /**
    * 下载远程变更到本地
    */
-  private async downloadTimeBasedReplies(replies: DbTimeBasedReply[], options: TimeBasedReplySyncOptions): Promise<number> {
+  private async downloadTimeBasedReplies(replies: DbTimeBasedReply[], options: TimeBasedReplySyncOptions, errors: string[] = []): Promise<number> {
     let downloadedCount = 0;
 
     for (const reply of replies) {
@@ -333,6 +351,7 @@ class TimeBasedReplySyncManager {
 
       } catch (error) {
         debugLogger.error(`Failed to download time-based reply ${reply.id}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to download time-based reply');
       }
     }
 
@@ -342,7 +361,7 @@ class TimeBasedReplySyncManager {
   /**
    * 解决冲突
    */
-  private async resolveConflicts(conflicts: TimeBasedReplyConflict[], _options: TimeBasedReplySyncOptions): Promise<number> {
+  private async resolveConflicts(conflicts: TimeBasedReplyConflict[], _options: TimeBasedReplySyncOptions, errors: string[] = []): Promise<number> {
     let resolvedCount = 0;
 
     for (const conflict of conflicts) {
@@ -374,6 +393,7 @@ class TimeBasedReplySyncManager {
 
       } catch (error) {
         debugLogger.error(`Failed to resolve conflict for time-based reply ${conflict.replyId}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to resolve time-based reply conflict');
       }
     }
 

@@ -4,6 +4,7 @@ import type { DbMessage } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 // const LAST_SYNC_KEY = 'cloudMessagesLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -67,17 +68,17 @@ class MessageSyncManager {
   /**
    * 执行完整的双向同步 - 与其他同步管理器保持一致的接口
    */
-  async syncAll() {
+  async syncAll(): Promise<ModuleSyncResult> {
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping todo sync');
-      return;
+      return { status: 'skipped' };
     }
     return this.performSync();
   }
 
-  async performSync() {
-    if (this.syncing) return;
+  async performSync(): Promise<ModuleSyncResult> {
+    if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
     try {
       const lastSyncIso = await this.getLastSync();
@@ -87,8 +88,10 @@ class MessageSyncManager {
       await this.pullChanges(lastSync);
 
       await this.setLastSync(new Date().toISOString());
+      return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Message sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }

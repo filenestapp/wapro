@@ -2,8 +2,9 @@ import type { DbSetting } from '../../types/whatsapp';
 import { dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
+import type { ModuleSyncResult } from '../appStartupManager';
 
-export interface SettingsSyncResult {
+export interface SettingsSyncResult extends ModuleSyncResult {
   uploaded: number;
   downloaded: number;
   conflicts: number;
@@ -162,7 +163,8 @@ export async function syncUserSettings(): Promise<SettingsSyncResult> {
     })));
   }
 
-  const result = {
+  const result: SettingsSyncResult = {
+    status: 'succeeded',
     uploaded,
     downloaded: plan.toDownload.length,
     conflicts: plan.conflicts,

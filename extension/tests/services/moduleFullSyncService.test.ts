@@ -73,6 +73,20 @@ import {
 describe('moduleFullSyncService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.resetModuleSyncTime.mockResolvedValue(undefined)
+    mocks.contactSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.messageSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.todoSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.knowledgeSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.campaignSyncAll.mockResolvedValue({ status: 'succeeded', uploaded: 0, downloaded: 0, conflicts: 0, errors: [] })
+    mocks.customTagSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.actionSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.mediaSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.aiAnalysisReportSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.aiPromptSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.pluginSyncAll.mockResolvedValue({ status: 'succeeded' })
+    mocks.chatListPerformSync.mockResolvedValue({ status: 'succeeded' })
+    mocks.callLogSyncAll.mockResolvedValue({ status: 'succeeded' })
   })
 
   it('resets the module sync time before running the module sync handler', async () => {
@@ -98,5 +112,50 @@ describe('moduleFullSyncService', () => {
     await runModuleFullSync(module)
 
     expect(mocks.callLogSyncAll).toHaveBeenCalledOnce()
+  })
+
+  it('resolves when a module sync returns succeeded', async () => {
+    const module = { key: 'campaigns', name: 'Campaigns', storageKey: 'campaign_last_sync_time' }
+
+    await expect(runModuleFullSync(module)).resolves.toBeUndefined()
+    expect(mocks.resetModuleSyncTime).toHaveBeenCalledWith(module)
+    expect(mocks.campaignSyncAll).toHaveBeenCalledOnce()
+  })
+
+  it('rejects with a generic error without raw error text when a module sync returns failed', async () => {
+    const campaignModule = { key: 'campaigns', name: 'Campaigns', storageKey: 'campaign_last_sync_time' }
+    mocks.campaignSyncAll.mockResolvedValueOnce({
+      status: 'failed',
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+      errors: ['raw backend failure 503'],
+    })
+
+    const campaignError = await runModuleFullSync(campaignModule).catch((error) => error)
+    expect(campaignError).toBeInstanceOf(Error)
+    expect(campaignError.message).toBe('Module full sync failed: campaigns')
+    expect(campaignError.message).not.toContain('raw backend failure 503')
+
+    const messageModule = { key: 'messages', name: 'Message Templates', storageKey: 'cloudMessagesLastSync' }
+    mocks.messageSyncAll.mockResolvedValueOnce({ status: 'failed' })
+    await expect(runModuleFullSync(messageModule)).rejects.toThrow('Module full sync failed: messages')
+  })
+
+  it('rejects with a generic error when a module sync returns skipped', async () => {
+    const campaignModule = { key: 'campaigns', name: 'Campaigns', storageKey: 'campaign_last_sync_time' }
+    mocks.campaignSyncAll.mockResolvedValueOnce({
+      status: 'skipped',
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+      errors: [],
+    })
+
+    await expect(runModuleFullSync(campaignModule)).rejects.toThrow('Module full sync failed: campaigns')
+
+    const contactModule = { key: 'contacts', name: 'Contacts', storageKey: 'cloudContactsLastSync' }
+    mocks.contactSyncAll.mockResolvedValueOnce({ status: 'skipped' })
+    await expect(runModuleFullSync(contactModule)).rejects.toThrow('Module full sync failed: contacts')
   })
 })

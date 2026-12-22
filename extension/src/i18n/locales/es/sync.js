@@ -111,6 +111,7 @@ export default {
     confirmManualSyncMessage: '¿Está seguro de que desea activar una sincronización manual ahora? Esto sincronizará todos los datos con el servidor en la nube.',
     syncNow: 'Sincronizar Ahora',
     manualSyncSuccess: 'Sincronización manual completada exitosamente',
+    manualSyncPartial: 'La sincronización manual se completó parcialmente. Algunos módulos no se sincronizaron: {modules}',
     manualSyncFailed: 'Sincronización manual fallida. Inténtelo nuevamente.',
     manualSyncError: 'Ocurrió un error durante la sincronización manual',
     totalModules: 'Total de Módulos',
@@ -129,6 +130,10 @@ export default {
     syncModuleAiAnalysisReports: 'Informes de IA',
     syncModuleAiPrompts: 'Prompt de IA',
     syncModulePlugins: 'Plugins',
+    syncModuleCallLogs: 'Registro de Llamadas',
+    syncModuleChatList: 'Mensajes de Chat',
+    syncModuleTimeBasedReplies: 'Respuestas Programadas',
+    syncModuleSettings: 'Configuración',
 
 
   // Cloud Sync Toggle

@@ -6,6 +6,7 @@ import { getDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import { mapRawCallLog } from '../callLogMapper';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 // const LAST_SYNC_KEY = 'cloudCallLogsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -76,40 +77,46 @@ class CallLogSyncManager {
     }
   }
 
-  async syncAll() {
+  async syncAll(options?: { advanceLastSync?: boolean }): Promise<ModuleSyncResult> {
     const enabled = await isCloudSyncEnabled();
-    if (!enabled) return;
-    return this.performSync();
+    if (!enabled) return { status: 'skipped' };
+    return this.performSync(options);
   }
 
-  async syncRecentFromDevice(count = RECENT_CALL_LOG_SYNC_COUNT) {
+  async syncRecentFromDevice(count = RECENT_CALL_LOG_SYNC_COUNT): Promise<ModuleSyncResult> {
     const enabled = await isCloudSyncEnabled();
     if (!enabled) {
       debugLogger.log('Cloud sync is disabled, skipping recent call log sync');
-      return;
+      return { status: 'skipped' };
     }
     if (this.syncing) {
       debugLogger.log('CallLogSyncManager: sync already in progress, skipping recent call log sync');
-      return;
+      return { status: 'skipped' };
+    }
+    if (!this.deviceLogFetcher) {
+      debugLogger.warn('CallLogSyncManager: no device call log fetcher configured');
+      return { status: 'skipped' };
     }
 
+    let deviceSyncFailed = false;
     this.syncing = true;
     try {
       const recentCount = Math.max(1, Math.min(50, Number(count) || RECENT_CALL_LOG_SYNC_COUNT));
-      if (!this.deviceLogFetcher) {
-        debugLogger.warn('CallLogSyncManager: no device call log fetcher configured');
-        return;
-      }
       debugLogger.log(`CallLogSyncManager: syncing recent ${recentCount} call logs from device`);
       const rawLogs = await this.deviceLogFetcher(recentCount);
       await this.syncRawLogs(rawLogs);
     } catch (error) {
+      deviceSyncFailed = true;
       debugLogger.warn('CallLogSyncManager: recent device call log sync failed:', error);
     } finally {
       this.syncing = false;
     }
 
-    await this.syncAll();
+    const cloudResult = await this.syncAll(deviceSyncFailed ? { advanceLastSync: false } : undefined);
+    if (deviceSyncFailed || cloudResult.status === 'failed') {
+      return { status: 'failed' };
+    }
+    return cloudResult;
   }
 
   async syncRawLogs(rawLogs: any[]) {
@@ -128,8 +135,8 @@ class CallLogSyncManager {
     return getDataProvider().callLogs.bulkUpsert(normalized);
   }
 
-  async performSync() {
-    if (this.syncing) return;
+  async performSync(options: { advanceLastSync?: boolean } = {}): Promise<ModuleSyncResult> {
+    if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
     try {
       const lastSyncIso = await this.getLastSync();
@@ -138,9 +145,13 @@ class CallLogSyncManager {
       await this.pushChanges(lastSync);
       await this.pullChanges(lastSync);
 
-      await this.setLastSync(new Date().toISOString());
+      if (options.advanceLastSync !== false) {
+        await this.setLastSync(new Date().toISOString());
+      }
+      return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Call log sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }

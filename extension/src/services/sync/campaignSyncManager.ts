@@ -7,6 +7,7 @@ import { getDataProvider } from '../dataProvider';
 import { localDataProvider } from '../dataProviders/localProvider';
 import { settingService } from '../settingService';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 export interface CampaignSyncOptions {
   batchSize?: number;
@@ -20,7 +21,7 @@ export interface CampaignSyncProgress {
   message: string;
 }
 
-export interface CampaignSyncResult {
+export interface CampaignSyncResult extends ModuleSyncResult {
   uploaded: number;
   downloaded: number;
   conflicts: number;
@@ -81,11 +82,18 @@ class CampaignSyncManager {
    */
   async performSync(options: CampaignSyncOptions = {}): Promise<CampaignSyncResult> {
     if (this.issyncing) {
-      throw new Error('Campaign sync already in progress');
+      return {
+        status: 'skipped',
+        uploaded: 0,
+        downloaded: 0,
+        conflicts: 0,
+        errors: []
+      };
     }
 
     this.issyncing = true;
     const result: CampaignSyncResult = {
+      status: 'failed',
       uploaded: 0,
       downloaded: 0,
       conflicts: 0,
@@ -133,7 +141,7 @@ class CampaignSyncManager {
           message: t('uploadingChanges') + ' (' + toUpload.length + ' campaigns)'
         });
 
-        result.uploaded = await this.uploadCampaigns(toUpload, options);
+        result.uploaded = await this.uploadCampaigns(toUpload, options, result.errors);
       }
 
       // 5. 下载远程新增/修改的campaigns
@@ -145,7 +153,7 @@ class CampaignSyncManager {
           message: t('downloadingChanges') + ' (' + toDownload.length + ' campaigns)'
         });
 
-        result.downloaded = await this.downloadCampaigns(toDownload, options);
+        result.downloaded = await this.downloadCampaigns(toDownload, options, result.errors);
       }
 
       // 6. 处理冲突
@@ -157,7 +165,12 @@ class CampaignSyncManager {
           message: t('resolvingConflicts') + ' (' + conflicts.length + ' conflicts)'
         });
 
-        result.conflicts = await this.resolveConflicts(conflicts, options);
+        result.conflicts = await this.resolveConflicts(conflicts, options, result.errors);
+      }
+
+      if (result.errors.length > 0) {
+        result.status = 'failed';
+        return result;
       }
 
       options.onProgress?.({
@@ -169,13 +182,16 @@ class CampaignSyncManager {
 
       // 更新最后同步时间
       await this.setLastSyncTime(syncStartTime);
+      result.status = 'succeeded';
 
       return result;
 
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown sync error';
+      debugLogger.warn('Campaign sync failed:', error);
       result.errors.push(errorMessage);
-      throw error;
+      result.status = 'failed';
+      return result;
     } finally {
       this.issyncing = false;
     }
@@ -202,7 +218,7 @@ class CampaignSyncManager {
       });
     } catch (error) {
       debugLogger.error('Failed to fetch local campaigns:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -219,7 +235,7 @@ class CampaignSyncManager {
       return response.data?.campaigns || [];
     } catch (error) {
       debugLogger.error('Failed to fetch remote campaigns:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -294,7 +310,7 @@ class CampaignSyncManager {
   /**
    * 上传campaigns到云端
    */
-  private async uploadCampaigns(campaigns: DbCampaign[], options: CampaignSyncOptions): Promise<number> {
+  private async uploadCampaigns(campaigns: DbCampaign[], options: CampaignSyncOptions, errors: string[] = []): Promise<number> {
     const batchSize = options.batchSize || 10;
     let uploadedCount = 0;
 
@@ -340,6 +356,7 @@ class CampaignSyncManager {
 
       } catch (error) {
         debugLogger.error(`Failed to upload campaign batch starting at ${i}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to upload campaign batch');
         // 继续处理其他批次
       }
     }
@@ -350,7 +367,7 @@ class CampaignSyncManager {
   /**
    * 从云端下载campaigns - 只更新本地数据库
    */
-  private async downloadCampaigns(campaigns: DbCampaign[], options: CampaignSyncOptions): Promise<number> {
+  private async downloadCampaigns(campaigns: DbCampaign[], options: CampaignSyncOptions, errors: string[] = []): Promise<number> {
     let downloadedCount = 0;
 
     for (const campaign of campaigns) {
@@ -389,6 +406,7 @@ class CampaignSyncManager {
 
         } catch (error) {
           debugLogger.error(`Failed to download campaign ${campaign.id}:`, error);
+          errors.push(error instanceof Error ? error.message : 'Failed to download campaign');
         }
       }
     }
@@ -399,7 +417,7 @@ class CampaignSyncManager {
   /**
    * 解决冲突
    */
-  private async resolveConflicts(conflicts: CampaignConflict[], _options: CampaignSyncOptions): Promise<number> {
+  private async resolveConflicts(conflicts: CampaignConflict[], _options: CampaignSyncOptions, errors: string[] = []): Promise<number> {
     let resolvedCount = 0;
 
     for (const conflict of conflicts) {
@@ -425,6 +443,7 @@ class CampaignSyncManager {
 
       } catch (error) {
         debugLogger.error(`Failed to resolve conflict for campaign ${conflict.campaignId}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to resolve campaign conflict');
       }
     }
 

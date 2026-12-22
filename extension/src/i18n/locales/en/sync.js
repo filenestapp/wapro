@@ -111,6 +111,7 @@ export default {
     confirmManualSyncMessage: 'Are you sure you want to trigger a manual sync now? This will sync all data with the cloud server.',
     syncNow: 'Sync Now',
     manualSyncSuccess: 'Manual sync completed successfully',
+    manualSyncPartial: 'Manual sync partially completed. Some modules were not synced: {modules}',
     manualSyncFailed: 'Manual sync failed. Please try again.',
     manualSyncError: 'An error occurred during manual sync',
     fullSync: 'Full Sync',
@@ -135,6 +136,8 @@ export default {
     syncModulePlugins: 'Plugins',
     syncModuleCallLogs: 'Call Logs',
     syncModuleChatList: 'Chat Messages',
+    syncModuleTimeBasedReplies: 'Time-Based Replies',
+    syncModuleSettings: 'Settings',
 
 
   // Cloud Sync Toggle

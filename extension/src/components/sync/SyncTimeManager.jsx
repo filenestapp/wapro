@@ -21,7 +21,7 @@ import Toast from '../ui/Toast';
 
 const SyncTimeManager = () => {
   const { t } = useTranslation();
-  const { toasts, success, error: showError } = useToast();
+  const { toasts, success, error: showError, warning } = useToast();
   const [syncTimes, setSyncTimes] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -154,15 +154,33 @@ const SyncTimeManager = () => {
     setSyncing(true);
 
     try {
-      // Trigger sync using appStartupManager; report success only when a sync ran.
-      const ran = await appStartupManager.triggerSync();
-      if (!ran) {
-        showError(t('error') || 'Error', t('manualSyncError') || 'An error occurred during manual sync');
+      const result = await appStartupManager.triggerSyncWithResult();
+      if (result?.sessionChanged && authService.isAuthenticated()) {
+        showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
+        return;
+      }
+      if (!result?.ran || result.outcome === 'failed' || result.outcome === 'not_run') {
+        if (result?.ran) {
+          await loadSyncTimes();
+        }
+        showError(t('error') || 'Error', t('manualSyncFailed') || 'Manual sync failed. Please try again.');
         return;
       }
 
       // Reload sync times to show updated data
       await loadSyncTimes();
+
+      if (result.outcome === 'partial') {
+        const incompleteModuleKeys = Array.isArray(result.modules) && result.modules.length > 0
+          ? result.modules.filter((item) => item.status !== 'succeeded').map((item) => item.module)
+          : [...(result.failedModules || []), ...(result.skippedModules || [])];
+        const moduleList = incompleteModuleKeys.map(getModuleNameByKey).join(', ');
+        warning(
+          t('warning') || 'Warning',
+          t('manualSyncPartial', { modules: moduleList }) || `Manual sync partially completed. Some modules were not synced: ${moduleList}`
+        );
+        return;
+      }
 
       // Show success toast
       success(t('success') || 'Success', t('manualSyncSuccess') || 'Manual sync completed successfully');
@@ -236,6 +254,16 @@ const SyncTimeManager = () => {
     const translationKey = `syncModule${module.key.charAt(0).toUpperCase() + module.key.slice(1)}`;
     const translated = t(translationKey);
     return translated !== translationKey ? translated : module.name;
+  };
+
+  const getModuleNameByKey = (moduleKey) => {
+    const existing = SYNC_MODULES.find((item) => item.key === moduleKey);
+    if (existing) {
+      return getModuleName(existing);
+    }
+    const translationKey = `syncModule${moduleKey.charAt(0).toUpperCase() + moduleKey.slice(1)}`;
+    const translated = t(translationKey);
+    return translated !== translationKey ? translated : moduleKey;
   };
 
   if (loading) {
