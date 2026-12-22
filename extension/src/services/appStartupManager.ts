@@ -1,5 +1,5 @@
 import { StaleSignInError, authService } from './authService';
-import { billingService } from './billingService';
+import { rereadPlan } from './billingService';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
 import { apiClient } from './apiClient';
@@ -255,9 +255,9 @@ class AppStartupManager {
     const generation = authService.getSessionGeneration();
     const isAuthenticated = authService.isAuthenticated();
     const cloudSyncEnabled = isAuthenticated && (await isCloudSyncTurnedOn());
-    // Refresh subscription snapshot & 24h entitlement lease. Sync waits for it, because the plan
-    // may have ended since the last run.
-    const planRefresh = billingService.getSubscription().catch(() => null);
+    // Refresh subscription snapshot & 24h entitlement lease. Sync waits a few seconds for it,
+    // because the plan may have ended since the last run.
+    const planRefresh = rereadPlan();
     if (cloudSyncEnabled) await planRefresh;
     if (generation !== authService.getSessionGeneration() || this.sessionChangedSinceStartup) return;
     debugLogger.log(`AppStartupManager: Cloud sync is ${cloudSyncEnabled ? 'enabled' : 'disabled'} (authenticated=${isAuthenticated})`);
@@ -1201,9 +1201,10 @@ class AppStartupManager {
       return;
     }
 
-    // The plan may have ended since the last run. Read it before anything is sent.
+    // The plan may have ended since the last run. Ask before anything is sent, but do
+    // not hold up startup when the answer is slow.
     const generation = authService.getSessionGeneration();
-    await billingService.getSubscription().catch(() => null);
+    await rereadPlan();
     if (!this.isCurrentSession(generation)) return;
 
     try {

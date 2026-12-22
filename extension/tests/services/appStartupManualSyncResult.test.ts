@@ -25,7 +25,7 @@ vi.mock('../../src/services/sync/settingsSyncManager', async (importOriginal) =>
 
 import { appStartupManager, type SyncModuleKey } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
-import { billingService } from '../../src/services/billingService';
+import { PLAN_READ_WAIT_MS, billingService } from '../../src/services/billingService';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { messageSyncManager } from '../../src/services/sync/messageSyncManager';
@@ -364,5 +364,32 @@ describe('appStartupManager manual and automatic sync results', () => {
     await manager.rebuildSyncQueue();
 
     expect(order).toEqual(['plan', 'queue']);
+  });
+
+  it('starts although the plan request stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(billingService, 'getSubscription').mockReturnValue(new Promise(() => {}));
+      const queue = vi.spyOn(syncQueue, 'rebuildOperationsFromDatabase').mockResolvedValue(undefined);
+      const spies = stubAllModuleSyncs('succeeded');
+      vi.spyOn(manager, 'syncPublicConfig').mockResolvedValue(true);
+      vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
+      vi.spyOn(manager, 'startPermissionsMonitoring').mockImplementation(() => {});
+      vi.spyOn(manager, 'startNetworkMonitoring').mockImplementation(() => {});
+      const workflows = vi.spyOn(workflowSchedulerService, 'start').mockResolvedValue(undefined);
+
+      const starting = manager.rebuildSyncQueue().then(() => manager.handleOnlineInitialization());
+      await vi.advanceTimersByTimeAsync(PLAN_READ_WAIT_MS - 1);
+      expect(queue).not.toHaveBeenCalled();
+      expect(spies.contacts).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(PLAN_READ_WAIT_MS + 1);
+      await starting;
+
+      expect(queue).toHaveBeenCalledTimes(1);
+      expect(spies.contacts).toHaveBeenCalledTimes(1);
+      expect(workflows).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

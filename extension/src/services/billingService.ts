@@ -167,6 +167,20 @@ export function planAllowsCloudWrite(operationType: string, entityType: string):
   return planAllowsCloudSync() || (operationType === 'delete' && entityType !== 'plugin');
 }
 
+/** How long a caller waits for the plan before it goes on with the last known one. */
+export const PLAN_READ_WAIT_MS = 5000;
+
+/**
+ * Reads the plan again without holding up the caller for long. It never rejects. A slow answer
+ * still updates the snapshot when it arrives.
+ */
+export async function rereadPlan(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<void>((resolve) => { timer = setTimeout(resolve, PLAN_READ_WAIT_MS); });
+  await Promise.race([billingService.getSubscription().then(() => undefined, () => undefined), limit]);
+  clearTimeout(timer);
+}
+
 /** The plan is unknown until the account email is verified, so its waiting changes are kept. */
 export function isAccountEmailUnverified(): boolean {
   return getCachedSubscriptionSnapshot()?.emailVerificationRequired === true;
@@ -180,7 +194,7 @@ export async function isCloudSyncRefusal(error: unknown): Promise<boolean> {
   if (!(error instanceof APIError) || error.code !== 'UPGRADE_REQUIRED' || error.data?.feature !== 'cloud_sync') {
     return false;
   }
-  await billingService.getSubscription().catch(() => null);
+  await rereadPlan();
   return true;
 }
 
