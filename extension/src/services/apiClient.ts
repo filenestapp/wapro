@@ -162,6 +162,13 @@ const AI_ERROR_TEXTS = [
   'AI service server error',
   'AI service network error',
 ];
+/** The server sends a heartbeat every 10 seconds, so this much silence means a dead connection. */
+const STREAM_IDLE_TIMEOUT_MS = 60 * 1000;
+
+/** The connection ended or went silent before the server said that the answer is complete. */
+const streamInterrupted = () =>
+  Object.assign(new Error('The stream ended before it was complete'), { code: 'STREAM_INTERRUPTED' });
+
 const LEGACY_AI_ERROR_CHUNK = /^event:error\ndata:\{"message":".*","type":"[A-Z_]+"\}\n\n$/s;
 
 class APIClient {
@@ -957,6 +964,10 @@ class APIClient {
           // Keep the gate's structured code (contract §4.1.2) before failing the stream.
           return response.json().catch(() => null).then((body) => {
             notifyIfEmailVerificationRequired(body?.code);
+            if (isPaywallErrorCode(body?.code)) {
+              const { feature, remaining, limit } = body;
+              throw new APIError(body.message || 'Request failed', response.status, body.code, { feature, remaining, limit }, false);
+            }
             throw new Error(`HTTP error! status: ${response.status}`);
           });
         }
@@ -970,18 +981,20 @@ class APIClient {
 
         const readStream = async () => {
           let buffer = '';
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          const readNext = () => Promise.race([
+            reader.read(),
+            new Promise<never>((_, giveUp) => {
+              idleTimer = setTimeout(() => giveUp(streamInterrupted()), STREAM_IDLE_TIMEOUT_MS);
+            }),
+          ]).finally(() => clearTimeout(idleTimer));
 
           try {
             while (true) {
-              const { done, value } = await reader.read();
+              const { done, value } = await readNext();
 
-              if (done) {
-                logSuccess(response.status);
-                clearTimeout(timeoutId);
-                callbacks.onEnd?.();
-                resolve();
-                break;
-              }
+              // A complete answer ends with an "end" event, which returns below.
+              if (done) throw streamInterrupted();
 
               const chunk = decoder.decode(value, { stream: true });
               buffer += chunk;
@@ -1043,29 +1056,16 @@ class APIClient {
             }
           } catch (error) {
             logFailure(error);
-            const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-
-            // Handle QUIC protocol errors
-            if (errorMessage.includes('ERR_QUIC_PROTOCOL_ERROR') ||
-                errorMessage.includes('ERR_QUIC') ||
-                errorMessage.includes('QUIC_PROTOCOL_ERROR')) {
-              debugLogger.error('[APIClient] QUIC protocol error in SSE stream:', errorMessage);
-              callbacks.onError?.('Network protocol error (QUIC). Please check your connection or try again.');
-              reject(new Error('Network protocol error (QUIC)'));
-              return;
+            debugLogger.error('[APIClient] SSE stream interrupted:', getSafeErrorDetails(error));
+            const interrupted = streamInterrupted();
+            // Reject first: a callback that throws must not leave the caller waiting.
+            reject(interrupted);
+            controller.abort();
+            try {
+              callbacks.onError?.(interrupted.message);
+            } catch {
+              // The caller already has the error.
             }
-
-            // Handle other network errors
-            if (errorMessage.includes('ERR_') || errorMessage.includes('net::')) {
-              debugLogger.error('[APIClient] Network error in SSE stream:', errorMessage);
-              callbacks.onError?.(`Network error: ${errorMessage}`);
-              reject(new Error(`Network error: ${errorMessage}`));
-              return;
-            }
-
-            debugLogger.error('Stream reading error:', error);
-            callbacks.onError?.(errorMessage);
-            reject(error);
           }
         };
 

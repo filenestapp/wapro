@@ -13,6 +13,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -29,6 +30,9 @@ func NewAIAnalysisHandler(service services.AIAnalysisService, translator *i18n.M
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
 }
+
+// analysisStreamLimit is how long a report may stream, well beyond APP_WRITE_TIMEOUT.
+const analysisStreamLimit = 10 * time.Minute
 
 type AnalyzeRequest struct {
 	Contacts      []services.ContactInfo `json:"contacts" binding:"required"`
@@ -166,6 +170,9 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 		response.BadRequestError(c, "at least one message is required")
 		return
 	}
+
+	// Without this the server closes the connection after APP_WRITE_TIMEOUT, in the middle of the report.
+	middleware.ExtendRequestDeadline(c, analysisStreamLimit)
 
 	// Set headers for SSE
 	c.Header("Content-Type", "text/event-stream")

@@ -3,6 +3,7 @@ import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
 import { aiChatService } from '../../../services/aiChatService';
 import { hybridDataProvider } from '../../../services/dataProviders/hybridProvider';
+import { isPaywallErrorCode } from '../../../services/apiClient';
 import DEFAULT_PROMPTS from '../utils/defaultPrompts';
 
 const INITIAL_PROMPT_FORM = {
@@ -28,7 +29,6 @@ export const useAIAnalysis = (t) => {
   const [currentAnalysis, setCurrentAnalysis] = useState(null);
   const [streamingContent, setStreamingContent] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
-  const [useStreaming, setUseStreaming] = useState(true);
   const streamingContainerRef = useRef(null);
   const streamUpdateRef = useRef(null);
   const [toast, setToast] = useState({
@@ -329,6 +329,16 @@ export const useAIAnalysis = (t) => {
     setIsStreaming(false);
     setCurrentAnalysis({ status: 'processing', progress: 0 });
 
+    let fullMarkdownContent = '';
+    let buildResult = null;
+    let received = false;
+    // The part of a report that did arrive stays on the page, marked, and is never saved.
+    const showIncomplete = () => {
+      if (received || !buildResult || !fullMarkdownContent.trim()) return false;
+      setAnalysisResults([{ ...buildResult(), status: 'incomplete', createdAt: new Date().toISOString() }]);
+      return true;
+    };
+
     try {
       const contactIds = filteredContacts.map(contact => contact.id);
       setCurrentAnalysis({ status: 'analyzing', progress: 25 });
@@ -363,34 +373,7 @@ export const useAIAnalysis = (t) => {
 
       setCurrentAnalysis({ status: 'analyzing', progress: 75 });
 
-      let fullMarkdownContent = '';
-
-      if (useStreaming) {
-        // No automatic retry: every request uses AI credits, also when it fails.
-        await aiChatService.analyzeConversations(analysisRequest, {
-          onStart: () => {
-            setCurrentAnalysis({ status: 'analyzing', progress: 80 });
-            setIsStreaming(true);
-            setStreamingContent('');
-          },
-          onChunk: (chunk) => {
-            fullMarkdownContent += chunk;
-            setStreamingContent(fullMarkdownContent);
-            setCurrentAnalysis({ status: 'analyzing', progress: 85 });
-          },
-          onEnd: () => {
-            setCurrentAnalysis({ status: 'analyzing', progress: 95 });
-            setIsStreaming(false);
-            setStreamingContent(fullMarkdownContent);
-          }
-        });
-      } else {
-        const result = await aiChatService.analyzeConversations(analysisRequest);
-        fullMarkdownContent = result?.markdownContent || result?.analysis || '';
-        setStreamingContent(fullMarkdownContent);
-      }
-
-      const result = {
+      buildResult = () => ({
         title: `${t('aiAnalysis')} - ${prompt.name}`,
         description: `${t('analyzed')} ${filteredContacts.length} ${t('contacts')}, ${analysisRequest.messageCount} ${t('messages')}`,
         promptId: prompt.id,
@@ -427,7 +410,29 @@ export const useAIAnalysis = (t) => {
           };
         }),
         status: 'completed'
-      };
+      });
+
+      // No automatic retry: every request uses AI credits, also when it fails.
+      await aiChatService.analyzeConversations(analysisRequest, {
+        onStart: () => {
+          setCurrentAnalysis({ status: 'analyzing', progress: 80 });
+          setIsStreaming(true);
+          setStreamingContent('');
+        },
+        onChunk: (chunk) => {
+          fullMarkdownContent += chunk;
+          setStreamingContent(fullMarkdownContent);
+          setCurrentAnalysis({ status: 'analyzing', progress: 85 });
+        },
+        onEnd: () => {
+          setCurrentAnalysis({ status: 'analyzing', progress: 95 });
+          setIsStreaming(false);
+          setStreamingContent(fullMarkdownContent);
+        }
+      });
+
+      received = true;
+      const result = buildResult();
       debugLogger.log('[AI REPORT]', result);
       await hybridDataProvider.aiAnalysisReports.create(result);
 
@@ -451,22 +456,29 @@ export const useAIAnalysis = (t) => {
       setStreamingContent('');
       setIsStreaming(false);
 
+      const keptPart = showIncomplete();
+      // The upgrade dialog is already open and explains the limit.
+      if (isPaywallErrorCode(error.code)) return;
+
       let errorMessage = t('analysisFailed') || 'Analysis failed';
       let errorDetails = error.message || 'Unknown error occurred';
 
-      if (error.message.includes('timeout') || error.message.includes('timed out')) {
+      if (error.code === 'STREAM_INTERRUPTED' || keptPart) {
+        errorMessage = t('analysisInterrupted');
+        errorDetails = t(keptPart ? 'analysisInterruptedPartMessage' : 'analysisInterruptedMessage');
+      } else if (error.message.includes('timeout') || error.message.includes('timed out')) {
         errorMessage = t('analysisTimeout') || 'Analysis Timeout';
         errorDetails = t('analysisTimeoutMessage') || 'The analysis request timed out. Please try again with fewer contacts or messages.';
       } else if (error.message.includes('network') || error.message.includes('fetch') || error.message.includes('ERR_NETWORK')) {
         errorMessage = t('networkError') || 'Network Error';
         errorDetails = t('networkErrorMessage') || 'Unable to connect to the AI service. Please check your internet connection and try again.';
-      } else if (error.message.includes('rate limit') || error.message.includes('429')) {
+      } else if (error.status === 429 || error.message.includes('rate limit') || error.message.includes('429')) {
         errorMessage = t('rateLimitError') || 'Rate Limit Exceeded';
         errorDetails = t('rateLimitErrorMessage') || 'Too many requests. Please wait a moment and try again.';
       } else if (error.message.includes('API key') || error.message.includes('authentication') || error.message.includes('401')) {
         errorMessage = t('authError') || 'Authentication Error';
         errorDetails = t('authErrorMessage') || 'Unable to authenticate with the AI service. Please check your API configuration.';
-      } else if (error.message.includes('server error') || error.message.includes('500') || error.message.includes('502') || error.message.includes('503')) {
+      } else if (error.status >= 500 || error.message.includes('server error') || error.message.includes('500') || error.message.includes('502') || error.message.includes('503')) {
         errorMessage = t('serverError') || 'Server Error';
         errorDetails = t('serverErrorMessage') || 'The AI service is temporarily unavailable. Please try again later.';
       } else if (error.message.includes('No messages found') || error.message.includes('No data')) {
@@ -529,8 +541,6 @@ export const useAIAnalysis = (t) => {
     currentAnalysis,
     streamingContent,
     isStreaming,
-    useStreaming,
-    setUseStreaming,
     streamingContainerRef,
     toast,
     closeToast,
