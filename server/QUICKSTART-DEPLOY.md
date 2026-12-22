@@ -1,6 +1,6 @@
 # 快速部署指南
 
-> 部署脚本现在位于仓库的 `deployment` 目录，用法见 `../deployment/README.md`。本文提到的 `./deploy.sh`、`./scripts/deploy-helper.sh`、`./scripts/setup-server.sh` 和 `make deploy-*` 在 `server` 目录下已不可用。
+> 本文的 `./deploy.sh` 都在仓库的 `deployment` 目录下执行，完整用法见 `../deployment/README.md`。
 
 ## 一、首次部署
 
@@ -11,23 +11,44 @@
 ssh-copy-id user@your-server.com
 
 # 1.2 复制并编辑配置文件
-cp deploy.config.example deploy.config
-nano deploy.config
+cd deployment
+cp config/deploy.config.example config/deploy.config
+nano config/deploy.config
 ```
 
 ### 2. 设置远程服务器
 
-```bash
-# 自动设置远程服务器环境
-./scripts/setup-server.sh -h user@your-server.com -d /opt/wa-plus-server
+仓库没有自动设置脚本，请在服务器上用 root 手动完成（以 Linux AMD64 为例）。部署用的 SSH 用户要能写入安装目录、执行 `chown` 并通过 `sudo` 重启服务，通常是 root。
 
-# 这个脚本会：
-# - 创建安装目录
-# - 配置服务用户
-# - 安装 systemd 服务
-# - 配置日志轮转
-# - 配置防火墙（可选）
+```bash
+useradd --system --shell /usr/sbin/nologin wapro
+mkdir -p /opt/wa-plus-server/build
+chown wapro:wapro /opt/wa-plus-server/build
+
+# 服务从工作目录读取 .env，变量见第八节
+nano /opt/wa-plus-server/build/.env
+chown wapro:wapro /opt/wa-plus-server/build/.env
+chmod 600 /opt/wa-plus-server/build/.env
+
+cat > /etc/systemd/system/wa-plus-server.service <<'UNIT'
+[Unit]
+After=network.target
+
+[Service]
+User=wapro
+Group=wapro
+WorkingDirectory=/opt/wa-plus-server/build
+ExecStart=/opt/wa-plus-server/build/wa-plus-server-linux-amd64
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable wa-plus-server
 ```
+
+此时先不要启动服务，下一步先建表。
 
 ### 3. 初始化数据库
 
@@ -55,20 +76,9 @@ cd ../deployment
 ### 快速部署到不同环境
 
 ```bash
-# 部署到生产环境
-make deploy-prod
-# 或
-./scripts/deploy-helper.sh prod
-
-# 部署到测试环境
-make deploy-staging
-# 或
-./scripts/deploy-helper.sh staging
-
-# 部署到开发环境
-make deploy-dev
-# 或
-./scripts/deploy-helper.sh dev
+./deploy.sh server -e prod -b -r      # 生产环境
+./deploy.sh server -e staging -b -r   # 测试环境
+./deploy.sh server -e dev -b -r       # 开发环境
 ```
 
 ### 更新数据库结构
@@ -148,7 +158,7 @@ sudo systemctl start wa-plus-server
 
 ```bash
 # 使用 dry-run 模式检查
-./deploy.sh -h user@server.com -d /opt/wa-plus-server --dry-run
+./deploy.sh server -h user@server.com -d /opt/wa-plus-server -b --dry-run
 
 # 测试 SSH 连接
 ssh -v user@server.com
@@ -164,7 +174,7 @@ ssh user@server.com "ls -la /opt/wa-plus-server"
 ssh user@server.com "sudo journalctl -u wa-plus-server -xe"
 
 # 检查配置文件
-ssh user@server.com "cat /opt/wa-plus-server/.env"
+ssh user@server.com "ls -l /opt/wa-plus-server/build/.env"
 
 # 手动运行（调试）
 ssh user@server.com "cd /opt/wa-plus-server/build && ./wa-plus-server-linux-amd64"
@@ -174,7 +184,7 @@ ssh user@server.com "cd /opt/wa-plus-server/build && ./wa-plus-server-linux-amd6
 
 ```bash
 # 检查数据库配置
-ssh user@server.com "cat /opt/wa-plus-server/.env | grep DB_"
+ssh user@server.com "grep -c ^DATABASE_DSN= /opt/wa-plus-server/build/.env"
 
 # 测试数据库连接
 ssh user@server.com "mysql -h localhost -u wa_plus_user -p wa_plus"
@@ -201,27 +211,9 @@ ssh user@server.com "mysql -h localhost -u wa_plus_user -p wa_plus"
 
 ### 第一次部署到新服务器
 
+按“一、首次部署”的 1 到 4 步依次执行，然后验证：
+
 ```bash
-# 1. 配置 SSH
-ssh-copy-id deploy@production.example.com
-
-# 2. 设置服务器
-./scripts/setup-server.sh -h deploy@production.example.com -d /opt/wa-plus-server
-
-# 3. 登录服务器配置环境变量
-ssh deploy@production.example.com
-cd /opt/wa-plus-server
-sudo cp .env.example .env
-sudo nano .env
-# 编辑数据库、JWT 等配置
-exit
-
-# 4. 建表并创建首个平台管理员：见“一、首次部署”的第 3 步
-
-# 5. 执行部署（在仓库的 deployment 目录）
-./deploy.sh server -h deploy@production.example.com -d /opt/wa-plus-server -b -r
-
-# 6. 验证部署
 ssh deploy@production.example.com "sudo systemctl status wa-plus-server"
 ssh deploy@production.example.com "curl http://localhost:8080/health"
 ```
@@ -233,7 +225,7 @@ ssh deploy@production.example.com "curl http://localhost:8080/health"
 git pull
 
 # 2. 部署（自动构建、上传、重启）
-make deploy-prod
+./deploy.sh server -e prod -b -r
 
 # 3. 验证
 ssh deploy@production.example.com "sudo journalctl -u wa-plus-server -n 20"
@@ -245,15 +237,11 @@ ssh deploy@production.example.com "sudo journalctl -u wa-plus-server -n 20"
 
 ```bash
 # 应用配置
-APP_ENV=production
+ENVIRONMENT=production
 APP_PORT=8080
 
 # 数据库
-DB_HOST=localhost
-DB_PORT=3306
-DB_NAME=wa_plus
-DB_USER=wa_plus_user
-DB_PASSWORD=your_secure_password
+DATABASE_DSN=wa_plus_user:your_secure_password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local
 
 # 安全
 JWT_SECRET=your_very_long_and_secure_random_string_here
@@ -282,12 +270,6 @@ make build-linux-arm64  # Linux ARM64
 make migrate-linux      # 数据库管理工具（创建首个平台管理员）
 make build-all          # 全部构建
 
-# 部署
-make deploy-prod        # 生产环境
-make deploy-staging     # 测试环境
-make deploy-dev         # 开发环境
-make deploy-helper      # 交互式菜单
-
 # 清理
 make clean              # 清理构建目录
 ```
@@ -298,9 +280,6 @@ make clean              # 清理构建目录
 # 查看部署脚本帮助
 ./deploy.sh --help
 
-# 查看服务器设置脚本帮助
-./scripts/setup-server.sh --help
-
 # 查看完整部署文档
-cat DEPLOY.md
+cat ../deployment/README.md
 ```

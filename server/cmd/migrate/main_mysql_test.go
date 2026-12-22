@@ -67,11 +67,14 @@ func TestCommandKeepsSchemaMySQL(t *testing.T) {
 		t.Fatalf("the first run applied %d of %d files", got, len(files))
 	}
 	before := schema(existing)
+	query(existing, "INSERT INTO tenants (external_id, code, name) VALUES ('kept', 'kept', 'Kept')")
+	rows := query(existing, "SELECT * FROM tenants")
 	if out := migrate(); strings.Contains(out, "apply ") || strings.Count(out, "skip ") != len(files) {
 		t.Errorf("the second run did not skip every file:\n%s", out)
 	}
-	query(existing, "INSERT INTO tenants (external_id, code, name) VALUES ('kept', 'kept', 'Kept')")
-	rows := query(existing, "SELECT * FROM tenants")
+	if schema(existing) != before || query(existing, "SELECT * FROM tenants") != rows {
+		t.Error("the second run changed the schema or the tenant row")
+	}
 
 	binary := filepath.Join(dir, "migrate")
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
