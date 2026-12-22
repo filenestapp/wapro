@@ -3,13 +3,14 @@ set -euo pipefail
 
 # Fixed six-slot Git worktree manager for multi-agent parallel development.
 # Prevents worktree and branch sprawl by reusing one physical directory per concurrent writer.
+# The primary checkout is not a slot. It stays on main for the owner's local services.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PARENT_DIR="$(dirname "$ROOT_DIR")"
 
 slot_dir() {
   case "$1" in
-    main|agy|antigravity) git -C "$ROOT_DIR" worktree list --porcelain | sed -n '1s/^worktree //p' ;;
+    agy|antigravity) echo "$PARENT_DIR/wapro-slot-agy" ;;
     claude) echo "$PARENT_DIR/wapro-slot-claude" ;;
     codex|codex-1) echo "$PARENT_DIR/wapro-slot-codex" ;;
     codex-2|codex-3) echo "$PARENT_DIR/wapro-slot-$1" ;;
@@ -35,7 +36,7 @@ cmd_init() {
   echo "Initializing fixed six-slot worktree pool from base ref '$base_ref'..."
 
   local slot dir registered
-  local slots=(claude codex codex-2 codex-3 zcode)
+  local slots=(agy claude codex codex-2 codex-3 zcode)
   # Preflight the entire pool before creating anything. Never adopt a foreign
   # directory, overwrite an unregistered checkout or prune a missing one.
   registered="$(git -C "$ROOT_DIR" worktree list --porcelain | grep -c '^worktree ')"
@@ -72,6 +73,11 @@ require_pool_member() {
   if [[ "$common" != "$target" || "$(git -C "$dir" rev-parse --show-toplevel)" != "$dir" ]] ||
      ! git -C "$ROOT_DIR" worktree list --porcelain | grep -Fx "worktree $dir" >/dev/null; then
     echo "Error: $dir is not a registered worktree of this repository." >&2
+    exit 1
+  fi
+  # Only the primary checkout keeps its Git directory as the common one.
+  if [[ "$(git -C "$dir" rev-parse --absolute-git-dir)" == "$common" ]]; then
+    echo "Error: $dir is the primary checkout, not a slot." >&2
     exit 1
   fi
 }
@@ -205,9 +211,9 @@ cmd_status() {
   local wt_count branch_count
   wt_count="$(git -C "$ROOT_DIR" worktree list --porcelain | grep -c '^worktree ' || true)"
   branch_count="$(git -C "$ROOT_DIR" branch --list | wc -l | tr -d ' ')"
-  echo "Worktrees: $wt_count / 6 max | Local branches: $branch_count"
-  if [ "$wt_count" -gt 6 ]; then
-    echo "WARNING: More than 6 worktrees detected! Check ownership before any cleanup." >&2
+  echo "Worktrees: $wt_count / 7 max | Local branches: $branch_count"
+  if [ "$wt_count" -gt 7 ]; then
+    echo "WARNING: More than 7 worktrees detected! Check ownership before any cleanup." >&2
   fi
   if [ "$branch_count" -gt 6 ]; then
     echo "WARNING: More than 6 local branches detected! Check branch ownership and approvals." >&2

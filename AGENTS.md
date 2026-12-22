@@ -7,7 +7,7 @@ GitHub Issues and PRs are the durable project record. Check [the lease](https://
 | Agent | Fixed working directory | Default work | Independent reviewer in order of availability |
 | --- | --- | --- | --- |
 | Codex | `../wapro-slot-codex`, `../wapro-slot-codex-2`, `../wapro-slot-codex-3` | Architecture, governance, CI, deployment and cross-module delivery | Antigravity, Claude Code, independent ZCode |
-| Antigravity | `../wapro-commercial` | Extension, desktop and commercial clients | Codex, Claude Code |
+| Antigravity | `../wapro-slot-agy` | Extension, desktop and commercial clients | Codex, Claude Code |
 | Claude Code | `../wapro-slot-claude` | Server, admin portal, website and cross-client integration | Codex, Antigravity |
 | ZCode | `../wapro-slot-zcode` | Independent QA, E2E, regression, cross-PR verification and explicitly assigned development | Codex, Antigravity |
 
@@ -21,7 +21,8 @@ The Repository Owner decides product direction, commercial terms, priorities and
 
 3. **Six fixed slots.** Check `./scripts/worktree-pool.sh status` and verify the slot is released, clean, free of live processes and based on the intended upstream before starting. Use `./scripts/worktree-pool.sh start <slot> <N> <slug> [type]`. Never create per-task worktrees. After squash merge, fetch with `git fetch --prune origin` and use `./scripts/worktree-pool.sh reset <slot>` only on the released slot. The coordinator also releases a source slot this way in a handoff under Rule 9. Reset retains branches. Delete each local or remote branch only with specific owner approval. Inventory existing extra trees without disturbing active sessions.
 
-   - Use `codex` (alias `codex-1`), `codex-2` and `codex-3` for up to three concurrent Codex tasks. The coordinator routes work without a seventh checkout. Keep `agy` (aliases `main`, `antigravity`), `claude` and `zcode` available to their respective agents. The AGY slot name refers to the primary checkout. Switch it to its Issue branch before development.
+   - Use `codex` (alias `codex-1`), `codex-2` and `codex-3` for up to three concurrent Codex tasks. The coordinator routes work without a seventh slot. Keep `agy` (alias `antigravity`), `claude` and `zcode` available to their respective agents.
+   - The primary checkout `wapro-commercial` is not a slot. It stays on `main` and runs the owner's local services. No agent develops, switches branches or resets there. Update it only with owner approval.
    - All six may run concurrently on distinct Issues, branches and disjoint files. Give each task its own build output, ports and test data. Record the slot, branch, base and writer in GitHub before dispatch. Queue conflicting tasks or tasks without a free slot. A second Codex session cannot independently approve a Codex contribution.
 
 4. **Scope isolation.** One writer per task and overlapping file set. Respect Issue exclusions. Coordinate scope changes or split an Issue before editing another module. Preserve current assignments through a lease change. A takeover requires Rule 9.
