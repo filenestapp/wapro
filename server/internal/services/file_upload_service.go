@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"time"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
@@ -124,7 +125,7 @@ func (s *fileUploadService) DeleteFile(ctx context.Context, userID uint, fileKey
 	err = s.s3Service.DeleteFile(ctx, fileInfo.FileKey)
 	if err != nil {
 		// Log the error but don't fail the operation if S3 deletion fails
-		fmt.Printf("Warning: Failed to delete file from S3: %v\n", err)
+		fmt.Printf("Warning: Failed to delete file from S3: %s\n", logger.SafeErrorText(err))
 	}
 
 	// Delete from database

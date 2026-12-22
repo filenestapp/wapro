@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 // Config represents the Zoho CRM configuration
@@ -33,19 +34,32 @@ type Logger interface {
 	Debug(msg string, fields ...interface{})
 }
 
-// DefaultLogger provides a default logger implementation
+// DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
+// Customer records pass through this client, so never print its fields directly.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
-	log.Printf("[INFO] %s %v", msg, fields)
+	logger.Info("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Error(msg string, fields ...interface{}) {
-	log.Printf("[ERROR] %s %v", msg, fields)
+	logger.Error("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Debug(msg string, fields ...interface{}) {
-	log.Printf("[DEBUG] %s %v", msg, fields)
+	logger.Debug("[Zoho] "+msg, logFields(fields))
+}
+
+func logFields(fields []interface{}) map[string]interface{} {
+	merged := map[string]interface{}{}
+	for _, field := range fields {
+		if m, ok := field.(map[string]interface{}); ok {
+			for name, value := range m {
+				merged[name] = value
+			}
+		}
+	}
+	return merged
 }
 
 // NewClient creates a new Zoho CRM client
@@ -81,8 +95,8 @@ func NewClient(config *Config) (*Client, error) {
 }
 
 // SetLogger sets a custom logger
-func (c *Client) SetLogger(logger Logger) {
-	c.logger = logger
+func (c *Client) SetLogger(l Logger) {
+	c.logger = l
 }
 
 // buildURL constructs the full API URL

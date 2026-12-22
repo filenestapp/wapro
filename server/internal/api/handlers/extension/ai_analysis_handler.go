@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -106,7 +107,7 @@ func (h *AIAnalysisHandler) AnalyzeConversationsSync(c *gin.Context) {
 	duration := time.Since(startTime)
 
 	if err != nil {
-		fmt.Printf("AI analysis service error (sync) after %v: %v\n", duration, err)
+		fmt.Printf("AI analysis service error (sync) after %v: %v\n", duration, logger.SafeErrorText(err))
 		finalError = err
 	} else {
 		fmt.Printf("AI analysis service completed successfully (sync) in %v, chunks: %d, buffer size: %d bytes\n", duration, chunkCount, buffer.Len())
@@ -217,7 +218,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 			// Send chunk as SSE event
 			_, err := fmt.Fprintf(c.Writer, "event: chunk\ndata: %s\n\n", safeChunk)
 			if err != nil {
-				fmt.Printf("Error sending chunk: %v\n", err)
+				fmt.Printf("Error sending chunk: %v\n", logger.SafeErrorText(err))
 				return err
 			}
 			flusher.Flush()
@@ -231,7 +232,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				fmt.Printf("Panic recovered in AI analysis: %v\n", r)
+				fmt.Printf("Panic recovered in AI analysis: %v\n", logger.PanicSummary(r))
 				errChan <- fmt.Errorf("analysis panic: %v", r)
 			} else {
 				close(errChan)
@@ -241,7 +242,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 		fmt.Printf("Starting AI analysis service call\n")
 		err := h.service.AnalyzeConversations(ctx, analysisRequest, req.SystemPrompt, streamCallback)
 		if err != nil {
-			fmt.Printf("AI analysis service error: %v\n", err)
+			fmt.Printf("AI analysis service error: %v\n", logger.SafeErrorText(err))
 		} else {
 			fmt.Printf("AI analysis service completed successfully\n")
 		}
@@ -258,10 +259,10 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 		case err := <-errChan:
 			if err != nil {
 				// Send error event
-				fmt.Printf("Sending error event: %v\n", err)
+				fmt.Printf("Sending error event: %v\n", logger.SafeErrorText(err))
 				_, writeErr := fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\":\"%s\"}\n\n", err.Error())
 				if writeErr != nil {
-					fmt.Printf("Error writing error event: %v\n", writeErr)
+					fmt.Printf("Error writing error event: %v\n", logger.SafeErrorText(writeErr))
 				}
 				flusher.Flush()
 				return
@@ -271,7 +272,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 			fmt.Printf("Sending completion event\n")
 			_, err = fmt.Fprintf(c.Writer, "event: end\ndata: {\"status\":\"completed\"}\n\n")
 			if err != nil {
-				fmt.Printf("Error writing completion event: %v\n", err)
+				fmt.Printf("Error writing completion event: %v\n", logger.SafeErrorText(err))
 			}
 			flusher.Flush()
 			return
@@ -281,7 +282,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 			timestamp := time.Now().Unix()
 			_, err := fmt.Fprintf(c.Writer, "event: heartbeat\ndata: {\"timestamp\":%d}\n\n", timestamp)
 			if err != nil {
-				fmt.Printf("Error sending heartbeat: %v\n", err)
+				fmt.Printf("Error sending heartbeat: %v\n", logger.SafeErrorText(err))
 			} else {
 				fmt.Printf("Heartbeat sent at %d\n", timestamp)
 			}

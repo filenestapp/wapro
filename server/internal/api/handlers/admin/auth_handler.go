@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,8 +33,6 @@ func (h *AdminAuthHandler) Login(c *gin.Context) {
 		response.BadRequestError(c, err.Error())
 		return
 	}
-
-	log.Printf("🔐 Admin login attempt for username: %s", req.Username)
 
 	ipAddress := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")

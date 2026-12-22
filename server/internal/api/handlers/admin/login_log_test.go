@@ -1,0 +1,108 @@
+package admin
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
+
+// printed returns everything that run writes to standard output and the standard logger.
+func printed(t *testing.T, run func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, logOut := os.Stdout, log.Writer()
+	os.Stdout = w
+	log.SetOutput(w)
+	restore := func() { os.Stdout = stdout; log.SetOutput(logOut) }
+	defer restore()
+	done := make(chan string)
+	go func() { out, _ := io.ReadAll(r); done <- string(out) }()
+	run()
+	restore()
+	w.Close()
+	return <-done
+}
+
+// The username field may hold an email address or, by mistake, a password.
+func TestLoginDoesNotPrintUsername(t *testing.T) {
+	const username = "private-name@wapro.test"
+	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-pass"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		status int
+		expect func(sqlmock.Sqlmock)
+	}{
+		{"unknown user", http.StatusUnauthorized, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT").WillReturnError(gorm.ErrRecordNotFound)
+			m.ExpectQuery("SELECT").WillReturnError(gorm.ErrRecordNotFound)
+		}},
+		{"database failure", http.StatusInternalServerError, func(m sqlmock.Sqlmock) {
+			m.ExpectQuery("SELECT").WillReturnError(errors.New("lookup failed"))
+		}},
+		{"success", http.StatusOK, func(m sqlmock.Sqlmock) {
+			row := func() *sqlmock.Rows {
+				return sqlmock.NewRows([]string{"id", "username", "email", "password_hash", "is_active", "is_super_admin", "role"}).
+					AddRow(5, username, username, string(hash), true, true, "super_admin")
+			}
+			m.MatchExpectationsInOrder(false)
+			for i := 0; i < 6; i++ {
+				m.ExpectQuery("SELECT").WillReturnRows(row())
+			}
+			for i := 0; i < 3; i++ {
+				m.ExpectBegin()
+				m.ExpectExec(".*").WillReturnResult(sqlmock.NewResult(1, 1))
+				m.ExpectCommit()
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.expect(mock)
+			service := services.NewAdminAuthService(repositories.NewAdminUserRepository(db), repositories.NewAdminRoleRepository(db),
+				repositories.NewAdminSessionRepository(db), nil)
+			handler := NewAdminAuthHandler(service, i18n.NewManager("en"))
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/admin/login", bytes.NewReader([]byte(`{"username":"`+username+`","password":"synthetic-pass"}`)))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			out := printed(t, func() { handler.Login(c) })
+			if rec.Code != tc.status {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if strings.Contains(out, "private-name") || strings.Contains(out, "synthetic-pass") {
+				t.Fatalf("sign-in data was printed: %s", out)
+			}
+		})
+	}
+}

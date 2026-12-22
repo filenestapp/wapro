@@ -341,15 +341,6 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 
 	var payload chatMessageSyncPushPayload
 	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
-		// Debug logging
-		fmt.Printf("DEBUG: Received %d messages in PushByUser\n", len(payload.Messages))
-		for i, item := range payload.Messages {
-			fmt.Printf("DEBUG: Message %d - ID: '%s', ChatID: '%s'\n", i, item.ID, item.ChatID)
-			if item.ID == "" {
-				fmt.Printf("DEBUG: Message %d has empty ID - raw item: %+v\n", i, item)
-			}
-		}
-
 		for _, item := range payload.Messages {
 			// If there's a quoted message, check if it exists first
 			if item.QuoteMsg != nil {

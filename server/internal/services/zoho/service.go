@@ -3,6 +3,8 @@ package zoho
 import (
 	"log"
 	"os"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 // Service represents Zoho CRM service with client
@@ -34,7 +36,7 @@ func NewService() *Service {
 
 	client, err := NewClient(config)
 	if err != nil {
-		log.Printf("[Zoho] Failed to initialize Zoho client: %v", err)
+		log.Printf("[Zoho] Failed to initialize Zoho client: %s", logger.SafeErrorText(err))
 		// Return service with nil client, handlers should check for this
 		return &Service{client: nil}
 	}

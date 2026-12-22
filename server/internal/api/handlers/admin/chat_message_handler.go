@@ -292,17 +292,12 @@ func (h *AdminChatMessageHandler) RebuildChatList(c *gin.Context) {
 }
 
 func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context) {
-	fmt.Printf("🔍 DEBUG: GetMessagesByContactExternalId called\n")
-	fmt.Printf("🔍 DEBUG: Query params: %+v\n", c.Request.URL.RawQuery)
-
 	userIDStr := c.Query("userId")
 	contactExternalId := c.Query("contactExternalId")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	previewTimestamp, _ := strconv.ParseInt(c.DefaultQuery("previewTimestamp", "0"), 10, 64)
 	previewMessageID := c.Query("previewMessageId")
-
-	fmt.Printf("🔍 DEBUG: Parsed params - userId: %s, contactExternalId: %s, page: %d, pageSize: %d\n", userIDStr, contactExternalId, page, pageSize)
 
 	if page < 1 {
 		page = 1
@@ -465,10 +460,6 @@ func (h *AdminChatMessageHandler) ensureScopedContactAccess(c *gin.Context, tena
 }
 
 func (h *AdminChatMessageHandler) TestContactMessagesEndpoint(c *gin.Context) {
-	fmt.Printf("🧪 DEBUG: TestContactMessagesEndpoint called\n")
-	fmt.Printf("🧪 DEBUG: URL: %s\n", c.Request.URL.Path)
-	fmt.Printf("🧪 DEBUG: Query: %s\n", c.Request.URL.RawQuery)
-
 	response.Success(c, gin.H{
 		"message":  "Contact messages endpoint is working",
 		"endpoint": "/admin/chat-messages/contact-messages",

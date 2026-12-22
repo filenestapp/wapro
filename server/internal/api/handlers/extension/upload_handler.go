@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -103,7 +104,7 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 
 	result, err := h.fileUploadService.UploadFileWithChecksum(c.Request.Context(), user, file, checksum, folder)
 	if err != nil {
-		log.Printf("Upload with checksum failed - User: %d, File: %s, Error: %v", user.ID, file.Filename, err)
+		log.Printf("Upload with checksum failed - User: %d, Size: %d, Error: %s", user.ID, file.Size, logger.SafeErrorText(err))
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.failed")
 		return
 	}
