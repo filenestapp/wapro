@@ -68,9 +68,13 @@ read_env_value() {
   local file="$2"
   awk -F= -v key="$key" '
     # The Go commands also accept other spellings and take the last one. Refuse what could differ.
-    $1 != key && $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*[=:]") {
-      print "Write " key "=value in the env file, without export, spaces or a colon" > "/dev/stderr"
-      exit 1
+    !/^[[:space:]]*#/ {
+      rest = $0
+      if ($1 == key) rest = substr($0, length(key) + 2)
+      if (rest ~ ("(^|[^A-Za-z0-9_])" key "[[:space:]]*[=:]")) {
+        print "Write " key "=value on its own line in the env file, without export, spaces or a colon" > "/dev/stderr"
+        exit 1
+      }
     }
     $1 == key {
       if (seen++) {

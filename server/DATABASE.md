@@ -231,15 +231,16 @@ and plan the repair separately.
 
 ### CLI Tool
 
-These commands read `DATABASE_DSN` from `.env` only if the shell does not set it. Run `unset DATABASE_DSN` first.
-Each command prints the database it uses before it does anything.
+Pass the connection that the migration used, written without quotes in `.env`. Each command prints the database it uses before it does anything.
 
 ```bash
+DSN="$(sed -n 's/^DATABASE_DSN=//p' .env)"
+
 # Create the first platform administrator from ADMIN_INITIAL_PASSWORD
-go run ./cmd/migrate -action=create-admin
+DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=create-admin
 
 # Check only that the main tables exist, not their columns or indexes
-go run ./cmd/migrate -action=validate
+DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=validate
 ```
 
 Do not use the `seed` and `clear-seed` actions on a database with customer data. Both stop with an SQL
