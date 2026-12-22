@@ -117,6 +117,8 @@ type Config struct {
 		Environment   string // development, production
 		RetentionDays int
 		EnableSQL     bool
+		// SensitiveContent shows customer content in diagnostic console prints. Never credentials.
+		SensitiveContent bool
 	}
 	// Messaging 配置开放 API 发送消息的兜底发送账号。
 	Messaging struct {
@@ -232,6 +234,7 @@ func Load() *Config {
 	cfg.Logging.Environment = strings.ToLower(strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("ENVIRONMENT", "development")), `"'`)))
 	cfg.Logging.RetentionDays = getIntEnv("LOG_RETENTION_DAYS", 30)
 	cfg.Logging.EnableSQL = getEnv("LOG_ENABLE_SQL", "false") == "true"
+	cfg.Logging.SensitiveContent = getEnv("LOG_SENSITIVE_CONTENT", "false") == "true"
 
 	cfg.Messaging.DefaultSenderPhones = splitAndTrim(getEnv("WHATSAPP_DEFAULT_SENDER_PHONES", ""))
 

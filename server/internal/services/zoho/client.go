@@ -35,22 +35,23 @@ type Logger interface {
 }
 
 // DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
-// Customer records pass through this client, so never print its fields directly.
+// Customer records pass through this client. LOG_SENSITIVE_CONTENT shows them on the console.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
-	logger.Info("[Zoho] "+msg, logFields(fields))
+	logger.Info("[Zoho] "+msg, logFields(msg, fields))
 }
 
 func (l *DefaultLogger) Error(msg string, fields ...interface{}) {
-	logger.Error("[Zoho] "+msg, logFields(fields))
+	logger.Error("[Zoho] "+msg, logFields(msg, fields))
 }
 
 func (l *DefaultLogger) Debug(msg string, fields ...interface{}) {
-	logger.Debug("[Zoho] "+msg, logFields(fields))
+	logger.Debug("[Zoho] "+msg, logFields(msg, fields))
 }
 
-func logFields(fields []interface{}) map[string]interface{} {
+func logFields(msg string, fields []interface{}) map[string]interface{} {
+	logger.PrintContent("[Zoho] %s %v", msg, fields)
 	merged := map[string]interface{}{}
 	for _, field := range fields {
 		if m, ok := field.(map[string]interface{}); ok {

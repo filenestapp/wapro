@@ -92,6 +92,11 @@ func (app *App) initialize() {
 		EnableSQL:    app.cfg.Logging.EnableSQL,
 	})
 
+	logger.SetContentLogging(app.cfg.Logging.SensitiveContent)
+	if app.cfg.Logging.SensitiveContent {
+		log.Printf("Warning: LOG_SENSITIVE_CONTENT=true; customer messages and IDs are printed to the console")
+	}
+
 	app.logger.Info("Starting WA Plus SaaS API server", map[string]interface{}{
 		"version":     "1.0.0",
 		"environment": app.cfg.Logging.Environment,

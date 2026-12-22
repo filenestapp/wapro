@@ -12,6 +12,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -341,6 +342,12 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 
 	var payload chatMessageSyncPushPayload
 	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
+		for i, item := range payload.Messages {
+			if item.ID == "" {
+				logger.PrintContent("Message sync: item %d of %d has no ID: %+v", i, len(payload.Messages), item)
+			}
+		}
+
 		for _, item := range payload.Messages {
 			// If there's a quoted message, check if it exists first
 			if item.QuoteMsg != nil {

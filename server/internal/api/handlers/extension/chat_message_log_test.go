@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -27,8 +28,20 @@ func (acceptingChatMessages) PushByUser(context.Context, *models.User, []service
 	return result, nil
 }
 
-// A message without an ID used to be printed as a whole.
-func TestMessageSyncPrintsNoContent(t *testing.T) {
+// A message without an ID is printed only when content logging is switched on.
+func TestMessageSyncPrintsContentOnlyWhenEnabled(t *testing.T) {
+	defer logger.SetContentLogging(false)
+	for _, enabled := range []bool{false, true} {
+		logger.SetContentLogging(enabled)
+		out := syncOutput(t)
+		if strings.Contains(out, "private") != enabled {
+			t.Fatalf("content logging %v printed: %s", enabled, out)
+		}
+	}
+}
+
+func syncOutput(t *testing.T) string {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +66,5 @@ func TestMessageSyncPrintsNoContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(out), "private") {
-		t.Fatalf("message data was printed: %s", out)
-	}
+	return string(out)
 }

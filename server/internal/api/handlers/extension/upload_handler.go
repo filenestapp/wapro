@@ -104,7 +104,7 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 
 	result, err := h.fileUploadService.UploadFileWithChecksum(c.Request.Context(), user, file, checksum, folder)
 	if err != nil {
-		log.Printf("Upload with checksum failed - User: %d, Size: %d, Error: %s", user.ID, file.Size, logger.SafeErrorText(err))
+		log.Printf("Upload with checksum failed - User: %d, File: %v, Size: %d, Error: %s", user.ID, logger.Content(file.Filename), file.Size, logger.ErrorDetail(err))
 		response.Error(c, http.StatusInternalServerError, http.StatusInternalServerError, "error.upload.failed")
 		return
 	}

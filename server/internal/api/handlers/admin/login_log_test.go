@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
@@ -43,7 +44,10 @@ func printed(t *testing.T, run func()) string {
 }
 
 // The username field may hold an email address or, by mistake, a password.
+// The content switch must not change that.
 func TestLoginDoesNotPrintUsername(t *testing.T) {
+	logger.SetContentLogging(true)
+	defer logger.SetContentLogging(false)
 	const username = "private-name@wapro.test"
 	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-pass"), bcrypt.MinCost)
 	if err != nil {

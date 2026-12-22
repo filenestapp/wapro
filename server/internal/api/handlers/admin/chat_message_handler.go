@@ -11,6 +11,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -298,6 +299,7 @@ func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context)
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	previewTimestamp, _ := strconv.ParseInt(c.DefaultQuery("previewTimestamp", "0"), 10, 64)
 	previewMessageID := c.Query("previewMessageId")
+	logger.PrintContent("Contact messages: userId=%q contactExternalId=%q page=%d pageSize=%d", userIDStr, contactExternalId, page, pageSize)
 
 	if page < 1 {
 		page = 1
