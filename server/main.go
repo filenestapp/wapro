@@ -35,6 +35,7 @@ type App struct {
 	wsHandler            *websocket.Handler
 	wsPubSubCancel       context.CancelFunc
 	whatsAppWorkerCancel context.CancelFunc
+	emailCodes           *services.EmailCodeService
 	mu                   sync.RWMutex
 }
 
@@ -210,6 +211,7 @@ func (app *App) initialize() {
 	} else if app.cfg.Auth.EmailCodeRequired {
 		log.Printf("Warning: AUTH_EMAIL_CODE_REQUIRED=true but no mail transport; registration returns EMAIL_CODE_UNAVAILABLE")
 	}
+	app.emailCodes = emailCodeService
 	authService.SetEmailCodeService(emailCodeService, app.cfg.Auth.EmailCodeRequired)
 	authService.SetRequireVerifiedEmail(app.cfg.Auth.RequireVerifiedEmail)
 	authService.SetGoogleAuth(
@@ -329,6 +331,7 @@ func (app *App) initialize() {
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	app.whatsAppWorkerCancel = workerCancel
 	whatsAppMessageTaskService.Start(workerCtx)
+	go purgeExpiredEmailState(workerCtx, app.database)
 
 	router := api.NewRouter(api.Dependencies{
 		Config:                          app.cfg,
@@ -411,6 +414,22 @@ func (app *App) reload() {
 	log.Println("Configuration reloaded successfully")
 }
 
+// purgeExpiredEmailState runs at startup and then every hour until ctx ends.
+func purgeExpiredEmailState(ctx context.Context, db *gorm.DB) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if err := repositories.PurgeExpiredEmailState(ctx, db, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			log.Printf("Warning: Failed to delete expired email codes: %s", logger.SafeErrorText(err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func (app *App) shutdown() {
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -419,9 +438,17 @@ func (app *App) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// An accepted message ends within 28 seconds, so stopping both at once fits into the timeout.
+	mailDone := make(chan bool, 1)
+	go func() { mailDone <- app.emailCodes == nil || app.emailCodes.Drain(ctx) }()
+
 	log.Println("Shutting down HTTP server...")
 	if err := app.srv.Shutdown(ctx); err != nil {
 		log.Printf("HTTP server shutdown error: %v", err)
+	}
+
+	if !<-mailDone {
+		log.Println("Some verification emails were not sent before shutdown")
 	}
 
 	// Stop background workers

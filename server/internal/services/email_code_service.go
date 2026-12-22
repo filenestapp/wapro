@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
@@ -39,6 +40,14 @@ const (
 	emailCodeTTL         = 10 * time.Minute
 	emailCodeCooldown    = 60 * time.Second
 	emailCodeMaxAttempts = 5
+
+	// Messages one server process handles at the same time. Nothing waits in a queue, so a code is
+	// never sent after the resend cooldown has allowed a newer one.
+	publicEmailLimit  = 30 // for registration and for password reset, each
+	accountEmailLimit = 10
+	// Storing and sending together must fit into the 30 seconds main allows for a shutdown.
+	emailStoreTimeout = 8 * time.Second
+	emailSendTimeout  = 20 * time.Second
 )
 
 // EmailCodeService issues and verifies one-time email codes.
@@ -52,6 +61,13 @@ type EmailCodeService struct {
 	cooldown       time.Duration
 	maxAttempts    int
 	recoveryOrigin string
+	// Places by purpose, so a burst of registrations leaves password reset, and public requests
+	// leave signed-in and recovery messages, untouched.
+	lanes      map[string]chan struct{}
+	publicHold time.Duration
+	mu         sync.Mutex // guards closed and additions to messages
+	closed     bool
+	messages   sync.WaitGroup
 }
 
 // NewEmailCodeService creates the service. secret keys the code hash.
@@ -65,6 +81,47 @@ func NewEmailCodeService(repo repositories.AuthIdentityRepository, mailer Mailer
 		ttl:         emailCodeTTL,
 		cooldown:    emailCodeCooldown,
 		maxAttempts: emailCodeMaxAttempts,
+		lanes: map[string]chan struct{}{
+			models.EmailCodePurposeRegister:      make(chan struct{}, publicEmailLimit),
+			models.EmailCodePurposeResetPassword: make(chan struct{}, publicEmailLimit),
+			models.EmailCodePurposeVerifyEmail:   make(chan struct{}, accountEmailLimit),
+		},
+		publicHold: emailSendTimeout,
+	}
+}
+
+// admit takes a place in lane for one message, or reports that the lane is full or closed.
+func (s *EmailCodeService) admit(lane chan struct{}) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	select {
+	case lane <- struct{}{}:
+		s.messages.Add(1)
+		return true
+	default:
+		return false
+	}
+}
+
+// Drain stops accepting messages and waits until the accepted ones are finished or ctx ends.
+// It reports whether all of them finished.
+func (s *EmailCodeService) Drain(ctx context.Context) bool {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.messages.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -129,6 +186,19 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 	if !storablePurpose(purpose) {
 		return ErrInvalidPurpose
 	}
+	lane := s.lanes[purpose]
+	// Before storing anything, so a refusal does not replace a working code.
+	if !s.admit(lane) {
+		log.Printf("email code refused purpose=%s: delivery is busy or stopping", purpose)
+		return ErrEmailCodeUnavailable
+	}
+	dispatched := false
+	defer func() {
+		if !dispatched {
+			<-lane
+			s.messages.Done()
+		}
+	}()
 	code, err := generateSixDigitCode()
 	if err != nil {
 		return err
@@ -139,6 +209,8 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 	}
 	now := s.now()
 	var retryAt time.Time
+	ctx, cancel := context.WithTimeout(ctx, emailStoreTimeout)
+	defer cancel()
 	hash, nonce := s.hash(email, purpose, code), hex.EncodeToString(issuanceBytes)
 	var recoveryToken string
 	if account == nil {
@@ -192,8 +264,18 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 			msg.Text = fmt.Sprintf("You requested account recovery for workspace %d. Open this link yourself and enter the code below. Never share the link or code with support or anyone else.\n%s\n\n%s", account.Scope.TenantID, link, msg.Text)
 		}
 	}
+	dispatched = true
+	if account == nil {
+		// Every public message keeps its place for the longest time a delivery can take. The free
+		// places then do not tell whether an address has an account.
+		time.AfterFunc(s.publicHold, func() { <-lane })
+	}
 	s.dispatch(func() {
-		sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer s.messages.Done()
+		if account != nil {
+			defer func() { <-lane }()
+		}
+		sendCtx, cancel := context.WithTimeout(context.Background(), emailSendTimeout)
 		defer cancel()
 		if shouldDeliver != nil {
 			deliver, err := shouldDeliver(sendCtx)

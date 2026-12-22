@@ -546,25 +546,21 @@ func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegist
 
 	// Check the code before the (expensive) password hash, and consume it only after every
 	// input check, so a rejected request neither costs bcrypt time nor burns the mailbox proof.
-	var codeRef repositories.CodeRef
+	var proof *repositories.CodeRef
 	if s.requireEmailCode {
-		if s.emailCodes == nil {
+		// The identity repository uses up the code together with the creation.
+		if s.emailCodes == nil || s.identityRepo == nil {
 			return nil, ErrEmailCodeUnavailable
 		}
 		ref, err := s.emailCodes.Check(ctx, email, models.EmailCodePurposeRegister, req.Code)
 		if err != nil {
 			return nil, err
 		}
-		codeRef = ref
+		proof = &ref
 	}
 	passwordHashBytes, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
-	}
-	if s.requireEmailCode {
-		if err := s.emailCodes.Consume(ctx, codeRef); err != nil {
-			return nil, err
-		}
 	}
 	return s.createWorkspaceOwner(ctx, newOwnerParams{
 		Email:         email,
@@ -573,6 +569,7 @@ func (s *AuthService) RegisterSelfServe(ctx context.Context, req SelfServeRegist
 		WorkspaceName: req.WorkspaceName,
 		Locale:        req.Locale,
 		EmailVerified: s.requireEmailCode,
+		Proof:         proof,
 	})
 }
 
@@ -583,12 +580,13 @@ type newOwnerParams struct {
 	WorkspaceName string
 	Locale        string
 	EmailVerified bool
+	Proof         *repositories.CodeRef // used up together with the creation
 	GoogleSub     *string
 	ProfileImage  string
 }
 
 // createWorkspaceOwner creates a tenant, its admin user (when admin repositories are wired),
-// the owner user, and the trial subscription.
+// the owner user, and the trial subscription. With an identity repository they are stored together.
 func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams) (*SelfServeAuthResult, error) {
 	email := p.Email
 	passwordHash := p.PasswordHash
@@ -618,9 +616,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		IsActive:     true,
 		BillingEmail: email,
 	}
-	if err := s.tenantRepo.Create(ctx, tenant); err != nil {
-		return nil, err
-	}
 
 	var adminUser *models.AdminUser
 	if s.adminUserRepo != nil {
@@ -633,7 +628,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 			}
 		}
 		adminUser = &models.AdminUser{
-			TenantID:     &tenant.ID,
 			Username:     email,
 			Email:        email,
 			PasswordHash: adminPasswordHash,
@@ -646,7 +640,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 
 	now := time.Now().UTC()
 	user := &models.User{
-		TenantID:      tenant.ID,
 		ExternalID:    "acct:" + uuid.NewString(),
 		Email:         email,
 		Password:      passwordHash,
@@ -660,21 +653,27 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		ProfileImage:  p.ProfileImage,
 	}
 	if s.identityRepo != nil {
-		// Admin and owner become visible together, so a password reset racing this signup either
-		// sees neither (and fails) or changes both and bumps the owner's credential version.
-		if err := s.identityRepo.CreateOwnerIdentities(ctx, adminUser, user); err != nil {
-			if errors.Is(err, repositories.ErrEmailInUse) {
-				// Another signup or a bind took the address meanwhile: retire the empty workspace
-				// created above rather than leave it active with that billing email.
-				tenant.IsActive = false
-				tenant.BillingEmail = ""
-				_ = s.tenantRepo.Update(ctx, tenant)
-				return nil, ErrEmailExists
-			}
-			return nil, err
+		// All rows appear together. A failure leaves nothing behind, and the code still works.
+		workspace := repositories.NewWorkspace{Proof: p.Proof, Tenant: tenant, Owner: user, Admin: adminUser}
+		if s.billingService != nil {
+			workspace.Subscription = s.billingService.NewSubscription(ctx, true)
+		}
+		err := s.identityRepo.CreateWorkspace(ctx, workspace)
+		switch {
+		case errors.Is(err, repositories.ErrEmailInUse):
+			return nil, ErrEmailExists
+		case errors.Is(err, repositories.ErrCodeNotConsumable):
+			return nil, ErrInvalidCode
+		case err != nil:
+			return nil, mailboxCodeError(err)
 		}
 	} else {
+		if err := s.tenantRepo.Create(ctx, tenant); err != nil {
+			return nil, err
+		}
+		user.TenantID = tenant.ID
 		if adminUser != nil {
+			adminUser.TenantID = &tenant.ID
 			if err := s.adminUserRepo.Create(ctx, adminUser); err != nil {
 				return nil, err
 			}
@@ -682,10 +681,15 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 		if err := s.userRepo.Create(ctx, user); err != nil {
 			return nil, err
 		}
-	}
-	if adminUser != nil {
-		tenant.AdminUserID = &adminUser.ID
-		_ = s.tenantRepo.Update(ctx, tenant)
+		if adminUser != nil {
+			tenant.AdminUserID = &adminUser.ID
+			_ = s.tenantRepo.Update(ctx, tenant)
+		}
+		if s.billingService != nil {
+			if _, err := s.billingService.EnsureTenantSubscription(ctx, tenant.ID, true); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// The admin session is issued under the same locks a password reset takes, at the credential
@@ -708,12 +712,6 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 			adminToken, err = s.createAdminSession(ctx, adminUser.ID)
 		}
 		if err != nil {
-			return nil, err
-		}
-	}
-
-	if s.billingService != nil {
-		if _, err := s.billingService.EnsureTenantSubscription(ctx, tenant.ID, true); err != nil {
 			return nil, err
 		}
 	}

@@ -26,6 +26,9 @@ func (s *stubBillingService) ListPlans(ctx context.Context) ([]services.PlanDTO,
 func (s *stubBillingService) EnsureTenantSubscription(ctx context.Context, tenantID uint, startTrial bool) (*models.Subscription, error) {
 	return nil, nil
 }
+func (s *stubBillingService) NewSubscription(ctx context.Context, startTrial bool) *models.Subscription {
+	return nil
+}
 func (s *stubBillingService) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*services.SubscriptionSnapshot, error) {
 	return nil, nil
 }

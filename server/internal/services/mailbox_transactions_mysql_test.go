@@ -493,12 +493,10 @@ func TestMailboxClaimAgainstSignupMySQL(t *testing.T) {
 	testMailboxIsolation(t, func(t *testing.T, f *changeFixture) {
 		ctx := mailboxTestContext(t)
 		legacy := models.Tenant{Code: "legacy", ExternalID: "legacy", IsActive: true}
-		signup := models.Tenant{Code: "signup", ExternalID: "signup", IsActive: true}
-		for _, tenant := range []*models.Tenant{&legacy, &signup} {
-			if err := f.db.Create(tenant).Error; err != nil {
-				t.Fatal(err)
-			}
+		if err := f.db.Create(&legacy).Error; err != nil {
+			t.Fatal(err)
 		}
+		signup := models.Tenant{Code: "signup", ExternalID: "signup", IsActive: true}
 		seat := models.User{TenantID: legacy.ID, ExternalID: "seat", Status: "active"}
 		if err := f.db.Create(&seat).Error; err != nil {
 			t.Fatal(err)
@@ -509,8 +507,8 @@ func TestMailboxClaimAgainstSignupMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		code := f.mail.lastCode(t)
-		owner := models.User{TenantID: signup.ID, ExternalID: "acct:signup", Email: email, Status: "active", Role: "owner"}
-		admin := models.AdminUser{TenantID: &signup.ID, Username: email, Email: email, Role: "admin", PasswordHash: "synthetic"}
+		owner := models.User{ExternalID: "acct:signup", Email: email, Status: "active", Role: "owner"}
+		admin := models.AdminUser{Username: email, Email: email, Role: "admin", PasswordHash: "synthetic"}
 		start := make(chan struct{})
 		claimResult := make(chan error, 1)
 		signupResult := make(chan error, 1)
@@ -521,7 +519,7 @@ func TestMailboxClaimAgainstSignupMySQL(t *testing.T) {
 		}()
 		go func() {
 			<-start
-			signupResult <- f.identityRepo.CreateOwnerIdentities(ctx, &admin, &owner)
+			signupResult <- f.identityRepo.CreateWorkspace(ctx, repositories.NewWorkspace{Tenant: &signup, Owner: &owner, Admin: &admin})
 		}()
 		close(start)
 		claimErr := mailboxResult(t, ctx, claimResult)
@@ -545,6 +543,10 @@ func TestMailboxClaimAgainstSignupMySQL(t *testing.T) {
 		}
 		if err := f.db.First(&legacy, legacy.ID).Error; err != nil {
 			t.Fatal(err)
+		}
+		var workspaces int64
+		if err := f.db.Model(&models.Tenant{}).Where("code = ?", signup.Code).Count(&workspaces).Error; err != nil || (workspaces == 1) != signupWon {
+			t.Fatalf("signup workspaces = %d, signup won = %v: %v", workspaces, signupWon, err)
 		}
 		if claimWon && (users[0].TenantID != legacy.ID || !users[0].EmailVerified ||
 			len(admins) != 0 || proof != nil || legacy.BillingEmail != email) {
