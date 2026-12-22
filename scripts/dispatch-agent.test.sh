@@ -651,7 +651,9 @@ git -C "$fixture" update-ref refs/heads/main "$base"
 pool="$fixture/scripts/worktree-pool.sh"
 writer="$fixture/scripts/dispatch-agent.sh"
 "$pool" init >/dev/null
-run_case "refuse main writes" 1 "$writer" --write agy 1 "$PROMPT_FILE"
+run_case "refuse primary checkout writes" 1 "$writer" --write main 1 "$PROMPT_FILE"
+assert_contains "$LAST_OUTPUT" "unknown slot" "primary checkout is not a slot"
+run_case "refuse agy writes without an Issue branch" 1 "$writer" --write agy 1 "$PROMPT_FILE"
 run_case "refuse detached writes" 1 "$writer" --write codex-2 1 "$PROMPT_FILE"
 run_case "refuse unknown slot" 1 "$writer" --write codex-4 1 "$PROMPT_FILE"
 run_case "refuse invalid Issue" 1 "$writer" --write codex-2 '1.*' "$PROMPT_FILE"
@@ -664,6 +666,8 @@ run_case "explicit ZCode writer" 0 "$writer" --dry-run --write zcode 6 "$PROMPT_
 assert_contains "$LAST_OUTPUT" "--mode edit" "ZCode writer mode"
 run_case "default ZCode review" 0 "$writer" --dry-run zcode "$PROMPT_FILE"
 assert_contains "$LAST_OUTPUT" "--mode plan" "ZCode review mode"
+AGY_BIN=/bin/echo run_case "default agy directory" 0 "$writer" --dry-run agy "$PROMPT_FILE"
+assert_contains "$LAST_OUTPUT" "/wapro-slot-agy " "agy runs in its own checkout"
 cat > "$TMP_DIR/barrier-cli" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
@@ -702,7 +706,6 @@ chmod +x "$TMP_DIR/barrier-cli"
   for i in "${!slots[@]}"; do
     slot="${slots[$i]}"
     dir="wapro-slot-$slot"
-    if [[ "$slot" == agy ]]; then dir=wapro-commercial; fi
     ISSUE=$((i+1)) EXPECTED_DIR="$dir" EXPECTED_ENGINE="${slot%%-*}" \
       "$writer" --write "$slot" "$((i+1))" "$PROMPT_FILE" >"$BARRIER/$i.log" 2>&1 &
     pids+=("$!")
@@ -723,6 +726,8 @@ chmod +x "$TMP_DIR/barrier-cli"
     "$pool" reset "${slots[$i]}" >/dev/null
   done
 )
+test "$(git -C "$fixture" symbolic-ref HEAD)" = refs/heads/main
+test "$(git -C "$fixture" rev-parse HEAD)" = "$base"
 echo "All six fixed writers ran concurrently and released their locks."
 
 echo "All $PASS_COUNT dispatch-agent tests passed."

@@ -17,7 +17,7 @@ Run `./scripts/worktree-pool.sh init` to provision missing permanent checkouts f
 | codex or codex-1 | wapro-slot-codex | codex |
 | codex-2 | wapro-slot-codex-2 | codex |
 | codex-3 | wapro-slot-codex-3 | codex |
-| agy | wapro-commercial | agy |
+| agy or antigravity | wapro-slot-agy | agy |
 | claude | wapro-slot-claude | claude |
 | zcode | wapro-slot-zcode | zcode |
 
@@ -69,7 +69,7 @@ Compare the reading before rounding. When a handoff is due but the limiting wind
 
 The branch and checkpoint stay in the shared local repository, so a handoff needs no push. A checkpoint is not a reviewed or approved delivery commit and exists only on the owner's machine until a push is approved.
 
-Run pool and dispatcher commands from the primary checkout or a fixed slot, never from a nested extra worktree. For the `agy` slot, which is the primary checkout, also check its active sessions, local services and preserved changes before a reset.
+Run pool and dispatcher commands from a fixed slot that has current scripts, never from a nested extra worktree. Only the first `init` of a fresh clone runs from the primary checkout. The primary checkout `wapro-commercial` is not a slot. It runs the owner's local services and can be behind `main`.
 
 ## Exhaustion and recovery
 

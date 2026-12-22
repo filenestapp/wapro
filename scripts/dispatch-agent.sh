@@ -488,7 +488,7 @@ main() {
     workdir="$(slot_dir "$slot")"
     case "$slot" in
       codex|codex-1|codex-2|codex-3) agent=codex ;;
-      agy|antigravity|main) agent=agy ;;
+      agy|antigravity) agent=agy ;;
       claude) agent=claude ;;
       zcode) agent=zcode; zcode_mode=edit ;;
       *) usage >&2; exit 1 ;;
@@ -518,7 +518,7 @@ main() {
       engine="$agent-cli"
       if [ -z "$workdir" ]; then
         if [ "$agent" = agy ]; then
-          workdir="$PARENT_DIR/wapro-commercial"
+          workdir="$PARENT_DIR/wapro-slot-agy"
         else
           workdir="$PARENT_DIR/wapro-slot-zcode"
         fi
