@@ -112,7 +112,7 @@ export class APIError extends Error {
     }
   }
 
-  dispatchErrorEvent() {
+  dispatchErrorEvent(options?: { includeApiError?: boolean }) {
     if (typeof window === 'undefined') {
       return;
     }
@@ -134,15 +134,17 @@ export class APIError extends Error {
       }));
     }
 
-    window.dispatchEvent(new CustomEvent('api:error', {
-      detail: {
-        message: this.message,
-        status: this.status,
-        code: this.code,
-        data: this.data,
-        isPaywall,
-      },
-    }));
+    if (options?.includeApiError !== false) {
+      window.dispatchEvent(new CustomEvent('api:error', {
+        detail: {
+          message: this.message,
+          status: this.status,
+          code: this.code,
+          data: this.data,
+          isPaywall,
+        },
+      }));
+    }
   }
 
   toApiResponse<T>(): ApiResponse<T> {
@@ -383,9 +385,15 @@ class APIClient {
 
     if (errorToThrow instanceof APIError) {
       notifyIfEmailVerificationRequired(errorToThrow.code);
-    }
-    if (errorToThrow instanceof APIError && !this.authRecoveryInProgress && !options.suppressErrorToast && !isPublicAuthPath(path)) {
-      errorToThrow.dispatchErrorEvent();
+      if (!isPublicAuthPath(path)) {
+        if (options.suppressErrorToast) {
+          if (options.keepPaywallEvent) {
+            errorToThrow.dispatchErrorEvent({ includeApiError: false });
+          }
+        } else if (!this.authRecoveryInProgress) {
+          errorToThrow.dispatchErrorEvent();
+        }
+      }
     }
     throw errorToThrow;
   }

@@ -11,6 +11,7 @@ export interface RequestOptions<TBody> {
   skipWebSocket?: boolean; // Skip WebSocket and use HTTP directly
   cancellableOnReconnect?: boolean; // Cancel WebSocket request on reconnect and fallback to HTTP
   suppressErrorToast?: boolean; // Do not emit global api:error toast for background/optional requests
+  keepPaywallEvent?: boolean; // Has no effect without suppressErrorToast; still emits billing:paywall-required for 402/429 paywall errors, including during auth recovery
 }
 
 // Server response interfaces matching server/internal/api/response/response.go

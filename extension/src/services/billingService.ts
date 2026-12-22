@@ -321,6 +321,8 @@ export const billingService = {
       {
         method: 'POST',
         skipWebSocket: true,
+        suppressErrorToast: true,
+        keepPaywallEvent: true,
         body: {
           planCode: params.planCode,
           interval: params.interval,
@@ -343,6 +345,8 @@ export const billingService = {
       {
         method: 'POST',
         skipWebSocket: true,
+        suppressErrorToast: true,
+        keepPaywallEvent: true,
         body: {
           returnUrl: returnUrl || DEFAULT_PORTAL_RETURN_URL,
         },
