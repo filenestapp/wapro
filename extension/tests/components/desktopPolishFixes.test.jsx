@@ -230,7 +230,7 @@ describe('desktop CDP polish fixes', () => {
     const sidebarHeader = container.querySelector('nav[aria-label="WA Pro"] > div');
     const tablist = screen.getByRole('tablist');
     expect(sidebarHeader?.className).toContain('h-12');
-    expect(tablist.className).toContain('h-12');
+    expect(tablist.parentElement.className).toContain('h-12');
   });
 
   it('translates error.route.notFound cleanly and suppresses unauthenticated plugin probe requests', async () => {

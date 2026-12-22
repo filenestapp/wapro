@@ -27,6 +27,7 @@ import { accessReason, reasonCopy } from './billing/accessReason';
 import { useTheme } from '../hooks/useTheme';
 import { useExtensionPermissions } from '../contexts/ExtensionPermissionContext';
 import { InterfaceLanguageSelector } from './ui/LanguageSelector';
+import { attachHoverTips } from './ui/hoverTip';
 import { GetTodoBadgeCount } from '../utils/functions';
 import ApiErrorToast from './ui/ApiErrorToast';
 import AuthModal from './billing/AuthModal';
@@ -52,7 +53,6 @@ const GROUP_ICONS = {
   library: BookOpen,
   automation: Zap,
   reports: BarChart3,
-  settings: Settings,
 };
 
 function todoBadgeText({ pendingCount, overdueCount }) {
@@ -128,7 +128,15 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     };
   }, [onPageChange]);
 
+  const rootRef = useRef(null);
+  useEffect(() => attachHoverTips(rootRef.current), []);
+
   const activeGroup = findGroupForPage(currentPage);
+  const tabListRef = useRef(null);
+  useEffect(() => {
+    // Bring the open tab into view when the bar is too narrow for all of them.
+    tabListRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [currentPage]);
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
@@ -165,15 +173,20 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]
     ${isSidebarCollapsed ? 'justify-center px-0' : 'px-3'} py-2`;
   const idleClass = 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60';
-  const controlClass = `${rowClass} min-h-10 ${idleClass} disabled:opacity-60 disabled:cursor-not-allowed`;
+  const controlClass = `${rowClass} min-h-10 ${idleClass}`;
+  const activeClass = 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]';
+  // Settings, language and theme at the right end of the top bar.
+  const topControlClass = `relative inline-flex h-8 min-w-8 items-center justify-center rounded-lg text-sm transition-colors
+    focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green disabled:opacity-60 disabled:cursor-not-allowed`;
   const ThemeIcon = { light: Sun, dark: Moon, system: Monitor }[theme] || Monitor;
   const themeLabel = `${t('theme')} — ${t(`spTheme_${theme}`)}`;
 
   const renderNavItem = (group) => {
-    const Icon = GROUP_ICONS[group.id] || Settings;
+    const Icon = GROUP_ICONS[group.id];
     const isActive = activeGroup?.id === group.id;
     const isAllowed = group.pages.some((p) => isPageAllowed(pagePermissions, p.id));
     const label = t(group.labelKey);
+    const pages = group.pages.map((page) => t(page.labelKey)).join(' · ');
     const showTodo = group.id === 'today' && todoText !== '';
     const showSync = group.id === 'contacts' && isContactsSyncing;
 
@@ -183,11 +196,11 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           type="button"
           onClick={() => (isAllowed ? openGroup(group) : explain(group.id))}
           aria-current={isActive ? 'page' : undefined}
-          title={!isAllowed ? reasonText(group.id) : isSidebarCollapsed ? label : undefined}
+          data-wa-pro-tip={!isAllowed ? reasonText(group.id) : isSidebarCollapsed ? `${label} — ${pages}` : pages}
           aria-description={!isAllowed ? reasonText(group.id) : undefined}
           aria-label={isSidebarCollapsed ? label : undefined}
-          className={`${rowClass} ${isSidebarCollapsed || group === SETTINGS_GROUP ? 'min-h-10' : ''} ${isActive
-            ? 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
+          className={`${rowClass} ${isSidebarCollapsed ? 'min-h-10' : ''} ${isActive
+            ? activeClass
             : idleClass
           } ${!isAllowed ? 'opacity-60 hover:opacity-90' : ''}`}
         >
@@ -220,6 +233,8 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     );
   };
 
+  const settingsActive = activeGroup === SETTINGS_GROUP;
+  const settingsAllowed = SETTINGS_GROUP.pages.some((page) => isPageAllowed(pagePermissions, page.id));
   const tabs = activeGroup && activeGroup.pages.length > 1 ? activeGroup.pages : null;
 
   const openAuthModal = (mode = 'login') => {
@@ -244,7 +259,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     ? Math.min(100, Math.round((creditsRemaining / creditsLimit) * 100)) : null;
 
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-gray-900">
+    <div ref={rootRef} className="flex h-screen bg-gray-50 dark:bg-gray-900">
       {/* Global API Error Toast & Billing Modals */}
       <ApiErrorToast />
       <AuthModal />
@@ -267,7 +282,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700"
-              title={t('close')}
+              data-wa-pro-tip={t('close')}
               aria-label={t('close')}
             >
               <X size={16} />
@@ -283,7 +298,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('billing:open-account-email'))}
-                title={t('accountEmailVerifyCta')}
+                data-wa-pro-tip={t('accountEmailVerifyCta')}
                 aria-label={t('accountEmailVerifyCta')}
                 className="w-full flex items-center justify-center py-2 rounded-lg border border-[#5B3BEA] text-[#5B3BEA] hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:border-[#7C63F7] dark:hover:bg-gray-700 transition-colors"
               >
@@ -294,7 +309,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
               <button
                 type="button"
                 onClick={() => openAuthModal('register')}
-                title={t('billingSignInCta')}
+                data-wa-pro-tip={isSidebarCollapsed ? t('billingSignInCta') : undefined}
                 aria-label={t('billingSignInCta')}
                 className={`${rowClass} bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white`}
               >
@@ -308,7 +323,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   onClick={account.show}
                   aria-haspopup="dialog"
                   aria-label={t('accountCenterTitle')}
-                  title={isSidebarCollapsed ? t('accountCenterTitle') : undefined}
+                  data-wa-pro-tip={isSidebarCollapsed ? t('accountCenterTitle') : undefined}
                   className="w-full flex items-center justify-center gap-2 rounded-lg p-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green bg-[#F3F0FF] text-[#4A2BC9] hover:bg-[#E7E0FF] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] dark:hover:bg-gray-700"
                 >
                   <UserCircle size={17} aria-hidden="true" />
@@ -367,7 +382,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                     <button
                       type="button"
                       onClick={() => authService.logout()}
-                      title={t('billingSignOut')}
+                      data-wa-pro-tip={t('billingSignOut')}
                       aria-label={t('billingSignOut')}
                       className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:bg-gray-700"
                     >
@@ -380,44 +395,13 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           </div>
         </div>
 
-        <div className="max-h-[55vh] shrink-0 overflow-y-auto border-t border-gray-200 p-2 dark:border-gray-700">
-          <ul>{renderNavItem(SETTINGS_GROUP)}</ul>
-          <InterfaceLanguageSelector
-            sidebar
-            collapsed={isSidebarCollapsed}
-            disabled={!canUpdateSettings}
-            className={controlClass}
-          />
-          <label
-            title={themeLabel}
-            className={`${controlClass} relative focus-within:ring-2 focus-within:ring-wa-green ${!canUpdateSettings ? 'opacity-60' : ''}`}
-          >
-            <ThemeIcon size={18} className="shrink-0" aria-hidden="true" />
-            {!isSidebarCollapsed && (
-              <>
-                <span className="flex-1 text-left">{t('theme')}</span>
-                <span className="text-xs text-gray-500 dark:text-gray-300">{t(`spTheme_${theme}`)}</span>
-              </>
-            )}
-            <select
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-              aria-label={t('theme')}
-              title={themeLabel}
-              value={theme}
-              disabled={!canUpdateSettings}
-              onChange={event => changeTheme(event.target.value)}
-            >
-              {['light', 'dark', 'system'].map(option => (
-                <option key={option} value={option}>{t(`spTheme_${option}`)}</option>
-              ))}
-            </select>
-          </label>
+        <div className="shrink-0 border-t border-gray-200 p-2 dark:border-gray-700">
           <button
             type="button"
             onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
             className={controlClass}
             aria-expanded={!isSidebarCollapsed}
-            title={isSidebarCollapsed ? t('expand') : t('collapse')}
+            data-wa-pro-tip={isSidebarCollapsed ? t('expand') : t('collapse')}
             aria-label={isSidebarCollapsed ? t('expand') : t('collapse')}
           >
             {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
@@ -428,41 +412,81 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden relative">
-        {tabs && (
-          <div role="tablist" aria-label={t(activeGroup.labelKey)} className="flex items-center gap-1 overflow-x-auto px-4 max-sm:px-1 h-12 flex-shrink-0 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-            {tabs.map((page) => {
-              const isActive = page.id === currentPage;
-              const allowed = isPageAllowed(pagePermissions, page.id);
-              return (
-                <button
-                  key={page.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => (allowed ? onPageChange(page.id) : explain(page.id, true))}
-                  title={allowed ? undefined : reasonText(page.id, true)}
-                  aria-description={allowed ? undefined : reasonText(page.id, true)}
-                  className={`relative shrink-0 whitespace-nowrap h-12 px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
-                    isActive
-                      ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
-                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-                  } ${!allowed ? 'opacity-60 hover:opacity-90' : ''}`}
-                >
-                  {t(page.labelKey)}
-                  {!allowed && (
-                    <Lock size={12} className="inline-block ml-1 opacity-70" aria-hidden="true" />
-                  )}
-                  {page.id === 'todolist' && todoText !== '' && (
-                    <span className={`ml-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold ${todoIsLate ? 'bg-red-100 text-red-700' : 'bg-[#FFCB47] text-[#16132B]'}`}>
-                      {todoText}
-                    </span>
-                  )}
-                  {isActive && <span className="absolute left-3 right-3 bottom-0 h-0.5 rounded-full bg-[#5B3BEA] dark:bg-[#B9A8FF]" />}
-                </button>
-              );
-            })}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-4 max-sm:gap-1 max-sm:px-1 dark:border-gray-700 dark:bg-gray-800">
+          {tabs && (
+            <div role="tablist" aria-label={t(activeGroup.labelKey)} ref={tabListRef} className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
+              {tabs.map((page) => {
+                const isActive = page.id === currentPage;
+                const allowed = isPageAllowed(pagePermissions, page.id);
+                return (
+                  <button
+                    key={page.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => (allowed ? onPageChange(page.id) : explain(page.id, true))}
+                    data-wa-pro-tip={allowed ? undefined : reasonText(page.id, true)}
+                    data-wa-pro-tip-side="bottom"
+                    aria-description={allowed ? undefined : reasonText(page.id, true)}
+                    className={`relative shrink-0 whitespace-nowrap h-full px-3 max-sm:px-1.5 text-sm max-sm:text-xs transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-[#4A2BC9] font-semibold dark:text-[#B9A8FF]'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
+                    } ${!allowed ? 'opacity-60 hover:opacity-90' : ''}`}
+                  >
+                    {t(page.labelKey)}
+                    {!allowed && (
+                      <Lock size={12} className="inline-block ml-1 opacity-70" aria-hidden="true" />
+                    )}
+                    {page.id === 'todolist' && todoText !== '' && (
+                      <span className={`ml-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold ${todoIsLate ? 'bg-red-100 text-red-700' : 'bg-[#FFCB47] text-[#16132B]'}`}>
+                        {todoText}
+                      </span>
+                    )}
+                    {isActive && <span className="absolute left-3 right-3 bottom-0 h-0.5 rounded-full bg-[#5B3BEA] dark:bg-[#B9A8FF]" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:gap-0">
+            <InterfaceLanguageSelector
+              compact
+              disabled={!canUpdateSettings}
+              className={`${topControlClass} ${idleClass} px-1.5 max-sm:px-1 max-sm:text-xs`}
+            />
+            <label
+              data-wa-pro-tip={themeLabel}
+              data-wa-pro-tip-side="bottom"
+              className={`${topControlClass} ${idleClass} focus-within:ring-2 focus-within:ring-wa-green ${!canUpdateSettings ? 'opacity-60' : ''}`}
+            >
+              <ThemeIcon size={18} className="shrink-0" aria-hidden="true" />
+              <select
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed disabled:pointer-events-none"
+                aria-label={t('theme')}
+                value={theme}
+                disabled={!canUpdateSettings}
+                onChange={event => changeTheme(event.target.value)}
+              >
+                {['light', 'dark', 'system'].map(option => (
+                  <option key={option} value={option}>{t(`spTheme_${option}`)}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => (settingsAllowed ? openGroup(SETTINGS_GROUP) : explain(SETTINGS_GROUP.id))}
+              aria-current={settingsActive ? 'page' : undefined}
+              aria-label={t(SETTINGS_GROUP.labelKey)}
+              aria-description={settingsAllowed ? undefined : reasonText(SETTINGS_GROUP.id)}
+              data-wa-pro-tip={settingsAllowed ? t(SETTINGS_GROUP.labelKey) : reasonText(SETTINGS_GROUP.id)}
+              data-wa-pro-tip-side="bottom"
+              className={`${topControlClass} ${settingsActive ? activeClass : idleClass} ${settingsAllowed ? '' : 'opacity-60 hover:opacity-90'}`}
+            >
+              <Settings size={18} aria-hidden="true" />
+            </button>
           </div>
-        )}
+        </div>
         <div className="flex-1 flex flex-col overflow-hidden relative">
           {isCurrentAllowed ? children : (
             <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">

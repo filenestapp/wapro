@@ -83,8 +83,9 @@ try {
   await page.addStyleTag({ path: 'dist/panel/main.css' });
   await page.addScriptTag({ content: outputFiles[0].text });
   const sidebar = page.locator('nav');
-  const ui = sidebar.locator('[aria-haspopup=listbox]');
-  const theme = sidebar.locator('select');
+  const controls = page.locator('[role=tablist] + div');
+  const ui = controls.locator('[aria-haspopup=listbox]');
+  const theme = controls.locator('select');
   const collapse = sidebar.locator('button[aria-expanded]:not([aria-haspopup])');
   const popup = page.locator('.wa-pro-language-popup');
   const input = popup.getByRole('combobox');
@@ -130,9 +131,9 @@ try {
     assert.ok(tabLines.length > 0 && tabLines.every(count => count === 1), JSON.stringify(tabLines));
     const business = page.locator('h1 + section button').first();
     assert.ok(await business.evaluate(el => el.firstElementChild.clientWidth >= 96));
-    const rows = await sidebar.locator(':scope > div:last-child :is(button, label)').evaluateAll(nodes =>
-      nodes.map(node => [node.offsetWidth, node.offsetHeight, node.querySelector('svg').getBoundingClientRect().left]));
-    assert.equal(rows.length, 4);
+    const rows = await controls.locator(':is(button, label)').evaluateAll(nodes =>
+      nodes.map(node => [node.offsetHeight, node.getBoundingClientRect().top]));
+    assert.equal(rows.length, 3);
     for (const row of rows) assert.deepEqual(row, rows[0]);
     await sidebar.evaluate(el => Promise.all(el.getAnimations({subtree:true}).filter(animation => animation instanceof CSSTransition).map(animation => animation.finished)));
     const ink = await ui.evaluate(button => getComputedStyle(button).color);
@@ -147,7 +148,7 @@ try {
     await checkPopup(ui);
     await input.press('Escape');
     await theme.selectOption('system');
-    await page.waitForFunction(() => window.settings.theme === 'system' && document.querySelector('nav select').value === 'system');
+    await page.waitForFunction(() => window.settings.theme === 'system' && document.querySelector('[role=tablist] + div select').value === 'system');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.emulateMedia({colorScheme: 'dark'});
     await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
@@ -156,7 +157,7 @@ try {
     await theme.selectOption(color);
     await collapse.click();
     await show('settings', false);
-    await page.waitForSelector('nav select:disabled');
+    await page.waitForSelector('[role=tablist] + div select:disabled', {state: 'attached'});
     assert.ok(await ui.isDisabled() && await picker.isDisabled());
     for (const mode of ['template', 'contact', 'bulk']) {
       await show(mode);

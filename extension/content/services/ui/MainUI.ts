@@ -5,6 +5,7 @@ import { makeMessageRequestId } from "../../utils/utils";
 import { t } from "../i18nService";
 import { ensureWAProThemeInjected } from "../../utils/style";
 import { createWAProMark, ensureWAProUI } from "../../utils/waProUI";
+import { HOVER_TIP_ATTR, attachHoverTips } from "../../../src/components/ui/hoverTip";
 import { PermissionMap } from "../PermissionService";
 import { ApiProxyService } from "../ApiProxyService";
 
@@ -201,6 +202,7 @@ export class MainUI extends Singleton<MainUI> {
                 this.openDrawer(ENTRY_HOME_PAGE);
             }
         });
+        attachHoverTips(tile);
         this.renderTodoBadge();
         return tile;
     }
@@ -250,7 +252,7 @@ export class MainUI extends Singleton<MainUI> {
         if (this.autoReplyEnabled) {
             label += ' · ' + t('autoReplyOnShort');
         }
-        tile.title = label;
+        tile.setAttribute(HOVER_TIP_ATTR, label);
         tile.setAttribute('aria-label', label);
     }
 

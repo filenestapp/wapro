@@ -68,7 +68,14 @@ try {
   });
   await page.locator('nav .wa-pro-rail-tile').waitFor();
   await verify();
+  await rail.hover();
+  const tip = page.locator('.wa-pro-hover-tip');
+  await tip.waitFor();
+  assert.equal(await tip.evaluate(el => el.lastChild.textContent), await rail.getAttribute('aria-label'));
+  assert.ok(await tip.evaluate(el => el.getBoundingClientRect().left >= document.querySelector('.wa-pro-rail-tile').getBoundingClientRect().right));
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + '/rail-tip.png' });
   await rail.press('Enter');
+  await tip.waitFor({ state: 'detached' });
   assert.equal(await page.locator('body').getAttribute('data-opened'), 'dashboard');
   console.log('MV3 packaged SVG decoded in rail, fallback and strip. Badge, busy status and keyboard passed.');
 } finally {

@@ -4,6 +4,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { translations } from '../../i18n/translations';
 import { LANGUAGES, fullLanguage, shortLanguage } from '../../config/languageConfig';
 import { closeLanguagePicker, toggleLanguagePicker } from './languagePicker';
+import { HOVER_TIP_ATTR, HOVER_TIP_SIDE_ATTR } from './hoverTip';
 
 const interfaceLanguages = LANGUAGES.filter(({ code }) => Object.hasOwn(translations, code));
 
@@ -24,7 +25,7 @@ export function InterfaceLanguageSelector({ disabled, ...props }) {
 
 export default function LanguageSelector({
   value, onChange, placeholder, className = '', disabled = false, languages = LANGUAGES,
-  clearable = true, sidebar = false, collapsed = false,
+  clearable = true, compact = false,
 }) {
   const { t } = useTranslation();
   const trigger = useRef(null);
@@ -46,31 +47,26 @@ export default function LanguageSelector({
     noLanguagesFound: t('noLanguagesFound'),
   });
 
+  // The tip sits on the wrapper because a disabled button gets no pointer events.
   return (
-    <div className="relative min-w-0">
+    <div className="relative min-w-0" {...(compact ? { [HOVER_TIP_ATTR]: title, [HOVER_TIP_SIDE_ATTR]: 'bottom' } : {})}>
       <button
         ref={trigger}
         type="button"
-        title={title}
+        title={compact ? undefined : title}
         aria-label={title}
         aria-haspopup="listbox"
         aria-expanded="false"
         disabled={disabled}
         onClick={toggle}
-        className={sidebar ? className : `input-field flex items-center justify-between gap-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed ${canClear ? 'pr-9' : ''} ${className}`}
+        className={compact ? className : `input-field flex items-center justify-between gap-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed ${canClear ? 'pr-9' : ''} ${className}`}
       >
-        {sidebar && !collapsed && (
-          <>
-            <Languages size={18} className="shrink-0" aria-hidden="true" />
-            <span className="flex-1 text-left leading-4">{label}</span>
-          </>
-        )}
         {selected ? (
           <span className="whitespace-nowrap font-medium tabular-nums" aria-hidden="true">{shortLanguage(selected)}</span>
-        ) : !sidebar ? (
+        ) : compact ? <Languages size={18} aria-hidden="true" /> : (
           <span className="truncate text-gray-500 dark:text-gray-400">{label}</span>
-        ) : collapsed && <Languages size={18} aria-hidden="true" />}
-        {!sidebar && <ChevronDown size={16} className="shrink-0 text-gray-500 dark:text-gray-300" aria-hidden="true" />}
+        )}
+        {!compact && <ChevronDown size={16} className="shrink-0 text-gray-500 dark:text-gray-300" aria-hidden="true" />}
       </button>
       {canClear && (
         <button
