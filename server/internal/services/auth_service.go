@@ -764,7 +764,7 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 	if normalized == "" || password == "" {
 		return nil, ErrInvalidCredentials
 	}
-	user, err := s.userRepo.FindByEmail(ctx, normalized)
+	user, err := s.userRepo.FindForLogin(ctx, normalized)
 	if err != nil || user == nil {
 		return nil, ErrInvalidCredentials
 	}

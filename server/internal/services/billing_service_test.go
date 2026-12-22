@@ -182,6 +182,10 @@ func (r *fakeUserRepo) FindByExternalID(ctx context.Context, externalID string) 
 func (r *fakeUserRepo) FindByExternalIDAndTenant(ctx context.Context, externalID string, tenantID uint) (*models.User, error) {
 	return nil, gorm.ErrRecordNotFound
 }
+func (r *fakeUserRepo) FindForLogin(ctx context.Context, email string) (*models.User, error) {
+	return r.FindByEmail(ctx, email)
+}
+
 func (r *fakeUserRepo) FindByEmail(ctx context.Context, email string) (*models.User, error) {
 	return nil, gorm.ErrRecordNotFound
 }

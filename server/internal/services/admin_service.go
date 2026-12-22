@@ -161,16 +161,12 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 		}
 	}
 
-	user, err = s.userRepo.FindByUsername(ctx, req.Username)
+	user, err = s.userRepo.FindForLogin(ctx, req.Username)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrInvalidCredentials
+	}
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			user, err = s.userRepo.FindByEmail(ctx, req.Username)
-			if err != nil {
-				return nil, ErrInvalidCredentials
-			}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 
 	// Check if user is active

@@ -41,6 +41,10 @@ func (r *authTestUserRepo) Update(ctx context.Context, user *models.User) error 
 	return nil
 }
 
+func (r *authTestUserRepo) FindForLogin(ctx context.Context, email string) (*models.User, error) {
+	return r.FindByEmail(ctx, email)
+}
+
 func (r *authTestUserRepo) FindByEmail(ctx context.Context, email string) (*models.User, error) {
 	return r.user, nil
 }
@@ -184,6 +188,10 @@ func (r *multiSeatUserRepo) FindByExternalIDAndTenant(ctx context.Context, exter
 		}
 	}
 	return nil, gorm.ErrRecordNotFound
+}
+
+func (r *multiSeatUserRepo) FindForLogin(ctx context.Context, email string) (*models.User, error) {
+	return r.FindByEmail(ctx, email)
 }
 
 func (r *multiSeatUserRepo) FindByEmail(ctx context.Context, email string) (*models.User, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -55,6 +56,35 @@ func (r *AdminUserRepository) FindByEmail(ctx context.Context, email string) (*m
 		Where("email = ? AND is_active = ?", email, true).
 		First(&user).Error
 	return &user, err
+}
+
+// FindForLogin finds the active admin who signs in with this name: a username first, then an
+// email address. The database can treat names with different accents as equal, so only the
+// same name counts, ignoring case.
+func (r *AdminUserRepository) FindForLogin(ctx context.Context, name string) (*models.AdminUser, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	for _, login := range []struct {
+		column string
+		value  func(*models.AdminUser) string
+	}{
+		{"username", func(admin *models.AdminUser) string { return admin.Username }},
+		{"email", func(admin *models.AdminUser) string { return admin.Email }},
+	} {
+		var admins []*models.AdminUser
+		if err := r.db.WithContext(ctx).Preload("Tenant").Where(login.column+" IN ? AND is_active = ?", []string{name, trimmed}, true).
+			Order("id").Find(&admins).Error; err != nil {
+			return nil, err
+		}
+		for _, admin := range admins {
+			if sameEmail(login.value(admin), name) {
+				return admin, nil
+			}
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
 }
 
 var ErrProtectedAdminIdentity = errors.New("linked administrator identity is protected")
