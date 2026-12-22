@@ -1,6 +1,6 @@
 # Coordinator transfer and recovery
 
-This is the normative Rule 8 procedure. Codex is primary. Antigravity is first backup and Claude Code second backup. The sole current authority is the verified holder on [Issue #61](https://github.com/filenestapp/wapro/issues/61). Keep it open. Read main's current governance on every resume.
+This is the normative Rule 8 procedure. Codex, Antigravity and Claude Code are equal candidates and the Repository Owner names the holder. The sole current authority is the verified holder on [Issue #61](https://github.com/filenestapp/wapro/issues/61). Keep it open. Read main's current governance on every resume.
 
 ## 1. Authority and records
 
@@ -12,9 +12,11 @@ This is the normative Rule 8 procedure. Codex is primary. Antigravity is first b
 
 ## 2. Choosing a receiver
 
-A low quota, exhausted quota, rate limit or partial/full outage may require a backup. Use the first available backup, record why a higher priority agent is unavailable, and name exactly one receiver. When Codex recovers or the owner requests return, the backup promptly prepares a hand-back. All directions use section 3.
+The owner may name a new holder at any time, for any reason. Every transfer names exactly one receiver and uses section 3. A recovered agent does not get the role back automatically.
 
-- **Graceful transfer.** A reachable holder pauses new coordinator writes, finishes or inventories pending actions and posts a Handoff Note. To hand back, use a Hand-Back Note with all pending decisions and unresolved actions. The releasing holder stays paused until withdrawal or transfer.
+- **Low-quota transfer.** Under the owner's standing authorization of 2026-12-22, a reachable holder at 85% of its tightest quota window transfers without a new owner decision. The receiver is the candidate with the most quota left in its own tightest window, and must have used less than 70%. The Handoff Note records the quota readings with their UTC time. The holder tells the owner at once. If no candidate qualifies, or a candidate's quota cannot be read, pause new dispatches and ask the owner. The 5-hour exception in [the planned handoff](TASK_HANDOFF.md#planned-handoff) also applies here.
+
+- **Graceful transfer.** A reachable holder pauses new coordinator writes, finishes or inventories pending actions and posts a Handoff Note with all pending decisions and unresolved actions. The releasing holder stays paused until withdrawal or transfer.
 - **Unavailable holder.** Only if the holder cannot post and no valid release is pending, record the owner's explicit instruction naming the receiver, with its source and unavailability evidence. The receiver inventories unresolved writes and dispatches from Issues, local slots, processes and live sessions. Record missing evidence as uncertain and freeze affected work. A mere lapse of time never grants authority.
 - **One-time bootstrap for #74.** Only after the governance PR is merged, verify P1 still belongs to Antigravity and reconcile [the owner's mandate](https://github.com/filenestapp/wapro/issues/61#issuecomment-7835108934) and [the inventory](https://github.com/filenestapp/wapro/issues/61#issuecomment-7835161798). Obtain a Handoff Note if reachable. Otherwise record the confirmed quota failure and the owner's migration instruction as the P1 authorization for Codex. Check for intervening decisions and active writes before Acceptance. Preserve #72, active local services, every untracked file and all existing worktrees. This exception expires when P1 ends.
 - A valid release or owner record includes active assignments, writer and reviewer, branch/head, running dispatch IDs, pending approvals, frozen work, unresolved actions, risks and the **last recorded** merge order. Reconcile GitHub records first. Historical backlog suggestions are a last resort.
@@ -25,11 +27,11 @@ A low quota, exhausted quota, rate limit or partial/full outage may require a ba
 2. The receiver reads all current labels and replaces only the source lease label in one full-list `PUT /repos/filenestapp/wapro/issues/61/labels`. Preserve every unrelated label. Never use separate remove/add requests. Serialize label maintenance during transfer. Create a missing repository label separately without applying it to any Issue.
 3. Re-read after **every** attempt, including errors. Target alone with unrelated labels preserved means the transfer succeeded. Source alone after a confirmed failed request permits retry only after rechecking the same valid Acceptance and period. Do not retry an unresolved request. An unexpected result, lost participant with no recovery path, or disputed records triggers suspension.
 4. The target posts **Transfer P<k+1>** linking Acceptance and the observed label. Mark the phase `reconciling`. Update the Issue body, preserving unrelated notes. Re-read before each step. If interrupted, resume at the first missing record without repeating the replacement. During reconciliation, only the new holder may restore records and post the first Ack.
-5. Before Ack, mark each planned operation applied, failed or unresolved and link its evidence. Only the first verified Ack for this transfer has cutoff effect. Post **First Ack** linking the authorization, Acceptance and Transfer and listing each inherited decision and affected PR, current head, review status and queue. On hand-back Codex ratifies or reverses each established backup decision. For reversals open a scoped follow-up after Ack. Never silently revert files. Keep unknown outcomes blocked until proven and reconciled in a subsequent Ack. Record every reviewer change on the PR, keeping valid independent sign-off on an unchanged head. After Ack set the body phase to normal for Codex or failover for a backup. Resume ordinary coordination after matching body/label verification. Only explicitly reconciled work is unfrozen.
+5. Before Ack, mark each planned operation applied, failed or unresolved and link its evidence. Only the first verified Ack for this transfer has cutoff effect. Post **First Ack** linking the authorization, Acceptance and Transfer and listing each inherited decision and affected PR, current head, review status and queue. The new holder keeps or reverses each open decision of the previous holder. For reversals open a scoped follow-up after Ack. Never silently revert files. Keep unknown outcomes blocked until proven and reconciled in a subsequent Ack. Record every reviewer change on the PR, keeping valid independent sign-off on an unchanged head. After Ack set the body phase to normal. Resume ordinary coordination after matching body/label verification. Only explicitly reconciled work is unfrozen.
 
-## 4. Operating on backup
+## 4. Operating as holder
 
-Backups log a numbered decision and dispatch intent before acting, then link the verified outcome or mark uncertain. They cannot approve contract changes or change governance. Freeze the unavailable coordinator's branches and PRs, including review and merge. An approved replacement must have its own explicit scope and branch. Do not freeze unrelated implementation. Never approve a contributor's own work. Designate the next available independent reviewer from AGENTS.md or defer review. Independent ZCode CLI may review after a successful capability check. If unavailable, report QA paused. Model availability alone is insufficient.
+The holder logs dispatch intent before acting, then links the verified outcome or marks it uncertain. Contract changes follow Rule 5. Governance changes need their own Issue, independent review and owner approval. After an unavailable-holder transfer, freeze the previous holder's branches and PRs, including review and merge, until they are reconciled. An approved replacement must have its own explicit scope and branch. Do not freeze unrelated implementation. Never approve a contributor's own work. Designate the next available independent reviewer from AGENTS.md or defer review. Independent ZCode CLI may review after a successful capability check. If unavailable, report QA paused. Model availability alone is insufficient.
 
 ## 5. Suspension and repair
 
@@ -42,7 +44,7 @@ Use this body summary and link the latest records. Record the actual QA state ev
 ```markdown
 **Lease period**: P<k>
 **Current coordinator**: agent:<name>
-**Phase**: normal | failover | release pending | reconciling | transfer suspended
+**Phase**: normal | release pending | reconciling | transfer suspended
 **Since**: <UTC>
 **Trigger and active records**: <links>
 **Configured QA**: zcode-cli
@@ -59,7 +61,7 @@ Use this body summary and link the latest records. Record the actual QA state ev
 ```
 
 ```markdown
-### <Handoff Note | Hand-Back Note | Owner Instruction | Acceptance | Withdrawal | Transfer | First Ack | Suspension | Repair> · <key>
+### <Handoff Note | Owner Instruction | Acceptance | Withdrawal | Transfer | First Ack | Suspension | Repair> · <key>
 - UTC / actor / source → target / observed lease:
 - Source period / next period / authorizing record / trigger:
 - Work, dispatches, reviewer changes, ordered queue and pending approvals:
