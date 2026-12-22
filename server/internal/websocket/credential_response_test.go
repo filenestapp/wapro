@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -174,7 +175,9 @@ func TestSocketUpgradeAndTemporaryLookupFailure(t *testing.T) {
 			}
 			engine := gin.New()
 			h := NewHandler(auth, engine)
-			h.RegisterRoutes(engine.Group("/api"))
+			// Production mounts the routes on the secured /api group, whose
+			// AuthResolver takes a query token only on the upgrade route.
+			h.RegisterRoutes(engine.Group("/api", middleware.AuthResolver(auth)))
 			server := httptest.NewServer(engine)
 			defer server.Close()
 			headers := http.Header{}

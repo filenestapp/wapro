@@ -56,11 +56,6 @@ func SeedData(db *gorm.DB) error {
 		return err
 	}
 
-	// Seed time-based replies
-	if err := seedTimeBasedReplies(db, tenant.ID, user.ID); err != nil {
-		return err
-	}
-
 	return nil
 }
 
@@ -188,44 +183,6 @@ func seedKnowledgeEntries(db *gorm.DB, tenantID, userID uint) error {
 	for _, entry := range entries {
 		if err := db.FirstOrCreate(&entry, "entry_id = ? AND tenant_id = ?", entry.EntryID, entry.TenantID).Error; err != nil {
 			return fmt.Errorf("failed to create knowledge entry %s: %w", entry.EntryID, err)
-		}
-	}
-
-	return nil
-}
-
-func seedTimeBasedReplies(db *gorm.DB, tenantID, userID uint) error {
-	return nil
-	// Create weekdays (Monday to Friday)
-	weekdays, _ := json.Marshal([]int{1, 2, 3, 4, 5})
-	weekend, _ := json.Marshal([]int{0, 6})
-
-	replies := []models.CloudTimeBasedReply{
-		{
-			Name:       "Out of Office",
-			StartTime:  "18:00",
-			EndTime:    "09:00",
-			Message:    "Thank you for your message. Our office hours are 9 AM to 6 PM, Monday to Friday. We'll respond to your message during our next business hours.",
-			DaysOfWeek: weekdays,
-			Enabled:    false,
-			TenantID:   tenantID,
-			UserID:     userID,
-		},
-		{
-			Name:       "Weekend Auto-Reply",
-			StartTime:  "00:00",
-			EndTime:    "23:59",
-			Message:    "Thank you for contacting us. We're currently closed for the weekend. We'll get back to you on Monday.",
-			DaysOfWeek: weekend, // Sunday and Saturday
-			Enabled:    false,
-			TenantID:   tenantID,
-			UserID:     userID,
-		},
-	}
-
-	for _, reply := range replies {
-		if err := db.FirstOrCreate(&reply, "name = ? AND tenant_id = ? AND user_id = ?", reply.Name, reply.TenantID, reply.UserID).Error; err != nil {
-			return fmt.Errorf("failed to create time-based reply %s: %w", reply.Name, err)
 		}
 	}
 

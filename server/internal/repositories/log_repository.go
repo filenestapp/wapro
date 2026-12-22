@@ -59,6 +59,29 @@ func (r *logRepository) GetByID(ctx context.Context, id uint) (*models.Log, erro
 	return &log, nil
 }
 
+// logOrderColumns maps each sort key a caller may send to the log column it
+// sorts by. Any other key, including none, sorts by timestamp.
+var logOrderColumns = map[string]string{
+	"id":         "id",
+	"type":       "type",
+	"timestamp":  "timestamp",
+	"createdAt":  "created_at",
+	"created_at": "created_at",
+	"updatedAt":  "updated_at",
+	"updated_at": "updated_at",
+	"tenantId":   "tenant_id",
+	"tenant_id":  "tenant_id",
+	"userId":     "user_id",
+	"user_id":    "user_id",
+}
+
+func logOrderColumn(orderBy string) string {
+	if column, ok := logOrderColumns[orderBy]; ok {
+		return column
+	}
+	return "timestamp"
+}
+
 // List retrieves logs with filters
 func (r *logRepository) List(ctx context.Context, filter LogFilter) ([]models.Log, int64, error) {
 	var logs []models.Log
@@ -91,11 +114,9 @@ func (r *logRepository) List(ctx context.Context, filter LogFilter) ([]models.Lo
 		return nil, 0, err
 	}
 
-	// Apply ordering
-	orderBy := "timestamp"
-	if filter.OrderBy != "" {
-		orderBy = filter.OrderBy
-	}
+	// Apply ordering. The key comes from the request, so only a known column
+	// reaches the query.
+	orderBy := logOrderColumn(filter.OrderBy)
 	if filter.OrderDesc {
 		orderBy += " DESC"
 	} else {

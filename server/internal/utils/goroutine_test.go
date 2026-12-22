@@ -78,7 +78,8 @@ func TestGoWithErrorPanic(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error from panic")
 	}
-	if err.Error() != "panic: test panic" {
+	// The panic value is not repeated; only its Go type is reported.
+	if err.Error() != "panic: string" {
 		t.Errorf("Wrong error message: %v", err)
 	}
 }
