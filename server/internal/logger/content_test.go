@@ -16,11 +16,12 @@ func TestContentIsHiddenByDefault(t *testing.T) {
 }
 
 func TestOnlyFields(t *testing.T) {
-	fields := map[string]bool{"data": true, "Name": true, "Owner": true}
+	fields := map[string]bool{"data": false, "Name": true, "Owner": true}
 	for in, want := range map[string]string{
 		`{"data":[{"Name":"Ann","Portal_Username":"x1","Owner":{"Name":"Bo","key":"x2"}},"x3"],"message":"bad token x4"}`: `{"data":[{"Name":"Ann","Owner":{"Name":"Bo"}},"[hidden]"]}`,
-		`"x5"`:             `"[hidden]"`,
-		`Invalid token x6`: "16 bytes, non-JSON",
+		`{"data":"bad token x7","Name":null}`: `{"Name":null,"data":"[hidden]"}`,
+		`"x5"`:                                `"[hidden]"`,
+		`Invalid token x6`:                    "16 bytes, non-JSON",
 	} {
 		if got := OnlyFields([]byte(in), fields); got != want {
 			t.Errorf("got %s, want %s", got, want)

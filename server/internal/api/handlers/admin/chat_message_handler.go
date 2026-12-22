@@ -299,7 +299,6 @@ func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context)
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
 	previewTimestamp, _ := strconv.ParseInt(c.DefaultQuery("previewTimestamp", "0"), 10, 64)
 	previewMessageID := c.Query("previewMessageId")
-	logger.PrintContent("Contact messages: userId=%q contactExternalId=%q page=%d pageSize=%d", userIDStr, contactExternalId, page, pageSize)
 
 	if page < 1 {
 		page = 1
@@ -323,6 +322,7 @@ func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context)
 		response.BadRequestError(c, "Invalid userId")
 		return
 	}
+	logger.PrintContent("Contact messages: userId=%d contactExternalId=%q page=%d pageSize=%d", userID, contactExternalId, page, pageSize)
 
 	// Create user object
 	user := &models.User{

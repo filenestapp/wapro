@@ -16,6 +16,9 @@ var contentLogging atomic.Bool
 // because remote services repeat credentials in them.
 func SetContentLogging(enabled bool) { contentLogging.Store(enabled) }
 
+// ContentLogging reports whether content logging is on, for callers whose content is costly to prepare.
+func ContentLogging() bool { return contentLogging.Load() }
+
 // Content returns value for a diagnostic print, or a placeholder when content logging is off.
 func Content(value interface{}) interface{} {
 	if contentLogging.Load() {
@@ -32,9 +35,11 @@ func PrintContent(format string, args ...interface{}) {
 	}
 }
 
-// OnlyFields prepares a JSON body for PrintContent. It keeps the listed fields, which must be free of
-// credentials, and leaves out everything else, including text that a remote service composed. The
+// OnlyFields prepares a JSON body for PrintContent. It keeps the listed fields and leaves out everything else, including text that a remote service composed. The
 // same list applies inside listed objects and arrays.
+//
+// A field listed as true may hold a plain value. A field listed as false only contains others: when
+// a service puts text there instead, the text is hidden.
 func OnlyFields(body []byte, fields map[string]bool) string {
 	var value interface{}
 	if err := json.Unmarshal(body, &value); err != nil {
@@ -52,12 +57,17 @@ func keepFields(value interface{}, fields map[string]bool) interface{} {
 	case map[string]interface{}:
 		out := map[string]interface{}{}
 		for name, item := range v {
-			if !fields[name] {
+			isValue, listed := fields[name]
+			if !listed {
 				continue
 			}
 			switch item.(type) {
 			case map[string]interface{}, []interface{}:
 				item = keepFields(item, fields)
+			default:
+				if !isValue && item != nil {
+					item = "[hidden]"
+				}
 			}
 			out[name] = item
 		}

@@ -15,7 +15,7 @@ func TestNginxTemplateListsRouteFamilies(t *testing.T) {
 	}
 	listed := map[string]bool{}
 	for _, m := range regexp.MustCompile(`"~\^\(\?<\w+>/(api|admin)/\(\?:([^)]*)\)\)`).FindAllStringSubmatch(string(raw), -1) {
-		for _, name := range strings.Split(m[2], "|") {
+		for _, name := range strings.Split(strings.ReplaceAll(m[2], `\.`, "."), "|") {
 			listed["/"+m[1]+"/"+name] = true
 		}
 	}
@@ -31,5 +31,15 @@ func TestNginxTemplateListsRouteFamilies(t *testing.T) {
 	}
 	if len(missing) > 0 {
 		t.Errorf("add to the map in the template: %v", missing)
+	}
+
+	// Nothing else may be copied into the log.
+	for _, m := range regexp.MustCompile(`"~(\^\(\?<\w+>[^"]*)"`).FindAllStringSubmatch(string(raw), -1) {
+		pattern := regexp.MustCompile(strings.Replace(m[1], "(?<", "(?P<", 1))
+		for _, path := range []string{"/api/private-name", "/admin/private-name", "/admin/openapiXjson", "/admin/swaggerYjson", "/api/auth-private"} {
+			if pattern.MatchString(path) {
+				t.Errorf("%s matches %s", path, m[1])
+			}
+		}
 	}
 }

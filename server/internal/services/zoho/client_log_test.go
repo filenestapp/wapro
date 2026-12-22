@@ -41,7 +41,7 @@ func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
 	status := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
-		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}],"message":"rejected secret-4"}`)
+		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}],"message":"rejected secret-4","status":"secret-6"}`)
 	}))
 	defer server.Close()
 	client, err := NewClient(&Config{BaseURL: server.URL, AuthToken: "secret-2"})
