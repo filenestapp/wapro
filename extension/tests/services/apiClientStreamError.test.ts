@@ -38,6 +38,12 @@ describe('SSE error events', () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(text);
   });
 
+  it('keeps report text that only starts like the error of an older server', async () => {
+    const onChunk = vi.fn();
+    await run('event: chunk\ndata: event:error\\ndata: is how a failure looks\n\nevent: end\ndata: {}\n\n', { onChunk });
+    expect(onChunk).toHaveBeenCalledExactlyOnceWith('event:error\ndata: is how a failure looks');
+  });
+
   it('settles when the callback throws', async () => {
     const error: any = await run('event: error\ndata: {"error":"AI analysis failed"}\n\n', {
       onError: (text: string) => { throw text; },
@@ -49,16 +55,18 @@ describe('SSE error events', () => {
     '{"error":"key "synthetic-key""}',
     '{"error":"key synthetic-key"}',
     '{"error":{"message":"synthetic-key"}}',
+    '{"error":"failed\nevent: chunk\ndata: synthetic-key"}',
+    '{"error":"failed\nevent: synthetic-key\ndata: x"}',
   ])('does not pass on or log the provider text of an older server: %s', async (data) => {
     const onError = vi.fn();
     const onChunk = vi.fn();
     const error: any = await run(
       'event: chunk\ndata: first part\n\n' +
-      'event: chunk\ndata: event:error\\ndata:{"type":"API_ERROR","message":"synthetic-key"}\\n\\n\n\n' +
+      'event: chunk\ndata: event:error\\ndata:{"message":"synthetic-key","type":"API_ERROR"}\\n\\n\n\n' +
       `event: error\ndata: ${data}\n\n`, { onError, onChunk });
     expect(onChunk).toHaveBeenCalledExactlyOnceWith('first part');
     expect(error.message).toBe('AI analysis failed');
     expect(error.code).toBe('AI_STREAM_ERROR');
-    expect(JSON.stringify([error.message, onError.mock.calls, mocks.debugLogger.error.mock.calls])).not.toContain('synthetic-key');
+    expect(JSON.stringify([error.message, onError.mock.calls, Object.values(mocks.debugLogger).map((log) => log.mock.calls)])).not.toContain('synthetic-key');
   });
 });

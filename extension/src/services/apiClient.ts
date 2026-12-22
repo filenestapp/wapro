@@ -162,6 +162,7 @@ const AI_ERROR_TEXTS = [
   'AI service server error',
   'AI service network error',
 ];
+const LEGACY_AI_ERROR_CHUNK = /^event:error\ndata:\{"message":".*","type":"[A-Z_]+"\}\n\n$/s;
 
 class APIClient {
   private baseUrl: string;
@@ -997,7 +998,8 @@ class APIClient {
                 let dataContent = '';
 
                 for (const line of lines) {
-                  if (line.startsWith('event: ')) {
+                  // The first type counts: error text of older servers can contain more lines like it.
+                  if (!eventType && line.startsWith('event: ')) {
                     eventType = line.substring(7);
                   } else if (line.startsWith('data: ')) {
                     dataContent = line.substring(6);
@@ -1010,7 +1012,7 @@ class APIClient {
                   // Decode escaped newlines and carriage returns
                   const decodedContent = dataContent.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
                   // Older servers also send a failure as text, just before the error event.
-                  if (!decodedContent.startsWith('event:error\ndata:')) {
+                  if (!LEGACY_AI_ERROR_CHUNK.test(decodedContent)) {
                     callbacks.onChunk?.(decodedContent);
                   }
                 } else if (eventType === 'heartbeat') {
