@@ -28,8 +28,7 @@ import (
 
 var (
 	safeFieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z_]{0,39}$`)
-	safeWord      = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.:/\-]{0,63}|[0-9]{1,6})$`)
-	shortNumber   = regexp.MustCompile(`^[0-9]{1,6}$`)
+	safeWord      = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.:/\-]{0,63}|[0-9]{1,3})$`)
 	longDigits    = regexp.MustCompile(`[0-9]{6,}`)
 	safeTraceID   = regexp.MustCompile(`^[0-9A-Za-z\-]{1,64}$`)
 	safeCode      = regexp.MustCompile(`^(-?[0-9]{1,4}|[A-Z][A-Z0-9_]{0,63})$`)
@@ -324,11 +323,6 @@ func safeFieldValue(name string, value interface{}) interface{} {
 			}
 		case "useragent":
 			return safeUserAgent(text)
-		case "userid":
-			// Some callers hold numeric IDs as text.
-			if shortNumber.MatchString(text) {
-				return text
-			}
 		case "method":
 			return KnownMethod(text)
 		case "traceid":

@@ -314,7 +314,12 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 			E   string `json:"e"`
 		} `json:"keys"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+	// Unmarshal, unlike a decoder, refuses a cut or continued document.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, 0, err
 	}
 	if doc.Keys == nil {

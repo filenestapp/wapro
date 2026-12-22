@@ -189,7 +189,7 @@ func TestLoggerDropsContentFromCallers(t *testing.T) {
 	})
 	fields := map[string]interface{}{
 		"taskId": uint(12), "isAlternate": true, "durationMs": int64(34), "aiResponseLength": 56, "handler": "saveContact",
-		"userId": "privateref", "promptName": "privatename", "prompt": "privatename", "businessType": "privatetype", "userAgent": "private/1", "method": "PRIVATE",
+		"userId": "482913", "sentUserId": "privateref", "promptName": "privatename", "prompt": "privatename", "businessType": "privatetype", "userAgent": "private/1", "method": "PRIVATE",
 		"message": "private words", "chatId": privatePhone + "@c.us", "quotedMessageId": "private-id",
 		"params": nested, "response": nested, "aiResponsePreview": "private words", "afterData": `{"a":"private words"}`,
 		"description": "private words", "url": "https://x.test/?code=private-code", "id": privatePhone, "panic": "private words",
@@ -204,7 +204,7 @@ func TestLoggerDropsContentFromCallers(t *testing.T) {
 	nested["added"] = 1
 	close(release)
 	for _, out := range []string{buf.String(), <-stored} {
-		assertClean(t, out, "private", "PRIVATE", privatePhone, privateEmail, "changed")
+		assertClean(t, out, "private", "PRIVATE", "482913", privatePhone, privateEmail, "changed")
 		assertKept(t, out, "Internal Server Error", `"taskId":12`, `"isAlternate":true`, `"durationMs":34`, `"aiResponseLength":56`,
 			`"handler":"saveContact"`, "2 fields", "2 parameters", "/api/contacts/:id/notes", "unclassified error", "*errors.errorString")
 	}
