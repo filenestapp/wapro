@@ -1,0 +1,369 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { TranslationProvider } from '../../src/hooks/useTranslation';
+import UpgradeModal from '../../src/components/billing/UpgradeModal';
+import AuthModal from '../../src/components/billing/AuthModal';
+import AccountEmailModal from '../../src/components/billing/AccountEmailModal';
+import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
+import { authService } from '../../src/services/authService';
+import { billingService } from '../../src/services/billingService';
+import { whatsappService } from '../../src/services/whatsapp';
+import { apiClient } from '../../src/services/apiClient';
+import { translations } from '../../src/i18n/translations';
+
+const jsonResponse = (status, body) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: {
+    get: (key) => (key.toLowerCase() === 'content-type' ? 'application/json' : null),
+  },
+  json: async () => body,
+  text: async () => JSON.stringify(body),
+});
+
+const renderBillingUi = (upgradeProps = {}) => render(
+  <TranslationProvider>
+    <UpgradeModal {...upgradeProps} />
+    <AuthModal />
+    <AccountEmailModal />
+    <ApiErrorToast />
+  </TranslationProvider>,
+);
+
+const dispatchEvent = (type, detail) => act(() => {
+  window.dispatchEvent(new CustomEvent(type, { detail }));
+});
+
+const expectNoApiToast = (forbiddenText) => {
+  expect(screen.queryByRole('button', { name: 'Close notification' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Error \d+$/i)).not.toBeInTheDocument();
+  if (forbiddenText) {
+    expect(screen.queryByText(forbiddenText)).not.toBeInTheDocument();
+  }
+};
+
+describe('UpgradeModal checkout and billing portal errors', () => {
+  let authenticated;
+  let generation;
+
+  beforeEach(() => {
+    localStorage.clear();
+    authenticated = true;
+    generation = 1;
+    apiClient.setAuthToken('test-token');
+    apiClient.setRefreshToken(null);
+    apiClient.setUnauthorizedHandler(null);
+
+    vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => authenticated);
+    vi.spyOn(authService, 'getSessionGeneration').mockImplementation(() => generation);
+    vi.spyOn(authService, 'getAccountEmailStatus').mockResolvedValue({
+      emailHint: 'a***@example.com',
+      emailVerified: false,
+      verificationRequired: true,
+    });
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(null);
+    vi.spyOn(whatsappService, 'checkStatus').mockResolvedValue({ ready: false });
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null);
+    vi.spyOn(billingService, 'listPlans').mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated: false } }));
+    apiClient.setAuthToken(null);
+    apiClient.setRefreshToken(null);
+    apiClient.setUnauthorizedHandler(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const mockSignIn = () => vi.spyOn(authService, 'login').mockImplementation(async () => {
+    authenticated = true;
+    generation += 1;
+    apiClient.setAuthToken('signed-in-token');
+    return {};
+  });
+
+  const signInThroughAuthModal = async () => {
+    const authDialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
+    fireEvent.click(within(authDialog).getByRole('radio', { name: 'Sign In' }));
+    fireEvent.change(within(authDialog).getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(within(authDialog).getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+  };
+
+  it('shows only localized checkout text and no global toast on a server error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse(500, { code: 500, message: 'Stripe secret backend detail' })),
+    );
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade to Pro' }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/Stripe secret backend detail/i);
+  });
+
+  it('shows only localized checkout text and no toast when the checkout URL is refused', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse(200, { code: 0, data: { checkoutUrl: 'http://insecure.example/pay' } })),
+    );
+    const openWindow = vi.spyOn(window, 'open').mockReturnValue(null);
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade to Pro' }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    });
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/Blocked unsafe redirect URL/i);
+  });
+
+  it('shows only localized checkout text and no toast on repeated failures (signed in and after sign-in)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(500, { code: 500, message: 'first raw server failure' }))
+      .mockResolvedValueOnce(jsonResponse(502, { code: 502, message: 'second raw server failure' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    const proBtn = within(dialog).getByRole('button', { name: 'Upgrade to Pro' });
+
+    fireEvent.click(proBtn);
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError));
+    expectNoApiToast(/first raw server failure/i);
+
+    fireEvent.click(proBtn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(proBtn).toBeEnabled());
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/second raw server failure/i);
+  });
+
+  it('shows only localized checkout text and no toast when retry fails after post-sign-in checkout failure', async () => {
+    authenticated = false;
+    apiClient.setAuthToken(null);
+    mockSignIn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(500, { code: 500, message: 'post-signin raw failure' }))
+      .mockResolvedValueOnce(jsonResponse(200, { code: 0, data: { checkoutUrl: 'http://unsafe.example/retry' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const initialDialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(initialDialog).getByRole('button', { name: 'Upgrade to Pro' }));
+    await signInThroughAuthModal();
+
+    const reopened = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    expectNoApiToast(/post-signin raw failure/i);
+
+    const retryBtn = within(reopened).getByRole('button', { name: 'Upgrade to Pro' });
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(retryBtn).toBeEnabled());
+    expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/Blocked unsafe redirect URL/i);
+  });
+
+  it('shows only localized billing portal text and no toast on portal server and URL failures', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(500, { code: 500, message: 'portal secret stacktrace' }))
+      .mockResolvedValueOnce(jsonResponse(200, { code: 0, data: { portalUrl: 'javascript:alert(1)' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const openWindow = vi.spyOn(window, 'open').mockReturnValue(null);
+
+    renderBillingUi({
+      subscription: {
+        effectivePlanCode: 'pro',
+        status: 'active',
+        hasStripeCustomer: true,
+      },
+    });
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    const portalBtn = within(dialog).getByRole('button', { name: translations.en.billingManageBillingInvoices });
+
+    fireEvent.click(portalBtn);
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingPortalError);
+    });
+    expect(within(dialog).getByRole('alert')).not.toHaveTextContent(translations.en.billingCheckoutError);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/portal secret stacktrace/i);
+
+    fireEvent.click(portalBtn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(portalBtn).toBeEnabled());
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(translations.en.billingPortalError);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expectNoApiToast(/Blocked unsafe redirect URL/i);
+  });
+
+  it('shows the plan-limit state without a checkout error or toast when a signed-in checkout returns 402 paywall', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(402, { code: 'SEAT_LIMIT_REACHED', message: 'Workspace seat limit reached.' }),
+      ),
+    );
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade to Pro' }));
+
+    const seatDialog = await screen.findByRole('dialog', { name: translations.en.billingModalTitleSeatLimit });
+    await waitFor(() => expect(within(seatDialog).getByRole('button', { name: 'Upgrade to Pro' })).toBeEnabled());
+    expect(within(seatDialog).getByText('Workspace seat limit reached.')).toBeInTheDocument();
+    expect(within(seatDialog).queryByRole('alert')).not.toBeInTheDocument();
+    expectNoApiToast();
+  });
+
+  it('shows the quota-limit state without a checkout error or toast when a signed-in checkout returns 429 paywall', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(429, {
+          code: 'AI_QUOTA_EXCEEDED',
+          remaining: 0,
+          limit: 50,
+          message: 'Monthly AI credits limit reached.',
+        }),
+      ),
+    );
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade to Pro' }));
+
+    const quotaDialog = await screen.findByRole('dialog', { name: translations.en.billingModalTitleQuotaExceeded });
+    await waitFor(() => expect(within(quotaDialog).getByRole('button', { name: 'Upgrade to Pro' })).toBeEnabled());
+    expect(within(quotaDialog).queryByRole('alert')).not.toBeInTheDocument();
+    expectNoApiToast();
+  });
+
+  it('opens the paywall dialog without a checkout error or toast when checkout returns 402 after sign-in', async () => {
+    authenticated = false;
+    apiClient.setAuthToken(null);
+    mockSignIn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(402, { code: 'SEAT_LIMIT_REACHED', message: 'Workspace seat limit reached.' }),
+      ),
+    );
+
+    const signedIn = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn);
+
+    try {
+      renderBillingUi();
+      dispatchEvent('billing:open-upgrade', {});
+
+      const initialDialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+      fireEvent.click(within(initialDialog).getByRole('button', { name: 'Upgrade to Pro' }));
+      await signInThroughAuthModal();
+
+      const seatDialog = await screen.findByRole('dialog', { name: translations.en.billingModalTitleSeatLimit });
+      await waitFor(() => expect(signedIn).toHaveBeenCalledTimes(1));
+      expect(within(seatDialog).getByText('Workspace seat limit reached.')).toBeInTheDocument();
+      expect(within(seatDialog).queryByRole('alert')).not.toBeInTheDocument();
+      expectNoApiToast();
+    } finally {
+      window.removeEventListener('auth:dialog-signed-in', signedIn);
+    }
+  });
+
+  it('opens the email verification dialog without a toast when a signed-in checkout returns 403 EMAIL_VERIFICATION_REQUIRED', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(403, { code: 'EMAIL_VERIFICATION_REQUIRED', message: 'Verify your account email.' }),
+      ),
+    );
+
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+
+    const dialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upgrade to Pro' }));
+
+    await screen.findByRole('dialog', { name: translations.en.accountEmailVerifyTitle });
+    await screen.findByText(/a\*\*\*@example\.com/);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Choose your WAPro plan' })).not.toBeInTheDocument();
+    });
+    expectNoApiToast();
+  });
+
+  it('opens the email verification dialog without UpgradeModal or a toast when checkout returns 403 after sign-in', async () => {
+    authenticated = false;
+    apiClient.setAuthToken(null);
+    mockSignIn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(403, { code: 'EMAIL_VERIFICATION_REQUIRED', message: 'Verify your account email.' }),
+      ),
+    );
+
+    const signedIn = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn);
+
+    try {
+      renderBillingUi();
+      dispatchEvent('billing:open-upgrade', {});
+
+      const initialDialog = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+      fireEvent.click(within(initialDialog).getByRole('button', { name: 'Upgrade to Pro' }));
+      await signInThroughAuthModal();
+
+      await screen.findByRole('dialog', { name: translations.en.accountEmailVerifyTitle });
+      await screen.findByText(/a\*\*\*@example\.com/);
+      await waitFor(() => expect(signedIn).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('dialog', { name: 'Choose your WAPro plan' })).not.toBeInTheDocument();
+      expectNoApiToast();
+    } finally {
+      window.removeEventListener('auth:dialog-signed-in', signedIn);
+    }
+  });
+
+  it('localizes billingCheckoutError and billingPortalError in en, zh, es and pt', () => {
+    for (const lang of ['en', 'zh', 'es', 'pt']) {
+      expect(translations[lang].billingCheckoutError, lang).toBeTruthy();
+      expect(translations[lang].billingPortalError, lang).toBeTruthy();
+      expect(translations[lang].billingPortalError, lang).not.toBe(translations[lang].billingCheckoutError);
+    }
+  });
+});

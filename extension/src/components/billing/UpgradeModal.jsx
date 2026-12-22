@@ -6,6 +6,11 @@ import { ALL_NAV_GROUPS, permissionKey } from '../navGroups';
 import AccessAction from './AccessAction';
 import { reasonCopy, showsPlans } from './accessReason';
 import { billingService } from '../../services/billingService';
+import { EMAIL_VERIFICATION_REQUIRED, isPaywallErrorCode } from '../../services/apiClient';
+
+const isHandledByGateEvent = (error) =>
+  error?.code === EMAIL_VERIFICATION_REQUIRED ||
+  ((error?.status === 402 || error?.status === 429) && isPaywallErrorCode(error?.code));
 
 const FALLBACK_PLANS = [
   {
@@ -40,8 +45,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const [interval, setInterval] = useState('month');
   const [plans, setPlans] = useState(FALLBACK_PLANS);
   const [loadingPlan, setLoadingPlan] = useState(null);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [checkoutFailed, setCheckoutFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState('');
   const dialog = useRef(null);
   const trigger = useRef(null);
   const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
@@ -73,8 +77,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       const detail = event?.detail || null;
       if (!dialog.current) trigger.current = document.activeElement;
       setPaywallDetail(detail);
-      setErrorMsg('');
-      setCheckoutFailed(event?.type === 'billing:open-upgrade' && Boolean(detail?.checkoutFailed));
+      setErrorKey(event?.type === 'billing:open-upgrade' && detail?.checkoutFailed ? 'billingCheckoutError' : '');
       if (event?.type === 'billing:open-upgrade' && (detail?.interval === 'month' || detail?.interval === 'year')) {
         setInterval(detail.interval);
       }
@@ -163,8 +166,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
 
   const availablePlans = reason === 'business' ? plans.filter(plan => plan.code === 'business') : plans;
   const handleSelectPlan = async (planCode) => {
-    setErrorMsg('');
-    setCheckoutFailed(false);
+    setErrorKey('');
     if (!isAuthenticated) {
       setIsOpen(false);
       window.dispatchEvent(new CustomEvent('billing:open-auth', {
@@ -185,22 +187,25 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       billingService.openExternalUrl(checkoutUrl);
       setIsOpen(false);
     } catch (err) {
-      setErrorMsg(err?.message || t('billingCheckoutError'));
+      if (!isHandledByGateEvent(err)) {
+        setErrorKey('billingCheckoutError');
+      }
     } finally {
       setLoadingPlan(null);
     }
   };
 
   const handleManagePortal = async () => {
-    setErrorMsg('');
-    setCheckoutFailed(false);
+    setErrorKey('');
     setLoadingPlan('portal');
     try {
       const portalUrl = await billingService.createPortalSession();
       billingService.openExternalUrl(portalUrl);
       setIsOpen(false);
     } catch (err) {
-      setErrorMsg(err?.message || t('billingCheckoutError'));
+      if (!isHandledByGateEvent(err)) {
+        setErrorKey('billingPortalError');
+      }
     } finally {
       setLoadingPlan(null);
     }
@@ -302,9 +307,9 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
               )}
             </div>
 
-            {(errorMsg || checkoutFailed) && (
+            {errorKey && (
               <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
-                {errorMsg || t('billingCheckoutError')}
+                {t(errorKey)}
               </div>
             )}
 

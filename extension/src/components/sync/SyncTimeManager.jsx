@@ -365,6 +365,10 @@ const SyncTimeManager = () => {
               </div>
             </div>
             <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(cloudSyncEnabled)}
+              aria-label={t('cloudSync') || 'Cloud Sync'}
               onClick={handleToggleCloudSync}
               disabled={togglingSync}
               className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${

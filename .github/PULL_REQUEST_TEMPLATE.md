@@ -5,7 +5,7 @@ Closes #<!-- ISSUE_NUMBER -->
 - **Authoring Agent**: `agent:antigravity | agent:claude-code | agent:codex | agent:zcode`
 - **Execution Engine**: `codex-session | codex-cli | antigravity | agy-cli | claude-cli | zcode-cli` (identify any authorized subagent and parent)
 - **Dispatch / takeover**: <Issue record, contributors, recovery verification or N/A>
-- **Worktree Slot**: `wapro-commercial (AGY) | wapro-slot-claude | wapro-slot-codex | wapro-slot-codex-2 | wapro-slot-codex-3 | wapro-slot-zcode`
+- **Worktree Slot**: `wapro-slot-agy | wapro-slot-claude | wapro-slot-codex | wapro-slot-codex-2 | wapro-slot-codex-3 | wapro-slot-zcode`
 - **Designated Reviewer**: `agent:...`
 
 ---
