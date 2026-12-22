@@ -1009,13 +1009,19 @@ class APIClient {
                   return;
                 } else if (eventType === 'error') {
                   logFailure(new Error('Server returned an SSE error event'));
+                  let message = 'The request failed on the server';
                   try {
-                    const errorData = JSON.parse(dataContent);
-                    callbacks.onError?.(errorData.error);
-                  } catch (e) {
-                    callbacks.onError?.(dataContent);
+                    message = JSON.parse(dataContent).error || message;
+                  } catch {
+                    // Never show or log an event that cannot be read.
                   }
-                  reject(new Error(dataContent));
+                  // Reject first: a callback that throws must not leave the caller waiting.
+                  reject(Object.assign(new Error(message), { code: 'AI_STREAM_ERROR' }));
+                  try {
+                    callbacks.onError?.(message);
+                  } catch {
+                    // The caller already has the error.
+                  }
                   return;
                 } else if (eventType !== '') {
                   debugLogger.warn('[API] Ignoring unknown SSE event type', {

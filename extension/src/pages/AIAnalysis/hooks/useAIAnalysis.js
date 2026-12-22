@@ -366,45 +366,24 @@ export const useAIAnalysis = (t) => {
       let fullMarkdownContent = '';
 
       if (useStreaming) {
-        let retryCount = 0;
-        const maxRetries = 2;
-
-        const attemptAnalysis = async () => {
-          try {
-            await aiChatService.analyzeConversations(analysisRequest, {
-              onStart: () => {
-                setCurrentAnalysis({ status: 'analyzing', progress: 80 });
-                setIsStreaming(true);
-                setStreamingContent('');
-              },
-              onChunk: (chunk) => {
-                fullMarkdownContent += chunk;
-                setStreamingContent(fullMarkdownContent);
-                setCurrentAnalysis({ status: 'analyzing', progress: 85 });
-              },
-              onEnd: () => {
-                setCurrentAnalysis({ status: 'analyzing', progress: 95 });
-                setIsStreaming(false);
-                setStreamingContent(fullMarkdownContent);
-              },
-              onError: (error) => {
-                throw error;
-              }
-            });
-          } catch (error) {
-            // Signing in is the user's step; retrying would only reopen the prompt.
-            const needsSignIn = error?.code === 'SIGN_IN_REQUIRED' || error?.status === 401;
-            if (!needsSignIn && retryCount < maxRetries) {
-              retryCount += 1;
-              await new Promise(resolve => setTimeout(resolve, 1000 * retryCount));
-              await attemptAnalysis();
-            } else {
-              throw error;
-            }
+        // No automatic retry: every request uses AI credits, also when it fails.
+        await aiChatService.analyzeConversations(analysisRequest, {
+          onStart: () => {
+            setCurrentAnalysis({ status: 'analyzing', progress: 80 });
+            setIsStreaming(true);
+            setStreamingContent('');
+          },
+          onChunk: (chunk) => {
+            fullMarkdownContent += chunk;
+            setStreamingContent(fullMarkdownContent);
+            setCurrentAnalysis({ status: 'analyzing', progress: 85 });
+          },
+          onEnd: () => {
+            setCurrentAnalysis({ status: 'analyzing', progress: 95 });
+            setIsStreaming(false);
+            setStreamingContent(fullMarkdownContent);
           }
-        };
-
-        await attemptAnalysis();
+        });
       } else {
         const result = await aiChatService.analyzeConversations(analysisRequest);
         fullMarkdownContent = result?.markdownContent || result?.analysis || '';
@@ -494,7 +473,7 @@ export const useAIAnalysis = (t) => {
         errorMessage = t('noDataError') || 'No Data Available';
         errorDetails = t('noDataErrorMessage') || 'No messages found for the selected contacts. Try selecting different contacts or adjusting the message count.';
       } else {
-        errorDetails = error.message || t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
+        errorDetails = (error.code !== 'AI_STREAM_ERROR' && error.message) || t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
       }
 
       showToast('error', errorMessage, errorDetails, 8000);
