@@ -94,7 +94,7 @@ func (app *App) initialize() {
 
 	logger.SetContentLogging(app.cfg.Logging.SensitiveContent)
 	if app.cfg.Logging.SensitiveContent {
-		log.Printf("Warning: LOG_SENSITIVE_CONTENT=true; customer messages and IDs are printed to the console")
+		log.Printf("Warning: LOG_SENSITIVE_CONTENT=true; customer messages and IDs are printed to the process output, which may be stored by whatever runs this server")
 	}
 
 	app.logger.Info("Starting WA Plus SaaS API server", map[string]interface{}{

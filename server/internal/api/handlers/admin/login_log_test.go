@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,6 +54,8 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := t.TempDir()
+	files := logger.New(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, EnableSQL: true})
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -87,7 +90,7 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{})
+			db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{Logger: logger.NewGormLogger(files)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -108,5 +111,22 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 				t.Fatalf("sign-in data was printed: %s", out)
 			}
 		})
+	}
+
+	// The SQL of the lookups reaches the log files through the production adapter.
+	names, _ := filepath.Glob(filepath.Join(dir, "*.log"))
+	out := ""
+	for _, name := range names {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out += string(raw)
+	}
+	if strings.Contains(out, "private-name") || strings.Contains(out, "synthetic-pass") {
+		t.Fatalf("sign-in data was logged: %s", out)
+	}
+	if !strings.Contains(out, "admin_users") {
+		t.Fatalf("the test saw no SQL log: %s", out)
 	}
 }

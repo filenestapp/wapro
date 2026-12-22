@@ -35,23 +35,22 @@ type Logger interface {
 }
 
 // DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
-// Customer records pass through this client. LOG_SENSITIVE_CONTENT shows them on the console.
+// Customer records pass through this client. LOG_SENSITIVE_CONTENT prints them without credentials.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
-	logger.Info("[Zoho] "+msg, logFields(msg, fields))
+	logger.Info("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Error(msg string, fields ...interface{}) {
-	logger.Error("[Zoho] "+msg, logFields(msg, fields))
+	logger.Error("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Debug(msg string, fields ...interface{}) {
-	logger.Debug("[Zoho] "+msg, logFields(msg, fields))
+	logger.Debug("[Zoho] "+msg, logFields(fields))
 }
 
-func logFields(msg string, fields []interface{}) map[string]interface{} {
-	logger.PrintContent("[Zoho] %s %v", msg, fields)
+func logFields(fields []interface{}) map[string]interface{} {
 	merged := map[string]interface{}{}
 	for _, field := range fields {
 		if m, ok := field.(map[string]interface{}); ok {
@@ -115,6 +114,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
+		logger.PrintContent("[Zoho] Request %s: %s", method, logger.WithoutCredentials(jsonData))
 		c.logger.Debug("Request payload", map[string]interface{}{"body": string(jsonData)})
 	}
 
@@ -149,6 +149,9 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 		return fmt.Errorf("failed to read response body: %w", err)
 	}
 
+	if resp.StatusCode < 300 { // an error reply may repeat the credentials it rejects
+		logger.PrintContent("[Zoho] Response: %s", logger.WithoutCredentials(body))
+	}
 	c.logger.Debug("Response received", map[string]interface{}{
 		"status": resp.StatusCode,
 		"body":   string(body),
@@ -170,9 +173,9 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 
 // Response represents a standard Zoho API response
 type Response struct {
-	Data   []json.RawMessage `json:"data"`
-	Info   *ResponseInfo     `json:"info,omitempty"`
-	Status string            `json:"status,omitempty"`
+	Data    []json.RawMessage `json:"data"`
+	Info    *ResponseInfo     `json:"info,omitempty"`
+	Status  string            `json:"status,omitempty"`
 	Message string            `json:"message,omitempty"`
 }
 

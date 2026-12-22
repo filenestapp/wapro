@@ -342,10 +342,15 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 
 	var payload chatMessageSyncPushPayload
 	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
+		withoutID := 0
 		for i, item := range payload.Messages {
 			if item.ID == "" {
+				withoutID++
 				logger.PrintContent("Message sync: item %d of %d has no ID: %+v", i, len(payload.Messages), item)
 			}
+		}
+		if withoutID > 0 {
+			fmt.Printf("Warning: message sync received %d of %d messages without an ID\n", withoutID, len(payload.Messages))
 		}
 
 		for _, item := range payload.Messages {

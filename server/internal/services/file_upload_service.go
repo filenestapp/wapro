@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"regexp"
 	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
@@ -23,14 +25,14 @@ type FileUploadService interface {
 }
 
 type fileUploadService struct {
-	repo   repositories.FileUploadRepository
+	repo      repositories.FileUploadRepository
 	s3Service *S3StorageService
 }
 
 func NewFileUploadService(repo repositories.FileUploadRepository, s3Service *S3StorageService) FileUploadService {
 	return &fileUploadService{
-		repo:       repo,
-		s3Service:  s3Service,
+		repo:      repo,
+		s3Service: s3Service,
 	}
 }
 
@@ -125,7 +127,7 @@ func (s *fileUploadService) DeleteFile(ctx context.Context, userID uint, fileKey
 	err = s.s3Service.DeleteFile(ctx, fileInfo.FileKey)
 	if err != nil {
 		// Log the error but don't fail the operation if S3 deletion fails
-		fmt.Printf("Warning: Failed to delete file from S3: %s\n", logger.SafeErrorText(err))
+		fmt.Printf("Warning: Failed to delete file from S3: %s\n", s3ErrorText(err))
 	}
 
 	// Delete from database
@@ -146,4 +148,15 @@ func CalculateChecksum(file *multipart.FileHeader) (string, error) {
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+var s3ErrorCode = regexp.MustCompile(`^[A-Z][A-Za-z]{2,39}$`)
+
+// s3ErrorText adds the S3 error code, such as AccessDenied, to the safe description of an error.
+func s3ErrorText(err error) string {
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) && s3ErrorCode.MatchString(coded.ErrorCode()) {
+		return coded.ErrorCode()
+	}
+	return logger.SafeErrorText(err)
 }

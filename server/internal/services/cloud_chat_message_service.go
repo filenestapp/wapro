@@ -238,7 +238,7 @@ func (s *cloudChatMessageService) GetByChatID(ctx context.Context, tenantID uint
 		if err == nil {
 			return messages, total, nil
 		}
-		fmt.Printf("Warning: failed to get group chat messages from Redis for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get group chat messages from Redis for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 	}
 
 	offset := (page - 1) * pageSize
@@ -455,7 +455,7 @@ func (s *cloudChatMessageService) BulkUpsert(ctx context.Context, tenant *models
 			err = s.updateChatListInRedis(ctx, user, &upsert)
 			if err != nil {
 				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.ErrorDetail(err))
+				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
 			}
 		}
 
@@ -579,7 +579,7 @@ func (s *cloudChatMessageService) ListByUser(ctx context.Context, user *models.U
 func (s *cloudChatMessageService) GetByChatIDByUser(ctx context.Context, user *models.User, chatID string, page, pageSize int, startTimestamp, endTimestamp int64, previewHints ...ChatPreviewHint) ([]CloudChatMessageDTO, int64, error) {
 	if s.redis != nil {
 		if err := s.ensureChatListCurrent(ctx, user, chatID); err != nil {
-			fmt.Printf("Warning: failed to refresh chat list incrementally for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+			fmt.Printf("Warning: failed to refresh chat list incrementally for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		}
 		// Try to get from Redis first
 		return s.getChatMessagesFromRedis(ctx, user, chatID, page, pageSize, startTimestamp, endTimestamp)
@@ -595,7 +595,7 @@ func (s *cloudChatMessageService) getChatMessagesFromRedis(ctx context.Context, 
 
 	total, err := s.countRedisChatMessages(ctx, key, startTimestamp, endTimestamp)
 	if err != nil {
-		fmt.Printf("Warning: failed to get total count for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get total count for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		return s.getChatMessagesFromDatabase(ctx, user, chatID, page, pageSize, startTimestamp, endTimestamp)
 	}
 
@@ -606,7 +606,7 @@ func (s *cloudChatMessageService) getChatMessagesFromRedis(ctx context.Context, 
 
 	members, err := s.rangeRedisChatMessages(ctx, key, page, pageSize, startTimestamp, endTimestamp)
 	if err != nil {
-		fmt.Printf("Warning: failed to get message IDs from Redis for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get message IDs from Redis for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		return s.getChatMessagesFromDatabase(ctx, user, chatID, page, pageSize, startTimestamp, endTimestamp)
 	}
 
@@ -625,7 +625,7 @@ func (s *cloudChatMessageService) getChatMessagesFromRedis(ctx context.Context, 
 	// Get message details from database using the new optimized FindByMessageIDs method
 	messages, err := s.repo.FindByMessageIDs(ctx, user.ID, messageIDs)
 	if err != nil {
-		fmt.Printf("Warning: failed to get message details from database: %v\n", logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get message details from database: %v\n", logger.SafeErrorText(err))
 		return s.getChatMessagesFromDatabase(ctx, user, chatID, page, pageSize, startTimestamp, endTimestamp)
 	}
 
@@ -773,7 +773,7 @@ func (s *cloudChatMessageService) getChatMessagesFromDatabase(ctx context.Contex
 
 			err := s.rebuildSingleChat(ctx, user, chatID)
 			if err != nil {
-				fmt.Printf("Warning: background rebuild failed for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+				fmt.Printf("Warning: background rebuild failed for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 			}
 		}()
 	}
@@ -837,7 +837,7 @@ func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context
 		if ctx.Err() != nil {
 			return nil, 0, ctx.Err()
 		}
-		fmt.Printf("Warning: failed to scan Redis keys for user %d: %v\n", user.ID, logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to scan Redis keys for user %d: %v\n", user.ID, logger.SafeErrorText(err))
 		return s.getChatListByUserFromDatabase(ctx, user, page, pageSize)
 	}
 
@@ -861,13 +861,13 @@ func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context
 		chatID := parts[2]
 
 		if err := s.ensureChatListCurrent(ctx, user, chatID); err != nil {
-			fmt.Printf("Warning: failed to refresh chat list incrementally for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+			fmt.Printf("Warning: failed to refresh chat list incrementally for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		}
 
 		// Get the member with highest score (latest message)
 		members, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
 		if err != nil {
-			fmt.Printf("Warning: failed to get latest message for key %s: %v\n", logger.Content(key), logger.ErrorDetail(err))
+			fmt.Printf("Warning: failed to get latest message for key %s: %v\n", logger.Content(key), logger.SafeErrorText(err))
 			continue
 		}
 
@@ -905,7 +905,7 @@ func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context
 		// Get the latest message
 		latestMembers, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
 		if err != nil {
-			fmt.Printf("Warning: failed to get latest message for chat %s: %v\n", logger.Content(chat.chatID), logger.ErrorDetail(err))
+			fmt.Printf("Warning: failed to get latest message for chat %s: %v\n", logger.Content(chat.chatID), logger.SafeErrorText(err))
 			continue
 		}
 
@@ -949,7 +949,7 @@ func (s *cloudChatMessageService) getSingleChatFromRedis(ctx context.Context, us
 	// Check if the chat exists in Redis
 	exists, err := s.redis.Exists(ctx, key).Result()
 	if err != nil {
-		fmt.Printf("Warning: failed to check key existence for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to check key existence for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		return s.getSingleChatFromDatabase(ctx, user, chatID)
 	}
 
@@ -961,7 +961,7 @@ func (s *cloudChatMessageService) getSingleChatFromRedis(ctx context.Context, us
 	// Get the latest message from the sorted set
 	latestMembers, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
 	if err != nil {
-		fmt.Printf("Warning: failed to get latest message for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get latest message for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		return s.getSingleChatFromDatabase(ctx, user, chatID)
 	}
 
@@ -972,7 +972,7 @@ func (s *cloudChatMessageService) getSingleChatFromRedis(ctx context.Context, us
 	// Get message details from database
 	messages, _, err := s.repo.FindByUserIDAndChatID(ctx, user.ID, chatID, 1, 0)
 	if err != nil || len(messages) == 0 {
-		fmt.Printf("Warning: failed to get message details for chat %s: %v\n", logger.Content(chatID), logger.ErrorDetail(err))
+		fmt.Printf("Warning: failed to get message details for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
 		return []ChatListDTO{}, 1, nil
 	}
 
@@ -1105,7 +1105,7 @@ func (s *cloudChatMessageService) PushByUser(ctx context.Context, user *models.U
 			err = s.removeFromChatListInRedis(ctx, user, saved.ChatID, saved.MessageID)
 			if err != nil {
 				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to remove message from chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.ErrorDetail(err))
+				fmt.Printf("Warning: failed to remove message from chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
 			}
 		} else {
 			// Add to Redis if message is not deleted
@@ -1113,7 +1113,7 @@ func (s *cloudChatMessageService) PushByUser(ctx context.Context, user *models.U
 			err = s.updateChatListInRedis(ctx, user, &dto)
 			if err != nil {
 				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.ErrorDetail(err))
+				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
 			}
 		}
 
@@ -1536,7 +1536,7 @@ func (s *cloudChatMessageService) rebuildSingleChat(ctx context.Context, user *m
 		}).Result()
 
 		if err != nil {
-			fmt.Printf("Warning: failed to add message %d to chat list %s: %v\n", message.ID, logger.Content(key), logger.ErrorDetail(err))
+			fmt.Printf("Warning: failed to add message %d to chat list %s: %v\n", message.ID, logger.Content(key), logger.SafeErrorText(err))
 		}
 	}
 
@@ -1582,7 +1582,7 @@ func (s *cloudChatMessageService) rebuildAllChats(ctx context.Context, user *mod
 			}).Result()
 
 			if err != nil {
-				fmt.Printf("Warning: failed to add message %d to chat list %s: %v\n", message.ID, logger.Content(key), logger.ErrorDetail(err))
+				fmt.Printf("Warning: failed to add message %d to chat list %s: %v\n", message.ID, logger.Content(key), logger.SafeErrorText(err))
 			}
 		}
 

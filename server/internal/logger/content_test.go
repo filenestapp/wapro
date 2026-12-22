@@ -1,19 +1,27 @@
 package logger
 
 import (
-	"errors"
-	"fmt"
 	"testing"
 )
 
 func TestContentIsHiddenByDefault(t *testing.T) {
-	err := errors.New("private words")
-	if got := fmt.Sprintf("%v|%s", Content("chat@c.us"), ErrorDetail(err)); got != "[hidden]|unclassified error (13 bytes)" {
+	if got := Content("chat@c.us"); got != "[hidden]" {
 		t.Fatal(got)
 	}
 	SetContentLogging(true)
 	defer SetContentLogging(false)
-	if got := fmt.Sprintf("%v|%s|%s", Content("chat@c.us"), ErrorDetail(err), ErrorDetail(nil)); got != "chat@c.us|private words|" {
+	if got := Content("chat@c.us"); got != "chat@c.us" {
 		t.Fatal(got)
+	}
+}
+
+func TestWithoutCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"data":[{"Name":"Ann","Portal_Password":"x1","API-Key":{"v":"x2"},"n":{"refresh_token":["x3"]}}]}`: `{"data":[{"API-Key":"[hidden]","Name":"Ann","Portal_Password":"[hidden]","n":{"refresh_token":"[hidden]"}}]}`,
+		`Invalid token x4`: "16 bytes, non-JSON",
+	} {
+		if got := WithoutCredentials([]byte(in)); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
 	}
 }

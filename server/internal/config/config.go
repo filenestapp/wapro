@@ -117,7 +117,7 @@ type Config struct {
 		Environment   string // development, production
 		RetentionDays int
 		EnableSQL     bool
-		// SensitiveContent shows customer content in diagnostic console prints. Never credentials.
+		// SensitiveContent shows customer content in diagnostic prints to the process output. Never credentials.
 		SensitiveContent bool
 	}
 	// Messaging 配置开放 API 发送消息的兜底发送账号。
