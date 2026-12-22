@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -20,13 +21,16 @@ const initialAdminPasswordEnv = "ADMIN_INITIAL_PASSWORD"
 // password. Workspace administrators do not count, because customers create them by registering.
 // The password is never logged. The migrate command calls this, the HTTP server does not.
 func SeedAdminUser(db *gorm.DB) error {
-	var count int64
-	if err := db.Model(&models.AdminUser{}).Where("is_super_admin = ? OR role = ?", true, "super_admin").Count(&count).Error; err != nil {
+	var candidates []models.AdminUser
+	if err := db.Where("is_super_admin = ? OR role = ?", true, "super_admin").Find(&candidates).Error; err != nil {
 		return err
 	}
-	if count > 0 {
-		log.Println("A platform administrator already exists, skipping")
-		return nil
+	for _, user := range candidates {
+		// MySQL ignores the case of role, sign-in does not.
+		if user.IsSuperAdmin || user.Role == "super_admin" {
+			log.Println("A platform administrator already exists, skipping")
+			return nil
+		}
 	}
 
 	password := os.Getenv(initialAdminPasswordEnv)
@@ -47,6 +51,13 @@ func SeedAdminUser(db *gorm.DB) error {
 		Role:         "super_admin",
 		IsSuperAdmin: true,
 		IsActive:     true,
+	}
+	var taken int64
+	if err := db.Model(&models.AdminUser{}).Where("username = ? OR email = ?", adminUser.Username, adminUser.Email).Count(&taken).Error; err != nil {
+		return err
+	}
+	if taken > 0 {
+		return fmt.Errorf("a workspace administrator already uses the user name %q or the email %q, nothing was changed", adminUser.Username, adminUser.Email)
 	}
 	if err := adminUser.SetPassword(password); err != nil {
 		return err

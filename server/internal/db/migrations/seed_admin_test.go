@@ -26,17 +26,21 @@ func (p hashOf) Match(v driver.Value) bool {
 func TestSeedAdminUser(t *testing.T) {
 	const good = "synthetic-pass-1"
 	for name, tc := range map[string]struct {
-		admins   int
+		role     string // of an existing account, if any
+		super    bool
+		taken    int
 		password string
 		created  bool
 		dbErr    error
 		wantErr  bool
 	}{
-		"existing admins stay unchanged":  {admins: 1, password: good},
-		"existing admins, bad password":   {admins: 1, password: "short"},
+		"existing admins stay unchanged":  {role: "super_admin", password: good},
+		"existing admins, bad password":   {role: "admin", super: true, password: "short"},
 		"no password creates no admin":    {},
 		"short password is refused":       {password: "admin123", wantErr: true},
 		"password over 72 bytes":          {password: strings.Repeat("x", 73), wantErr: true},
+		"role in another case":            {role: "Super_Admin", password: good, created: true},
+		"identity already used":           {password: good, taken: 1, wantErr: true},
 		"line break":                      {password: good + "\n", wantErr: true},
 		"invalid UTF-8":                   {password: good + "\xff", wantErr: true},
 		"failed insert":                   {password: good, created: true, dbErr: errors.New("synthetic"), wantErr: true},
@@ -54,8 +58,15 @@ func TestSeedAdminUser(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mock.ExpectQuery("SELECT count.* FROM `admin_users` WHERE is_super_admin = . OR role = .").WithArgs(true, "super_admin").
-				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.admins))
+			rows := sqlmock.NewRows([]string{"role", "is_super_admin"})
+			if tc.role != "" {
+				rows.AddRow(tc.role, tc.super)
+			}
+			mock.ExpectQuery("SELECT . FROM `admin_users` WHERE is_super_admin = . OR role = .").WithArgs(true, "super_admin").WillReturnRows(rows)
+			if tc.created || tc.taken > 0 {
+				mock.ExpectQuery("SELECT count.* WHERE username = . OR email = .").WithArgs("admin", "admin@wa-plus.com").
+					WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.taken))
+			}
 			if tc.created {
 				mock.ExpectBegin()
 				insert := mock.ExpectExec("INSERT INTO `admin_users` .`created_at`,`updated_at`,`tenant_id`,`username`,`email`,`password_hash`,`display_name`,`role`,`is_super_admin`,`is_active`,").
@@ -85,7 +96,7 @@ func TestSeedAdminUser(t *testing.T) {
 			if tc.password != "" && strings.Contains(out.String(), tc.password) {
 				t.Fatalf("the password was logged: %s", out.String())
 			}
-			if tc.admins == 0 && !tc.created && !strings.Contains(out.String(), initialAdminPasswordEnv) {
+			if tc.role == "" && tc.taken == 0 && !tc.created && !strings.Contains(out.String(), initialAdminPasswordEnv) {
 				t.Fatalf("the operator is not told what to set: %q", out.String())
 			}
 			// An unexpected insert also fails here or in SeedAdminUser.
