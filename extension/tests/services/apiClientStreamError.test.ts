@@ -22,13 +22,20 @@ const run = (body: string, callbacks = {}) => {
 describe('SSE error events', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('rejects with the server text and a code', async () => {
+  it.each([
+    'AI request timed out',
+    'AI service rate limit reached',
+    'AI service authentication failed',
+    'AI service server error',
+    'AI service network error',
+    'AI analysis failed',
+  ])('rejects with the server text and a code: %s', async (text) => {
     const onError = vi.fn();
-    const error: any = await run('event: error\ndata: {"error":"AI analysis failed"}\n\n', { onError });
+    const error: any = await run(`event: error\ndata: {"error":"${text}"}\n\n`, { onError });
     expect(error).toBeInstanceOf(Error);
-    expect(error.message).toBe('AI analysis failed');
+    expect(error.message).toBe(text);
     expect(error.code).toBe('AI_STREAM_ERROR');
-    expect(onError).toHaveBeenCalledExactlyOnceWith('AI analysis failed');
+    expect(onError).toHaveBeenCalledExactlyOnceWith(text);
   });
 
   it('settles when the callback throws', async () => {
@@ -38,9 +45,19 @@ describe('SSE error events', () => {
     expect(error.message).toBe('AI analysis failed');
   });
 
-  it('does not show or log an event it cannot read', async () => {
+  it.each([
+    '{"error":"key "synthetic-key""}',
+    '{"error":"key synthetic-key"}',
+    '{"error":{"message":"synthetic-key"}}',
+  ])('does not pass on or log the provider text of an older server: %s', async (data) => {
     const onError = vi.fn();
-    const error: any = await run('event: error\ndata: {"error":"key "synthetic-key""}\n\n', { onError });
+    const onChunk = vi.fn();
+    const error: any = await run(
+      'event: chunk\ndata: first part\n\n' +
+      'event: chunk\ndata: event:error\\ndata:{"type":"API_ERROR","message":"synthetic-key"}\\n\\n\n\n' +
+      `event: error\ndata: ${data}\n\n`, { onError, onChunk });
+    expect(onChunk).toHaveBeenCalledExactlyOnceWith('first part');
+    expect(error.message).toBe('AI analysis failed');
     expect(error.code).toBe('AI_STREAM_ERROR');
     expect(JSON.stringify([error.message, onError.mock.calls, mocks.debugLogger.error.mock.calls])).not.toContain('synthetic-key');
   });

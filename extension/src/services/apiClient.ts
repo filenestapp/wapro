@@ -154,6 +154,15 @@ export class APIError extends Error {
   }
 }
 
+/** The texts of AIErrorMessage in server/internal/services/ai_error.go. */
+const AI_ERROR_TEXTS = [
+  'AI request timed out',
+  'AI service rate limit reached',
+  'AI service authentication failed',
+  'AI service server error',
+  'AI service network error',
+];
+
 class APIClient {
   private baseUrl: string;
   private authToken: string | null = null;
@@ -1000,7 +1009,10 @@ class APIClient {
                 } else if (eventType === 'chunk') {
                   // Decode escaped newlines and carriage returns
                   const decodedContent = dataContent.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
-                  callbacks.onChunk?.(decodedContent);
+                  // Older servers also send a failure as text, just before the error event.
+                  if (!decodedContent.startsWith('event:error\ndata:')) {
+                    callbacks.onChunk?.(decodedContent);
+                  }
                 } else if (eventType === 'heartbeat') {
                 } else if (eventType === 'end') {
                   logSuccess(response.status);
@@ -1009,12 +1021,9 @@ class APIClient {
                   return;
                 } else if (eventType === 'error') {
                   logFailure(new Error('Server returned an SSE error event'));
-                  let message = 'The request failed on the server';
-                  try {
-                    message = JSON.parse(dataContent).error || message;
-                  } catch {
-                    // Never show or log an event that cannot be read.
-                  }
+                  // Older servers send the provider's own text, which may hold a key. Pass on known texts only.
+                  const message = AI_ERROR_TEXTS.find((text) => dataContent === JSON.stringify({ error: text }))
+                    ?? 'AI analysis failed';
                   // Reject first: a callback that throws must not leave the caller waiting.
                   reject(Object.assign(new Error(message), { code: 'AI_STREAM_ERROR' }));
                   try {

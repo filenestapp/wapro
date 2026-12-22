@@ -22,8 +22,8 @@ func (panickingAnalysis) AnalyzeConversations(context.Context, services.Analysis
 	panic("provider said: \"synthetic-key\"")
 }
 
-// runAnalysis calls the handler and returns the response body followed by everything printed.
-func runAnalysis(t *testing.T, service services.AIAnalysisService, sync bool) string {
+// runAnalysis calls the handler and returns the status, and the body followed by everything printed.
+func runAnalysis(t *testing.T, service services.AIAnalysisService, sync bool) (int, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	h := NewAIAnalysisHandler(service, i18n.NewManager("en"))
@@ -49,7 +49,7 @@ func runAnalysis(t *testing.T, service services.AIAnalysisService, sync bool) st
 	os.Stdout = stdout
 	w.Close()
 	printed, _ := io.ReadAll(r)
-	return rec.Body.String() + string(printed)
+	return rec.Code, rec.Body.String() + string(printed)
 }
 
 func TestAIProviderErrorsStayOnTheServer(t *testing.T) {
@@ -74,16 +74,21 @@ func TestAIProviderErrorsStayOnTheServer(t *testing.T) {
 			defer provider.Close()
 			service := services.NewAIAnalysisService("synthetic-key", provider.URL, "m")
 
-			stream := runAnalysis(t, service, false)
+			_, stream := runAnalysis(t, service, false)
 			if !strings.Contains(stream, "event: error\ndata: {\"error\":\""+tc.want+"\"}\n\n") {
 				t.Errorf("no fixed error event in %s", stream)
 			}
 			if strings.Count(stream, "event: chunk") != map[bool]int{true: 1}[tc.text] {
 				t.Errorf("the error was also sent as analysis text: %s", stream)
 			}
-			sync := runAnalysis(t, service, true)
-			if tc.text && !strings.Contains(sync, "first part") {
-				t.Errorf("the partial result is missing: %s", sync)
+			status, sync := runAnalysis(t, service, true)
+			if tc.text {
+				if status != 200 || !strings.Contains(sync, "first part") || !strings.Contains(sync, `"status":"partial"`) ||
+					!strings.Contains(sync, "completed with errors: "+tc.want) {
+					t.Errorf("unexpected partial result: %d %s", status, sync)
+				}
+			} else if status != 500 {
+				t.Errorf("status = %d, want 500", status)
 			}
 			for _, out := range []string{stream, sync} {
 				if strings.Contains(out, "synthetic-key") || strings.Contains(out, strings.TrimPrefix(provider.URL, "http://")) {
@@ -94,7 +99,7 @@ func TestAIProviderErrorsStayOnTheServer(t *testing.T) {
 	}
 
 	t.Run("panic", func(t *testing.T) {
-		out := runAnalysis(t, panickingAnalysis{}, false)
+		_, out := runAnalysis(t, panickingAnalysis{}, false)
 		if strings.Contains(out, "synthetic-key") || !strings.Contains(out, "data: {\"error\":\"AI analysis failed\"}\n\n") {
 			t.Errorf("unexpected output: %s", out)
 		}
