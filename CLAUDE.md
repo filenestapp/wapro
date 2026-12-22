@@ -7,4 +7,4 @@
 5. Follow the owner's individual Git approvals, the checkpoint commit exception and production boundaries in Rules 2 and 11. Use HTTPS as filenestapp. Never print secrets.
 6. Use WAPro or WA Pro branding for new or updated UI. Preserve localization.
 7. Run affected checks from Rule 6 and section 3. Include exact results, execution engine and independent head-specific review in the PR record.
-8. The owner names the coordinator among Codex, Antigravity and Claude Code. Follow `docs/COORDINATION_FAILOVER.md` for a verified transfer before coordinating. Record direct Claude Code work as `claude-cli`. Cloud sessions must use an owner-approved local connection for work on the owner's machine. Never start a second writer in a busy slot.
+8. Coordinate only as the verified holder under Rule 8. Follow `docs/COORDINATION_FAILOVER.md` for a verified transfer before coordinating. Record direct Claude Code work as `claude-cli`. Cloud sessions must use an owner-approved local connection for work on the owner's machine. Never start a second writer in a busy slot.
