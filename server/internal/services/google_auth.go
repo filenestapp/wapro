@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 var (
@@ -159,68 +161,137 @@ func (v *JWTGoogleVerifier) Verify(ctx context.Context, idToken string) (*Google
 	}, nil
 }
 
-// HTTPGoogleKeySource fetches and caches Google's JWKS.
+// HTTPGoogleKeySource fetches and caches Google's JWKS. Concurrent callers share one refresh.
 type HTTPGoogleKeySource struct {
-	url         string
-	client      *http.Client
-	mu          sync.Mutex // guards keys, expires, lastRefresh; never held during network I/O
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	mu          sync.Mutex // guards the fields below; never held during network I/O
 	keys        map[string]*rsa.PublicKey
 	expires     time.Time
-	lastRefresh time.Time
+	retryAfter  time.Time    // no refresh before this after a failed one
+	nextUnknown time.Time    // no refresh for an unknown key ID before this while the keys are fresh
+	inflight    *jwksRefresh // refresh in progress, nil when idle
 }
 
-// minJWKSRefreshInterval bounds refreshes triggered by unknown key IDs while the cache is fresh.
-const minJWKSRefreshInterval = time.Minute
+// jwksRefresh is one shared fetch. keys and err are written before done is closed.
+type jwksRefresh struct {
+	done chan struct{}
+	keys map[string]*rsa.PublicKey
+	err  error
+}
+
+const (
+	// minJWKSRefreshInterval bounds refreshes triggered by unknown key IDs after a success.
+	minJWKSRefreshInterval = time.Minute
+	// jwksRetryInterval bounds retries after a failed refresh.
+	jwksRetryInterval = 5 * time.Second
+	// maxJWKSStale is how long an expired key is still accepted while Google cannot be reached.
+	// After it, sign-in fails closed instead of trusting a key Google may have withdrawn.
+	maxJWKSStale = 6 * time.Hour
+	// maxJWKSAge caps the lifetime taken from Cache-Control.
+	maxJWKSAge = 24 * time.Hour
+	// minGoogleKeyBits is the smallest RSA key accepted.
+	minGoogleKeyBits = 2048
+	// jwksFetchTimeout bounds a shared refresh, which outlives the request that started it.
+	jwksFetchTimeout = 10 * time.Second
+	maxJWKSBytes     = 1 << 20
+)
+
+var (
+	errUnknownGoogleKey = errors.New("unknown key id")
+	errNoGoogleKeys     = errors.New("google published no usable signing keys")
+	errGoogleKeysStale  = errors.New("google signing keys are unavailable")
+)
 
 // NewHTTPGoogleKeySource creates a key source for https://www.googleapis.com/oauth2/v3/certs.
 func NewHTTPGoogleKeySource() *HTTPGoogleKeySource {
 	return &HTTPGoogleKeySource{
 		url:    "https://www.googleapis.com/oauth2/v3/certs",
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: jwksFetchTimeout},
+		now:    time.Now,
 	}
 }
 
 func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	s.mu.Lock()
-	now := time.Now()
-	key, ok := s.keys[kid]
-	fresh := now.Before(s.expires)
-	if ok && fresh {
+	now := s.now()
+	key, known := s.keys[kid]
+	if known && now.Before(s.expires) {
 		s.mu.Unlock()
 		return key, nil
 	}
-	// Bound outbound fetches: unknown kids on a fresh cache, and retries after a failed refresh,
-	// may refresh at most once per minJWKSRefreshInterval. Hits never wait on network I/O because
-	// the fetch below runs without holding the lock.
-	if now.Sub(s.lastRefresh) < minJWKSRefreshInterval {
-		s.mu.Unlock()
-		if ok {
-			// Expired cache but recently failed to refresh: keep using the last known key.
-			return key, nil
-		}
-		return nil, errors.New("unknown key id")
+	expired := !now.Before(s.expires)
+	refresh := s.inflight
+	if refresh == nil && !now.Before(s.retryAfter) && (expired || !now.Before(s.nextUnknown)) {
+		refresh = &jwksRefresh{done: make(chan struct{})}
+		s.inflight = refresh
+		// Detached from ctx: one caller giving up must not fail the others.
+		go s.refresh(context.WithoutCancel(ctx), refresh)
 	}
-	s.lastRefresh = now
 	s.mu.Unlock()
 
-	keys, maxAge, err := s.fetch(ctx)
-	if err != nil {
-		if ok {
-			return key, nil
+	if refresh == nil {
+		if expired { // the last refresh has just failed
+			return s.staleKey(kid, errGoogleKeysStale)
 		}
-		return nil, err
+		return nil, errUnknownGoogleKey
 	}
+	select {
+	case <-refresh.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if refresh.err != nil {
+		return s.staleKey(kid, refresh.err)
+	}
+	if key, ok := refresh.keys[kid]; ok {
+		return key, nil
+	}
+	return nil, errUnknownGoogleKey
+}
+
+// staleKey returns a cached key after a failed refresh, or cause when there is none young enough.
+// An expired key is only ever a fallback for a failure: Google may have withdrawn it. The age is
+// checked now, not when the caller started waiting.
+func (s *HTTPGoogleKeySource) staleKey(kid string, cause error) (*rsa.PublicKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key, ok := s.keys[kid]; ok && s.now().Before(s.expires.Add(maxJWKSStale)) {
+		return key, nil
+	}
+	return nil, cause
+}
+
+func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
+	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
+	defer cancel()
+	keys, maxAge, err := s.fetch(ctx)
 
 	s.mu.Lock()
-	s.keys = keys
-	s.expires = time.Now().Add(maxAge)
-	s.mu.Unlock()
-
-	key, ok = keys[kid]
-	if !ok {
-		return nil, errors.New("unknown key id")
+	now := s.now()
+	if err == nil {
+		s.keys = keys
+		s.expires = now.Add(maxAge)
+		s.nextUnknown = now.Add(minJWKSRefreshInterval)
+	} else {
+		s.retryAfter = now.Add(jwksRetryInterval)
+		if errors.Is(err, errNoGoogleKeys) {
+			s.keys = nil // an answer, not an outage: every cached key is withdrawn
+		}
 	}
-	return key, nil
+	r.keys, r.err = keys, err
+	s.inflight = nil
+	s.mu.Unlock()
+	close(r.done)
+	if err != nil {
+		if errors.Is(err, errNoGoogleKeys) {
+			logger.Error("Google signing key set has no usable key")
+		} else {
+			logger.Warn("Google signing key refresh failed", map[string]interface{}{"error": err})
+		}
+	}
 }
 
 func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error) {
@@ -244,12 +315,26 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 			E   string `json:"e"`
 		} `json:"keys"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+	// Unmarshal, unlike a decoder, refuses a cut or continued document.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
+	if err != nil {
 		return nil, 0, err
+	}
+	if len(body) > maxJWKSBytes {
+		return nil, 0, errors.New("google jwks: response too large")
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, 0, err
+	}
+	if doc.Keys == nil {
+		return nil, 0, errors.New("google jwks: not a key set")
 	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	for _, k := range doc.Keys {
-		if k.Kty != "RSA" {
+		if k.Kty == "" { // null, or not a key: the member is mandatory
+			return nil, 0, errors.New("google jwks: malformed key entry")
+		}
+		if k.Kty != "RSA" || k.Kid == "" {
 			continue
 		}
 		nb, err := base64.RawURLEncoding.DecodeString(k.N)
@@ -260,23 +345,34 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 		if err != nil {
 			continue
 		}
-		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(nb), E: int(new(big.Int).SetBytes(eb).Int64())}
+		n, e := new(big.Int).SetBytes(nb), new(big.Int).SetBytes(eb)
+		if n.BitLen() < minGoogleKeyBits || n.Bit(0) == 0 || e.BitLen() > 31 || e.Int64() < 3 || e.Bit(0) == 0 {
+			continue
+		}
+		keys[k.Kid] = &rsa.PublicKey{N: n, E: int(e.Int64())}
 	}
 	if len(keys) == 0 {
-		return nil, 0, errors.New("google jwks: no keys")
+		return nil, 0, errNoGoogleKeys
 	}
 	return keys, parseMaxAge(resp.Header.Get("Cache-Control"), time.Hour), nil
 }
 
+// parseMaxAge returns the max-age of a Cache-Control header, capped at maxJWKSAge. Zero is a valid
+// lifetime. The fallback applies when the directive is missing or malformed.
 func parseMaxAge(cacheControl string, fallback time.Duration) time.Duration {
 	for _, part := range strings.Split(cacheControl, ",") {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "max-age=") {
-			var secs int
-			if _, err := fmt.Sscanf(strings.TrimPrefix(part, "max-age="), "%d", &secs); err == nil && secs > 0 {
-				return time.Duration(secs) * time.Second
-			}
+		name, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || !strings.EqualFold(name, "max-age") {
+			continue
 		}
+		secs, err := strconv.ParseUint(strings.Trim(value, `"`), 10, 64)
+		switch {
+		case errors.Is(err, strconv.ErrRange):
+			return maxJWKSAge
+		case err != nil:
+			return fallback
+		}
+		return time.Duration(min(secs, uint64(maxJWKSAge/time.Second))) * time.Second
 	}
 	return fallback
 }

@@ -2,6 +2,8 @@ package websocket
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"runtime/debug"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 const (
@@ -25,6 +29,9 @@ const (
 	// Maximum message size allowed from peer.
 	// Increased to 8MB to handle large contact lists and chat histories
 	maxMessageSize = 8 * 1024 * 1024 // 8MB
+
+	// SendMessage waits this long for room in a full send buffer.
+	sendTimeout = 5 * time.Second
 )
 
 // ClientConfig holds configuration for creating a new Client
@@ -88,6 +95,13 @@ type Client struct {
 
 	// Flag to track if client is closed
 	closed bool
+
+	// done is closed first in Close, which releases the senders waiting for buffer room.
+	done     chan struct{}
+	doneOnce sync.Once
+
+	// waitMutex is read-held by those senders and write-held while Send is closed.
+	waitMutex sync.RWMutex
 }
 
 var (
@@ -136,6 +150,7 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID string, config ...*ClientC
 		Metadata:  make(map[string]interface{}),
 		sendMutex: sync.RWMutex{},
 		closed:    false,
+		done:      make(chan struct{}),
 	}
 }
 
@@ -144,8 +159,8 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 	// Main panic recovery for read loop - ensures cleanup always happens
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in ReadPump for client %s: %v\nStack: %s",
-				c.ID, r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in ReadPump for client %s: %s\nStack: %s",
+				c.ID, logger.PanicSummary(r), debug.Stack())
 			c.Conn.Close()
 		}
 		// Always unregister client when ReadPump exits, even after panic
@@ -164,7 +179,7 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 		_, message, err := c.Conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				log.Printf("[WebSocket] Unexpected close error: %v", err)
+				log.Printf("[WebSocket] Unexpected close for client %s: %s", c.ID, closeReason(err))
 			}
 			break
 		}
@@ -174,8 +189,8 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						log.Printf("[WebSocket] Panic in message handler for client %s: %v\nStack: %s",
-							c.ID, r, debug.Stack())
+						log.Printf("[WebSocket] Panic in message handler for client %s: %s\nStack: %s",
+							c.ID, logger.PanicSummary(r), debug.Stack())
 					}
 				}()
 				messageHandler(c, message)
@@ -197,8 +212,8 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 	// Panic protection for write loop
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in WritePump for client %s: %v\nStack: %s",
-				c.ID, r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in WritePump for client %s: %s\nStack: %s",
+				c.ID, logger.PanicSummary(r), debug.Stack())
 			c.Conn.Close()
 		}
 	}()
@@ -217,7 +232,7 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 				// Batch mode: combine multiple queued messages into one WebSocket frame
 				w, err := c.Conn.NextWriter(websocket.TextMessage)
 				if err != nil {
-					log.Printf("[WebSocket] Error creating writer: %v", err)
+					log.Printf("[WebSocket] Error creating writer: %s", logger.SafeErrorText(err))
 					return
 				}
 				w.Write(message)
@@ -231,8 +246,8 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 					func() {
 						defer func() {
 							if r := recover(); r != nil {
-								log.Printf("[WebSocket] Panic reading batch message for client %s: %v\nStack: %s",
-									c.ID, r, debug.Stack())
+								log.Printf("[WebSocket] Panic reading batch message for client %s: %s\nStack: %s",
+									c.ID, logger.PanicSummary(r), debug.Stack())
 							}
 						}()
 						select {
@@ -248,7 +263,7 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 				}
 
 				if err := w.Close(); err != nil {
-					log.Printf("[WebSocket] Error closing writer: %v", err)
+					log.Printf("[WebSocket] Error closing writer: %s", logger.SafeErrorText(err))
 					return
 				}
 			} else {
@@ -256,7 +271,7 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 				// This ensures each message is independently readable and easier to parse
 				err := c.Conn.WriteMessage(websocket.TextMessage, message)
 				if err != nil {
-					log.Printf("[WebSocket] Error writing message: %v", err)
+					log.Printf("[WebSocket] Error writing message: %s", logger.SafeErrorText(err))
 					return
 				}
 			}
@@ -273,35 +288,63 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 	}
 }
 
-// SendMessage sends a message to this client
-// If the client is disconnected, stores the message in Hub's pending queue
+// SendMessage sends a message to this client and waits up to sendTimeout for room in its buffer.
+// On a timeout the message goes to the Hub's pending queue. For a closed client it returns an
+// error without storing the message.
 func (c *Client) SendMessage(msg *Message) error {
-	// Check if client is already closed
-	c.sendMutex.RLock()
-	if c.closed {
-		c.sendMutex.RUnlock()
-		return &MessageSendError{ClientID: c.ID, Reason: "Client closed"}
-	}
-	c.sendMutex.RUnlock()
-
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
+	queued, closed := c.waitSend(data, sendTimeout)
+	switch {
+	case queued:
+		return nil
+	case closed:
+		return &MessageSendError{ClientID: c.ID, Reason: "Client closed"}
+	}
+	c.Hub.StorePendingMessage(c.UserID, msg)
+	return &MessageSendError{ClientID: c.ID, Reason: "Send timeout, message queued"}
+}
 
-	// Try to send message with timeout
+// waitSend enqueues data in arrival order with other waiting senders. It holds only waitMutex, so
+// a full buffer delays neither Close nor trySend.
+func (c *Client) waitSend(data []byte, timeout time.Duration) (queued, closed bool) {
+	c.waitMutex.RLock()
+	defer c.waitMutex.RUnlock()
+	if c.IsClosed() {
+		return false, true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case c.Send <- data:
-		return nil
-	case <-time.After(5 * time.Second):
-		// Send timeout, store in pending queue
-		c.Hub.StorePendingMessage(c.UserID, msg)
-		return &MessageSendError{ClientID: c.ID, Reason: "Send timeout, message queued"}
+		return true, false
+	case <-c.done:
+		return false, true
+	case <-timer.C:
+		return false, false
 	}
+}
+
+// closeReason keeps the close code and drops the text, which the peer writes.
+func closeReason(err error) string {
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		return fmt.Sprintf("close code %d", closeErr.Code)
+	}
+	return logger.SafeErrorText(err)
 }
 
 // Close safely closes the client connection
 func (c *Client) Close() {
+	c.doneOnce.Do(func() {
+		if c.done != nil {
+			close(c.done)
+		}
+	})
+	c.waitMutex.Lock()
+	defer c.waitMutex.Unlock()
 	c.sendMutex.Lock()
 	defer c.sendMutex.Unlock()
 

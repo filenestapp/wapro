@@ -35,10 +35,40 @@ func (l *GormLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
 	return &newLogger
 }
 
+// ParamsFilter implements gorm.ParamsFilter: statements are logged with placeholders, never with
+// the bound values.
+func (l *GormLogger) ParamsFilter(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+	return sql, nil
+}
+
+// GORM's Scan records statements through a separate logger with its own filter.
+func init() {
+	gormlogger.RecorderParamsFilter = func(_ context.Context, sql string, _ ...interface{}) (string, []interface{}) {
+		return sql, nil
+	}
+}
+
+// gormMessage formats a GORM message without row data. A message without arguments may already
+// contain an error text, so only its size is kept. Arguments become an error class or a type.
+func gormMessage(msg string, data []interface{}) string {
+	if len(data) == 0 {
+		return fmt.Sprintf("GORM message (%d bytes)", len(msg))
+	}
+	args := make([]interface{}, len(data))
+	for i, v := range data {
+		if err, ok := v.(error); ok {
+			args[i] = SafeErrorText(err)
+		} else {
+			args[i] = Summary{fmt.Sprintf("[%T]", v)}
+		}
+	}
+	return fmt.Sprintf(msg, args...)
+}
+
 // Info implements gormlogger.Interface
 func (l *GormLogger) Info(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= gormlogger.Info {
-		l.logger.Info(fmt.Sprintf(msg, data...), map[string]interface{}{
+		l.logger.Info(gormMessage(msg, data), map[string]interface{}{
 			"component": "gorm",
 		})
 	}
@@ -47,7 +77,7 @@ func (l *GormLogger) Info(ctx context.Context, msg string, data ...interface{}) 
 // Warn implements gormlogger.Interface
 func (l *GormLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= gormlogger.Warn {
-		l.logger.Warn(fmt.Sprintf(msg, data...), map[string]interface{}{
+		l.logger.Warn(gormMessage(msg, data), map[string]interface{}{
 			"component": "gorm",
 		})
 	}
@@ -56,7 +86,7 @@ func (l *GormLogger) Warn(ctx context.Context, msg string, data ...interface{}) 
 // Error implements gormlogger.Interface
 func (l *GormLogger) Error(ctx context.Context, msg string, data ...interface{}) {
 	if l.LogLevel >= gormlogger.Error {
-		l.logger.Error(fmt.Sprintf(msg, data...), map[string]interface{}{
+		l.logger.Error(gormMessage(msg, data), map[string]interface{}{
 			"component": "gorm",
 		})
 	}
@@ -77,9 +107,9 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 		Message:   "SQL Query",
 		Fields: map[string]interface{}{
 			"component": "gorm",
-			"elapsed":   elapsed.String(),
+			"elapsed":   elapsed,
 			"rows":      rows,
-			"sql":       sql,
+			"sql":       SafeSQL(sql),
 		},
 	}
 
@@ -89,9 +119,7 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 		// Log errors
 		entry.Level = "ERROR"
 		entry.Message = "GORM query error"
-		entry.Error = err.Error()
-		entry.Fields["errorDetail"] = fmt.Sprintf("%+v", err)
-		entry.Fields["errorType"] = fmt.Sprintf("%T", err)
+		entry.Fields["error"] = err
 
 		// Also log to console/app log
 		l.logger.Error(entry.Message, entry.Fields)
@@ -114,5 +142,10 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 	}
 
 	// Always write to SQL log file
+	entry.Fields = sanitizeFields(entry.Fields)
+	if text, ok := entry.Fields["error"].(string); ok {
+		entry.Error = text
+		delete(entry.Fields, "error")
+	}
 	l.logger.WriteToSQLFile(entry)
 }

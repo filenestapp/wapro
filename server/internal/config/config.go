@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,8 @@ type Config struct {
 		AllowedOrigins      []string
 		EnablePublicSwagger bool
 		MaxBodyBytes        int64
+		// TrustedProxies lists the proxy IPs/CIDRs whose X-Forwarded-For is believed.
+		TrustedProxies []string
 	}
 	Database struct {
 		DSN             string
@@ -138,6 +141,12 @@ func Load() *Config {
 	cfg.App.EnablePublicSwagger = getEnv("ENABLE_PUBLIC_SWAGGER", "false") == "true"
 	cfg.App.MaxBodyBytes = int64(getIntEnv("APP_MAX_BODY_BYTES", 20*1024*1024))
 
+	// Loopback matches the documented nginx-on-the-same-host setup. "none" trusts no proxy.
+	cfg.App.TrustedProxies = splitAndTrim(getEnv("TRUSTED_PROXIES", "127.0.0.1,::1"))
+	if len(cfg.App.TrustedProxies) == 1 && strings.EqualFold(cfg.App.TrustedProxies[0], "none") {
+		cfg.App.TrustedProxies = nil
+	}
+
 	cfg.Database.DSN = getEnv("DATABASE_DSN", "root:password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local")
 	cfg.Database.MaxIdleConns = getIntEnv("DATABASE_MAX_IDLE", 10)
 	cfg.Database.MaxOpenConns = getIntEnv("DATABASE_MAX_OPEN", 25)
@@ -227,6 +236,34 @@ func Load() *Config {
 	cfg.Messaging.DefaultSenderPhones = splitAndTrim(getEnv("WHATSAPP_DEFAULT_SENDER_PHONES", ""))
 
 	return cfg
+}
+
+// NormalizeTrustedProxies returns the entries in the form Gin compares peers with: IPv4-mapped
+// IPv6 becomes IPv4 and host bits are cleared. It rejects malformed entries and ranges wider than
+// any private network, because trusting arbitrary clients would let anyone choose the IP that rate
+// limits and audit records see.
+func NormalizeTrustedProxies(proxies []string) ([]string, error) {
+	const minBitsIPv4, minBitsIPv6 = 8, 7 // 10.0.0.0/8 and fc00::/7
+	out := make([]string, 0, len(proxies))
+	for i, entry := range proxies {
+		if addr, err := netip.ParseAddr(entry); err == nil && addr.Zone() == "" {
+			out = append(out, addr.Unmap().String())
+			continue
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %d is not an IP address or CIDR range", i+1)
+		}
+		addr, bits := prefix.Addr(), prefix.Bits()
+		if addr.Is4In6() {
+			addr, bits = addr.Unmap(), bits-96
+		}
+		if (addr.Is4() && bits < minBitsIPv4) || bits < minBitsIPv6 {
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %d trusts too many addresses", i+1)
+		}
+		out = append(out, netip.PrefixFrom(addr, bits).Masked().String())
+	}
+	return out, nil
 }
 
 // ValidateProduction verifies critical security settings when running in production mode.

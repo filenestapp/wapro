@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"time"
 
@@ -83,9 +84,30 @@ type Dependencies struct {
 	ZohoService                     *zohoService.Service
 }
 
+// configureTrustedProxies limits whose forwarding headers decide the client IP. Gin trusts every
+// peer by default. Without a valid setting no proxy is trusted.
+func configureTrustedProxies(router *gin.Engine, cfg *config.Config) {
+	var proxies []string
+	if cfg != nil {
+		proxies = cfg.App.TrustedProxies
+	}
+	// Gin also reads X-Real-IP by default, which a proxy may pass through from the client.
+	router.RemoteIPHeaders = []string{"X-Forwarded-For"}
+	proxies, err := config.NormalizeTrustedProxies(proxies)
+	if err == nil {
+		err = router.SetTrustedProxies(proxies)
+	}
+	if err != nil {
+		log.Printf("Warning: %v; no proxy is trusted", err)
+		_ = router.SetTrustedProxies(nil)
+	}
+}
+
 // NewRouter wires http handlers and middleware.
 func NewRouter(deps Dependencies) *gin.Engine {
+	gin.DebugPrintFunc = middleware.GinDebugPrint
 	router := gin.New()
+	configureTrustedProxies(router, deps.Config)
 	if deps.WebSocketHandler == nil && deps.AuthService != nil {
 		deps.WebSocketHandler = websocket.NewHandler(deps.AuthService, router)
 	} else if deps.WebSocketHandler != nil {
@@ -181,6 +203,12 @@ func NewRouter(deps Dependencies) *gin.Engine {
 
 	// Setup admin routes
 	SetupAdminRoutes(router, deps)
+
+	templates := make([]string, 0, len(router.Routes()))
+	for _, route := range router.Routes() {
+		templates = append(templates, route.Path)
+	}
+	logger.SetRouteTemplates(templates)
 
 	return router
 }

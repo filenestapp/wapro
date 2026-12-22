@@ -17,7 +17,7 @@ func PathParamsDecoder() gin.HandlerFunc {
 			if unescaped, err := url.PathUnescape(param.Value); err == nil {
 				// Only update if decoding actually changed something
 				if unescaped != param.Value {
-					log.Printf("[PathParamsDecoder] Decoded param[%s]: %s → %s", param.Key, param.Value, unescaped)
+					log.Printf("[PathParamsDecoder] Decoded param[%s]", param.Key)
 					c.Params[i].Value = unescaped
 				}
 			}

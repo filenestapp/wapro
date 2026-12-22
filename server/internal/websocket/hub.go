@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-redis/redis/v8"
 	"github.com/google/uuid"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 // PendingMessage represents a message that couldn't be sent
@@ -74,8 +76,8 @@ func (h *Hub) Run() {
 	// Panic protection for hub main loop
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in Hub main loop: %v\nStack: %s",
-				r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in Hub main loop: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
 			// Restart the hub loop after panic
 			go h.Run()
 		}
@@ -198,13 +200,13 @@ func (h *Hub) SendToUser(userID string, message []byte) {
 
 	payload, err := json.Marshal(relayMessage{InstanceID: h.instanceID, UserID: userID, Message: message})
 	if err != nil {
-		log.Printf("[WebSocket] Failed to encode relay message: %v", err)
+		log.Printf("[WebSocket] Failed to encode relay message: %s", logger.SafeErrorText(err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(relay.ctx, 2*time.Second)
 	defer cancel()
 	if err := relay.client.Publish(ctx, relayChannel, payload).Err(); err != nil && relay.ctx.Err() == nil {
-		log.Printf("[WebSocket] Failed to publish relay message: %v", err)
+		log.Printf("[WebSocket] Failed to publish relay message: %s", logger.SafeErrorText(err))
 	}
 }
 

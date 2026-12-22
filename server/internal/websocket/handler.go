@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime/debug"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
+	"github.com/google/uuid"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -78,7 +79,7 @@ func (h *Handler) notifyUserOnline(userID string) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[WebSocket] Panic recovered in user online listener: %v\nStack: %s", r, debug.Stack())
+				log.Printf("[WebSocket] Panic recovered in user online listener: %s\nStack: %s", logger.PanicSummary(r), debug.Stack())
 			}
 		}()
 		listener(userID)
@@ -148,7 +149,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 
 	conn, err := Upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("[WebSocket] Failed to upgrade connection: %v", err)
+		log.Printf("[WebSocket] Failed to upgrade connection: %s", logger.SafeErrorText(err))
 		return
 	}
 
@@ -186,18 +187,21 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[WebSocket] Panic recovered in pending messages sender: %v\nStack: %s",
-						r, debug.Stack())
+					log.Printf("[WebSocket] Panic recovered in pending messages sender: %s\nStack: %s",
+						logger.PanicSummary(r), debug.Stack())
 				}
 			}()
 
+			sent := 0
 			pendingMessages := h.hub.GetPendingMessages(userIDStr)
 			for _, pending := range pendingMessages {
 				if err := client.SendMessage(pending.Message); err != nil {
-					log.Printf("[WebSocket] Failed to send pending message: %v", err)
+					log.Printf("[WebSocket] Failed to send pending message to client %s: %s", client.ID, sendFailure(err))
+				} else {
+					sent++
 				}
 			}
-			log.Printf("[WebSocket] Sent %d pending messages to user %s", len(pendingMessages), userIDStr)
+			log.Printf("[WebSocket] Sent %d of %d pending messages to user %s", sent, len(pendingMessages), userIDStr)
 		}()
 	}
 
@@ -226,25 +230,22 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 	// Panic recovery to prevent goroutine crashes
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in handleMessage: %v\nStack: %s",
-				r, debug.Stack())
-			// Try to send error response to client
-			errorMsg := "Internal server error processing request"
-			if err, ok := r.(error); ok {
-				errorMsg = err.Error()
-			}
-			client.SendMessage(NewResponse("", false, nil, errorMsg))
+			log.Printf("[WebSocket] Panic recovered in handleMessage: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
+			client.SendMessage(NewResponse("", false, nil, "Internal server error processing request"))
 		}
 	}()
 
 	msg, err := ParseMessage(data)
 	if err != nil {
-		log.Printf("[WebSocket] Failed to parse message: %v", err)
+		log.Printf("[WebSocket] Failed to parse message from client %s: %s", client.ID, logger.SafeErrorText(err))
 		client.SendMessage(NewResponse("", false, nil, "Invalid message format"))
 		return
 	}
 
-	log.Printf("[WebSocket] Received: %s %s (starting async processing)", loggableAction(msg.Action), msg.ID)
+	// The client's own message ID is free text, so logs correlate by an ID made here.
+	requestID, action := uuid.NewString()[:8], h.loggableAction(msg.Action)
+	log.Printf("[WebSocket] Received %s from client %s: %s (starting async processing)", requestID, client.ID, action)
 
 	if msg.Type == "response" {
 		h.deliverPendingResponse(client, msg)
@@ -253,8 +254,10 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	response := h.routeToHTTPHandler(client, msg)
 
-	log.Printf("[WebSocket] Completed: %s %s", loggableAction(msg.Action), msg.ID)
-	client.SendMessage(response)
+	log.Printf("[WebSocket] Completed %s for client %s: %s (success: %t)", requestID, client.ID, action, response.Success)
+	if err := client.SendMessage(response); err != nil {
+		log.Printf("[WebSocket] Response %s not delivered: %s", requestID, sendFailure(err))
+	}
 }
 
 // routeToHTTPHandler converts WebSocket message to HTTP request and routes through Gin
@@ -262,36 +265,27 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Panic recovery for Gin engine calls
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in routeToHTTPHandler: %v\nStack: %s",
-				r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in routeToHTTPHandler: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
 			// Return error response
 			response = NewResponse(msg.ID, false, nil, "Internal server error in request routing")
 		}
 	}()
 
 	method, path := h.parseAction(msg.Action)
+	path = apiPath(path)
 
-	// Add /api prefix if needed
-	if !strings.HasPrefix(path, "/api") {
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		path = "/api" + path
-	}
-
-	// Bodies, queries and responses of auth/credential routes carry passwords, codes and tokens:
-	// never log them.
+	// Queries, bodies and responses carry credentials, contact details and message text, so none of
+	// them is logged here. The HTTP logging middleware records the route, status and sizes.
 	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
 	var inlineQuery url.Values
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		inlineQuery, _ = url.ParseQuery(path[i+1:])
 		path = path[:i]
 	}
-	credentialRoute := middleware.IsCredentialPath(path)
-	log.Printf("[WebSocket] Routing: %s %s", method, loggablePath(path))
 
 	// Prepare request body and query parameters
-	var body io.Reader
+	var body []byte
 	var queryParams url.Values = make(url.Values)
 	for key, values := range inlineQuery {
 		queryParams[key] = values
@@ -307,16 +301,10 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 						queryParams.Set(key, fmt.Sprintf("%v", value))
 					}
 				}
-				if !credentialRoute {
-					log.Printf("[WebSocket] Unwrapped body field as query params: %v", paramKeys(queryParams))
-				}
 			} else {
 				// Direct format - convert all params to query string
 				for key, value := range msg.Params {
 					queryParams.Set(key, fmt.Sprintf("%v", value))
-				}
-				if !credentialRoute {
-					log.Printf("[WebSocket] Converted params to query params: %v", paramKeys(queryParams))
 				}
 			}
 		} else {
@@ -325,18 +313,13 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 			if bodyObj, ok := msg.Params["body"]; ok {
 				// Client wrapped data in "body" field, unwrap it
 				bodyData = bodyObj
-				log.Printf("[WebSocket] Unwrapped body field")
 			} else {
 				// Direct format
 				bodyData = msg.Params
 			}
 
 			if bodyData != nil {
-				bodyBytes, _ := json.Marshal(bodyData)
-				if !credentialRoute {
-					log.Printf("[WebSocket] Request body: %s", middleware.RedactRequestBody(bodyBytes))
-				}
-				body = bytes.NewReader(bodyBytes)
+				body, _ = json.Marshal(bodyData)
 			}
 		}
 	}
@@ -362,7 +345,8 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	}
 
 	if body != nil {
-		req.Body = io.NopCloser(body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.ContentLength = int64(len(body))
 	}
 
 	// CRITICAL: Set RequestURI to preserve URL encoding (including query params)
@@ -387,11 +371,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Serve through Gin
 	h.ginEngine.ServeHTTP(w, req)
 
-	if credentialRoute {
-		log.Printf("[WebSocket] Response: %d", w.Code)
-	} else {
-		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
-	}
+	log.Printf("[WebSocket] Response: %d (%d bytes)", w.Code, w.Body.Len())
 
 	return h.convertHTTPResponse(w, msg.ID)
 }
@@ -407,7 +387,7 @@ func (h *Handler) parseAction(action string) (method, path string) {
 // splitMethod splits "METHOD:path" when the prefix is an HTTP method.
 func splitMethod(action string) (method, path string, ok bool) {
 	i := strings.Index(action, ":")
-	if i <= 0 || strings.HasPrefix(action, "/") {
+	if i <= 0 || i > len("OPTIONS") {
 		return "", "", false
 	}
 	switch m := strings.ToUpper(action[:i]); m {
@@ -415,16 +395,6 @@ func splitMethod(action string) (method, path string, ok bool) {
 		return m, action[i+1:], true
 	}
 	return "", "", false
-}
-
-// paramKeys lists parameter names for diagnostics; values are never logged.
-func paramKeys(values url.Values) []string {
-	keys := make([]string, 0, len(values))
-	for k := range values {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // convertHTTPResponse converts HTTP response to WebSocket message
@@ -650,7 +620,7 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		log.Printf("[WebSocket] Invalid request body: %v", err)
+		log.Printf("[WebSocket] Invalid request body: %s", logger.SafeErrorText(err))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body", "details": err.Error()})
 		return
 	}
@@ -677,7 +647,7 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 				if unescaped, err := url.QueryUnescape(chatIdStr); err == nil {
 					// Only update if decoding changed something (e.g., %40 → @)
 					if unescaped != chatIdStr {
-						log.Printf("[WebSocket] Decoded chatId: %s → %s", chatIdStr, unescaped)
+						log.Printf("[WebSocket] Decoded chatId")
 						request.Params["chatId"] = unescaped
 					}
 				}
@@ -692,15 +662,15 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		"params":    request.Params,
 	}
 
-	log.Printf("[WebSocket] User %d sending WhatsApp command to self (%s): %s.%s (params: %d keys)",
-		adminUser.ID, targetUserID, request.Namespace, request.Function, len(request.Params))
+	log.Printf("[WebSocket] User %d sending WhatsApp command to self (params: %d keys)",
+		adminUser.ID, len(request.Params))
 
 	// CRITICAL: Check if user has active WebSocket connection before sending command
 	// This prevents 30-second timeout when user is offline
 	userClients := h.hub.GetUserClients(request.UserID)
 	if len(userClients) == 0 {
 		log.Printf("[WebSocket] User %s has no active WebSocket connection (requested by admin %d)",
-			request.UserID, adminUser.ID)
+			targetUserID, adminUser.ID)
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"code":    503,
 			"message": "User is not connected via WebSocket",
@@ -711,19 +681,19 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	}
 
 	log.Printf("[WebSocket] User %s has %d active connection(s), proceeding with command",
-		request.UserID, len(userClients))
+		targetUserID, len(userClients))
 
 	// Send request and wait for response (bidirectional flow)
 	result, err := h.SendWhatsAppCommandForUser(c.Request.Context(), adminUser, params)
 	if err != nil {
-		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d): %v",
-			request.UserID, adminUser.ID, err)
+		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d): %s",
+			targetUserID, adminUser.ID, logger.SafeErrorText(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to execute WhatsApp command", "details": err.Error()})
 		return
 	}
 
 	log.Printf("[WebSocket] WhatsApp command executed successfully for user %s (requested by admin %d)",
-		request.UserID, adminUser.ID)
+		targetUserID, adminUser.ID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
@@ -752,7 +722,7 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		log.Printf("[WebSocket] Invalid task push request body: %v", err)
+		log.Printf("[WebSocket] Invalid task push request body: %s", logger.SafeErrorText(err))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body", "details": err.Error()})
 		return
 	}
@@ -784,13 +754,13 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[WebSocket] User %d pushing task to user %s: %s", requestingUser.ID, targetUserID, strings.TrimSpace(title))
+	log.Printf("[WebSocket] User %d pushing task to user %s", requestingUser.ID, targetUserID)
 
 	result, err := h.SendEventToUserAndWait(targetUserID, "task.push", map[string]interface{}{
 		"task": request.Task,
 	})
 	if err != nil {
-		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d): %v", targetUserID, requestingUser.ID, err)
+		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d): %s", targetUserID, requestingUser.ID, logger.SafeErrorText(err))
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error":   "Failed to push task",
 			"details": err.Error(),
@@ -805,16 +775,28 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	})
 }
 
-// loggablePath drops the query string of credential routes.
-func loggablePath(path string) string {
-	// Queries are never logged: a misrouted action can carry a credential in one.
-	return strings.SplitN(path, "?", 2)[0]
+// apiPath adds the /api prefix that clients may leave out of an action.
+func apiPath(path string) string {
+	if strings.HasPrefix(path, "/api") {
+		return path
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return "/api" + path
 }
 
-// loggableAction keeps the method and route of an action and drops any query.
-func loggableAction(action string) string {
-	if m, p, ok := splitMethod(action); ok {
-		return m + ":" + loggablePath(p)
+// loggableAction names an action by its method and registered route.
+func (h *Handler) loggableAction(action string) string {
+	method, path := h.parseAction(action)
+	return method + ":" + logger.SafePath(apiPath(path))
+}
+
+// sendFailure returns the reason of a failed send. SendMessage only uses fixed reasons.
+func sendFailure(err error) string {
+	var sendErr *MessageSendError
+	if errors.As(err, &sendErr) {
+		return sendErr.Reason
 	}
-	return loggablePath(action)
+	return logger.SafeErrorText(err)
 }
