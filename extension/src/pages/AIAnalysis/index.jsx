@@ -33,8 +33,6 @@ const AIAnalysis = () => {
     currentAnalysis,
     streamingContent,
     isStreaming,
-    useStreaming,
-    setUseStreaming,
     streamingContainerRef,
     toast,
     closeToast,
@@ -155,8 +153,6 @@ const AIAnalysis = () => {
               onPromptChange={setSelectedPrompt}
               onRunAnalysis={handleRunAnalysis}
               loading={loading}
-              useStreaming={useStreaming}
-              onToggleStreaming={setUseStreaming}
               isStreaming={isStreaming}
               streamingContent={streamingContent}
               streamingContainerRef={streamingContainerRef}

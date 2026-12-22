@@ -2,6 +2,7 @@ package extension
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -29,6 +31,12 @@ func NewAIAnalysisHandler(service services.AIAnalysisService, translator *i18n.M
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
 }
+
+// analysisStreamLimit is how long a report may stream, well beyond APP_WRITE_TIMEOUT.
+const analysisStreamLimit = 10 * time.Minute
+
+// analysisHeartbeat is how often a waiting stream shows that it is alive. Clients give up after a minute of silence.
+var analysisHeartbeat = 10 * time.Second
 
 type AnalyzeRequest struct {
 	Contacts      []services.ContactInfo `json:"contacts" binding:"required"`
@@ -150,6 +158,10 @@ func (h *AIAnalysisHandler) AnalyzeConversationsSync(c *gin.Context) {
 
 // AnalyzeConversations handles conversation analysis with Server-Sent Events streaming
 func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
+	// Without this the server closes the connection after APP_WRITE_TIMEOUT, in the middle of the report.
+	// It comes first because reading the messages can be slow too, and the credits are already used.
+	middleware.ExtendRequestDeadline(c, analysisStreamLimit)
+
 	var req AnalyzeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequestError(c, err.Error())
@@ -174,8 +186,9 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 	c.Header("Transfer-Encoding", "chunked")
 	c.Header("X-Accel-Buffering", "no") // Disable nginx buffering
 
-	// Create context with timeout
-	ctx := c.Request.Context()
+	// Ends the analysis when this handler returns, for example after a failed write
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
 
 	// Create flusher
 	flusher, ok := c.Writer.(http.Flusher)
@@ -199,29 +212,19 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 	flusher.Flush()
 
 	// Send periodic heartbeat to keep connection alive (shorter interval)
-	heartbeatTicker := time.NewTicker(10 * time.Second)
+	heartbeatTicker := time.NewTicker(analysisHeartbeat)
 	defer heartbeatTicker.Stop()
 
 	// Log request details
 	fmt.Printf("Starting AI analysis for %d contacts, %d messages\n", len(req.Contacts), len(req.Messages))
 
-	// Stream callback function with heartbeat support
+	// Only this handler's goroutine writes to the response. The analysis hands its text over.
+	chunks := make(chan string)
 	streamCallback := func(chunk string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		default:
-			// Ensure chunk data is safe for SSE - encode newlines within data
-			safeChunk := strings.ReplaceAll(chunk, "\n", "\\n")
-			safeChunk = strings.ReplaceAll(safeChunk, "\r", "\\r")
-
-			// Send chunk as SSE event
-			_, err := fmt.Fprintf(c.Writer, "event: chunk\ndata: %s\n\n", safeChunk)
-			if err != nil {
-				fmt.Printf("Error sending chunk: %v\n", logger.SafeErrorText(err))
-				return err
-			}
-			flusher.Flush()
+		case chunks <- chunk:
 			return nil
 		}
 	}
@@ -255,6 +258,18 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 		case <-ctx.Done():
 			fmt.Printf("Context cancelled, ending stream\n")
 			return
+
+		case chunk := <-chunks:
+			// Ensure chunk data is safe for SSE - encode newlines within data
+			safeChunk := strings.ReplaceAll(chunk, "\n", "\\n")
+			safeChunk = strings.ReplaceAll(safeChunk, "\r", "\\r")
+
+			// Send chunk as SSE event
+			if _, err := fmt.Fprintf(c.Writer, "event: chunk\ndata: %s\n\n", safeChunk); err != nil {
+				fmt.Printf("Error sending chunk: %v\n", logger.SafeErrorText(err))
+				return
+			}
+			flusher.Flush()
 
 		case err := <-errChan:
 			if err != nil {

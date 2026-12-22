@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
-import { Loader2, Play, CheckCircle, Download, X } from 'lucide-react';
+import { Loader2, Play, AlertTriangle, CheckCircle, Download, X } from 'lucide-react';
 import ContactSelector from '../../../components/ContactSelector';
-import Switch from '../../../components/ui/Switch';
 import MarkdownRenderer from '../../../components/MarkdownRenderer';
 
 const AnalysisTab = ({
@@ -16,8 +15,6 @@ const AnalysisTab = ({
   onPromptChange,
   onRunAnalysis,
   loading,
-  useStreaming,
-  onToggleStreaming,
   isStreaming,
   streamingContent,
   streamingContainerRef,
@@ -113,35 +110,6 @@ const AnalysisTab = ({
             )}
             {loading ? t('analyzing') : t('runAnalysis')}
           </button>
-
-          <div className="flex items-center space-x-2">
-            <span className={`text-xs ${useStreaming ? 'text-wa-green dark:text-wa-green font-medium' : 'text-gray-500 dark:text-gray-400'}`}>
-              {t('streaming', 'Streaming')}
-            </span>
-            <Switch
-              checked={useStreaming}
-              onChange={onToggleStreaming}
-              disabled={loading || isStreaming}
-              size="sm"
-            />
-            <span className={`text-xs ${!useStreaming ? 'text-wa-green dark:text-wa-green font-medium' : 'text-gray-500 dark:text-gray-400'}`}>
-              {t('nonStreaming', 'Non-Streaming')}
-            </span>
-          </div>
-
-          <div className="hidden lg:block">
-            <p className="text-xs text-gray-500 dark:text-gray-400 max-w-xs">
-              {useStreaming
-                ? t('streamingDesc', 'See results appear in real-time (may have connection issues in some environments)')
-                : t('nonStreamingDesc', 'Wait for complete analysis (more reliable connection)')}
-            </p>
-          </div>
-
-          <div className="lg:hidden">
-            <p className="text-xs text-gray-500 dark:text-gray-400 text-center max-w-xs">
-              {useStreaming ? t('streaming', 'Streaming') : t('nonStreaming', 'Non-Streaming')}
-            </p>
-          </div>
         </div>
 
         {selectedContactIds.length > 0 && (
@@ -241,7 +209,9 @@ const AnalysisTab = ({
         <div className="card mb-6">
           <div className="p-6">
             <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
-              <CheckCircle className="text-wa-green" />
+              {analysisResults.some(result => result.status === 'incomplete')
+                ? <AlertTriangle className="text-amber-500" />
+                : <CheckCircle className="text-wa-green" />}
               {t('analysisResults')}
             </h2>
             {analysisResults.map((result, index) => (
@@ -257,10 +227,16 @@ const AnalysisTab = ({
                   </div>
                   <div className="text-right">
                     <div className="text-sm text-gray-500 dark:text-gray-400">
-                      {new Date(result.createdAt).toLocaleString()}
+                      {result.createdAt && new Date(result.createdAt).toLocaleString()}
                     </div>
                   </div>
                 </div>
+
+                {result.status === 'incomplete' && (
+                  <p role="note" className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+                    {t('analysisIncompleteNotice')}
+                  </p>
+                )}
 
                 {result.markdownContent && (
                   <div className="mb-4 p-4 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md">

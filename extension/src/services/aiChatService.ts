@@ -1,6 +1,6 @@
 import whatsappService from './whatsapp';
 import { debugLogger } from '../utils/debug';
-import { apiClient } from './apiClient';
+import { APIError, apiClient, isPaywallErrorCode } from './apiClient';
 import type { ChatMessage } from '../types/whatsapp';
 
 export interface ChatMessagesOptions {
@@ -140,32 +140,17 @@ export const aiChatService = {
    * @param callbacks - Callbacks for streaming events
    */
   async analyzeConversations(request: AnalysisRequest, callbacks: AnalysisCallbacks = {}): Promise<void> {
-    // Use the unified apiClient for API calls
-    // return;
-    return apiClient.createSSERequest(
-      '/user/ai/analyze-conversations',
-      request,
-      callbacks,
-      { timeout: 10 * 60 * 1000 } // 10 minutes timeout
-    );
-    // return apiClient.analyzeConversations(request, callbacks);
+    try {
+      await apiClient.createSSERequest(
+        '/user/ai/analyze-conversations',
+        request,
+        callbacks,
+        { timeout: 10 * 60 * 1000 } // 10 minutes timeout
+      );
+    } catch (error) {
+      // Opens the upgrade dialog when the plan or the AI credits do not allow the analysis.
+      if (error instanceof APIError && isPaywallErrorCode(error.code)) error.dispatchErrorEvent();
+      throw error;
+    }
   },
-
-  /**
-   * Analyze conversations using synchronous (non-streaming) response
-   * @param request - Analysis request with contacts and messages
-   * @returns Promise with complete analysis content
-   */
-  async analyzeConversationsSync(request: AnalysisRequest): Promise<{ content: string; status: string }> {
-    // Use the unified apiClient for API calls
-    // return { content: '', status: 'success' };
-    //return apiClient.analyzeConversationsSync(request);
-    const response = await apiClient.request<{ content: string; status: string }>('/user/ai/analyze-conversations-sync', {
-      method: 'POST',
-      body: request,
-      timeout: 10 * 60 * 1000, // 10 minutes timeout
-    });
-
-    return response.data!;
-  }
 };

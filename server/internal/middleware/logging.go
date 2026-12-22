@@ -4,6 +4,7 @@ import (
 	"context"
 	stdlog "log"
 	"math/rand"
+	"net/http"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ func (w *responseWriter) capture(n int, copyTo func([]byte) []byte) {
 		w.skipBody, w.body = true, nil
 	}
 }
+
+// Unwrap lets http.ResponseController reach the connection, which ExtendDeadline needs.
+func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *responseWriter) Write(b []byte) (int, error) {
 	w.capture(len(b), func(dst []byte) []byte { return append(dst, b...) })

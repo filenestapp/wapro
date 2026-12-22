@@ -17,16 +17,22 @@ import (
 // cover the slowest legitimate path of the endpoint.
 func ExtendDeadline(budget time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		controller := http.NewResponseController(c.Writer)
-		deadline := time.Now().Add(budget)
-		if err := controller.SetWriteDeadline(deadline); err != nil {
-			log.Printf("[ExtendDeadline] failed to extend write deadline for %s: %v", c.FullPath(), err)
-		}
-		// The body (for example a base64 attachment) is usually read inside the handler,
-		// so the read side needs the same extension.
-		if err := controller.SetReadDeadline(deadline); err != nil {
-			log.Printf("[ExtendDeadline] failed to extend read deadline for %s: %v", c.FullPath(), err)
-		}
+		ExtendRequestDeadline(c, budget)
 		c.Next()
+	}
+}
+
+// ExtendRequestDeadline does the same from inside a handler.
+func ExtendRequestDeadline(c *gin.Context, budget time.Duration) {
+	controller := http.NewResponseController(c.Writer)
+	deadline := time.Now().Add(budget)
+	if err := controller.SetWriteDeadline(deadline); err != nil {
+		log.Printf("[ExtendDeadline] failed to extend write deadline for %s: %v", c.FullPath(), err)
+	}
+	// The body (for example a base64 attachment) is usually read inside the handler,
+	// so the read side needs the same extension. An expired read deadline also cancels
+	// the context of a request that is still being answered.
+	if err := controller.SetReadDeadline(deadline); err != nil {
+		log.Printf("[ExtendDeadline] failed to extend read deadline for %s: %v", c.FullPath(), err)
 	}
 }
