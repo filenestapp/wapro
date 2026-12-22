@@ -243,8 +243,9 @@ DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=create-admin
 DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=validate
 ```
 
-Do not use the `seed` and `clear-seed` actions on a database with customer data. Both stop with an SQL
-error on MySQL after part of their work is done, and `clear-seed` deletes rows of every customer.
+The `seed` and `clear-seed` actions are for development. `seed` creates the workspace `default-tenant` with
+sample data, or adds what is missing. `clear-seed` deletes only that workspace and its sample data. It
+stops when the workspace holds any other data. When an action fails, it changes nothing.
 
 ## Indexes and Performance
 
@@ -269,7 +270,6 @@ The system provides default seed data including:
 - Sample message templates
 - Default settings
 - Sample knowledge base entries
-- Time-based reply templates
 
 ## Testing
 
