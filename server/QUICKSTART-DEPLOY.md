@@ -61,10 +61,10 @@ systemctl enable wa-plus-server
 ```bash
 # 写入一行 DATABASE_DSN=...，格式见第八节
 touch .env.prod && chmod 600 .env.prod
-nano .env.prod
+nano .env.prod   # 要与服务器 build/.env 指向同一个数据库
 
-# 建表
-./scripts/run-migrations.sh --env-file .env.prod
+# 建表。env -u 会忽略终端里已有的 DATABASE_DSN，以免改到别的数据库
+env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod
 
 # 创建首个平台管理员，要在客户可以注册之前完成（密码为 12 到 72 位字母、数字、- 或 _）
 read -rs ADMIN_INITIAL_PASSWORD && export ADMIN_INITIAL_PASSWORD
@@ -83,6 +83,8 @@ cd ../deployment
 
 ### 快速部署到不同环境
 
+部署脚本不会执行数据库迁移。先备份数据库并完成下面的“更新数据库结构”，成功后再部署。
+
 ```bash
 ./deploy.sh server -e prod -b -r      # 生产环境
 ./deploy.sh server -e staging -b -r   # 测试环境
@@ -95,10 +97,10 @@ cd ../deployment
 
 ```bash
 # 先备份数据库，再查看待执行的 SQL 迁移
-./scripts/run-migrations.sh --env-file .env.prod --dry-run
+env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod --dry-run
 
 # 执行迁移
-./scripts/run-migrations.sh --env-file .env.prod
+env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod
 ```
 
 `.env.prod` 的写法见“初始化数据库”。有些迁移有前提条件，例如先停止写入联系人，执行前请看 `migrations/README.md`。`wa-plus-server-migrate-linux-amd64` 不修改数据库结构，只用于创建首个平台管理员（`-action=create-admin`）等操作。
@@ -236,15 +238,15 @@ ssh deploy@production.example.com "curl http://localhost:8080/health"
 # 1. 拉取最新代码
 git pull
 
-# 2. 备份数据库，查看待执行的迁移并执行（在 server 目录，见“更新数据库结构”）。失败就不要继续
-./scripts/run-migrations.sh --env-file .env.prod --dry-run
-./scripts/run-migrations.sh --env-file .env.prod
+# 2. 备份数据库，并确认备份可以恢复。没有可用的备份就不要继续
 
-# 3. 部署（自动构建、上传、重启）
-cd ../deployment
-./deploy.sh server -e prod -b -r
+# 3. 查看待执行的迁移（在 server 目录，见“更新数据库结构”）
+env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod --dry-run
 
-# 4. 验证
+# 4. 执行迁移，成功后才部署（自动构建、上传、重启）
+env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod && (cd ../deployment && ./deploy.sh server -e prod -b -r)
+
+# 5. 验证
 ssh deploy@production.example.com "sudo journalctl -u wa-plus-server -n 20"
 ```
 
