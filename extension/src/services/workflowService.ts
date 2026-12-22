@@ -9,6 +9,8 @@ import whatsappService from './whatsapp';
 import { campaignService } from './campaignService';
 import { messageService } from './messageService';
 import { createSendCampaignMessage } from './sendCampaignMessage';
+import { captureWorkflowSession, type DispatchSession } from './bulkDispatchSession';
+import { localClaimRecovery } from './scheduledCampaignManager';
 import {
   isBirthdayToday,
   isBirthdayThisWeek,
@@ -47,7 +49,18 @@ class WorkflowService {
    * @returns Promise<ApiResponse<any>>
    */
   async executeWorkflow(functionId: string, context: WorkflowContext, visitedWorkflowIds: Set<string> = new Set()): Promise<ApiResponse<any>> {
+    const session = captureWorkflowSession();
+    return await this.executeWorkflowWithSession(functionId, context, visitedWorkflowIds, session);
+  }
+
+  private async executeWorkflowWithSession(
+    functionId: string,
+    context: WorkflowContext,
+    visitedWorkflowIds: Set<string>,
+    session: DispatchSession
+  ): Promise<ApiResponse<any>> {
     try {
+      session.assertCurrent();
       debugLogger.log('WorkflowService: Executing workflow', { functionId, context });
 
       if (visitedWorkflowIds.has(functionId)) {
@@ -56,6 +69,7 @@ class WorkflowService {
 
       // Step 1: Get action by ID
       const action = await hybridDataProvider.actions.get(functionId);
+      session.assertCurrent();
       if (!action) {
         throw new Error(`Action not found: ${functionId}`);
       }
@@ -72,12 +86,13 @@ class WorkflowService {
       // or uses a saved key or token that the current plan and role do not allow.
       const access = getCurrentWorkflowAccess();
       if ((!access.webhooks || !access.readCredentials)
-        && await this.isBlockedByIntegrationAccess(access, actionConfig, new Set([...visitedWorkflowIds, functionId]))) {
+        && await this.isBlockedByIntegrationAccess(access, actionConfig, new Set([...visitedWorkflowIds, functionId]), session)) {
         throw new WorkflowIntegrationAccessError();
       }
+      session.assertCurrent();
 
       // Step 3: Execute the action using webhook service
-      const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds);
+      const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds, session);
 
       debugLogger.log('WorkflowService: Action executed', result);
 
@@ -96,7 +111,13 @@ class WorkflowService {
    * Whether running this action reaches a step the access does not cover, including through
    * linked flows. Unreadable linked flows count as blocked, so ambiguous runs fail closed.
    */
-  private async isBlockedByIntegrationAccess(access: any, actionConfig: any, visited: Set<string>): Promise<boolean> {
+  private async isBlockedByIntegrationAccess(
+    access: any,
+    actionConfig: any,
+    visited: Set<string>,
+    session: DispatchSession
+  ): Promise<boolean> {
+    session.assertCurrent();
     if (actionBlockedFor(access, actionConfig)) return true;
     const nodes = Array.isArray(actionConfig?.workflowGraph?.nodes) ? actionConfig.workflowGraph.nodes : [];
     for (const node of nodes) {
@@ -105,11 +126,14 @@ class WorkflowService {
       if (visited.has(linkedId)) continue;
       visited.add(linkedId);
       try {
+        session.assertCurrent();
         const linked = await hybridDataProvider.actions.get(linkedId);
+        session.assertCurrent();
         if (!linked) continue;
         const linkedConfig = this.parseActionConfig(linked);
-        if (!linkedConfig || await this.isBlockedByIntegrationAccess(access, linkedConfig, visited)) return true;
+        if (!linkedConfig || await this.isBlockedByIntegrationAccess(access, linkedConfig, visited, session)) return true;
       } catch (error) {
+        if (!session.current()) throw error;
         debugLogger.warn('WorkflowService: Could not read linked flow for access check', error);
         return true;
       }
@@ -139,23 +163,26 @@ class WorkflowService {
   private async executeAction(
     actionConfig: any,
     context: WorkflowContext,
-    functionId?: string,
-    visitedWorkflowIds: Set<string> = new Set()
+    functionId: string | undefined,
+    visitedWorkflowIds: Set<string>,
+    session: DispatchSession
   ): Promise<ApiResponse<any>> {
     try {
+      session.assertCurrent();
       if (actionConfig.workflowGraph) {
-        return await this.executeWorkflowGraph(actionConfig, context, functionId, visitedWorkflowIds);
+        return await this.executeWorkflowGraph(actionConfig, context, functionId, visitedWorkflowIds, session);
       }
 
       let result: ApiResponse<any>;
 
       // Check if this is a message type action
       if (actionConfig.customMessage || actionConfig.messageTemplateId) {
-        result = await this.executeMessageAction(actionConfig, context);
+        result = await this.executeMessageAction(actionConfig, context, session);
       } else {
         // Webhook type action (default behavior)
-        result = await this.executeWebhookAction(actionConfig, context);
+        result = await this.executeWebhookAction(actionConfig, context, session);
       }
+      session.assertCurrent();
       return result;
     } catch (error) {
       debugLogger.error('WorkflowService: Action execution failed', error);
@@ -166,8 +193,9 @@ class WorkflowService {
   private async executeWorkflowGraph(
     actionConfig: any,
     context: WorkflowContext,
-    functionId?: string,
-    visitedWorkflowIds: Set<string> = new Set()
+    functionId: string | undefined,
+    visitedWorkflowIds: Set<string>,
+    session: DispatchSession
   ): Promise<ApiResponse<any>> {
     const validation = validateWorkflowGraph(actionConfig.workflowGraph);
     if (!validation.valid) {
@@ -184,8 +212,10 @@ class WorkflowService {
     let previousNode: any = null;
 
     for (const node of nodes) {
+      session.assertCurrent();
       const nodeContext = createWorkflowNodeContext(context, node, lastResult, previousNode);
-      lastResult = await this.executeWorkflowNode(node, nodeContext, nextVisited);
+      lastResult = await this.executeWorkflowNode(node, nodeContext, nextVisited, session);
+      session.assertCurrent();
       if (lastResult.code !== 0) {
         return lastResult;
       }
@@ -202,8 +232,10 @@ class WorkflowService {
   private async executeWorkflowNode(
     node: any,
     context: WorkflowContext,
-    visitedWorkflowIds: Set<string>
+    visitedWorkflowIds: Set<string>,
+    session: DispatchSession
   ): Promise<ApiResponse<any>> {
+    session.assertCurrent();
     const nodeConfig = node.data || {};
     debugLogger.log('WorkflowService: Executing graph node', {
       nodeId: node.id,
@@ -212,23 +244,26 @@ class WorkflowService {
 
     switch (node.type) {
       case WORKFLOW_NODE_TYPES.WEBHOOK:
-        return await this.executeWebhookAction(nodeConfig, context);
+        return await this.executeWebhookAction(nodeConfig, context, session);
       case WORKFLOW_NODE_TYPES.MESSAGE:
-        return await this.executeMessageAction(nodeConfig, context);
-      case WORKFLOW_NODE_TYPES.DELAY:
-        await this.sleep(this.getDelayMs(nodeConfig));
+        return await this.executeMessageAction(nodeConfig, context, session);
+      case WORKFLOW_NODE_TYPES.DELAY: {
+        const delayedMs = this.getDelayMs(nodeConfig);
+        await this.sleep(delayedMs);
+        session.assertCurrent();
         return {
-          data: { delayedMs: this.getDelayMs(nodeConfig) },
+          data: { delayedMs },
           message: 'Delay completed',
           code: 0
         };
+      }
       case WORKFLOW_NODE_TYPES.CONFIRM:
-        return await this.executeConfirmNode(node, context);
+        return await this.executeConfirmNode(node, context, session);
       case WORKFLOW_NODE_TYPES.WORKFLOW:
         if (!nodeConfig.workflowId) {
           throw new Error('Workflow node requires workflowId');
         }
-        return await this.executeWorkflow(nodeConfig.workflowId, context, visitedWorkflowIds);
+        return await this.executeWorkflowWithSession(nodeConfig.workflowId, context, visitedWorkflowIds, session);
       default:
         throw new Error(`Unsupported workflow node type: ${node.type}`);
     }
@@ -246,7 +281,8 @@ class WorkflowService {
     return new Promise(resolve => window.setTimeout(resolve, ms));
   }
 
-  private async executeConfirmNode(node: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+  private async executeConfirmNode(node: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
+    session.assertCurrent();
     const nodeConfig = node.data || {};
 
     if (context.autoConfirm) {
@@ -279,6 +315,7 @@ class WorkflowService {
       originalMessage: context.originalMessage,
       chatId: context.chatId,
     });
+    session.assertCurrent();
 
     if (confirmation?.confirmed) {
       return {
@@ -306,7 +343,8 @@ class WorkflowService {
   /**
    * Execute webhook type action
    */
-  private async executeWebhookAction(actionConfig: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+  private async executeWebhookAction(actionConfig: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
+    session.assertCurrent();
     // Recheck right before use: access can change during a run (delays, confirmations, sign-out).
     assertWorkflowIntegrationAccess(actionConfig);
 
@@ -328,18 +366,22 @@ class WorkflowService {
         debugLogger.warn('WorkflowService: Failed to fetch contact data', error);
         // Continue without contact data on failure
       }
+      session.assertCurrent();
     }
     let author = null;
     // Safely check for group message author with defensive null checks
     const incomingFrom = context.incomingMessage?.from;
     if(context.incomingMessage?.isGroupMsg && incomingFrom) {
        author = await whatsappService.getContact(incomingFrom);
+       session.assertCurrent();
     } else {
       const originalFrom = context.originalMessage?.from;
       if(context.originalMessage?.isGroupMsg && originalFrom) {
         author = await whatsappService.getContact(originalFrom);
+        session.assertCurrent();
       }
     }
+    session.assertCurrent();
     // Prepare request body with additional info
     const requestBody = {
       ...context,
@@ -357,6 +399,7 @@ class WorkflowService {
       token: actionConfig.token || '',
       body: requestBody,
     });
+    session.assertCurrent();
 
     // Transform WebhookResponse to WorkflowExecutionResult
     return webhookResult;
@@ -365,11 +408,13 @@ class WorkflowService {
   /**
    * Execute message type action
    */
-  private async executeMessageAction(actionConfig: any, context: WorkflowContext): Promise<ApiResponse<any>> {
+  private async executeMessageAction(actionConfig: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
+    session.assertCurrent();
     debugLogger.log('WorkflowService: Executing message action', actionConfig);
 
     // Step 1: Filter contacts based on contactFilters
     const filteredContacts = await this.filterContactsByConfig(actionConfig.contactFilters);
+    session.assertCurrent();
 
     if (!filteredContacts || filteredContacts.length === 0) {
       return {
@@ -383,6 +428,7 @@ class WorkflowService {
 
     // Step 2: Get message content (custom message or template)
     let messageContent = await this.getMessageContent(actionConfig);
+    session.assertCurrent();
 
     // Parse message content to get type and actual content
     // For empty content, default to text type with empty string
@@ -448,42 +494,54 @@ class WorkflowService {
       }
     });
 
-    const campaign = await campaignService.create({
-      name: campaignName,
-      messageId: actionConfig.messageTemplateId || null,
-      contactIds: filteredContacts.map(c => c.id),
-      status: 'running',
-      messageContent: messageContent || undefined,
-      messageMedia: messageMedia,
-      messageType: parsedMessage.type as 'text' | 'list' | 'event' | 'media' | null,
-      listConfig: parsedMessage.type === 'list' ? actionConfig.listConfig : null,
-      messageDelay: 3,
-      contactResults: contactResults as unknown as DbCampaignContactResult
-    });
+    session.assertCurrent();
+    const recover = localClaimRecovery();
+    let campaignId: string | undefined;
+    try {
+      const campaign = await campaignService.create({
+        name: campaignName,
+        messageId: actionConfig.messageTemplateId || null,
+        contactIds: filteredContacts.map(c => c.id),
+        status: 'running',
+        messageContent: messageContent || undefined,
+        messageMedia: messageMedia,
+        messageType: parsedMessage.type as 'text' | 'list' | 'event' | 'media' | null,
+        listConfig: parsedMessage.type === 'list' ? actionConfig.listConfig : null,
+        messageDelay: 3,
+        contactResults: contactResults as unknown as DbCampaignContactResult
+      });
+      campaignId = campaign.id;
 
-    debugLogger.log('WorkflowService: Campaign created', {
-      campaignId: campaign.id,
-      contactCount: filteredContacts.length,
-      messageType: parsedMessage.type,
-      hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
-    });
-
-    // Step 4: Execute campaign (SendCampaignMessage will handle placeholder replacement)
-    await this.executeCampaignWithProgress(campaign);
-
-    debugLogger.log('WorkflowService: Campaign execution started', { campaignId: campaign.id });
-
-    return {
-      data: {
+      debugLogger.log('WorkflowService: Campaign created', {
         campaignId: campaign.id,
         contactCount: filteredContacts.length,
         messageType: parsedMessage.type,
-        messageContent: messageContent,
         hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
-      },
-      message: `Campaign created and started for ${filteredContacts.length} contacts`,
-      code: 0
-    };
+      });
+
+      session.assertCurrent();
+
+      // Step 4: Execute campaign (SendCampaignMessage will handle placeholder replacement)
+      await this.executeCampaignWithProgress(campaign, session);
+
+      debugLogger.log('WorkflowService: Campaign execution started', { campaignId: campaign.id });
+
+      return {
+        data: {
+          campaignId: campaign.id,
+          contactCount: filteredContacts.length,
+          messageType: parsedMessage.type,
+          messageContent: messageContent,
+          hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
+        },
+        message: `Campaign created and started for ${filteredContacts.length} contacts`,
+        code: 0
+      };
+    } finally {
+      if (recover && campaignId && !session.current()) {
+        await recover(campaignId);
+      }
+    }
   }
 
   /**
@@ -646,7 +704,7 @@ class WorkflowService {
   /**
    * Execute a campaign with progress tracking
    */
-  private async executeCampaignWithProgress(campaign: any): Promise<void> {
+  private async executeCampaignWithProgress(campaign: any, session: DispatchSession): Promise<void> {
     const sender = createSendCampaignMessage(
       campaign,
       campaign.messageDelay || 3,
@@ -659,7 +717,8 @@ class WorkflowService {
           successCount: status.successCount,
           errorCount: status.errorCount
         });
-      }
+      },
+      session
     );
 
     await sender.process();
