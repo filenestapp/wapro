@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,85 @@ func TestLogCreateDoesNotTraceItsOwnWrite(t *testing.T) {
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// statementRecorder keeps the exact text of each statement that reaches the
+// driver, so a test reads what was generated instead of matching a pattern.
+type statementRecorder struct {
+	statements []string
+}
+
+func (r *statementRecorder) Match(expectedSQL, actualSQL string) error {
+	r.statements = append(r.statements, actualSQL)
+	return sqlmock.QueryMatcherRegexp.Match(expectedSQL, actualSQL)
+}
+
+// logListPageQuery lists logs sorted by orderBy and returns the page query.
+func logListPageQuery(t *testing.T, orderBy string, desc bool) string {
+	t.Helper()
+	recorder := &statementRecorder{}
+	conn, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(recorder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `logs`").WillReturnRows(sqlmock.NewRows([]string{"count(*)"}).AddRow(0))
+	mock.ExpectQuery("SELECT \\* FROM `logs`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	if _, _, err := NewLogRepository(db).List(context.Background(), LogFilter{OrderBy: orderBy, OrderDesc: desc}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	return recorder.statements[len(recorder.statements)-1]
+}
+
+func TestLogListOrdersOnlyByKnownColumns(t *testing.T) {
+	known := []struct{ key, column string }{
+		{"id", "id"},
+		{"type", "type"},
+		{"timestamp", "timestamp"},
+		{"createdAt", "created_at"},
+		{"created_at", "created_at"},
+		{"updatedAt", "updated_at"},
+		{"updated_at", "updated_at"},
+		{"tenantId", "tenant_id"},
+		{"tenant_id", "tenant_id"},
+		{"userId", "user_id"},
+		{"user_id", "user_id"},
+	}
+	hostile := []string{"timestamp; DROP TABLE logs", "(SELECT 1)", "timestamp DESC, id", "TIMESTAMP`"}
+
+	for _, desc := range []bool{false, true} {
+		direction := "ASC"
+		if desc {
+			direction = "DESC"
+		}
+		t.Run(direction, func(t *testing.T) {
+			for _, key := range hostile {
+				page := logListPageQuery(t, key, desc)
+				if !strings.HasSuffix(page, "ORDER BY timestamp "+direction) {
+					t.Errorf("sort key %q produced %q", key, page)
+				}
+				if strings.Contains(page, key) {
+					t.Errorf("sort key %q reached the query: %q", key, page)
+				}
+			}
+			if page := logListPageQuery(t, "", desc); !strings.HasSuffix(page, "ORDER BY timestamp "+direction) {
+				t.Errorf("no sort key produced %q", page)
+			}
+			for _, k := range known {
+				page := logListPageQuery(t, k.key, desc)
+				if want := "ORDER BY " + k.column + " " + direction; !strings.HasSuffix(page, want) {
+					t.Errorf("sort key %q produced %q, want it to end with %q", k.key, page, want)
+				}
 			}
 		})
 	}

@@ -10,10 +10,25 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
+// websocketUpgrades are the WebSocket upgrade routes. A browser socket cannot
+// set an Authorization header, so only these also take the token from the
+// query string.
+var websocketUpgrades = map[string]bool{
+	"/api/ws": true,
+	"/ws":     true,
+}
+
 // AuthResolver ensures each request is associated with an authenticated user/tenant pair.
+// The token comes from the Authorization header; only a WebSocket upgrade may send it in
+// the query string.
 func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := RequestAuthToken(c)
+		requestToken := RequestAuthToken
+		if websocketUpgrades[c.FullPath()] {
+			requestToken = RequestWebSocketAuthToken
+		}
+
+		token := requestToken(c)
 
 		if token == "" {
 			response.UnauthorizedError(c, "error.auth.missingToken")
@@ -36,9 +51,17 @@ func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 	}
 }
 
-// RequestAuthToken uses the same header precedence for HTTP and WebSocket upgrades.
+// RequestAuthToken reads the token of an ordinary HTTP request. Only the
+// Authorization header is accepted: a query token sits in URLs, which logs,
+// proxies and browser history keep.
 func RequestAuthToken(c *gin.Context) string {
-	if token := extractBearerToken(c.GetHeader("Authorization")); token != "" {
+	return extractBearerToken(c.GetHeader("Authorization"))
+}
+
+// RequestWebSocketAuthToken reads the token of a WebSocket upgrade. The
+// Authorization header wins when present; otherwise the token query is used.
+func RequestWebSocketAuthToken(c *gin.Context) string {
+	if token := RequestAuthToken(c); token != "" {
 		return token
 	}
 	return c.Query("token")

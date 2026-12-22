@@ -5,8 +5,22 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"sync"
 )
+
+// panicReport describes a recovered panic by its Go type and stack only. The
+// value can hold customer data or keys, so it is never repeated. The runtime's
+// own "panic" stack line is cut for the same reason; the frames below it stay.
+func panicReport(recovered any) string {
+	lines := strings.Split(string(debug.Stack()), "\n")
+	for i, line := range lines {
+		if trimmed := strings.TrimLeft(line, "\t"); strings.HasPrefix(trimmed, "panic(") || strings.HasPrefix(trimmed, "panic:") {
+			lines[i] = "panic(...)"
+		}
+	}
+	return fmt.Sprintf("type %T\nStack: %s", recovered, strings.Join(lines, "\n"))
+}
 
 // Go launches a goroutine with panic protection.
 // Usage:
@@ -18,8 +32,7 @@ func Go(f func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[Goroutine] Panic recovered: %v\nStack: %s",
-					r, debug.Stack())
+				log.Printf("[Goroutine] Panic recovered: %s", panicReport(r))
 			}
 		}()
 
@@ -40,10 +53,9 @@ func GoWithError(errChan chan<- error, f func() error) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[Goroutine] Panic recovered in GoWithError: %v\nStack: %s",
-					r, debug.Stack())
+				log.Printf("[Goroutine] Panic recovered in GoWithError: %s", panicReport(r))
 				if errChan != nil {
-					errChan <- fmt.Errorf("panic: %v", r)
+					errChan <- fmt.Errorf("panic: %T", r)
 				}
 			}
 		}()
@@ -64,8 +76,7 @@ func GoNamed(name string, f func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[Goroutine:%s] Panic recovered: %v\nStack: %s",
-					name, r, debug.Stack())
+				log.Printf("[Goroutine:%s] Panic recovered: %s", name, panicReport(r))
 			}
 		}()
 
@@ -92,8 +103,7 @@ func GoNamedWithContext(ctx context.Context, name string, f func(context.Context
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[Goroutine:%s] Panic recovered: %v\nStack: %s",
-					name, r, debug.Stack())
+				log.Printf("[Goroutine:%s] Panic recovered: %s", name, panicReport(r))
 			}
 		}()
 
@@ -131,8 +141,7 @@ func (g *GoGroup) Go(f func()) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[Goroutine:%s] Panic recovered: %v\nStack: %s",
-					g.name, r, debug.Stack())
+				log.Printf("[Goroutine:%s] Panic recovered: %s", g.name, panicReport(r))
 
 				g.panicMu.Lock()
 				g.panic = true
@@ -201,8 +210,7 @@ func (p *GoPool) Submit(f func()) bool {
 func (p *GoPool) worker(id int) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[GoPool:%s] Worker %d panic recovered: %v\nStack: %s",
-				p.name, id, r, debug.Stack())
+			log.Printf("[GoPool:%s] Worker %d panic recovered: %s", p.name, id, panicReport(r))
 		}
 		p.wg.Done()
 	}()
@@ -235,8 +243,7 @@ func GoBatch(name string, count int, f func(int)) {
 		go func(index int) {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[Goroutine:%s:%d] Panic recovered: %v\nStack: %s",
-						name, index, r, debug.Stack())
+					log.Printf("[Goroutine:%s:%d] Panic recovered: %s", name, index, panicReport(r))
 				}
 				wg.Done()
 			}()

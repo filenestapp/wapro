@@ -145,7 +145,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 	userIDStr := fmt.Sprintf("%d", user.ID)
 	tenantID, _ := c.Get(string(middleware.TenantContextKey))
 
-	token := middleware.RequestAuthToken(c)
+	token := middleware.RequestWebSocketAuthToken(c)
 
 	conn, err := Upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
