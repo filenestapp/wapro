@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
@@ -11,29 +13,31 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
 
-// initialAdminPasswordEnv holds the password for the first administrator of an empty database.
+// initialAdminPasswordEnv holds the password for the first platform administrator.
 const initialAdminPasswordEnv = "ADMIN_INITIAL_PASSWORD"
 
-// SeedAdminUser creates the first administrator when none exists and the operator supplied a password.
-// The password is never logged.
+// SeedAdminUser creates the first platform administrator when none exists and the operator supplied a
+// password. Workspace administrators do not count, because customers create them by registering.
+// The password is never logged. The migrate command calls this, the HTTP server does not.
 func SeedAdminUser(db *gorm.DB) error {
 	var count int64
-	if err := db.Model(&models.AdminUser{}).Count(&count).Error; err != nil {
+	if err := db.Model(&models.AdminUser{}).Where("is_super_admin = ? OR role = ?", true, "super_admin").Count(&count).Error; err != nil {
 		return err
 	}
 	if count > 0 {
-		log.Println("Admin users already exist, skipping admin user seeding")
+		log.Println("A platform administrator already exists, skipping")
 		return nil
 	}
 
 	password := os.Getenv(initialAdminPasswordEnv)
 	if password == "" {
-		log.Printf("No admin user exists and none was created. Set %s and restart to create one.", initialAdminPasswordEnv)
+		log.Printf("No platform administrator exists and none was created. To create one, set %s and run the migrate command with -action=create-admin.", initialAdminPasswordEnv)
 		return nil
 	}
-	// bcrypt accepts at most 72 bytes.
-	if utf8.RuneCountInString(password) < 12 || len(password) > 72 {
-		return errors.New(initialAdminPasswordEnv + " must have at least 12 characters and at most 72 bytes")
+	// bcrypt accepts at most 72 bytes. The sign-in form cannot send control characters or invalid UTF-8.
+	if utf8.RuneCountInString(password) < 12 || len(password) > 72 ||
+		!utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
+		return errors.New(initialAdminPasswordEnv + " must have at least 12 characters, at most 72 bytes and no control characters")
 	}
 
 	adminUser := &models.AdminUser{
@@ -51,6 +55,6 @@ func SeedAdminUser(db *gorm.DB) error {
 		return err
 	}
 
-	log.Printf("Created the first admin user. Remove %s from the environment now.", initialAdminPasswordEnv)
+	log.Printf("Created the platform administrator. Remove %s from the environment now.", initialAdminPasswordEnv)
 	return nil
 }

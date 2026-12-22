@@ -3,6 +3,7 @@ package migrations
 import (
 	"bytes"
 	"database/sql/driver"
+	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -14,14 +15,12 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// hashes records the bcrypt hashes among the inserted values.
-type hashes struct{ found *[]string }
+// hashOf matches a bcrypt hash of the password.
+type hashOf string
 
-func (h hashes) Match(v driver.Value) bool {
-	if s, ok := v.(string); ok && strings.HasPrefix(s, "$2") {
-		*h.found = append(*h.found, s)
-	}
-	return true
+func (p hashOf) Match(v driver.Value) bool {
+	hash, ok := v.(string)
+	return ok && bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
 }
 
 func TestSeedAdminUser(t *testing.T) {
@@ -30,6 +29,7 @@ func TestSeedAdminUser(t *testing.T) {
 		admins   int
 		password string
 		created  bool
+		dbErr    error
 		wantErr  bool
 	}{
 		"existing admins stay unchanged":  {admins: 1, password: good},
@@ -37,6 +37,9 @@ func TestSeedAdminUser(t *testing.T) {
 		"no password creates no admin":    {},
 		"short password is refused":       {password: "admin123", wantErr: true},
 		"password over 72 bytes":          {password: strings.Repeat("x", 73), wantErr: true},
+		"line break":                      {password: good + "\n", wantErr: true},
+		"invalid UTF-8":                   {password: good + "\xff", wantErr: true},
+		"failed insert":                   {password: good, created: true, dbErr: errors.New("synthetic"), wantErr: true},
 		"supplied password creates admin": {password: good, created: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -51,16 +54,20 @@ func TestSeedAdminUser(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mock.ExpectQuery("SELECT count").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.admins))
-			var found []string
+			mock.ExpectQuery("SELECT count.* FROM `admin_users` WHERE is_super_admin = . OR role = .").WithArgs(true, "super_admin").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.admins))
 			if tc.created {
-				args := make([]driver.Value, 13) // the columns of admin_users
-				for i := range args {
-					args[i] = hashes{&found}
-				}
 				mock.ExpectBegin()
-				mock.ExpectExec("INSERT INTO `admin_users`").WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
-				mock.ExpectCommit()
+				insert := mock.ExpectExec("INSERT INTO `admin_users` .`created_at`,`updated_at`,`tenant_id`,`username`,`email`,`password_hash`,`display_name`,`role`,`is_super_admin`,`is_active`,").
+					WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), nil, "admin", "admin@wa-plus.com", hashOf(tc.password),
+						"System Administrator", "super_admin", true, true, nil, nil, nil)
+				if tc.dbErr != nil {
+					insert.WillReturnError(tc.dbErr)
+					mock.ExpectRollback()
+				} else {
+					insert.WillReturnResult(sqlmock.NewResult(1, 1))
+					mock.ExpectCommit()
+				}
 			}
 
 			var out bytes.Buffer
@@ -84,9 +91,6 @@ func TestSeedAdminUser(t *testing.T) {
 			// An unexpected insert also fails here or in SeedAdminUser.
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
-			}
-			if tc.created && (len(found) != 1 || bcrypt.CompareHashAndPassword([]byte(found[0]), []byte(tc.password)) != nil) {
-				t.Fatal("the stored hash does not match the supplied password")
 			}
 		})
 	}

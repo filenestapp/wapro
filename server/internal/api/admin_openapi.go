@@ -1970,7 +1970,7 @@ func exampleForSchema(name string) gin.H {
 func requestExample(method, path string) gin.H {
 	switch requestSchemaName(method, path) {
 	case "LoginRequest":
-		return gin.H{"username": "admin", "password": "your-admin-password", "tenantCode": "tenant-a"}
+		return gin.H{"username": "admin", "password": "your-admin-password"}
 	case "RegisterRequest":
 		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en", "code": "123456"}
 	case "BillingCheckoutRequest":

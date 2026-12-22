@@ -8,11 +8,12 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
+	"github.com/wa-plus/wa-plus-extension/server/internal/db/migrations"
 )
 
 func main() {
 	var (
-		action = flag.String("action", "migrate", "Action to perform: migrate, reset, seed, validate")
+		action = flag.String("action", "migrate", "Action to perform: migrate, create-admin, reset, seed, validate")
 		force  = flag.Bool("force", false, "Force the action (for reset)")
 	)
 	flag.Parse()
@@ -39,6 +40,12 @@ func main() {
 			log.Fatalf("Migration failed: %v", err)
 		}
 		fmt.Println("Migration completed successfully")
+
+	case "create-admin":
+		// Changes no tables, so it can run at any time. It reports what it did.
+		if err := migrations.SeedAdminUser(database); err != nil {
+			log.Fatalf("Creating the platform administrator failed: %v", err)
+		}
 
 	case "reset":
 		if !*force {
@@ -81,7 +88,7 @@ func main() {
 
 	default:
 		fmt.Printf("Unknown action: %s\n", *action)
-		fmt.Println("Available actions: migrate, reset, seed, validate, init, clear-seed")
+		fmt.Println("Available actions: migrate, create-admin, reset, seed, validate, init, clear-seed")
 		os.Exit(1)
 	}
 }
