@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
@@ -197,7 +198,7 @@ func (s *EmailCodeService) issue(ctx context.Context, email, address, purpose, l
 		if shouldDeliver != nil {
 			deliver, err := shouldDeliver(sendCtx)
 			if err != nil {
-				log.Printf("email code eligibility check failed purpose=%s: %v", purpose, err)
+				log.Printf("email code eligibility check failed purpose=%s: %s", purpose, logger.SafeErrorText(err))
 				return
 			}
 			if !deliver {

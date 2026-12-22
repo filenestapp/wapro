@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 // Config represents the Zoho CRM configuration
@@ -33,19 +34,31 @@ type Logger interface {
 	Debug(msg string, fields ...interface{})
 }
 
-// DefaultLogger provides a default logger implementation
+// DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
-	log.Printf("[INFO] %s %v", msg, fields)
+	logger.Info("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Error(msg string, fields ...interface{}) {
-	log.Printf("[ERROR] %s %v", msg, fields)
+	logger.Error("[Zoho] "+msg, logFields(fields))
 }
 
 func (l *DefaultLogger) Debug(msg string, fields ...interface{}) {
-	log.Printf("[DEBUG] %s %v", msg, fields)
+	logger.Debug("[Zoho] "+msg, logFields(fields))
+}
+
+func logFields(fields []interface{}) map[string]interface{} {
+	merged := map[string]interface{}{}
+	for _, field := range fields {
+		if m, ok := field.(map[string]interface{}); ok {
+			for name, value := range m {
+				merged[name] = value
+			}
+		}
+	}
+	return merged
 }
 
 // NewClient creates a new Zoho CRM client
@@ -81,8 +94,8 @@ func NewClient(config *Config) (*Client, error) {
 }
 
 // SetLogger sets a custom logger
-func (c *Client) SetLogger(logger Logger) {
-	c.logger = logger
+func (c *Client) SetLogger(l Logger) {
+	c.logger = l
 }
 
 // buildURL constructs the full API URL
@@ -100,7 +113,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		c.logger.Debug("Request payload", map[string]interface{}{"body": string(jsonData)})
+		c.logger.Debug("Request payload", map[string]interface{}{"length": len(jsonData)})
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
@@ -112,9 +125,9 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 	req.Header.Set("Authorization", fmt.Sprintf("Zoho-oauthtoken %s", c.config.AuthToken))
 	req.Header.Set("Content-Type", "application/json")
 
+	// Bodies and URLs hold customer records and search terms, so no logger receives them.
 	c.logger.Debug("Sending request", map[string]interface{}{
 		"method": method,
-		"url":    url,
 	})
 
 	resp, err := c.httpClient.Do(req)
@@ -136,7 +149,7 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 
 	c.logger.Debug("Response received", map[string]interface{}{
 		"status": resp.StatusCode,
-		"body":   string(body),
+		"length": len(body),
 	})
 
 	// Check for error status codes
@@ -155,9 +168,9 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 
 // Response represents a standard Zoho API response
 type Response struct {
-	Data   []json.RawMessage `json:"data"`
-	Info   *ResponseInfo     `json:"info,omitempty"`
-	Status string            `json:"status,omitempty"`
+	Data    []json.RawMessage `json:"data"`
+	Info    *ResponseInfo     `json:"info,omitempty"`
+	Status  string            `json:"status,omitempty"`
 	Message string            `json:"message,omitempty"`
 }
 

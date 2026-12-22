@@ -12,6 +12,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -341,13 +342,17 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 
 	var payload chatMessageSyncPushPayload
 	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
-		// Debug logging
-		fmt.Printf("DEBUG: Received %d messages in PushByUser\n", len(payload.Messages))
+		withoutID := 0
 		for i, item := range payload.Messages {
-			fmt.Printf("DEBUG: Message %d - ID: '%s', ChatID: '%s'\n", i, item.ID, item.ChatID)
 			if item.ID == "" {
-				fmt.Printf("DEBUG: Message %d has empty ID - raw item: %+v\n", i, item)
+				withoutID++
+				// Not the whole item: "extra" can hold anything.
+				logger.PrintContent("Message sync: item %d has no ID: chatId=%q from=%q to=%q type=%q timestamp=%d body=%q",
+					i, item.ChatID, item.From, item.To, item.Type, item.Timestamp, item.Body)
 			}
+		}
+		if withoutID > 0 {
+			fmt.Printf("Warning: message sync received %d of %d messages without an ID\n", withoutID, len(payload.Messages))
 		}
 
 		for _, item := range payload.Messages {

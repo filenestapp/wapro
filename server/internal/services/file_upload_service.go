@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"time"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 )
@@ -22,14 +24,14 @@ type FileUploadService interface {
 }
 
 type fileUploadService struct {
-	repo   repositories.FileUploadRepository
+	repo      repositories.FileUploadRepository
 	s3Service *S3StorageService
 }
 
 func NewFileUploadService(repo repositories.FileUploadRepository, s3Service *S3StorageService) FileUploadService {
 	return &fileUploadService{
-		repo:       repo,
-		s3Service:  s3Service,
+		repo:      repo,
+		s3Service: s3Service,
 	}
 }
 
@@ -124,7 +126,7 @@ func (s *fileUploadService) DeleteFile(ctx context.Context, userID uint, fileKey
 	err = s.s3Service.DeleteFile(ctx, fileInfo.FileKey)
 	if err != nil {
 		// Log the error but don't fail the operation if S3 deletion fails
-		fmt.Printf("Warning: Failed to delete file from S3: %v\n", err)
+		fmt.Printf("Warning: Failed to delete file from S3: %s\n", s3ErrorText(err))
 	}
 
 	// Delete from database
@@ -145,4 +147,22 @@ func CalculateChecksum(file *multipart.FileHeader) (string, error) {
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// s3ErrorText describes an S3 error by its HTTP status and, when it is a known one, its code.
+func s3ErrorText(err error) string {
+	text := logger.SafeErrorText(err)
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) {
+		switch code := coded.ErrorCode(); code {
+		case "AccessDenied", "NoSuchKey", "NoSuchBucket", "InvalidAccessKeyId", "SignatureDoesNotMatch",
+			"RequestTimeout", "RequestTimeTooSkewed", "SlowDown", "ServiceUnavailable", "InternalError":
+			text = code
+		}
+	}
+	var status interface{ HTTPStatusCode() int }
+	if errors.As(err, &status) {
+		text = fmt.Sprintf("HTTP %d, %s", status.HTTPStatusCode(), text)
+	}
+	return text
 }

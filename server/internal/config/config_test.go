@@ -179,3 +179,13 @@ func TestNormalizeTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestSensitiveContentLoggingDefaultsToOff(t *testing.T) {
+	t.Chdir(t.TempDir()) // no .env file
+	for value, want := range map[string]bool{"": false, "false": false, "1": false, "true": true} {
+		t.Setenv("LOG_SENSITIVE_CONTENT", value)
+		if got := Load().Logging.SensitiveContent; got != want {
+			t.Errorf("%q: %v", value, got)
+		}
+	}
+}
