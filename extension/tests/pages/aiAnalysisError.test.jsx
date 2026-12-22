@@ -86,6 +86,12 @@ describe('an interrupted AI analysis', () => {
     expect(result.current.toast).toMatchObject({ type: 'error', title: 'analysisInterrupted', message: 'analysisInterruptedPartMessage' });
   });
 
+  it('calls a gateway timeout a server error', async () => {
+    mocks.analyze.mockRejectedValue(Object.assign(new Error('HTTP error! status: 504'), { status: 504 }));
+    const result = await runAnalysis();
+    expect(result.current.toast).toMatchObject({ type: 'error', title: 'serverError', message: 'serverErrorMessage' });
+  });
+
   it('says that nothing was saved when no text arrived', async () => {
     mocks.analyze.mockRejectedValue(interrupted());
     const result = await runAnalysis();

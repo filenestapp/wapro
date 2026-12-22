@@ -45,10 +45,49 @@ describe('AI analysis requests', () => {
   });
 
   it('completes on the end event', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamOf([START, CHUNK, END], false)));
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      start: (controller) => [START, CHUNK, END].forEach((part) => controller.enqueue(encoder.encode(part))),
+      cancel,
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200 })));
     const onEnd = vi.fn();
     await aiChatService.analyzeConversations(request, { onEnd });
     expect(onEnd).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+  });
+
+  it('stays complete when the end callback throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamOf([START, CHUNK, END], true)));
+    const onError = vi.fn();
+    await aiChatService.analyzeConversations(request, { onEnd: () => { throw new Error('callback'); }, onError });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('reports a refused request even when the error callback throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 504 })));
+    await expect(aiChatService.analyzeConversations(request, { onError: () => { throw new Error('callback'); } }))
+      .rejects.toMatchObject({ status: 504 });
+  });
+
+  it('gives up after the overall limit although heartbeats continue', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url, { signal }) => new Response(new ReadableStream({
+      start(controller) {
+        const beat = setInterval(() => controller.enqueue(encoder.encode(HEARTBEAT)), 10_000);
+        signal.addEventListener('abort', () => {
+          clearInterval(beat);
+          controller.error(new DOMException('aborted', 'AbortError'));
+        });
+      },
+    }), { status: 200 })));
+    const settled = vi.fn();
+    aiChatService.analyzeConversations(request).then(() => settled('completed'), (error) => settled(error.code));
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledExactlyOnceWith('STREAM_INTERRUPTED');
   });
 
   it('fails when the stream closes before the end event', async () => {

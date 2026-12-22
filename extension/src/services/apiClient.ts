@@ -968,7 +968,7 @@ class APIClient {
               const { feature, remaining, limit } = body;
               throw new APIError(body.message || 'Request failed', response.status, body.code, { feature, remaining, limit }, false);
             }
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw Object.assign(new Error(`HTTP error! status: ${response.status}`), { status: response.status });
           });
         }
 
@@ -1031,8 +1031,12 @@ class APIClient {
                 } else if (eventType === 'heartbeat') {
                 } else if (eventType === 'end') {
                   logSuccess(response.status);
-                  callbacks.onEnd?.();
                   resolve();
+                  try {
+                    callbacks.onEnd?.();
+                  } catch {
+                    // The answer is complete all the same.
+                  }
                   return;
                 } else if (eventType === 'error') {
                   logFailure(new Error('Server returned an SSE error event'));
@@ -1066,40 +1070,37 @@ class APIClient {
             } catch {
               // The caller already has the error.
             }
+          } finally {
+            // Closes the connection if the server has not done so.
+            reader.cancel().catch(() => undefined);
           }
         };
 
-        readStream();
+        // Returned so that the overall timeout below also covers reading the answer.
+        return readStream();
       }).catch(error => {
-        clearTimeout(timeoutId);
         logFailure(error);
         const errorMessage = error instanceof Error ? error.message : 'Failed to connect to server';
+        // Reject first: a callback that throws must not leave the caller waiting.
+        const fail = (message: string, reason: unknown) => {
+          reject(reason);
+          try {
+            callbacks.onError?.(message);
+          } catch {
+            // The caller already has the error.
+          }
+        };
 
-        // Handle specific network errors
-        if (errorMessage.includes('ERR_QUIC_PROTOCOL_ERROR') ||
-            errorMessage.includes('ERR_QUIC') ||
-            errorMessage.includes('QUIC_PROTOCOL_ERROR')) {
+        if (errorMessage.includes('ERR_QUIC') || errorMessage.includes('QUIC_PROTOCOL_ERROR')) {
           debugLogger.error('[APIClient] QUIC protocol error in SSE request:', errorMessage);
-          callbacks.onError?.('Network protocol error (QUIC). Please check your connection or try again.');
-          reject(new Error('Network protocol error (QUIC)'));
-          return;
-        }
-
-        // Handle other network errors
-        if (errorMessage.includes('ERR_') || errorMessage.includes('net::')) {
+          fail('Network protocol error (QUIC). Please check your connection or try again.', new Error('Network protocol error (QUIC)'));
+        } else if (errorMessage.includes('ERR_') || errorMessage.includes('net::')) {
           debugLogger.error('[APIClient] Network error in SSE request:', errorMessage);
-          callbacks.onError?.(`Network error: ${errorMessage}`);
-          reject(new Error(`Network error: ${errorMessage}`));
-          return;
-        }
-
-        // Handle specific abort error
-        if (error.name === 'AbortError') {
-          callbacks.onError?.('Request timed out. Please try again with fewer messages or contact support.');
-          reject(new Error('Request timed out'));
+          fail(`Network error: ${errorMessage}`, new Error(`Network error: ${errorMessage}`));
+        } else if (error.name === 'AbortError') {
+          fail('Request timed out. Please try again with fewer messages or contact support.', new Error('Request timed out'));
         } else {
-          callbacks.onError?.(errorMessage);
-          reject(error);
+          fail(errorMessage, error);
         }
       }).finally(() => {
         clearTimeout(timeoutId);
