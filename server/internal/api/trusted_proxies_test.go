@@ -16,7 +16,9 @@ import (
 
 // The cases go through NewRouter, so they fail when it stops applying the proxy policy.
 func TestClientIPFollowsTrustedProxies(t *testing.T) {
+	mode := gin.Mode()
 	gin.SetMode(gin.TestMode)
+	defer gin.SetMode(mode)
 	quiet := logger.New(logger.Config{Level: "FATAL"})
 	for _, tc := range []struct {
 		name      string

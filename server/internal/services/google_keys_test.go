@@ -39,6 +39,7 @@ type jwksStub struct {
 	reply atomic.Pointer[jwksReply]
 	src   *HTTPGoogleKeySource
 	clock atomic.Int64
+	onHit atomic.Value // func() called for every request
 }
 
 func (s *jwksStub) serve(keys string) {
@@ -54,6 +55,9 @@ func newJWKSStub(t *testing.T, gate <-chan struct{}) *jwksStub {
 	stub.serve(jwk("k1"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stub.hits.Add(1)
+		if f, ok := stub.onHit.Load().(func()); ok {
+			f()
+		}
 		if gate != nil {
 			select {
 			case <-gate:
@@ -191,6 +195,37 @@ func TestGoogleKeysWithdrawnKeyRefusedAtExpiry(t *testing.T) {
 		t.Fatalf("withdrawn key: %v", err)
 	}
 	stub.mustKey(t, "k2")
+}
+
+// Expiry ends the use of a key even right after a successful fetch, when unknown IDs are throttled.
+func TestGoogleKeysShortLifetimeIsHonoured(t *testing.T) {
+	for _, tc := range []struct {
+		cacheControl string
+		wait         time.Duration
+	}{{"max-age=0", 0}, {"max-age=10", 10 * time.Second}} {
+		t.Run(tc.cacheControl, func(t *testing.T) {
+			stub := newJWKSStub(t, nil)
+			stub.reply.Store(&jwksReply{http.StatusOK, tc.cacheControl, jwk("k1")})
+			stub.mustKey(t, "k1")
+			stub.serve(jwk("k2"))
+			stub.at(tc.wait)
+			if err := stub.key(t, "k1"); !errors.Is(err, errUnknownGoogleKey) {
+				t.Fatalf("withdrawn key: %v", err)
+			}
+		})
+	}
+}
+
+// The request starts inside the grace period and Google fails only after its end.
+func TestGoogleKeysCutoffPassesDuringRefresh(t *testing.T) {
+	stub := newJWKSStub(t, nil)
+	stub.mustKey(t, "k1")
+	stub.fail()
+	stub.at(time.Hour + wantStale - time.Second)
+	stub.onHit.Store(func() { stub.at(time.Hour + wantStale) })
+	if stub.key(t, "k1") == nil {
+		t.Fatal("the key passed the cutoff while waiting and must be refused")
+	}
 }
 
 func TestGoogleKeysRotationAndUnknownKid(t *testing.T) {

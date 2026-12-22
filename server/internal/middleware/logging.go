@@ -4,7 +4,6 @@ import (
 	"context"
 	stdlog "log"
 	"math/rand"
-	"net/http"
 	"strings"
 	"time"
 
@@ -16,18 +15,17 @@ import (
 // maxLoggedErrorBody bounds how much of an error response is kept to read its error code.
 const maxLoggedErrorBody = 1024
 
-// responseWriter captures the status and the start of an error response.
+// responseWriter captures a small error response.
 type responseWriter struct {
 	gin.ResponseWriter
-	body       []byte
-	statusCode int
+	body []byte
 	// skipBody disables capturing (credential routes are never logged).
 	skipBody bool
 }
 
 func (w *responseWriter) capture(n int, copyTo func([]byte) []byte) {
 	// An oversized body is dropped as a whole: a cut one cannot be parsed for its code.
-	if !w.skipBody && w.statusCode >= 400 && len(w.body)+n <= maxLoggedErrorBody {
+	if !w.skipBody && w.Status() >= 400 && len(w.body)+n <= maxLoggedErrorBody {
 		w.body = copyTo(w.body)
 	} else if n > 0 {
 		w.skipBody, w.body = true, nil
@@ -42,11 +40,6 @@ func (w *responseWriter) Write(b []byte) (int, error) {
 func (w *responseWriter) WriteString(s string) (int, error) {
 	w.capture(len(s), func(dst []byte) []byte { return append(dst, s...) })
 	return w.ResponseWriter.WriteString(s)
-}
-
-func (w *responseWriter) WriteHeader(statusCode int) {
-	w.statusCode = statusCode
-	w.ResponseWriter.WriteHeader(statusCode)
 }
 
 // LoggingMiddleware logs HTTP requests and responses
@@ -64,25 +57,26 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		c.Request = c.Request.WithContext(ctx)
 
 		credentialRoute := IsCredentialPath(c.Request.URL.Path)
-		writer := &responseWriter{ResponseWriter: c.Writer, statusCode: 200, skipBody: credentialRoute}
+		writer := &responseWriter{ResponseWriter: c.Writer, skipBody: credentialRoute}
 		c.Writer = writer
 
 		// Process request
 		c.Next()
 
 		loggedPath := loggedRoute(c)
-		method := loggedMethod(c.Request.Method)
+		method := logger.KnownMethod(c.Request.Method)
+		status := writer.Status()
 		// Bodies are never read here: only the announced and written sizes are logged.
 		fields := map[string]interface{}{
 			"method":        method,
 			"path":          loggedPath,
 			"ip":            c.ClientIP(),
 			"userAgent":     c.Request.UserAgent(),
-			"statusCode":    writer.statusCode,
+			"statusCode":    status,
 			"latency":       time.Since(start).Milliseconds(),
 			"traceId":       traceID,
 			"requestBytes":  c.Request.ContentLength,
-			"responseBytes": writer.Size(),
+			"responseBytes": max(writer.Size(), 0),
 		}
 		if !credentialRoute {
 			fields["query"] = logger.SummarizeQuery(c.Request.URL.RawQuery)
@@ -95,9 +89,9 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		// Log based on status code
 		message := method + " " + loggedPath
 
-		if writer.statusCode >= 500 {
+		if status >= 500 {
 			log.Error(message, fields)
-		} else if writer.statusCode >= 400 {
+		} else if status >= 400 {
 			log.Warn(message, fields)
 		} else {
 			log.Info(message, fields)
@@ -111,7 +105,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 	}
 }
 
-// addIdentity adds the tenant and user that authentication stored for this request.
+// addIdentity adds the tenant and the user or administrator that authentication stored for this request.
 func addIdentity(c *gin.Context, fields map[string]interface{}) {
 	if v, ok := c.Get(string(TenantContextKey)); ok {
 		if tenant, ok := v.(*models.Tenant); ok && tenant != nil {
@@ -123,16 +117,14 @@ func addIdentity(c *gin.Context, fields map[string]interface{}) {
 			fields["userId"] = user.ID
 		}
 	}
-}
-
-// loggedMethod replaces methods outside the standard set, which a client can make up.
-func loggedMethod(method string) string {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
-		return method
+	if v, ok := c.Get(string(AdminUserContextKey)); ok {
+		if admin, ok := v.(*models.AdminUser); ok && admin != nil {
+			fields["adminUserId"] = admin.ID
+			if admin.TenantID != nil {
+				fields["tenantId"] = *admin.TenantID
+			}
+		}
 	}
-	return "OTHER"
 }
 
 // generateTraceID generates a unique trace ID for request tracking
@@ -157,7 +149,7 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 		defer func() {
 			if err := recover(); err != nil {
 				fields := map[string]interface{}{
-					"method": loggedMethod(c.Request.Method),
+					"method": logger.KnownMethod(c.Request.Method),
 					"path":   loggedRoute(c),
 					"ip":     c.ClientIP(),
 					"panic":  logger.PanicSummary(err),
@@ -184,7 +176,7 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 }
 
 // loggedRoute names a request by its route template, so IDs in the URL never reach logs. Requests
-// that matched no route fall back to the masked path.
+// that matched no route get a fixed name.
 func loggedRoute(c *gin.Context) string {
 	if route := c.FullPath(); route != "" {
 		return route

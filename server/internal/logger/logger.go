@@ -119,19 +119,16 @@ func New(cfg Config) *Logger {
 
 // GetLogger returns the default logger instance
 func GetLogger() *Logger {
-	if defaultLogger == nil {
-		// Initialize with default config if not already initialized
-		Initialize(Config{
-			Level:        "ERROR",
-			EnableFile:   true,
-			LogDir:       "./logs",
-			EnableDB:     false,
-			EnableCaller: true,
-			Environment:  "development",
-			EnableSQL:    false,
-		})
-	}
-	return defaultLogger
+	// Does nothing when the logger is already initialized.
+	return Initialize(Config{
+		Level:        "ERROR",
+		EnableFile:   true,
+		LogDir:       "./logs",
+		EnableDB:     false,
+		EnableCaller: true,
+		Environment:  "development",
+		EnableSQL:    false,
+	})
 }
 
 // SetDBCallback sets the database callback function for persisting logs

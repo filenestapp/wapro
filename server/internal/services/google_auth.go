@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 var (
@@ -168,7 +170,8 @@ type HTTPGoogleKeySource struct {
 	mu          sync.Mutex // guards the fields below; never held during network I/O
 	keys        map[string]*rsa.PublicKey
 	expires     time.Time
-	nextRefresh time.Time    // earliest start of the next refresh
+	retryAfter  time.Time    // no refresh before this after a failed one
+	nextUnknown time.Time    // no refresh for an unknown key ID before this while the keys are fresh
 	inflight    *jwksRefresh // refresh in progress, nil when idle
 }
 
@@ -192,7 +195,7 @@ const (
 	// minGoogleKeyBits is the smallest RSA key accepted.
 	minGoogleKeyBits = 2048
 	// jwksFetchTimeout bounds a shared refresh, which outlives the request that started it.
-	jwksFetchTimeout = 5 * time.Second
+	jwksFetchTimeout = 10 * time.Second
 )
 
 var (
@@ -218,9 +221,8 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 		return key, nil
 	}
 	expired := !now.Before(s.expires)
-	usable := known && now.Before(s.expires.Add(maxJWKSStale))
 	refresh := s.inflight
-	if refresh == nil && !now.Before(s.nextRefresh) {
+	if refresh == nil && !now.Before(s.retryAfter) && (expired || !now.Before(s.nextUnknown)) {
 		refresh = &jwksRefresh{done: make(chan struct{})}
 		s.inflight = refresh
 		// Detached from ctx: one caller giving up must not fail the others.
@@ -228,13 +230,9 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 	}
 	s.mu.Unlock()
 
-	// An expired key is only a fallback for a failed refresh: Google may have withdrawn it.
 	if refresh == nil {
-		if usable {
-			return key, nil
-		}
-		if expired {
-			return nil, errGoogleKeysStale
+		if expired { // the last refresh has just failed
+			return s.staleKey(kid, errGoogleKeysStale)
 		}
 		return nil, errUnknownGoogleKey
 	}
@@ -244,15 +242,24 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 		return nil, ctx.Err()
 	}
 	if refresh.err != nil {
-		if usable {
-			return key, nil
-		}
-		return nil, refresh.err
+		return s.staleKey(kid, refresh.err)
 	}
 	if key, ok := refresh.keys[kid]; ok {
 		return key, nil
 	}
 	return nil, errUnknownGoogleKey
+}
+
+// staleKey returns a cached key after a failed refresh, or cause when there is none young enough.
+// An expired key is only ever a fallback for a failure: Google may have withdrawn it. The age is
+// checked now, not when the caller started waiting.
+func (s *HTTPGoogleKeySource) staleKey(kid string, cause error) (*rsa.PublicKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key, ok := s.keys[kid]; ok && s.now().Before(s.expires.Add(maxJWKSStale)) {
+		return key, nil
+	}
+	return nil, cause
 }
 
 func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
@@ -265,14 +272,17 @@ func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
 	if err == nil {
 		s.keys = keys
 		s.expires = now.Add(maxAge)
-		s.nextRefresh = now.Add(minJWKSRefreshInterval)
+		s.nextUnknown = now.Add(minJWKSRefreshInterval)
 	} else {
-		s.nextRefresh = now.Add(jwksRetryInterval)
+		s.retryAfter = now.Add(jwksRetryInterval)
 	}
 	r.keys, r.err = keys, err
 	s.inflight = nil
 	s.mu.Unlock()
 	close(r.done)
+	if err != nil {
+		logger.Warn("Google signing key refresh failed", map[string]interface{}{"error": err})
+	}
 }
 
 func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error) {

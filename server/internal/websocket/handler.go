@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
+	"github.com/google/uuid"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
@@ -191,13 +192,16 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 				}
 			}()
 
+			sent := 0
 			pendingMessages := h.hub.GetPendingMessages(userIDStr)
 			for _, pending := range pendingMessages {
 				if err := client.SendMessage(pending.Message); err != nil {
-					log.Printf("[WebSocket] Failed to send pending message to client %s", client.ID)
+					log.Printf("[WebSocket] Failed to send pending message to client %s: %s", client.ID, sendFailure(err))
+				} else {
+					sent++
 				}
 			}
-			log.Printf("[WebSocket] Sent %d pending messages to user %s", len(pendingMessages), userIDStr)
+			log.Printf("[WebSocket] Sent %d of %d pending messages to user %s", sent, len(pendingMessages), userIDStr)
 		}()
 	}
 
@@ -239,7 +243,9 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 		return
 	}
 
-	log.Printf("[WebSocket] Received from client %s: %s (starting async processing)", client.ID, loggableAction(msg.Action))
+	// The client's own message ID is free text, so logs correlate by an ID made here.
+	requestID, action := uuid.NewString()[:8], h.loggableAction(msg.Action)
+	log.Printf("[WebSocket] Received %s from client %s: %s (starting async processing)", requestID, client.ID, action)
 
 	if msg.Type == "response" {
 		h.deliverPendingResponse(client, msg)
@@ -248,8 +254,10 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	response := h.routeToHTTPHandler(client, msg)
 
-	log.Printf("[WebSocket] Completed for client %s: %s", client.ID, loggableAction(msg.Action))
-	client.SendMessage(response)
+	log.Printf("[WebSocket] Completed %s for client %s: %s (success: %t)", requestID, client.ID, action, response.Success)
+	if err := client.SendMessage(response); err != nil {
+		log.Printf("[WebSocket] Response %s not delivered: %s", requestID, sendFailure(err))
+	}
 }
 
 // routeToHTTPHandler converts WebSocket message to HTTP request and routes through Gin
@@ -265,27 +273,19 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	}()
 
 	method, path := h.parseAction(msg.Action)
+	path = apiPath(path)
 
-	// Add /api prefix if needed
-	if !strings.HasPrefix(path, "/api") {
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		path = "/api" + path
-	}
-
-	// Queries, bodies and responses carry credentials, contact details and message text. Only the
-	// route is logged here; the HTTP logging middleware adds status and sizes.
+	// Queries, bodies and responses carry credentials, contact details and message text, so none of
+	// them is logged here. The HTTP logging middleware records the route, status and sizes.
 	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
 	var inlineQuery url.Values
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		inlineQuery, _ = url.ParseQuery(path[i+1:])
 		path = path[:i]
 	}
-	log.Printf("[WebSocket] Routing: %s %s", method, logger.SafePath(path))
 
 	// Prepare request body and query parameters
-	var body io.Reader
+	var body []byte
 	var queryParams url.Values = make(url.Values)
 	for key, values := range inlineQuery {
 		queryParams[key] = values
@@ -319,8 +319,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 			}
 
 			if bodyData != nil {
-				bodyBytes, _ := json.Marshal(bodyData)
-				body = bytes.NewReader(bodyBytes)
+				body, _ = json.Marshal(bodyData)
 			}
 		}
 	}
@@ -346,7 +345,8 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	}
 
 	if body != nil {
-		req.Body = io.NopCloser(body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.ContentLength = int64(len(body))
 	}
 
 	// CRITICAL: Set RequestURI to preserve URL encoding (including query params)
@@ -686,8 +686,8 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	// Send request and wait for response (bidirectional flow)
 	result, err := h.SendWhatsAppCommandForUser(c.Request.Context(), adminUser, params)
 	if err != nil {
-		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d)",
-			targetUserID, adminUser.ID)
+		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d): %s",
+			targetUserID, adminUser.ID, logger.SafeErrorText(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to execute WhatsApp command", "details": err.Error()})
 		return
 	}
@@ -760,7 +760,7 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 		"task": request.Task,
 	})
 	if err != nil {
-		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d)", targetUserID, requestingUser.ID)
+		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d): %s", targetUserID, requestingUser.ID, logger.SafeErrorText(err))
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error":   "Failed to push task",
 			"details": err.Error(),
@@ -775,10 +775,28 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	})
 }
 
-// loggableAction keeps the method and route of an action and masks data-like segments and any query.
-func loggableAction(action string) string {
-	if m, p, ok := splitMethod(action); ok {
-		return m + ":" + logger.SafePath(p)
+// apiPath adds the /api prefix that clients may leave out of an action.
+func apiPath(path string) string {
+	if strings.HasPrefix(path, "/api") {
+		return path
 	}
-	return logger.SafePath(action)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return "/api" + path
+}
+
+// loggableAction names an action by its method and registered route.
+func (h *Handler) loggableAction(action string) string {
+	method, path := h.parseAction(action)
+	return method + ":" + logger.SafePath(apiPath(path))
+}
+
+// sendFailure returns the reason of a failed send. SendMessage only uses fixed reasons.
+func sendFailure(err error) string {
+	var sendErr *MessageSendError
+	if errors.As(err, &sendErr) {
+		return sendErr.Reason
+	}
+	return logger.SafeErrorText(err)
 }

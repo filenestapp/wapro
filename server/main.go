@@ -161,7 +161,7 @@ func (app *App) initialize() {
 	stripeClient := services.NewHTTPStripeClient(app.cfg.Billing.StripeSecretKey, app.cfg.Billing.StripeAPIBaseURL)
 	billingService := services.NewBillingService(billingRepo, tenantRepo, userRepo, stripeClient, app.cfg)
 	if err := billingService.SeedDefaultPlans(context.Background()); err != nil {
-		log.Printf("Warning: Failed to seed default billing plans: %v", err)
+		log.Printf("Warning: Failed to seed default billing plans: %s", logger.SafeErrorText(err))
 	}
 
 	authService := services.NewAuthService(
@@ -286,15 +286,15 @@ func (app *App) initialize() {
 
 	// Seed default actions and roles
 	if err := actionService.SeedDefaultActions(context.Background()); err != nil {
-		log.Printf("Failed to seed default actions: %v", err)
+		log.Printf("Failed to seed default actions: %s", logger.SafeErrorText(err))
 	}
 	if err := actionService.SeedDefaultRoles(context.Background()); err != nil {
-		log.Printf("Failed to seed default roles: %v", err)
+		log.Printf("Failed to seed default roles: %s", logger.SafeErrorText(err))
 	}
 
 	// Sync admin permissions on startup
 	if err := permissionSyncService.SyncAdminPermissions(context.Background()); err != nil {
-		log.Printf("Failed to sync admin permissions: %v", err)
+		log.Printf("Failed to sync admin permissions: %s", logger.SafeErrorText(err))
 	}
 
 	// External API services

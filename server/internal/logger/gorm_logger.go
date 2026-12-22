@@ -107,7 +107,7 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 		Message:   "SQL Query",
 		Fields: map[string]interface{}{
 			"component": "gorm",
-			"elapsed":   elapsed.String(),
+			"elapsed":   elapsed,
 			"rows":      rows,
 			"sql":       SafeSQL(sql),
 		},
@@ -123,10 +123,6 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 
 		// Also log to console/app log
 		l.logger.Error(entry.Message, entry.Fields)
-
-		entry.Error = SafeErrorText(err)
-		delete(entry.Fields, "error")
-		entry.Fields["errorType"] = fmt.Sprintf("%T", err)
 
 	case elapsed > l.SlowThreshold && l.SlowThreshold != 0 && l.LogLevel >= gormlogger.Warn:
 		// Log slow queries
@@ -146,5 +142,10 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 	}
 
 	// Always write to SQL log file
+	entry.Fields = sanitizeFields(entry.Fields)
+	if text, ok := entry.Fields["error"].(string); ok {
+		entry.Error = text
+		delete(entry.Fields, "error")
+	}
 	l.logger.WriteToSQLFile(entry)
 }

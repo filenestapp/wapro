@@ -154,6 +154,7 @@ func TestValidateProductionRequiresResendWhenVerifiedEmailRequired(t *testing.T)
 }
 
 func TestTrustedProxiesSetting(t *testing.T) {
+	t.Chdir(t.TempDir())            // no .env file
 	t.Setenv("TRUSTED_PROXIES", "") // restored after the test
 	os.Unsetenv("TRUSTED_PROXIES")
 	if got := Load().App.TrustedProxies; !slices.Equal(got, []string{"127.0.0.1", "::1"}) {

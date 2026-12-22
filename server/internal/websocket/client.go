@@ -31,8 +31,7 @@ const (
 	maxMessageSize = 8 * 1024 * 1024 // 8MB
 
 	// SendMessage waits this long for room in a full send buffer.
-	sendTimeout       = 5 * time.Second
-	sendRetryInterval = 10 * time.Millisecond
+	sendTimeout = 5 * time.Second
 )
 
 // ClientConfig holds configuration for creating a new Client
@@ -96,6 +95,13 @@ type Client struct {
 
 	// Flag to track if client is closed
 	closed bool
+
+	// done is closed first in Close, which releases the senders waiting for buffer room.
+	done     chan struct{}
+	doneOnce sync.Once
+
+	// waitMutex is read-held by those senders and write-held while Send is closed.
+	waitMutex sync.RWMutex
 }
 
 var (
@@ -144,6 +150,7 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID string, config ...*ClientC
 		Metadata:  make(map[string]interface{}),
 		sendMutex: sync.RWMutex{},
 		closed:    false,
+		done:      make(chan struct{}),
 	}
 }
 
@@ -281,30 +288,42 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 	}
 }
 
-// SendMessage sends a message to this client
-// If the client is disconnected, stores the message in Hub's pending queue
+// SendMessage sends a message to this client and waits up to sendTimeout for room in its buffer.
+// On a timeout the message goes to the Hub's pending queue. For a closed client it returns an
+// error without storing the message.
 func (c *Client) SendMessage(msg *Message) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
+	queued, closed := c.waitSend(data, sendTimeout)
+	switch {
+	case queued:
+		return nil
+	case closed:
+		return &MessageSendError{ClientID: c.ID, Reason: "Client closed"}
+	}
+	c.Hub.StorePendingMessage(c.UserID, msg)
+	return &MessageSendError{ClientID: c.ID, Reason: "Send timeout, message queued"}
+}
 
-	// Each attempt checks and enqueues under the lock Close takes, so the channel cannot be closed
-	// in between. Waiting happens without the lock, so a full buffer never delays Close.
-	deadline := time.Now().Add(sendTimeout)
-	for {
-		if c.trySend(data) {
-			return nil
-		}
-		if c.IsClosed() {
-			return &MessageSendError{ClientID: c.ID, Reason: "Client closed"}
-		}
-		if time.Now().After(deadline) {
-			// Send timeout, store in pending queue
-			c.Hub.StorePendingMessage(c.UserID, msg)
-			return &MessageSendError{ClientID: c.ID, Reason: "Send timeout, message queued"}
-		}
-		time.Sleep(sendRetryInterval)
+// waitSend enqueues data in arrival order with other waiting senders. It holds only waitMutex, so
+// a full buffer delays neither Close nor trySend.
+func (c *Client) waitSend(data []byte, timeout time.Duration) (queued, closed bool) {
+	c.waitMutex.RLock()
+	defer c.waitMutex.RUnlock()
+	if c.IsClosed() {
+		return false, true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case c.Send <- data:
+		return true, false
+	case <-c.done:
+		return false, true
+	case <-timer.C:
+		return false, false
 	}
 }
 
@@ -319,6 +338,13 @@ func closeReason(err error) string {
 
 // Close safely closes the client connection
 func (c *Client) Close() {
+	c.doneOnce.Do(func() {
+		if c.done != nil {
+			close(c.done)
+		}
+	})
+	c.waitMutex.Lock()
+	defer c.waitMutex.Unlock()
 	c.sendMutex.Lock()
 	defer c.sendMutex.Unlock()
 

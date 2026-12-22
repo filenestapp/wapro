@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,13 @@ func assertClean(t *testing.T, out string, secrets ...string) {
 	}
 }
 
+func useRoutes(t *testing.T, templates ...string) {
+	t.Helper()
+	previous := routeTemplates.Load()
+	t.Cleanup(func() { routeTemplates.Store(previous) })
+	SetRouteTemplates(templates)
+}
+
 func assertKept(t *testing.T, out string, parts ...string) {
 	t.Helper()
 	for _, s := range parts {
@@ -50,6 +58,8 @@ func assertKept(t *testing.T, out string, parts ...string) {
 		}
 	}
 }
+
+var elapsedField = regexp.MustCompile(`"elapsed":"[0-9.]+(ns|µs|ms|s)"`)
 
 // Every statement binds a boolean, which the literal mask does not touch, so these cases fail when
 // a parameter filter is removed. Scan goes through GORM's own recorder.
@@ -81,6 +91,10 @@ func TestGormLoggerOmitsValues(t *testing.T) {
 			func(db *gorm.DB) { db.Table("users").Where("id = ? AND active = ?", boundID, true).Scan(&dest) },
 			func(m sqlmock.Sqlmock) { m.ExpectQuery("SELECT").WillReturnError(failure) },
 			"GORM query error", "WHERE id = ? AND active = ?"},
+		{"client-chosen ordering", false,
+			func(db *gorm.DB) { db.Table("logs").Where("active = ?", true).Order("privatecolumn DESC").Find(&dest) },
+			func(m sqlmock.Sqlmock) { m.ExpectQuery("SELECT").WillReturnError(failure) },
+			"GORM query error", "WHERE active = ? ORDER BY ..."},
 		{"slow scan", true,
 			func(db *gorm.DB) {
 				db.Raw("SELECT * FROM users WHERE id = ? AND active = ?", boundID, true).Scan(&dest)
@@ -122,8 +136,11 @@ func TestGormLoggerOmitsValues(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, sink := range []string{buf.String(), string(raw)} {
-				assertClean(t, sink, privateEmail, privatePhone, fmt.Sprint(boundID), fmt.Sprint(inlineID))
+				assertClean(t, sink, "privatecolumn", privateEmail, privatePhone, fmt.Sprint(boundID), fmt.Sprint(inlineID))
 				assertKept(t, sink, tc.event, tc.kept)
+				if !elapsedField.MatchString(sink) {
+					t.Fatalf("log lost the duration: %s", sink)
+				}
 				if !tc.slow {
 					assertKept(t, sink, "mysql error 1062")
 				}
@@ -159,7 +176,7 @@ func TestGormLoggerMessagesOmitArguments(t *testing.T) {
 
 // The field sets below are the ones services outside this package pass today.
 func TestLoggerDropsContentFromCallers(t *testing.T) {
-	SetRouteTemplates([]string{"/api/contacts/:id/notes"})
+	useRoutes(t, "/api/contacts/:id/notes")
 	nested := map[string]interface{}{"text": "private words", "chatId": privatePhone + "@c.us"}
 	l, buf := captured("production")
 	l.enableDB = true
@@ -171,7 +188,8 @@ func TestLoggerDropsContentFromCallers(t *testing.T) {
 		stored <- string(raw)
 	})
 	fields := map[string]interface{}{
-		"taskId": uint(12), "isAlternate": true, "durationMs": int64(34), "aiResponseLength": 56, "promptName": "summary",
+		"taskId": uint(12), "isAlternate": true, "durationMs": int64(34), "aiResponseLength": 56, "handler": "saveContact",
+		"promptName": "privatename", "prompt": "privatename", "businessType": "privatetype", "userAgent": "private/1", "method": "PRIVATE",
 		"message": "private words", "chatId": privatePhone + "@c.us", "quotedMessageId": "private-id",
 		"params": nested, "response": nested, "aiResponsePreview": "private words", "afterData": `{"a":"private words"}`,
 		"description": "private words", "url": "https://x.test/?code=private-code", "id": privatePhone, "panic": "private words",
@@ -186,9 +204,9 @@ func TestLoggerDropsContentFromCallers(t *testing.T) {
 	nested["added"] = 1
 	close(release)
 	for _, out := range []string{buf.String(), <-stored} {
-		assertClean(t, out, "private", privatePhone, privateEmail, "changed")
+		assertClean(t, out, "private", "PRIVATE", privatePhone, privateEmail, "changed")
 		assertKept(t, out, "Internal Server Error", `"taskId":12`, `"isAlternate":true`, `"durationMs":34`, `"aiResponseLength":56`,
-			`"promptName":"summary"`, "2 fields", "2 parameters", "/api/contacts/[id]/notes", "unclassified error", "*errors.errorString")
+			`"handler":"saveContact"`, "2 fields", "2 parameters", "/api/contacts/:id/notes", "unclassified error", "*errors.errorString")
 	}
 	if fields["error"] == nil || fields["message"] != "private words" {
 		t.Fatal("the caller's map must not be modified")
@@ -217,16 +235,36 @@ func TestSafeErrorTextClassifiesWithoutValues(t *testing.T) {
 	}
 }
 
-func TestSafePathKeepsOnlyRouteWords(t *testing.T) {
-	SetRouteTemplates([]string{"/api/auth/password/reset", "/api/contacts/:id"})
+func TestSafePathNamesRegisteredRoutesOnly(t *testing.T) {
+	useRoutes(t, "/api/auth/password/reset", "/api/contacts/:id", "/api/contacts/new", "/api/files/*path")
 	for in, want := range map[string]string{
-		"/api/auth/password/reset/123456": "/api/auth/password/reset/[id]",
-		"/api/contacts/john?code=1":       "/api/contacts/[id]",
-		"/api/contacts/:id":               "/api/contacts/:id",
-		"/john/smith":                     "/[id]/[id]",
+		"/api/auth/password/reset?code=1":         "/api/auth/password/reset",
+		"/api/auth/password/reset/123456":         "[unmatched path]",
+		"/api/contacts/john?code=1":               "/api/contacts/:id",
+		"/api/contacts/reset":                     "/api/contacts/:id", // a route word used as an ID
+		"/api/contacts/new":                       "/api/contacts/new",
+		"/api/contacts/:id":                       "/api/contacts/:id",
+		"/api/contacts/":                          "[unmatched path]",
+		"/api/files/john/smith":                   "/api/files/*path",
+		"/contacts/reset":                         "[unmatched path]",
+		"/api/files/" + strings.Repeat("a/", 4e6): "[unmatched path]",
 	} {
 		if got := SafePath(in); got != want {
-			t.Errorf("SafePath(%q) = %q, want %q", in, got, want)
+			t.Errorf("SafePath(%.40q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSafeUserAgentKeepsFamilyOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"Mozilla/5.0 (someone@wapro.test) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36": "Chrome 143",
+		"Mozilla/5.0 AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0":        "Edg 143",
+		"curl/8":         "curl 8",
+		"curl/123456":    "curl",
+		"session-abcdef": "other (14 bytes)",
+	} {
+		if got := safeUserAgent(in); got != want {
+			t.Errorf("safeUserAgent(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

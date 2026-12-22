@@ -20,7 +20,9 @@ import (
 // requestLogs serves the requests and returns what the file sink received.
 func requestLogs(t *testing.T, routes func(*gin.Engine), requests ...*http.Request) string {
 	t.Helper()
+	mode := gin.Mode()
 	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(mode); logger.SetRouteTemplates(nil) })
 	dir := t.TempDir()
 	log := logger.New(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, Environment: "production"})
 	r := gin.New()
@@ -72,14 +74,17 @@ func TestRequestLogsCarryNoContent(t *testing.T) {
 		})
 		r.GET("/api/panic/:id", signIn, func(c *gin.Context) { panic("private-panic") })
 	},
-		httptest.NewRequest(http.MethodPost, "/api/contacts/6591234567@c.us?private-key", strings.NewReader(`{"note":"private-note"}`)),
-		httptest.NewRequest(http.MethodGet, "/api/panic/6591234567@c.us", nil),
-		httptest.NewRequest("PRIVATE-METHOD", "/api/private-name/123456?token=private-query", nil),
+		httptest.NewRequest(http.MethodPost, "/api/contacts/659zq77317@c.us?private-key", strings.NewReader(`{"note":"private-note"}`)),
+		httptest.NewRequest(http.MethodGet, "/api/panic/659zq77317@c.us", nil),
+		httptest.NewRequest("PRIVATE-METHOD", "/api/private-name/zq7731?token=private-query", nil),
 	)
-	checkLogs(t, strings.ToLower(out), []string{"6591234567", "private", "123456"}, nil)
+	checkLogs(t, strings.ToLower(out), []string{"659zq77317", "private", "zq7731"}, nil)
 	checkLogs(t, out, nil, []string{"/api/contacts/:id", "code=CONFLICT", `"requestBytes":23`, "1 parameters",
-		"OTHER /api/[id]/[id]", "Panic recovered", "Request error"})
+		"OTHER [unmatched path]", `"statusCode":404`, "Panic recovered", "Request error"})
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.Contains(line, "GET /admin/me") {
+			checkLogs(t, line, nil, []string{`"tenantId":52`, `"adminUserId":63`})
+		}
 		if strings.Contains(line, "/api/contacts/:id") || strings.Contains(line, "Panic recovered") {
 			checkLogs(t, line, nil, []string{`"tenantId":31`, `"userId":47`})
 		}
@@ -91,8 +96,8 @@ func TestCredentialRouteLogsOmitQueryAndResponse(t *testing.T) {
 		r.POST("/api/auth/password/reset", func(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"code": "SECRETCODE"})
 		})
-	}, httptest.NewRequest(http.MethodPost, "/api/auth/password/reset?secretkey&code=123456", strings.NewReader(`{"password":"secretpw"}`)))
-	checkLogs(t, out, []string{"secret", "SECRET", "123456", `"query"`, "responseBody"}, []string{"/api/auth/password/reset", `"statusCode":400`})
+	}, httptest.NewRequest(http.MethodPost, "/api/auth/password/reset?secretkey&code=zq7731", strings.NewReader(`{"password":"secretpw"}`)))
+	checkLogs(t, out, []string{"secret", "SECRET", "zq7731", `"query"`, "responseBody"}, []string{"/api/auth/password/reset", `"statusCode":400`})
 }
 
 // Logging must leave the body limit and the body itself to the handler.
@@ -112,8 +117,8 @@ func TestGinDebugPrintDropsRedirectTargets(t *testing.T) {
 	previous := stdlog.Writer()
 	stdlog.SetOutput(&buf)
 	defer stdlog.SetOutput(previous)
-	GinDebugPrint("redirecting request %d: %s --> %s", 301, "/a", "/a/?code=123456")
-	if out := buf.String(); strings.Contains(out, "123456") || !strings.Contains(out, "301") {
+	GinDebugPrint("redirecting request %d: %s --> %s", 301, "/a", "/a/?code=zq7731")
+	if out := buf.String(); strings.Contains(out, "zq7731") || !strings.Contains(out, "301") {
 		t.Fatal(out)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -34,22 +35,27 @@ var (
 	// Quoted literals (also unterminated ones), then hexadecimal and decimal numbers.
 	sqlLiteral = regexp.MustCompile(`(?s)'(?:[^'\\]|\\.|'')*(?:'|\\?$)|"(?:[^"\\]|\\.|"")*(?:"|\\?$)|\b0x[0-9A-Fa-f]+\b|\b[0-9]+(?:\.[0-9]+)?\b`)
 	quotedText = regexp.MustCompile(`(?s)'[^']*'|"[^"]*"`)
+	orderBy    = regexp.MustCompile(`(?i)\border\s+by\b`)
 	// Error numbers and HTTP statuses inside messages that were flattened to text.
 	driverNumber = regexp.MustCompile(`\bError ([0-9]{4})\b`)
 	httpStatus   = regexp.MustCompile(`(?i)\bstatus(?: code)?[ :=]+([1-5][0-9]{2})\b`)
 )
 
-// diagnosticFields may keep a number, a bool, a time or a short plain word.
+// diagnosticFields may keep a number, a bool or a time.
 var diagnosticFields = map[string]bool{
-	"tenantid": true, "userid": true, "taskid": true,
-	"method": true, "status": true, "statuscode": true, "httpstatus": true,
-	"latency": true, "elapsed": true, "rows": true,
-	"component": true, "handler": true, "operation": true, "environment": true, "version": true,
-	"model": true, "prompt": true, "promptname": true, "errortype": true,
-	"field": true, "sourcefield": true, "targetindex": true, "businesstype": true,
+	"tenantid": true, "userid": true, "adminuserid": true, "taskid": true,
+	"status": true, "statuscode": true, "httpstatus": true,
+	"latency": true, "elapsed": true, "rows": true, "version": true, "targetindex": true,
 	"count": true, "totalcount": true, "page": true, "perpage": true, "per_page": true,
 	"length": true, "attempts": true, "maxattempts": true, "maxtokens": true,
 	"nextretryat": true, "failedat": true, "requestbytes": true, "responsebytes": true,
+}
+
+// wordFields hold short words that the server chooses itself. Do not add a field that can repeat
+// request input, such as a prompt or business type name.
+var wordFields = map[string]bool{
+	"component": true, "handler": true, "operation": true, "environment": true, "version": true,
+	"model": true, "field": true, "sourcefield": true, "errortype": true, "userid": true,
 }
 
 // Summary is a content-free description. Only this package can build a non-empty one, so the
@@ -100,42 +106,79 @@ func SummarizeQuery(rawQuery string) Summary {
 	return Summary{fmt.Sprintf("%d parameters", len(values))}
 }
 
-var routeWords atomic.Pointer[map[string]bool]
+const (
+	unmatchedPath = "[unmatched path]"
+	maxPathLength = 2048
+)
 
-// SetRouteTemplates tells the logger which path segments are route words. Every other segment of
-// a logged path is masked.
+// routeTemplates holds the registered routes, split into segments.
+var routeTemplates atomic.Pointer[[][]string]
+
+// SetRouteTemplates tells the logger which routes exist, see SafePath.
 func SetRouteTemplates(templates []string) {
-	words := make(map[string]bool)
+	split := make([][]string, 0, len(templates))
 	for _, t := range templates {
-		for _, segment := range strings.Split(t, "/") {
-			words[segment] = true
-		}
+		split = append(split, strings.Split(t, "/"))
 	}
-	routeWords.Store(&words)
+	routeTemplates.Store(&split)
 }
 
-// SafePath keeps the segments of a path that belong to a registered route and masks the rest.
-// The query is dropped.
+// SafePath names a path by the registered route it belongs to, so no segment that a client chose
+// is logged. A path without a route gets a fixed name.
 func SafePath(path string) string {
 	if i := strings.IndexAny(path, "?#"); i >= 0 {
 		path = path[:i]
 	}
-	var words map[string]bool
-	if p := routeWords.Load(); p != nil {
-		words = *p
+	templates := routeTemplates.Load()
+	if templates == nil || len(path) > maxPathLength {
+		return unmatchedPath
 	}
 	segments := strings.Split(path, "/")
-	for i, s := range segments {
-		if s != "" && !words[s] {
-			segments[i] = "[id]"
+	best, bestFixed := unmatchedPath, -1
+	for _, template := range *templates {
+		if fixed, ok := matchRoute(template, segments); ok && fixed > bestFixed {
+			best, bestFixed = strings.Join(template, "/"), fixed
 		}
 	}
-	return strings.Join(segments, "/")
+	return best
 }
 
-// SafeSQL masks every literal in a statement. Bound parameters are already left as placeholders,
-// see GormLogger.ParamsFilter.
+// matchRoute reports whether segments fit the template and how many of them are fixed words.
+func matchRoute(template, segments []string) (fixed int, ok bool) {
+	for i, t := range template {
+		if strings.HasPrefix(t, "*") {
+			return fixed, len(segments) > i
+		}
+		if i >= len(segments) {
+			return 0, false
+		}
+		switch {
+		case t == segments[i]:
+			fixed++
+		case !strings.HasPrefix(t, ":") || segments[i] == "":
+			return 0, false
+		}
+	}
+	return fixed, len(segments) == len(template)
+}
+
+// KnownMethod returns a standard HTTP method, or "OTHER" for one a client made up.
+func KnownMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	}
+	return "OTHER"
+}
+
+// SafeSQL masks every literal in a statement and drops everything after ORDER BY: callers pass
+// orderings as raw text, some of it from requests. Bound parameters are already left as
+// placeholders, see GormLogger.ParamsFilter.
 func SafeSQL(statement string) string {
+	if loc := orderBy.FindStringIndex(statement); loc != nil {
+		statement = statement[:loc[0]] + "ORDER BY ..."
+	}
 	return sqlLiteral.ReplaceAllString(statement, "?")
 }
 
@@ -280,12 +323,14 @@ func safeFieldValue(name string, value interface{}) interface{} {
 			}
 		case "useragent":
 			return safeUserAgent(text)
+		case "method":
+			return KnownMethod(text)
 		case "traceid":
 			if safeTraceID.MatchString(text) {
 				return text
 			}
 		}
-		if text == "" || diagnosticFields[key] && safeWord.MatchString(text) && !longDigits.MatchString(text) {
+		if text == "" || wordFields[key] && safeWord.MatchString(text) && !longDigits.MatchString(text) {
 			return text
 		}
 		return Summary{fmt.Sprintf("[text, %d bytes]", len(text))}
@@ -311,17 +356,23 @@ func safeFieldValue(name string, value interface{}) interface{} {
 	return Summary{fmt.Sprintf("[%s]", rv.Kind())}
 }
 
-// safeUserAgent keeps printable ASCII up to a fixed length and masks long digit runs.
+var (
+	// Checked in order: Edge and Opera also name Chrome, and Chrome also names Safari.
+	userAgentFamilies = []string{"Electron", "Edg", "OPR", "Chrome", "Firefox", "Safari", "okhttp", "curl", "PostmanRuntime", "Go-http-client", "python-requests", "axios", "node"}
+	userAgentVersion  = regexp.MustCompile(`^/([0-9]{1,3})(?:[^0-9]|$)`)
+)
+
+// safeUserAgent keeps the client family and its major version. The header is free text.
 func safeUserAgent(text string) string {
-	const maxLength = 256
-	text = strings.Map(func(r rune) rune {
-		if r < 0x20 || r > 0x7e {
-			return -1
+	for _, family := range userAgentFamilies {
+		i := strings.Index(text, family+"/")
+		if i < 0 {
+			continue
 		}
-		return r
-	}, text)
-	if len(text) > maxLength {
-		text = text[:maxLength]
+		if m := userAgentVersion.FindStringSubmatch(text[i+len(family):]); m != nil {
+			return family + " " + m[1]
+		}
+		return family
 	}
-	return longDigits.ReplaceAllString(text, "?")
+	return fmt.Sprintf("other (%d bytes)", len(text))
 }
