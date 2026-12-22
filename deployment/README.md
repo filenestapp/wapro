@@ -130,7 +130,7 @@ cd deployment/scripts
 # 部署到 ARM64 服务器
 ./deploy.sh server -e prod -b -t linux-arm64 -r
 
-# 只部署数据库迁移工具
+# 只部署数据库管理工具（创建首个平台管理员；不修改数据库结构）
 ./deploy.sh server -e prod -b -t migrate
 
 # 模拟运行

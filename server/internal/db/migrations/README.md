@@ -1,11 +1,6 @@
-# Go Data Migrations
+# First administrator
 
-This package is only for Go-based data migrations that are executed by the server startup path.
+This package only creates the first platform administrator (`go run ./cmd/migrate -action=create-admin`).
 
-SQL migrations are centralized in:
-
-```text
-server/migrations
-```
-
-Use `server/scripts/run-migrations.sh` for SQL schema changes. Do not add new `.sql` files in this directory.
+The database schema comes only from the SQL files in `server/migrations`. Apply them with
+`server/scripts/run-migrations.sh`. Do not add `.sql` files or schema changes here.

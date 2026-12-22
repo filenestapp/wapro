@@ -19,6 +19,7 @@ Usage:
 
 Options:
   --env-file FILE       Load DATABASE_DSN or DB_* values from an env file.
+                        Values already set in the shell are then ignored.
   --dir DIR             Migration directory. Defaults to server/migrations.
   --dry-run             Print pending migrations without executing them.
   -h, --help            Show this help message.
@@ -39,7 +40,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env-file)
-      ENV_FILE="$2"
+      ENV_FILE="${2:?--env-file needs a file name}"
       shift 2
       ;;
     --dir)
@@ -66,16 +67,29 @@ read_env_value() {
   local key="$1"
   local file="$2"
   awk -F= -v key="$key" '
+    # The Go commands also accept other spellings and take the last one. Refuse what could differ.
+    !/^[[:space:]]*#/ {
+      rest = $0
+      if ($1 == key) rest = substr($0, length(key) + 2)
+      if (rest ~ ("(^|[^A-Za-z0-9_])" key "[[:space:]]*[=:]")) {
+        print "Write " key "=value on its own line in the env file, without export, spaces or a colon" > "/dev/stderr"
+        exit 1
+      }
+    }
     $1 == key {
+      if (seen++) {
+        print key " is defined more than once in the env file" > "/dev/stderr"
+        exit 1
+      }
       value = substr($0, length(key) + 2)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
       if ((substr(value, 1, 1) == "\"" && substr(value, length(value), 1) == "\"") ||
           (substr(value, 1, 1) == "'"'"'" && substr(value, length(value), 1) == "'"'"'")) {
         value = substr(value, 2, length(value) - 2)
       }
-      print value
-      exit
+      result = value
     }
+    END { if (seen == 1) print result }
   ' "$file"
 }
 
@@ -84,12 +98,11 @@ if [[ -n "$ENV_FILE" ]]; then
     echo "Env file not found: $ENV_FILE" >&2
     exit 1
   fi
-  DATABASE_DSN="${DATABASE_DSN:-$(read_env_value DATABASE_DSN "$ENV_FILE")}"
-  DB_HOST="${DB_HOST:-$(read_env_value DB_HOST "$ENV_FILE")}"
-  DB_PORT="${DB_PORT:-$(read_env_value DB_PORT "$ENV_FILE")}"
-  DB_USER="${DB_USER:-$(read_env_value DB_USER "$ENV_FILE")}"
-  DB_PASSWORD="${DB_PASSWORD:-$(read_env_value DB_PASSWORD "$ENV_FILE")}"
-  DB_NAME="${DB_NAME:-$(read_env_value DB_NAME "$ENV_FILE")}"
+  # The named file decides alone. A value left in the shell could select another database.
+  for key in DATABASE_DSN DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME; do
+    value="$(read_env_value "$key" "$ENV_FILE")"
+    printf -v "$key" '%s' "$value"
+  done
 fi
 
 if [[ -n "${DATABASE_DSN:-}" ]]; then
@@ -132,6 +145,8 @@ if [[ -z "$DB_USER" || -z "$DB_NAME" ]]; then
   echo "Missing database connection. Provide DATABASE_DSN or DB_USER and DB_NAME." >&2
   exit 1
 fi
+
+echo "database: $DB_NAME at $DB_HOST:$DB_PORT"
 
 if [[ ! -d "$MIGRATIONS_DIR" ]]; then
   echo "Migration directory not found: $MIGRATIONS_DIR" >&2

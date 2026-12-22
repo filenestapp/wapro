@@ -220,7 +220,6 @@ npm run start
 后端迁移 SQL 位于：
 
 ```text
-server/internal/db/migrations/
 server/migrations/
 ```
 

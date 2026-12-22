@@ -18,8 +18,6 @@ Output: `build/wa-plus-server`
 ### Build for Linux (AMD64)
 ```bash
 make build-linux
-# or
-make migrate-linux
 ```
 Output: `build/wa-plus-server-linux-amd64`
 
@@ -47,7 +45,7 @@ Output:
 | `make build-linux` | Build for Linux AMD64 |
 | `make build-linux-arm64` | Build for Linux ARM64 |
 | `make build-all` | Build for all platforms |
-| `make migrate-linux` | Alias for `build-linux` |
+| `make migrate-linux` | Build the database tool for Linux AMD64 (`cmd/migrate`, does not change the schema) |
 | `make clean` | Remove build directory |
 | `make stop` | Stop running server |
 | `make restart` | Restart server |
@@ -92,7 +90,7 @@ For deploying to Linux servers:
 
 1. Build for Linux:
    ```bash
-   make migrate-linux
+   make build-linux
    ```
 
 2. Copy the binary to your server:
