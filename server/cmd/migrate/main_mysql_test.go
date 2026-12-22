@@ -100,7 +100,7 @@ func TestCommandKeepsSchemaMySQL(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"validate", "create-admin", "create-admin"} {
-		if out, err := run(socket, existing, "-action="+action); err != nil {
+		if out, err := run(socket, existing, "-action="+action); err != nil || !strings.Contains(out, "database: "+existing+" at "+socket) {
 			t.Errorf("%s: %v\n%s", action, err, out)
 		}
 	}

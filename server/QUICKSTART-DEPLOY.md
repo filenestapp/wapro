@@ -80,7 +80,7 @@ DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=create-admin
 unset ADMIN_INITIAL_PASSWORD DSN
 ```
 
-输出 `Created the platform administrator` 才算成功。这两步有一步失败，就不要继续部署。
+输出里的数据库要与建表时相同，并且出现 `Created the platform administrator` 才算成功。如果是重做这一步，出现 `A platform administrator already exists` 也可以继续。这两步有一步失败，就不要继续部署。
 
 ### 4. 首次部署
 

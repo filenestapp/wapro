@@ -68,15 +68,19 @@ read_env_value() {
   local file="$2"
   awk -F= -v key="$key" '
     $1 == key {
+      if (seen++) {
+        print key " is defined more than once in the env file" > "/dev/stderr"
+        exit 1
+      }
       value = substr($0, length(key) + 2)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
       if ((substr(value, 1, 1) == "\"" && substr(value, length(value), 1) == "\"") ||
           (substr(value, 1, 1) == "'"'"'" && substr(value, length(value), 1) == "'"'"'")) {
         value = substr(value, 2, length(value) - 2)
       }
-      print value
-      exit
+      result = value
     }
+    END { if (seen == 1) print result }
   ' "$file"
 }
 
@@ -87,7 +91,8 @@ if [[ -n "$ENV_FILE" ]]; then
   fi
   # The named file decides alone. A value left in the shell could select another database.
   for key in DATABASE_DSN DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME; do
-    printf -v "$key" '%s' "$(read_env_value "$key" "$ENV_FILE")"
+    value="$(read_env_value "$key" "$ENV_FILE")"
+    printf -v "$key" '%s' "$value"
   done
 fi
 

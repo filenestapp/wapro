@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
 	"github.com/wa-plus/wa-plus-extension/server/internal/db/migrations"
@@ -25,6 +27,13 @@ func main() {
 
 	// Load configuration
 	cfg := config.Load()
+
+	// The same line as in run-migrations.sh, so that the operator can compare the targets.
+	target, err := mysql.ParseDSN(cfg.Database.DSN)
+	if err != nil {
+		log.Fatal("DATABASE_DSN is not valid")
+	}
+	fmt.Printf("database: %s at %s\n", target.DBName, target.Addr)
 
 	// Connect to database
 	database, err := db.Connect(cfg)
