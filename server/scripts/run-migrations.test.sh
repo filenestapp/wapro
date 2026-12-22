@@ -27,6 +27,7 @@ case "$*" in
   *" -e "*) echo "Unexpected SQL query" >&2; exit 1 ;;
   *) cat >> "$TRACE" ;;
 esac
+if [[ -n ${TARGET:-} ]]; then echo "$*" >> "$TARGET"; fi
 MYSQL
 chmod +x "$tmp/bin/mysql"
 export PATH="$tmp/bin:$PATH" TRACE="$tmp/sql" DB_USER=fixture DB_NAME=fixture DB_HOST=invalid.example
@@ -52,6 +53,21 @@ check_standard --dir standard
 run --dir server/migrations --dry-run
 test "$(grep -c '^pending ' "$tmp/result")" = 2
 test ! -s "$TRACE"
+
+# With --env-file, connection values from the shell must not be used.
+echo 'DATABASE_DSN=file:secret@tcp(file.example:3307)/file_db?parseTime=True' > "$tmp/file.env"
+export TARGET="$tmp/target"
+DATABASE_DSN='shell:secret@tcp(shell.example:3306)/shell_db' run --env-file "$tmp/file.env" --dry-run
+grep -q '^database: file_db at file.example:3307$' "$tmp/result"
+grep -q -- '-h file.example -P 3307 -u file file_db' "$TARGET"
+if grep -qE 'shell|invalid.example|fixture' "$TARGET"; then exit 1; fi
+if grep -q secret "$tmp/result"; then exit 1; fi
+echo 'OTHER=1' > "$tmp/file.env"
+: > "$TARGET"
+if DATABASE_DSN='shell:secret@tcp(shell.example:3306)/shell_db' run --env-file "$tmp/file.env"; then exit 1; fi
+grep -q 'Missing database connection' "$tmp/result"
+test ! -s "$TARGET"
+unset TARGET
 
 # Identical filenames and contents in a different directory must run as-is.
 run --dir custom/migrations

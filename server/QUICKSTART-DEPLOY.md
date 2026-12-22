@@ -59,18 +59,28 @@ systemctl enable wa-plus-server
 把正式库的连接写进只有自己能读的文件，不要把密码写在命令里，否则会留在终端历史中。
 
 ```bash
-# 写入一行 DATABASE_DSN=...，格式见第八节
 touch .env.prod && chmod 600 .env.prod
-nano .env.prod   # 要与服务器 build/.env 指向同一个数据库
-
-# 建表。env -u 会忽略终端里已有的 DATABASE_DSN，以免改到别的数据库
-env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod
-
-# 创建首个平台管理员，要在客户可以注册之前完成（密码为 12 到 72 位字母、数字、- 或 _）
-read -rs ADMIN_INITIAL_PASSWORD && export ADMIN_INITIAL_PASSWORD
-DATABASE_DSN="$(sed -n 's/^DATABASE_DSN=//p' .env.prod)" go run ./cmd/migrate -action=create-admin
-unset ADMIN_INITIAL_PASSWORD
+nano .env.prod
 ```
+
+文件里写一行 `DATABASE_DSN=...`，不加引号，格式见第八节。它要与服务器 `build/.env` 指向同一个数据库。
+
+建表：
+
+```bash
+./scripts/run-migrations.sh --env-file .env.prod
+```
+
+确认输出第一行是要初始化的数据库，最后一行是 `migrations complete`。然后创建首个平台管理员，要在客户可以注册之前完成（密码为 12 到 72 位字母、数字、- 或 _）：
+
+```bash
+read -rs ADMIN_INITIAL_PASSWORD && export ADMIN_INITIAL_PASSWORD
+DSN="$(sed -n 's/^DATABASE_DSN=//p' .env.prod)"
+DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=create-admin
+unset ADMIN_INITIAL_PASSWORD DSN
+```
+
+输出 `Created the platform administrator` 才算成功。这两步有一步失败，就不要继续部署。
 
 ### 4. 首次部署
 
@@ -81,29 +91,39 @@ cd ../deployment
 
 ## 二、日常部署
 
-### 快速部署到不同环境
+部署脚本不会执行数据库迁移，所以每次更新都按下面的顺序做。以生产环境为例。
 
-部署脚本不会执行数据库迁移。先备份数据库并完成下面的“更新数据库结构”，成功后再部署。
+### 1. 备份数据库
 
-```bash
-./deploy.sh server -e prod -b -r      # 生产环境
-./deploy.sh server -e staging -b -r   # 测试环境
-./deploy.sh server -e dev -b -r       # 开发环境
-```
+备份数据库，并确认备份可以恢复。没有可用的备份就不要继续。
 
-### 更新数据库结构
+### 2. 更新数据库结构
 
-在仓库的 `server` 目录执行。如果新版本带有新的 SQL 迁移，要先执行迁移再部署。
+在仓库的 `server` 目录查看待执行的迁移，并核对输出第一行的数据库：
 
 ```bash
-# 先备份数据库，再查看待执行的 SQL 迁移
-env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod --dry-run
-
-# 执行迁移
-env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod
+./scripts/run-migrations.sh --env-file .env.prod --dry-run
 ```
+
+确认无误后执行：
+
+```bash
+./scripts/run-migrations.sh --env-file .env.prod
+```
+
+最后一行是 `migrations complete` 才算成功，否则不要部署。
 
 `.env.prod` 的写法见“初始化数据库”。有些迁移有前提条件，例如先停止写入联系人，执行前请看 `migrations/README.md`。`wa-plus-server-migrate-linux-amd64` 不修改数据库结构，只用于创建首个平台管理员（`-action=create-admin`）等操作。
+
+### 3. 部署
+
+在仓库的 `deployment` 目录执行：
+
+```bash
+./deploy.sh server -e prod -b -r
+```
+
+测试和开发环境的顺序相同，部署时改用 `-e staging` 或 `-e dev`。迁移时要用该环境自己的连接文件，不能用 `.env.prod`。
 
 ## 三、常用操作
 
@@ -234,19 +254,9 @@ ssh deploy@production.example.com "curl http://localhost:8080/health"
 
 ### 日常更新部署
 
+先 `git pull` 拉取最新代码，再按“二、日常部署”的 1 到 3 步执行，然后验证：
+
 ```bash
-# 1. 拉取最新代码
-git pull
-
-# 2. 备份数据库，并确认备份可以恢复。没有可用的备份就不要继续
-
-# 3. 查看待执行的迁移（在 server 目录，见“更新数据库结构”）
-env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod --dry-run
-
-# 4. 执行迁移，成功后才部署（自动构建、上传、重启）
-env -u DATABASE_DSN ./scripts/run-migrations.sh --env-file .env.prod && (cd ../deployment && ./deploy.sh server -e prod -b -r)
-
-# 5. 验证
 ssh deploy@production.example.com "sudo journalctl -u wa-plus-server -n 20"
 ```
 

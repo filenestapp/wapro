@@ -19,6 +19,7 @@ Usage:
 
 Options:
   --env-file FILE       Load DATABASE_DSN or DB_* values from an env file.
+                        Values already set in the shell are then ignored.
   --dir DIR             Migration directory. Defaults to server/migrations.
   --dry-run             Print pending migrations without executing them.
   -h, --help            Show this help message.
@@ -84,12 +85,10 @@ if [[ -n "$ENV_FILE" ]]; then
     echo "Env file not found: $ENV_FILE" >&2
     exit 1
   fi
-  DATABASE_DSN="${DATABASE_DSN:-$(read_env_value DATABASE_DSN "$ENV_FILE")}"
-  DB_HOST="${DB_HOST:-$(read_env_value DB_HOST "$ENV_FILE")}"
-  DB_PORT="${DB_PORT:-$(read_env_value DB_PORT "$ENV_FILE")}"
-  DB_USER="${DB_USER:-$(read_env_value DB_USER "$ENV_FILE")}"
-  DB_PASSWORD="${DB_PASSWORD:-$(read_env_value DB_PASSWORD "$ENV_FILE")}"
-  DB_NAME="${DB_NAME:-$(read_env_value DB_NAME "$ENV_FILE")}"
+  # The named file decides alone. A value left in the shell could select another database.
+  for key in DATABASE_DSN DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME; do
+    printf -v "$key" '%s' "$(read_env_value "$key" "$ENV_FILE")"
+  done
 fi
 
 if [[ -n "${DATABASE_DSN:-}" ]]; then
@@ -132,6 +131,8 @@ if [[ -z "$DB_USER" || -z "$DB_NAME" ]]; then
   echo "Missing database connection. Provide DATABASE_DSN or DB_USER and DB_NAME." >&2
   exit 1
 fi
+
+echo "database: $DB_NAME at $DB_HOST:$DB_PORT"
 
 if [[ ! -d "$MIGRATIONS_DIR" ]]; then
   echo "Migration directory not found: $MIGRATIONS_DIR" >&2
