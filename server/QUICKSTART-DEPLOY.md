@@ -56,13 +56,19 @@ systemctl enable wa-plus-server
 
 在能连接 MySQL 的电脑上，进入代码仓库的 `server` 目录执行。数据库本身要先建好（可以是空库）。
 
+把正式库的连接写进只有自己能读的文件，不要把密码写在命令里，否则会留在终端历史中。
+
 ```bash
+# 写入一行 DATABASE_DSN=...，格式见第八节
+touch .env.prod && chmod 600 .env.prod
+nano .env.prod
+
 # 建表
-DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh
+./scripts/run-migrations.sh --env-file .env.prod
 
 # 创建首个平台管理员，要在客户可以注册之前完成（密码为 12 到 72 位字母、数字、- 或 _）
 read -rs ADMIN_INITIAL_PASSWORD && export ADMIN_INITIAL_PASSWORD
-DATABASE_DSN='user:pass@tcp(host:3306)/dbname?charset=utf8mb4&parseTime=True' go run ./cmd/migrate -action=create-admin
+DATABASE_DSN="$(sed -n 's/^DATABASE_DSN=//p' .env.prod)" go run ./cmd/migrate -action=create-admin
 unset ADMIN_INITIAL_PASSWORD
 ```
 
@@ -89,13 +95,13 @@ cd ../deployment
 
 ```bash
 # 先备份数据库，再查看待执行的 SQL 迁移
-DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh --dry-run
+./scripts/run-migrations.sh --env-file .env.prod --dry-run
 
 # 执行迁移
-DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh
+./scripts/run-migrations.sh --env-file .env.prod
 ```
 
-详见 `migrations/README.md`。`wa-plus-server-migrate-linux-amd64` 不修改数据库结构，只用于创建首个平台管理员（`-action=create-admin`）等操作。
+`.env.prod` 的写法见“初始化数据库”。有些迁移有前提条件，例如先停止写入联系人，执行前请看 `migrations/README.md`。`wa-plus-server-migrate-linux-amd64` 不修改数据库结构，只用于创建首个平台管理员（`-action=create-admin`）等操作。
 
 ## 三、常用操作
 
@@ -137,6 +143,8 @@ ssh user@server.com "sudo systemctl start wa-plus-server"
 ```
 
 ## 四、回滚操作
+
+备份里只有旧的程序文件，回滚不会撤销数据库迁移。如果这次更新执行过迁移，先确认旧程序能配合新的数据库结构，否则要另外制定数据库恢复方案。
 
 ```bash
 # 1. 登录服务器
@@ -228,10 +236,15 @@ ssh deploy@production.example.com "curl http://localhost:8080/health"
 # 1. 拉取最新代码
 git pull
 
-# 2. 部署（自动构建、上传、重启）
+# 2. 备份数据库，查看待执行的迁移并执行（在 server 目录，见“更新数据库结构”）。失败就不要继续
+./scripts/run-migrations.sh --env-file .env.prod --dry-run
+./scripts/run-migrations.sh --env-file .env.prod
+
+# 3. 部署（自动构建、上传、重启）
+cd ../deployment
 ./deploy.sh server -e prod -b -r
 
-# 3. 验证
+# 4. 验证
 ssh deploy@production.example.com "sudo journalctl -u wa-plus-server -n 20"
 ```
 
@@ -265,6 +278,8 @@ S3_PUBLIC_URL=https://your-cdn-url.com
 ```
 
 ## 九、Makefile 命令速查
+
+在仓库的 `server` 目录执行。
 
 ```bash
 # 构建
