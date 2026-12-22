@@ -66,6 +66,7 @@ echo 'OTHER=1' > "$tmp/file.env"
 : > "$TARGET"
 if DATABASE_DSN='shell:secret@tcp(shell.example:3306)/shell_db' run --env-file "$tmp/file.env"; then exit 1; fi
 grep -q 'Missing database connection' "$tmp/result"
+if run --env-file ""; then exit 1; fi
 test ! -s "$TARGET"
 unset TARGET
 

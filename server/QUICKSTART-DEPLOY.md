@@ -89,6 +89,8 @@ cd ../deployment
 ./deploy.sh server -e prod -b -r
 ```
 
+输出 `Server /health verified` 才算部署成功。
+
 ## 二、日常部署
 
 部署脚本不会执行数据库迁移，所以每次更新都按下面的顺序做。以生产环境为例。
@@ -122,6 +124,8 @@ cd ../deployment
 ```bash
 ./deploy.sh server -e prod -b -r
 ```
+
+输出 `Server /health verified` 才算部署成功。中途取消确认时，脚本也会正常退出，但旧程序仍在运行。
 
 测试和开发环境的顺序相同，部署时改用 `-e staging` 或 `-e dev`。迁移时要用该环境自己的连接文件，不能用 `.env.prod`。
 

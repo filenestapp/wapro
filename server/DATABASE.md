@@ -231,6 +231,8 @@ and plan the repair separately.
 
 ### CLI Tool
 
+These commands read `DATABASE_DSN` from `.env` only if the shell does not set it. Run `unset DATABASE_DSN` first.
+
 ```bash
 # Create the first platform administrator from ADMIN_INITIAL_PASSWORD
 go run ./cmd/migrate -action=create-admin

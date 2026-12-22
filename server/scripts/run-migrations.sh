@@ -40,7 +40,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env-file)
-      ENV_FILE="$2"
+      ENV_FILE="${2:?--env-file needs a file name}"
       shift 2
       ;;
     --dir)
