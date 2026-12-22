@@ -154,7 +154,7 @@ func adminOpenAPISchemas() gin.H {
 			"description": "Admin login payload. tenantCode is required for tenant-scoped admins when usernames overlap by tenant.",
 			"properties": gin.H{
 				"username":   gin.H{"type": "string", "example": "admin"},
-				"password":   gin.H{"type": "string", "format": "password", "example": "admin123"},
+				"password":   gin.H{"type": "string", "format": "password", "example": "your-admin-password"},
 				"tenantCode": gin.H{"type": "string", "example": "tenant-a"},
 			},
 		},
@@ -1970,7 +1970,7 @@ func exampleForSchema(name string) gin.H {
 func requestExample(method, path string) gin.H {
 	switch requestSchemaName(method, path) {
 	case "LoginRequest":
-		return gin.H{"username": "admin", "password": "admin123", "tenantCode": "tenant-a"}
+		return gin.H{"username": "admin", "password": "your-admin-password", "tenantCode": "tenant-a"}
 	case "RegisterRequest":
 		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en", "code": "123456"}
 	case "BillingCheckoutRequest":
