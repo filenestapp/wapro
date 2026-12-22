@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { debugLogger } from '../utils/debug';
 import {
   Sun,
@@ -133,9 +133,17 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
 
   const activeGroup = findGroupForPage(currentPage);
   const tabListRef = useRef(null);
-  useEffect(() => {
-    // Bring the open tab into view when the bar is too narrow for all of them.
-    tabListRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  useLayoutEffect(() => {
+    // Keep the open tab in view when the bar is too narrow for all of them, also
+    // while the menu expands. Centred, so that the tabs next to it stay reachable.
+    const bar = tabListRef.current;
+    if (!bar) return undefined;
+    const reveal = () => bar.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    return () => observer.disconnect();
   }, [currentPage]);
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
@@ -414,7 +422,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <div className="flex-1 flex flex-col overflow-hidden relative">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-4 max-sm:gap-1 max-sm:px-1 dark:border-gray-700 dark:bg-gray-800">
           {tabs && (
-            <div role="tablist" aria-label={t(activeGroup.labelKey)} ref={tabListRef} className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden">
+            <div role="tablist" aria-label={t(activeGroup.labelKey)} ref={tabListRef} className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden wa-pro-no-scrollbar">
               {tabs.map((page) => {
                 const isActive = page.id === currentPage;
                 const allowed = isPageAllowed(pagePermissions, page.id);

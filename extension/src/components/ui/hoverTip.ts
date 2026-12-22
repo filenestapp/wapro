@@ -55,7 +55,8 @@ export function attachHoverTips(root: HTMLElement): () => void {
   const start = (next: HTMLElement | null) => {
     if (next === anchor) return;
     hide();
-    if (!next) return;
+    // An open language list sits where the tip would go.
+    if (!next || next.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]')) return;
     anchor = next;
     timer = setTimeout(show, SHOW_DELAY_MS);
   };

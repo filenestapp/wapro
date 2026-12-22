@@ -84,7 +84,7 @@ try {
   const tip = page.locator('.wa-pro-hover-tip');
 
   for (const [width, height, lang, theme] of [
-    [900, 760, 'zh', 'light'], [700, 600, 'en', 'dark'], [440, 484, 'zh', 'light'], [440, 484, 'es', 'dark'], [440, 484, 'pt', 'light'],
+    [900, 760, 'zh', 'light'], [700, 600, 'en', 'dark'], [440, 484, 'zh', 'light'], [440, 484, 'en', 'dark'], [440, 484, 'es', 'dark'], [440, 484, 'pt', 'light'],
   ]) {
     const name = `${width}-${lang}-${theme}`;
     await page.setViewportSize({ width, height });
@@ -101,10 +101,14 @@ try {
     // Title, step bar and message in the footer stay where they are.
     const parts = { title: page.locator('h1'), one: steps.nth(0), three: steps.nth(2), footer: page.locator('footer'), count: page.locator('footer p') };
     const seen = [];
+    const body = page.locator('#bulk-message-container');
     for (const index of [0, 1, 2, 0]) {
-      if (index === 0 && seen.length) await page.locator('#bulk-message-container').evaluate(el => { el.scrollTop = 999; });
+      const scrolled = await body.evaluate(el => { el.scrollTop = 999; return el.scrollTop; });
+      // Step 2 is longer than every window here, so the reset has something to undo.
+      if (index === 2) check(scrolled > 0, `${name} step 2 does not scroll`);
       await steps.nth(index).click();
       await page.waitForFunction(i => document.querySelectorAll('nav ol button')[i].getAttribute('aria-current') === 'step', index);
+      if (index !== 0 || seen.length) check(await body.evaluate(el => el.scrollTop) === 0, `${name} step ${index + 1} opens scrolled`);
       const now = {};
       for (const [key, locator] of Object.entries(parts)) {
         const b = await box(locator);
@@ -118,6 +122,16 @@ try {
     for (const [i, now] of seen.entries()) {
       for (const key of Object.keys(parts)) check(JSON.stringify(now[key]) === JSON.stringify(seen[0][key]), `${name} ${key} moved, view ${i}: ${seen[0][key]} -> ${now[key]}`);
     }
+
+    // Keyboard focus shows the tip too, with the pointer elsewhere.
+    await page.mouse.move(width - 2, height - 2);
+    await page.locator('nav[aria-label="WA Pro"] button').first().focus();
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => document.activeElement.getAttribute('data-wa-pro-tip'));
+    const byKey = await tip.waitFor({ timeout: 1500 }).then(() => tip.evaluate(el => el.lastChild.textContent), () => null);
+    check(focused && byKey === focused, `${name} keyboard tip: ${byKey}, expected ${focused}`);
+    await page.keyboard.press('Escape');
+    check(await tip.count() === 0, `${name} Escape keeps the keyboard tip`);
 
     // Menu tips, expanded and collapsed, inside the window.
     const sidebar = page.locator('nav[aria-label="WA Pro"]');
@@ -149,6 +163,28 @@ try {
     }
     await page.keyboard.press('Escape');
     check(await tip.count() === 0, `${name} Escape keeps the tip`);
+
+    // Tabs that do not fit scroll sideways, and the open one is always in view.
+    if (width === 440) {
+      await sidebar.locator('ul button').nth(3).click();
+      const last = page.getByRole('tab').last();
+      const inView = () => page.waitForFunction(() => {
+        const bar = document.querySelector('[role=tablist]').getBoundingClientRect();
+        const tab = document.querySelector('[role=tab][aria-selected=true]').getBoundingClientRect();
+        // A label wider than the bar has to fill it.
+        return tab.width > bar.width
+          ? tab.left <= bar.left + 1 && tab.right >= bar.right - 1
+          : tab.left >= bar.left - 1 && tab.right <= bar.right + 1;
+      }, null, { timeout: 1500 }).then(() => true, () => false);
+      await last.click();
+      check(await inView(), `${name} open tab out of view`);
+      await sidebar.locator('button[aria-expanded]:not([aria-haspopup])').click();
+      await page.waitForFunction(() => document.querySelector('nav').offsetWidth === 208);
+      const room = await bar.evaluate(el => { const fits = el.scrollWidth <= el.clientWidth; const at = el.scrollLeft; el.scrollLeft = 0; const start = el.scrollLeft; el.scrollLeft = at; return [fits, at, start]; });
+      check(!room[0] && room[1] > 0 && room[2] === 0, `${name} tabs do not scroll sideways: ${room}`);
+      check(await inView(), `${name} open tab out of view after expanding the menu: ${JSON.stringify([await box(bar), await box(last)])}`);
+      await sidebar.locator('ul button').nth(2).click();
+    }
 
     // The moved controls still work.
     const other = theme === 'dark' ? 'light' : 'dark';
