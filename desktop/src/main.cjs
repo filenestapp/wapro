@@ -14,7 +14,12 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { createChromeUserAgent } = require('./browser-identity.cjs');
 const { toPanelViewBounds, synchronizeZoomFactor } = require('./panel-layout.cjs');
-const { authorizeWithLoopback, cancelActiveFlow, resolveDesktopClientId } = require('./google-oauth.cjs');
+const {
+  authorizeWithLoopback,
+  cancelActiveFlow,
+  getDesktopGoogleStatus,
+  resolveDesktopClientId,
+} = require('./google-oauth.cjs');
 const {
   loadDesktopSettings,
   saveDesktopSettings,
@@ -36,6 +41,7 @@ const PANEL_VIEW_STATE_CHANNEL = 'wa-pro:panel-view-state';
 const ZOOM_CHANGED_CHANNEL = 'wa-pro:zoom-changed';
 const GOOGLE_OAUTH_CHANNEL = 'wa-pro:google-oauth';
 const GOOGLE_OAUTH_CANCEL_CHANNEL = 'wa-pro:google-oauth-cancel';
+const GOOGLE_OAUTH_STATUS_CHANNEL = 'wa-pro:google-oauth-status';
 const SMOKE_TEST_TIMEOUT_MS = 45_000;
 const CHROME_USER_AGENT = createChromeUserAgent(
   process.versions.chrome,
@@ -865,6 +871,14 @@ function isTrustedPanelFrame(event) {
 let activeGoogleRequestId = null;
 
 function installGoogleSignInBridge() {
+  // Report whether a valid desktop client ID is configured without exposing the ID.
+  ipcMain.handle(GOOGLE_OAUTH_STATUS_CHANNEL, (event) => {
+    if (!isTrustedPanelFrame(event)) {
+      return { ok: false, configured: false, error: 'forbidden' };
+    }
+    return getDesktopGoogleStatus();
+  });
+
   // Google sign-in for the panel (system browser, loopback + PKCE).
   ipcMain.handle(GOOGLE_OAUTH_CHANNEL, async (event, request) => {
     if (!isTrustedPanelFrame(event)) {

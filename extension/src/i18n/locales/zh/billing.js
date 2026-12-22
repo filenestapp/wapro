@@ -107,6 +107,7 @@ export default {
   authErrorGoogleConflict: "此次登录与已有账号的 Google 关联冲突。",
   authErrorGoogleLinkRequiresLogin: "该邮箱已有账号，请用邮箱和密码登录。",
   authErrorGoogleNotConfigured: "Google 登录暂不可用。",
+  authErrorGoogleInProgress: "已有一个 Google 登录窗口处于打开状态。请先完成或关闭该窗口后再重试。",
   authErrorInvalidCredentials: "邮箱或密码不正确。",
   authErrorAccountInactive: "该账号或工作区已停用。",
   authErrorEmailExists: "该邮箱已有账号。",

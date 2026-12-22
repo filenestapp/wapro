@@ -34,6 +34,14 @@ function resolveDesktopClientId(env = process.env, packageJson = safeRequirePack
   return '';
 }
 
+function isDesktopGoogleConfigured(env = process.env, packageJson = safeRequirePackageJson()) {
+  return resolveDesktopClientId(env, packageJson) !== '';
+}
+
+function getDesktopGoogleStatus(env = process.env, packageJson = safeRequirePackageJson()) {
+  return { ok: true, configured: isDesktopGoogleConfigured(env, packageJson) };
+}
+
 function safeRequirePackageJson() {
   try {
     return require('../package.json');
@@ -206,5 +214,7 @@ module.exports = {
   buildAuthorizationUrl,
   cancelActiveFlow,
   createPkcePair,
+  getDesktopGoogleStatus,
+  isDesktopGoogleConfigured,
   resolveDesktopClientId,
 };

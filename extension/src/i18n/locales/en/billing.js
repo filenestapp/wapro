@@ -107,6 +107,7 @@ export default {
   authErrorGoogleConflict: "This sign-in conflicts with an existing account’s Google link.",
   authErrorGoogleLinkRequiresLogin: "An account with this email already exists. Sign in with your email and password.",
   authErrorGoogleNotConfigured: "Google sign-in is not available right now.",
+  authErrorGoogleInProgress: "A Google sign-in window is already open. Finish or close it, then try again.",
   authErrorInvalidCredentials: "Incorrect email or password.",
   authErrorAccountInactive: "This account or workspace is inactive.",
   authErrorEmailExists: "An account with this email already exists.",
