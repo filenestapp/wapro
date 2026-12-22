@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"regexp"
 	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
@@ -150,13 +149,20 @@ func CalculateChecksum(file *multipart.FileHeader) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-var s3ErrorCode = regexp.MustCompile(`^[A-Z][A-Za-z]{2,39}$`)
-
-// s3ErrorText adds the S3 error code, such as AccessDenied, to the safe description of an error.
+// s3ErrorText describes an S3 error by its HTTP status and, when it is a known one, its code.
 func s3ErrorText(err error) string {
+	text := logger.SafeErrorText(err)
 	var coded interface{ ErrorCode() string }
-	if errors.As(err, &coded) && s3ErrorCode.MatchString(coded.ErrorCode()) {
-		return coded.ErrorCode()
+	if errors.As(err, &coded) {
+		switch code := coded.ErrorCode(); code {
+		case "AccessDenied", "NoSuchKey", "NoSuchBucket", "InvalidAccessKeyId", "SignatureDoesNotMatch",
+			"RequestTimeout", "RequestTimeTooSkewed", "SlowDown", "ServiceUnavailable", "InternalError":
+			text = code
+		}
 	}
-	return logger.SafeErrorText(err)
+	var status interface{ HTTPStatusCode() int }
+	if errors.As(err, &status) {
+		text = fmt.Sprintf("HTTP %d, %s", status.HTTPStatusCode(), text)
+	}
+	return text
 }

@@ -346,7 +346,9 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 		for i, item := range payload.Messages {
 			if item.ID == "" {
 				withoutID++
-				logger.PrintContent("Message sync: item %d of %d has no ID: %+v", i, len(payload.Messages), item)
+				// Not the whole item: "extra" can hold anything.
+				logger.PrintContent("Message sync: item %d has no ID: chatId=%q from=%q to=%q type=%q timestamp=%d body=%q",
+					i, item.ChatID, item.From, item.To, item.Type, item.Timestamp, item.Body)
 			}
 		}
 		if withoutID > 0 {

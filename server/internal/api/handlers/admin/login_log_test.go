@@ -2,7 +2,9 @@ package admin
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -47,8 +49,14 @@ func printed(t *testing.T, run func()) string {
 // The username field may hold an email address or, by mistake, a password.
 // The content switch must not change that.
 func TestLoginDoesNotPrintUsername(t *testing.T) {
-	logger.SetContentLogging(true)
 	defer logger.SetContentLogging(false)
+	for _, enabled := range []bool{false, true} {
+		logger.SetContentLogging(enabled)
+		t.Run(fmt.Sprintf("content logging %v", enabled), checkLoginLogs)
+	}
+}
+
+func checkLoginLogs(t *testing.T) {
 	const username = "private-name@wapro.test"
 	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-pass"), bcrypt.MinCost)
 	if err != nil {
@@ -56,6 +64,7 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 	}
 	dir := t.TempDir()
 	files := logger.New(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, EnableSQL: true})
+	sessionToken := ""
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -107,6 +116,20 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 			if rec.Code != tc.status {
 				t.Fatalf("status %d: %s", rec.Code, rec.Body)
 			}
+			if rec.Code == http.StatusOK {
+				var reply struct {
+					Data struct {
+						Token string `json:"token"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || reply.Data.Token == "" {
+					t.Fatalf("no session token in %s", rec.Body)
+				}
+				sessionToken = reply.Data.Token
+				if strings.Contains(out, sessionToken) {
+					t.Fatal("the session token was printed")
+				}
+			}
 			if strings.Contains(out, "private-name") || strings.Contains(out, "synthetic-pass") {
 				t.Fatalf("sign-in data was printed: %s", out)
 			}
@@ -125,6 +148,9 @@ func TestLoginDoesNotPrintUsername(t *testing.T) {
 	}
 	if strings.Contains(out, "private-name") || strings.Contains(out, "synthetic-pass") {
 		t.Fatalf("sign-in data was logged: %s", out)
+	}
+	if sessionToken == "" || strings.Contains(out, sessionToken) {
+		t.Fatal("the session token was logged, or the test did not sign in")
 	}
 	if !strings.Contains(out, "admin_users") {
 		t.Fatalf("the test saw no SQL log: %s", out)

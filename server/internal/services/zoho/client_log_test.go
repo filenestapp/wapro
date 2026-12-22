@@ -10,11 +10,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
-var logDir string
+var (
+	logDir string
+	dbRows = make(chan string, 100)
+)
 
 // The default logger is set up once per process, so its directory must outlive a single test.
 func TestMain(m *testing.M) {
@@ -23,7 +27,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	logDir = dir
-	logger.Initialize(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir})
+	logger.Initialize(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, EnableDB: true}).SetDBCallback(func(e logger.LogEntry) {
+		dbRows <- fmt.Sprintf("%+v", e)
+	})
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -35,7 +41,7 @@ func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
 	status := http.StatusOK
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
-		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}]}`)
+		fmt.Fprint(w, `{"data":[{"Full_Name":"private reply","session_token":"secret-1"}],"message":"rejected secret-4"}`)
 	}))
 	defer server.Close()
 	client, err := NewClient(&Config{BaseURL: server.URL, AuthToken: "secret-2"})
@@ -52,7 +58,7 @@ func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
 		status = tc.status
 		out := printed(t, func() {
 			resp, err := client.doRequest(context.Background(), http.MethodPost, server.URL+"/search?phone=private-phone",
-				map[string]string{"Full_Name": "private name", "Portal_Password": "secret-3"})
+				map[string]string{"Full_Name": "private name", "Portal_Password": "secret-3", "Portal_Username": "secret-5"})
 			if err != nil {
 				t.Error(err)
 				return
@@ -80,6 +86,16 @@ func TestCustomerDataIsPrintedOnlyWhenEnabled(t *testing.T) {
 	}
 	if strings.Contains(out, "private") || strings.Contains(out, "secret-") {
 		t.Fatalf("customer data was logged: %s", out)
+	}
+	for i := 0; i < 9; i++ { // three requests with three entries each
+		select {
+		case row := <-dbRows:
+			if strings.Contains(row, "private") || strings.Contains(row, "secret-") {
+				t.Fatalf("customer data reached the log table: %s", row)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d entries reached the log table", i)
+		}
 	}
 	for _, want := range []string{"[Zoho] Request payload", "[Zoho] Sending request", "[Zoho] Response received", `"status":200`} {
 		if !strings.Contains(out, want) {

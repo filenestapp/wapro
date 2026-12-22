@@ -34,8 +34,17 @@ type Logger interface {
 	Debug(msg string, fields ...interface{})
 }
 
+// loggableFields are the standard CRM fields. Custom fields may hold sign-in names or passwords, and
+// messages from Zoho may repeat what they reject, so neither belongs here.
+var loggableFields = map[string]bool{
+	"data": true, "id": true, "name": true, "action": true, "code": true, "status": true,
+	"First_Name": true, "Last_Name": true, "Full_Name": true, "Email": true, "Phone": true, "Mobile": true,
+	"Account_Name": true, "Contact_Name": true, "Deal_Name": true, "Amount": true, "Stage": true,
+	"Pipeline": true, "Closing_Date": true, "Created_Time": true, "Modified_Time": true,
+}
+
 // DefaultLogger writes to the server logger, which keeps diagnostic fields and drops content.
-// Customer records pass through this client. LOG_SENSITIVE_CONTENT prints them without credentials.
+// Customer records pass through this client. LOG_SENSITIVE_CONTENT prints loggableFields.
 type DefaultLogger struct{}
 
 func (l *DefaultLogger) Info(msg string, fields ...interface{}) {
@@ -114,7 +123,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		logger.PrintContent("[Zoho] Request %s: %s", method, logger.WithoutCredentials(jsonData))
+		logger.PrintContent("[Zoho] Request %s: %s", method, logger.OnlyFields(jsonData, loggableFields))
 		c.logger.Debug("Request payload", map[string]interface{}{"body": string(jsonData)})
 	}
 
@@ -150,7 +159,7 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 	}
 
 	if resp.StatusCode < 300 { // an error reply may repeat the credentials it rejects
-		logger.PrintContent("[Zoho] Response: %s", logger.WithoutCredentials(body))
+		logger.PrintContent("[Zoho] Response: %s", logger.OnlyFields(body, loggableFields))
 	}
 	c.logger.Debug("Response received", map[string]interface{}{
 		"status": resp.StatusCode,

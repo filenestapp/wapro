@@ -3,7 +3,6 @@ package logger
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sync/atomic"
 )
 
@@ -33,37 +32,42 @@ func PrintContent(format string, args ...interface{}) {
 	}
 }
 
-var credentialName = regexp.MustCompile(`(?i)token|secret|passw|pwd|auth|api.?key|credential|cookie|session|otp|pin$|verif`)
-
-// WithoutCredentials prepares a JSON body for PrintContent: the value of every field that is named
-// like a credential is masked. A body that is not JSON is only described, as nothing can be told
-// apart in it.
-func WithoutCredentials(body []byte) string {
+// OnlyFields prepares a JSON body for PrintContent. It keeps the listed fields, which must be free of
+// credentials, and leaves out everything else, including text that a remote service composed. The
+// same list applies inside listed objects and arrays.
+func OnlyFields(body []byte, fields map[string]bool) string {
 	var value interface{}
 	if err := json.Unmarshal(body, &value); err != nil {
 		return SummarizeBody(body, false).String()
 	}
-	masked, err := json.Marshal(maskCredentials(value))
+	kept, err := json.Marshal(keepFields(value, fields))
 	if err != nil {
 		return SummarizeBody(body, false).String()
 	}
-	return string(masked)
+	return string(kept)
 }
 
-func maskCredentials(value interface{}) interface{} {
+func keepFields(value interface{}, fields map[string]bool) interface{} {
 	switch v := value.(type) {
 	case map[string]interface{}:
+		out := map[string]interface{}{}
 		for name, item := range v {
-			if credentialName.MatchString(name) {
-				v[name] = "[hidden]"
-			} else {
-				v[name] = maskCredentials(item)
+			if !fields[name] {
+				continue
 			}
+			switch item.(type) {
+			case map[string]interface{}, []interface{}:
+				item = keepFields(item, fields)
+			}
+			out[name] = item
 		}
+		return out
 	case []interface{}:
-		for i, item := range v {
-			v[i] = maskCredentials(item)
+		out := make([]interface{}, 0, len(v))
+		for _, item := range v {
+			out = append(out, keepFields(item, fields))
 		}
+		return out
 	}
-	return value
+	return "[hidden]" // a bare value has no name that could be listed
 }
