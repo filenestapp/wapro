@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -29,54 +30,74 @@ func TestCommandKeepsSchemaMySQL(t *testing.T) {
 		query("", "CREATE DATABASE "+name+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
 		t.Cleanup(func() { query("", "DROP DATABASE "+name) })
 	}
+	autoIncrement := regexp.MustCompile(` AUTO_INCREMENT=\d+`)
+	schema := func(database string) string {
+		var all strings.Builder
+		for _, table := range strings.Fields(query(database, "SHOW TABLES")) {
+			all.WriteString(query(database, "SHOW CREATE TABLE `"+table+"`"))
+		}
+		return autoIncrement.ReplaceAllString(all.String(), "")
+	}
 	files, err := filepath.Glob("../../migrations/*.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no SQL migrations found: %v", err)
 	}
-	for _, file := range files {
-		sql, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		query(existing, string(sql))
-	}
-
 	dir := t.TempDir()
+
+	// The runner connects over TCP, which the test server does not offer. This mysql sends it to the socket.
+	client, err := exec.LookPath("mysql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := "#!/bin/sh\nexec '" + client + "' --no-defaults --no-login-paths \"$@\" --protocol=SOCKET --socket='" + socket + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "mysql"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	migrate := func() string {
+		t.Helper()
+		cmd := exec.Command("bash", "../../scripts/run-migrations.sh")
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "DATABASE_DSN=root:@tcp(localhost:3306)/"+existing)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run-migrations.sh: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if got := strings.Count(migrate(), "apply "); got != len(files) {
+		t.Fatalf("the first run applied %d of %d files", got, len(files))
+	}
+	before := schema(existing)
+	if out := migrate(); strings.Contains(out, "apply ") || strings.Count(out, "skip ") != len(files) {
+		t.Errorf("the second run did not skip every file:\n%s", out)
+	}
+	query(existing, "INSERT INTO tenants (external_id, code, name) VALUES ('kept', 'kept', 'Kept')")
+	rows := query(existing, "SELECT * FROM tenants")
+
 	binary := filepath.Join(dir, "migrate")
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	run := func(database, action string) (string, error) {
-		cmd := exec.Command(binary, "-action="+action)
+	run := func(server, database string, args ...string) (string, error) {
+		cmd := exec.Command(binary, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "DATABASE_DSN=root@unix("+socket+")/"+database+"?charset=utf8mb4&parseTime=True",
+		cmd.Env = append(os.Environ(), "DATABASE_DSN=root@unix("+server+")/"+database+"?charset=utf8mb4&parseTime=True",
 			"LOG_DIR="+dir, "ADMIN_INITIAL_PASSWORD=synthetic-pass-1")
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	schema := func(database string) string {
-		return query(database, `
-SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION;
-SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME FROM information_schema.STATISTICS
-WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;
-SELECT TABLE_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME, DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
-WHERE CONSTRAINT_SCHEMA = DATABASE() ORDER BY TABLE_NAME, CONSTRAINT_NAME;`)
-	}
-
-	before := schema(existing)
 	if !strings.Contains(before, "uq_tenant_public_configs_tenant_id") {
 		t.Fatal("the SQL files did not create the expected schema")
 	}
-	for _, database := range []string{empty, existing} {
-		for _, action := range []string{"migrate", "migrate", "init", "reset"} {
-			if out, err := run(database, action); err == nil || !strings.Contains(out, "run-migrations.sh") {
-				t.Errorf("%s on %s was not refused: %v\n%s", action, database, err, out)
+	// The missing socket proves that the refusal comes before any connection.
+	for _, target := range [][2]string{{socket, empty}, {socket, existing}, {socket + ".missing", empty}} {
+		for _, args := range [][]string{nil, {"-action=migrate"}, {"-action=migrate"}, {"-action=init"}, {"-action=reset", "-force"}} {
+			if out, err := run(target[0], target[1], args...); err == nil || !strings.Contains(out, "run-migrations.sh") {
+				t.Errorf("%v on %v was not refused: %v\n%s", args, target, err, out)
 			}
 		}
 	}
 	for _, action := range []string{"validate", "create-admin", "create-admin"} {
-		if out, err := run(existing, action); err != nil {
+		if out, err := run(socket, existing, "-action="+action); err != nil {
 			t.Errorf("%s: %v\n%s", action, err, out)
 		}
 	}
@@ -86,7 +107,7 @@ WHERE CONSTRAINT_SCHEMA = DATABASE() ORDER BY TABLE_NAME, CONSTRAINT_NAME;`)
 	if schema(empty) != "" {
 		t.Error("the command created tables in an empty database")
 	}
-	if schema(existing) != before {
-		t.Error("the command changed the schema")
+	if schema(existing) != before || query(existing, "SELECT * FROM tenants") != rows {
+		t.Error("the schema or the tenant row changed")
 	}
 }

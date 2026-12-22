@@ -1,5 +1,7 @@
 # AI Entity Migration Summary
 
+> Historical record. Its migration steps no longer apply. See `migrations/README.md`.
+
 ## Overview
 
 Completed migration of AI entity tables from JSON payload structure to expanded field structure for better performance, type safety, and queryability.

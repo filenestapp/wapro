@@ -14,10 +14,12 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
 
 ## Getting Started
 
-1. Ensure a MySQL instance is available and update `DATABASE_DSN` in the environment.
-2. Copy `.env.example` to `.env` and adjust values.
-3. Run `go mod tidy` and `go run ./...` (requires Go 1.21).
-4. Issue requests with the tenant header, e.g. `curl -H "X-Tenant-ID: demo" http://localhost:8080/api/contacts`.
+1. Create an empty MySQL database.
+2. Copy `.env.example` to `.env` and adjust values, including `DATABASE_DSN`.
+3. Create the tables: `scripts/run-migrations.sh --env-file .env`.
+4. Create the first platform administrator: set `ADMIN_INITIAL_PASSWORD`, run `go run ./cmd/migrate -action=create-admin`, then remove the password.
+5. Run `go run .`.
+6. Issue requests with the tenant header, e.g. `curl -H "X-Tenant-ID: demo" http://localhost:8080/api/contacts`.
 
 ## Environment Variables
 

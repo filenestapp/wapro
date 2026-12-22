@@ -15,6 +15,8 @@ func main() {
 	var (
 		action = flag.String("action", "", "Action to perform: create-admin, seed, clear-seed, validate")
 	)
+	// Old instructions run -action=reset -force. Without this flag they end in a usage error.
+	flag.Bool("force", false, "Ignored")
 	flag.Parse()
 
 	if err := checkAction(*action); err != nil {

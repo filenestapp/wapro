@@ -1,5 +1,7 @@
 # 快速部署指南
 
+> 部署脚本现在位于仓库的 `deployment` 目录，用法见 `../deployment/README.md`。本文提到的 `./deploy.sh`、`./scripts/deploy-helper.sh`、`./scripts/setup-server.sh` 和 `make deploy-*` 在 `server` 目录下已不可用。
+
 ## 一、首次部署
 
 ### 1. 准备工作
@@ -27,17 +29,25 @@ nano deploy.config
 # - 配置防火墙（可选）
 ```
 
-### 3. 首次部署
+### 3. 初始化数据库
+
+在能连接 MySQL 的电脑上，进入代码仓库的 `server` 目录执行。数据库本身要先建好（可以是空库）。
 
 ```bash
-# 方式一：使用交互式菜单
-./scripts/deploy-helper.sh
+# 建表
+DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh
 
-# 方式二：直接部署
-./deploy.sh -h user@your-server.com -d /opt/wa-plus-server -b -r
+# 创建首个平台管理员，要在客户可以注册之前完成（密码为 12 到 72 位字母、数字、- 或 _）
+read -rs ADMIN_INITIAL_PASSWORD && export ADMIN_INITIAL_PASSWORD
+DATABASE_DSN='user:pass@tcp(host:3306)/dbname?charset=utf8mb4&parseTime=True' go run ./cmd/migrate -action=create-admin
+unset ADMIN_INITIAL_PASSWORD
+```
 
-# 方式三：使用 Makefile
-make deploy-prod
+### 4. 首次部署
+
+```bash
+cd ../deployment
+./deploy.sh server -h user@your-server.com -d /opt/wa-plus-server -b -r
 ```
 
 ## 二、日常部署
@@ -206,10 +216,12 @@ sudo nano .env
 # 编辑数据库、JWT 等配置
 exit
 
-# 4. 执行部署
-./deploy.sh -h deploy@production.example.com -d /opt/wa-plus-server -b -r
+# 4. 建表并创建首个平台管理员：见“一、首次部署”的第 3 步
 
-# 5. 验证部署
+# 5. 执行部署（在仓库的 deployment 目录）
+./deploy.sh server -h deploy@production.example.com -d /opt/wa-plus-server -b -r
+
+# 6. 验证部署
 ssh deploy@production.example.com "sudo systemctl status wa-plus-server"
 ssh deploy@production.example.com "curl http://localhost:8080/health"
 ```

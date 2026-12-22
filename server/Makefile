@@ -55,7 +55,7 @@ build-linux-arm64:
 build-all: build build-linux migrate-linux
 	@echo "All builds completed in $(BUILD_DIR)/"
 
-# Alias for build-linux (migrate to Linux)
+# Database tool (cmd/migrate). It does not change the schema
 migrate-linux:
 	@echo "Building for Linux (amd64)..."
 	@mkdir -p $(BUILD_DIR)

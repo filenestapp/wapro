@@ -216,13 +216,18 @@ type Log struct {
 
 ## Database Management
 
-The schema comes only from the SQL files in `migrations`. This command creates a new database's
-tables and updates an existing one. Back up first. See [migrations/README.md](migrations/README.md).
+The schema comes only from the SQL files in `migrations`. This command applies
+the files that are not recorded yet, on an empty or an existing database. Back up first. See [migrations/README.md](migrations/README.md).
 
 ```bash
 scripts/run-migrations.sh --env-file .env --dry-run
 scripts/run-migrations.sh --env-file .env
 ```
+
+It does not repair a schema that was changed in another way, because it skips recorded files. Earlier
+versions of `cmd/migrate` could cause this: they dropped `uq_tenant_public_configs_tenant_id`, among other
+changes. If that command was ever run on a database, compare its schema with one made from the SQL files
+and plan the repair separately.
 
 ### CLI Tool
 
@@ -230,11 +235,12 @@ scripts/run-migrations.sh --env-file .env
 # Create the first platform administrator from ADMIN_INITIAL_PASSWORD
 go run ./cmd/migrate -action=create-admin
 
-# Check that the main tables exist
+# Check only that the main tables exist, not their columns or indexes
 go run ./cmd/migrate -action=validate
 ```
 
-The `seed` and `clear-seed` actions for sample data currently stop with an SQL syntax error on MySQL.
+Do not use the `seed` and `clear-seed` actions on a database with customer data. Both stop with an SQL
+error on MySQL after part of their work is done, and `clear-seed` deletes rows of every customer.
 
 ## Indexes and Performance
 
