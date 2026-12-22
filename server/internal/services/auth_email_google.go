@@ -259,6 +259,7 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 			} else if taken {
 				return nil, ErrEmailExists
 			}
+			var proof *repositories.CodeRef
 			if !identity.EmailOwnershipCurrent() {
 				// Google cannot vouch for current ownership of this address, so require the same
 				// mailbox proof as email registration before creating an account with it.
@@ -268,9 +269,11 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 				if s.emailCodes == nil {
 					return nil, ErrEmailCodeUnavailable
 				}
-				if err := s.emailCodes.Verify(ctx, identity.Email, models.EmailCodePurposeRegister, emailCode); err != nil {
+				ref, err := s.emailCodes.Check(ctx, identity.Email, models.EmailCodePurposeRegister, emailCode)
+				if err != nil {
 					return nil, err
 				}
+				proof = &ref
 			}
 			sub := identity.Subject
 			if locale == "" {
@@ -286,6 +289,7 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 				WorkspaceName: workspaceName,
 				Locale:        locale,
 				EmailVerified: true,
+				Proof:         proof,
 				GoogleSub:     &sub,
 				ProfileImage:  identity.Picture,
 			})

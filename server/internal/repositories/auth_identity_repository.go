@@ -121,9 +121,10 @@ type AuthIdentityRepository interface {
 	// On success it returns the user as committed by the link transaction.
 	LinkGoogle(ctx context.Context, link GoogleLink) (*models.User, error)
 	TouchLastLogin(ctx context.Context, userID uint, at time.Time) error
-	// CreateOwnerIdentities inserts a new workspace's admin (when not nil) and owner user in one
-	// transaction, so a concurrent password reset sees both identities or neither.
-	CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error
+	// CreateWorkspace stores a new workspace in one transaction: all of it or nothing. A concurrent
+	// password reset sees both identities or neither. ErrCodeNotConsumable, ErrCodeExpired and
+	// ErrEmailInUse leave the code unused.
+	CreateWorkspace(ctx context.Context, w NewWorkspace) error
 	// CreateAdminSessionFor inserts an admin session for a sign-in. In one transaction it locks
 	// the workspace user and the admin and inserts only if the user is still active, uses email in
 	// tenantID at the grant's credential version (and is linked to the grant's Google subject,
@@ -154,6 +155,15 @@ type AuthIdentityRepository interface {
 	// AttachEmailTaken reports whether a user or an admin identity other than exceptAdminID uses
 	// email under database comparison rules. Zero excludes no admin at signup.
 	AttachEmailTaken(ctx context.Context, email string, exceptAdminID uint) (bool, error)
+}
+
+// NewWorkspace is a signup. CreateWorkspace fills in the IDs that connect the rows.
+type NewWorkspace struct {
+	Proof        *CodeRef // the email code to use up, if the signup needs one
+	Tenant       *models.Tenant
+	Owner        *models.User
+	Admin        *models.AdminUser    // optional
+	Subscription *models.Subscription // optional
 }
 
 // AttachBinder is who binds the account email: an extension user (UserID) or an Admin Portal admin
@@ -729,49 +739,53 @@ func (r *authIdentityRepository) LinkGoogle(ctx context.Context, link GoogleLink
 	return &linked, nil
 }
 
-func (r *authIdentityRepository) CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
-	var keys []string
-	if owner.Email != "" {
-		keys = []string{mailboxLockKey(owner.Email)}
-	}
-	return r.mailboxTransaction(ctx, keys, func(tx *gorm.DB) error {
+func (r *authIdentityRepository) CreateWorkspace(ctx context.Context, w NewWorkspace) error {
+	owner := w.Owner
+	return r.mailboxTransaction(ctx, []string{mailboxLockKey(owner.Email)}, func(tx *gorm.DB) error {
 		// A rolled-back attempt may have assigned IDs.
-		owner.ID = 0
-		if admin != nil {
-			admin.ID = 0
-		}
-		if owner.Email != "" {
-			emailScope, err := mailboxEmailScope(tx, "users", owner.Email)
-			if err != nil {
-				return err
-			}
-			users, err := lockMailboxRows[models.User](tx, emailScope)
-			if err != nil {
-				return err
-			}
-			if len(users) != 0 {
-				return ErrEmailInUse
-			}
-		}
-		var tenant models.Tenant
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", owner.TenantID).Take(&tenant).Error; err != nil {
+		w.Tenant.ID, w.Tenant.AdminUserID, owner.ID = 0, nil, 0
+		emailScope, err := mailboxEmailScope(tx, "users", owner.Email)
+		if err != nil {
 			return err
 		}
-		if owner.Email != "" {
-			admins, err := lockMailboxRows[models.AdminUser](tx, mailboxAdminScopes(owner.Email, 0)...)
-			if err != nil {
+		users, err := lockMailboxRows[models.User](tx, emailScope)
+		if err != nil {
+			return err
+		}
+		if len(users) != 0 {
+			return ErrEmailInUse
+		}
+		admins, err := lockMailboxRows[models.AdminUser](tx, mailboxAdminScopes(owner.Email, 0)...)
+		if err != nil {
+			return err
+		}
+		if len(admins) != 0 {
+			return ErrEmailInUse
+		}
+		if w.Proof != nil {
+			if err := consumeLockedCode(tx, *w.Proof); err != nil {
 				return err
 			}
-			if len(admins) != 0 {
-				return ErrEmailInUse
-			}
 		}
+		if err := tx.Create(w.Tenant).Error; err != nil {
+			return err
+		}
+		owner.TenantID = w.Tenant.ID
 		if err := tx.Create(owner).Error; err != nil {
 			return err
 		}
-		if admin != nil {
-			return tx.Create(admin).Error
+		if w.Admin != nil {
+			w.Admin.ID, w.Admin.TenantID = 0, &w.Tenant.ID
+			if err := tx.Create(w.Admin).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(w.Tenant).Update("admin_user_id", w.Admin.ID).Error; err != nil {
+				return err
+			}
+		}
+		if w.Subscription != nil {
+			w.Subscription.ID, w.Subscription.TenantID = 0, w.Tenant.ID
+			return tx.Create(w.Subscription).Error
 		}
 		return nil
 	})

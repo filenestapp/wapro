@@ -278,12 +278,22 @@ func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repos
 	return false, nil
 }
 
-func (r *memIdentityRepo) CreateOwnerIdentities(ctx context.Context, admin *models.AdminUser, owner *models.User) error {
-	if admin != nil {
-		admin.ID = uint(100 + len(r.admins))
-		r.admins = append(r.admins, admin)
+func (r *memIdentityRepo) CreateWorkspace(ctx context.Context, w repositories.NewWorkspace) error {
+	if w.Proof != nil {
+		if ok, err := r.ConsumeCode(ctx, *w.Proof); err != nil || !ok {
+			return errors.Join(err, repositories.ErrCodeNotConsumable)
+		}
 	}
-	return r.users.Create(ctx, owner)
+	if err := r.tenants.Create(ctx, w.Tenant); err != nil {
+		return err
+	}
+	w.Owner.TenantID = w.Tenant.ID
+	if w.Admin != nil {
+		w.Admin.ID, w.Admin.TenantID = uint(100+len(r.admins)), &w.Tenant.ID
+		w.Tenant.AdminUserID = &w.Admin.ID
+		r.admins = append(r.admins, w.Admin)
+	}
+	return r.users.Create(ctx, w.Owner)
 }
 
 func (r *memIdentityRepo) TouchLastLogin(ctx context.Context, userID uint, at time.Time) error {

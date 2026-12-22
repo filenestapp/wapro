@@ -105,6 +105,8 @@ type BillingService interface {
 	SeedDefaultPlans(ctx context.Context) error
 	ListPlans(ctx context.Context) ([]PlanDTO, error)
 	EnsureTenantSubscription(ctx context.Context, tenantID uint, startTrial bool) (*models.Subscription, error)
+	// NewSubscription builds the first subscription of a workspace without storing it.
+	NewSubscription(ctx context.Context, startTrial bool) *models.Subscription
 	GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error)
 	CheckFeature(ctx context.Context, tenantID uint, featureKey string) error
 	ConsumeAICredits(ctx context.Context, tenantID, userID uint, feature string, credits int) (remaining int, limit int, err error)
@@ -208,7 +210,15 @@ func (s *billingService) EnsureTenantSubscription(ctx context.Context, tenantID 
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
+	sub := s.NewSubscription(ctx, startTrial)
+	sub.TenantID = tenantID
+	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
 
+func (s *billingService) NewSubscription(ctx context.Context, startTrial bool) *models.Subscription {
 	now := s.nowFn()
 	trialDays := 14
 	if s.cfg != nil && s.cfg.Billing.DefaultTrialDays >= 0 {
@@ -226,8 +236,7 @@ func (s *billingService) EnsureTenantSubscription(ctx context.Context, tenantID 
 	}
 
 	plan := s.findPlanOrDefault(ctx, targetCode)
-	sub := &models.Subscription{
-		TenantID:           tenantID,
+	return &models.Subscription{
 		PlanID:             plan.ID,
 		PlanCode:           plan.Code,
 		Status:             status,
@@ -238,10 +247,6 @@ func (s *billingService) EnsureTenantSubscription(ctx context.Context, tenantID 
 		CurrentPeriodStart: &now,
 		TrialEndsAt:        trialEndsAt,
 	}
-	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {
-		return nil, err
-	}
-	return sub, nil
 }
 
 func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {

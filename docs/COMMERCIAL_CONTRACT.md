@@ -112,7 +112,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
    - Request: `{ "email": "...", "password": "<>=8 chars>", "displayName": "...", "workspaceName": "...", "locale": "en", "code": "123456" }`
    - `code` is a `register` code from `POST /api/auth/email/send-code`. It is required when the server runs with `AUTH_EMAIL_CODE_REQUIRED=true`; until then it is ignored and the account is created with `emailVerified=false`. Clients MUST send it.
    - An existing workspace user reserves the address even when inactive. This includes addresses equivalent under the database email collation or the password-login comparison. An existing admin email or username also reserves the address. Return the generic numeric `409` before consuming a registration code. This rule also applies to `POST /admin/register`.
-   - Errors: `409` email already registered, `400` weak password, `400 PASSWORD_TOO_LONG`, `400 EMAIL_TOO_LONG`, `400 NAME_TOO_LONG`; §4.1.1 code errors. Input is validated and the code checked before the password is hashed; the code is consumed only after every check passes, so a rejected request does not use it up. (A failure while creating the workspace after that point needs a new code.)
+   - Errors: `409` email already registered, `400` weak password, `400 PASSWORD_TOO_LONG`, `400 EMAIL_TOO_LONG`, `400 NAME_TOO_LONG`; §4.1.1 code errors. Input is validated and the code checked before the password is hashed; the code is consumed only after every check passes, so a rejected request does not use it up. The workspace, its accounts and its trial are created together with the use of the code. If that fails, nothing is created and the same code still works until it expires. If only a later step fails, the account exists and the user signs in.
    - Response `data`:
      ```json
      {
@@ -206,7 +206,7 @@ The auth errors in the table below use a string `code`. Other errors named in §
 | `400` | `EMAIL_TOO_LONG` | Email longer than 191 characters |
 | `400` | `NAME_TOO_LONG` | Display or workspace name longer than 255 characters |
 | `400` | `INVALID_PURPOSE` | `purpose` is not `register` or `reset_password` (`verify_email` codes come only from §4.1 item 10) |
-| `503` | `EMAIL_CODE_UNAVAILABLE` | No mail transport: `RESEND_API_KEY` is unset (outside production, `MAIL_LOG_ONLY=true` logs codes instead) |
+| `503` | `EMAIL_CODE_UNAVAILABLE` | No mail transport: `RESEND_API_KEY` is unset (outside production, `MAIL_LOG_ONLY=true` logs codes instead). Also temporary, when delivery is busy or the server is stopping: no code is stored and an earlier code still works |
 | `401` | `GOOGLE_TOKEN_INVALID` | Google token or code exchange failed verification |
 | `401` | `GOOGLE_EMAIL_UNVERIFIED` | Google account email is not verified |
 | `409` | `GOOGLE_ACCOUNT_CONFLICT` | The email or Google identity conflicts with an existing account link |
