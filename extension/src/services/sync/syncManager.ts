@@ -507,7 +507,7 @@ class SyncManager {
 
   private async syncCampaigns() {
     try {
-      await campaignSyncManager.performSync({
+      const result = await campaignSyncManager.performSync({
         onProgress: (progress) => {
           this.reportProgress({
             phase: 'syncing_campaigns',
@@ -517,6 +517,13 @@ class SyncManager {
           });
         }
       });
+      if (result?.status !== 'succeeded') {
+        throw new Error(
+          result?.status === 'skipped'
+            ? 'Campaign sync is already in progress'
+            : 'Campaign sync failed'
+        );
+      }
     } catch (error) {
       debugLogger.error('营销活动同步失败:', error);
       throw error;

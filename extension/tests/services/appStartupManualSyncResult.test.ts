@@ -1,0 +1,337 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  isCloudSyncEnabled: vi.fn(),
+  syncUserSettings: vi.fn(),
+}));
+
+vi.mock('../../src/services/syncTimeManager', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/syncTimeManager')>();
+  return {
+    ...actual,
+    isCloudSyncEnabled: mocks.isCloudSyncEnabled,
+  };
+});
+
+vi.mock('../../src/services/sync/settingsSyncManager', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/sync/settingsSyncManager')>();
+  return {
+    ...actual,
+    syncUserSettings: mocks.syncUserSettings,
+  };
+});
+
+import { appStartupManager, type SyncModuleKey } from '../../src/services/appStartupManager';
+import { authService } from '../../src/services/authService';
+import { billingService } from '../../src/services/billingService';
+import { contactSyncManager } from '../../src/services/sync/contactSyncManager';
+import { messageSyncManager } from '../../src/services/sync/messageSyncManager';
+import { todoSyncManager } from '../../src/services/sync/todoSyncManager';
+import { knowledgeSyncManager } from '../../src/services/sync/knowledgeSyncManager';
+import { campaignSyncManager } from '../../src/services/sync/campaignSyncManager';
+import { timeBasedReplySyncManager } from '../../src/services/sync/timeBasedReplySyncManager';
+import { actionSyncManager } from '../../src/services/sync/actionSyncManager';
+import { customTagSyncManager } from '../../src/services/sync/customTagSyncManager';
+import { aiPromptSyncManager } from '../../src/services/sync/aiPromptSyncManager';
+import { aiAnalysisReportSyncManager } from '../../src/services/sync/aiAnalysisReportSyncManager';
+import { mediaSyncManager } from '../../src/services/sync/mediaSyncManager';
+import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
+import { callLogSyncManager } from '../../src/services/sync/callLogSyncManager';
+import { pluginSyncManager } from '../../src/services/sync/pluginSyncManager';
+import workflowSchedulerService from '../../src/services/workflowSchedulerService';
+
+const manager = appStartupManager as any;
+
+const ALL_MODULES: SyncModuleKey[] = [
+  'contacts',
+  'messages',
+  'todos',
+  'knowledge',
+  'campaigns',
+  'timeBasedReplies',
+  'actions',
+  'customTags',
+  'aiPrompts',
+  'aiAnalysisReports',
+  'media',
+  'chatList',
+  'callLogs',
+  'plugins',
+  'settings',
+];
+
+function stubAllModuleSyncs(status: 'succeeded' | 'failed' | 'skipped' = 'succeeded') {
+  const result = { status };
+  const spies = {
+    contacts: vi.spyOn(contactSyncManager, 'syncAll').mockResolvedValue(result),
+    messages: vi.spyOn(messageSyncManager, 'syncAll').mockResolvedValue(result),
+    todos: vi.spyOn(todoSyncManager, 'syncAll').mockResolvedValue(result),
+    knowledge: vi.spyOn(knowledgeSyncManager, 'syncAll').mockResolvedValue(result),
+    campaigns: vi.spyOn(campaignSyncManager, 'syncAll').mockResolvedValue({
+      status,
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+      errors: status === 'failed' ? ['campaign error'] : [],
+    }),
+    timeBasedReplies: vi.spyOn(timeBasedReplySyncManager, 'syncAll').mockResolvedValue({
+      status,
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+      errors: status === 'failed' ? ['reply error'] : [],
+    }),
+    actions: vi.spyOn(actionSyncManager, 'syncAll').mockResolvedValue(result),
+    customTags: vi.spyOn(customTagSyncManager, 'syncAll').mockResolvedValue(result),
+    aiPrompts: vi.spyOn(aiPromptSyncManager, 'syncAll').mockResolvedValue(result),
+    aiAnalysisReports: vi.spyOn(aiAnalysisReportSyncManager, 'syncAll').mockResolvedValue(result),
+    media: vi.spyOn(mediaSyncManager, 'syncAll').mockResolvedValue(result),
+    chatList: vi.spyOn(chatListSyncManager, 'syncAll').mockResolvedValue(result),
+    callLogs: vi.spyOn(callLogSyncManager, 'syncRecentFromDevice').mockResolvedValue(result),
+    plugins: vi.spyOn(pluginSyncManager, 'syncAll').mockResolvedValue(result),
+    settings: mocks.syncUserSettings.mockImplementation(async () => {
+      if (status === 'failed') {
+        throw new Error('settings failed');
+      }
+      return { status, uploaded: 0, downloaded: 0, conflicts: 0 };
+    }),
+  };
+  return spies;
+}
+
+describe('appStartupManager manual and automatic sync results', () => {
+  let authenticated = true;
+  let sessionGeneration = 1;
+
+  beforeEach(() => {
+    authenticated = true;
+    sessionGeneration = 1;
+    vi.clearAllMocks();
+    manager.cleanupStartupListeners();
+    manager.sessionChangedSinceStartup = false;
+    manager.state = {
+      isInitialized: true,
+      authStatus: 'online',
+      syncStatus: 'idle',
+      permissionsStatus: 'active',
+      networkStatus: 'online',
+    };
+    mocks.isCloudSyncEnabled.mockResolvedValue(true);
+    vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => authenticated);
+    vi.spyOn(authService, 'getSessionGeneration').mockImplementation(() => sessionGeneration);
+    vi.spyOn(chatListSyncManager, 'startInterval').mockImplementation(() => {});
+    vi.spyOn(chatListSyncManager, 'stopInterval').mockImplementation(() => {});
+    vi.spyOn(callLogSyncManager, 'startInterval').mockImplementation(() => {});
+    vi.spyOn(callLogSyncManager, 'stopInterval').mockImplementation(() => {});
+    vi.spyOn(callLogSyncManager, 'setDeviceLogFetcher').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    manager.cleanupStartupListeners();
+    vi.restoreAllMocks();
+  });
+
+  it('reports all succeeded when every module succeeds and keeps triggerSync returning true', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('succeeded');
+    expect(result.failedModules).toEqual([]);
+    expect(result.skippedModules).toEqual([]);
+    expect(result.succeededModules).toEqual(ALL_MODULES);
+    expect(ALL_MODULES).toHaveLength(15);
+    for (const moduleKey of ALL_MODULES) {
+      expect(spies[moduleKey], `${moduleKey} sync should be called once`).toHaveBeenCalledTimes(1);
+    }
+    expect(appStartupManager.getState().syncStatus).toBe('completed');
+    expect(chatListSyncManager.startInterval).toHaveBeenCalledTimes(1);
+    expect(callLogSyncManager.startInterval).toHaveBeenCalledTimes(1);
+
+    await expect(appStartupManager.triggerSync()).resolves.toBe(true);
+  });
+
+  it('treats an unrecognised or undefined module sync result as failed', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.messages.mockResolvedValue(undefined as any);
+    spies.plugins.mockResolvedValue({ status: 'unknown' } as any);
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('partial');
+    expect(result.failedModules).toEqual(['messages', 'plugins']);
+    expect(result.skippedModules).toEqual([]);
+    expect(result.succeededModules).not.toContain('messages');
+    expect(result.succeededModules).not.toContain('plugins');
+    expect(appStartupManager.getState().syncStatus).toBe('failed');
+  });
+
+  it('reports partial outcome when one module fails while finishing all other modules', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.campaigns.mockResolvedValue({
+      status: 'failed',
+      uploaded: 0,
+      downloaded: 0,
+      conflicts: 0,
+      errors: ['remote failed'],
+    });
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('partial');
+    expect(result.failedModules).toEqual(['campaigns']);
+    expect(result.skippedModules).toEqual([]);
+    expect(result.succeededModules).toHaveLength(ALL_MODULES.length - 1);
+    expect(appStartupManager.getState().syncStatus).toBe('failed');
+    expect(spies.messages).toHaveBeenCalledTimes(1);
+    expect(spies.plugins).toHaveBeenCalledTimes(1);
+    expect(mocks.syncUserSettings).toHaveBeenCalledTimes(1);
+
+    // Other callers of triggerSync() still see that a sync ran.
+    await expect(appStartupManager.triggerSync()).resolves.toBe(true);
+  });
+
+  it('still runs remaining modules when contacts fails', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.contacts.mockResolvedValue({ status: 'failed' });
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('partial');
+    expect(result.failedModules).toEqual(['contacts']);
+    expect(spies.messages).toHaveBeenCalledTimes(1);
+    expect(spies.chatList).toHaveBeenCalledTimes(1);
+    expect(spies.callLogs).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports failed outcome when every module fails', async () => {
+    stubAllModuleSyncs('failed');
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('failed');
+    expect(result.succeededModules).toEqual([]);
+    expect(result.failedModules).toEqual(ALL_MODULES);
+    expect(appStartupManager.getState().syncStatus).toBe('failed');
+  });
+
+  it('does not count a skipped module as a success', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.chatList.mockResolvedValue({ status: 'skipped' });
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('partial');
+    expect(result.failedModules).toEqual([]);
+    expect(result.skippedModules).toEqual(['chatList']);
+    expect(result.succeededModules).not.toContain('chatList');
+    expect(appStartupManager.getState().syncStatus).toBe('failed');
+  });
+
+  it('treats all skipped modules as failed rather than succeeded', async () => {
+    stubAllModuleSyncs('skipped');
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(true);
+    expect(result.outcome).toBe('failed');
+    expect(result.succeededModules).toEqual([]);
+    expect(result.skippedModules).toEqual(ALL_MODULES);
+    expect(appStartupManager.getState().syncStatus).toBe('failed');
+  });
+
+  it('reports not_run with sessionChanged when session already changed since startup', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    manager.sessionChangedSinceStartup = true;
+
+    const result = await appStartupManager.triggerSyncWithResult();
+
+    expect(result.ran).toBe(false);
+    expect(result.outcome).toBe('not_run');
+    expect(result.sessionChanged).toBe(true);
+    expect(result.modules).toEqual([]);
+    expect(result.succeededModules).toEqual([]);
+    expect(result.failedModules).toEqual([]);
+    expect(result.skippedModules).toEqual([]);
+    expect(spies.contacts).not.toHaveBeenCalled();
+    expect(mocks.isCloudSyncEnabled).not.toHaveBeenCalled();
+    expect(chatListSyncManager.startInterval).not.toHaveBeenCalled();
+    expect(callLogSyncManager.startInterval).not.toHaveBeenCalled();
+  });
+
+  it('stops before parallel modules and reports not_run when session changes during contact sync', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.contacts.mockImplementation(async () => {
+      sessionGeneration += 1;
+      authenticated = false;
+      return { status: 'succeeded' };
+    });
+
+    const result = await appStartupManager.triggerSyncWithResult(1);
+
+    expect(result.ran).toBe(false);
+    expect(result.outcome).toBe('not_run');
+    expect(result.sessionChanged).toBe(true);
+    expect(spies.messages).not.toHaveBeenCalled();
+    expect(spies.campaigns).not.toHaveBeenCalled();
+    expect(chatListSyncManager.startInterval).not.toHaveBeenCalled();
+    expect(callLogSyncManager.startInterval).not.toHaveBeenCalled();
+    expect(appStartupManager.getState().syncStatus).toBe('idle');
+  });
+
+  it('reports not_run and skips restarting intervals when session changes during parallel sync', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.messages.mockImplementation(async () => {
+      sessionGeneration += 1;
+      return { status: 'succeeded' };
+    });
+
+    const result = await appStartupManager.triggerSyncWithResult(1);
+
+    expect(result.ran).toBe(false);
+    expect(result.outcome).toBe('not_run');
+    expect(result.sessionChanged).toBe(true);
+    expect(chatListSyncManager.startInterval).not.toHaveBeenCalled();
+    expect(callLogSyncManager.startInterval).not.toHaveBeenCalled();
+    expect(appStartupManager.getState().syncStatus).toBe('idle');
+
+    // triggerSync boolean remains false on session change during sync
+    sessionGeneration = 2;
+    spies.messages.mockImplementationOnce(async () => {
+      sessionGeneration += 1;
+      return { status: 'succeeded' };
+    });
+    await expect(appStartupManager.triggerSync(2)).resolves.toBe(false);
+  });
+
+  it('automatic online initialization finishes remaining modules after one fails', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    spies.todos.mockRejectedValue(new Error('todos unavailable'));
+    vi.spyOn(manager, 'syncPublicConfig').mockResolvedValue(true);
+    vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
+    vi.spyOn(manager, 'startPermissionsMonitoring').mockImplementation(() => {});
+    vi.spyOn(manager, 'startNetworkMonitoring').mockImplementation(() => {});
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
+    vi.spyOn(workflowSchedulerService, 'start').mockResolvedValue(undefined);
+
+    await expect(manager.handleOnlineInitialization()).resolves.toBeUndefined();
+
+    expect(spies.contacts).toHaveBeenCalledTimes(1);
+    expect(spies.todos).toHaveBeenCalledTimes(1);
+    expect(spies.knowledge).toHaveBeenCalledTimes(1);
+    expect(spies.plugins).toHaveBeenCalledTimes(1);
+    expect(mocks.syncUserSettings).toHaveBeenCalledTimes(1);
+    expect(chatListSyncManager.startInterval).toHaveBeenCalledTimes(1);
+    expect(callLogSyncManager.startInterval).toHaveBeenCalledTimes(1);
+
+    const lastResult = appStartupManager.getLastSyncResult();
+    expect(lastResult?.outcome).toBe('partial');
+    expect(lastResult?.failedModules).toEqual(['todos']);
+  });
+});

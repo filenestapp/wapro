@@ -7,6 +7,7 @@ import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
 import { settingService } from '../settingService';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
 const CHAT_SYNC_TRACKING_KEY = 'chatSyncTracking';
@@ -56,15 +57,15 @@ class ChatListSyncManager {
   /**
    * 执行完整的聊天列表同步 - 与其他同步管理器保持一致的接口
    */
-  async syncAll() {
+  async syncAll(): Promise<ModuleSyncResult> {
     if (!authService.isAuthenticated()) {
       debugLogger.log('User is not authenticated, skipping chat list sync');
-      return;
+      return { status: 'skipped' };
     }
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping chat list sync');
-      return;
+      return { status: 'skipped' };
     }
     // 使用增量同步替代批量同步
     return this.performIncrementalSync();
@@ -76,8 +77,8 @@ class ChatListSyncManager {
    * 2. 记录同步时间戳和每个chatId的lastMessageID及timestamp（在getAllChatMessages中处理）
    * 3. 调用 /api/user/sync/chat-messages 同步消息
    */
-  async performSync() {
-    if (this.syncing) return;
+  async performSync(): Promise<ModuleSyncResult> {
+    if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
 
     try {
@@ -91,7 +92,7 @@ class ChatListSyncManager {
 
       if (!messages) {
         debugLogger.log('No chat data received, skipping sync');
-        return;
+        return { status: 'failed' };
       }
 
       // 步骤3: 同步消息到云端
@@ -106,9 +107,11 @@ class ChatListSyncManager {
       await this.setLastSync(new Date().toISOString());
 
       debugLogger.log(`Chat list sync completed. Synced ${syncedChatsCount} chats.`);
+      return { status: 'succeeded' };
 
     } catch (error) {
       debugLogger.warn('Chat list sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }
@@ -159,7 +162,7 @@ class ChatListSyncManager {
 
     } catch (error) {
       debugLogger.error('Failed to get all chat messages:', error);
-      return null;
+      throw error;
     }
   }
 
@@ -263,14 +266,14 @@ class ChatListSyncManager {
   /**
    * 手动触发同步
    */
-  async syncNow(): Promise<void> {
+  async syncNow(): Promise<ModuleSyncResult> {
     return this.performIncrementalSync();
   }
 
   /**
    * 手动触发旧的批量同步（保留作为备选方案）
    */
-  async syncNowLegacy(): Promise<void> {
+  async syncNowLegacy(): Promise<ModuleSyncResult> {
     return this.performSync();
   }
 
@@ -278,8 +281,8 @@ class ChatListSyncManager {
    * 增量同步：逐个contact同步聊天记录
    * 优化版本，避免一次性加载所有聊天记录
    */
-  async performIncrementalSync(): Promise<void> {
-    if (this.syncing) return;
+  async performIncrementalSync(): Promise<ModuleSyncResult> {
+    if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
 
     try {
@@ -294,11 +297,17 @@ class ChatListSyncManager {
       let syncedCount = 0;
       let newSyncCount = 0;
       let incrementalSyncCount = 0;
+      let failedCount = 0;
 
       // 步骤2: 逐个同步每个contact的聊天记录
       for (const contact of contactsNeedingSync) {
         try {
           const syncResult = await this.syncContactMessages(contact, CHAT_MESSAGE_SYNC_BATCH_SIZE, false, true, true);
+
+          if (!syncResult.success) {
+            failedCount++;
+            continue;
+          }
 
           if (syncResult.isFirstSync) {
             newSyncCount++;
@@ -314,17 +323,25 @@ class ChatListSyncManager {
           }
 
         } catch (error) {
+          failedCount++;
           debugLogger.error(`Failed to sync contact ${contact.id}:`, error);
         }
+      }
+
+      if (failedCount > 0) {
+        debugLogger.warn(`Incremental sync completed with ${failedCount} failed contacts`);
+        return { status: 'failed' };
       }
 
       // 更新最后同步时间
       await this.setLastSync(new Date().toISOString());
 
       debugLogger.log(`Incremental sync completed: ${syncedCount} total, ${newSyncCount} first-time, ${incrementalSyncCount} incremental`);
+      return { status: 'succeeded' };
 
     } catch (error) {
       debugLogger.error('Incremental sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }
@@ -349,7 +366,7 @@ class ChatListSyncManager {
       return filtered;
     } catch (error) {
       debugLogger.error('Failed to get contacts with chats:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -370,11 +387,11 @@ class ChatListSyncManager {
   /**
    * 同步单个contact的消息
    */
-  public async syncContactMessages(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
+  public async syncContactMessages(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
     return this.syncContactMessagesInternal(contact, count, parseQuoteMsg, download, cloud);
   }
 
-  private async syncContactMessagesInternal(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
+  private async syncContactMessagesInternal(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
     const isFirstSync = cloud ? !contact.customData.lastSyncedCloudMessageTimestamp : !contact.customData.lastSyncedMessageTimestamp;
     let hasNewMessages = false;
     let messageCount = 0;
@@ -384,7 +401,7 @@ class ChatListSyncManager {
 
     if(contact.contactInfo.spam) {
       debugLogger.log(`Skipping sync for spam contact ${contact.contactInfo.displayName || contact.contactInfo.id}`);
-      return { isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
+      return { success: true, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
     }
 
     try {
@@ -399,6 +416,9 @@ class ChatListSyncManager {
         messageCount = result.messageCount;
         lastSyncedMessageId = result.lastSyncedMessageId;
         lastSyncedMessageTimestamp = result.lastSyncedMessageTimestamp;
+        if (!result.success) {
+          return { success: false, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
+        }
         debugLogger.log(`Full sync completed for ${contact.contactInfo.displayName || contact.contactInfo.id}: ${messageCount} total messages`);
       } else {
         // 增量同步：检查是否有新消息
@@ -421,13 +441,17 @@ class ChatListSyncManager {
             lastSyncedMessageTimestamp = result.lastSyncedMessageTimestamp;
             hasNewMessages = result.messageCount > 0;
             messageCount = result.messageCount;
+            if (!result.success) {
+              return { success: false, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
+            }
           } else {
             messages = await this.getIncrementalSyncMessages(
               contact.contactInfo.id,
               lastKnownMessageId,
               count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE,
               parseQuoteMsg,
-              download
+              download,
+              true
             );
 
             if (messages && messages.length > 0) {
@@ -445,11 +469,11 @@ class ChatListSyncManager {
           debugLogger.log(`Skipping ${contact.contactInfo.displayName || contact.contactInfo.id}: preview is not newer than last sync`);
         }
       }
-      return { isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
+      return { success: true, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
 
     } catch (error) {
       debugLogger.error(`Failed to sync messages for contact ${contact.contactInfo.id}:`, error);
-      return { isFirstSync, hasNewMessages, messageCount: 0, messages: [], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+      return { success: false, isFirstSync, hasNewMessages, messageCount: 0, messages: [], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
     }
   }
 
@@ -457,7 +481,7 @@ class ChatListSyncManager {
    * 首次同步：获取最近200条消息
    * @public - 可被其他模块调用
    */
-  public async getFirstTimeSyncMessages(chatId: string, count:number =CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true): Promise<ChatMessage[]> {
+  public async getFirstTimeSyncMessages(chatId: string, count:number =CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true, throwOnError:boolean=false): Promise<ChatMessage[]> {
     try {
       debugLogger.log(`Getting first-time sync messages for ${chatId} (limit: ${count})`);
 
@@ -473,11 +497,12 @@ class ChatListSyncManager {
       return response || [];
     } catch (error) {
       debugLogger.error(`Failed to get first-time sync messages for ${chatId}:`, error);
+      if (throwOnError) throw error;
       return [];
     }
   }
 
-  public async getBeforeSyncMessages(chatId: string, afterMessageId: string, count: number = CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true): Promise<ChatMessage[]> {
+  public async getBeforeSyncMessages(chatId: string, afterMessageId: string, count: number = CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true, throwOnError:boolean=false): Promise<ChatMessage[]> {
     try {
       debugLogger.log(`Getting previous sync messages for ${chatId} before ${afterMessageId}`);
 
@@ -495,6 +520,7 @@ class ChatListSyncManager {
       return response || [];
     } catch (error) {
       debugLogger.error(`Failed to get incremental sync messages for ${chatId}:`, error);
+      if (throwOnError) throw error;
       return [];
     }
   }
@@ -503,7 +529,7 @@ class ChatListSyncManager {
    * 增量同步：获取指定消息ID之后的所有消息
    * @public - 可被其他模块调用
    */
-  public async getIncrementalSyncMessages(chatId: string, afterMessageId: string, count: number = CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true): Promise<ChatMessage[]> {
+  public async getIncrementalSyncMessages(chatId: string, afterMessageId: string, count: number = CHAT_MESSAGE_SYNC_BATCH_SIZE, parserQuoMsg:boolean=true, download:boolean=true, throwOnError:boolean=false): Promise<ChatMessage[]> {
     try {
       debugLogger.log(`Getting incremental sync messages for ${chatId} after ${afterMessageId}`);
 
@@ -521,6 +547,7 @@ class ChatListSyncManager {
       return response || [];
     } catch (error) {
       debugLogger.error(`Failed to get incremental sync messages for ${chatId}:`, error);
+      if (throwOnError) throw error;
       return [];
     }
   }
@@ -655,7 +682,7 @@ class ChatListSyncManager {
         const seenCursors = new Set<string>([afterMessageId]);
 
         while (cursorMessageId) {
-          const messages = await this.getIncrementalSyncMessages(chatId, cursorMessageId, batchSize, parseQuoteMsg, download);
+          const messages = await this.getIncrementalSyncMessages(chatId, cursorMessageId, batchSize, parseQuoteMsg, download, true);
           if (options.signal?.aborted) return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
           if (!messages || messages.length === 0) {
             break;
@@ -688,8 +715,9 @@ class ChatListSyncManager {
         // First batch
         options.onProgress?.({ phase: 'fetching', batchCount: 0, syncedMessages: 0 });
 
-        let messages = await this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, download);
+        let messages = await this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, download, true);
         const seenCursors = new Set<string>();
+        let olderPageFailed = false;
         if (options.signal?.aborted) return { success: false, messageCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
 
         while (messages && messages.length > 0) {
@@ -729,10 +757,11 @@ class ChatListSyncManager {
           }
           seenCursors.add(oldestMessage.id);
           try {
-            const moreMessages = await this.getBeforeSyncMessages(chatId, oldestMessage.id, batchSize, parseQuoteMsg, download);
+            const moreMessages = await this.getBeforeSyncMessages(chatId, oldestMessage.id, batchSize, parseQuoteMsg, download, true);
             messages = (moreMessages && moreMessages.length > 0) ? moreMessages : [];
-          } catch {
-            // No more messages available
+          } catch (error) {
+            debugLogger.error(`Failed to fetch older page for ${chatId}:`, error);
+            olderPageFailed = true;
             break;
           }
         }
@@ -744,6 +773,10 @@ class ChatListSyncManager {
           } else {
             await this.updateContactSyncInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
           }
+        }
+
+        if (olderPageFailed) {
+          return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
         }
 
         options.onProgress?.({ phase: 'completed', batchCount, syncedMessages: totalSynced });

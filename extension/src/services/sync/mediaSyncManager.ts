@@ -4,6 +4,7 @@ import type { DbMedia, DbMediaTag } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 // export const LAST_MEDIA_SYNC_KEY = 'cloudMediaLastSync';
 // export const LAST_MEDIA_TAGS_SYNC_KEY = 'cloudMediaTagsLastSync';
@@ -133,17 +134,17 @@ class MediaSyncManager {
   /**
    * 执行完整的双向同步 - 与其他同步管理器保持一致的接口
    */
-  async syncAll() {
+  async syncAll(): Promise<ModuleSyncResult> {
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping media sync');
-      return;
+      return { status: 'skipped' };
     }
     return this.performSync();
   }
 
-  async performSync() {
-    if (this.syncing) return;
+  async performSync(): Promise<ModuleSyncResult> {
+    if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
     try {
 
@@ -153,8 +154,10 @@ class MediaSyncManager {
       // 同步媒体文件
       await this.performMediaSync();
 
+      return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Media sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }

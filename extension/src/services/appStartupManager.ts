@@ -46,6 +46,46 @@ function isTemporaryBindFailure(error: unknown): boolean {
   return !(status >= 400 && status < 500) || status === 408 || status === 429;
 }
 
+export type ModuleSyncStatus = 'succeeded' | 'failed' | 'skipped';
+
+export interface ModuleSyncResult {
+  status: ModuleSyncStatus;
+}
+
+export type SyncModuleKey =
+  | 'contacts'
+  | 'messages'
+  | 'todos'
+  | 'knowledge'
+  | 'campaigns'
+  | 'timeBasedReplies'
+  | 'actions'
+  | 'customTags'
+  | 'aiPrompts'
+  | 'aiAnalysisReports'
+  | 'media'
+  | 'chatList'
+  | 'callLogs'
+  | 'plugins'
+  | 'settings';
+
+export interface SyncModuleOutcome {
+  module: SyncModuleKey;
+  status: ModuleSyncStatus;
+}
+
+export type SyncRunOutcome = 'succeeded' | 'partial' | 'failed' | 'not_run';
+
+export interface ManualSyncResult {
+  ran: boolean;
+  outcome: SyncRunOutcome;
+  modules: SyncModuleOutcome[];
+  succeededModules: SyncModuleKey[];
+  failedModules: SyncModuleKey[];
+  skippedModules: SyncModuleKey[];
+  sessionChanged?: boolean;
+}
+
 interface AppStartupState {
   isInitialized: boolean;
   authStatus: 'pending' | 'online' | 'offline';
@@ -86,6 +126,7 @@ class AppStartupManager {
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSyncInProgress = false;
   private startupCleanupTasks: Array<() => void> = [];
+  private lastSyncResult: ManualSyncResult | null = null;
 
   /**
    * 初始化App - 主启动流程
@@ -670,221 +711,239 @@ class AppStartupManager {
     }
   }
 
+  private buildSyncResult(
+    ran: boolean,
+    modules: SyncModuleOutcome[],
+    sessionChanged = false,
+  ): ManualSyncResult {
+    const succeededModules: SyncModuleKey[] = [];
+    const failedModules: SyncModuleKey[] = [];
+    const skippedModules: SyncModuleKey[] = [];
+
+    for (const entry of modules) {
+      if (entry.status === 'succeeded') {
+        succeededModules.push(entry.module);
+      } else if (entry.status === 'failed') {
+        failedModules.push(entry.module);
+      } else {
+        skippedModules.push(entry.module);
+      }
+    }
+
+    let outcome: SyncRunOutcome;
+    if (!ran) {
+      outcome = 'not_run';
+    } else if (modules.length > 0 && failedModules.length === 0 && skippedModules.length === 0) {
+      outcome = 'succeeded';
+    } else if (succeededModules.length === 0) {
+      outcome = 'failed';
+    } else {
+      outcome = 'partial';
+    }
+
+    return {
+      ran,
+      outcome,
+      modules,
+      succeededModules,
+      failedModules,
+      skippedModules,
+      ...(sessionChanged ? { sessionChanged: true } : {}),
+    };
+  }
+
+  private async runModuleSync(
+    module: SyncModuleKey,
+    label: string,
+    syncFn: () => Promise<ModuleSyncResult>,
+  ): Promise<SyncModuleOutcome> {
+    try {
+      const result = await syncFn();
+      const status: ModuleSyncStatus =
+        result && (result.status === 'succeeded' || result.status === 'failed' || result.status === 'skipped')
+          ? result.status
+          : 'failed';
+      if (status === 'failed') {
+        debugLogger.warn(`AppStartupManager: ${label} sync failed`);
+      } else if (status === 'skipped') {
+        debugLogger.log(`AppStartupManager: ${label} sync skipped`);
+      } else {
+        debugLogger.log(`AppStartupManager: ${label} sync completed`);
+      }
+      return { module, status };
+    } catch (error) {
+      debugLogger.warn(`AppStartupManager: ${label} sync failed:`, error);
+      return { module, status: 'failed' };
+    }
+  }
+
   /**
    * 执行双向数据同步
    */
-  private async performBidirectionalSync(generation?: number): Promise<void> {
+  private async performBidirectionalSync(generation?: number): Promise<ManualSyncResult> {
     this.updateState({ syncStatus: 'syncing' });
 
     try {
       debugLogger.log('AppStartupManager: Starting bidirectional sync...');
-      await this.syncContacts();
+      const contactsOutcome = await this.syncContacts();
       // The session changed during the contact sync: the other modules are not started for it.
       if (generation !== undefined && !this.isCurrentSession(generation)) {
         this.updateState({ syncStatus: 'idle' });
-        return;
+        const result = this.buildSyncResult(false, [contactsOutcome], true);
+        this.lastSyncResult = result;
+        return result;
       }
       // Run all sync operations in parallel.
-      const syncPromises = [
-        this.syncMessages(),
-        this.syncTodos(),
-        this.syncKnowledge(),
-        this.syncCampaigns(),
-        this.syncTimeBasedReplies(),
-        this.syncActions(),
-        this.syncCustomTags(),
-        this.syncAIPrompts(),
-        this.syncAIAnalysisReports(),
-        this.syncMedia(),
-        this.syncChatList(),
-        this.syncCallLogs(),
-        this.syncPlugins(),
-        this.syncUserSettings(),
+      const parallelModules: Array<{ module: SyncModuleKey; run: () => Promise<SyncModuleOutcome> }> = [
+        { module: 'messages', run: () => this.syncMessages() },
+        { module: 'todos', run: () => this.syncTodos() },
+        { module: 'knowledge', run: () => this.syncKnowledge() },
+        { module: 'campaigns', run: () => this.syncCampaigns() },
+        { module: 'timeBasedReplies', run: () => this.syncTimeBasedReplies() },
+        { module: 'actions', run: () => this.syncActions() },
+        { module: 'customTags', run: () => this.syncCustomTags() },
+        { module: 'aiPrompts', run: () => this.syncAIPrompts() },
+        { module: 'aiAnalysisReports', run: () => this.syncAIAnalysisReports() },
+        { module: 'media', run: () => this.syncMedia() },
+        { module: 'chatList', run: () => this.syncChatList() },
+        { module: 'callLogs', run: () => this.syncCallLogs() },
+        { module: 'plugins', run: () => this.syncPlugins() },
+        { module: 'settings', run: () => this.syncUserSettings() },
       ];
 
-      await Promise.allSettled(syncPromises);
-      
-      this.updateState({ syncStatus: 'completed' });
-      debugLogger.log('AppStartupManager: Bidirectional sync completed');
+      const settled = await Promise.allSettled(parallelModules.map((entry) => entry.run()));
+      const outcomes: SyncModuleOutcome[] = [
+        contactsOutcome,
+        ...settled.map((entry, index): SyncModuleOutcome =>
+          entry.status === 'fulfilled'
+            ? entry.value
+            : { module: parallelModules[index].module, status: 'failed' }
+        ),
+      ];
+
+      if (generation !== undefined && !this.isCurrentSession(generation)) {
+        this.updateState({ syncStatus: 'idle' });
+        const result = this.buildSyncResult(false, outcomes, true);
+        this.lastSyncResult = result;
+        return result;
+      }
+
+      const result = this.buildSyncResult(true, outcomes);
+      this.lastSyncResult = result;
+      this.updateState({ syncStatus: result.outcome === 'succeeded' ? 'completed' : 'failed' });
+      debugLogger.log('AppStartupManager: Bidirectional sync completed', {
+        outcome: result.outcome,
+        failed: result.failedModules,
+        skipped: result.skippedModules,
+      });
+      return result;
 
     } catch (error) {
       debugLogger.error('AppStartupManager: Sync failed:', error);
       this.updateState({ syncStatus: 'failed' });
+      const result = this.buildSyncResult(true, []);
+      this.lastSyncResult = result;
+      return result;
     }
   }
 
   /**
    * 同步联系人数据
    */
-  private async syncContacts(): Promise<void> {
-    try {
-      await contactSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Contacts sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Contacts sync failed:', error);
-    }
+  private async syncContacts(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('contacts', 'Contacts', () => contactSyncManager.syncAll());
   }
 
   /**
    * 同步消息模板数据
    */
-  private async syncMessages(): Promise<void> {
-    try {
-      await messageSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Messages sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Messages sync failed:', error);
-    }
+  private async syncMessages(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('messages', 'Messages', () => messageSyncManager.syncAll());
   }
 
   /**
    * 同步待办事项数据
    */
-  private async syncTodos(): Promise<void> {
-    try {
-      await todoSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Todos sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Todos sync failed:', error);
-    }
+  private async syncTodos(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('todos', 'Todos', () => todoSyncManager.syncAll());
   }
 
   /**
    * 同步知识库数据
    */
-  private async syncKnowledge(): Promise<void> {
-    try {
-      await knowledgeSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Knowledge sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Knowledge sync failed:', error);
-    }
+  private async syncKnowledge(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('knowledge', 'Knowledge', () => knowledgeSyncManager.syncAll());
   }
 
   /**
    * 同步营销活动数据
    */
-  private async syncCampaigns(): Promise<void> {
-    try {
-      await campaignSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Campaigns sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Campaigns sync failed:', error);
-    }
+  private async syncCampaigns(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('campaigns', 'Campaigns', () => campaignSyncManager.syncAll());
   }
 
   /**
    * 同步定时回复数据
    */
-  private async syncTimeBasedReplies(): Promise<void> {
-    try {
-      await timeBasedReplySyncManager.syncAll();
-      debugLogger.log('AppStartupManager: TimeBasedReplies sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: TimeBasedReplies sync failed:', error);
-    }
+  private async syncTimeBasedReplies(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('timeBasedReplies', 'TimeBasedReplies', () => timeBasedReplySyncManager.syncAll());
   }
 
   /**
    * 同步 Actions 数据（只从云端单向同步）
    */
-  private async syncActions(): Promise<void> {
-    try {
-      await actionSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Actions sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Actions sync failed:', error);
-    }
+  private async syncActions(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('actions', 'Actions', () => actionSyncManager.syncAll());
   }
 
   /**
    * 同步自定义标签数据
    */
-  private async syncCustomTags(): Promise<void> {
-    try {
-      await customTagSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: CustomTags sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: CustomTags sync failed:', error);
-    }
+  private async syncCustomTags(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('customTags', 'CustomTags', () => customTagSyncManager.syncAll());
   }
 
   /**
    * 同步AI Prompt数据
    */
-  private async syncAIPrompts(): Promise<void> {
-    try {
-      await aiPromptSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: AI Prompts sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: AI Prompts sync failed:', error);
-    }
+  private async syncAIPrompts(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('aiPrompts', 'AI Prompts', () => aiPromptSyncManager.syncAll());
   }
 
   /**
    * 同步AI Analysis Report数据
    */
-  private async syncAIAnalysisReports(): Promise<void> {
-    try {
-      await aiAnalysisReportSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: AI Analysis Reports sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: AI Analysis Reports sync failed:', error);
-    }
+  private async syncAIAnalysisReports(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('aiAnalysisReports', 'AI Analysis Reports', () => aiAnalysisReportSyncManager.syncAll());
   }
 
   /**
    * 同步媒体和媒体标签数据
    */
-  private async syncMedia(): Promise<void> {
-    try {
-      await mediaSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Media sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Media sync failed:', error);
-    }
+  private async syncMedia(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('media', 'Media', () => mediaSyncManager.syncAll());
   }
 
-  private async syncChatList(): Promise<void> {
-    try {
-      await chatListSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: ChatList sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: ChatList sync failed:', error);
-    }
+  private async syncChatList(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('chatList', 'ChatList', () => chatListSyncManager.syncAll());
   }
 
-  private async syncCallLogs(): Promise<void> {
-    try {
-      await callLogSyncManager.syncRecentFromDevice(50);
-      debugLogger.log('AppStartupManager: CallLogs sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: CallLogs sync failed:', error);
-    }
+  private async syncCallLogs(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('callLogs', 'CallLogs', () => callLogSyncManager.syncRecentFromDevice(50));
   }
 
   /**
    * 同步插件数据
    */
-  private async syncPlugins(): Promise<void> {
-    try {
-      await pluginSyncManager.syncAll();
-      debugLogger.log('AppStartupManager: Plugins sync completed');
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: Plugins sync failed:', error);
-    }
+  private async syncPlugins(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('plugins', 'Plugins', () => pluginSyncManager.syncAll());
   }
 
   /**
    * Synchronize user preferences after authentication and database setup.
    */
-  private async syncUserSettings(): Promise<void> {
-    try {
-      const result = await synchronizeUserSettings();
-      debugLogger.log('AppStartupManager: User settings sync completed', result);
-    } catch (error) {
-      debugLogger.warn('AppStartupManager: User settings sync failed:', error);
-    }
+  private async syncUserSettings(): Promise<SyncModuleOutcome> {
+    return this.runModuleSync('settings', 'User settings', () => synchronizeUserSettings());
   }
 
   /**
@@ -1033,37 +1092,62 @@ class AppStartupManager {
     };
   }
 
+  getLastSyncResult(): ManualSyncResult | null {
+    return this.lastSyncResult
+      ? {
+          ...this.lastSyncResult,
+          modules: [...this.lastSyncResult.modules],
+          succeededModules: [...this.lastSyncResult.succeededModules],
+          failedModules: [...this.lastSyncResult.failedModules],
+          skippedModules: [...this.lastSyncResult.skippedModules],
+        }
+      : null;
+  }
+
   /**
-   * 手动触发数据同步
+   * 手动触发数据同步并返回每个模块的结果
    */
-  // Returns whether a sync actually ran (false: not signed in, cloud sync off, or offline).
-  // generation: the session this sync is for; it stops between stages if that session ends.
-  async triggerSync(generation: number = authService.getSessionGeneration()): Promise<boolean> {
-    if (this.sessionChangedSinceStartup) return false;
+  async triggerSyncWithResult(generation: number = authService.getSessionGeneration()): Promise<ManualSyncResult> {
+    if (this.sessionChangedSinceStartup) return this.buildSyncResult(false, [], true);
     if (!authService.isAuthenticated()) {
       debugLogger.warn('AppStartupManager: Cannot sync - user not authenticated');
-      return false;
+      return this.buildSyncResult(false, []);
     }
     // 检查云同步是否启用
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.warn('AppStartupManager: Cannot sync - cloud sync is disabled');
-      return false;
+      return this.buildSyncResult(false, []);
+    }
+    if (!this.isCurrentSession(generation)) {
+      return this.buildSyncResult(false, [], true);
     }
 
     if (this.state.authStatus === 'online' && this.state.networkStatus === 'online') {
       setNetworkStatus(true);
       setSyncEnabled(true);
       callLogSyncManager.setDeviceLogFetcher((count) => whatsappService.request('GET_CALL_LOGS', { count }));
-      await this.performBidirectionalSync(generation);
+      const result = await this.performBidirectionalSync(generation);
       // Signed out (or another account) while syncing: do not restart the periodic syncs.
-      if (!this.isCurrentSession(generation)) return false;
+      if (!this.isCurrentSession(generation)) {
+        return this.buildSyncResult(false, result?.modules ?? [], true);
+      }
       chatListSyncManager.startInterval();
       callLogSyncManager.startInterval();
-      return true;
+      return result;
     }
     debugLogger.warn('AppStartupManager: Cannot sync in offline mode');
-    return false;
+    return this.buildSyncResult(false, []);
+  }
+
+  /**
+   * 手动触发数据同步
+   */
+  // Returns whether a sync actually ran (false: not signed in, cloud sync off, or offline).
+  // generation: the session this sync is for; it stops between stages if that session ends.
+  async triggerSync(generation: number = authService.getSessionGeneration()): Promise<boolean> {
+    const result = await this.triggerSyncWithResult(generation);
+    return result.ran;
   }
 
   /**

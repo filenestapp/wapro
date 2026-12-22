@@ -94,6 +94,7 @@ export default {
     confirmManualSyncMessage: '确定要立即触发手动同步吗？这将与云端服务器同步所有数据。',
     syncNow: '立即同步',
     manualSyncSuccess: '手动同步成功完成',
+    manualSyncPartial: '手动同步部分完成，以下模块未能同步：{modules}',
     manualSyncFailed: '手动同步失败，请重试。',
     manualSyncError: '手动同步过程中发生错误',
     fullSync: '全量同步',
@@ -118,6 +119,8 @@ export default {
     syncModulePlugins: '插件',
     syncModuleCallLogs: '通话记录',
     syncModuleChatList: '聊天消息',
+    syncModuleTimeBasedReplies: '定时回复',
+    syncModuleSettings: '设置',
 
 
   // Cloud Sync Toggle

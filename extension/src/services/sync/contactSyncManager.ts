@@ -4,6 +4,7 @@ import type { DbContact } from '../../types/whatsapp';
 import { DefaultCustomData } from '../../utils/functions';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 // const LAST_SYNC_KEY = 'cloudContactsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -78,13 +79,13 @@ class ContactSyncManager {
   /**
    * 执行完整的双向同步 - 与其他同步管理器保持一致的接口
    */
-  async syncAll() {
+  async syncAll(): Promise<ModuleSyncResult> {
     return this.performSync();
   }
 
-  async performSync() {
+  async performSync(): Promise<ModuleSyncResult> {
     if (this.syncing) {
-      return;
+      return { status: 'skipped' };
     }
     this.syncing = true;
     try {
@@ -95,8 +96,10 @@ class ContactSyncManager {
       await this.pullChanges(lastSync);
 
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
+      return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Contact sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }

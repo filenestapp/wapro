@@ -1,3 +1,4 @@
+import type { ModuleSyncResult } from '../appStartupManager';
 import { resetModuleSyncTime, type SyncModule } from '../syncTimeManager';
 import { contactSyncManager } from './contactSyncManager';
 import { messageSyncManager } from './messageSyncManager';
@@ -13,7 +14,7 @@ import { pluginSyncManager } from './pluginSyncManager';
 import { chatListSyncManager } from './chatListSyncManager';
 import { callLogSyncManager } from './callLogSyncManager';
 
-type ModuleFullSyncHandler = () => Promise<unknown>;
+type ModuleFullSyncHandler = () => Promise<ModuleSyncResult>;
 
 const moduleFullSyncHandlers: Record<string, ModuleFullSyncHandler> = {
   contacts: () => contactSyncManager.syncAll(),
@@ -44,5 +45,8 @@ export async function runModuleFullSync(module: SyncModule): Promise<void> {
   }
 
   await resetModuleSyncTime(module);
-  await handler();
+  const result = await handler();
+  if (result?.status !== 'succeeded') {
+    throw new Error(`Module full sync failed: ${module.key}`);
+  }
 }

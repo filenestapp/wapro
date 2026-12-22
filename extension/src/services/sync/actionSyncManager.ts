@@ -3,6 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import type { DbAction } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
+import type { ModuleSyncResult } from '../appStartupManager';
 
 // const LAST_SYNC_KEY = 'cloudActionsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -64,18 +65,18 @@ class ActionSyncManager {
   /**
    * 执行完整的双向同步 - 与其他同步管理器保持一致的接口
    */
-  async syncAll() {
+  async syncAll(): Promise<ModuleSyncResult> {
     const cloudSyncEnabled = await isCloudSyncEnabled();
     if (!cloudSyncEnabled) {
       debugLogger.log('Cloud sync is disabled, skipping todo sync');
-      return;
+      return { status: 'skipped' };
     }
     return this.performSync();
   }
 
-  async performSync() {
+  async performSync(): Promise<ModuleSyncResult> {
     if (this.syncing) {
-      return;
+      return { status: 'skipped' };
     }
     this.syncing = true;
     try {
@@ -86,8 +87,10 @@ class ActionSyncManager {
       await this.pullChanges(lastSync);
 
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
+      return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Action sync failed:', error);
+      return { status: 'failed' };
     } finally {
       this.syncing = false;
     }
@@ -207,9 +210,9 @@ class ActionSyncManager {
   /**
    * 手动触发一次完整同步
    */
-  async forceSync() {
+  async forceSync(): Promise<ModuleSyncResult> {
     await dbUtils.setSetting(this.storageKey, null);
-    await this.syncAll();
+    return this.syncAll();
   }
 }
 
