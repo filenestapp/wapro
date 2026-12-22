@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-redis/redis/v8"
 	"github.com/google/uuid"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 // PendingMessage represents a message that couldn't be sent
@@ -74,8 +76,8 @@ func (h *Hub) Run() {
 	// Panic protection for hub main loop
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in Hub main loop: %v\nStack: %s",
-				r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in Hub main loop: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
 			// Restart the hub loop after panic
 			go h.Run()
 		}

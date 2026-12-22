@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"time"
 
@@ -83,9 +84,27 @@ type Dependencies struct {
 	ZohoService                     *zohoService.Service
 }
 
+// configureTrustedProxies limits whose forwarding headers decide the client IP. Gin trusts every
+// peer by default. Without a valid setting no proxy is trusted.
+func configureTrustedProxies(router *gin.Engine, cfg *config.Config) {
+	var proxies []string
+	if cfg != nil {
+		proxies = cfg.App.TrustedProxies
+	}
+	err := config.ValidateTrustedProxies(proxies)
+	if err == nil {
+		err = router.SetTrustedProxies(proxies)
+	}
+	if err != nil {
+		log.Printf("Warning: %v; no proxy is trusted", err)
+		_ = router.SetTrustedProxies(nil)
+	}
+}
+
 // NewRouter wires http handlers and middleware.
 func NewRouter(deps Dependencies) *gin.Engine {
 	router := gin.New()
+	configureTrustedProxies(router, deps.Config)
 	if deps.WebSocketHandler == nil && deps.AuthService != nil {
 		deps.WebSocketHandler = websocket.NewHandler(deps.AuthService, router)
 	} else if deps.WebSocketHandler != nil {

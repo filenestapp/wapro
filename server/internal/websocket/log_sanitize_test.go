@@ -9,6 +9,7 @@ func TestLoggableActionDropsCredentialQueries(t *testing.T) {
 		"/api/auth/google?idToken=x":                "/api/auth/google",
 		"auth/x?code=1:2":                           "auth/x",
 		"GET:/api/contacts?emailCode=123456":        "GET:/api/contacts",
+		"GET:/api/contacts/6591234567@c.us":         "GET:/api/contacts/[id]",
 	}
 	for in, want := range cases {
 		if got := loggableAction(in); got != want {

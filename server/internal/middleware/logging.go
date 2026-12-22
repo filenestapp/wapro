@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	stdlog "log"
 	"math/rand"
-	"net/url"
 	"strings"
 	"time"
 
@@ -63,10 +63,9 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 			requestBody, _ = io.ReadAll(c.Request.Body)
 			// Restore body for further processing
 			c.Request.Body = io.NopCloser(bytes.NewBuffer(requestBody))
-			// Store request body in context for error logging (limit size to 10KB).
-			// Credentials, codes and tokens are redacted before anything is logged.
+			// Keep a content-free summary in context for error logging (limit size to 10KB).
 			if len(requestBody) > 0 && len(requestBody) < 10240 {
-				c.Set("requestBody", RedactRequestBody(requestBody))
+				c.Set("requestBody", logger.SummarizeBody(requestBody, false))
 			}
 		}
 
@@ -95,6 +94,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 		// Process request
 		c.Next()
+		loggedPath := loggedRoute(c)
 
 		// Calculate latency
 		latency := time.Since(start)
@@ -102,8 +102,8 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		// Prepare log fields
 		fields := map[string]interface{}{
 			"method":     c.Request.Method,
-			"path":       routePath,
-			"query":      loggedQuery(c.Request.URL.RawQuery, credentialRoute),
+			"path":       loggedPath,
+			"query":      logger.SummarizeQuery(c.Request.URL.RawQuery),
 			"ip":         c.ClientIP(),
 			"userAgent":  c.Request.UserAgent(),
 			"statusCode": writer.statusCode,
@@ -121,17 +121,17 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		// Add request body for POST/PUT/PATCH (limit size)
 		if len(requestBody) > 0 && len(requestBody) < 1024 && !credentialRoute {
 			if c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH" {
-				fields["requestBody"] = RedactRequestBody(requestBody)
+				fields["requestBody"] = logger.SummarizeBody(requestBody, false)
 			}
 		}
 
 		// Add response body for errors (limit size)
 		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 && !credentialRoute {
-			fields["responseBody"] = RedactResponseBody(writer.body.Bytes())
+			fields["responseBody"] = logger.SummarizeBody(writer.body.Bytes(), true)
 		}
 
 		// Log based on status code
-		message := c.Request.Method + " " + routePath
+		message := c.Request.Method + " " + loggedPath
 
 		if writer.statusCode >= 500 {
 			log.Error(message, fields)
@@ -145,7 +145,7 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		if len(c.Errors) > 0 {
 			for _, err := range c.Errors {
 				fields["error"] = err.Err
-				log.Error("Request error: "+err.Error(), fields)
+				log.Error("Request error", fields)
 			}
 		}
 	}
@@ -195,9 +195,9 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 
 				fields := map[string]interface{}{
 					"method": c.Request.Method,
-					"path":   sanitizedPath(c.Request.URL.Path),
+					"path":   loggedRoute(c),
 					"ip":     c.ClientIP(),
-					"panic":  err,
+					"panic":  logger.PanicSummary(err),
 				}
 
 				if tenantID > 0 {
@@ -226,24 +226,23 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 	}
 }
 
-// loggedQuery omits the query string of credential routes, which may carry codes or tokens.
-func loggedQuery(rawQuery string, credentialRoute bool) string {
-	if rawQuery == "" {
-		return ""
+// loggedRoute names a request by its route template, so IDs in the URL never reach logs. Requests
+// that matched no route fall back to the masked path.
+func loggedRoute(c *gin.Context) string {
+	if route := c.FullPath(); route != "" {
+		return route
 	}
-	if credentialRoute {
-		return "[REDACTED]"
-	}
-	// Any route can receive a misrouted credential: mask sensitive keys everywhere.
-	values, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return "[REDACTED]"
-	}
-	return RedactQueryValues(values)
+	return logger.SafePath(c.Request.URL.Path)
 }
 
-// sanitizedPath drops anything after '?' from a path (the WebSocket bridge can put a query
-// into the path); queries are logged separately through loggedQuery.
-func sanitizedPath(path string) string {
-	return strings.SplitN(path, "?", 2)[0]
+// GinDebugPrint replaces Gin's debug printer. Gin prints redirect targets with their full query,
+// which can carry a code or token, so only the status is kept for those.
+func GinDebugPrint(format string, values ...interface{}) {
+	if strings.HasPrefix(format, "redirecting request") {
+		if len(values) > 0 {
+			stdlog.Printf("[GIN-debug] redirecting request %v", values[0])
+		}
+		return
+	}
+	stdlog.Printf("[GIN-debug] "+strings.TrimSuffix(format, "\n"), values...)
 }

@@ -159,68 +159,115 @@ func (v *JWTGoogleVerifier) Verify(ctx context.Context, idToken string) (*Google
 	}, nil
 }
 
-// HTTPGoogleKeySource fetches and caches Google's JWKS.
+// HTTPGoogleKeySource fetches and caches Google's JWKS. Concurrent callers share one refresh.
 type HTTPGoogleKeySource struct {
-	url         string
-	client      *http.Client
-	mu          sync.Mutex // guards keys, expires, lastRefresh; never held during network I/O
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	mu          sync.Mutex // guards the fields below; never held during network I/O
 	keys        map[string]*rsa.PublicKey
 	expires     time.Time
-	lastRefresh time.Time
+	nextRefresh time.Time    // earliest start of the next refresh
+	inflight    *jwksRefresh // refresh in progress, nil when idle
 }
 
-// minJWKSRefreshInterval bounds refreshes triggered by unknown key IDs while the cache is fresh.
-const minJWKSRefreshInterval = time.Minute
+// jwksRefresh is one shared fetch. keys and err are written before done is closed.
+type jwksRefresh struct {
+	done chan struct{}
+	keys map[string]*rsa.PublicKey
+	err  error
+}
+
+const (
+	// minJWKSRefreshInterval bounds refreshes triggered by unknown key IDs after a success.
+	minJWKSRefreshInterval = time.Minute
+	// jwksRetryInterval bounds retries after a failed refresh.
+	jwksRetryInterval = 5 * time.Second
+	// maxJWKSStale is how long an expired key is still accepted while Google cannot be reached.
+	// After it, sign-in fails closed instead of trusting a key Google may have withdrawn.
+	maxJWKSStale = 6 * time.Hour
+	// maxJWKSAge caps the lifetime taken from Cache-Control.
+	maxJWKSAge = 24 * time.Hour
+	// jwksFetchTimeout bounds a shared refresh, which outlives the request that started it.
+	jwksFetchTimeout = 10 * time.Second
+)
+
+var (
+	errUnknownGoogleKey = errors.New("unknown key id")
+	errGoogleKeysStale  = errors.New("google signing keys are unavailable")
+)
 
 // NewHTTPGoogleKeySource creates a key source for https://www.googleapis.com/oauth2/v3/certs.
 func NewHTTPGoogleKeySource() *HTTPGoogleKeySource {
 	return &HTTPGoogleKeySource{
 		url:    "https://www.googleapis.com/oauth2/v3/certs",
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{Timeout: jwksFetchTimeout},
+		now:    time.Now,
 	}
 }
 
 func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	s.mu.Lock()
-	now := time.Now()
-	key, ok := s.keys[kid]
-	fresh := now.Before(s.expires)
-	if ok && fresh {
+	now := s.now()
+	key, known := s.keys[kid]
+	if known && now.Before(s.expires) {
 		s.mu.Unlock()
 		return key, nil
 	}
-	// Bound outbound fetches: unknown kids on a fresh cache, and retries after a failed refresh,
-	// may refresh at most once per minJWKSRefreshInterval. Hits never wait on network I/O because
-	// the fetch below runs without holding the lock.
-	if now.Sub(s.lastRefresh) < minJWKSRefreshInterval {
-		s.mu.Unlock()
-		if ok {
-			// Expired cache but recently failed to refresh: keep using the last known key.
-			return key, nil
-		}
-		return nil, errors.New("unknown key id")
+	usable := known && now.Before(s.expires.Add(maxJWKSStale))
+	refresh := s.inflight
+	if refresh == nil && !now.Before(s.nextRefresh) {
+		refresh = &jwksRefresh{done: make(chan struct{})}
+		s.inflight = refresh
+		// Detached from ctx: one caller giving up must not fail the others.
+		go s.refresh(context.WithoutCancel(ctx), refresh)
 	}
-	s.lastRefresh = now
+	expired := !now.Before(s.expires)
 	s.mu.Unlock()
 
-	keys, maxAge, err := s.fetch(ctx)
-	if err != nil {
-		if ok {
-			return key, nil
-		}
-		return nil, err
+	if usable {
+		// Recently expired: serve it now, the refresh replaces it in the background.
+		return key, nil
 	}
+	if refresh == nil {
+		if expired {
+			return nil, errGoogleKeysStale
+		}
+		return nil, errUnknownGoogleKey
+	}
+	select {
+	case <-refresh.done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if refresh.err != nil {
+		return nil, refresh.err
+	}
+	if key, ok := refresh.keys[kid]; ok {
+		return key, nil
+	}
+	return nil, errUnknownGoogleKey
+}
+
+func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
+	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
+	defer cancel()
+	keys, maxAge, err := s.fetch(ctx)
 
 	s.mu.Lock()
-	s.keys = keys
-	s.expires = time.Now().Add(maxAge)
-	s.mu.Unlock()
-
-	key, ok = keys[kid]
-	if !ok {
-		return nil, errors.New("unknown key id")
+	now := s.now()
+	if err == nil {
+		s.keys = keys
+		s.expires = now.Add(min(maxAge, maxJWKSAge))
+		s.nextRefresh = now.Add(minJWKSRefreshInterval)
+	} else {
+		s.nextRefresh = now.Add(jwksRetryInterval)
 	}
-	return key, nil
+	r.keys, r.err = keys, err
+	s.inflight = nil
+	s.mu.Unlock()
+	close(r.done)
 }
 
 func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error) {

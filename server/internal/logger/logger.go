@@ -170,10 +170,12 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 	}
 	l.mu.RUnlock()
 
+	// Work on a sanitized copy: callers reuse their maps, and the database sink runs concurrently.
+	fields = sanitizeFields(fields)
 	entry := LogEntry{
 		Timestamp: time.Now(),
 		Level:     level.String(),
-		Message:   msg,
+		Message:   safeText(msg),
 		Fields:    fields,
 	}
 
@@ -193,11 +195,10 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 		}
 		// Handle error field - convert to string for JSON serialization
 		if err, ok := fields["error"].(error); ok {
-			entry.Error = err.Error()
-			// Replace error object with string representations
-			fields["errorDetail"] = fmt.Sprintf("%+v", err) // Detailed error info
-			fields["errorType"] = fmt.Sprintf("%T", err)    // Error type
-			delete(fields, "error")                         // Remove error object to avoid JSON serialization issues
+			entry.Error = SafeErrorText(err)
+			// Replace the error object with its type: "%+v" can print the values inside it.
+			fields["errorType"] = fmt.Sprintf("%T", err)
+			delete(fields, "error") // Remove error object to avoid JSON serialization issues
 		}
 	}
 

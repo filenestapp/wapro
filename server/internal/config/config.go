@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/mail"
 	"net/url"
 	"os"
@@ -25,6 +26,8 @@ type Config struct {
 		AllowedOrigins      []string
 		EnablePublicSwagger bool
 		MaxBodyBytes        int64
+		// TrustedProxies lists the proxy IPs/CIDRs whose X-Forwarded-For is believed.
+		TrustedProxies []string
 	}
 	Database struct {
 		DSN             string
@@ -138,6 +141,12 @@ func Load() *Config {
 	cfg.App.EnablePublicSwagger = getEnv("ENABLE_PUBLIC_SWAGGER", "false") == "true"
 	cfg.App.MaxBodyBytes = int64(getIntEnv("APP_MAX_BODY_BYTES", 20*1024*1024))
 
+	// Loopback matches the documented nginx-on-the-same-host setup. "none" trusts no proxy.
+	cfg.App.TrustedProxies = splitAndTrim(getEnv("TRUSTED_PROXIES", "127.0.0.1,::1"))
+	if len(cfg.App.TrustedProxies) == 1 && strings.EqualFold(cfg.App.TrustedProxies[0], "none") {
+		cfg.App.TrustedProxies = nil
+	}
+
 	cfg.Database.DSN = getEnv("DATABASE_DSN", "root:password@tcp(localhost:3306)/wa_plus?charset=utf8mb4&parseTime=True&loc=Local")
 	cfg.Database.MaxIdleConns = getIntEnv("DATABASE_MAX_IDLE", 10)
 	cfg.Database.MaxOpenConns = getIntEnv("DATABASE_MAX_OPEN", 25)
@@ -227,6 +236,24 @@ func Load() *Config {
 	cfg.Messaging.DefaultSenderPhones = splitAndTrim(getEnv("WHATSAPP_DEFAULT_SENDER_PHONES", ""))
 
 	return cfg
+}
+
+// ValidateTrustedProxies rejects malformed entries and ranges that would trust every client, which
+// would let anyone choose the IP that rate limits and audit records see.
+func ValidateTrustedProxies(proxies []string) error {
+	for _, entry := range proxies {
+		if ip := net.ParseIP(entry); ip != nil {
+			continue
+		}
+		_, network, err := net.ParseCIDR(entry)
+		if err != nil {
+			return fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range", entry)
+		}
+		if ones, _ := network.Mask.Size(); ones == 0 {
+			return fmt.Errorf("TRUSTED_PROXIES entry %q trusts every address", entry)
+		}
+	}
+	return nil
 }
 
 // ValidateProduction verifies critical security settings when running in production mode.

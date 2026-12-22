@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 )
 
 const (
@@ -144,8 +146,8 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 	// Main panic recovery for read loop - ensures cleanup always happens
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in ReadPump for client %s: %v\nStack: %s",
-				c.ID, r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in ReadPump for client %s: %s\nStack: %s",
+				c.ID, logger.PanicSummary(r), debug.Stack())
 			c.Conn.Close()
 		}
 		// Always unregister client when ReadPump exits, even after panic
@@ -174,8 +176,8 @@ func (c *Client) ReadPump(messageHandler func(*Client, []byte)) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						log.Printf("[WebSocket] Panic in message handler for client %s: %v\nStack: %s",
-							c.ID, r, debug.Stack())
+						log.Printf("[WebSocket] Panic in message handler for client %s: %s\nStack: %s",
+							c.ID, logger.PanicSummary(r), debug.Stack())
 					}
 				}()
 				messageHandler(c, message)
@@ -197,8 +199,8 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 	// Panic protection for write loop
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in WritePump for client %s: %v\nStack: %s",
-				c.ID, r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in WritePump for client %s: %s\nStack: %s",
+				c.ID, logger.PanicSummary(r), debug.Stack())
 			c.Conn.Close()
 		}
 	}()
@@ -231,8 +233,8 @@ func (c *Client) writePump(heartbeat <-chan time.Time) {
 					func() {
 						defer func() {
 							if r := recover(); r != nil {
-								log.Printf("[WebSocket] Panic reading batch message for client %s: %v\nStack: %s",
-									c.ID, r, debug.Stack())
+								log.Printf("[WebSocket] Panic reading batch message for client %s: %s\nStack: %s",
+									c.ID, logger.PanicSummary(r), debug.Stack())
 							}
 						}()
 						select {

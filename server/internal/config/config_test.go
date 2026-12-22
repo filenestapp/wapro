@@ -148,3 +148,22 @@ func TestValidateProductionRequiresResendWhenVerifiedEmailRequired(t *testing.T)
 		t.Fatalf("expected ValidateProduction to pass with RESEND_API_KEY, got: %v", err)
 	}
 }
+
+func TestTrustedProxiesSetting(t *testing.T) {
+	cfg := Load()
+	if got := cfg.App.TrustedProxies; len(got) != 2 || got[0] != "127.0.0.1" || got[1] != "::1" {
+		t.Fatalf("default = %v", got)
+	}
+	t.Setenv("TRUSTED_PROXIES", "none")
+	if got := Load().App.TrustedProxies; len(got) != 0 {
+		t.Fatalf("none = %v", got)
+	}
+	if err := ValidateTrustedProxies([]string{"10.0.0.0/8", "2001:db8::/32", "127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"0.0.0.0/0", "::/0", "proxy.local", "10.0.0.0/99"} {
+		if ValidateTrustedProxies([]string{bad}) == nil {
+			t.Errorf("%s must be rejected", bad)
+		}
+	}
+}

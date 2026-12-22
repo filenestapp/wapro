@@ -18,6 +18,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
@@ -75,6 +76,10 @@ func (app *App) initialize() {
 	app.cfg = config.Load()
 	if err := app.cfg.ValidateProduction(); err != nil {
 		log.Fatalf("invalid production configuration: %v", err)
+	}
+
+	if err := config.ValidateTrustedProxies(app.cfg.App.TrustedProxies); err != nil {
+		log.Fatalf("invalid configuration: %v", err)
 	}
 
 	// Initialize logger
@@ -182,6 +187,7 @@ func (app *App) initialize() {
 		// application's redacting logger runs; debug output is opt-in with GIN_MODE=debug.
 		gin.SetMode(gin.ReleaseMode)
 	}
+	gin.DebugPrintFunc = middleware.GinDebugPrint
 	var mailer services.Mailer
 	switch {
 	case app.cfg.Mail.ResendAPIKey != "":

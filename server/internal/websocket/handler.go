@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime/debug"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
+	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
@@ -78,7 +78,7 @@ func (h *Handler) notifyUserOnline(userID string) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[WebSocket] Panic recovered in user online listener: %v\nStack: %s", r, debug.Stack())
+				log.Printf("[WebSocket] Panic recovered in user online listener: %s\nStack: %s", logger.PanicSummary(r), debug.Stack())
 			}
 		}()
 		listener(userID)
@@ -186,8 +186,8 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[WebSocket] Panic recovered in pending messages sender: %v\nStack: %s",
-						r, debug.Stack())
+					log.Printf("[WebSocket] Panic recovered in pending messages sender: %s\nStack: %s",
+						logger.PanicSummary(r), debug.Stack())
 				}
 			}()
 
@@ -226,8 +226,8 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 	// Panic recovery to prevent goroutine crashes
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in handleMessage: %v\nStack: %s",
-				r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in handleMessage: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
 			// Try to send error response to client
 			errorMsg := "Internal server error processing request"
 			if err, ok := r.(error); ok {
@@ -262,8 +262,8 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Panic recovery for Gin engine calls
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[WebSocket] Panic recovered in routeToHTTPHandler: %v\nStack: %s",
-				r, debug.Stack())
+			log.Printf("[WebSocket] Panic recovered in routeToHTTPHandler: %s\nStack: %s",
+				logger.PanicSummary(r), debug.Stack())
 			// Return error response
 			response = NewResponse(msg.ID, false, nil, "Internal server error in request routing")
 		}
@@ -279,8 +279,8 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		path = "/api" + path
 	}
 
-	// Bodies, queries and responses of auth/credential routes carry passwords, codes and tokens:
-	// never log them.
+	// Bodies, queries and responses carry credentials, contact details and message text: log only
+	// their shape, and nothing at all for auth/credential routes.
 	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
 	var inlineQuery url.Values
 	if i := strings.IndexByte(path, '?'); i >= 0 {
@@ -288,7 +288,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		path = path[:i]
 	}
 	credentialRoute := middleware.IsCredentialPath(path)
-	log.Printf("[WebSocket] Routing: %s %s", method, loggablePath(path))
+	log.Printf("[WebSocket] Routing: %s %s", method, logger.SafePath(path))
 
 	// Prepare request body and query parameters
 	var body io.Reader
@@ -307,17 +307,13 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 						queryParams.Set(key, fmt.Sprintf("%v", value))
 					}
 				}
-				if !credentialRoute {
-					log.Printf("[WebSocket] Unwrapped body field as query params: %v", paramKeys(queryParams))
-				}
+				log.Printf("[WebSocket] Unwrapped body field as query params: %s", logger.SummarizeKeys(queryParams))
 			} else {
 				// Direct format - convert all params to query string
 				for key, value := range msg.Params {
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
-				if !credentialRoute {
-					log.Printf("[WebSocket] Converted params to query params: %v", paramKeys(queryParams))
-				}
+				log.Printf("[WebSocket] Converted params to query params: %s", logger.SummarizeKeys(queryParams))
 			}
 		} else {
 			// For POST/PUT/PATCH requests, put params in body
@@ -334,7 +330,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 			if bodyData != nil {
 				bodyBytes, _ := json.Marshal(bodyData)
 				if !credentialRoute {
-					log.Printf("[WebSocket] Request body: %s", middleware.RedactRequestBody(bodyBytes))
+					log.Printf("[WebSocket] Request body: %s", logger.SummarizeBody(bodyBytes, false))
 				}
 				body = bytes.NewReader(bodyBytes)
 			}
@@ -390,7 +386,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	if credentialRoute {
 		log.Printf("[WebSocket] Response: %d", w.Code)
 	} else {
-		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, w.Body.String())
+		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, logger.SummarizeBody(w.Body.Bytes(), w.Code >= 400))
 	}
 
 	return h.convertHTTPResponse(w, msg.ID)
@@ -415,16 +411,6 @@ func splitMethod(action string) (method, path string, ok bool) {
 		return m, action[i+1:], true
 	}
 	return "", "", false
-}
-
-// paramKeys lists parameter names for diagnostics; values are never logged.
-func paramKeys(values url.Values) []string {
-	keys := make([]string, 0, len(values))
-	for k := range values {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // convertHTTPResponse converts HTTP response to WebSocket message
@@ -677,7 +663,7 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 				if unescaped, err := url.QueryUnescape(chatIdStr); err == nil {
 					// Only update if decoding changed something (e.g., %40 → @)
 					if unescaped != chatIdStr {
-						log.Printf("[WebSocket] Decoded chatId: %s → %s", chatIdStr, unescaped)
+						log.Printf("[WebSocket] Decoded chatId")
 						request.Params["chatId"] = unescaped
 					}
 				}
@@ -716,8 +702,8 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	// Send request and wait for response (bidirectional flow)
 	result, err := h.SendWhatsAppCommandForUser(c.Request.Context(), adminUser, params)
 	if err != nil {
-		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d): %v",
-			request.UserID, adminUser.ID, err)
+		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d)",
+			request.UserID, adminUser.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to execute WhatsApp command", "details": err.Error()})
 		return
 	}
@@ -784,13 +770,13 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[WebSocket] User %d pushing task to user %s: %s", requestingUser.ID, targetUserID, strings.TrimSpace(title))
+	log.Printf("[WebSocket] User %d pushing task to user %s", requestingUser.ID, targetUserID)
 
 	result, err := h.SendEventToUserAndWait(targetUserID, "task.push", map[string]interface{}{
 		"task": request.Task,
 	})
 	if err != nil {
-		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d): %v", targetUserID, requestingUser.ID, err)
+		log.Printf("[WebSocket] Task push failed for user %s (requested by user %d)", targetUserID, requestingUser.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error":   "Failed to push task",
 			"details": err.Error(),
@@ -805,16 +791,10 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	})
 }
 
-// loggablePath drops the query string of credential routes.
-func loggablePath(path string) string {
-	// Queries are never logged: a misrouted action can carry a credential in one.
-	return strings.SplitN(path, "?", 2)[0]
-}
-
-// loggableAction keeps the method and route of an action and drops any query.
+// loggableAction keeps the method and route of an action and masks data-like segments and any query.
 func loggableAction(action string) string {
 	if m, p, ok := splitMethod(action); ok {
-		return m + ":" + loggablePath(p)
+		return m + ":" + logger.SafePath(p)
 	}
-	return loggablePath(action)
+	return logger.SafePath(action)
 }
