@@ -1,10 +1,12 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +23,11 @@ type signupFixture struct {
 // newSignupFixture wires signup as in production and adds the foreign keys of the real schema.
 func newSignupFixture(t *testing.T) *signupFixture {
 	t.Helper()
-	f := newChangeFixture(t)
+	return wireSignup(t, newChangeFixture(t), 14)
+}
+
+func wireSignup(t *testing.T, f *changeFixture, trialDays int) *signupFixture {
+	t.Helper()
 	ctx := mailboxTestContext(t)
 	if err := f.db.AutoMigrate(&models.Plan{}, &models.Subscription{}); err != nil {
 		t.Fatal(err)
@@ -37,7 +43,7 @@ func newSignupFixture(t *testing.T) *signupFixture {
 	}
 	tenants := repositories.NewTenantRepository(f.db)
 	cfg := &config.Config{}
-	cfg.Billing.DefaultTrialDays = 14
+	cfg.Billing.DefaultTrialDays = trialDays
 	billing := NewBillingService(repositories.NewBillingRepository(f.db), tenants, repositories.NewUserRepository(f.db), nil, cfg)
 	if err := billing.SeedDefaultPlans(ctx); err != nil {
 		t.Fatal(err)
@@ -213,6 +219,110 @@ func TestSignupSessionFailureKeepsWorkspaceMySQL(t *testing.T) {
 	if _, err := f.LoginWithEmail(ctx, email, req.Password); err != nil {
 		t.Fatalf("sign in after the failure: %v", err)
 	}
+}
+
+// A Google account whose first session failed signs in again without a new code.
+func TestGoogleSignupSessionFailureKeepsWorkspaceMySQL(t *testing.T) {
+	f := newSignupFixture(t)
+	ctx := mailboxTestContext(t)
+	const email = "google-session@example.test"
+	f.SetGoogleAuth(&fakeGoogleVerifier{identities: map[string]*GoogleIdentity{"tok": {Subject: "g-session", Email: email}}}, nil)
+	code := f.registerCode(t, email)
+	f.exec(t, "CREATE TRIGGER fail_session BEFORE INSERT ON admin_sessions"+injectFailure)
+	if _, err := f.SignInWithGoogle(ctx, GoogleSignInRequest{IDToken: "tok", EmailCode: code}); err == nil || !strings.Contains(err.Error(), "injected") {
+		t.Fatalf("expected the injected failure, got %v", err)
+	}
+	f.assertOneWorkspace(t, email, 0)
+	f.exec(t, "DROP TRIGGER fail_session")
+	res, err := f.SignInWithGoogle(ctx, GoogleSignInRequest{IDToken: "tok"})
+	if err != nil || res.AdminToken == "" {
+		t.Fatalf("sign in after the failure: %v", err)
+	}
+	f.assertOneWorkspace(t, email, 1)
+}
+
+func TestSignupWithoutTrialStartsFreeMySQL(t *testing.T) {
+	f := wireSignup(t, newChangeFixture(t), 0)
+	const email = "free@example.test"
+	res, err := f.RegisterSelfServe(mailboxTestContext(t), SelfServeRegisterRequest{Email: email, Password: "example-pass", Code: f.registerCode(t, email)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subs []models.Subscription
+	if err := f.db.Where("tenant_id = ?", res.Tenant.ID).Find(&subs).Error; err != nil {
+		t.Fatal(err)
+	}
+	var free models.Plan
+	if err := f.db.Where("code = ?", PlanCodeFree).Take(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(subs) != 1 || subs[0].Status != "free" || subs[0].PlanCode != PlanCodeFree || subs[0].PlanID != free.ID || subs[0].TrialEndsAt != nil {
+		t.Fatalf("subscriptions = %+v", subs)
+	}
+}
+
+// signupBarrier holds every signup after its own checks until all of them have passed theirs.
+type signupBarrier struct {
+	repositories.AuthIdentityRepository
+	waiting atomic.Int32
+	open    chan struct{}
+}
+
+func (b *signupBarrier) CreateWorkspace(ctx context.Context, w repositories.NewWorkspace) error {
+	if b.waiting.Add(-1) == 0 {
+		close(b.open)
+	}
+	select {
+	case <-b.open:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return b.AuthIdentityRepository.CreateWorkspace(ctx, w)
+}
+
+// Two signups of one address both pass the checks before either stores anything. One workspace
+// appears, and the other request learns that the address is taken.
+func TestCompetingSignupsCreateOneWorkspaceMySQL(t *testing.T) {
+	testMailboxIsolation(t, func(t *testing.T, change *changeFixture) {
+		f := wireSignup(t, change, 14)
+		barrier := &signupBarrier{AuthIdentityRepository: f.identityRepo}
+		f.SetIdentityRepository(barrier)
+		google := &fakeGoogleVerifier{identities: map[string]*GoogleIdentity{}}
+		f.SetGoogleAuth(google, nil)
+		for _, method := range []string{"password", "google"} {
+			email := method + "@example.test"
+			f.before = f.counts(t)
+			google.identities[method] = &GoogleIdentity{Subject: "g-" + method, Email: email}
+			code := f.registerCode(t, email)
+			ctx := mailboxTestContext(t)
+			register := func() error {
+				_, err := f.RegisterSelfServe(ctx, SelfServeRegisterRequest{Email: email, Password: "example-pass", Code: code})
+				return err
+			}
+			other := register
+			if method == "google" {
+				other = func() error {
+					_, err := f.SignInWithGoogle(ctx, GoogleSignInRequest{IDToken: method, EmailCode: code})
+					return err
+				}
+			}
+			barrier.waiting.Store(2)
+			barrier.open = make(chan struct{})
+			results := make(chan error, 2)
+			for _, signup := range []func() error{register, other} {
+				go func() { results <- signup() }()
+			}
+			// Both end with ctx at the latest, so neither outlives the database.
+			first, second := <-results, <-results
+			if first != nil {
+				first, second = second, first
+			}
+			if first != nil || !errors.Is(second, ErrEmailExists) {
+				t.Fatalf("%s: results = %v and %v", method, first, second)
+			}
+			f.assertOneWorkspace(t, email, 1)
+		}
+	})
 }
 
 func TestPurgeExpiredEmailStateMySQL(t *testing.T) {

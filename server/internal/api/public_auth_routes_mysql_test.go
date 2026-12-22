@@ -282,8 +282,8 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	})
 	db := open(name)
 	// Every table the public auth routes reach: identities and workspaces, codes and the budget
-	// row their transactions lock first, and the admin credentials a reset revokes.
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.EmailVerificationCode{}, &models.AccountEmailBudget{}, &models.AdminUser{}, &models.AdminSession{}, &models.AdminAPIKey{}); err != nil {
+	// row their transactions lock first, the admin credentials a reset revokes, and the plans.
+	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.EmailVerificationCode{}, &models.AccountEmailBudget{}, &models.AdminUser{}, &models.AdminSession{}, &models.AdminAPIKey{}, &models.Plan{}, &models.Subscription{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(v any) {
@@ -301,6 +301,7 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		resetAddress      = "reset@example.test"
 		freshAddress      = "fresh@example.test"
 		deskAddress       = "desk@example.test"
+		portalAddress     = "portal@example.test"
 	)
 	const (
 		signupPassword = "signup-passphrase-one"
@@ -344,6 +345,12 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.App.LocaleHeader = "Accept-Language"
 	cfg.App.DefaultLocale = "en"
+	cfg.Billing.DefaultTrialDays = 14
+	billing := services.NewBillingService(repositories.NewBillingRepository(db), repositories.NewTenantRepository(db), repositories.NewUserRepository(db), nil, cfg)
+	if err := billing.SeedDefaultPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	auth.SetBillingService(services.WithVerifiedEmailEntitlements(billing, auth))
 	mode := gin.Mode()
 	gin.SetMode(gin.TestMode)
 	t.Cleanup(func() { gin.SetMode(mode) })
@@ -352,7 +359,11 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(std)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	router := NewRouter(Dependencies{Database: db, AuthService: auth, AdminAuthService: admins, Config: cfg, Translator: i18n.NewManager("en"), Logger: serverLog})
+	translator := i18n.NewManager("en")
+	for locale, texts := range i18n.DefaultLocales() {
+		translator.LoadLocale(locale, texts)
+	}
+	router := NewRouter(Dependencies{Database: db, AuthService: auth, AdminAuthService: admins, Config: cfg, Translator: translator, Logger: serverLog})
 
 	var secrets []string
 	keep := func(values ...string) {
@@ -362,7 +373,7 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 			}
 		}
 	}
-	keep(signupAddress, ghostAddress, ghostResetAddress, typoAddress, knownAddress, resetAddress, freshAddress, deskAddress,
+	keep(signupAddress, ghostAddress, ghostResetAddress, typoAddress, knownAddress, resetAddress, freshAddress, deskAddress, portalAddress,
 		signupPassword, resetPassword, initial, adminToken,
 		// Values that only appear in refused requests, and what Google and the client exchange.
 		"purpose@example.test", "not-the-password", "another-passphrase", "135790",
@@ -507,8 +518,42 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		t.Fatalf("send-code differs by purpose: %s vs %s", ghostReset.body, ghostReply.body)
 	}
 
+	// A signup that fails while it is stored leaves nothing behind and shows no database detail.
+	// The same request works afterwards.
+	failedSignup := func(step, path, body, message string) {
+		t.Helper()
+		state := func() string {
+			t.Helper()
+			var all strings.Builder
+			for _, table := range []string{"tenants", "users", "admin_users", "admin_sessions", "subscriptions", "email_verification_codes", "account_email_budgets"} {
+				var rows []map[string]any
+				if err := db.Table(table).Order("1").Find(&rows).Error; err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprintln(&all, table, len(rows), rows)
+			}
+			return all.String()
+		}
+		before := state()
+		// The subscription is the last write, so everything else is already stored by then.
+		if err := db.Exec("CREATE TRIGGER fail_signup BEFORE INSERT ON subscriptions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected'").Error; err != nil {
+			t.Fatal(err)
+		}
+		reply := post(path, body)
+		if err := db.Exec("DROP TRIGGER fail_signup").Error; err != nil {
+			t.Fatal(err)
+		}
+		expect(step, reply, http.StatusInternalServerError, "", message)
+		if state() != before {
+			t.Fatalf("%s: stored data changed", step)
+		}
+	}
+	const internalError, portalError = "Something went wrong. Please try again later.", "Failed to register workspace"
+
 	// register with codes required
-	created := session("register", expect("register", post(registerPath, fmt.Sprintf(`{"email":"Signup@Example.test","password":%q,"code":%q,"displayName":"Signup Owner","workspaceName":"Signup Workspace","locale":"en"}`, signupPassword, signupCode)), http.StatusOK, "", ""))
+	registerBody := fmt.Sprintf(`{"email":"Signup@Example.test","password":%q,"code":%q,"displayName":"Signup Owner","workspaceName":"Signup Workspace","locale":"en"}`, signupPassword, signupCode)
+	failedSignup("register while storing fails", registerPath, registerBody, internalError)
+	created := session("register", expect("register", post(registerPath, registerBody), http.StatusOK, "", ""))
 	if created.User.Email != signupAddress || created.User.Role != "owner" || !created.User.EmailVerified || created.AdminToken == "" {
 		t.Fatalf("register: unexpected session: %+v", created)
 	}
@@ -534,6 +579,22 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	expect("repeat a finished signup", post(registerPath, fmt.Sprintf(`{"email":%q,"password":%q,"code":%q}`, typoAddress, signupPassword, typoCode)), http.StatusConflict, "", alreadyTaken)
 	expect("register an existing address", post(registerPath, fmt.Sprintf(`{"email":%q,"password":%q,"code":"135790"}`, signupAddress, signupPassword)), http.StatusConflict, "", alreadyTaken)
 	expect("register a disabled owner's address", post(registerPath, fmt.Sprintf(`{"email":%q,"password":%q,"code":"135790"}`, knownAddress, signupPassword)), http.StatusConflict, "", alreadyTaken)
+
+	// The Admin Portal has its own registration route.
+	expect("portal signup code", sendCode(portalAddress, "register"), http.StatusOK, "", "")
+	portalCode := publicAuthCode(t, mail.take(t, portalAddress))
+	keep(portalCode)
+	portalBody := fmt.Sprintf(`{"email":%q,"password":%q,"code":%q}`, portalAddress, signupPassword, portalCode)
+	failedSignup("portal register while storing fails", "/admin/register", portalBody, portalError)
+	var portal struct {
+		Token        string `json:"token"`
+		ExtensionJWT string `json:"extensionJwt"`
+	}
+	if err := json.Unmarshal(expect("portal register", post("/admin/register", portalBody), http.StatusOK, "", "").envelope.Data, &portal); err != nil || portal.Token == "" || portal.ExtensionJWT == "" {
+		t.Fatalf("portal register: incomplete session: %v", err)
+	}
+	keep(portal.Token, portal.ExtensionJWT)
+	verification("secured route after a portal signup", portal.ExtensionJWT, http.StatusOK)
 
 	// login
 	expect("login with a wrong password", post(loginPath, fmt.Sprintf(`{"email":%q,"password":"not-the-password"}`, signupAddress)), http.StatusUnauthorized, "", wrongLogin)
@@ -578,7 +639,9 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	verification("secured route with a token from after the reset", afterReset.Token, http.StatusOK)
 
 	// google and google/exchange
-	fresh := session("google new account", expect("google new account", post("/api/auth/google", `{"idToken":"token-fresh","workspaceName":"Fresh Workspace","locale":"en"}`), http.StatusOK, "", ""))
+	freshBody := `{"idToken":"token-fresh","workspaceName":"Fresh Workspace","locale":"en"}`
+	failedSignup("google while storing fails", "/api/auth/google", freshBody, internalError)
+	fresh := session("google new account", expect("google new account", post("/api/auth/google", freshBody), http.StatusOK, "", ""))
 	if fresh.User.Email != freshAddress || fresh.User.Role != "owner" || !fresh.User.EmailVerified || fresh.AdminToken == "" {
 		t.Fatalf("google: unexpected session: %+v", fresh)
 	}
