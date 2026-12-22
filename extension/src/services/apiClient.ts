@@ -154,6 +154,16 @@ export class APIError extends Error {
   }
 }
 
+/** The texts of AIErrorMessage in server/internal/services/ai_error.go. */
+const AI_ERROR_TEXTS = [
+  'AI request timed out',
+  'AI service rate limit reached',
+  'AI service authentication failed',
+  'AI service server error',
+  'AI service network error',
+];
+const LEGACY_AI_ERROR_CHUNK = /^event:error\ndata:\{"message":".*","type":"[A-Z_]+"\}\n\n$/s;
+
 class APIClient {
   private baseUrl: string;
   private authToken: string | null = null;
@@ -988,7 +998,8 @@ class APIClient {
                 let dataContent = '';
 
                 for (const line of lines) {
-                  if (line.startsWith('event: ')) {
+                  // The first type counts: error text of older servers can contain more lines like it.
+                  if (!eventType && line.startsWith('event: ')) {
                     eventType = line.substring(7);
                   } else if (line.startsWith('data: ')) {
                     dataContent = line.substring(6);
@@ -1000,7 +1011,10 @@ class APIClient {
                 } else if (eventType === 'chunk') {
                   // Decode escaped newlines and carriage returns
                   const decodedContent = dataContent.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
-                  callbacks.onChunk?.(decodedContent);
+                  // Older servers also send a failure as text, just before the error event.
+                  if (!LEGACY_AI_ERROR_CHUNK.test(decodedContent)) {
+                    callbacks.onChunk?.(decodedContent);
+                  }
                 } else if (eventType === 'heartbeat') {
                 } else if (eventType === 'end') {
                   logSuccess(response.status);
@@ -1009,13 +1023,16 @@ class APIClient {
                   return;
                 } else if (eventType === 'error') {
                   logFailure(new Error('Server returned an SSE error event'));
+                  // Older servers send the provider's own text, which may hold a key. Pass on known texts only.
+                  const message = AI_ERROR_TEXTS.find((text) => dataContent === JSON.stringify({ error: text }))
+                    ?? 'AI analysis failed';
+                  // Reject first: a callback that throws must not leave the caller waiting.
+                  reject(Object.assign(new Error(message), { code: 'AI_STREAM_ERROR' }));
                   try {
-                    const errorData = JSON.parse(dataContent);
-                    callbacks.onError?.(errorData.error);
-                  } catch (e) {
-                    callbacks.onError?.(dataContent);
+                    callbacks.onError?.(message);
+                  } catch {
+                    // The caller already has the error.
                   }
-                  reject(new Error(dataContent));
                   return;
                 } else if (eventType !== '') {
                   debugLogger.warn('[API] Ignoring unknown SSE event type', {

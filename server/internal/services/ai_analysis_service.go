@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/openai/openai-go"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services/prompts"
@@ -124,8 +123,6 @@ func (s *aiAnalysisService) AnalyzeConversations(ctx context.Context, request An
 			if delta.Content != "" {
 				// Send chunk to callback
 				if err := streamCallback(delta.Content); err != nil {
-					// Callback failed - send structured error event
-					s.sendErrorEvent(streamCallback, "CALLBACK_ERROR", fmt.Sprintf("Stream callback failed: %v", err))
 					return fmt.Errorf("stream callback error: %w", err)
 				}
 			}
@@ -134,79 +131,10 @@ func (s *aiAnalysisService) AnalyzeConversations(ctx context.Context, request An
 
 	// Check for streaming errors
 	if err := stream.Err(); err != nil {
-		// Send structured error event before returning
-		s.sendErrorEvent(streamCallback, s.classifyError(err), fmt.Sprintf("Analysis failed: %v", err))
 		return fmt.Errorf("streaming error: %w", err)
 	}
 
 	return nil
-}
-
-// classifyError determines the type of error for better client handling
-func (s *aiAnalysisService) classifyError(err error) string {
-	if err == nil {
-		return "UNKNOWN_ERROR"
-	}
-
-	errMsg := err.Error()
-
-	// Check for context cancellation
-	if errMsg == "context canceled" || errMsg == "context deadline exceeded" {
-		return "TIMEOUT_ERROR"
-	}
-
-	// Check for network/connection errors
-	if contains(errMsg, "connection") || contains(errMsg, "network") || contains(errMsg, "EOF") {
-		return "NETWORK_ERROR"
-	}
-
-	// Check for rate limiting
-	if contains(errMsg, "rate limit") || contains(errMsg, "429") {
-		return "RATE_LIMIT_ERROR"
-	}
-
-	// Check for API errors
-	if contains(errMsg, "API error") || contains(errMsg, "authentication") || contains(errMsg, "401") {
-		return "API_ERROR"
-	}
-
-	// Check for quota errors
-	if contains(errMsg, "quota") || contains(errMsg, "insufficient") {
-		return "QUOTA_ERROR"
-	}
-
-	// Check for timeout
-	if contains(errMsg, "timeout") || contains(errMsg, "deadline") {
-		return "TIMEOUT_ERROR"
-	}
-
-	// Default to generic error
-	return "PROCESSING_ERROR"
-}
-
-// sendErrorEvent sends a structured error event through the callback
-func (s *aiAnalysisService) sendErrorEvent(streamCallback func(chunk string) error, errorType, errorMessage string) {
-	errorData := map[string]any{
-		"type":    errorType,
-		"message": errorMessage,
-	}
-
-	errorJSON, err := json.Marshal(errorData)
-	if err != nil {
-		// Fallback to plain text if JSON marshaling fails
-		errorJSON = []byte(fmt.Sprintf(`{"type":"%s","message":"%s"}`, errorType, errorMessage))
-	}
-
-	// Send as SSE error event: "event: error\ndata: {json}\n\n"
-	errorEvent := fmt.Sprintf("event:error\ndata:%s\n\n", string(errorJSON))
-
-	// Ignore callback errors here since we're already in an error state
-	_ = streamCallback(errorEvent)
-}
-
-// contains is a helper function to check if a string contains a substring (case-insensitive)
-func contains(s, substr string) bool {
-	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
 
 func (s *aiAnalysisService) buildUserMessage(request AnalysisRequest) string {

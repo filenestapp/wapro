@@ -148,12 +148,12 @@ class WebSocketService {
         }
       };
 
-      socket.onerror = (error) => {
+      socket.onerror = () => {
         if (this.connectionGeneration !== generation || this.ws !== socket) {
           return;
         }
         debugLogger.error('[WebSocket] ===== CONNECTION ERROR =====');
-        debugLogger.error('[WebSocket] Error event:', error);
+        // Not the event itself: its target holds the URL with the sign-in token.
         debugLogger.error('[WebSocket] ReadyState:', socket.readyState);
         debugLogger.error('[WebSocket] URL:', this.url);
         this.connectionPromise = null;

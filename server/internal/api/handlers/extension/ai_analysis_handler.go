@@ -2,6 +2,8 @@ package extension
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -124,13 +126,11 @@ func (h *AIAnalysisHandler) AnalyzeConversationsSync(c *gin.Context) {
 		if buffer.Len() > 0 {
 			// Partial success - return what we got
 			responseData.Status = "partial"
-			responseData.Content = buffer.String() + "\n\n⚠️ Analysis completed with errors: " + finalError.Error()
+			responseData.Content = buffer.String() + "\n\n⚠️ Analysis completed with errors: " + services.AIErrorMessage(finalError)
 			fmt.Printf("Returning partial results due to error: %d bytes\n", buffer.Len())
 			response.Success(c, responseData)
 			return
 		} else {
-			responseData.Status = "error"
-			responseData.Content = finalError.Error()
 			response.InternalServerError(c, h.t(c, "error.internal"), finalError)
 			return
 		}
@@ -233,7 +233,7 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Printf("Panic recovered in AI analysis: %v\n", logger.PanicSummary(r))
-				errChan <- fmt.Errorf("analysis panic: %v", r)
+				errChan <- errors.New("analysis panic")
 			} else {
 				close(errChan)
 			}
@@ -260,7 +260,8 @@ func (h *AIAnalysisHandler) AnalyzeConversations(c *gin.Context) {
 			if err != nil {
 				// Send error event
 				fmt.Printf("Sending error event: %v\n", logger.SafeErrorText(err))
-				_, writeErr := fmt.Fprintf(c.Writer, "event: error\ndata: {\"error\":\"%s\"}\n\n", err.Error())
+				data, _ := json.Marshal(map[string]string{"error": services.AIErrorMessage(err)})
+				_, writeErr := fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", data)
 				if writeErr != nil {
 					fmt.Printf("Error writing error event: %v\n", logger.SafeErrorText(writeErr))
 				}
