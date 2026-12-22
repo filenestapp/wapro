@@ -10,7 +10,7 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
 - REST endpoints for contacts (`GET /api/contacts`, `POST /api/contacts`).
 - Authenticated desktop release publishing with direct Cloudflare R2 uploads.
 - Public `electron-updater` feeds and installer download redirects.
-- Auto-migration for tenants, users, and contacts via GORM.
+- SQL migrations in `migrations`, applied with `scripts/run-migrations.sh`.
 
 ## Getting Started
 

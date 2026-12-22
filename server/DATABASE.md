@@ -216,86 +216,29 @@ type Log struct {
 
 ## Database Management
 
+The schema comes only from the SQL files in `migrations`. This command creates a new database's
+tables and updates an existing one. Back up first. See [migrations/README.md](migrations/README.md).
+
+```bash
+scripts/run-migrations.sh --env-file .env --dry-run
+scripts/run-migrations.sh --env-file .env
+```
+
 ### CLI Tool
 
-Use the migration CLI tool for database operations:
-
 ```bash
-# Initialize database (migrate + seed)
-go run cmd/migrate/main.go -action=init
+# Create the first platform administrator from ADMIN_INITIAL_PASSWORD
+go run ./cmd/migrate -action=create-admin
 
-# Run migrations only
-go run cmd/migrate/main.go -action=migrate
-
-# Reset database (WARNING: deletes all data)
-go run cmd/migrate/main.go -action=reset -force
-
-# Seed with initial data
-go run cmd/migrate/main.go -action=seed
-
-# Validate schema
-go run cmd/migrate/main.go -action=validate
-
-# Clear seed data
-go run cmd/migrate/main.go -action=clear-seed
+# Check that the main tables exist
+go run ./cmd/migrate -action=validate
 ```
 
-### Makefile Commands
-
-For convenience, use the Makefile:
-
-```bash
-# Show all available commands
-make -f Makefile.db help
-
-# Initialize database
-make -f Makefile.db db-init
-
-# Run migrations
-make -f Makefile.db db-migrate
-
-# Seed database
-make -f Makefile.db db-seed
-
-# Reset and reseed (fresh setup)
-make -f Makefile.db db-fresh
-
-# Development setup
-make -f Makefile.db db-dev-setup
-```
-
-### Programmatic Usage
-
-Initialize database in your application:
-
-```go
-package main
-
-import (
-    "log"
-
-    "github.com/wa-plus/wa-plus-extension/server/internal/config"
-    "github.com/wa-plus/wa-plus-extension/server/internal/db"
-)
-
-func main() {
-    cfg, err := config.Load("config.yaml")
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    database, err := db.Initialize(cfg)
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    // Use database...
-}
-```
+The `seed` and `clear-seed` actions for sample data currently stop with an SQL syntax error on MySQL.
 
 ## Indexes and Performance
 
-The system automatically creates indexes for:
+The SQL migrations create indexes for:
 
 - Multi-tenant queries (`tenant_id`, `user_id`)
 - Status-based queries (`is_active`, `status`, `enabled`)
@@ -304,8 +247,8 @@ The system automatically creates indexes for:
 
 ## Migration Strategy
 
-1. **Schema Changes**: Use GORM AutoMigrate for structural changes
-2. **Data Migrations**: Add custom migration functions in `migrations/migrations.go`
+1. **Schema Changes**: Add a new SQL file in `migrations`. Never edit an applied one
+2. **Data Migrations**: Add them as SQL files in the same directory
 3. **Version Control**: Schema version tracks client-side compatibility
 4. **Backwards Compatibility**: Maintain compatibility with existing clients
 
@@ -320,14 +263,10 @@ The system provides default seed data including:
 
 ## Testing
 
-For testing, use a separate test database:
+This runs the Go tests against a temporary MySQL server that it starts and removes itself:
 
 ```bash
-# Set up test database
-CONFIG_FILE=config.test.yaml make -f Makefile.db db-test-setup
-
-# Clear test data
-CONFIG_FILE=config.test.yaml make -f Makefile.db db-clear-seed
+bash scripts/run-mysql-integration.sh
 ```
 
 ## Backup and Restore
@@ -347,9 +286,8 @@ CONFIG_FILE=config.test.yaml make -f Makefile.db db-clear-seed
 ### Common Issues
 
 1. **Migration Failures**: Check database permissions and connectivity
-2. **Seed Data Conflicts**: Use `db-clear-seed` before re-seeding
-3. **Schema Validation Errors**: Ensure all models are included in AutoMigrate
-4. **Performance Issues**: Check index usage with `EXPLAIN` queries
+2. **Schema Validation Errors**: Apply the pending SQL migrations
+3. **Performance Issues**: Check index usage with `EXPLAIN` queries
 
 ### Debug Mode
 

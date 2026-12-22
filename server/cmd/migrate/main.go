@@ -1,10 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
-	"os"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
@@ -13,10 +13,13 @@ import (
 
 func main() {
 	var (
-		action = flag.String("action", "migrate", "Action to perform: migrate, create-admin, reset, seed, validate")
-		force  = flag.Bool("force", false, "Force the action (for reset)")
+		action = flag.String("action", "", "Action to perform: create-admin, seed, clear-seed, validate")
 	)
 	flag.Parse()
+
+	if err := checkAction(*action); err != nil {
+		log.Fatal(err)
+	}
 
 	// Load configuration
 	cfg := config.Load()
@@ -34,29 +37,11 @@ func main() {
 	defer sqlDB.Close()
 
 	switch *action {
-	case "migrate":
-		fmt.Println("Running database migrations...")
-		if err := db.AutoMigrate(database); err != nil {
-			log.Fatalf("Migration failed: %v", err)
-		}
-		fmt.Println("Migration completed successfully")
-
 	case "create-admin":
 		// Changes no tables, so it can run at any time. It reports what it did.
 		if err := migrations.SeedAdminUser(database); err != nil {
 			log.Fatalf("Creating the platform administrator failed: %v", err)
 		}
-
-	case "reset":
-		if !*force {
-			fmt.Println("Reset action requires --force flag to prevent accidental data loss")
-			os.Exit(1)
-		}
-		fmt.Println("Resetting database (WARNING: This will delete all data)...")
-		if err := db.ResetDatabase(database); err != nil {
-			log.Fatalf("Database reset failed: %v", err)
-		}
-		fmt.Println("Database reset completed successfully")
 
 	case "seed":
 		fmt.Println("Seeding database with initial data...")
@@ -72,13 +57,6 @@ func main() {
 		}
 		fmt.Printf("Schema validation successful (version %d)\n", db.GetSchemaVersion())
 
-	case "init":
-		fmt.Println("Initializing database...")
-		if _, err := db.Initialize(cfg); err != nil {
-			log.Fatalf("Database initialization failed: %v", err)
-		}
-		fmt.Println("Database initialization completed successfully")
-
 	case "clear-seed":
 		fmt.Println("Clearing seed data...")
 		if err := db.ClearSeedData(database); err != nil {
@@ -86,9 +64,17 @@ func main() {
 		}
 		fmt.Println("Seed data cleared successfully")
 
-	default:
-		fmt.Printf("Unknown action: %s\n", *action)
-		fmt.Println("Available actions: migrate, create-admin, reset, seed, validate, init, clear-seed")
-		os.Exit(1)
 	}
+}
+
+// checkAction runs before the database connection. The schema comes only from server/migrations: what
+// GORM would create differs from it and breaks a database that was made from those files.
+func checkAction(action string) error {
+	switch action {
+	case "create-admin", "seed", "clear-seed", "validate":
+		return nil
+	case "", "migrate", "init", "reset":
+		return errors.New("this command no longer changes the schema. To create or update it, run server/scripts/run-migrations.sh. Actions: create-admin, seed, clear-seed, validate")
+	}
+	return fmt.Errorf("unknown action %q. Actions: create-admin, seed, clear-seed, validate", action)
 }

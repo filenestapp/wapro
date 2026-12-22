@@ -61,15 +61,17 @@ make deploy-dev
 ./scripts/deploy-helper.sh dev
 ```
 
-### 部署数据库迁移工具
+### 更新数据库结构
 
 ```bash
-# 部署迁移工具到生产环境
-./scripts/deploy-helper.sh migrate prod
+# 先备份数据库，再查看待执行的 SQL 迁移
+DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh --dry-run
 
-# 在远程服务器上运行迁移
-ssh user@server.com "cd /opt/wa-plus-server/build && ./wa-plus-server-migrate-linux-amd64"
+# 执行迁移
+DATABASE_DSN='user:pass@tcp(host:3306)/dbname' ./scripts/run-migrations.sh
 ```
+
+详见 `migrations/README.md`。`wa-plus-server-migrate-linux-amd64` 不修改数据库结构，只用于创建首个平台管理员（`-action=create-admin`）等操作。
 
 ## 三、常用操作
 
@@ -265,7 +267,7 @@ S3_PUBLIC_URL=https://your-cdn-url.com
 make build              # 当前系统
 make build-linux        # Linux AMD64
 make build-linux-arm64  # Linux ARM64
-make migrate-linux      # 迁移工具
+make migrate-linux      # 数据库管理工具（创建首个平台管理员）
 make build-all          # 全部构建
 
 # 部署
