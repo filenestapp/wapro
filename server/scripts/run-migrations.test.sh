@@ -69,6 +69,11 @@ grep -q 'Missing database connection' "$tmp/result"
 printf 'DATABASE_DSN=%s\n' 'a:secret@tcp(a.example)/a' 'b:secret@tcp(b.example)/b' > "$tmp/file.env"
 if run --env-file "$tmp/file.env"; then exit 1; fi
 grep -q 'DATABASE_DSN is defined more than once' "$tmp/result"
+for other in 'export DATABASE_DSN=' 'DATABASE_DSN =' ' DATABASE_DSN=' 'DATABASE_DSN: '; do
+  printf '%s\n' '# DATABASE_DSN: comment' 'DATABASE_DSN=a:secret@tcp(a.example)/a' "${other}b:secret@tcp(b.example)/b" > "$tmp/file.env"
+  if run --env-file "$tmp/file.env"; then exit 1; fi
+  grep -q 'Write DATABASE_DSN=value' "$tmp/result"
+done
 if run --env-file ""; then exit 1; fi
 test ! -s "$TARGET"
 unset TARGET

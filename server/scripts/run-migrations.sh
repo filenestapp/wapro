@@ -67,6 +67,11 @@ read_env_value() {
   local key="$1"
   local file="$2"
   awk -F= -v key="$key" '
+    # The Go commands also accept other spellings and take the last one. Refuse what could differ.
+    $1 != key && $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*[=:]") {
+      print "Write " key "=value in the env file, without export, spaces or a colon" > "/dev/stderr"
+      exit 1
+    }
     $1 == key {
       if (seen++) {
         print key " is defined more than once in the env file" > "/dev/stderr"
