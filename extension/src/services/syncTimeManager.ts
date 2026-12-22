@@ -2,6 +2,7 @@ import { db } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { dbUtils } from '../utils/database';
 import { appStartupManager } from './appStartupManager';
+import { planAllowsCloudSync } from './billingService';
 
 /**
  * Sync module configuration
@@ -204,9 +205,9 @@ export async function getSyncStatusSummary(): Promise<{
 }
 
 /**
- * Get cloud sync enabled status
+ * Whether the user turned cloud sync on, whatever the plan allows.
  */
-export async function isCloudSyncEnabled(): Promise<boolean> {
+export async function isCloudSyncTurnedOn(): Promise<boolean> {
   try {
     const value = await dbUtils.getSetting(CLOUD_SYNC_CONFIG_KEY, null);
     return value === true;
@@ -214,6 +215,13 @@ export async function isCloudSyncEnabled(): Promise<boolean> {
     debugLogger.error('Failed to get cloud sync status:', error);
     return false;
   }
+}
+
+/**
+ * Whether cloud sync runs: turned on by the user and included in the plan.
+ */
+export async function isCloudSyncEnabled(): Promise<boolean> {
+  return (await isCloudSyncTurnedOn()) && planAllowsCloudSync();
 }
 
 /**

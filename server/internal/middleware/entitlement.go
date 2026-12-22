@@ -67,6 +67,17 @@ func RequireFeature(billing services.BillingService, featureKey string) gin.Hand
 	}
 }
 
+// ExceptMethod runs the handler for every request that does not use the given HTTP method.
+func ExceptMethod(method string, handler gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Method == method {
+			c.Next()
+			return
+		}
+		handler(c)
+	}
+}
+
 // MeterAICredits checks and atomically deducts monthly AI credits before executing an AI endpoint.
 func MeterAICredits(billing services.BillingService, feature string, cost int) gin.HandlerFunc {
 	return func(c *gin.Context) {

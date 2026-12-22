@@ -573,7 +573,13 @@ func (s *cloudCallLogService) UpsertCallLog(ctx context.Context, tenant *models.
 }
 
 func (s *cloudCallLogService) DeleteCallLog(ctx context.Context, tenant *models.Tenant, user *models.User, callID string) error {
-	existing, err := s.logs.FindByCallID(ctx, tenant.ID, callID)
+	var existing *models.CloudCallLog
+	var err error
+	if tenant != nil {
+		existing, err = s.logs.FindByCallID(ctx, tenant.ID, callID)
+	} else {
+		existing, err = s.logs.FindByUserIDAndCallID(ctx, user.ID, callID)
+	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrCallLogNotFound
@@ -583,6 +589,7 @@ func (s *cloudCallLogService) DeleteCallLog(ctx context.Context, tenant *models.
 
 	existing.IsDeleted = true
 	existing.DataUpdatedAt = time.Now()
+	existing.Version++
 	existing.Source = "client"
 
 	return s.logs.Update(ctx, existing)

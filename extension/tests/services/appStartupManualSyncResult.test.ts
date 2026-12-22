@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   isCloudSyncEnabled: vi.fn(),
+  isCloudSyncTurnedOn: vi.fn(),
   syncUserSettings: vi.fn(),
 }));
 
@@ -10,6 +11,7 @@ vi.mock('../../src/services/syncTimeManager', async (importOriginal) => {
   return {
     ...actual,
     isCloudSyncEnabled: mocks.isCloudSyncEnabled,
+    isCloudSyncTurnedOn: mocks.isCloudSyncTurnedOn,
   };
 });
 
@@ -24,6 +26,7 @@ vi.mock('../../src/services/sync/settingsSyncManager', async (importOriginal) =>
 import { appStartupManager, type SyncModuleKey } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { billingService } from '../../src/services/billingService';
+import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { messageSyncManager } from '../../src/services/sync/messageSyncManager';
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager';
@@ -117,6 +120,7 @@ describe('appStartupManager manual and automatic sync results', () => {
       networkStatus: 'online',
     };
     mocks.isCloudSyncEnabled.mockResolvedValue(true);
+    mocks.isCloudSyncTurnedOn.mockResolvedValue(true);
     vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => authenticated);
     vi.spyOn(authService, 'getSessionGeneration').mockImplementation(() => sessionGeneration);
     vi.spyOn(chatListSyncManager, 'startInterval').mockImplementation(() => {});
@@ -333,5 +337,32 @@ describe('appStartupManager manual and automatic sync results', () => {
     const lastResult = appStartupManager.getLastSyncResult();
     expect(lastResult?.outcome).toBe('partial');
     expect(lastResult?.failedModules).toEqual(['todos']);
+  });
+
+  it('sends no data at startup when the plan has no cloud sync, but still reads the public config', async () => {
+    mocks.isCloudSyncEnabled.mockResolvedValue(false);
+    const spies = stubAllModuleSyncs('succeeded');
+    const publicConfig = vi.spyOn(manager, 'syncPublicConfig').mockResolvedValue(true);
+    vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
+    vi.spyOn(manager, 'startPermissionsMonitoring').mockImplementation(() => {});
+    vi.spyOn(manager, 'startNetworkMonitoring').mockImplementation(() => {});
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
+    vi.spyOn(workflowSchedulerService, 'start').mockResolvedValue(undefined);
+
+    await manager.handleOnlineInitialization();
+
+    expect(spies.contacts).not.toHaveBeenCalled();
+    expect(mocks.syncUserSettings).not.toHaveBeenCalled();
+    expect(publicConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the plan before the saved queue is sent', async () => {
+    const order: string[] = [];
+    vi.spyOn(billingService, 'getSubscription').mockImplementation(async () => { order.push('plan'); return null; });
+    vi.spyOn(syncQueue, 'rebuildOperationsFromDatabase').mockImplementation(async () => { order.push('queue'); });
+
+    await manager.rebuildSyncQueue();
+
+    expect(order).toEqual(['plan', 'queue']);
   });
 });

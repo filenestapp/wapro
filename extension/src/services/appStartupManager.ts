@@ -20,7 +20,7 @@ import { customTagSyncManager } from './sync/customTagSyncManager';
 import { aiPromptSyncManager } from './sync/aiPromptSyncManager';
 import { aiAnalysisReportSyncManager } from './sync/aiAnalysisReportSyncManager';
 import { mediaSyncManager } from './sync/mediaSyncManager';
-import { isCloudSyncEnabled } from './syncTimeManager';
+import { isCloudSyncEnabled, isCloudSyncTurnedOn } from './syncTimeManager';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
@@ -254,7 +254,11 @@ class AppStartupManager {
 
     const generation = authService.getSessionGeneration();
     const isAuthenticated = authService.isAuthenticated();
-    const cloudSyncEnabled = isAuthenticated && (await isCloudSyncEnabled());
+    const cloudSyncEnabled = isAuthenticated && (await isCloudSyncTurnedOn());
+    // Refresh subscription snapshot & 24h entitlement lease. Sync waits for it, because the plan
+    // may have ended since the last run.
+    const planRefresh = billingService.getSubscription().catch(() => null);
+    if (cloudSyncEnabled) await planRefresh;
     if (generation !== authService.getSessionGeneration() || this.sessionChangedSinceStartup) return;
     debugLogger.log(`AppStartupManager: Cloud sync is ${cloudSyncEnabled ? 'enabled' : 'disabled'} (authenticated=${isAuthenticated})`);
 
@@ -271,7 +275,8 @@ class AppStartupManager {
     // 双向同步数据，保证本地和云端数据一致 - 只有在云同步开启时才执行
     if (this.options.enableSync !== false && cloudSyncEnabled) {
       callLogSyncManager.setDeviceLogFetcher((count) => whatsappService.request('GET_CALL_LOGS', { count }));
-      await this.performBidirectionalSync();
+      // The public config and the timers also run without the plan; the timers check it themselves.
+      if (await isCloudSyncEnabled()) await this.performBidirectionalSync();
       await this.syncPublicConfig(true);
       this.startPublicConfigSync();
       chatListSyncManager.startInterval();
@@ -282,9 +287,6 @@ class AppStartupManager {
       callLogSyncManager.setDeviceLogFetcher(null);
       callLogSyncManager.stopInterval();
     }
-
-    // Refresh subscription snapshot & 24h entitlement lease in background
-    void billingService.getSubscription().catch(() => null);
 
     // 启动权限定时更新 - Always enabled for auth and permission checks
     if (this.options.enablePermissionsUpdate !== false) {
@@ -405,7 +407,7 @@ class AppStartupManager {
       return false;
     }
 
-    const cloudSyncEnabled = await isCloudSyncEnabled();
+    const cloudSyncEnabled = await isCloudSyncTurnedOn();
     if (!cloudSyncEnabled) {
       this.stopPublicConfigSync();
       return false;
@@ -1157,7 +1159,7 @@ class AppStartupManager {
     debugLogger.log('AppStartupManager: Handling network recovery...');
 
     // 检查云同步是否启用
-    const cloudSyncEnabled = await isCloudSyncEnabled();
+    const cloudSyncEnabled = await isCloudSyncTurnedOn();
     if (!cloudSyncEnabled) {
       debugLogger.log('AppStartupManager: Skipping network recovery - cloud sync is disabled');
       return;
@@ -1193,11 +1195,16 @@ class AppStartupManager {
     }
 
     // 检查云同步是否启用
-    const cloudSyncEnabled = await isCloudSyncEnabled();
+    const cloudSyncEnabled = await isCloudSyncTurnedOn();
     if (!cloudSyncEnabled) {
       debugLogger.log('AppStartupManager: Skipping sync queue rebuild - cloud sync is disabled');
       return;
     }
+
+    // The plan may have ended since the last run. Read it before anything is sent.
+    const generation = authService.getSessionGeneration();
+    await billingService.getSubscription().catch(() => null);
+    if (!this.isCurrentSession(generation)) return;
 
     try {
       await syncQueue.rebuildOperationsFromDatabase((item: DbSyncQueue) => {

@@ -4,7 +4,8 @@ import { localDataProvider } from './localProvider';
 import { remoteDataProvider } from './remoteProvider';
 import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
-import { isCloudSyncEnabled } from '../syncTimeManager';
+import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
+import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
 /**
@@ -79,8 +80,7 @@ export class HybridDataProvider implements DataProvider {
       debugLogger.log('User is not authenticated, skipping cloud sync', entityType, operationType, entityId);
       return;
     }
-    const isCloudSync = await isCloudSyncEnabled();
-    if (!isCloudSync) {
+    if (!(await isCloudSyncTurnedOn()) || !planAllowsCloudWrite(operationType, entityType)) {
       debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
       return;
     }
@@ -103,6 +103,7 @@ export class HybridDataProvider implements DataProvider {
       await operation();
     } catch (error) {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
+      if (await isCloudSyncRefusal(error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
       syncQueue.addToQueue({
         id: id,
