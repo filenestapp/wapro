@@ -331,6 +331,9 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	for _, k := range doc.Keys {
+		if k.Kty == "" { // null, or not a key: the member is mandatory
+			return nil, 0, errors.New("google jwks: malformed key entry")
+		}
 		if k.Kty != "RSA" || k.Kid == "" {
 			continue
 		}
