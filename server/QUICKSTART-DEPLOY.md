@@ -22,13 +22,13 @@ nano config/deploy.config
 
 ```bash
 useradd --system --shell /usr/sbin/nologin wapro
-mkdir -p /opt/wa-plus-server/build
-chown wapro:wapro /opt/wa-plus-server/build
+mkdir -p /opt/wa-plus/server/build
+chown wapro:wapro /opt/wa-plus/server/build
 
 # 服务从工作目录读取 .env，变量见第八节
-nano /opt/wa-plus-server/build/.env
-chown wapro:wapro /opt/wa-plus-server/build/.env
-chmod 600 /opt/wa-plus-server/build/.env
+nano /opt/wa-plus/server/build/.env
+chown wapro:wapro /opt/wa-plus/server/build/.env
+chmod 600 /opt/wa-plus/server/build/.env
 
 cat > /etc/systemd/system/wa-plus-server.service <<'UNIT'
 [Unit]
@@ -37,8 +37,8 @@ After=network.target
 [Service]
 User=wapro
 Group=wapro
-WorkingDirectory=/opt/wa-plus-server/build
-ExecStart=/opt/wa-plus-server/build/wa-plus-server-linux-amd64
+WorkingDirectory=/opt/wa-plus/server/build
+ExecStart=/opt/wa-plus/server/build/wa-plus-server-linux-amd64
 Restart=on-failure
 
 [Install]
@@ -49,6 +49,8 @@ systemctl enable wa-plus-server
 ```
 
 此时先不要启动服务，下一步先建表。
+
+安装目录和服务名要与 `config/deploy.config` 一致：`-e prod` 会部署到 `PROD_DIR` 下的 `server/build`，并重启 `PROD_SERVICE`。本文用的是示例值 `PROD_DIR=/opt/wa-plus` 和 `PROD_SERVICE=wa-plus-server`。测试和开发环境同理。
 
 ### 3. 初始化数据库
 
@@ -68,7 +70,7 @@ unset ADMIN_INITIAL_PASSWORD
 
 ```bash
 cd ../deployment
-./deploy.sh server -h user@your-server.com -d /opt/wa-plus-server -b -r
+./deploy.sh server -e prod -b -r
 ```
 
 ## 二、日常部署
@@ -82,6 +84,8 @@ cd ../deployment
 ```
 
 ### 更新数据库结构
+
+在仓库的 `server` 目录执行。如果新版本带有新的 SQL 迁移，要先执行迁移再部署。
 
 ```bash
 # 先备份数据库，再查看待执行的 SQL 迁移
@@ -139,13 +143,13 @@ ssh user@server.com "sudo systemctl start wa-plus-server"
 ssh user@server.com
 
 # 2. 查看备份列表
-ls -lh /opt/wa-plus-server/backups/
+ls -lh /opt/wa-plus/server/backups/
 
 # 3. 停止服务
 sudo systemctl stop wa-plus-server
 
 # 4. 恢复备份（替换为实际的备份文件名）
-cd /opt/wa-plus-server
+cd /opt/wa-plus/server
 tar -xzf backups/backup_20241010_120000.tar.gz
 
 # 5. 重启服务
@@ -158,13 +162,13 @@ sudo systemctl start wa-plus-server
 
 ```bash
 # 使用 dry-run 模式检查
-./deploy.sh server -h user@server.com -d /opt/wa-plus-server -b --dry-run
+./deploy.sh server -e prod -b --dry-run
 
 # 测试 SSH 连接
 ssh -v user@server.com
 
 # 检查远程目录权限
-ssh user@server.com "ls -la /opt/wa-plus-server"
+ssh user@server.com "ls -la /opt/wa-plus/server"
 ```
 
 ### 服务启动失败
@@ -174,17 +178,17 @@ ssh user@server.com "ls -la /opt/wa-plus-server"
 ssh user@server.com "sudo journalctl -u wa-plus-server -xe"
 
 # 检查配置文件
-ssh user@server.com "ls -l /opt/wa-plus-server/build/.env"
+ssh user@server.com "ls -l /opt/wa-plus/server/build/.env"
 
 # 手动运行（调试）
-ssh user@server.com "cd /opt/wa-plus-server/build && ./wa-plus-server-linux-amd64"
+ssh user@server.com "cd /opt/wa-plus/server/build && ./wa-plus-server-linux-amd64"
 ```
 
 ### 数据库连接失败
 
 ```bash
 # 检查数据库配置
-ssh user@server.com "grep -c ^DATABASE_DSN= /opt/wa-plus-server/build/.env"
+ssh user@server.com "grep -c ^DATABASE_DSN= /opt/wa-plus/server/build/.env"
 
 # 测试数据库连接
 ssh user@server.com "mysql -h localhost -u wa_plus_user -p wa_plus"
