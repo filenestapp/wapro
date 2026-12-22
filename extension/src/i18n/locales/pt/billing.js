@@ -107,6 +107,7 @@ export default {
   authErrorGoogleConflict: "Este login conflita com o vínculo Google de outra conta.",
   authErrorGoogleLinkRequiresLogin: "Já existe uma conta com este e-mail. Entre com e-mail e senha.",
   authErrorGoogleNotConfigured: "O login com o Google não está disponível agora.",
+  authErrorGoogleInProgress: "Já existe uma janela de login do Google aberta. Conclua ou feche essa janela e tente novamente.",
   authErrorInvalidCredentials: "E-mail ou senha incorretos.",
   authErrorAccountInactive: "Esta conta ou espaço está inativo.",
   authErrorEmailExists: "Já existe uma conta com este e-mail.",

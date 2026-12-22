@@ -7,9 +7,11 @@ import whatsappService from '../../services/whatsapp';
 import {
   GoogleSignInError,
   cancelGoogleCredentialRequest,
+  checkGoogleSignInAvailable,
   isGoogleSignInAvailable,
   requestGoogleCredential,
 } from '../../services/auth/googleSignIn';
+import { isDesktopPanelRuntime } from '../../utils/desktopPanelBridge';
 import { emailFromIdToken } from '../../services/auth/googleOAuth';
 import { CODE_FIELD_ERRORS, authErrorCode, authErrorMessage, retryAfterSeconds } from './authErrors';
 
@@ -35,6 +37,7 @@ const tabbable = (root) => [...root.querySelectorAll(FOCUSABLE_QUERY)].filter(
 const googleErrorKey = (reason) => ({
   not_configured: 'authErrorGoogleNotConfigured',
   timeout: 'authErrorGoogleTimeout',
+  in_progress: 'authErrorGoogleInProgress',
 }[reason] || 'authErrorGoogleFailed');
 
 // Email field + "Send code" with the resend countdown (contract §4.1 item 6).
@@ -180,7 +183,27 @@ const AuthModal = () => {
   const googleBusyRef = useRef(false);
   googleBusyRef.current = googleBusy;
   const locale = apiLocale(currentLanguage);
-  const googleAvailable = isGoogleSignInAvailable();
+  const desktopRuntime = isDesktopPanelRuntime();
+  const [desktopGoogleAvailable, setDesktopGoogleAvailable] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !desktopRuntime) {
+      setDesktopGoogleAvailable(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setDesktopGoogleAvailable(false);
+    checkGoogleSignInAvailable({ signal: controller.signal }).then((available) => {
+      if (!controller.signal.aborted) setDesktopGoogleAvailable(available);
+    });
+    return () => controller.abort();
+  }, [isOpen, desktopRuntime]);
+
+  useEffect(() => () => {
+    if (googleBusyRef.current) cancelGoogleCredentialRequest();
+  }, []);
+
+  const googleAvailable = desktopRuntime ? desktopGoogleAvailable : isGoogleSignInAvailable();
 
   const resetCredentials = () => {
     setPassword('');
@@ -229,6 +252,7 @@ const AuthModal = () => {
         setNotice(typeof detail.notice === 'string' && detail.notice ? { text: detail.notice } : null);
       }
       setSubmitting(false);
+      googleBusyRef.current = false;
       setGoogleBusy(false);
       resetFields();
       // Remember where focus was before the dialog first opened (not a field inside it).
@@ -247,6 +271,7 @@ const AuthModal = () => {
     attemptRef.current += 1;
     if (googleBusyRef.current) cancelGoogleCredentialRequest();
     setSubmitting(false);
+    googleBusyRef.current = false;
     setGoogleBusy(false);
     resetFields();
     setIsOpen(false);
@@ -547,9 +572,11 @@ const AuthModal = () => {
   // Verifies the email for a Google sign-in that needs a code, then signs in again: with the kept
   // ID token (extension), or after a new Google authorization (desktop: codes are single-use).
   const handleGoogleVerify = async (emailCode) => {
+    if (googleBusyRef.current) return;
     setErrorMsg('');
     setCodeError('');
     const isCurrent = beginAttempt();
+    googleBusyRef.current = true;
     setGoogleBusy(true);
     try {
       const verifiedEmail = email.trim();
@@ -575,16 +602,21 @@ const AuthModal = () => {
       }
       showError(err, 'google');
     } finally {
-      if (isCurrent()) setGoogleBusy(false);
+      if (isCurrent()) {
+        googleBusyRef.current = false;
+        setGoogleBusy(false);
+      }
     }
   };
 
   // "Continue with Google".
   const startGoogle = async () => {
+    if (googleBusyRef.current) return;
     const isCurrent = beginAttempt();
     setErrorMsg('');
     setFieldError(null);
     setSuccessMsg('');
+    googleBusyRef.current = true;
     setGoogleBusy(true);
     let credential;
     try {
@@ -610,7 +642,10 @@ const AuthModal = () => {
       }
       showError(err, 'google');
     } finally {
-      if (isCurrent()) setGoogleBusy(false);
+      if (isCurrent()) {
+        googleBusyRef.current = false;
+        setGoogleBusy(false);
+      }
     }
   };
 

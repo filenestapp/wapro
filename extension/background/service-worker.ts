@@ -2,14 +2,22 @@
 
 // Import types
 import { ExtensionMessage } from '../src/types/whatsapp';
-import {
-  buildGoogleIdTokenUrl,
-  isValidGoogleClientId,
-  parseGoogleIdTokenRedirect,
-  randomUrlSafeString,
-} from '../src/services/auth/googleOAuth';
+import { createGoogleIdTokenHandler } from '../src/services/auth/googleAuthFlow';
 
 class WAPlusServiceWorker {
+  private googleIdTokenHandler = createGoogleIdTokenHandler({
+    getRuntimeId: () => chrome.runtime.id,
+    getPanelUrl: () => chrome.runtime.getURL('panel/index.html'),
+    getClientId: () => (globalThis as any).__WA_PLUS_GOOGLE_CLIENT_ID,
+    getRedirectUrl: () => chrome.identity.getRedirectURL(),
+    hasIdentityApi: () =>
+      typeof chrome.identity?.launchWebAuthFlow === 'function' &&
+      typeof chrome.identity?.getRedirectURL === 'function',
+    launchWebAuthFlow: (details, callback) => chrome.identity.launchWebAuthFlow(details, callback),
+    getLastErrorMessage: () => chrome.runtime.lastError?.message || '',
+    onWarn: (message, detail) => console.warn(message, detail),
+  });
+
   constructor() {
     this.init();
   }
@@ -153,38 +161,7 @@ class WAPlusServiceWorker {
     sender: chrome.runtime.MessageSender,
     sendResponse: (response: any) => void
   ): boolean {
-    const panelUrl = chrome.runtime.getURL('panel/index.html');
-    const senderUrl = sender.url || '';
-    // The panel page itself, with any query or hash (e.g. ?desktop=true).
-    const fromPanel = senderUrl === panelUrl || (senderUrl.startsWith(panelUrl) && /^[?#]/.test(senderUrl.slice(panelUrl.length)));
-    if (sender.id !== chrome.runtime.id || !fromPanel) {
-      sendResponse({ ok: false, error: 'forbidden' });
-      return true;
-    }
-    const clientId = (globalThis as any).__WA_PLUS_GOOGLE_CLIENT_ID;
-    if (!isValidGoogleClientId(clientId) || !chrome.identity?.launchWebAuthFlow) {
-      sendResponse({ ok: false, error: 'not_configured' });
-      return true;
-    }
-
-    const nonce = randomUrlSafeString();
-    const state = randomUrlSafeString();
-    const url = buildGoogleIdTokenUrl({ clientId, redirectUri: chrome.identity.getRedirectURL(), nonce, state });
-    const redirectUri = chrome.identity.getRedirectURL();
-    chrome.identity.launchWebAuthFlow({ url, interactive: true }, (redirectUrl) => {
-      const lastError = chrome.runtime.lastError?.message || '';
-      if (lastError || !redirectUrl) {
-        // Chrome reports a closed window as "The user did not approve access."; anything else
-        // (no network, a redirect URI Google rejects) is a failure the user should see.
-        const cancelled = /did not approve|user cancel|closed/i.test(lastError);
-        console.warn('[WAPro] Google sign-in did not finish:', lastError || 'no redirect');
-        sendResponse({ ok: false, error: cancelled ? 'cancelled' : 'failed' });
-        return;
-      }
-      const result = parseGoogleIdTokenRedirect(redirectUrl, { state, nonce, redirectUri });
-      sendResponse(result.ok ? { ok: true, idToken: result.idToken } : { ok: false, error: result.error });
-    });
-    return true;
+    return this.googleIdTokenHandler.handleRequest(sender, sendResponse);
   }
 
   private handleStorageChange(changes: { [key: string]: chrome.storage.StorageChange }, namespace: string): void {

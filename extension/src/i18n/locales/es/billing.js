@@ -107,6 +107,7 @@ export default {
   authErrorGoogleConflict: "Este inicio de sesión entra en conflicto con la vinculación de Google de otra cuenta.",
   authErrorGoogleLinkRequiresLogin: "Ya existe una cuenta con este correo. Inicia sesión con tu correo y contraseña.",
   authErrorGoogleNotConfigured: "El inicio de sesión con Google no está disponible ahora.",
+  authErrorGoogleInProgress: "Ya hay una ventana de inicio de sesión de Google abierta. Termínala o ciérrala e inténtalo de nuevo.",
   authErrorInvalidCredentials: "Correo o contraseña incorrectos.",
   authErrorAccountInactive: "Esta cuenta o espacio está inactivo.",
   authErrorEmailExists: "Ya existe una cuenta con este correo.",
