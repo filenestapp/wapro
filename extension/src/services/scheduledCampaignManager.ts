@@ -14,20 +14,26 @@ import { GUEST_BULK_CAMPAIGN_PAUSED } from "./guestBulkLimit";
 // dispatch the same campaign. (Two panels are separate contexts; see the PR notes.)
 const claimedCampaignIds = new Set<string>();
 
-// Keep a reference to the database that owns the scheduled row. A stale
+// Keep a reference to the database that owns the running row. A stale
 // session must never route a cleanup write through the new provider or token.
-function localClaimRecovery(id: string, started: Date) {
+export function localClaimRecovery(id?: string, started?: Date) {
     const provider = getDataProvider();
     if (provider !== localDataProvider && provider !== hybridDataProvider) return;
     const original = getCurrentDatabase();
-    return async () => {
+    return async (campaignId?: string) => {
+        const targetId = campaignId ?? id;
+        if (!targetId) return;
         try {
             if (!original.isOpen()) return;
             await original.transaction('rw', original.campaigns, async () => {
-                const row = await original.campaigns.get(id);
-                if (row?.status !== 'running' || !row.resumedAt ||
-                    new Date(row.resumedAt).getTime() !== started.getTime()) return;
-                await original.campaigns.update(id, { status: 'paused', pausedAt: new Date() });
+                const row = await original.campaigns.get(targetId);
+                if (row?.status !== 'running') return;
+                if (started) {
+                    if (!row.resumedAt || new Date(row.resumedAt).getTime() !== started.getTime()) return;
+                } else if (row.resumedAt) {
+                    return;
+                }
+                await original.campaigns.update(targetId, { status: 'paused', pausedAt: new Date() });
             });
         } catch (error) {
             // A closed database is reconciled by the existing panel reload path.

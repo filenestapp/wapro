@@ -1,6 +1,6 @@
 import type { CampaignContactRecord, DbCampaign } from "../types/whatsapp";
 import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
-import { checkpointCsvAttempt, type captureBulkSession } from './bulkDispatchSession';
+import { checkpointCsvAttempt, type DispatchSession } from './bulkDispatchSession';
 import { t } from '../utils/translation';
 import { getRecipientSafetyFlags } from '../pages/BulkMessage/utils/recipientSafety';
 import { debugLogger } from '../utils/debug';
@@ -74,7 +74,7 @@ class SendCampaignMessage {
         campaign: DbCampaign,
         messageDelay: number,
         progressCallback: any,
-        private readonly dispatchSession?: ReturnType<typeof captureBulkSession>
+        private readonly dispatchSession?: DispatchSession
     ) {
         this.campaign = campaign;
         this.messageDelay = Math.max(Number(messageDelay) || MIN_MESSAGE_DELAY_SECONDS, MIN_MESSAGE_DELAY_SECONDS);
@@ -771,6 +771,7 @@ class SendCampaignMessage {
                             // }
 
                         } catch (mediaError: any) {
+                            this.dispatchSession?.assertCurrent();
                             debugLogger.error(`Failed to send media file ${media.name || media.id}:`, mediaError);
                             // Continue with other media files but mark this one as failed
                             contactResults[contactKey][mediaIndex].status = 'failed';
@@ -875,7 +876,7 @@ export const createSendCampaignMessage = (
     campaign: DbCampaign,
     messageDelay: number = 3,
     progressCallback?: any,
-    dispatchSession?: ReturnType<typeof captureBulkSession>
+    dispatchSession?: DispatchSession
 ) => {
     return new SendCampaignMessage(campaign, messageDelay, progressCallback, dispatchSession);
 };
