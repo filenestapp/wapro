@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,7 +252,11 @@ func TestSignupWithoutTrialStartsFreeMySQL(t *testing.T) {
 	if err := f.db.Where("tenant_id = ?", res.Tenant.ID).Find(&subs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(subs) != 1 || subs[0].Status != "free" || subs[0].PlanCode != PlanCodeFree || subs[0].PlanID == 0 || subs[0].TrialEndsAt != nil {
+	var free models.Plan
+	if err := f.db.Where("code = ?", PlanCodeFree).Take(&free).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(subs) != 1 || subs[0].Status != "free" || subs[0].PlanCode != PlanCodeFree || subs[0].PlanID != free.ID || subs[0].TrialEndsAt != nil {
 		t.Fatalf("subscriptions = %+v", subs)
 	}
 }
@@ -260,12 +264,19 @@ func TestSignupWithoutTrialStartsFreeMySQL(t *testing.T) {
 // signupBarrier holds every signup after its own checks until all of them have passed theirs.
 type signupBarrier struct {
 	repositories.AuthIdentityRepository
-	arrived sync.WaitGroup
+	waiting atomic.Int32
+	open    chan struct{}
 }
 
 func (b *signupBarrier) CreateWorkspace(ctx context.Context, w repositories.NewWorkspace) error {
-	b.arrived.Done()
-	b.arrived.Wait()
+	if b.waiting.Add(-1) == 0 {
+		close(b.open)
+	}
+	select {
+	case <-b.open:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	return b.AuthIdentityRepository.CreateWorkspace(ctx, w)
 }
 
@@ -295,12 +306,14 @@ func TestCompetingSignupsCreateOneWorkspaceMySQL(t *testing.T) {
 					return err
 				}
 			}
-			barrier.arrived.Add(2)
+			barrier.waiting.Store(2)
+			barrier.open = make(chan struct{})
 			results := make(chan error, 2)
 			for _, signup := range []func() error{register, other} {
 				go func() { results <- signup() }()
 			}
-			first, second := mailboxResult(t, ctx, results), mailboxResult(t, ctx, results)
+			// Both end with ctx at the latest, so neither outlives the database.
+			first, second := <-results, <-results
 			if first != nil {
 				first, second = second, first
 			}
