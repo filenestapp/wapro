@@ -19,6 +19,7 @@ type UserRepository interface {
 	FindByExternalID(ctx context.Context, externalID string) (*models.User, error)
 	FindByExternalIDAndTenant(ctx context.Context, externalID string, tenantID uint) (*models.User, error)
 	FindByEmail(ctx context.Context, email string) (*models.User, error)
+	FindForLogin(ctx context.Context, email string) (*models.User, error)
 	FindByID(ctx context.Context, id uint) (*models.User, error)
 	Create(ctx context.Context, user *models.User) error
 	Update(ctx context.Context, user *models.User) error
@@ -65,6 +66,26 @@ func (r *userRepository) FindByEmail(ctx context.Context, email string) (*models
 		return nil, result.Error
 	}
 	return &user, nil
+}
+
+// FindForLogin finds the active user who signs in with this address. The database can treat
+// addresses with different accents as equal, so only the same address counts, ignoring case.
+func (r *userRepository) FindForLogin(ctx context.Context, email string) (*models.User, error) {
+	normalized := normalizedMailbox(email)
+	if normalized == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var users []*models.User
+	if err := r.db.WithContext(ctx).Where("LOWER(email) = ? AND status = ?", normalized, "active").
+		Order("id").Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		if sameEmail(user.Email, email) {
+			return user, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
 }
 
 func (r *userRepository) FindByID(ctx context.Context, id uint) (*models.User, error) {
