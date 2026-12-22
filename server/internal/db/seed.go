@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -17,6 +18,7 @@ import (
 const (
 	seedTenant = "default-tenant"
 	seedUser   = "default-user"
+	seedEmail  = "admin@example.com"
 )
 
 // SeedData populates the database with initial data for development/testing. It stores all of it or
@@ -29,22 +31,30 @@ func seedData(db *gorm.DB) error {
 	// Create default tenant
 	tenant := &models.Tenant{
 		ExternalID:   seedTenant,
-		Code:         seedTenant,
+		Code:         uuid.NewString()[:8],
 		Name:         "Default Tenant",
 		Locale:       "en-US",
 		IsActive:     true,
-		BillingEmail: "admin@example.com",
+		BillingEmail: seedEmail,
 	}
 
 	if err := db.FirstOrCreate(tenant, "external_id = ?", tenant.ExternalID).Error; err != nil {
 		return fmt.Errorf("failed to create default tenant: %w", err)
+	}
+	if err := checkSeedTenant(tenant); err != nil {
+		return err
+	}
+	if tenant.Code == "" { // made by an older version
+		if err := db.Model(tenant).Update("code", uuid.NewString()[:8]).Error; err != nil {
+			return err
+		}
 	}
 
 	// Create default user
 	user := &models.User{
 		TenantID:    tenant.ID,
 		ExternalID:  seedUser,
-		Email:       "admin@example.com",
+		Email:       seedEmail,
 		Role:        "admin",
 		DisplayName: "Administrator",
 		Locale:      "en-US",
@@ -204,69 +214,105 @@ func seedKnowledgeEntries(db *gorm.DB, tenantID, userID uint) error {
 	return nil
 }
 
-// ClearSeedData removes the workspace that SeedData creates, with its user and sample rows. It changes
-// nothing when that workspace holds any other row, because deleting it would leave them without an owner.
+// checkSeedTenant refuses a workspace that has the same external ID but was not made by SeedData.
+func checkSeedTenant(tenant *models.Tenant) error {
+	if tenant.BillingEmail != seedEmail {
+		return fmt.Errorf("the workspace %q was not created by seed; nothing was changed", seedTenant)
+	}
+	return nil
+}
+
+// ClearSeedData removes the workspace that SeedData creates, with its user and sample rows. It is meant
+// for a development database: it changes nothing when there is another workspace or any other data.
 func ClearSeedData(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		var tenant models.Tenant
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("external_id = ?", seedTenant).Take(&tenant).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		locked := func() *gorm.DB { return tx.Clauses(clause.Locking{Strength: "UPDATE"}) }
+		var tenants []models.Tenant
+		if err := locked().Order("id").Find(&tenants).Error; err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(tenants, func(t models.Tenant) bool { return t.ExternalID == seedTenant }) {
 			return nil
 		}
-		if err != nil {
+		if len(tenants) > 1 {
+			return errors.New("the database has other workspaces; nothing was changed")
+		}
+		tenant := tenants[0]
+		if err := checkSeedTenant(&tenant); err != nil {
 			return err
 		}
 		var user models.User
-		if err := tx.Where("tenant_id = ? AND external_id = ?", tenant.ID, seedUser).Limit(1).Find(&user).Error; err != nil {
+		if err := locked().Where("tenant_id = ? AND external_id = ?", tenant.ID, seedUser).Limit(1).Find(&user).Error; err != nil {
 			return err
 		}
 
-		seeded := func() *gorm.DB { return tx.Unscoped().Where("tenant_id = ? AND user_id = ?", tenant.ID, user.ID) }
-		if err := seeded().Where("entry_id IN ?", []string{"faq-hours", "faq-contact"}).Delete(&models.CloudKnowledgeEntry{}).Error; err != nil {
+		if user.ID != 0 {
+			seeded := func() *gorm.DB { return tx.Unscoped().Where("tenant_id = ? AND user_id = ?", tenant.ID, user.ID) }
+			if err := seeded().Where("entry_id IN ?", []string{"faq-hours", "faq-contact"}).Delete(&models.CloudKnowledgeEntry{}).Error; err != nil {
+				return err
+			}
+			if err := seeded().Where("message_id IN ?", []string{"welcome-template", "follow-up-template"}).Delete(&models.CloudMessage{}).Error; err != nil {
+				return err
+			}
+			if err := seeded().Where(map[string]any{"key": []string{
+				"autoReplyEnabled", "messageDelay", "batchSize", "notificationsEnabled", "autoSave", "language",
+			}}).Delete(&models.Setting{}).Error; err != nil {
+				return err
+			}
+		}
+		// Before the user goes, because some tables delete their rows together with the user.
+		if err := refuseOtherData(tx, tenant.ID, user.ID); err != nil {
 			return err
 		}
-		if err := seeded().Where("message_id IN ?", []string{"welcome-template", "follow-up-template"}).Delete(&models.CloudMessage{}).Error; err != nil {
-			return err
-		}
-		if err := seeded().Where(map[string]any{"key": []string{
-			"autoReplyEnabled", "messageDelay", "batchSize", "notificationsEnabled", "autoSave", "language",
-		}}).Delete(&models.Setting{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("id = ?", user.ID).Delete(&models.User{}).Error; err != nil {
-			return err
-		}
-		if err := refuseOtherRows(tx, map[string]uint{"tenant_id": tenant.ID, "user_id": user.ID}); err != nil {
-			return err
+		if user.ID != 0 {
+			if err := tx.Delete(&user).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Delete(&tenant).Error
 	})
 }
 
-// refuseOtherRows fails when any table still refers to one of the owners, by column name.
-func refuseOtherRows(tx *gorm.DB, owners map[string]uint) error {
-	var columns []struct{ Table, Column string }
-	if err := tx.Raw("SELECT c.TABLE_NAME AS `table`, c.COLUMN_NAME AS `column` FROM information_schema.COLUMNS c " +
+// refuseOtherData fails when a table has rows of the workspace or of its user, found by column name.
+func refuseOtherData(tx *gorm.DB, tenantID, userID uint) error {
+	var tables []struct{ Name, Columns string }
+	if err := tx.Raw("SELECT c.TABLE_NAME AS name, GROUP_CONCAT(c.COLUMN_NAME) AS columns FROM information_schema.COLUMNS c " +
 		"JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME " +
 		"WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' AND c.DATA_TYPE = 'bigint' " +
-		"AND c.COLUMN_NAME IN ('tenant_id', 'user_id') ORDER BY c.TABLE_NAME").Scan(&columns).Error; err != nil {
+		"AND c.COLUMN_NAME IN ('tenant_id', 'user_id') GROUP BY c.TABLE_NAME ORDER BY c.TABLE_NAME").Scan(&tables).Error; err != nil {
 		return err
 	}
 	var used []string
-	for _, c := range columns {
-		if owners[c.Column] == 0 || slices.Contains(used, c.Table) {
-			continue
-		}
+	check := func(table string, query *gorm.DB) error {
 		var count int64
-		if err := tx.Table(c.Table).Where(map[string]any{c.Column: owners[c.Column]}).Limit(1).Count(&count).Error; err != nil {
+		err := query.Table(table).Count(&count).Error
+		if count > 0 {
+			used = append(used, table)
+		}
+		return err
+	}
+	for _, table := range tables {
+		owned := tx.Where("1 = 0")
+		if strings.Contains(table.Columns, "tenant_id") {
+			owned = owned.Or("tenant_id = ?", tenantID)
+		}
+		if strings.Contains(table.Columns, "user_id") && userID != 0 {
+			owned = owned.Or("user_id = ?", userID)
+		}
+		query := tx.Where(owned)
+		if table.Name == "users" {
+			query = query.Where("id <> ?", userID)
+		}
+		if err := check(table.Name, query); err != nil {
 			return err
 		}
-		if count > 0 {
-			used = append(used, c.Table)
-		}
+	}
+	// Tasks name users in text columns. With a single workspace every task belongs to it.
+	if err := check("whats_app_message_tasks", tx); err != nil {
+		return err
 	}
 	if len(used) > 0 {
-		return fmt.Errorf("the workspace %q has other data in %s; nothing was deleted", seedTenant, strings.Join(used, ", "))
+		return fmt.Errorf("the workspace %q has other data in %s; nothing was changed", seedTenant, strings.Join(used, ", "))
 	}
 	return nil
 }

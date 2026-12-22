@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,20 +62,51 @@ func TestSeedAndClearMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tables := []string{"tenants", "users", "cloud_messages", "settings", "cloud_knowledge_entries", "cloud_time_based_replies"}
-	counts := func() (out [6]int64) {
+	// state holds every column of every row that seed or clear-seed can touch.
+	state := func() string {
 		t.Helper()
-		for i, table := range tables {
-			if err := d.Table(table).Count(&out[i]).Error; err != nil {
+		var all strings.Builder
+		for _, table := range []string{"tenants", "users", "admin_users", "cloud_messages", "settings", "cloud_knowledge_entries",
+			"cloud_time_based_replies", "cloud_todos", "user_whatsapp_roles", "whats_app_message_tasks"} {
+			var rows []map[string]any
+			if err := d.Table(table).Order("1").Find(&rows).Error; err != nil {
 				t.Fatal(err)
 			}
+			fmt.Fprintln(&all, table, len(rows), rows)
 		}
-		return out
+		return all.String()
 	}
-	expect := func(step string, want [6]int64) {
+	seed := func() {
 		t.Helper()
-		if got := counts(); got != want {
-			t.Fatalf("%s: rows in %v = %v, want %v", step, tables, got, want)
+		if err := SeedData(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(table, where string) (n int64) {
+		t.Helper()
+		if err := d.Table(table).Where(where).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	expectSeeded := func() {
+		t.Helper()
+		const own = "tenant_id = (SELECT id FROM tenants WHERE external_id = 'default-tenant' AND code <> '')"
+		for table, want := range map[string]int64{"users": 1, "cloud_messages": 2, "settings": 6, "cloud_knowledge_entries": 2} {
+			if got := count(table, own); got != want {
+				t.Fatalf("%s has %d sample rows, want %d", table, got, want)
+			}
+		}
+	}
+	// refused runs an action that must fail with a text and change nothing.
+	refused := func(name string, action func(*gorm.DB) error, text string) {
+		t.Helper()
+		before := state()
+		if err := action(d); err == nil || !strings.Contains(err.Error(), text) {
+			t.Fatalf("%s: got %v", name, err)
+		}
+		if after := state(); after != before {
+			t.Fatalf("%s changed data:\n%s\nbefore:\n%s", name, after, before)
 		}
 	}
 	const fail = " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected'"
@@ -86,58 +118,75 @@ func TestSeedAndClearMySQL(t *testing.T) {
 	exec("INSERT INTO cloud_knowledge_entries (tenant_id, user_id, entry_id, source) VALUES (500, 500, 'own-entry', 'system')")
 	exec("INSERT INTO settings (tenant_id, user_id, `key`, value) VALUES (500, 500, 'language', '\"en\"')")
 	exec("INSERT INTO cloud_time_based_replies (tenant_id, user_id, reply_id, name) VALUES (500, 500, 'own-reply', 'Out of Office')")
-	customer := [6]int64{1, 1, 1, 1, 1, 1}
-	seeded := [6]int64{2, 2, 3, 7, 3, 1}
-
-	if err := ClearSeedData(d); err != nil {
+	customer := state()
+	if err := ClearSeedData(d); err != nil || state() != customer {
 		t.Fatalf("clear without seed data: %v", err)
 	}
-	expect("clear without seed data", customer)
 
 	exec("CREATE TRIGGER fail_seed BEFORE INSERT ON cloud_knowledge_entries" + fail)
-	if err := SeedData(d); err == nil || !strings.Contains(err.Error(), "injected") {
-		t.Fatalf("expected the injected failure, got %v", err)
-	}
-	expect("failed seed", customer)
+	refused("failed seed", SeedData, "injected")
 	exec("DROP TRIGGER fail_seed")
-	for range 2 {
-		if err := SeedData(d); err != nil {
-			t.Fatal(err)
-		}
-		expect("seed", seeded)
+	seed()
+	expectSeeded()
+	first := state()
+	seed()
+	if state() != first {
+		t.Fatal("the second run changed data")
 	}
+	refused("clear beside a customer", ClearSeedData, "other workspaces")
+	for _, table := range []string{"cloud_messages", "cloud_knowledge_entries", "settings", "cloud_time_based_replies", "users"} {
+		exec("DELETE FROM " + table + " WHERE tenant_id = 500")
+	}
+	exec("DELETE FROM tenants WHERE id = 500")
 
 	exec("CREATE TRIGGER fail_clear BEFORE DELETE ON tenants" + fail)
-	if err := ClearSeedData(d); err == nil || !strings.Contains(err.Error(), "injected") {
-		t.Fatalf("expected the injected failure, got %v", err)
-	}
-	expect("failed clear", seeded)
+	refused("failed clear", ClearSeedData, "injected")
 	exec("DROP TRIGGER fail_clear")
 
-	// An administrator of the default workspace would lose its workspace.
-	exec("INSERT INTO admin_users (tenant_id, username, email, password_hash) SELECT id, 'a', 'a@example.test', 'x' FROM tenants WHERE external_id = 'default-tenant'")
-	if err := ClearSeedData(d); err == nil || !strings.Contains(err.Error(), "admin_users") {
-		t.Fatalf("expected a refusal, got %v", err)
+	const tenant, user = "(SELECT id FROM tenants)", "(SELECT id FROM users)"
+	for _, other := range [][3]string{
+		{"admin_users", "INSERT INTO admin_users (tenant_id, username, email, password_hash) VALUES (" + tenant + ", 'a', 'a@example.test', 'x')", ""},
+		{"users", "INSERT INTO users (tenant_id, external_id) VALUES (" + tenant + ", 'second')", "external_id = 'second'"},
+		{"cloud_todos", "INSERT INTO cloud_todos (tenant_id, user_id, todo_id) VALUES (" + tenant + ", " + user + ", 'todo')", ""},
+		{"cloud_messages", "INSERT INTO cloud_messages (tenant_id, user_id, message_id) VALUES (" + tenant + ", " + user + ", 'own')", "message_id = 'own'"},
+		{"whatsapp_roles", "INSERT INTO whatsapp_roles (id, tenant_id, name) VALUES (1, " + tenant + ", 'role')", "keep"},
+		{"user_whatsapp_roles", "INSERT INTO user_whatsapp_roles (user_id, role_id) VALUES (" + user + ", 1)", ""},
+		{"whats_app_message_tasks", "INSERT INTO whats_app_message_tasks (user_id, chat_id, message, status, next_retry_at) VALUES ('1', 'c', 'm', 'pending', NOW())", ""},
+	} {
+		table, insert, where := other[0], other[1], other[2]
+		exec(insert)
+		refused("clear with data in "+table, ClearSeedData, table)
+		switch where {
+		case "keep": // the next case needs it
+		case "":
+			exec("DELETE FROM " + table)
+		default:
+			exec("DELETE FROM " + table + " WHERE " + where)
+		}
 	}
-	expect("refused clear", seeded)
-	exec("DELETE FROM admin_users")
+	exec("DELETE FROM whatsapp_roles")
 
 	for range 2 {
 		if err := ClearSeedData(d); err != nil {
 			t.Fatal(err)
 		}
-		expect("clear", customer)
+		for _, table := range []string{"tenants", "users", "cloud_messages", "settings", "cloud_knowledge_entries"} {
+			if n := count(table, "1 = 1"); n != 0 {
+				t.Fatalf("%s still has %d rows", table, n)
+			}
+		}
 	}
-	if err := SeedData(d); err != nil {
-		t.Fatalf("seed after clear: %v", err)
-	}
-	expect("seed after clear", seeded)
 
-	// The old command stopped after the templates. A new run adds the rest.
-	exec("DELETE FROM settings WHERE tenant_id <> 500")
-	exec("DELETE FROM cloud_knowledge_entries WHERE tenant_id <> 500")
-	if err := SeedData(d); err != nil {
-		t.Fatal(err)
-	}
-	expect("completed seed", seeded)
+	// The old command left no code and stopped after the templates. A new run adds the rest.
+	seed()
+	exec("UPDATE tenants SET code = ''")
+	exec("DELETE FROM settings")
+	exec("DELETE FROM cloud_knowledge_entries")
+	seed()
+	expectSeeded()
+
+	// The same external ID on a workspace that seed did not make.
+	exec("UPDATE tenants SET billing_email = 'owner@example.test'")
+	refused("seed into another workspace", SeedData, "not created by seed")
+	refused("clear another workspace", ClearSeedData, "not created by seed")
 }

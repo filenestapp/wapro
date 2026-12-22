@@ -244,8 +244,9 @@ DATABASE_DSN="${DSN:?}" go run ./cmd/migrate -action=validate
 ```
 
 The `seed` and `clear-seed` actions are for development. `seed` creates the workspace `default-tenant` with
-sample data, or adds what is missing. `clear-seed` deletes only that workspace and its sample data. It
-stops when the workspace holds any other data. When an action fails, it changes nothing.
+sample data, or adds what is missing. `clear-seed` deletes that workspace and its sample data. It refuses
+to run when the database has another workspace or any other data of this one. When an action fails, it
+changes nothing. Stop the server before `clear-seed`.
 
 ## Indexes and Performance
 
