@@ -18,7 +18,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
-	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
@@ -78,7 +77,7 @@ func (app *App) initialize() {
 		log.Fatalf("invalid production configuration: %v", err)
 	}
 
-	if err := config.ValidateTrustedProxies(app.cfg.App.TrustedProxies); err != nil {
+	if _, err := config.NormalizeTrustedProxies(app.cfg.App.TrustedProxies); err != nil {
 		log.Fatalf("invalid configuration: %v", err)
 	}
 
@@ -187,7 +186,6 @@ func (app *App) initialize() {
 		// application's redacting logger runs; debug output is opt-in with GIN_MODE=debug.
 		gin.SetMode(gin.ReleaseMode)
 	}
-	gin.DebugPrintFunc = middleware.GinDebugPrint
 	var mailer services.Mailer
 	switch {
 	case app.cfg.Mail.ResendAPIKey != "":
@@ -245,7 +243,7 @@ func (app *App) initialize() {
 	if app.cfg.Logging.EnableDB {
 		app.logger.SetDBCallback(func(entry logger.LogEntry) {
 			if err := logService.SaveLogEntry(entry); err != nil {
-				log.Printf("Failed to save log to database: %v", err)
+				log.Printf("Failed to save log to database: %s", logger.SafeErrorText(err))
 			}
 		})
 	}

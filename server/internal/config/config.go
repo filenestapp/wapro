@@ -3,8 +3,8 @@ package config
 import (
 	"fmt"
 	"log"
-	"net"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -238,22 +238,32 @@ func Load() *Config {
 	return cfg
 }
 
-// ValidateTrustedProxies rejects malformed entries and ranges that would trust every client, which
-// would let anyone choose the IP that rate limits and audit records see.
-func ValidateTrustedProxies(proxies []string) error {
+// NormalizeTrustedProxies returns the entries in the form Gin compares peers with: IPv4-mapped
+// IPv6 becomes IPv4 and host bits are cleared. It rejects malformed entries and ranges wider than
+// any private network, because trusting arbitrary clients would let anyone choose the IP that rate
+// limits and audit records see.
+func NormalizeTrustedProxies(proxies []string) ([]string, error) {
+	const minBitsIPv4, minBitsIPv6 = 8, 7 // 10.0.0.0/8 and fc00::/7
+	out := make([]string, 0, len(proxies))
 	for _, entry := range proxies {
-		if ip := net.ParseIP(entry); ip != nil {
+		if addr, err := netip.ParseAddr(entry); err == nil && addr.Zone() == "" {
+			out = append(out, addr.Unmap().String())
 			continue
 		}
-		_, network, err := net.ParseCIDR(entry)
+		prefix, err := netip.ParsePrefix(entry)
 		if err != nil {
-			return fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range", entry)
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range", entry)
 		}
-		if ones, _ := network.Mask.Size(); ones == 0 {
-			return fmt.Errorf("TRUSTED_PROXIES entry %q trusts every address", entry)
+		addr, bits := prefix.Addr(), prefix.Bits()
+		if addr.Is4In6() {
+			addr, bits = addr.Unmap(), bits-96
 		}
+		if (addr.Is4() && bits < minBitsIPv4) || bits < minBitsIPv6 {
+			return nil, fmt.Errorf("TRUSTED_PROXIES entry %q trusts too many addresses", entry)
+		}
+		out = append(out, netip.PrefixFrom(addr, bits).Masked().String())
 	}
-	return nil
+	return out, nil
 }
 
 // ValidateProduction verifies critical security settings when running in production mode.

@@ -89,34 +89,32 @@ type Config struct {
 
 // Initialize sets up the default logger
 func Initialize(cfg Config) *Logger {
-	once.Do(func() {
-		level := parseLogLevel(cfg.Level)
-
-		outputs := []io.Writer{os.Stdout}
-
-		// Create log directory if file logging is enabled
-		if cfg.EnableFile {
-			if cfg.LogDir == "" {
-				cfg.LogDir = "./logs"
-			}
-			if err := os.MkdirAll(cfg.LogDir, 0755); err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to create log directory: %v\n", err)
-			}
-		}
-
-		defaultLogger = &Logger{
-			level:        level,
-			outputs:      outputs,
-			enableFile:   cfg.EnableFile,
-			logDir:       cfg.LogDir,
-			enableDB:     cfg.EnableDB,
-			enableCaller: cfg.EnableCaller,
-			environment:  cfg.Environment,
-			enableSQL:    cfg.EnableSQL,
-		}
-	})
-
+	once.Do(func() { defaultLogger = New(cfg) })
 	return defaultLogger
+}
+
+// New creates a logger that is independent of the default one.
+func New(cfg Config) *Logger {
+	// Create log directory if file logging is enabled
+	if cfg.EnableFile {
+		if cfg.LogDir == "" {
+			cfg.LogDir = "./logs"
+		}
+		if err := os.MkdirAll(cfg.LogDir, 0755); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to create log directory: %v\n", err)
+		}
+	}
+
+	return &Logger{
+		level:        parseLogLevel(cfg.Level),
+		outputs:      []io.Writer{os.Stdout},
+		enableFile:   cfg.EnableFile,
+		logDir:       cfg.LogDir,
+		enableDB:     cfg.EnableDB,
+		enableCaller: cfg.EnableCaller,
+		environment:  cfg.Environment,
+		enableSQL:    cfg.EnableSQL,
+	}
 }
 
 // GetLogger returns the default logger instance
@@ -168,6 +166,7 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 		l.mu.RUnlock()
 		return
 	}
+	dbCallback := l.dbCallback
 	l.mu.RUnlock()
 
 	// Work on a sanitized copy: callers reuse their maps, and the database sink runs concurrently.
@@ -175,7 +174,7 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 	entry := LogEntry{
 		Timestamp: time.Now(),
 		Level:     level.String(),
-		Message:   safeText(msg),
+		Message:   safeMessage(msg),
 		Fields:    fields,
 	}
 
@@ -193,12 +192,10 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 			entry.TraceID = traceID
 			delete(fields, "traceId")
 		}
-		// Handle error field - convert to string for JSON serialization
-		if err, ok := fields["error"].(error); ok {
-			entry.Error = SafeErrorText(err)
-			// Replace the error object with its type: "%+v" can print the values inside it.
-			fields["errorType"] = fmt.Sprintf("%T", err)
-			delete(fields, "error") // Remove error object to avoid JSON serialization issues
+		// sanitizeFields has already reduced the error to its class.
+		if text, ok := fields["error"].(string); ok {
+			entry.Error = text
+			delete(fields, "error")
 		}
 	}
 
@@ -226,8 +223,8 @@ func (l *Logger) log(level LogLevel, msg string, fields map[string]interface{}) 
 	}
 
 	// Write to database if enabled and callback is set
-	if l.enableDB && l.dbCallback != nil {
-		go l.dbCallback(entry)
+	if l.enableDB && dbCallback != nil {
+		go dbCallback(entry)
 	}
 }
 

@@ -5,86 +5,139 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// The limits are written out here, so changing a constant fails a test.
+const (
+	wantStale = 6 * time.Hour
+	wantRetry = 5 * time.Second
+)
+
+// testModulus is an odd 2048-bit number. The key source only checks its shape.
+var testModulus = base64.RawURLEncoding.EncodeToString(
+	new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 2047), big.NewInt(1)).Bytes())
+
+func jwk(kid string) string {
+	return fmt.Sprintf(`{"kid":%q,"kty":"RSA","n":%q,"e":"AQAB"}`, kid, testModulus)
+}
+
+type jwksReply struct {
+	status       int
+	cacheControl string
+	keys         string
+}
+
 // jwksStub is a local stand-in for Google's certs endpoint. It never leaves the machine.
 type jwksStub struct {
-	*httptest.Server
-	hits atomic.Int32
-	fail atomic.Bool
-	kid  atomic.Value
-	gate chan struct{} // when set, responses wait for it
+	hits  atomic.Int32
+	reply atomic.Pointer[jwksReply]
+	src   *HTTPGoogleKeySource
+	clock atomic.Int64
 }
 
-func newJWKSStub(t *testing.T) (*jwksStub, *HTTPGoogleKeySource, *atomic.Int64) {
+func (s *jwksStub) serve(keys string) {
+	s.reply.Store(&jwksReply{http.StatusOK, "public, max-age=3600", keys})
+}
+func (s *jwksStub) fail()              { s.reply.Store(&jwksReply{status: http.StatusServiceUnavailable}) }
+func (s *jwksStub) at(d time.Duration) { s.clock.Store(int64(d)) }
+
+// newJWKSStub starts a stub that serves k1. With a gate, responses wait until it is closed.
+func newJWKSStub(t *testing.T, gate <-chan struct{}) *jwksStub {
 	t.Helper()
-	stub := &jwksStub{}
-	stub.kid.Store("k1")
-	stub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := &jwksStub{src: NewHTTPGoogleKeySource()}
+	stub.serve(jwk("k1"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stub.hits.Add(1)
-		if stub.gate != nil {
-			<-stub.gate
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
 		}
-		if stub.fail.Load() {
-			http.Error(w, "down", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		n := base64.RawURLEncoding.EncodeToString([]byte{0xc1, 0x02, 0x03})
-		fmt.Fprintf(w, `{"keys":[{"kid":%q,"kty":"RSA","n":%q,"e":"AQAB"}]}`, stub.kid.Load(), n)
+		reply := stub.reply.Load()
+		w.Header().Set("Cache-Control", reply.cacheControl)
+		w.WriteHeader(reply.status)
+		fmt.Fprintf(w, `{"keys":[%s]}`, reply.keys)
 	}))
-	t.Cleanup(stub.Close)
-	offset := &atomic.Int64{}
+	t.Cleanup(server.Close)
 	start := time.Now()
-	src := NewHTTPGoogleKeySource()
-	src.url = stub.URL
-	src.now = func() time.Time { return start.Add(time.Duration(offset.Load())) }
-	return stub, src, offset
+	stub.src.url = server.URL
+	stub.src.now = func() time.Time { return start.Add(time.Duration(stub.clock.Load())) }
+	return stub
 }
 
-func waitIdle(t *testing.T, s *HTTPGoogleKeySource) {
+func (s *jwksStub) key(t *testing.T, kid string) error {
 	t.Helper()
-	s.mu.Lock()
-	r := s.inflight
-	s.mu.Unlock()
-	if r != nil {
-		<-r.done
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := s.src.Key(ctx, kid)
+	return err
+}
+
+func (s *jwksStub) mustKey(t *testing.T, kid string) {
+	t.Helper()
+	if err := s.key(t, kid); err != nil {
+		t.Fatalf("key %s: %v", kid, err)
 	}
+}
+
+// waitingContext reports when Key starts waiting on it.
+type waitingContext struct {
+	context.Context
+	waiting chan<- struct{}
+}
+
+func (c waitingContext) Done() <-chan struct{} {
+	select {
+	case c.waiting <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
 }
 
 func TestGoogleKeysColdStartSharesOneFetch(t *testing.T) {
-	stub, src, _ := newJWKSStub(t)
-	stub.gate = make(chan struct{})
+	gate := make(chan struct{})
+	stub := newJWKSStub(t, gate)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
 
-	// The caller that starts the refresh gives up; the others must still succeed.
-	first, cancel := context.WithCancel(context.Background())
-	firstErr := make(chan error, 1)
-	go func() { _, err := src.Key(first, "k1"); firstErr <- err }()
-	for stub.hits.Load() == 0 {
-		time.Sleep(time.Millisecond)
+	const callers = 20
+	waiting := make(chan struct{}, callers+1)
+	arrive := func() {
+		t.Helper()
+		select {
+		case <-waiting:
+		case <-ctx.Done():
+			t.Fatal("caller never waited for the refresh")
+		}
 	}
-	cancel()
+	// The caller that starts the refresh gives up; the others must still succeed.
+	first, giveUp := context.WithCancel(ctx)
+	firstErr := make(chan error, 1)
+	go func() { _, err := stub.src.Key(waitingContext{first, waiting}, "k1"); firstErr <- err }()
+	arrive()
+	giveUp()
 	if err := <-firstErr; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled caller got %v", err)
 	}
 
-	var wg sync.WaitGroup
-	errs := make(chan error, 20)
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); _, err := src.Key(context.Background(), "k1"); errs <- err }()
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		go func() { _, err := stub.src.Key(waitingContext{ctx, waiting}, "k1"); errs <- err }()
 	}
-	close(stub.gate)
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
+	for i := 0; i < callers; i++ {
+		arrive()
+	}
+	close(gate)
+	for i := 0; i < callers; i++ {
+		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,56 +146,106 @@ func TestGoogleKeysColdStartSharesOneFetch(t *testing.T) {
 	}
 }
 
-func TestGoogleKeysStaleCutoffAndRecovery(t *testing.T) {
-	stub, src, offset := newJWKSStub(t)
-	ctx := context.Background()
-	if _, err := src.Key(ctx, "k1"); err != nil {
-		t.Fatal(err)
-	}
-	stub.fail.Store(true)
+func TestGoogleKeysStaleCutoffAndRetry(t *testing.T) {
+	stub := newJWKSStub(t, nil)
+	stub.mustKey(t, "k1")
+	stub.fail()
 
-	offset.Store(int64(time.Hour + time.Minute)) // expired, inside the grace period
-	if _, err := src.Key(ctx, "k1"); err != nil {
-		t.Fatalf("recently expired key: %v", err)
-	}
-	waitIdle(t, src)
-
-	offset.Store(int64(time.Hour + maxJWKSStale)) // cutoff reached
-	if _, err := src.Key(ctx, "k1"); err == nil {
+	cutoff := time.Hour + wantStale
+	stub.at(time.Hour) // expired and Google is down: the old key is the fallback
+	stub.mustKey(t, "k1")
+	stub.at(cutoff - time.Nanosecond)
+	stub.mustKey(t, "k1")
+	stub.at(cutoff + time.Minute)
+	if stub.key(t, "k1") == nil {
 		t.Fatal("a key past the cutoff must be refused")
 	}
-	hits := stub.hits.Load()
-	if _, err := src.Key(ctx, "k1"); !errors.Is(err, errGoogleKeysStale) || stub.hits.Load() != hits {
-		t.Fatalf("retry inside the backoff: err=%v, fetches %d -> %d", err, hits, stub.hits.Load())
-	}
 
-	stub.fail.Store(false)
-	offset.Add(int64(jwksRetryInterval))
-	if _, err := src.Key(ctx, "k1"); err != nil {
-		t.Fatalf("recovery: %v", err)
+	hits := stub.hits.Load()
+	stub.serve(jwk("k1"))
+	stub.at(cutoff + time.Minute + wantRetry - time.Nanosecond)
+	if err := stub.key(t, "k1"); !errors.Is(err, errGoogleKeysStale) || stub.hits.Load() != hits {
+		t.Fatalf("inside the retry interval: err=%v, fetches %d -> %d", err, hits, stub.hits.Load())
+	}
+	stub.at(cutoff + time.Minute + wantRetry)
+	stub.mustKey(t, "k1")
+}
+
+func TestGoogleKeysExactCutoff(t *testing.T) {
+	stub := newJWKSStub(t, nil)
+	stub.mustKey(t, "k1")
+	stub.fail()
+	stub.at(time.Hour + wantStale)
+	if stub.key(t, "k1") == nil {
+		t.Fatal("a key at the cutoff must be refused")
 	}
 }
 
-func TestGoogleKeysRotationAndUnknownKid(t *testing.T) {
-	stub, src, offset := newJWKSStub(t)
-	ctx := context.Background()
-	if _, err := src.Key(ctx, "k1"); err != nil {
-		t.Fatal(err)
+// Google is reachable and has withdrawn the key: the first request after expiry must fail.
+func TestGoogleKeysWithdrawnKeyRefusedAtExpiry(t *testing.T) {
+	stub := newJWKSStub(t, nil)
+	stub.mustKey(t, "k1")
+	stub.serve(jwk("k2"))
+	stub.at(time.Hour)
+	if err := stub.key(t, "k1"); !errors.Is(err, errUnknownGoogleKey) {
+		t.Fatalf("withdrawn key: %v", err)
 	}
+	stub.mustKey(t, "k2")
+}
+
+func TestGoogleKeysRotationAndUnknownKid(t *testing.T) {
+	stub := newJWKSStub(t, nil)
+	stub.mustKey(t, "k1")
 	for i := 0; i < 5; i++ {
-		if _, err := src.Key(ctx, "forged"); !errors.Is(err, errUnknownGoogleKey) {
+		if err := stub.key(t, "forged"); !errors.Is(err, errUnknownGoogleKey) {
 			t.Fatal(err)
 		}
 	}
 	if n := stub.hits.Load(); n != 1 {
 		t.Fatalf("unknown key IDs caused %d fetches", n)
 	}
-	stub.kid.Store("k2")
-	offset.Store(int64(minJWKSRefreshInterval))
-	if _, err := src.Key(ctx, "k2"); err != nil {
-		t.Fatalf("rotated key: %v", err)
+	stub.serve(jwk("k2"))
+	stub.at(time.Minute)
+	stub.mustKey(t, "k2")
+}
+
+func TestGoogleKeysRejectUnusableResponses(t *testing.T) {
+	short := base64.RawURLEncoding.EncodeToString([]byte{0xc1, 0x02, 0x03})
+	for name, keys := range map[string]string{
+		"empty modulus":  `{"kid":"k1","kty":"RSA","n":"","e":"AQAB"}`,
+		"short modulus":  `{"kid":"k1","kty":"RSA","n":"` + short + `","e":"AQAB"}`,
+		"empty exponent": `{"kid":"k1","kty":"RSA","n":"` + testModulus + `","e":""}`,
+		"huge exponent":  `{"kid":"k1","kty":"RSA","n":"` + testModulus + `","e":"` + testModulus + `"}`,
+		"no key ID":      jwk(""),
+		"no keys":        ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := newJWKSStub(t, nil)
+			stub.mustKey(t, "k1")
+			stub.serve(keys)
+			stub.at(time.Hour)
+			stub.mustKey(t, "k1") // the working cache survives
+			stub.serve(jwk("k2"))
+			stub.at(time.Hour + wantRetry) // and the short retry interval applies
+			stub.mustKey(t, "k2")
+		})
 	}
-	if _, err := src.Key(ctx, "k1"); !errors.Is(err, errUnknownGoogleKey) {
-		t.Fatalf("withdrawn key: %v", err)
+}
+
+func TestParseMaxAge(t *testing.T) {
+	for header, want := range map[string]time.Duration{
+		"public, max-age=600":          10 * time.Minute,
+		"Max-Age=600":                  10 * time.Minute,
+		"max-age=0":                    0,
+		"max-age=999999":               24 * time.Hour,
+		"max-age=9223372036854775807":  24 * time.Hour,
+		"max-age=99999999999999999999": 24 * time.Hour,
+		"max-age=-1":                   time.Hour,
+		"max-age=x":                    time.Hour,
+		"":                             time.Hour,
+	} {
+		if got := parseMaxAge(header, time.Hour); got != want {
+			t.Errorf("parseMaxAge(%q) = %v, want %v", header, got, want)
+		}
 	}
 }

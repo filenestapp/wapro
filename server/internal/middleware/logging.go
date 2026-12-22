@@ -1,38 +1,46 @@
 package middleware
 
 import (
-	"bytes"
 	"context"
-	"io"
 	stdlog "log"
 	"math/rand"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
 
-// responseWriter wraps gin.ResponseWriter to capture response body and status
+// maxLoggedErrorBody bounds how much of an error response is kept to read its error code.
+const maxLoggedErrorBody = 1024
+
+// responseWriter captures the status and the start of an error response.
 type responseWriter struct {
 	gin.ResponseWriter
-	body       *bytes.Buffer
+	body       []byte
 	statusCode int
-	// skipBody disables capturing the response (credential routes are never logged).
+	// skipBody disables capturing (credential routes are never logged).
 	skipBody bool
 }
 
-func (w *responseWriter) Write(b []byte) (int, error) {
-	if !w.skipBody {
-		w.body.Write(b)
+func (w *responseWriter) capture(n int, copyTo func([]byte) []byte) {
+	// An oversized body is dropped as a whole: a cut one cannot be parsed for its code.
+	if !w.skipBody && w.statusCode >= 400 && len(w.body)+n <= maxLoggedErrorBody {
+		w.body = copyTo(w.body)
+	} else if n > 0 {
+		w.skipBody, w.body = true, nil
 	}
+}
+
+func (w *responseWriter) Write(b []byte) (int, error) {
+	w.capture(len(b), func(dst []byte) []byte { return append(dst, b...) })
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *responseWriter) WriteString(s string) (int, error) {
-	if !w.skipBody {
-		w.body.WriteString(s)
-	}
+	w.capture(len(s), func(dst []byte) []byte { return append(dst, s...) })
 	return w.ResponseWriter.WriteString(s)
 }
 
@@ -55,83 +63,37 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		ctx := context.WithValue(c.Request.Context(), "traceId", traceID)
 		c.Request = c.Request.WithContext(ctx)
 
-		// Read request body (for logging). Credential routes are never buffered or logged.
-		routePath := strings.SplitN(c.Request.URL.Path, "?", 2)[0]
-		credentialRoute := IsCredentialPath(routePath)
-		var requestBody []byte
-		if c.Request.Body != nil && !credentialRoute {
-			requestBody, _ = io.ReadAll(c.Request.Body)
-			// Restore body for further processing
-			c.Request.Body = io.NopCloser(bytes.NewBuffer(requestBody))
-			// Keep a content-free summary in context for error logging (limit size to 10KB).
-			if len(requestBody) > 0 && len(requestBody) < 10240 {
-				c.Set("requestBody", logger.SummarizeBody(requestBody, false))
-			}
-		}
-
-		// Wrap response writer to capture response
-		writer := &responseWriter{
-			ResponseWriter: c.Writer,
-			body:           bytes.NewBufferString(""),
-			statusCode:     200,
-			skipBody:       credentialRoute,
-		}
+		credentialRoute := IsCredentialPath(c.Request.URL.Path)
+		writer := &responseWriter{ResponseWriter: c.Writer, statusCode: 200, skipBody: credentialRoute}
 		c.Writer = writer
-
-		// Extract tenant and user info if available
-		var tenantID uint
-		var userID uint
-		if tid, exists := c.Get(string(TenantContextKey)); exists {
-			if id, ok := tid.(uint); ok {
-				tenantID = id
-			}
-		}
-		if uid, exists := c.Get(string(UserContextKey)); exists {
-			if id, ok := uid.(uint); ok {
-				userID = id
-			}
-		}
 
 		// Process request
 		c.Next()
+
 		loggedPath := loggedRoute(c)
-
-		// Calculate latency
-		latency := time.Since(start)
-
-		// Prepare log fields
+		method := loggedMethod(c.Request.Method)
+		// Bodies are never read here: only the announced and written sizes are logged.
 		fields := map[string]interface{}{
-			"method":     c.Request.Method,
-			"path":       loggedPath,
-			"query":      logger.SummarizeQuery(c.Request.URL.RawQuery),
-			"ip":         c.ClientIP(),
-			"userAgent":  c.Request.UserAgent(),
-			"statusCode": writer.statusCode,
-			"latency":    latency.Milliseconds(),
-			"traceId":    traceID,
+			"method":        method,
+			"path":          loggedPath,
+			"ip":            c.ClientIP(),
+			"userAgent":     c.Request.UserAgent(),
+			"statusCode":    writer.statusCode,
+			"latency":       time.Since(start).Milliseconds(),
+			"traceId":       traceID,
+			"requestBytes":  c.Request.ContentLength,
+			"responseBytes": writer.Size(),
 		}
-
-		if tenantID > 0 {
-			fields["tenantId"] = tenantID
+		if !credentialRoute {
+			fields["query"] = logger.SummarizeQuery(c.Request.URL.RawQuery)
 		}
-		if userID > 0 {
-			fields["userId"] = userID
-		}
-
-		// Add request body for POST/PUT/PATCH (limit size)
-		if len(requestBody) > 0 && len(requestBody) < 1024 && !credentialRoute {
-			if c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH" {
-				fields["requestBody"] = logger.SummarizeBody(requestBody, false)
-			}
-		}
-
-		// Add response body for errors (limit size)
-		if writer.statusCode >= 400 && writer.body.Len() > 0 && writer.body.Len() < 1024 && !credentialRoute {
-			fields["responseBody"] = logger.SummarizeBody(writer.body.Bytes(), true)
+		addIdentity(c, fields)
+		if len(writer.body) > 0 {
+			fields["responseBody"] = logger.SummarizeBody(writer.body, true)
 		}
 
 		// Log based on status code
-		message := c.Request.Method + " " + loggedPath
+		message := method + " " + loggedPath
 
 		if writer.statusCode >= 500 {
 			log.Error(message, fields)
@@ -142,13 +104,35 @@ func LoggingMiddleware(log *logger.Logger) gin.HandlerFunc {
 		}
 
 		// Log errors if any
-		if len(c.Errors) > 0 {
-			for _, err := range c.Errors {
-				fields["error"] = err.Err
-				log.Error("Request error", fields)
-			}
+		for _, err := range c.Errors {
+			fields["error"] = err.Err
+			log.Error("Request error", fields)
 		}
 	}
+}
+
+// addIdentity adds the tenant and user that authentication stored for this request.
+func addIdentity(c *gin.Context, fields map[string]interface{}) {
+	if v, ok := c.Get(string(TenantContextKey)); ok {
+		if tenant, ok := v.(*models.Tenant); ok && tenant != nil {
+			fields["tenantId"] = tenant.ID
+		}
+	}
+	if v, ok := c.Get(string(UserContextKey)); ok {
+		if user, ok := v.(*models.User); ok && user != nil {
+			fields["userId"] = user.ID
+		}
+	}
+}
+
+// loggedMethod replaces methods outside the standard set, which a client can make up.
+func loggedMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	}
+	return "OTHER"
 }
 
 // generateTraceID generates a unique trace ID for request tracking
@@ -172,41 +156,14 @@ func RecoveryMiddleware(log *logger.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if err := recover(); err != nil {
-				// Extract context information
-				var tenantID uint
-				var userID uint
-				var traceID string
-
-				if tid, exists := c.Get(string(TenantContextKey)); exists {
-					if id, ok := tid.(uint); ok {
-						tenantID = id
-					}
-				}
-				if uid, exists := c.Get(string(UserContextKey)); exists {
-					if id, ok := uid.(uint); ok {
-						userID = id
-					}
-				}
-				if tid, exists := c.Get("traceId"); exists {
-					if id, ok := tid.(string); ok {
-						traceID = id
-					}
-				}
-
 				fields := map[string]interface{}{
-					"method": c.Request.Method,
+					"method": loggedMethod(c.Request.Method),
 					"path":   loggedRoute(c),
 					"ip":     c.ClientIP(),
 					"panic":  logger.PanicSummary(err),
 				}
-
-				if tenantID > 0 {
-					fields["tenantId"] = tenantID
-				}
-				if userID > 0 {
-					fields["userId"] = userID
-				}
-				if traceID != "" {
+				addIdentity(c, fields)
+				if traceID := c.GetString("traceId"); traceID != "" {
 					fields["traceId"] = traceID
 				}
 

@@ -3,6 +3,7 @@ package logger
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,38 +42,77 @@ func assertClean(t *testing.T, out string, secrets ...string) {
 	}
 }
 
-// The error, slow-query and SQL-file paths must all omit bound values, inline literals and the
-// values MySQL quotes in its errors.
+func assertKept(t *testing.T, out string, parts ...string) {
+	t.Helper()
+	for _, s := range parts {
+		if !strings.Contains(out, s) {
+			t.Fatalf("log lost %q: %s", s, out)
+		}
+	}
+}
+
+// Every statement binds a boolean, which the literal mask does not touch, so these cases fail when
+// a parameter filter is removed. Scan goes through GORM's own recorder.
 func TestGormLoggerOmitsValues(t *testing.T) {
-	for _, env := range []string{"production", "development"} {
-		t.Run(env, func(t *testing.T) {
+	const boundID, inlineID = 48151623, 42108642
+	failure := &mysqldriver.MySQLError{Number: 1062, Message: "Duplicate entry '" + privateEmail + "' for key 'users.email'"}
+	var dest []map[string]interface{}
+	for _, tc := range []struct {
+		name  string
+		slow  bool
+		run   func(*gorm.DB)
+		mock  func(sqlmock.Sqlmock)
+		event string
+		kept  string
+	}{
+		{"exec error", false,
+			func(db *gorm.DB) {
+				db.Exec(fmt.Sprintf("UPDATE users SET email = ? WHERE phone = '%s' AND id = ? AND ref = %d AND active = ?", privatePhone, inlineID), privateEmail, boundID, true)
+			},
+			func(m sqlmock.Sqlmock) { m.ExpectExec("UPDATE users").WillReturnError(failure) },
+			"GORM query error", "UPDATE users SET email = ? WHERE phone = ? AND id = ? AND ref = ? AND active = ?"},
+		{"raw scan error", false,
+			func(db *gorm.DB) {
+				db.Raw("SELECT * FROM users WHERE id = ? AND email = ? AND active = ?", boundID, privateEmail, true).Scan(&dest)
+			},
+			func(m sqlmock.Sqlmock) { m.ExpectQuery("SELECT").WillReturnError(failure) },
+			"GORM query error", "SELECT * FROM users WHERE id = ? AND email = ? AND active = ?"},
+		{"chained scan error", false,
+			func(db *gorm.DB) { db.Table("users").Where("id = ? AND active = ?", boundID, true).Scan(&dest) },
+			func(m sqlmock.Sqlmock) { m.ExpectQuery("SELECT").WillReturnError(failure) },
+			"GORM query error", "WHERE id = ? AND active = ?"},
+		{"slow scan", true,
+			func(db *gorm.DB) {
+				db.Raw("SELECT * FROM users WHERE id = ? AND active = ?", boundID, true).Scan(&dest)
+			},
+			func(m sqlmock.Sqlmock) {
+				m.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows([]string{"email"}).AddRow(privateEmail))
+			},
+			"GORM slow query", "SELECT * FROM users WHERE id = ? AND active = ?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			conn, mock, err := sqlmock.New()
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			l, buf := captured(env)
+			l, buf := captured("production")
 			l.enableSQL, l.logDir = true, t.TempDir()
 			gl := NewGormLogger(l)
+			gl.SlowThreshold = time.Hour
+			if tc.slow {
+				gl.SlowThreshold = time.Nanosecond
+			}
 			db, err := gorm.Open(mysql.New(mysql.Config{Conn: conn, SkipInitializeWithVersion: true}), &gorm.Config{Logger: gl})
 			if err != nil {
 				t.Fatal(err)
 			}
-			mock.ExpectExec("UPDATE users").WillReturnError(&mysqldriver.MySQLError{
-				Number: 1062, SQLState: [5]byte{'2', '3', '0', '0', '0'},
-				Message: "Duplicate entry '" + privateEmail + "' for key 'users.email'"})
-			db.Exec("UPDATE users SET email = ? WHERE phone = '"+privatePhone+"' AND id = ?", privateEmail, 7)
-			assertClean(t, buf.String(), privateEmail, privatePhone)
-			if !strings.Contains(buf.String(), "UPDATE users SET email = ?") || !strings.Contains(buf.String(), "mysql error 1062") {
-				t.Fatalf("diagnostics lost: %s", buf.String())
-			}
-
 			buf.Reset()
-			gl.SlowThreshold = time.Nanosecond
-			mock.ExpectExec("UPDATE users").WillReturnResult(sqlmock.NewResult(0, 1))
-			db.Exec("UPDATE users SET phone = ?", privatePhone)
-			assertClean(t, buf.String(), privatePhone)
-
+			tc.mock(mock)
+			tc.run(db)
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
 			files, _ := filepath.Glob(filepath.Join(l.logDir, "sql-*.log"))
 			if len(files) != 1 {
 				t.Fatalf("SQL log files: %v", files)
@@ -81,48 +121,118 @@ func TestGormLoggerOmitsValues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertClean(t, string(raw), privateEmail, privatePhone)
+			for _, sink := range []string{buf.String(), string(raw)} {
+				assertClean(t, sink, privateEmail, privatePhone, fmt.Sprint(boundID), fmt.Sprint(inlineID))
+				assertKept(t, sink, tc.event, tc.kept)
+				if !tc.slow {
+					assertKept(t, sink, "mysql error 1062")
+				}
+			}
 		})
 	}
 }
 
-func TestGormLoggerMessagesOmitArguments(t *testing.T) {
-	l, buf := captured("production")
-	gl := NewGormLogger(l).LogMode(gormlogger.Info)
-	gl.Error(context.Background(), "failed %v %v", struct{ Email string }{privateEmail},
-		fmt.Errorf("Error 1062 (23000): Duplicate entry '%s' for key 'x'", privateEmail))
-	assertClean(t, buf.String(), privateEmail)
-}
-
-// Handlers outside this package still pass raw bodies, queries and paths to the logger.
-func TestLoggerSummarizesRawRequestFields(t *testing.T) {
-	l, buf := captured("production")
-	var stored LogEntry
-	done := make(chan struct{})
-	l.enableDB, l.dbCallback = true, func(e LogEntry) { stored = e; close(done) }
-	fields := map[string]interface{}{
-		"body":  `{"text":"private words","` + privatePhone + `":1}`,
-		"query": "[a]=" + privateEmail + "&page=2",
-		"path":  "/api/contacts/" + privatePhone + "@c.us/notes/12",
-		"error": fmt.Errorf("save: %w", &mysqldriver.MySQLError{Number: 1406, Message: "Data too long '" + privateEmail + "'"}),
-	}
-	l.Error("handler request", fields)
-	<-done
-	for _, out := range []string{buf.String(), fmt.Sprintf("%+v", stored)} {
-		assertClean(t, out, "private words", privatePhone, privateEmail)
-		for _, kept := range []string{"text", "page", "/api/contacts/[id]/notes/12", "save: mysql error 1406"} {
-			if !strings.Contains(out, kept) {
-				t.Fatalf("diagnostics lost %q: %s", kept, out)
-			}
+func TestSafeSQLMasksLiterals(t *testing.T) {
+	for in, want := range map[string]string{
+		`a = 'x''y' AND b = "q\"r" AND c1 = 12.5 AND d = 0x1F`: `a = ? AND b = ? AND c1 = ? AND d = ?`,
+		`a = 'unterminated private`:                            `a = ?`,
+	} {
+		if got := SafeSQL(in); got != want {
+			t.Errorf("SafeSQL(%s) = %s", in, got)
 		}
 	}
-	if len(fields) != 4 || fields["error"] == nil {
+}
+
+func TestGormLoggerMessagesOmitArguments(t *testing.T) {
+	for _, write := range []func(*GormLogger){
+		func(gl *GormLogger) {
+			gl.Error(context.Background(), "failed %v %v %v %v", struct{ Email string }{privateEmail}, privateEmail, 6591234567,
+				fmt.Errorf("Error 1062 (23000): Duplicate entry '%s' for key 'x'", privateEmail))
+		},
+		func(gl *GormLogger) { gl.Error(context.Background(), "invalid value "+privateEmail) },
+	} {
+		l, buf := captured("production")
+		write(NewGormLogger(l).LogMode(gormlogger.Info).(*GormLogger))
+		assertClean(t, buf.String(), privateEmail, privatePhone)
+	}
+}
+
+// The field sets below are the ones services outside this package pass today.
+func TestLoggerDropsContentFromCallers(t *testing.T) {
+	SetRouteTemplates([]string{"/api/contacts/:id/notes"})
+	nested := map[string]interface{}{"text": "private words", "chatId": privatePhone + "@c.us"}
+	l, buf := captured("production")
+	l.enableDB = true
+	stored := make(chan string, 1)
+	release := make(chan struct{})
+	l.SetDBCallback(func(e LogEntry) {
+		<-release // the caller changes its nested data first
+		raw, _ := json.Marshal(e)
+		stored <- string(raw)
+	})
+	fields := map[string]interface{}{
+		"taskId": uint(12), "isAlternate": true, "durationMs": int64(34), "aiResponseLength": 56, "promptName": "summary",
+		"message": "private words", "chatId": privatePhone + "@c.us", "quotedMessageId": "private-id",
+		"params": nested, "response": nested, "aiResponsePreview": "private words", "afterData": `{"a":"private words"}`,
+		"description": "private words", "url": "https://x.test/?code=private-code", "id": privatePhone, "panic": "private words",
+		"body":       `{"text":"private words","` + privatePhone + `":1}`,
+		"query":      "privatekey&email=" + privateEmail,
+		"path":       "/api/contacts/" + privatePhone + "/notes?x=private-q",
+		"error":      errors.New("rejected " + privateEmail),
+		privatePhone: 1,
+	}
+	l.Error("Internal Server Error: failed for "+privateEmail, fields)
+	nested["text"] = "changed"
+	nested["added"] = 1
+	close(release)
+	for _, out := range []string{buf.String(), <-stored} {
+		assertClean(t, out, "private", privatePhone, privateEmail, "changed")
+		assertKept(t, out, "Internal Server Error", `"taskId":12`, `"isAlternate":true`, `"durationMs":34`, `"aiResponseLength":56`,
+			`"promptName":"summary"`, "2 fields", "2 parameters", "/api/contacts/[id]/notes", "unclassified error", "*errors.errorString")
+	}
+	if fields["error"] == nil || fields["message"] != "private words" {
 		t.Fatal("the caller's map must not be modified")
 	}
 }
 
+func TestSafeErrorTextClassifiesWithoutValues(t *testing.T) {
+	var number struct{ N int }
+	typeErr := json.Unmarshal([]byte(`{"n":"`+privateEmail+`"}`), &number)
+	inner := &mysqldriver.MySQLError{Number: 1406, Message: "Data too long '" + privateEmail + "'"}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("user %s: %w", privateEmail, fmt.Errorf("save %s: %w", privatePhone, inner)), "mysql error 1406"},
+		{errors.New(inner.Error()), "mysql error 1406"},
+		{fmt.Errorf("find %s: %w", privateEmail, gorm.ErrRecordNotFound), "record not found"},
+		{fmt.Errorf("x %s: %w", privateEmail, context.DeadlineExceeded), "deadline exceeded"},
+		{typeErr, "unexpected JSON type"},
+		{fmt.Errorf("API returned status 429: %s", privateEmail), "remote status 429"},
+		{fmt.Errorf("sql: Scan error on column index 0: converting %q", privateEmail), "unclassified error"},
+	} {
+		if got := SafeErrorText(tc.err); !strings.HasPrefix(got, tc.want) || strings.Contains(got, privateEmail) || strings.Contains(got, privatePhone) {
+			t.Errorf("SafeErrorText(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestSafePathKeepsOnlyRouteWords(t *testing.T) {
+	SetRouteTemplates([]string{"/api/auth/password/reset", "/api/contacts/:id"})
+	for in, want := range map[string]string{
+		"/api/auth/password/reset/123456": "/api/auth/password/reset/[id]",
+		"/api/contacts/john?code=1":       "/api/contacts/[id]",
+		"/api/contacts/:id":               "/api/contacts/:id",
+		"/john/smith":                     "/[id]/[id]",
+	} {
+		if got := SafePath(in); got != want {
+			t.Errorf("SafePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestSummarizeBodyKeepsOnlyErrorCodes(t *testing.T) {
-	if got := SummarizeBody([]byte(`{"code":"INVALID_CODE","message":"x y"}`), true).String(); !strings.Contains(got, "code=INVALID_CODE") || strings.Contains(got, "x y") {
+	if got := SummarizeBody([]byte(`{"code":"INVALID_CODE","message":"x y"}`), true).String(); got != "39 bytes, 2 fields, code=INVALID_CODE" {
 		t.Fatal(got)
 	}
 	for _, body := range []string{`{"code":"123456"}`, `{"code":123456}`} {
@@ -135,10 +245,10 @@ func TestSummarizeBodyKeepsOnlyErrorCodes(t *testing.T) {
 }
 
 func TestPanicSummary(t *testing.T) {
-	if got := PanicSummary(errors.New(privateEmail)); strings.Contains(got, privateEmail) {
+	if got := PanicSummary(errors.New(privateEmail)).String(); strings.Contains(got, privateEmail) {
 		t.Fatal(got)
 	}
-	if got := PanicSummary(privateEmail); got != "string" {
+	if got := PanicSummary(privateEmail).String(); got != "string" {
 		t.Fatal(got)
 	}
 }

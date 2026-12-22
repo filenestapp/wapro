@@ -148,7 +148,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 
 	conn, err := Upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("[WebSocket] Failed to upgrade connection: %v", err)
+		log.Printf("[WebSocket] Failed to upgrade connection: %s", logger.SafeErrorText(err))
 		return
 	}
 
@@ -194,7 +194,7 @@ func (h *Handler) HandleWebSocket(c *gin.Context) {
 			pendingMessages := h.hub.GetPendingMessages(userIDStr)
 			for _, pending := range pendingMessages {
 				if err := client.SendMessage(pending.Message); err != nil {
-					log.Printf("[WebSocket] Failed to send pending message: %v", err)
+					log.Printf("[WebSocket] Failed to send pending message to client %s", client.ID)
 				}
 			}
 			log.Printf("[WebSocket] Sent %d pending messages to user %s", len(pendingMessages), userIDStr)
@@ -228,23 +228,18 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 		if r := recover(); r != nil {
 			log.Printf("[WebSocket] Panic recovered in handleMessage: %s\nStack: %s",
 				logger.PanicSummary(r), debug.Stack())
-			// Try to send error response to client
-			errorMsg := "Internal server error processing request"
-			if err, ok := r.(error); ok {
-				errorMsg = err.Error()
-			}
-			client.SendMessage(NewResponse("", false, nil, errorMsg))
+			client.SendMessage(NewResponse("", false, nil, "Internal server error processing request"))
 		}
 	}()
 
 	msg, err := ParseMessage(data)
 	if err != nil {
-		log.Printf("[WebSocket] Failed to parse message: %v", err)
+		log.Printf("[WebSocket] Failed to parse message from client %s: %s", client.ID, logger.SafeErrorText(err))
 		client.SendMessage(NewResponse("", false, nil, "Invalid message format"))
 		return
 	}
 
-	log.Printf("[WebSocket] Received: %s %s (starting async processing)", loggableAction(msg.Action), msg.ID)
+	log.Printf("[WebSocket] Received from client %s: %s (starting async processing)", client.ID, loggableAction(msg.Action))
 
 	if msg.Type == "response" {
 		h.deliverPendingResponse(client, msg)
@@ -253,7 +248,7 @@ func (h *Handler) handleMessage(client *Client, data []byte) {
 
 	response := h.routeToHTTPHandler(client, msg)
 
-	log.Printf("[WebSocket] Completed: %s %s", loggableAction(msg.Action), msg.ID)
+	log.Printf("[WebSocket] Completed for client %s: %s", client.ID, loggableAction(msg.Action))
 	client.SendMessage(response)
 }
 
@@ -279,15 +274,14 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 		path = "/api" + path
 	}
 
-	// Bodies, queries and responses carry credentials, contact details and message text: log only
-	// their shape, and nothing at all for auth/credential routes.
+	// Queries, bodies and responses carry credentials, contact details and message text. Only the
+	// route is logged here; the HTTP logging middleware adds status and sizes.
 	// An action may carry an inline query ("GET:/api/x?a=1"): route on the path, keep the query.
 	var inlineQuery url.Values
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		inlineQuery, _ = url.ParseQuery(path[i+1:])
 		path = path[:i]
 	}
-	credentialRoute := middleware.IsCredentialPath(path)
 	log.Printf("[WebSocket] Routing: %s %s", method, logger.SafePath(path))
 
 	// Prepare request body and query parameters
@@ -307,13 +301,11 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 						queryParams.Set(key, fmt.Sprintf("%v", value))
 					}
 				}
-				log.Printf("[WebSocket] Unwrapped body field as query params: %s", logger.SummarizeKeys(queryParams))
 			} else {
 				// Direct format - convert all params to query string
 				for key, value := range msg.Params {
 					queryParams.Set(key, fmt.Sprintf("%v", value))
 				}
-				log.Printf("[WebSocket] Converted params to query params: %s", logger.SummarizeKeys(queryParams))
 			}
 		} else {
 			// For POST/PUT/PATCH requests, put params in body
@@ -321,7 +313,6 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 			if bodyObj, ok := msg.Params["body"]; ok {
 				// Client wrapped data in "body" field, unwrap it
 				bodyData = bodyObj
-				log.Printf("[WebSocket] Unwrapped body field")
 			} else {
 				// Direct format
 				bodyData = msg.Params
@@ -329,9 +320,6 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 
 			if bodyData != nil {
 				bodyBytes, _ := json.Marshal(bodyData)
-				if !credentialRoute {
-					log.Printf("[WebSocket] Request body: %s", logger.SummarizeBody(bodyBytes, false))
-				}
 				body = bytes.NewReader(bodyBytes)
 			}
 		}
@@ -383,11 +371,7 @@ func (h *Handler) routeToHTTPHandler(client *Client, msg *Message) (response *Me
 	// Serve through Gin
 	h.ginEngine.ServeHTTP(w, req)
 
-	if credentialRoute {
-		log.Printf("[WebSocket] Response: %d", w.Code)
-	} else {
-		log.Printf("[WebSocket] Response: %d, body: %s", w.Code, logger.SummarizeBody(w.Body.Bytes(), w.Code >= 400))
-	}
+	log.Printf("[WebSocket] Response: %d (%d bytes)", w.Code, w.Body.Len())
 
 	return h.convertHTTPResponse(w, msg.ID)
 }
@@ -636,7 +620,7 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		log.Printf("[WebSocket] Invalid request body: %v", err)
+		log.Printf("[WebSocket] Invalid request body: %s", logger.SafeErrorText(err))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body", "details": err.Error()})
 		return
 	}
@@ -678,15 +662,15 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 		"params":    request.Params,
 	}
 
-	log.Printf("[WebSocket] User %d sending WhatsApp command to self (%s): %s.%s (params: %d keys)",
-		adminUser.ID, targetUserID, request.Namespace, request.Function, len(request.Params))
+	log.Printf("[WebSocket] User %d sending WhatsApp command to self (params: %d keys)",
+		adminUser.ID, len(request.Params))
 
 	// CRITICAL: Check if user has active WebSocket connection before sending command
 	// This prevents 30-second timeout when user is offline
 	userClients := h.hub.GetUserClients(request.UserID)
 	if len(userClients) == 0 {
 		log.Printf("[WebSocket] User %s has no active WebSocket connection (requested by admin %d)",
-			request.UserID, adminUser.ID)
+			targetUserID, adminUser.ID)
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"code":    503,
 			"message": "User is not connected via WebSocket",
@@ -697,19 +681,19 @@ func (h *Handler) SendWhatsAppCommandToUser(c *gin.Context) {
 	}
 
 	log.Printf("[WebSocket] User %s has %d active connection(s), proceeding with command",
-		request.UserID, len(userClients))
+		targetUserID, len(userClients))
 
 	// Send request and wait for response (bidirectional flow)
 	result, err := h.SendWhatsAppCommandForUser(c.Request.Context(), adminUser, params)
 	if err != nil {
 		log.Printf("[WebSocket] WhatsApp command execution failed for user %s (requested by admin %d)",
-			request.UserID, adminUser.ID)
+			targetUserID, adminUser.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to execute WhatsApp command", "details": err.Error()})
 		return
 	}
 
 	log.Printf("[WebSocket] WhatsApp command executed successfully for user %s (requested by admin %d)",
-		request.UserID, adminUser.ID)
+		targetUserID, adminUser.ID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    0,
@@ -738,7 +722,7 @@ func (h *Handler) SendTaskPushToUser(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&request); err != nil {
-		log.Printf("[WebSocket] Invalid task push request body: %v", err)
+		log.Printf("[WebSocket] Invalid task push request body: %s", logger.SafeErrorText(err))
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body", "details": err.Error()})
 		return
 	}

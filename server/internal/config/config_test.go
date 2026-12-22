@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"slices"
+	"testing"
+)
 
 func TestLoadLoggingBooleansAndValidateProduction(t *testing.T) {
 	t.Setenv("LOG_ENABLE_DB", "true")
@@ -150,20 +154,27 @@ func TestValidateProductionRequiresResendWhenVerifiedEmailRequired(t *testing.T)
 }
 
 func TestTrustedProxiesSetting(t *testing.T) {
-	cfg := Load()
-	if got := cfg.App.TrustedProxies; len(got) != 2 || got[0] != "127.0.0.1" || got[1] != "::1" {
+	t.Setenv("TRUSTED_PROXIES", "") // restored after the test
+	os.Unsetenv("TRUSTED_PROXIES")
+	if got := Load().App.TrustedProxies; !slices.Equal(got, []string{"127.0.0.1", "::1"}) {
 		t.Fatalf("default = %v", got)
 	}
 	t.Setenv("TRUSTED_PROXIES", "none")
 	if got := Load().App.TrustedProxies; len(got) != 0 {
 		t.Fatalf("none = %v", got)
 	}
-	if err := ValidateTrustedProxies([]string{"10.0.0.0/8", "2001:db8::/32", "127.0.0.1"}); err != nil {
-		t.Fatal(err)
+}
+
+func TestNormalizeTrustedProxies(t *testing.T) {
+	got, err := NormalizeTrustedProxies([]string{"10.1.2.3/8", "fc00::/7", "::1", "::ffff:192.0.2.1", "::ffff:192.0.2.0/120"})
+	want := []string{"10.0.0.0/8", "fc00::/7", "::1", "192.0.2.1", "192.0.2.0/24"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %v, %v; want %v", got, err, want)
 	}
-	for _, bad := range []string{"0.0.0.0/0", "::/0", "proxy.local", "10.0.0.0/99"} {
-		if ValidateTrustedProxies([]string{bad}) == nil {
-			t.Errorf("%s must be rejected", bad)
+	for _, bad := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/1", "::/1", "::ffff:0:0/96", "::ffff:0:0/95", "::ffff:0.0.0.0/97",
+		"proxy.local", "10.0.0.0/99", "fe80::1%en0", ""} {
+		if _, err := NormalizeTrustedProxies([]string{bad}); err == nil {
+			t.Errorf("%q must be rejected", bad)
 		}
 	}
 }

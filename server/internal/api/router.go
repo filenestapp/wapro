@@ -91,7 +91,9 @@ func configureTrustedProxies(router *gin.Engine, cfg *config.Config) {
 	if cfg != nil {
 		proxies = cfg.App.TrustedProxies
 	}
-	err := config.ValidateTrustedProxies(proxies)
+	// Gin also reads X-Real-IP by default, which a proxy may pass through from the client.
+	router.RemoteIPHeaders = []string{"X-Forwarded-For"}
+	proxies, err := config.NormalizeTrustedProxies(proxies)
 	if err == nil {
 		err = router.SetTrustedProxies(proxies)
 	}
@@ -103,6 +105,7 @@ func configureTrustedProxies(router *gin.Engine, cfg *config.Config) {
 
 // NewRouter wires http handlers and middleware.
 func NewRouter(deps Dependencies) *gin.Engine {
+	gin.DebugPrintFunc = middleware.GinDebugPrint
 	router := gin.New()
 	configureTrustedProxies(router, deps.Config)
 	if deps.WebSocketHandler == nil && deps.AuthService != nil {
@@ -200,6 +203,12 @@ func NewRouter(deps Dependencies) *gin.Engine {
 
 	// Setup admin routes
 	SetupAdminRoutes(router, deps)
+
+	templates := make([]string, 0, len(router.Routes()))
+	for _, route := range router.Routes() {
+		templates = append(templates, route.Path)
+	}
+	logger.SetRouteTemplates(templates)
 
 	return router
 }

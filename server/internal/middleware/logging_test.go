@@ -14,30 +14,26 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
 
-// The default logger writes to stdout and to LogDir, so the test reads the files back.
-func TestRequestLogsCarryNoContent(t *testing.T) {
+// requestLogs serves the requests and returns what the file sink received.
+func requestLogs(t *testing.T, routes func(*gin.Engine), requests ...*http.Request) string {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
-	log := logger.Initialize(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, Environment: "production"})
-
+	log := logger.New(logger.Config{Level: "DEBUG", EnableFile: true, LogDir: dir, Environment: "production"})
 	r := gin.New()
 	r.Use(RecoveryMiddleware(log), LoggingMiddleware(log))
-	r.POST("/api/contacts/:id", func(c *gin.Context) {
-		_ = c.Error(errors.New("write failed"))
-		c.JSON(http.StatusConflict, gin.H{"code": "CONFLICT", "message": "private-reply"})
-	})
-	r.GET("/api/panic/:id", func(c *gin.Context) { panic("private-panic") })
-
-	for _, req := range []*http.Request{
-		httptest.NewRequest(http.MethodPost, "/api/contacts/6591234567@c.us?filter=private-query", strings.NewReader(`{"note":"private-note"}`)),
-		httptest.NewRequest(http.MethodGet, "/api/panic/6591234567@c.us", nil),
-		httptest.NewRequest(http.MethodGet, "/api/none/6591234567@c.us?token=private-query", nil),
-	} {
+	routes(r)
+	templates := []string{}
+	for _, route := range r.Routes() {
+		templates = append(templates, route.Path)
+	}
+	logger.SetRouteTemplates(templates)
+	for _, req := range requests {
 		r.ServeHTTP(httptest.NewRecorder(), req)
 	}
-
 	var out strings.Builder
 	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
 	for _, f := range files {
@@ -47,22 +43,75 @@ func TestRequestLogsCarryNoContent(t *testing.T) {
 		}
 		out.Write(raw)
 	}
-	for _, s := range []string{"6591234567", "private-"} {
-		if strings.Contains(out.String(), s) {
-			t.Fatalf("log contains %q: %s", s, out.String())
+	return out.String()
+}
+
+func checkLogs(t *testing.T, out string, absent, present []string) {
+	t.Helper()
+	for _, s := range absent {
+		if strings.Contains(out, s) {
+			t.Fatalf("log contains %q: %s", s, out)
 		}
 	}
-	for _, s := range []string{"/api/contacts/:id", "code=CONFLICT", "note", "filter", "/api/none/[id]", "Panic recovered"} {
-		if !strings.Contains(out.String(), s) {
-			t.Fatalf("log lost %q: %s", s, out.String())
+	for _, s := range present {
+		if !strings.Contains(out, s) {
+			t.Fatalf("log lost %q: %s", s, out)
 		}
+	}
+}
+
+func TestRequestLogsCarryNoContent(t *testing.T) {
+	signIn := func(c *gin.Context) {
+		c.Set(string(TenantContextKey), &models.Tenant{BaseModel: models.BaseModel{ID: 31}})
+		c.Set(string(UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 47}})
+	}
+	out := requestLogs(t, func(r *gin.Engine) {
+		r.POST("/api/contacts/:id", signIn, func(c *gin.Context) {
+			_ = c.Error(errors.New("private-error"))
+			c.JSON(http.StatusConflict, gin.H{"code": "CONFLICT", "message": "private-reply"})
+		})
+		r.GET("/api/panic/:id", signIn, func(c *gin.Context) { panic("private-panic") })
+	},
+		httptest.NewRequest(http.MethodPost, "/api/contacts/6591234567@c.us?private-key", strings.NewReader(`{"note":"private-note"}`)),
+		httptest.NewRequest(http.MethodGet, "/api/panic/6591234567@c.us", nil),
+		httptest.NewRequest("PRIVATE-METHOD", "/api/private-name/123456?token=private-query", nil),
+	)
+	checkLogs(t, strings.ToLower(out), []string{"6591234567", "private", "123456"}, nil)
+	checkLogs(t, out, nil, []string{"/api/contacts/:id", "code=CONFLICT", `"requestBytes":23`, "1 parameters",
+		"OTHER /api/[id]/[id]", "Panic recovered", "Request error"})
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if strings.Contains(line, "/api/contacts/:id") || strings.Contains(line, "Panic recovered") {
+			checkLogs(t, line, nil, []string{`"tenantId":31`, `"userId":47`})
+		}
+	}
+}
+
+func TestCredentialRouteLogsOmitQueryAndResponse(t *testing.T) {
+	out := requestLogs(t, func(r *gin.Engine) {
+		r.POST("/api/auth/password/reset", func(c *gin.Context) {
+			c.JSON(http.StatusBadRequest, gin.H{"code": "SECRETCODE"})
+		})
+	}, httptest.NewRequest(http.MethodPost, "/api/auth/password/reset?secretkey&code=123456", strings.NewReader(`{"password":"secretpw"}`)))
+	checkLogs(t, out, []string{"secret", "SECRET", "123456", `"query"`, "responseBody"}, []string{"/api/auth/password/reset", `"statusCode":400`})
+}
+
+// Logging must leave the body limit and the body itself to the handler.
+func TestLoggingLeavesRequestBodyUnread(t *testing.T) {
+	var readErr error
+	requestLogs(t, func(r *gin.Engine) {
+		r.Use(MaxBodySize(4))
+		r.POST("/api/upload", func(c *gin.Context) { _, readErr = c.GetRawData() })
+	}, httptest.NewRequest(http.MethodPost, "/api/upload", bytes.NewReader(make([]byte, 64))))
+	if readErr == nil {
+		t.Fatal("the body limit was bypassed")
 	}
 }
 
 func TestGinDebugPrintDropsRedirectTargets(t *testing.T) {
 	var buf bytes.Buffer
+	previous := stdlog.Writer()
 	stdlog.SetOutput(&buf)
-	defer stdlog.SetOutput(os.Stderr)
+	defer stdlog.SetOutput(previous)
 	GinDebugPrint("redirecting request %d: %s --> %s", 301, "/a", "/a/?code=123456")
 	if out := buf.String(); strings.Contains(out, "123456") || !strings.Contains(out, "301") {
 		t.Fatal(out)

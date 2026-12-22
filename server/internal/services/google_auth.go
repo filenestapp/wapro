@@ -189,8 +189,10 @@ const (
 	maxJWKSStale = 6 * time.Hour
 	// maxJWKSAge caps the lifetime taken from Cache-Control.
 	maxJWKSAge = 24 * time.Hour
+	// minGoogleKeyBits is the smallest RSA key accepted.
+	minGoogleKeyBits = 2048
 	// jwksFetchTimeout bounds a shared refresh, which outlives the request that started it.
-	jwksFetchTimeout = 10 * time.Second
+	jwksFetchTimeout = 5 * time.Second
 )
 
 var (
@@ -215,6 +217,7 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 		s.mu.Unlock()
 		return key, nil
 	}
+	expired := !now.Before(s.expires)
 	usable := known && now.Before(s.expires.Add(maxJWKSStale))
 	refresh := s.inflight
 	if refresh == nil && !now.Before(s.nextRefresh) {
@@ -223,14 +226,13 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 		// Detached from ctx: one caller giving up must not fail the others.
 		go s.refresh(context.WithoutCancel(ctx), refresh)
 	}
-	expired := !now.Before(s.expires)
 	s.mu.Unlock()
 
-	if usable {
-		// Recently expired: serve it now, the refresh replaces it in the background.
-		return key, nil
-	}
+	// An expired key is only a fallback for a failed refresh: Google may have withdrawn it.
 	if refresh == nil {
+		if usable {
+			return key, nil
+		}
 		if expired {
 			return nil, errGoogleKeysStale
 		}
@@ -242,6 +244,9 @@ func (s *HTTPGoogleKeySource) Key(ctx context.Context, kid string) (*rsa.PublicK
 		return nil, ctx.Err()
 	}
 	if refresh.err != nil {
+		if usable {
+			return key, nil
+		}
 		return nil, refresh.err
 	}
 	if key, ok := refresh.keys[kid]; ok {
@@ -259,7 +264,7 @@ func (s *HTTPGoogleKeySource) refresh(ctx context.Context, r *jwksRefresh) {
 	now := s.now()
 	if err == nil {
 		s.keys = keys
-		s.expires = now.Add(min(maxAge, maxJWKSAge))
+		s.expires = now.Add(maxAge)
 		s.nextRefresh = now.Add(minJWKSRefreshInterval)
 	} else {
 		s.nextRefresh = now.Add(jwksRetryInterval)
@@ -296,7 +301,7 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 	}
 	keys := make(map[string]*rsa.PublicKey, len(doc.Keys))
 	for _, k := range doc.Keys {
-		if k.Kty != "RSA" {
+		if k.Kty != "RSA" || k.Kid == "" {
 			continue
 		}
 		nb, err := base64.RawURLEncoding.DecodeString(k.N)
@@ -307,23 +312,34 @@ func (s *HTTPGoogleKeySource) fetch(ctx context.Context) (map[string]*rsa.Public
 		if err != nil {
 			continue
 		}
-		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(nb), E: int(new(big.Int).SetBytes(eb).Int64())}
+		n, e := new(big.Int).SetBytes(nb), new(big.Int).SetBytes(eb)
+		if n.BitLen() < minGoogleKeyBits || n.Bit(0) == 0 || e.BitLen() > 31 || e.Int64() < 3 || e.Bit(0) == 0 {
+			continue
+		}
+		keys[k.Kid] = &rsa.PublicKey{N: n, E: int(e.Int64())}
 	}
 	if len(keys) == 0 {
-		return nil, 0, errors.New("google jwks: no keys")
+		return nil, 0, errors.New("google jwks: no usable keys")
 	}
 	return keys, parseMaxAge(resp.Header.Get("Cache-Control"), time.Hour), nil
 }
 
+// parseMaxAge returns the max-age of a Cache-Control header, capped at maxJWKSAge. Zero is a valid
+// lifetime. The fallback applies when the directive is missing or malformed.
 func parseMaxAge(cacheControl string, fallback time.Duration) time.Duration {
 	for _, part := range strings.Split(cacheControl, ",") {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "max-age=") {
-			var secs int
-			if _, err := fmt.Sscanf(strings.TrimPrefix(part, "max-age="), "%d", &secs); err == nil && secs > 0 {
-				return time.Duration(secs) * time.Second
-			}
+		name, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || !strings.EqualFold(name, "max-age") {
+			continue
 		}
+		secs, err := strconv.ParseUint(strings.Trim(value, `"`), 10, 64)
+		switch {
+		case errors.Is(err, strconv.ErrRange):
+			return maxJWKSAge
+		case err != nil:
+			return fallback
+		}
+		return time.Duration(min(secs, uint64(maxJWKSAge/time.Second))) * time.Second
 	}
 	return fallback
 }

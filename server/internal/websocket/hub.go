@@ -200,13 +200,13 @@ func (h *Hub) SendToUser(userID string, message []byte) {
 
 	payload, err := json.Marshal(relayMessage{InstanceID: h.instanceID, UserID: userID, Message: message})
 	if err != nil {
-		log.Printf("[WebSocket] Failed to encode relay message: %v", err)
+		log.Printf("[WebSocket] Failed to encode relay message: %s", logger.SafeErrorText(err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(relay.ctx, 2*time.Second)
 	defer cancel()
 	if err := relay.client.Publish(ctx, relayChannel, payload).Err(); err != nil && relay.ctx.Err() == nil {
-		log.Printf("[WebSocket] Failed to publish relay message: %v", err)
+		log.Printf("[WebSocket] Failed to publish relay message: %s", logger.SafeErrorText(err))
 	}
 }
 
