@@ -34,20 +34,9 @@ func (CloudAction) TableName() string {
 	return "cloud_actions"
 }
 
-// BeforeSave and AfterFind apply CleanFlowConfig on every route while SetCleanStoredFlows is on. GORM
-// does not call BeforeSave for updates from a map or of a single column.
+// BeforeSave keeps settings that belong on the user's device out of storage. GORM does not call it for
+// updates from a map or of a single column.
 func (a *CloudAction) BeforeSave(*gorm.DB) error {
-	a.cleanConfig()
+	a.Action, _ = CleanFlowConfig(a.Action)
 	return nil
-}
-
-func (a *CloudAction) AfterFind(*gorm.DB) error {
-	a.cleanConfig()
-	return nil
-}
-
-func (a *CloudAction) cleanConfig() {
-	if cleanStoredFlows.Load() {
-		a.Action, _ = CleanFlowConfig(a.Action)
-	}
 }

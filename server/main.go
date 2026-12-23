@@ -18,7 +18,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/db"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
-	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
@@ -94,7 +93,6 @@ func (app *App) initialize() {
 		EnableSQL:    app.cfg.Logging.EnableSQL,
 	})
 
-	models.SetCleanStoredFlows(app.cfg.Flows.CleanStored)
 	logger.SetContentLogging(app.cfg.Logging.SensitiveContent)
 	if app.cfg.Logging.SensitiveContent {
 		log.Printf("Warning: LOG_SENSITIVE_CONTENT=true; customer messages and IDs are printed to the process output, which may be stored by whatever runs this server")
