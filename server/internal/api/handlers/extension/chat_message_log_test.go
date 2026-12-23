@@ -23,10 +23,6 @@ type acceptingChatMessages struct {
 	services.CloudChatMessageService
 }
 
-func (acceptingChatMessages) FindByMessageIDByUser(context.Context, *models.User, string) (*services.CloudChatMessageDTO, error) {
-	return &services.CloudChatMessageDTO{}, nil
-}
-
 func (acceptingChatMessages) PushByUser(context.Context, *models.User, []services.CloudChatMessageUpsert) (map[string]string, error) {
 	var result map[string]string
 	return result, nil

@@ -3,6 +3,7 @@ package extension
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -35,7 +36,7 @@ type chatMessageSyncPullQuery struct {
 }
 
 type chatMessageSyncPushPayload struct {
-	Messages []chatMessageSyncItem `json:"messages"`
+	Messages []json.RawMessage `json:"messages"`
 }
 
 // WhatsAppMention represents a mentioned contact in WhatsApp messages
@@ -110,73 +111,9 @@ func (h *ChatMessageSyncHandler) Push(c *gin.Context) {
 		return
 	}
 
-	body, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+	upserts, refused, ok := h.readPushedMessages(c)
+	if !ok {
 		return
-	}
-	defer c.Request.Body.Close()
-
-	body = bytes.TrimSpace(body)
-	if len(body) == 0 {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	var upserts []services.CloudChatMessageUpsert
-
-	var payload chatMessageSyncPushPayload
-	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
-		for _, item := range payload.Messages {
-			// If there's a quoted message, check if it exists first
-			if item.QuoteMsg != nil {
-				quotedMessageID := strings.TrimSpace(item.QuoteMsg.ID)
-				if quotedMessageID != "" {
-					// Check if quoted message already exists
-					_, err := h.messages.FindByMessageIDByUser(c.Request.Context(), user, quotedMessageID)
-					if err != nil {
-						// Quoted message doesn't exist, insert it
-						quotedUpsert, buildErr := buildChatMessageUpsertFromSync(*item.QuoteMsg)
-						if buildErr != nil {
-							response.BadRequestError(c, fmt.Sprintf("invalid quoted message: %v", buildErr))
-							return
-						}
-						upserts = append(upserts, quotedUpsert)
-					}
-					// If err == nil, quoted message exists, so we don't need to insert it
-				}
-			}
-
-			upsert, buildErr := buildChatMessageUpsertFromSync(item)
-			if buildErr != nil {
-				response.BadRequestError(c, buildErr.Error())
-				return
-			}
-			upserts = append(upserts, upsert)
-		}
-	} else {
-		var single chatMessageSyncItem
-		if err := json.Unmarshal(body, &single); err != nil {
-			response.BadRequestError(c, h.t(c, "error.validation.failed"))
-			return
-		}
-
-		// If there's a quoted message, insert it first
-		if single.QuoteMsg != nil {
-			quotedUpsert, buildErr := buildChatMessageUpsertFromSync(*single.QuoteMsg)
-			if buildErr != nil {
-				response.BadRequestError(c, fmt.Sprintf("invalid quoted message: %v", buildErr))
-				return
-			}
-			upserts = append(upserts, quotedUpsert)
-		}
-
-		upsert, buildErr := buildChatMessageUpsertFromSync(single)
-		if buildErr != nil {
-			response.BadRequestError(c, buildErr.Error())
-			return
-		}
-		upserts = append(upserts, upsert)
 	}
 
 	results, err := h.messages.Push(c.Request.Context(), tenant, user, upserts)
@@ -185,7 +122,74 @@ func (h *ChatMessageSyncHandler) Push(c *gin.Context) {
 		return
 	}
 
+	for id, reason := range refused {
+		// A valid copy of the same message in this batch counts.
+		if _, stored := results[id]; !stored {
+			if results == nil {
+				results = make(map[string]string)
+			}
+			results[id] = reason
+		}
+	}
 	response.Success(c, results)
+}
+
+// readPushedMessages reads {"messages": [...]} or one bare message. A message of the list that cannot
+// be stored is returned in refused, by its ID or its position ("#0"), and does not stop the others.
+// It answers the request itself when ok is false. A quoted message is only linked by its ID: its copy
+// inside the reply is incomplete and is not stored.
+func (h *ChatMessageSyncHandler) readPushedMessages(c *gin.Context) (upserts []services.CloudChatMessageUpsert, refused map[string]string, ok bool) {
+	defer c.Request.Body.Close()
+	body, err := io.ReadAll(c.Request.Body)
+	if body = bytes.TrimSpace(body); err != nil || len(body) == 0 {
+		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+		return nil, nil, false
+	}
+
+	var payload chatMessageSyncPushPayload
+	if err := json.Unmarshal(body, &payload); err == nil && payload.Messages != nil {
+		refused = make(map[string]string)
+		withoutID := 0
+		for i, raw := range payload.Messages {
+			var item chatMessageSyncItem
+			var upsert services.CloudChatMessageUpsert
+			err := json.Unmarshal(raw, &item)
+			if err != nil {
+				err = errors.New("a field has the wrong type")
+			} else {
+				upsert, err = buildChatMessageUpsertFromSync(item)
+			}
+			id := strings.TrimSpace(item.ID)
+			if id == "" {
+				withoutID++
+				id = fmt.Sprintf("#%d", i)
+				// Not the whole item: "extra" can hold anything.
+				logger.PrintContent("Message sync: item %d has no ID: chatId=%q from=%q to=%q type=%q timestamp=%d body=%q",
+					i, item.ChatID, item.From, item.To, item.Type, item.Timestamp, item.Body)
+			}
+			if err != nil {
+				refused[id] = fmt.Sprintf("invalid payload: %v", err)
+				continue
+			}
+			upserts = append(upserts, upsert)
+		}
+		if withoutID > 0 {
+			fmt.Printf("Warning: message sync received %d of %d messages without an ID\n", withoutID, len(payload.Messages))
+		}
+		return upserts, refused, true
+	}
+
+	var single chatMessageSyncItem
+	if err := json.Unmarshal(body, &single); err != nil {
+		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+		return nil, nil, false
+	}
+	upsert, err := buildChatMessageUpsertFromSync(single)
+	if err != nil {
+		response.BadRequestError(c, err.Error())
+		return nil, nil, false
+	}
+	return []services.CloudChatMessageUpsert{upsert}, nil, true
 }
 
 func buildChatMessageUpsertFromSync(item chatMessageSyncItem) (services.CloudChatMessageUpsert, error) {
@@ -262,7 +266,7 @@ func buildChatMessageUpsertFromSync(item chatMessageSyncItem) (services.CloudCha
 	} else {
 		ts, err := parseTimeString(updatedAt)
 		if err != nil {
-			return services.CloudChatMessageUpsert{}, fmt.Errorf("invalid updatedAt: %w", err)
+			return services.CloudChatMessageUpsert{}, errors.New("invalid updatedAt")
 		}
 		dto.UpdatedAt = ts
 	}
@@ -325,86 +329,9 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 		return
 	}
 
-	body, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+	upserts, refused, ok := h.readPushedMessages(c)
+	if !ok {
 		return
-	}
-	defer c.Request.Body.Close()
-
-	body = bytes.TrimSpace(body)
-	if len(body) == 0 {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	var upserts []services.CloudChatMessageUpsert
-
-	var payload chatMessageSyncPushPayload
-	if err := json.Unmarshal(body, &payload); err == nil && len(payload.Messages) > 0 {
-		withoutID := 0
-		for i, item := range payload.Messages {
-			if item.ID == "" {
-				withoutID++
-				// Not the whole item: "extra" can hold anything.
-				logger.PrintContent("Message sync: item %d has no ID: chatId=%q from=%q to=%q type=%q timestamp=%d body=%q",
-					i, item.ChatID, item.From, item.To, item.Type, item.Timestamp, item.Body)
-			}
-		}
-		if withoutID > 0 {
-			fmt.Printf("Warning: message sync received %d of %d messages without an ID\n", withoutID, len(payload.Messages))
-		}
-
-		for _, item := range payload.Messages {
-			// If there's a quoted message, check if it exists first
-			if item.QuoteMsg != nil {
-				quotedMessageID := strings.TrimSpace(item.QuoteMsg.ID)
-				if quotedMessageID != "" {
-					// Check if quoted message already exists
-					_, err := h.messages.FindByMessageIDByUser(c.Request.Context(), user, quotedMessageID)
-					if err != nil {
-						// Quoted message doesn't exist, insert it
-						quotedUpsert, buildErr := buildChatMessageUpsertFromSync(*item.QuoteMsg)
-						if buildErr != nil {
-							response.BadRequestError(c, fmt.Sprintf("invalid quoted message: %v", buildErr))
-							return
-						}
-						upserts = append(upserts, quotedUpsert)
-					}
-					// If err == nil, quoted message exists, so we don't need to insert it
-				}
-			}
-
-			upsert, buildErr := buildChatMessageUpsertFromSync(item)
-			if buildErr != nil {
-				response.BadRequestError(c, buildErr.Error())
-				return
-			}
-			upserts = append(upserts, upsert)
-		}
-	} else {
-		var single chatMessageSyncItem
-		if err := json.Unmarshal(body, &single); err != nil {
-			response.BadRequestError(c, h.t(c, "error.validation.failed"))
-			return
-		}
-
-		// If there's a quoted message, insert it first
-		if single.QuoteMsg != nil {
-			quotedUpsert, buildErr := buildChatMessageUpsertFromSync(*single.QuoteMsg)
-			if buildErr != nil {
-				response.BadRequestError(c, fmt.Sprintf("invalid quoted message: %v", buildErr))
-				return
-			}
-			upserts = append(upserts, quotedUpsert)
-		}
-
-		upsert, buildErr := buildChatMessageUpsertFromSync(single)
-		if buildErr != nil {
-			response.BadRequestError(c, buildErr.Error())
-			return
-		}
-		upserts = append(upserts, upsert)
 	}
 
 	results, err := h.messages.PushByUser(c.Request.Context(), user, upserts)
@@ -413,6 +340,15 @@ func (h *ChatMessageSyncHandler) PushByUser(c *gin.Context) {
 		return
 	}
 
+	for id, reason := range refused {
+		// A valid copy of the same message in this batch counts.
+		if _, stored := results[id]; !stored {
+			if results == nil {
+				results = make(map[string]string)
+			}
+			results[id] = reason
+		}
+	}
 	response.Success(c, results)
 }
 
