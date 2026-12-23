@@ -231,16 +231,10 @@ func (s *cloudChatMessageService) List(ctx context.Context, tenant *models.Tenan
 	return dtos, total, nil
 }
 
+// GetByChatID returns the messages of a chat for the whole tenant. It always reads the database: the
+// lists in Redis belong to single users.
 func (s *cloudChatMessageService) GetByChatID(ctx context.Context, tenantID uint, chatID string, page, pageSize int, ranges ...ChatTimestampRange) ([]CloudChatMessageDTO, int64, error) {
 	timeRange := firstChatTimestampRange(ranges)
-	if s.redis != nil && isGroupChatID(chatID) {
-		messages, total, err := s.getGroupChatMessagesFromRedis(ctx, tenantID, chatID, page, pageSize, timeRange.StartTimestamp, timeRange.EndTimestamp)
-		if err == nil {
-			return messages, total, nil
-		}
-		fmt.Printf("Warning: failed to get group chat messages from Redis for chat %s: %v\n", logger.Content(chatID), logger.SafeErrorText(err))
-	}
-
 	offset := (page - 1) * pageSize
 	messages, total, err := s.repo.FindByChatIDAndTimestampRange(ctx, tenantID, chatID, timeRange.StartTimestamp, timeRange.EndTimestamp, pageSize, offset)
 	if err != nil {
@@ -697,7 +691,7 @@ func (s *cloudChatMessageService) GetByChatIDByUser(ctx context.Context, user *m
 
 // getChatMessagesFromRedis gets paginated chat messages using Redis sorted sets (optimized)
 func (s *cloudChatMessageService) getChatMessagesFromRedis(ctx context.Context, user *models.User, chatID string, page, pageSize int, startTimestamp, endTimestamp int64) ([]CloudChatMessageDTO, int64, error) {
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+	key := s.generateChatListKey(user.ID, chatID)
 
 	total, err := s.countRedisChatMessages(ctx, key, startTimestamp, endTimestamp)
 	if err != nil {
@@ -752,49 +746,6 @@ func (s *cloudChatMessageService) getChatMessagesFromRedis(ctx context.Context, 
 		}
 	}
 
-	return dtos, total, nil
-}
-
-func (s *cloudChatMessageService) getGroupChatMessagesFromRedis(ctx context.Context, tenantID uint, chatID string, page, pageSize int, startTimestamp, endTimestamp int64) ([]CloudChatMessageDTO, int64, error) {
-	key := s.generateChatListKey(0, 0, chatID)
-	total, err := s.countRedisChatMessages(ctx, key, startTimestamp, endTimestamp)
-	if err != nil {
-		return nil, 0, err
-	}
-	if total == 0 {
-		return nil, 0, fmt.Errorf("group chat cache is empty")
-	}
-
-	members, err := s.rangeRedisChatMessages(ctx, key, page, pageSize, startTimestamp, endTimestamp)
-	if err != nil {
-		return nil, 0, err
-	}
-	messageIDs := make([]string, 0, len(members))
-	for _, member := range members {
-		if messageID, ok := member.Member.(string); ok {
-			messageIDs = append(messageIDs, messageID)
-		}
-	}
-
-	messages, err := s.repo.FindByChatIDAndMessageIDs(ctx, tenantID, chatID, messageIDs)
-	if err != nil {
-		return nil, 0, err
-	}
-	messageMap := make(map[string]*models.CloudChatMessage, len(messages))
-	for _, message := range messages {
-		if message != nil {
-			messageMap[message.MessageID] = message
-		}
-	}
-
-	dtos := make([]CloudChatMessageDTO, 0, len(members))
-	for _, member := range members {
-		if messageID, ok := member.Member.(string); ok {
-			if message, exists := messageMap[messageID]; exists {
-				dtos = append(dtos, s.modelToDTO(message))
-			}
-		}
-	}
 	return dtos, total, nil
 }
 
@@ -1006,7 +957,7 @@ func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context
 
 	// Get detailed chat information for each chat
 	for _, chat := range paginatedChats {
-		key := s.generateChatListKey(user.TenantID, user.ID, chat.chatID)
+		key := s.generateChatListKey(user.ID, chat.chatID)
 
 		// Get the latest message
 		latestMembers, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
@@ -1050,7 +1001,7 @@ func (s *cloudChatMessageService) getChatListByUserFromRedis(ctx context.Context
 
 // getSingleChatFromRedis gets a single chat information from Redis
 func (s *cloudChatMessageService) getSingleChatFromRedis(ctx context.Context, user *models.User, chatID string) ([]ChatListDTO, int64, error) {
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+	key := s.generateChatListKey(user.ID, chatID)
 
 	// Check if the chat exists in Redis
 	exists, err := s.redis.Exists(ctx, key).Result()
@@ -1356,11 +1307,9 @@ func parseJSONMap(raw []byte) map[string]any {
 
 // Redis chat list management methods
 
-// generateChatListKey generates the Redis key for chat list storage
-func (s *cloudChatMessageService) generateChatListKey(tenantID, userID uint, chatID string) string {
-	if isGroupChatID(chatID) {
-		return fmt.Sprintf("cl:g:%s", chatID)
-	}
+// generateChatListKey returns the Redis key of one user's list of the messages in a chat. Members of a
+// group each have their own list, like their rows in cloud_chat_message_user_states.
+func (s *cloudChatMessageService) generateChatListKey(userID uint, chatID string) string {
 	return fmt.Sprintf("cl:%d:%s", userID, chatID)
 }
 
@@ -1373,7 +1322,7 @@ func (s *cloudChatMessageService) updateChatListsInRedis(ctx context.Context, us
 	added := make(map[string][]*redis.Z)
 	deleted := make(map[string][]interface{})
 	for _, record := range records {
-		key := s.generateChatListKey(user.TenantID, user.ID, record.ChatID)
+		key := s.generateChatListKey(user.ID, record.ChatID)
 		if record.IsDeleted {
 			deleted[key] = append(deleted[key], record.MessageID)
 		} else {
@@ -1403,7 +1352,7 @@ func (s *cloudChatMessageService) addMessagesToChatListInRedis(ctx context.Conte
 		if message == nil || message.IsDeleted || message.MessageID == "" {
 			continue
 		}
-		key := s.generateChatListKey(user.TenantID, user.ID, message.ChatID)
+		key := s.generateChatListKey(user.ID, message.ChatID)
 		if _, err := s.redis.ZAdd(ctx, key, &redis.Z{
 			Score:  float64(message.Timestamp),
 			Member: message.MessageID,
@@ -1444,7 +1393,7 @@ func (s *cloudChatMessageService) ensureChatListCurrent(ctx context.Context, use
 	}
 
 	dbLatest := dbLatestMessages[0]
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+	key := s.generateChatListKey(user.ID, chatID)
 	redisLatest, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
 	if err != nil {
 		return fmt.Errorf("failed to read latest redis message: %w", err)
@@ -1483,7 +1432,7 @@ func (s *cloudChatMessageService) refreshChatListByContactPreview(ctx context.Co
 
 	previewTimestamp := normalizePreviewTimestampSeconds(preview.Timestamp)
 	previewMessageID := normalizePreviewMessageID(preview.MessageID)
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+	key := s.generateChatListKey(user.ID, chatID)
 	latest, err := s.redis.ZRevRangeWithScores(ctx, key, 0, 0).Result()
 	if err != nil {
 		return fmt.Errorf("failed to read latest redis message score: %w", err)
@@ -1529,7 +1478,7 @@ func normalizePreviewTimestampSeconds(timestamp int64) int64 {
 
 // rebuildSingleChat rebuilds a single chat's Redis sorted set
 func (s *cloudChatMessageService) rebuildSingleChat(ctx context.Context, user *models.User, chatID string) error {
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+	key := s.generateChatListKey(user.ID, chatID)
 
 	// Delete existing key
 	_, err := s.redis.Del(ctx, key).Result()
@@ -1589,7 +1538,7 @@ func (s *cloudChatMessageService) rebuildAllChats(ctx context.Context, user *mod
 	successCount := 0
 
 	for chatID, chatMessages := range chatGroups {
-		key := s.generateChatListKey(user.TenantID, user.ID, chatID)
+		key := s.generateChatListKey(user.ID, chatID)
 
 		// Delete existing key
 		s.redis.Del(ctx, key)
