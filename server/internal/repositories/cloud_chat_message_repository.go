@@ -612,8 +612,9 @@ func (r *cloudChatMessageRepository) findExistingAfterDuplicate(ctx context.Cont
 		return existing, err
 	}
 	existing = &models.CloudChatMessage{}
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id = ? AND chat_id LIKE ?",
-		message.TenantID, message.MessageID, "%@g.us").First(existing).Error; err != nil {
+	// Exact, as in isGroupChatID: "a@G.US" from an older server is a private chat.
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id = ? AND chat_id LIKE _utf8mb4'%@g.us' COLLATE utf8mb4_bin",
+		message.TenantID, message.MessageID).First(existing).Error; err != nil {
 		return nil, err
 	}
 	return existing, nil
@@ -1000,7 +1001,7 @@ func (r *cloudChatMessageRepository) ListSinceByUserID(ctx context.Context, user
 }
 
 // useChatIndex goes after SELECT. For "the last message of a chat" MySQL otherwise walks back through
-// the messages of all users by time, which takes minutes when a chat has been quiet for long.
+// the messages of all users by time, which takes minutes when a chat has been quiet for long. MySQL before 8.0.21 ignores the hint.
 const useChatIndex = "/*+ SET_VAR(optimizer_switch='prefer_ordering_index=off') */"
 
 func (r *cloudChatMessageRepository) GetChatListByUserID(ctx context.Context, userID uint, limit, offset int) ([]ChatListItem, int64, error) {

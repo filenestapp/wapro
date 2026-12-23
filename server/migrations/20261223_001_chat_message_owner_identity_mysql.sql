@@ -2,7 +2,8 @@
 -- that one tenant stored was refused for every other tenant. Identity is now per tenant for a
 -- group message (its members share one row) and per user for a private one.
 -- Changes no rows and lets others read and write meanwhile. MySQL refuses the file if it cannot.
--- Servers from before and after this file work with both schemas. See README.md for the way back.
+-- Run it before the server that comes with it. The older server works with the new schema too.
+-- See README.md for the preconditions and the way back.
 
 -- Give up rather than queue every other statement on these tables behind a waiting ALTER.
 SET @old_lock_wait_timeout := @@SESSION.lock_wait_timeout;
@@ -16,7 +17,7 @@ SET @has_owner := EXISTS (
     AND COLUMN_NAME = 'owner_user_id'
 );
 SET @ddl := IF(@has_owner, 'SELECT 1',
-  'ALTER TABLE cloud_chat_messages ADD COLUMN owner_user_id BIGINT UNSIGNED GENERATED ALWAYS AS (IF(chat_id LIKE _utf8mb4''%@g.us'' COLLATE utf8mb4_bin, 0, user_id)) VIRTUAL, ALGORITHM=INSTANT');
+  'ALTER TABLE cloud_chat_messages ADD COLUMN owner_user_id BIGINT UNSIGNED GENERATED ALWAYS AS (IF(chat_id LIKE _utf8mb4''%@g.us'' COLLATE utf8mb4_bin, 0, user_id)) VIRTUAL, ALGORITHM=INPLACE, LOCK=NONE');
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;

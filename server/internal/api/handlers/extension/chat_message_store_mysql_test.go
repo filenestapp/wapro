@@ -261,6 +261,17 @@ func TestChatMessageOtherUserMySQL(t *testing.T) {
 				t.Errorf("results %v", results)
 			}
 			pushChatMessages(t, db, 1, 2, chatMessage("p1", "a@G.US", "other"))
+			// Private rows as an older server stored them.
+			if err := db.Exec("INSERT INTO cloud_chat_messages (tenant_id, user_id, message_id, chat_id, body) VALUES (1,1,'old1','a@G.US','mine'),(1,1,'old2','a@ĝ.us','mine')").Error; err != nil {
+				t.Fatal(err)
+			}
+			_, results = pushChatMessages(t, db, 1, 2, chatMessage("old1", "x@g.us", "other"), chatMessage("old2", "x@g.us", "other"))
+			if results["old1"] != want || results["old2"] != want {
+				t.Errorf("results %v", results)
+			}
+			if n := countRows(t, db, "cloud_chat_messages WHERE message_id IN ('old1', 'old2') AND user_id = 1 AND body = 'mine'"); n != 2 {
+				t.Error("another user changed an older private message")
+			}
 			if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'p1' AND user_id = 1 AND body = 'mine' AND chat_id = 'a@c.us'"); n != 1 {
 				t.Error("another user changed a private message")
 			}
@@ -271,7 +282,7 @@ func TestChatMessageOtherUserMySQL(t *testing.T) {
 	}
 }
 
-// The server can be deployed before or after the migration.
+// The migration goes first. Should the server be there earlier, it must still store what the old key allows.
 func TestChatMessagePushMySQL(t *testing.T) {
 	for _, migrated := range []bool{false, true} {
 		t.Run(fmt.Sprintf("migrated=%v", migrated), func(t *testing.T) {
