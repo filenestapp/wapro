@@ -191,6 +191,8 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
 
   // The dialog shows a failure beside the suggestion, so the other results stay.
   async function addSuggestion(chat, suggestion, title, dueDate) {
+    // Another tab may have stored the stop, or the opt-out may no longer be among the newest messages.
+    if (readFlags(key)['stop:' + chat.chatId]?.stopped) return 'blocked'
     let failed = null
     await run(async current => {
       try {

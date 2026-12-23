@@ -190,7 +190,8 @@ func (s *followUpAnalysisService) Analyze(ctx context.Context, req FollowUpReque
 	results := map[string][]FollowUpSuggestion{}
 	defer func() {
 		if recover() != nil {
-			// The panic value can hold chat text.
+			// The panic value can hold chat text. The log entry has the stack trace.
+			logger.Error("Follow-up analysis panicked")
 			err = errFollowUpUnusable
 		}
 		fields := map[string]interface{}{

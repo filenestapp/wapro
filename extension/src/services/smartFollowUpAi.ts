@@ -21,7 +21,7 @@ export type AiSuggestion = {
   source: Line
 }
 /** A text key without its `sf_` prefix, with the seconds to wait if there are any. */
-export type AiNotice = { key: 'quota' | 'wait' | 'signIn' | 'denied' | 'notCharged' | 'lost'; count?: number }
+export type AiNotice = { key: 'quota' | 'wait' | 'aiSignIn' | 'denied' | 'notCharged' | 'lost'; count?: number }
 export type AiResult = {
   analysed: (ChatRef & { suggestions: AiSuggestion[] })[]
   missed: ChatRef[]
@@ -67,7 +67,7 @@ async function analyzeBatch(chats: AiChat[], locale: string) {
   const { data } = await apiClient.request<Answer>('/user/ai/follow-up/analyze', {
     method: 'POST', skipWebSocket: true, suppressErrorToast: true, keepPaywallEvent: true, timeout: 58000,
     body: {
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       locale: ['en', 'zh', 'es', 'pt'].includes(locale) ? locale : 'en',
       // Positions instead of names, numbers and message ids.
       chats: chats.map((chat, c) => ({
@@ -93,7 +93,7 @@ function refusal(error: any): { notice: AiNotice; stop: boolean } | null {
   if (error?.code === 'AI_QUOTA_EXCEEDED') return { notice: { key: 'quota' }, stop: true }
   switch (error?.status) {
     case 400: return { notice: { key: 'notCharged' }, stop: true }
-    case 401: return { notice: { key: 'signIn' }, stop: true }
+    case 401: return { notice: { key: 'aiSignIn' }, stop: true }
     case 402: case 403: return { notice: { key: 'denied' }, stop: true }
     case 429: return { notice: { key: 'wait', count: error.data?.retryAfterSeconds ?? 60 }, stop: true }
   }

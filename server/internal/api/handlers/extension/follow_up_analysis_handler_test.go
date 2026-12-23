@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +24,8 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
+
+var followUpLogLevel = "ERROR"
 
 type followUpBilling struct {
 	services.BillingService
@@ -51,9 +55,9 @@ func (f followUpAnalysis) Analyze(ctx context.Context, _ services.FollowUpReques
 
 func followUpEngine(service services.FollowUpAnalysisService, billing services.BillingService, tenant uint) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	logger.Initialize(logger.Config{Level: "ERROR"})
+	logger.Initialize(logger.Config{Level: followUpLogLevel})
 	engine := gin.New()
-	engine.Use(middleware.LoggingMiddleware(logger.New(logger.Config{Level: "ERROR"})))
+	engine.Use(middleware.LoggingMiddleware(logger.New(logger.Config{Level: followUpLogLevel})))
 	engine.Use(func(c *gin.Context) {
 		user := &models.User{TenantID: tenant}
 		user.ID = 7
@@ -241,5 +245,48 @@ func TestFollowUpAnalysisLimit(t *testing.T) {
 	}
 	if h.wait("a", now.Add(59500*time.Millisecond)) != 1 || h.wait("a", now.Add(time.Minute)) != 0 {
 		t.Fatal("the window must end after one minute")
+	}
+}
+
+// The whole route with debug logs, in a process of its own because the logger is set up once.
+func TestFollowUpAnalysisLogsNoText(t *testing.T) {
+	if os.Getenv("FOLLOW_UP_LOGS") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestFollowUpAnalysisLogsNoText$")
+		cmd.Env = append(os.Environ(), "FOLLOW_UP_LOGS=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if n := strings.Count(string(out), "Follow-up analysis finished"); n != 3 {
+			t.Fatalf("%d analyses were logged\n%s", n, out)
+		}
+		if strings.Contains(string(out), "PRIVATE") {
+			t.Fatalf("the logs hold private text\n%s", out)
+		}
+		return
+	}
+	followUpLogLevel = "DEBUG"
+	answer := `{"chats":[{"ref":"c1","suggestions":[{"kind":"request","action":"PRIVATE-ACTION","day":null,"time":null,"sourceRef":"m1"}]}]}`
+	for _, tc := range []struct {
+		status  int
+		content string
+		want    int
+	}{{200, answer, 200}, {200, "PRIVATE-ANSWER", 502}, {400, "", 502}} {
+		ai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			json.NewEncoder(w).Encode(map[string]any{
+				"error":   map[string]any{"message": "PRIVATE-ERROR"},
+				"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": tc.content}, "finish_reason": "stop"}},
+			})
+		}))
+		billing := &followUpBilling{charged: make(chan string, 1), snapshot: services.SubscriptionSnapshot{Features: map[string]bool{"ai": true}, AICreditsRemaining: 50}}
+		engine := followUpEngine(services.NewFollowUpAnalysisService("fixture", ai.URL, "fixture"), billing, 3)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/analyze", strings.NewReader(followUpRequestBody())))
+		ai.Close()
+		if rec.Code != tc.want {
+			t.Errorf("status %d, expected %d", rec.Code, tc.want)
+		}
 	}
 }

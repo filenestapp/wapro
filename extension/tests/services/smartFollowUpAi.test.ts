@@ -111,7 +111,7 @@ describe('AI analysis in batches', () => {
   it.each([
     [{ status: 429, code: 'AI_QUOTA_EXCEEDED' }, { key: 'quota' }],
     [{ status: 429, code: 429, data: { retryAfterSeconds: 42 } }, { key: 'wait', count: 42 }],
-    [{ status: 401, code: 'SIGN_IN_REQUIRED' }, { key: 'signIn' }],
+    [{ status: 401, code: 'SIGN_IN_REQUIRED' }, { key: 'aiSignIn' }],
     [{ status: 402, code: 'UPGRADE_REQUIRED' }, { key: 'denied' }],
     [{ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' }, { key: 'denied' }],
     [{ status: 400, code: 400 }, { key: 'notCharged' }],

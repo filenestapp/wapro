@@ -206,6 +206,12 @@ try {
    await card(7).getByRole('button',{name:await label('sf_save')}).click()
    await card(7).getByText(await label('sf_blocked')).waitFor()
    await check('window.store.length',3)
+   // Another tab stored a stop. The newest messages no longer show the opt-out.
+   await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>localStorage[k].includes('stop:'))
+     localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),'stop:208@c.us':{stopped:true}})})
+   await card(8).getByRole('button',{name:await label('sf_save')}).click()
+   await card(8).getByText(await label('sf_blocked')).waitFor()
+   await check('window.store.length',3)
    // Closing asks once, because the other suggestions exist only here.
    await page.keyboard.press('Escape')
    await dlg.getByText(await label('sf_leave')).waitFor()

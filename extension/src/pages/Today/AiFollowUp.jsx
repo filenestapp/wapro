@@ -39,7 +39,7 @@ function Suggestion({ model, chat, suggestion }) {
   }}>
     <div className={muted}>{t('sf_' + suggestion.kind)} · {dueAt
       ? t('sf_aiTime', { time: format(dueAt, currentLanguage, dateOnly) }) : t('sf_aiNoTime')}</div>
-    {!model.canAdd && <p className="font-medium">{suggestion.action}</p>}
+    {!model.canAdd && <p className="break-words font-medium">{suggestion.action}</p>}
     <blockquote className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg border-l-2 border-[#B9A8FF] bg-[#FAF9FF] p-2.5 text-sm dark:bg-gray-900">
       <span className={'block ' + muted}>{source.mine ? t('sf_me') : chat.name} · {format(source.at, currentLanguage)}</span>
       <span dir="auto">{source.text}</span>
