@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { BULK_PRESELECT_KEY } from '../Contacts/contactsModel';
 import { debugLogger } from '../../utils/debug';
 import { Pause, Play, X, Eye } from 'lucide-react';
@@ -163,6 +163,10 @@ const BulkMessage = () => {
   const [activeTab, setActiveTab] = useState('personal');
   // 1 = recipients, 2 = message, 3 = review and send
   const [step, setStep] = useState(1);
+  const stepBodyRef = useRef(null);
+  useLayoutEffect(() => {
+    if (stepBodyRef.current) stepBodyRef.current.scrollTop = 0;
+  }, [step]);
 
   // Prompt state
   const [promptState, setPromptState] = useState({
@@ -1522,17 +1526,22 @@ const BulkMessage = () => {
 
   return (
     <div className="flex h-full flex-col bg-[#FAF9FF] dark:bg-gray-900">
-      <div
-        id="bulk-message-container"
-        className={step === 1
-          ? 'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 sm:p-4'
-          : 'flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-6'}
-      >
+      {/* Outside the scrolling area, so the title and steps stay put when the step changes. */}
+      <header className="shrink-0 space-y-2 px-3 pt-3 sm:px-4 sm:pt-4">
         <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">{t('bsTitle')}</h1>
+        <div className="max-sm:[&_button]:flex-col max-sm:[&_button]:gap-1 max-sm:[&_button]:p-1 max-sm:[&_button]:text-center max-sm:[&_.truncate]:whitespace-normal max-sm:[&_.truncate]:text-xs max-sm:[&_.truncate:last-child]:sr-only">
+          <BulkSteps steps={steps} current={step} onSelect={setStep} label={t('bsStepsLabel')} />
+        </div>
+      </header>
 
+      <div
+        ref={stepBodyRef}
+        id="bulk-message-container"
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pb-3 pt-2 sm:px-4 sm:pb-4"
+      >
         {/* Resume paused campaign notification */}
         {pausedCampaign && (
-          <div className="card bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg relative">
+          <div className="card shrink-0 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg relative">
             {/* Cancel button */}
             <button
               onClick={handleCancelPausedCampaign}
@@ -1605,12 +1614,6 @@ const BulkMessage = () => {
             </div>
           </div>
         )}
-
-        <div className={step === 1
-          ? 'shrink-0 max-sm:[&_button]:flex-col max-sm:[&_button]:gap-1 max-sm:[&_button]:p-1 max-sm:[&_button]:text-center max-sm:[&_.truncate]:whitespace-normal max-sm:[&_.truncate]:text-xs max-sm:[&_.truncate:last-child]:sr-only'
-          : undefined}>
-          <BulkSteps steps={steps} current={step} onSelect={setStep} label={t('bsStepsLabel')} />
-        </div>
 
         {step === 1 && (
           <ContactSelectorOriginal
@@ -1729,9 +1732,12 @@ const BulkMessage = () => {
         )}
       </div>
 
-      <footer className="border-t border-gray-100 bg-white px-6 py-3 dark:border-gray-800 dark:bg-gray-800">
+      <footer className="shrink-0 border-t border-gray-100 bg-white px-6 py-3 dark:border-gray-800 dark:bg-gray-800 max-sm:px-3">
         {isSending && <SendingProgress progress={sendingProgress} className="mb-3" />}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-sm:gap-1 max-sm:[&_button]:px-2">
+          <p className="min-w-0 flex-1 truncate text-sm text-gray-600 dark:text-gray-300">
+            {recipientCount > 0 ? t(recipientCount === 1 ? 'bsOneWillReceive' : 'bsWillReceive', { count: recipientCount }) : t('bsNoRecipients')}
+          </p>
           {step > 1 && (
             <button
               type="button"
@@ -1741,9 +1747,6 @@ const BulkMessage = () => {
               {t('bsBack')}
             </button>
           )}
-          <p className="min-w-0 flex-1 truncate text-sm text-gray-600 dark:text-gray-300">
-            {recipientCount > 0 ? t(recipientCount === 1 ? 'bsOneWillReceive' : 'bsWillReceive', { count: recipientCount }) : t('bsNoRecipients')}
-          </p>
           {step < 3 && !isSending ? (
             <button
               type="button"
