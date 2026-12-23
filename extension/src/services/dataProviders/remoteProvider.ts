@@ -249,7 +249,7 @@ const toDbMessage = (message: MessageDto): DbMessage => {
   };
 };
 
-const toDbTodo = (todo: TodoDto): DbTodo => {
+const toDbTodo = (todo: TodoDto): DbTodo & { deleted?: boolean } => {
   return {
     id: todo.id,
     title: todo.title,
@@ -265,6 +265,7 @@ const toDbTodo = (todo: TodoDto): DbTodo => {
     executedAt: todo.executedAt ? new Date(todo.executedAt) : undefined,
     executionError: todo.executionError,
     messageId: todo.messageId,
+    ...(todo.deleted ? { deleted: true } : {}),
   };
 };
 

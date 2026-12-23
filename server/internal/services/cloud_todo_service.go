@@ -82,6 +82,7 @@ var (
 type CloudTodoService interface {
 	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudTodoDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
+	PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
 	ListTodos(ctx context.Context, tenant *models.Tenant) ([]TodoDTO, error)
 	UpsertTodo(ctx context.Context, tenant *models.Tenant, user *models.User, input TodoInput) (TodoDTO, error)
 	DeleteTodo(ctx context.Context, tenant *models.Tenant, user *models.User, todoID string) error
@@ -116,6 +117,19 @@ func (s *cloudTodoService) Pull(ctx context.Context, tenant *models.Tenant, sinc
 }
 
 func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
+	return s.push(ctx, tenant.ID, user, inputs, func(id string) (*models.CloudTodo, error) {
+		return s.todos.FindByTodoID(ctx, tenant.ID, id)
+	})
+}
+
+// PushByUser only reads and writes to-dos of this user, as the pull does.
+func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
+	return s.push(ctx, user.TenantID, user, inputs, func(id string) (*models.CloudTodo, error) {
+		return s.todos.FindByUserIDAndTodoID(ctx, user.ID, id)
+	})
+}
+
+func (s *cloudTodoService) push(ctx context.Context, tenantID uint, user *models.User, inputs []CloudTodoUpsert, find func(id string) (*models.CloudTodo, error)) (CloudTodoSyncResult, error) {
 	result := CloudTodoSyncResult{}
 
 	for _, input := range inputs {
@@ -123,10 +137,13 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			continue
 		}
 
+		// The database keeps milliseconds.
+		input.UpdatedAt = input.UpdatedAt.UTC().Truncate(time.Millisecond)
+
 		payload := todoPayloadFromMap(input.Payload)
 		payloadJSON := encodeTodoPayload(payload)
 
-		existing, err := s.todos.FindByTodoID(ctx, tenant.ID, input.ID)
+		existing, err := find(input.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return result, err
 		}
@@ -138,7 +155,7 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			}
 
 			record := &models.CloudTodo{
-				TenantID:      tenant.ID,
+				TenantID:      tenantID,
 				UserID:        user.ID,
 				TodoID:        input.ID,
 				Title:         payload.Title,
@@ -160,17 +177,30 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 				MessageID: payload.MessageID,
 			}
 			if err := s.todos.Create(ctx, record); err != nil {
+				if repositories.IsDuplicateKey(err) {
+					// The ID belongs to a to-do of another user. It is not answered, and the other to-dos go on.
+					continue
+				}
 				return result, err
 			}
 			result.Synced = append(result.Synced, makeTodoSyncDTO(record))
 			continue
 		}
 
-		if input.Version == existing.Version {
+		// The device sent this before and did not get the answer, or it asks whether the cloud still has it.
+		if input.Version == existing.Version && input.Deleted == existing.IsDeleted && input.UpdatedAt.Equal(existing.DataUpdatedAt) {
+			result.Synced = append(result.Synced, makeTodoSyncDTO(existing))
 			continue
 		}
 
-		if input.Version < existing.Version {
+		// Two devices can reach the same version with different edits.
+		if input.Version <= existing.Version {
+			result.Conflicts = append(result.Conflicts, makeTodoSyncDTO(existing))
+			continue
+		}
+
+		// Only an edit after the deletion brings a to-do back.
+		if existing.IsDeleted && !input.Deleted && !input.UpdatedAt.After(existing.DataUpdatedAt) {
 			result.Conflicts = append(result.Conflicts, makeTodoSyncDTO(existing))
 			continue
 		}
@@ -714,9 +744,7 @@ func (s *cloudTodoService) ListTodosByUserAndSince(ctx context.Context, user *mo
 
 	dtos := make([]TodoDTO, 0, len(records))
 	for i := range records {
-		if !records[i].IsDeleted {
-			dtos = append(dtos, makeTodoDTO(&records[i]))
-		}
+		dtos = append(dtos, makeTodoDTO(&records[i]))
 	}
 	return dtos, nil
 }
@@ -757,7 +785,8 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 		return TodoDTO{}, findErr
 	}
 
-	now := time.Now().UTC()
+	// The database keeps milliseconds. The device must get the same time that later answers have.
+	now := time.Now().UTC().Truncate(time.Millisecond)
 
 	if existing == nil || errors.Is(findErr, gorm.ErrRecordNotFound) {
 		record := &models.CloudTodo{
@@ -788,6 +817,11 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 		return makeTodoDTO(record), nil
 	}
 
+	// The request has no time of the edit, and it can be older than the deletion. The next sync of the device decides.
+	if existing.IsDeleted {
+		return makeTodoDTO(existing), nil
+	}
+
 	existing.Title = payload.Title
 	// As in applyTodoPayload: an edit from a device that has not seen the execution undoes neither it nor its completion.
 	unseen := existing.Executed && !payload.Executed
@@ -797,7 +831,6 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	existing.DataUpdatedAt = now
 	existing.Version = maxUint(existing.Version+1, input.Version)
 	existing.Source = "extension"
-	existing.IsDeleted = false
 	// Update auto-execution fields
 	existing.AutoExecute = payload.AutoExecute
 	existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
@@ -829,10 +862,13 @@ func (s *cloudTodoService) DeleteTodoByUser(ctx context.Context, user *models.Us
 		}
 		return err
 	}
+	if existing.IsDeleted {
+		return nil
+	}
 
 	existing.IsDeleted = true
 	existing.Source = "extension"
-	existing.DataUpdatedAt = time.Now().UTC()
+	existing.DataUpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
 	existing.Version = maxUint(existing.Version+1, 1)
 
 	return s.todos.Update(ctx, existing)

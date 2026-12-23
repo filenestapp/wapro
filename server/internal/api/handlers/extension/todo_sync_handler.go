@@ -7,7 +7,6 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
-	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -119,13 +118,15 @@ func (h *TodoSyncHandler) PullByUser(c *gin.Context) {
 		return
 	}
 
+	// Taken before the query: the device continues from here, and a later write is in its next answer.
+	serverTime := time.Now().UTC()
 	items, err := h.todos.ListTodosByUserAndSince(c.Request.Context(), user, since)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 
-	response.Success(c, gin.H{"todos": items})
+	response.Success(c, gin.H{"todos": items, "serverTime": serverTime})
 }
 
 // PushByUser is optimized for user-based operations
@@ -157,10 +158,7 @@ func (h *TodoSyncHandler) PushByUser(c *gin.Context) {
 		})
 	}
 
-	// Create a tenant object from user info for the Push method
-	tenant := &models.Tenant{BaseModel: models.BaseModel{ID: user.TenantID}}
-
-	result, err := h.todos.Push(c.Request.Context(), tenant, user, upserts)
+	result, err := h.todos.PushByUser(c.Request.Context(), user, upserts)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

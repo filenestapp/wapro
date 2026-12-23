@@ -6,7 +6,8 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import { uploadTodo } from './todoUpload';
+import { currentUser, todoSyncManager } from '../sync/todoSyncManager';
+import { noteDeletion } from '../sync/todoSyncState';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
 /**
@@ -46,6 +47,7 @@ export class HybridDataProvider implements DataProvider {
     if (wasOffline && isOnline) {
       // 网络恢复时，处理失败队列
       this.processFailedQueue();
+      todoSyncManager.retryNow();
     }
   }
 
@@ -54,6 +56,7 @@ export class HybridDataProvider implements DataProvider {
    */
   public setSyncEnabled(enabled: boolean): void {
     this.syncEnabled = enabled;
+    if (!enabled) todoSyncManager.cancelRetry();
   }
 
   /**
@@ -67,6 +70,19 @@ export class HybridDataProvider implements DataProvider {
     }
   }
 
+  /** Whether a change of this type goes to the cloud at all. */
+  private async mayWrite(operationType: string, entityType: string, entityId?: any): Promise<boolean> {
+    if (!authService.isAuthenticated()) {
+      debugLogger.log('User is not authenticated, skipping cloud sync', entityType, operationType, entityId);
+      return false;
+    }
+    if (!(await isCloudSyncTurnedOn()) || !planAllowsCloudWrite(operationType, entityType)) {
+      debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
+      return false;
+    }
+    return true;
+  }
+
   /**
    * 异步同步数据到远程
    */
@@ -77,18 +93,11 @@ export class HybridDataProvider implements DataProvider {
     entityId?: any,
     payload?: any
   ): Promise<void> {
-    if (!authService.isAuthenticated()) {
-      debugLogger.log('User is not authenticated, skipping cloud sync', entityType, operationType, entityId);
-      return;
-    }
-    if (!(await isCloudSyncTurnedOn()) || !planAllowsCloudWrite(operationType, entityType)) {
-      debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
-      return;
-    }
+    if (!(await this.mayWrite(operationType, entityType, entityId))) return;
     const id = authService.generateUniqueId('syncQueue');
     if (!this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      syncQueue.addToQueue({
+      await syncQueue.addToQueue({
         id: id,
         operation: operation,
         operationType: operationType,
@@ -106,7 +115,7 @@ export class HybridDataProvider implements DataProvider {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
       if (await isCloudSyncRefusal(error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
-      syncQueue.addToQueue({
+      await syncQueue.addToQueue({
         id: id,
         operation,
         operationType,
@@ -356,62 +365,69 @@ export class HybridDataProvider implements DataProvider {
     create: async (payload: any) => {
       const result = await localDataProvider.todos.create(payload);
       payload.id = result.id;
-      await this.syncToRemote(
-        () => uploadTodo('create', result.id!),
-        'create',
-        'todo',
-        result.id,
-        result
-      );
-
+      await this.uploadTodos([result.id!]);
       return result;
     },
 
     update: async (id: string, payload: any) => {
       const result = await localDataProvider.todos.update(id, payload);
-      if (!result) return result;
-
-      await this.syncToRemote(
-        () => uploadTodo('update', id),
-        'update',
-        'todo',
-        id,
-        { id }
-      );
-
+      if (result) await this.uploadTodos([id]);
       return result;
     },
 
     delete: async (id: string) => {
-      await localDataProvider.todos.delete(id);
-
-      await this.syncToRemote(
-        () => remoteDataProvider.todos.delete(id),
-        'delete',
-        'todo',
-        id,
-        { id }
-      );
+      const ended = noteDeletion(id);
+      try {
+        if (!(await this.mayWrite('delete', 'todo', id))) {
+          await localDataProvider.todos.delete(id);
+          return;
+        }
+        // Kept until the cloud confirms it, also when the panel closes now.
+        const queueId = authService.generateUniqueId('syncQueue');
+        const user = currentUser();
+        const operation = () => todoSyncManager.sendDeletion(id, user);
+        await syncQueue.addToQueue(
+          { id: queueId, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: Date.now() },
+          { id, user }
+        );
+        await localDataProvider.todos.delete(id);
+        if (!this.syncEnabled || !this.isOnline) return;
+        try {
+          await operation();
+        } catch (error) {
+          debugLogger.warn('Failed to delete a to-do in the cloud:', error);
+          if (!(await isCloudSyncRefusal(error))) return;
+        }
+        await syncQueue.removeFromQueue(queueId);
+      } finally {
+        ended();
+      }
     },
 
     bulkUpsert: async (todos: any[]) => {
       const { addedIds, updatedIds } = await localDataProvider.todos.bulkUpsert(todos);
-      todos.forEach(todo => {
-        if (updatedIds.includes(todo.id)) {
-          todo.isUpdate = true;
-        }
-      });
-      await this.syncToRemote(
-        () => remoteDataProvider.todos.bulkUpsert(todos),
-        'bulkUpsert',
-        'todos',
-        undefined,
-        { todos }
-      );
-
+      await this.uploadTodos([...addedIds, ...updatedIds]);
       return { addedIds, updatedIds };
     }
   };
+
+  /**
+   * To-dos are not queued. A to-do that did not reach the cloud stays marked in the database, and the next sync
+   * compares it with the changes of other devices before it sends it.
+   */
+  private async uploadTodos(ids: string[]): Promise<void> {
+    if (ids.length === 0 || !this.syncEnabled || !(await this.mayWrite('update', 'todo', ids))) return;
+    if (!this.isOnline) {
+      todoSyncManager.syncSoon();
+      return;
+    }
+    try {
+      await todoSyncManager.upload(ids);
+    } catch (error) {
+      debugLogger.warn('Failed to upload to-dos:', error);
+      if (!(await isCloudSyncRefusal(error))) todoSyncManager.syncSoon();
+    }
+  }
 
   // Campaigns
   campaigns = {
