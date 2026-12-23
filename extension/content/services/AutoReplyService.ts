@@ -733,8 +733,8 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
 
           // Execute workflow with initial message
           const workflowReply = await this.executeWorkflow(
-            messageId,
             entry.workflowId,
+            messageId,
             messageBody,
             chatId,
             context

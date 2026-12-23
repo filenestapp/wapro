@@ -20,7 +20,6 @@ import { MediaFile, mediaService, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 import knowledgeTranslationService from './knowledgeTranslationService';
 import { hybridDataProvider } from './dataProvider';
-import { credentialService } from './credentialService';
 import { workflowService } from './workflowService';
 import { calculateChecksumFromArrayBuffer, calculateFileChecksum, convertArrayToMapFormat, convertContactIdToKey, getImageDimensions } from '../utils/common';
 import { authService } from './authService';
@@ -846,40 +845,6 @@ class WhatsAppService {
           debugLogger.error('WhatsApp Service: Workflow execution error', error);
           this.sendToContent(
             message.response || 'EXECUTE_WORKFLOW_RESPONSE',
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Unknown error'
-            },
-            message.requestId
-          );
-        }
-        break;
-
-      case 'GET_CREDENTIAL_AUTH_REQUEST':
-        try {
-          const credentialId = message.payload?.credentialId;
-          if (!credentialId) {
-            throw new Error('Credential ID is required');
-          }
-
-          // Get credential authentication data
-          const credentialAuth = await credentialService.getCredentialAuth(credentialId);
-          debugLogger.log('Credential auth retrieved:', credentialAuth);
-          // Send response back
-          this.sendToContent(
-            message.response || 'GET_CREDENTIAL_AUTH_RESPONSE',
-            {
-              success: true,
-              data: credentialAuth
-            },
-            message.requestId
-          );
-        } catch (error) {
-          debugLogger.error('Failed to get credential auth:', error);
-
-          // Send error response
-          this.sendToContent(
-            message.response || 'GET_CREDENTIAL_AUTH_RESPONSE',
             {
               success: false,
               error: error instanceof Error ? error.message : 'Unknown error'

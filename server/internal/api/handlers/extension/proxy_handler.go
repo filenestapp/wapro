@@ -14,11 +14,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 )
 
 const (
 	maxProxyResponseBytes = 5 * 1024 * 1024 // 5 MiB
 	maxProxyRedirects     = 3
+
+	// proxyRequestTimeout stays below the panel's own 5 minute wait, so the panel always gets an answer.
+	proxyRequestTimeout = 4*time.Minute + 30*time.Second
 )
 
 // ProxyHandler handles HTTP proxy requests for external URLs
@@ -72,7 +77,7 @@ func newSafeProxyHTTPClient() *http.Client {
 	}
 
 	return &http.Client{
-		Timeout:   30 * time.Second,
+		Timeout:   proxyRequestTimeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxProxyRedirects {
@@ -92,11 +97,20 @@ func isAllowedProxyMethod(method string) bool {
 	}
 }
 
+// withoutURL keeps the cause of a url.Error and leaves out the address.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 // validateProxyURL validates scheme and rejects obvious internal/non-public targets before dialing.
 func validateProxyURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return errors.New("invalid URL")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -195,7 +209,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"code":    http.StatusBadRequest,
-			"message": fmt.Sprintf("Failed to create request: %v", err),
+			"message": "Failed to create request",
 		})
 		return
 	}
@@ -220,6 +234,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 	// Set User-Agent to identify proxy requests
 	req.Header.Set("User-Agent", "WA-Pro-Proxy/1.0")
 
+	middleware.ExtendRequestDeadline(c, proxyRequestTimeout+30*time.Second)
 	client := h.httpClient
 	if client == nil {
 		client = newSafeProxyHTTPClient()
@@ -227,6 +242,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 
 	resp, err := client.Do(req)
 	if err != nil {
+		err = withoutURL(err)
 		c.JSON(http.StatusBadGateway, gin.H{
 			"code":    http.StatusBadGateway,
 			"message": fmt.Sprintf("Failed to reach target server: %v", err),
@@ -234,6 +250,17 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 		return
 	}
 	defer resp.Body.Close()
+
+	// Anything but a 2xx is a failure. The target's own body stays out of the answer: callers use
+	// response texts as messages to customers.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"code":    http.StatusBadGateway,
+			"message": fmt.Sprintf("Target server returned status %d", resp.StatusCode),
+			"data":    gin.H{"upstreamStatus": resp.StatusCode},
+		})
+		return
+	}
 
 	// Read bounded response body
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponseBytes+1))
