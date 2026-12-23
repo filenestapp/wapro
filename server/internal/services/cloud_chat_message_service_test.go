@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -210,5 +212,54 @@ func TestChatListScanCanceled(t *testing.T) {
 	_, _, err := service.GetChatListByUser(ctx, &models.User{}, 1, 5)
 	if !errors.Is(err, context.Canceled) || repo.fallbackCalls != 0 {
 		t.Fatalf("expected cancellation without fallback, got err=%v fallbacks=%d", err, repo.fallbackCalls)
+	}
+}
+
+type chatStoreRepo struct {
+	repositories.CloudChatMessageRepository
+}
+
+func (chatStoreRepo) UpsertBatch(context.Context, uint, uint, []*models.CloudChatMessage) error {
+	return nil
+}
+
+func (chatStoreRepo) UpsertUserStates(context.Context, []*models.CloudChatMessageUserState) error {
+	return nil
+}
+
+type chatStoreRedis struct {
+	redis.Cmdable
+	calls []string
+}
+
+func (r *chatStoreRedis) ZAdd(_ context.Context, key string, members ...*redis.Z) *redis.IntCmd {
+	call := "add " + key
+	for _, member := range members {
+		call += fmt.Sprintf(" %v@%v", member.Member, member.Score)
+	}
+	r.calls = append(r.calls, call)
+	return redis.NewIntResult(0, errors.New("cache is down"))
+}
+
+func (r *chatStoreRedis) ZRem(_ context.Context, key string, members ...interface{}) *redis.IntCmd {
+	r.calls = append(r.calls, fmt.Sprint("remove ", key, members))
+	return redis.NewIntResult(0, nil)
+}
+
+// One command per chat, not per message. A cache failure does not fail the messages.
+func TestPushByUserUpdatesChatListsPerChat(t *testing.T) {
+	cache := &chatStoreRedis{}
+	service := &cloudChatMessageService{repo: chatStoreRepo{}, redis: cache}
+	results, err := service.PushByUser(t.Context(), &models.User{BaseModel: models.BaseModel{ID: 42}, TenantID: 1}, []CloudChatMessageUpsert{
+		{ID: "a", ChatID: "1@c.us", Timestamp: 10}, {ID: "b", ChatID: "1@c.us", Timestamp: 20},
+		{ID: "c", ChatID: "2@g.us", Timestamp: 30}, {ID: "d", ChatID: "1@c.us", Deleted: true},
+	})
+	slices.Sort(cache.calls)
+	want := []string{"add cl:42:1@c.us a@10 b@20", "add cl:g:2@g.us c@30", "remove cl:42:1@c.us[d]"}
+	if err != nil || !slices.Equal(cache.calls, want) {
+		t.Fatalf("commands %q, error %v", cache.calls, err)
+	}
+	if results["a"] != "ok" || results["c"] != "ok" || results["d"] != "deleted" {
+		t.Fatalf("results %v", results)
 	}
 }

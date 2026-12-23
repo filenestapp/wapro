@@ -118,3 +118,18 @@ uniqueness to the owner tuple in one ALTER and preserves the baseline lookup ind
 Run it on existing GORM databases as well as SQL baseline installations. AutoMigrate
 alone cannot remove the old unique index. Do not restore global uniqueness after
 different owners have stored the same external ID.
+
+### Chat message identity
+
+`20261223_001_chat_message_owner_identity_mysql.sql` stores a group message once per tenant
+and a private one once per user, instead of once in the whole table. It changes no rows.
+Data under the baseline key always passes. On an older GORM database, a group message stored
+twice in one tenant stops the ALTER and leaves the old key in place: investigate those rows first.
+
+Server versions from before and after this change work with both schemas, so the migration can run
+first, on its own. An extension release that waits for every message to be stored (#244) needs only
+this migration to be live, not the new server. The ALTER reads the whole table and can take a while
+on a large one: run it at a quiet time, after a verified backup.
+
+To go back, restore `UNIQUE INDEX idx_chat_message_unique (message_id)` and drop
+`uq_chat_message_owner`. This is only possible until two owners have stored the same message.

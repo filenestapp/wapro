@@ -2,14 +2,17 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	mysql "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -28,7 +31,8 @@ type CloudChatMessageRepository interface {
 	Create(ctx context.Context, message *models.CloudChatMessage) error
 	Update(ctx context.Context, message *models.CloudChatMessage) error
 	Upsert(ctx context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error)
-	UpsertUserState(ctx context.Context, state *models.CloudChatMessageUserState) error
+	UpsertBatch(ctx context.Context, tenantID, userID uint, messages []*models.CloudChatMessage) error
+	UpsertUserStates(ctx context.Context, states []*models.CloudChatMessageUserState) error
 	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudChatMessage, error)
 	GetChatList(ctx context.Context, tenantID uint, limit, offset int) ([]ChatListItem, int64, error)
 
@@ -443,35 +447,92 @@ func (r *cloudChatMessageRepository) Update(ctx context.Context, message *models
 	return r.db.WithContext(ctx).Model(&models.CloudChatMessage{}).Where("id = ?", message.ID).Updates(updates).Error
 }
 
-func (r *cloudChatMessageRepository) UpsertUserState(ctx context.Context, state *models.CloudChatMessageUserState) error {
-	if state.DataUpdatedAt.IsZero() {
-		state.DataUpdatedAt = time.Now().UTC()
+// UpsertUserStates inserts or updates the states in one statement.
+func (r *cloudChatMessageRepository) UpsertUserStates(ctx context.Context, states []*models.CloudChatMessageUserState) error {
+	if len(states) == 0 {
+		return nil
 	}
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		DoUpdates: clause.AssignmentColumns([]string{
+			"updated_at", "chat_id", "timestamp", "is_from_me", "ack", "is_deleted", "data_updated_at", "version", "source",
+		}),
+	}).Create(&states).Error
+}
 
-	var existing models.CloudChatMessageUserState
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND user_id = ? AND message_id = ?", state.TenantID, state.UserID, state.MessageID).
-		First(&existing).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
+// UpsertBatch stores messages that all belong to one user of one tenant, without duplicates. It
+// takes at most three statements: read the stored rows, add the new ones, update the changed ones.
+// A failed statement stores none of its rows. The caller can then store the messages one by one
+// with Upsert, which also settles a race with another writer.
+func (r *cloudChatMessageRepository) UpsertBatch(ctx context.Context, tenantID, userID uint, messages []*models.CloudChatMessage) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	ids := make([]string, len(messages))
+	for i, message := range messages {
+		ids[i] = message.MessageID
+	}
+	var rows []*models.CloudChatMessage
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id IN ?", tenantID, ids).Find(&rows).Error; err != nil {
 		return err
 	}
-	if err == gorm.ErrRecordNotFound {
-		return r.db.WithContext(ctx).Create(state).Error
+	// The same identity as in findExistingForUpsert: a group message belongs to its chat, a private
+	// one to its user.
+	type identity struct {
+		messageID, groupID string
+	}
+	identify := func(message *models.CloudChatMessage) identity {
+		if isGroupChatID(message.ChatID) {
+			return identity{message.MessageID, message.ChatID}
+		}
+		return identity{message.MessageID, ""}
+	}
+	stored := make(map[identity]*models.CloudChatMessage, len(rows))
+	for _, row := range rows {
+		if isGroupChatID(row.ChatID) || row.UserID == userID {
+			stored[identify(row)] = row
+		}
 	}
 
-	return r.db.WithContext(ctx).
-		Model(&existing).
-		Updates(map[string]interface{}{
-			"updated_at":      time.Now().UTC(),
-			"chat_id":         state.ChatID,
-			"timestamp":       state.Timestamp,
-			"is_from_me":      state.IsFromMe,
-			"ack":             state.Ack,
-			"is_deleted":      state.IsDeleted,
-			"data_updated_at": state.DataUpdatedAt,
-			"version":         state.Version,
-			"source":          state.Source,
-		}).Error
+	var added, changed []*models.CloudChatMessage
+	for _, message := range messages {
+		row := stored[identify(message)]
+		if row == nil {
+			added = append(added, message)
+		} else if !sameChatMessageContent(row, message) {
+			update := *message
+			update.ID, update.UserID, update.CreatedAt = row.ID, row.UserID, row.CreatedAt
+			changed = append(changed, &update)
+		}
+	}
+	if len(added) > 0 {
+		if err := r.db.WithContext(ctx).Create(&added).Error; err != nil {
+			return err
+		}
+	}
+	if len(changed) > 0 {
+		// The primary key selects the rows, so this never reaches a row of another owner.
+		return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+			DoUpdates: clause.AssignmentColumns([]string{
+				"updated_at", "data_updated_at", "chat_id", "from", "to", "body", "type", "timestamp", "is_media", "ack",
+				"has_reaction", "is_forwarded", "is_deleted", "extra", "version", "source", "quoted_message_id",
+			}),
+		}).Create(&changed).Error
+	}
+	return nil
+}
+
+// sameChatMessageContent reports whether storing next would change nothing but its update time.
+func sameChatMessageContent(stored, next *models.CloudChatMessage) bool {
+	var storedExtra, nextExtra any
+	if json.Unmarshal(stored.Extra, &storedExtra) != nil || json.Unmarshal(next.Extra, &nextExtra) != nil {
+		return false
+	}
+	return stored.ChatID == next.ChatID && stored.From == next.From && stored.To == next.To &&
+		stored.Body == next.Body && stored.Type == next.Type && stored.Timestamp == next.Timestamp &&
+		stored.IsMedia == next.IsMedia && stored.Ack == next.Ack && stored.HasReaction == next.HasReaction &&
+		stored.IsForwarded == next.IsForwarded && stored.IsDeleted == next.IsDeleted &&
+		stored.Version == next.Version && stored.Source == next.Source &&
+		stored.QuotedMessageID == next.QuotedMessageID && reflect.DeepEqual(storedExtra, nextExtra)
 }
 
 func (r *cloudChatMessageRepository) Upsert(ctx context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error) {
@@ -580,6 +641,20 @@ func (r *cloudChatMessageRepository) findExistingAfterDuplicate(ctx context.Cont
 	}
 
 	return nil, gorm.ErrRecordNotFound
+}
+
+// IsInvalidRowError reports whether MySQL refused a row for its values, so that storing the same
+// row again cannot succeed.
+func IsInvalidRowError(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) {
+		return false
+	}
+	switch mysqlErr.Number {
+	case 1264, 1366, 1406, 3140: // out of range, wrong characters, too long, invalid JSON
+		return true
+	}
+	return false
 }
 
 func isDuplicateEntryError(err error) bool {

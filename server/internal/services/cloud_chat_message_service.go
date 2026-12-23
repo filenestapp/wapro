@@ -426,10 +426,20 @@ func (s *cloudChatMessageService) GetChatList(ctx context.Context, tenantID uint
 }
 
 func (s *cloudChatMessageService) BulkUpsert(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudChatMessageUpsert) (map[string]string, error) {
-	results := make(map[string]string)
+	return s.storeMessages(ctx, tenant.ID, user, upserts), nil
+}
 
+// chatMessageStoreBatch limits the size of one SQL statement.
+const chatMessageStoreBatch = 200
+
+// storeMessages stores the messages and reports a result for each message ID: "ok", "deleted",
+// "invalid payload: ..." (sending it again cannot help) or "... failed: ..." (it may help).
+func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID uint, user *models.User, upserts []CloudChatMessageUpsert) map[string]string {
+	results := make(map[string]string, len(upserts))
+	records := make([]*models.CloudChatMessage, 0, len(upserts))
+	position := make(map[string]int, len(upserts))
 	for _, upsert := range upserts {
-		record, err := s.dtoToModel(upsert, tenant.ID, user.ID)
+		record, err := s.dtoToModel(upsert, tenantID, user.ID)
 		if err != nil {
 			results[upsert.ID] = fmt.Sprintf("invalid payload: %v", err)
 			continue
@@ -437,36 +447,72 @@ func (s *cloudChatMessageService) BulkUpsert(ctx context.Context, tenant *models
 		if record.Source == "" {
 			record.Source = "client"
 		}
-
-		saved, err := s.repo.Upsert(ctx, record)
-		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("upsert failed: %v", err)
+		// The last copy of a message counts, as if they were stored one after another.
+		if i, repeated := position[record.MessageID]; repeated {
+			records[i] = record
 			continue
 		}
-		if isGroupChatID(record.ChatID) {
-			if err := s.repo.UpsertUserState(ctx, s.userStateFromRecord(record)); err != nil {
-				results[upsert.ID] = fmt.Sprintf("state upsert failed: %v", err)
-				continue
-			}
-		}
-
-		// Update Redis chat list for non-deleted messages
-		if !saved.IsDeleted {
-			err = s.updateChatListInRedis(ctx, user, &upsert)
-			if err != nil {
-				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
-			}
-		}
-
-		if saved.IsDeleted {
-			results[upsert.ID] = "deleted"
-		} else {
-			results[upsert.ID] = "ok"
-		}
+		position[record.MessageID] = len(records)
+		records = append(records, record)
 	}
 
-	return results, nil
+	for start := 0; start < len(records); start += chatMessageStoreBatch {
+		batch := records[start:min(start+chatMessageStoreBatch, len(records))]
+		stored := batch
+		if err := s.storeBatch(ctx, tenantID, user.ID, batch); err != nil {
+			// One message can spoil the statement for all. Find it by storing them one by one.
+			stored = nil
+			for _, record := range batch {
+				if err := s.storeOne(ctx, record); err != nil {
+					results[record.MessageID] = storeFailure(err)
+					continue
+				}
+				stored = append(stored, record)
+			}
+		}
+		for _, record := range stored {
+			if record.IsDeleted {
+				results[record.MessageID] = "deleted"
+			} else {
+				results[record.MessageID] = "ok"
+			}
+		}
+		s.updateChatListsInRedis(ctx, user, stored)
+	}
+	return results
+}
+
+func storeFailure(err error) string {
+	if repositories.IsInvalidRowError(err) {
+		return fmt.Sprintf("invalid payload: %v", err)
+	}
+	return fmt.Sprintf("upsert failed: %v", err)
+}
+
+func (s *cloudChatMessageService) storeBatch(ctx context.Context, tenantID, userID uint, records []*models.CloudChatMessage) error {
+	if err := s.repo.UpsertBatch(ctx, tenantID, userID, records); err != nil {
+		return err
+	}
+	var states []*models.CloudChatMessageUserState
+	for _, record := range records {
+		if isGroupChatID(record.ChatID) {
+			states = append(states, s.userStateFromRecord(record))
+		}
+	}
+	return s.repo.UpsertUserStates(ctx, states)
+}
+
+func (s *cloudChatMessageService) storeOne(ctx context.Context, record *models.CloudChatMessage) error {
+	// A failed batch insert leaves IDs of rows that do not exist.
+	message := *record
+	message.ID = 0
+	if _, err := s.repo.Upsert(ctx, &message); err != nil {
+		return err
+	}
+	if !isGroupChatID(record.ChatID) {
+		return nil
+	}
+	return s.repo.UpsertUserStates(ctx, []*models.CloudChatMessageUserState{s.userStateFromRecord(record)})
 }
 
 func (s *cloudChatMessageService) modelToDTO(message *models.CloudChatMessage) CloudChatMessageDTO {
@@ -1075,56 +1121,7 @@ func (s *cloudChatMessageService) PullByUser(ctx context.Context, user *models.U
 }
 
 func (s *cloudChatMessageService) PushByUser(ctx context.Context, user *models.User, inputs []CloudChatMessageUpsert) (map[string]string, error) {
-	results := make(map[string]string)
-
-	for _, upsert := range inputs {
-		record, err := s.dtoToModel(upsert, user.TenantID, user.ID)
-		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("invalid payload: %v", err)
-			continue
-		}
-		if record.Source == "" {
-			record.Source = "client"
-		}
-
-		saved, err := s.repo.Upsert(ctx, record)
-		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("upsert failed: %v", err)
-			continue
-		}
-		if isGroupChatID(record.ChatID) {
-			if err := s.repo.UpsertUserState(ctx, s.userStateFromRecord(record)); err != nil {
-				results[upsert.ID] = fmt.Sprintf("state upsert failed: %v", err)
-				continue
-			}
-		}
-
-		// Update Redis chat list
-		if saved.IsDeleted {
-			// Remove from Redis if message is deleted
-			err = s.removeFromChatListInRedis(ctx, user, saved.ChatID, saved.MessageID)
-			if err != nil {
-				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to remove message from chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
-			}
-		} else {
-			// Add to Redis if message is not deleted
-			dto := s.modelToDTO(saved)
-			err = s.updateChatListInRedis(ctx, user, &dto)
-			if err != nil {
-				// Log error but don't fail the operation
-				fmt.Printf("Warning: failed to update chat list in Redis for message %s: %v\n", logger.Content(upsert.ID), logger.SafeErrorText(err))
-			}
-		}
-
-		if saved.IsDeleted {
-			results[upsert.ID] = "deleted"
-		} else {
-			results[upsert.ID] = "ok"
-		}
-	}
-
-	return results, nil
+	return s.storeMessages(ctx, user.TenantID, user, inputs), nil
 }
 
 // Event handling implementations
@@ -1325,50 +1322,34 @@ func (s *cloudChatMessageService) generateChatListKey(tenantID, userID uint, cha
 	return fmt.Sprintf("cl:%d:%s", userID, chatID)
 }
 
-// updateChatListInRedis updates the Redis sorted set for a chat
-func (s *cloudChatMessageService) updateChatListInRedis(ctx context.Context, user *models.User, message *CloudChatMessageDTO) error {
+// updateChatListsInRedis adds stored messages to the sorted sets of their chats and takes deleted
+// ones out. The sets are only a cache: a failure is logged and does not fail the messages.
+func (s *cloudChatMessageService) updateChatListsInRedis(ctx context.Context, user *models.User, records []*models.CloudChatMessage) {
 	if s.redis == nil {
-		return nil // Skip if Redis is not available
+		return
 	}
-
-	key := s.generateChatListKey(user.TenantID, user.ID, message.ChatID)
-
-	// Use timestamp as score for sorting
-	score := float64(message.Timestamp)
-
-	// Store message ID as member (consistent with rebuildSingleChat which uses message.ID)
-	member := message.ID
-
-	// Add to sorted set
-	_, err := s.redis.ZAdd(ctx, key, &redis.Z{
-		Score:  score,
-		Member: member,
-	}).Result()
-
-	if err != nil {
-		return fmt.Errorf("failed to update chat list in Redis: %w", err)
+	added := make(map[string][]*redis.Z)
+	deleted := make(map[string][]interface{})
+	for _, record := range records {
+		key := s.generateChatListKey(user.TenantID, user.ID, record.ChatID)
+		if record.IsDeleted {
+			deleted[key] = append(deleted[key], record.MessageID)
+		} else {
+			// The timestamp sorts the set. The member is the message ID, as in rebuildSingleChat.
+			added[key] = append(added[key], &redis.Z{Score: float64(record.Timestamp), Member: record.MessageID})
+		}
 	}
-
 	// No expiration - data persists until explicitly deleted
-
-	return nil
-}
-
-// removeFromChatListInRedis removes a message from the Redis sorted set
-func (s *cloudChatMessageService) removeFromChatListInRedis(ctx context.Context, user *models.User, chatID string, messageID string) error {
-	if s.redis == nil {
-		return nil // Skip if Redis is not available
+	for key, members := range added {
+		if err := s.redis.ZAdd(ctx, key, members...).Err(); err != nil {
+			fmt.Printf("Warning: failed to add %d messages to chat list %s: %v\n", len(members), logger.Content(key), logger.SafeErrorText(err))
+		}
 	}
-
-	key := s.generateChatListKey(user.TenantID, user.ID, chatID)
-
-	// Remove member from sorted set
-	_, err := s.redis.ZRem(ctx, key, messageID).Result()
-	if err != nil {
-		return fmt.Errorf("failed to remove message from chat list in Redis: %w", err)
+	for key, members := range deleted {
+		if err := s.redis.ZRem(ctx, key, members...).Err(); err != nil {
+			fmt.Printf("Warning: failed to remove %d messages from chat list %s: %v\n", len(members), logger.Content(key), logger.SafeErrorText(err))
+		}
 	}
-
-	return nil
 }
 
 func (s *cloudChatMessageService) addMessagesToChatListInRedis(ctx context.Context, user *models.User, messages []*models.CloudChatMessage) error {
