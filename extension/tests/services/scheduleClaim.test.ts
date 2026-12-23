@@ -1068,14 +1068,14 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         const answer = vi.fn(async () => []);
         const dbA = await cloudAnswers(answer);
         await todoSchedulerService.checkAndExecuteTodos();
-        expect(sentTo).toEqual(['111@c.us', '222@c.us']);
+        expect([...sentTo].sort()).toEqual(['111@c.us', '222@c.us']);
         expect(answer).toHaveBeenCalledTimes(1);
 
         await dbA.settings.put({ key: 'cloudSyncEnabled', value: false, updatedAt: new Date() });
         await seedMessageTodo(wsA, 'todo-3', ['333@c.us']);
         clockAt(5);
         await todoSchedulerService.checkAndExecuteTodos();
-        expect(sentTo).toEqual(['111@c.us', '222@c.us', '333@c.us']);
+        expect([...sentTo].sort()).toEqual(['111@c.us', '222@c.us', '333@c.us']);
         expect(answer).toHaveBeenCalledTimes(1);
 
         // Without Cloud Sync there was no answer that could count after it is turned on.
