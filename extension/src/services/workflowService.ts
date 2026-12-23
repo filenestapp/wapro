@@ -37,6 +37,8 @@ import {
   WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
 
+const CURRENT_USER_WAIT_MS = 3000;
+
 /**
  * Workflow Service - Executes workflow actions
  */
@@ -402,12 +404,19 @@ class WorkflowService {
       }
     }
     session.assertCurrent();
+    // Extra information only: a page that doesn't answer must not hold the call back.
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const currentUser = await Promise.race([
+      whatsappService.getCurrentUser().catch(() => null),
+      new Promise<null>((resolve) => { waiting = setTimeout(() => resolve(null), CURRENT_USER_WAIT_MS); }),
+    ]).finally(() => clearTimeout(waiting));
+    session.assertCurrent();
     // Prepare request body with additional info
     const requestBody = {
       ...context,
       contactInfo,
       author,
-      currentUser: whatsappService.getCurrentUser,
+      currentUser,
       timestamp: context.timestamp || Date.now()
     };
 

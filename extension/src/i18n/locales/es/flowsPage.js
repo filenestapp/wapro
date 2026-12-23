@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "Sin clave guardada",
   fpNewKey: "Nueva clave",
   fpToken: "Token (opcional)",
-  fpTokenHint: "Se envía a tu sistema en cada solicitud",
+  fpTokenHint: "Se envía a tu sistema en cada solicitud. Se guarda solo en este dispositivo; escríbelo de nuevo en los demás",
   fpMethod: "Método",
   fpPriority: "Orden",
   fpPriorityHint: "Los números más altos van primero, también en los botones del chat.",

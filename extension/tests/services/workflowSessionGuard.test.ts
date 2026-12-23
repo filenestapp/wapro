@@ -493,6 +493,8 @@ describe('workflowService session guard', () => {
       ]),
     });
 
+    const me = { id: 'me@c.us', name: 'Me' };
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(me as any);
     let webhookBody: Record<string, any> | undefined;
     vi.spyOn(webhookService, 'callWebhook').mockImplementation(async (options) => {
       webhookBody = options.body;
@@ -512,6 +514,7 @@ describe('workflowService session guard', () => {
     expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
     expect(await getDatabaseForUser(wsB).campaigns.toArray()).toHaveLength(0);
     expect(webhookBody).toBeDefined();
+    expect(webhookBody?.currentUser).toEqual(me);
     expect(webhookBody).not.toHaveProperty('session');
     expect(webhookBody).not.toHaveProperty('dispatchSession');
     expect(webhookBody).not.toHaveProperty('assertCurrent');

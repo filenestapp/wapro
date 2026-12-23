@@ -146,6 +146,11 @@ class PluginService {
       if (contactId) {
         const separator = url.includes('?') ? '&' : '?';
         url = `${url}${separator}contactId=${encodeURIComponent(contactId)}`;
+        // A chat with a hidden number has no phone in its ID. Only WA Pro's own endpoints get the known one.
+        if (contactId.endsWith('@lid') && plugin.webhookUrl.startsWith('/')) {
+          const phone = (await getDataProvider().contacts.get(contactId).catch(() => null))?.contactInfo?.phone;
+          if (phone) url += `&phone=${encodeURIComponent(phone)}`;
+        }
       }
 
       // Call webhook using the common webhook service with GET method

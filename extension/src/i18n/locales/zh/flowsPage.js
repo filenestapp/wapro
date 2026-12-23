@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "不用保存的密钥",
   fpNewKey: "新建密钥",
   fpToken: "令牌（可不填）",
-  fpTokenHint: "会放在请求里发给你的系统",
+  fpTokenHint: "会放在请求里发给你的系统。只保存在这台设备上，换设备需要重新填写",
   fpMethod: "请求方式",
   fpPriority: "排序",
   fpPriorityHint: "数字越大越靠前，聊天里的按钮也按这个顺序。",

@@ -1,5 +1,6 @@
 import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, ChatMessage, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
+import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { localDataProvider } from './localProvider';
@@ -1227,7 +1228,7 @@ class RemoteActionProvider implements ActionDataProvider {
       // Convert action object to JSON string if needed
       const body = {
         ...payload,
-        action: typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action)
+        action: withoutFlowTokens(typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action))
       };
 
       const response = await apiClient.request<any>('/user/actions', {
@@ -1261,9 +1262,9 @@ class RemoteActionProvider implements ActionDataProvider {
       const body = {
         ...payload,
         action: payload.action && typeof payload.action === 'string'
-          ? payload.action
+          ? withoutFlowTokens(payload.action)
           : payload.action
-            ? JSON.stringify(payload.action)
+            ? JSON.stringify(withoutFlowTokens(payload.action))
             : undefined
       };
 

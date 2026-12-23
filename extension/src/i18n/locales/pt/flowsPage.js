@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "Sem chave salva",
   fpNewKey: "Nova chave",
   fpToken: "Token (opcional)",
-  fpTokenHint: "Enviado ao seu sistema em cada pedido",
+  fpTokenHint: "Enviado ao seu sistema em cada pedido. Fica só neste dispositivo; digite-o de novo nos outros",
   fpMethod: "Método",
   fpPriority: "Ordem",
   fpPriorityHint: "Números maiores vêm primeiro, inclusive nos botões do chat.",
