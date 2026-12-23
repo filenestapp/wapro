@@ -6,34 +6,8 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import { db } from '../../utils/database';
-import type { ChatMessage, DbContact, DbTodo, WAContact } from '../../types/whatsapp';
-
-const known = <T extends object>(fields: T) =>
-  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
-
-const toTodoUpdate = (todo: DbTodo): any => known({
-  title: todo.title,
-  completed: todo.completed,
-  dueDate: todo.dueDate,
-  contactIds: todo.contactIds,
-  autoExecute: todo.autoExecute,
-  executionConfig: todo.executionConfig && known(todo.executionConfig),
-  messageId: todo.messageId,
-  executed: todo.executed,
-  executedAt: todo.executedAt,
-  executionError: todo.executionError,
-  version: todo.version,
-});
-
-/**
- * A queued change runs later. It sends the to-do as it is then, so it cannot undo a newer change,
- * and nothing when the to-do was deleted.
- */
-const withCurrentTodo = async (id: string, send: (fields: any) => Promise<unknown>) => {
-  const current = await db.todos.get(id);
-  if (current) await send(toTodoUpdate(current));
-};
+import { uploadTodo } from './todoUpload';
+import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
 /**
  * 混合数据提供者 - 实现本地优先，远程同步的策略
@@ -383,7 +357,7 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.todos.create(payload);
       payload.id = result.id;
       await this.syncToRemote(
-        () => withCurrentTodo(result.id!, fields => remoteDataProvider.todos.create({ ...fields, id: result.id })),
+        () => uploadTodo('create', result.id!),
         'create',
         'todo',
         result.id,
@@ -398,11 +372,11 @@ export class HybridDataProvider implements DataProvider {
       if (!result) return result;
 
       await this.syncToRemote(
-        () => withCurrentTodo(id, fields => remoteDataProvider.todos.update(id, fields)),
+        () => uploadTodo('update', id),
         'update',
         'todo',
         id,
-        { id, updatePayload: toTodoUpdate(result) }
+        { id }
       );
 
       return result;

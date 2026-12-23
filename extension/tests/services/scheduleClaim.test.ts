@@ -16,6 +16,7 @@ import { websocketService } from '../../src/services/websocketService';
 import { webhookService } from '../../src/services/webhookService';
 import whatsappService from '../../src/services/whatsapp';
 import { hybridDataProvider, useHybridDataProvider, useLocalDataProvider } from '../../src/services/dataProvider';
+import { appStartupManager } from '../../src/services/appStartupManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import {
   closeAllDatabases,
@@ -1011,6 +1012,35 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       expect(await dbA.todos.get('todo-behind')).toMatchObject({ version: 9, executed: true, executedAt: claim.executedAt });
       await todoSchedulerService.checkAndExecuteTodos();
       expect(sentTo).toEqual([]);
+    });
+
+    it('after a restart, sends queued to-dos as they are now and nothing for a deleted one', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+      await syncQueue.clearQueue();
+      await seedMessageTodo(wsA, 'todo-new', ['111@c.us'], 'New');
+      await seedMessageTodo(wsA, 'todo-edited', ['111@c.us'], 'Edited');
+      const stale = (await dbA.todos.get('todo-new'))!;
+      await dbA.todos.update('todo-new', { completed: true });
+      await dbA.todos.update('todo-edited', { completed: true });
+      const queued = { entityType: 'todo', timestamp: 1, retryCount: 0 };
+      await dbA.syncQueue.bulkAdd([
+        { ...queued, id: 'q1', operationType: 'create', entityId: 'todo-new', payload: stale },
+        { ...queued, id: 'q2', operationType: 'update', entityId: 'todo-edited', payload: { id: 'todo-edited' } },
+        { ...queued, id: 'q3', operationType: 'create', entityId: 'todo-gone', payload: { ...stale, id: 'todo-gone' } },
+      ] as any);
+      const sent: any[] = [];
+      vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
+        if (path.startsWith('/user/todos')) sent.push([options.method, options.body.id ?? path.split('/').pop(), options.body.completed]);
+        return { code: 0, message: 'ok', data: { ...options?.body } } as any;
+      });
+      vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
+
+      await (appStartupManager as any).rebuildSyncQueue();
+
+      expect(sent).toEqual([['POST', 'todo-new', true], ['PATCH', 'todo-edited', true]]);
+      expect(await dbA.syncQueue.count()).toBe(0);
     });
 
     it.each(['completed', 'deleted'])('a queued first update does not undo a to-do that was %s since', async change => {

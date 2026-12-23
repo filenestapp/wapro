@@ -195,6 +195,7 @@ func applyTodoPayload(record *models.CloudTodo, sent map[string]any, payload tod
 		_, ok := sent[key]
 		return ok
 	}
+	wasCompleted := record.Completed
 	if payload.Title != "" {
 		record.Title = payload.Title
 	}
@@ -213,7 +214,8 @@ func applyTodoPayload(record *models.CloudTodo, sent map[string]any, payload tod
 	if has("executionConfig") {
 		record.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
 	}
-	// An executed to-do stays executed. A device that has not seen the execution must not make it due again.
+	// An executed to-do stays executed. A device that has not seen the execution must not make it due again
+	// or remove its completion.
 	if payload.Executed || !record.Executed {
 		record.Executed = payload.Executed
 		if has("executedAt") {
@@ -222,6 +224,8 @@ func applyTodoPayload(record *models.CloudTodo, sent map[string]any, payload tod
 		if has("executionError") {
 			record.ExecutionError = payload.ExecutionError
 		}
+	} else {
+		record.Completed = record.Completed || wasCompleted
 	}
 	if has("messageId") {
 		record.MessageID = payload.MessageID
@@ -785,7 +789,9 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	}
 
 	existing.Title = payload.Title
-	existing.Completed = payload.Completed
+	// As in applyTodoPayload: an edit from a device that has not seen the execution undoes neither it nor its completion.
+	unseen := existing.Executed && !payload.Executed
+	existing.Completed = payload.Completed || (unseen && existing.Completed)
 	existing.ContactIDs = encodeStringSlice(payload.ContactIDs)
 	existing.DueDate = cloneTimePtr(payload.DueDate)
 	existing.DataUpdatedAt = now
@@ -795,8 +801,7 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	// Update auto-execution fields
 	existing.AutoExecute = payload.AutoExecute
 	existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
-	// As in applyTodoPayload: an edit from a device that has not seen the execution does not undo it.
-	if payload.Executed || !existing.Executed {
+	if !unseen {
 		existing.Executed = payload.Executed
 		existing.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
 		existing.ExecutionError = payload.ExecutionError

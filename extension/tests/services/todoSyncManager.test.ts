@@ -170,6 +170,31 @@ describe('to-do sync', () => {
     })
   })
 
+  it('pushes again when the second push also meets a change, and gives up after three', async () => {
+    await given({ ...planned, title: 'Edited here', updatedAt: latest })
+    let conflicts = 1
+    let cloud = 4
+    request.mockImplementation((async (_path: string, options?: any) => ({ code: 0, data: options?.method === 'POST'
+      ? { synced: [], conflicts: conflicts-- > 0 ? [remote({ version: cloud++ })] : [] }
+      : { todos: [remote({ version: cloud++ })] } })) as any)
+    expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
+    conflicts = 9
+    await db.settings.clear()
+    expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
+    expect(await lastSync()).toBeUndefined()
+    expect(await todo()).toMatchObject({ title: 'Edited here' })
+  })
+
+  it('stops when the workspace changes during the sync', async () => {
+    request.mockImplementation((async (_path: string, options?: any) => {
+      await initializeDatabase('todo-sync-other')
+      return { code: 0, data: options?.method === 'POST' ? pushed : { todos: [remote()] } }
+    }) as any)
+    expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
+    expect(await db.todos.count()).toBe(0)
+    expect(await lastSync()).toBeUndefined()
+  })
+
   it('leaves the last sync time alone when the pull fails', async () => {
     request.mockRejectedValue(new Error('offline'))
     expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })

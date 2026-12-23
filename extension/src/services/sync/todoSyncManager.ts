@@ -1,4 +1,4 @@
-import { db } from '../../utils/database';
+import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
@@ -6,11 +6,6 @@ import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManag
 import { settingService } from '../settingService';
 import { plannedHere, plannedInCloud } from '../todoDevice';
 import type { ModuleSyncResult } from '../appStartupManager';
-
-// const LAST_SYNC_KEY = 'cloudTodosLastSync';
-// const SYNC_INTERVAL_MS = 5 * 60_000;
-
-
 
 type SyncPushPayload = {
   todos: Array<{
@@ -54,6 +49,14 @@ class TodoSyncManager {
   private syncing = false;
   /** A newer edit of this device got a version above the cloud copy and must be pushed again. */
   private rebased = false;
+  /** The workspace this sync started in. */
+  private syncDb: ReturnType<typeof getCurrentDatabase> | null = null;
+
+  /** Stops the sync after a workspace switch, so the to-dos of one workspace never reach another. */
+  private get db() {
+    if (!this.syncDb || getCurrentDatabase() !== this.syncDb) throw new Error('The workspace changed during the to-do sync');
+    return this.syncDb;
+  }
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -100,6 +103,7 @@ class TodoSyncManager {
     if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
     try {
+      this.syncDb = getCurrentDatabase();
       const lastSyncIso = await this.getLastSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
       // Taken before the push, so a change made during the sync belongs to the next one.
@@ -108,7 +112,12 @@ class TodoSyncManager {
       this.rebased = false;
       await this.pushChanges(lastSync);
       await this.pullChanges(lastSync);
-      if (this.rebased) await this.pushChanges(lastSync);
+      // Each push can meet another change in the cloud. After three, the next sync tries again from the same time.
+      for (let push = 0; this.rebased; push++) {
+        if (push === 3) throw new Error('To-dos keep changing in the cloud');
+        this.rebased = false;
+        await this.pushChanges(lastSync);
+      }
 
       await this.setLastSync(started.toISOString());
       return { status: 'succeeded' };
@@ -122,7 +131,7 @@ class TodoSyncManager {
 
   private async pushChanges(lastSync?: Date) {
     try {
-      const todos = await db.todos.toArray();
+      const todos = await this.db.todos.toArray();
       const dirty = todos.filter(todo => {
         if (!todo.updatedAt) return true;
         if (!lastSync) return true;
@@ -200,13 +209,13 @@ class TodoSyncManager {
 
   private async applyRemoteTodo(item: SyncTodoItem) {
     // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
-    await db.transaction('rw', db.todos, async () => {
+    await this.db.transaction('rw', this.db.todos, async () => {
       const { id, version } = item;
-      const existing = await db.todos.get(id);
+      const existing = await this.db.todos.get(id);
       const localVersion = existing?.version ?? 0;
 
       if (item.deleted) {
-        if (existing && localVersion <= version) await db.todos.delete(id);
+        if (existing && localVersion <= version) await this.db.todos.delete(id);
         return;
       }
 
@@ -256,18 +265,17 @@ class TodoSyncManager {
 
   /** The table hooks set the times of a new row and raise a version that does not change. The first write takes that. */
   private async store(todo: DbTodo) {
-    await db.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
-    await db.todos.put(todo);
+    await this.db.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
+    await this.db.todos.put(todo);
   }
 
   private async getLastSync(): Promise<string | null> {
-    const setting = await db.settings.get(this.storageKey);
+    const setting = await this.db.settings.get(this.storageKey);
     return setting?.value ?? null;
   }
 
   private async setLastSync(value: string) {
-    await settingService.setSetting(this.storageKey, value);
-    // await db.settings.put({ key: this.storageKey, value, updatedAt: new Date() });
+    if (this.db) await settingService.setSetting(this.storageKey, value);
   }
 }
 

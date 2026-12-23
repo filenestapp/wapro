@@ -86,20 +86,25 @@ func TestTodoPushStoresAndClearsSentFields(t *testing.T) {
 
 func TestTodoPushNeverUndoesAnExecution(t *testing.T) {
 	store := plannedTodo()
-	pushTodo(t, store, 2, `{"title":"Send quote","executed":true,"executedAt":"2026-12-24T01:00:05Z","executionError":"offline"}`)
-	pushTodo(t, store, 3, `{"title":"Edited elsewhere","executed":false,"executedAt":null,"executionError":""}`)
+	pushTodo(t, store, 2, `{"title":"Send quote","completed":true,"executed":true,"executedAt":"2026-12-24T01:00:05Z","executionError":"offline"}`)
+	pushTodo(t, store, 3, `{"title":"Edited elsewhere","completed":false,"executed":false,"executedAt":null,"executionError":""}`)
 	row := store.row
-	if row.Title != "Edited elsewhere" || !row.Executed || row.ExecutedAt == nil || row.ExecutionError != "offline" {
+	if row.Title != "Edited elsewhere" || !row.Completed || !row.Executed || row.ExecutedAt == nil || row.ExecutionError != "offline" {
 		t.Fatalf("%+v", row)
+	}
+	// A device that knows the execution can open the to-do again.
+	pushTodo(t, store, 4, `{"title":"Send quote","completed":false,"executed":true}`)
+	if store.row.Completed {
+		t.Fatalf("%+v", store.row)
 	}
 }
 
 func TestTodoEditNeverUndoesAnExecution(t *testing.T) {
 	store := plannedTodo()
 	at := time.Date(2026, 12, 24, 1, 0, 5, 0, time.UTC)
-	store.row.Executed, store.row.ExecutedAt, store.row.ExecutionError = true, &at, "offline"
+	store.row.Completed, store.row.Executed, store.row.ExecutedAt, store.row.ExecutionError = true, true, &at, "offline"
 	edited, err := NewCloudTodoService(store).UpsertTodoByUser(context.Background(), &models.User{}, TodoInput{ID: "a", Title: "Edited elsewhere", AutoExecute: true})
-	if err != nil || edited.Title != "Edited elsewhere" || !edited.Executed || edited.ExecutedAt == nil || edited.ExecutionError != "offline" {
+	if err != nil || edited.Title != "Edited elsewhere" || !edited.Completed || !edited.Executed || edited.ExecutedAt == nil || edited.ExecutionError != "offline" {
 		t.Fatalf("%v %+v", err, edited)
 	}
 }
