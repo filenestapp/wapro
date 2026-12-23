@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -13,7 +15,16 @@ import (
 
 func TestTodoSyncQueriesMySQL(t *testing.T) {
 	db := newSeatDatabase(t)
-	if err := db.AutoMigrate(&models.CloudTodo{}); err != nil {
+	// The table of the migration, not of AutoMigrate: executed_at has whole seconds there.
+	migration, err := os.ReadFile("../../migrations/000001_baseline_current_schema_mysql.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := regexp.MustCompile("(?s)CREATE TABLE IF NOT EXISTS `cloud_todos` .*?;").FindString(string(migration))
+	if table == "" {
+		t.Fatal("no cloud_todos table in the migration")
+	}
+	if err := db.Exec(table).Error; err != nil {
 		t.Fatal(err)
 	}
 	tenant := models.Tenant{Code: "todos", ExternalID: "todos", IsActive: true}
@@ -73,11 +84,31 @@ func TestTodoSyncQueriesMySQL(t *testing.T) {
 
 	// A pushed time has milliseconds, and the same push again is not a conflict.
 	at := time.Date(2026, 12, 23, 1, 2, 3, 456_000_000, time.UTC)
+	executedAt := at.Truncate(time.Second)
 	for _, step := range []string{"first push", "same push"} {
-		result, err := service.Push(ctx, &tenant, &user, []CloudTodoUpsert{{ID: "pushed", Version: 1, UpdatedAt: at, Payload: map[string]any{"title": "pushed"}}})
+		result, err := service.PushByUser(ctx, &user, []CloudTodoUpsert{{ID: "pushed", Version: 1, UpdatedAt: at.Add(300 * time.Microsecond),
+			Payload: map[string]any{"title": "pushed", "executed": true, "executedAt": executedAt.Format(time.RFC3339Nano)}}})
 		if err != nil || len(result.Synced) != 1 || len(result.Conflicts) != 0 || !stored("pushed").DataUpdatedAt.Equal(at) {
 			t.Fatalf("%s: %v %+v", step, err, result)
 		}
+	}
+
+	if row := stored("pushed"); row.ExecutedAt == nil || !row.ExecutedAt.Equal(executedAt) {
+		t.Fatalf("executed at %v, stored %v", executedAt, row.ExecutedAt)
+	}
+
+	// The ID of another user is skipped, and a user who moved to another workspace keeps the to-dos.
+	moved := user
+	moved.TenantID = tenant.ID + 100
+	result, err := service.PushByUser(ctx, &moved, []CloudTodoUpsert{
+		{ID: "other", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "not mine"}},
+		{ID: "pushed", Version: 2, UpdatedAt: at, Payload: map[string]any{"title": "moved"}},
+	})
+	if err != nil || len(result.Synced) != 1 || result.Synced[0].ID != "pushed" || len(result.Conflicts) != 0 {
+		t.Fatalf("%v %+v", err, result)
+	}
+	if row, err := repo.FindByUserIDAndTodoID(ctx, other.ID, "other"); err != nil || row.Title != "other" {
+		t.Fatalf("%v %+v", err, row)
 	}
 
 	if err := service.DeleteTodoByUser(ctx, &user, "removed"); err != nil {

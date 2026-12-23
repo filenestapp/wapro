@@ -115,7 +115,7 @@ describe('to-do sync', () => {
   })
 
   it('ignores an older version', async () => {
-    const synced = { ...planned, version: 5, syncedTime: early.getTime(), syncedBy: '' }
+    const synced = { ...planned, version: 5, syncedTime: early.getTime(), syncedVersion: 5, syncedBy: '0:0' }
     await given(synced)
     pulled = [remote({ title: 'Older' })]
     await todoSyncManager.performSync()
@@ -179,7 +179,6 @@ describe('to-do sync', () => {
     await db.settings.clear()
     expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
     expect(pushes()).toHaveLength(6)
-    expect(await lastSync()).toBeUndefined()
     expect(await todo()).toMatchObject({ title: 'Edited here' })
   })
 

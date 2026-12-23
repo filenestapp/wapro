@@ -82,6 +82,7 @@ var (
 type CloudTodoService interface {
 	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudTodoDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
+	PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
 	ListTodos(ctx context.Context, tenant *models.Tenant) ([]TodoDTO, error)
 	UpsertTodo(ctx context.Context, tenant *models.Tenant, user *models.User, input TodoInput) (TodoDTO, error)
 	DeleteTodo(ctx context.Context, tenant *models.Tenant, user *models.User, todoID string) error
@@ -116,6 +117,19 @@ func (s *cloudTodoService) Pull(ctx context.Context, tenant *models.Tenant, sinc
 }
 
 func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
+	return s.push(ctx, tenant.ID, user, inputs, func(id string) (*models.CloudTodo, error) {
+		return s.todos.FindByTodoID(ctx, tenant.ID, id)
+	})
+}
+
+// PushByUser only reads and writes to-dos of this user, as the pull does.
+func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
+	return s.push(ctx, user.TenantID, user, inputs, func(id string) (*models.CloudTodo, error) {
+		return s.todos.FindByUserIDAndTodoID(ctx, user.ID, id)
+	})
+}
+
+func (s *cloudTodoService) push(ctx context.Context, tenantID uint, user *models.User, inputs []CloudTodoUpsert, find func(id string) (*models.CloudTodo, error)) (CloudTodoSyncResult, error) {
 	result := CloudTodoSyncResult{}
 
 	for _, input := range inputs {
@@ -123,10 +137,13 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			continue
 		}
 
+		// The database keeps milliseconds.
+		input.UpdatedAt = input.UpdatedAt.UTC().Truncate(time.Millisecond)
+
 		payload := todoPayloadFromMap(input.Payload)
 		payloadJSON := encodeTodoPayload(payload)
 
-		existing, err := s.todos.FindByTodoID(ctx, tenant.ID, input.ID)
+		existing, err := find(input.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return result, err
 		}
@@ -138,7 +155,7 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			}
 
 			record := &models.CloudTodo{
-				TenantID:      tenant.ID,
+				TenantID:      tenantID,
 				UserID:        user.ID,
 				TodoID:        input.ID,
 				Title:         payload.Title,
@@ -160,6 +177,10 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 				MessageID: payload.MessageID,
 			}
 			if err := s.todos.Create(ctx, record); err != nil {
+				if repositories.IsDuplicateKey(err) {
+					// The ID belongs to a to-do of another user. It is not answered, and the other to-dos go on.
+					continue
+				}
 				return result, err
 			}
 			result.Synced = append(result.Synced, makeTodoSyncDTO(record))

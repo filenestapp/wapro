@@ -25,8 +25,11 @@ class Cloud {
   /** Another device or the admin portal. */
   elsewhere(id: string, fields: any, editedAt?: number) { return this.write(id, fields, (this.rows.get(id)?.version ?? 0) + 1, editedAt) }
 
+  signals: AbortSignal[] = []
+
   async answer(path: string, options: any = {}): Promise<any> {
     const method = options.method ?? 'GET'
+    this.signals.push(options.signal)
     this.requests.push(`${method} ${path.split('?')[0]}`)
     await this.before?.(method, path)
     const data = JSON.parse(JSON.stringify(this.handle(method, new URL(path, 'http://x'), options.body && JSON.parse(JSON.stringify(options.body)))))
@@ -68,6 +71,7 @@ const plan = (fields = {}) => hybridDataProvider.todos.create({ id: 'a', title: 
 
 let cloud: Cloud
 let user: string
+let tenant: number
 let databases = 0
 
 beforeEach(async () => {
@@ -79,8 +83,9 @@ beforeEach(async () => {
   hybridDataProvider.setOnlineStatus(true)
   hybridDataProvider.setSyncEnabled(true)
   user = '1'
+  tenant = 10
   const state = authService.getState()
-  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: user }) as any)
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: user, userAuth: { tenant: { id: tenant } } }) as any)
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true)
   cloud = new Cloud()
   vi.spyOn(apiClient, 'request').mockImplementation(((path: string, options: any) => cloud.answer(path, options)) as any)
@@ -114,7 +119,6 @@ describe('one to-do on several devices (#243)', () => {
       cloud.elsewhere('a', { deleted: true })
       at(1.1)
       await hybridDataProvider.todos.update('a', { title: 'Still needed' } as any)
-      expect(cloud.rows.get('a').deleted).toBe(true)
       await sync()
       expect(await todo()).toMatchObject({ title: 'Still needed' })
       expect(cloud.rows.get('a')).toMatchObject({ title: 'Still needed', deleted: false })
@@ -181,7 +185,7 @@ describe('one to-do on several devices (#243)', () => {
     at(1)
     let once = true
     cloud.after = async method => {
-      if (method === 'PATCH' && once) { once = false; at(1.01); await db.todos.update('a', { title: 'Second' }) }
+      if (method === 'POST' && once) { once = false; at(1.01); await db.todos.update('a', { title: 'Second' }) }
     }
     await hybridDataProvider.todos.update('a', { title: 'First' } as any)
     at(2)
@@ -208,15 +212,20 @@ describe('one to-do on several devices (#243)', () => {
       else cloud.elsewhere('a', { title: 'Edited elsewhere' })
       at(2)
       let once = true
+      let deletion: Promise<void> | undefined
       cloud.before = current => { if (current === 'DELETE' && reaches !== 'reaches') throw new Error('offline') }
       cloud.after = async (current, path) => {
         if (current === method && path.startsWith('/user/sync/todos') && once) {
           once = false
           at(2.1)
-          await hybridDataProvider.todos.delete('a')
+          // The deletion waits for a request that writes the same to-do.
+          deletion = hybridDataProvider.todos.delete('a')
+          await vi.waitFor(async () => expect(await todo()).toBeUndefined())
+          if (method === 'GET') await deletion
         }
       }
       await todoSyncManager.performSync()
+      await deletion
       expect(await todo()).toBeUndefined()
       at(3)
       await sync()
@@ -254,14 +263,225 @@ describe('one to-do on several devices (#243)', () => {
     expect(second.rows.size).toBe(0)
   })
 
-  it('a second call joins the running sync, and the next account waits for it', async () => {
+  it('a second call joins the running sync', async () => {
     const [first, second] = await Promise.all([todoSyncManager.performSync(), todoSyncManager.performSync()])
     expect([first.status, second.status]).toEqual(['succeeded', 'succeeded'])
     expect(cloud.requests).toEqual(['GET /user/sync/todos'])
-    const running = todoSyncManager.performSync()
-    user = '2'
-    const next = todoSyncManager.performSync()
-    expect(await running).toEqual({ status: 'failed' })
-    expect(await next).toEqual({ status: 'succeeded' })
+  })
+
+  describe('an edit made here without a connection', () => {
+    const offlineEdit = async (fields: any) => {
+      hybridDataProvider.setOnlineStatus(false)
+      await hybridDataProvider.todos.update('a', fields)
+    }
+    const reconnect = async () => {
+      hybridDataProvider.setOnlineStatus(true)
+      await syncQueue.processQueue()
+      await sync()
+    }
+
+    it.each([
+      { title: 'Sent already', completed: true },
+      { dueDate: '2026-12-25T01:00:00.000Z' },
+      { autoExecute: true, executionConfig: { type: 'message', deviceId: 'laptop' } },
+    ])('does not undo a later change of another device: %j', async change => {
+      await plan({ autoExecute: true, dueDate: new Date(start + 5 * minute), executionConfig: { type: 'message' } })
+      await sync()
+      at(1)
+      await offlineEdit({ title: 'Offline' })
+      at(2)
+      cloud.elsewhere('a', change)
+      at(3)
+      await reconnect()
+      expect(cloud.rows.get('a')).toMatchObject(change)
+      expect(JSON.parse(JSON.stringify(await todo()))).toMatchObject(change)
+    })
+
+    it('reaches the cloud when it is the last change, and nothing waits in the queue', async () => {
+      await plan()
+      await sync()
+      at(1)
+      cloud.elsewhere('a', { title: 'Earlier' })
+      at(2)
+      await offlineEdit({ title: 'Offline' })
+      expect(await db.syncQueue.count()).toBe(0)
+      at(3)
+      await reconnect()
+      expect(cloud.rows.get('a')).toMatchObject({ title: 'Offline' })
+    })
+  })
+
+  it('an upload that arrives late does not undo a change that came first', async () => {
+    await plan()
+    await sync()
+    at(1)
+    let once = true
+    cloud.before = method => {
+      if (method === 'POST' && once) { once = false; at(2); cloud.elsewhere('a', { completed: true }) }
+    }
+    await hybridDataProvider.todos.update('a', { title: 'Late' } as any)
+    expect(cloud.rows.get('a')).toMatchObject({ completed: true, title: 'Send quote' })
+    expect(await todo()).toMatchObject({ completed: true, title: 'Send quote' })
+  })
+
+  it('tries a failed upload again', async () => {
+    await plan()
+    await sync()
+    at(1)
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    cloud.before = () => { throw new Error('down') }
+    await hybridDataProvider.todos.update('a', { title: 'Again' } as any)
+    cloud.before = null
+    const [retry] = timers.mock.calls.find(([, delay]) => delay === 30_000)!
+    await (retry as any)()
+    expect(cloud.rows.get('a')).toMatchObject({ title: 'Again' })
+  })
+
+  it('a deletion is stored before it is sent, and removed when the cloud has it', async () => {
+    await plan()
+    await sync()
+    let queued: any[] = []
+    cloud.before = async method => { if (method === 'DELETE') queued = await db.syncQueue.toArray() }
+    await hybridDataProvider.todos.delete('a')
+    expect(queued).toMatchObject([{ entityId: 'a', entityType: 'todo', operationType: 'delete', payload: { id: 'a', account: '10:1' } }])
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(cloud.rows.get('a').deleted).toBe(true)
+  })
+
+  it('a deletion does not overtake the creation', async () => {
+    await sync()
+    let release = () => {}
+    cloud.before = method => method === 'POST' ? new Promise<void>(resolve => { release = resolve }) : undefined
+    const creation = plan()
+    await vi.waitFor(() => expect(cloud.requests).toContain('POST /user/sync/todos'))
+    const deletion = hybridDataProvider.todos.delete('a')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    release()
+    await Promise.all([creation, deletion])
+    expect(cloud.rows.get('a').deleted).toBe(true)
+    await sync()
+    expect(await todo()).toBeUndefined()
+  })
+
+  describe('another account or workspace', () => {
+    it('never uploads a to-do of another account, also after an edit', async () => {
+      await plan()
+      await sync()
+      const first = cloud
+      cloud = new Cloud()
+      user = '2'
+      await sync()
+      await hybridDataProvider.todos.update('a', { title: 'Edited by the second' } as any)
+      await sync()
+      expect(cloud.rows.size).toBe(0)
+      expect(first.rows.get('a')).toMatchObject({ title: 'Send quote' })
+    })
+
+    it('does not store an answer after the switch', async () => {
+      await sync()
+      cloud.after = () => { user = '2' }
+      await plan()
+      expect(await todo()).not.toHaveProperty('syncedBy')
+    })
+
+    it('a workspace of the same user asks anew, from its own position', async () => {
+      expect(await todoSyncManager.isUpToDate()).toBe('synced')
+      cloud.requests = []
+      expect(await todoSyncManager.isUpToDate()).toBe('synced')
+      expect(cloud.requests).toEqual([])
+      tenant = 20
+      expect(await todoSyncManager.isUpToDate()).toBe('synced')
+      expect(cloud.requests).toEqual(['GET /user/sync/todos'])
+      expect(Object.keys((await db.settings.get('cloudTodosLastSync') as any).cursors)).toEqual(['10:1', '20:1'])
+    })
+
+    it('takes over a to-do that the cloud answers in the new workspace', async () => {
+      await plan()
+      await sync()
+      tenant = 20
+      at(1)
+      await sync()
+      await hybridDataProvider.todos.update('a', { title: 'In the new workspace' } as any)
+      expect(cloud.rows.get('a')).toMatchObject({ title: 'In the new workspace' })
+    })
+
+    it('does not wait for a request of the account that was left, and stops it', async () => {
+      cloud.before = () => new Promise(() => {})
+      const left = todoSyncManager.performSync()
+      await vi.waitFor(() => expect(cloud.signals).toHaveLength(1))
+      cloud.before = null
+      user = '2'
+      expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
+      expect(await left).toEqual({ status: 'failed' })
+      expect(cloud.signals.map(signal => signal.aborted)).toEqual([true, false])
+    })
+  })
+
+  describe('a slow answer does not change the known clock', () => {
+    /** 40 seconds pass while the request is on its way, or while the answer is. */
+    const slow = (when: 'before' | 'after') => {
+      cloud[when] = (method: string) => { if (method === 'GET') vi.setSystemTime(Date.now() + 40_000) }
+    }
+
+    it('and an edit ten seconds before the deletion does not bring the to-do back', async () => {
+      await plan()
+      await sync()
+      at(1)
+      await db.todos.update('a', { title: 'Too early' })
+      vi.setSystemTime(Date.now() + 10_000)
+      cloud.elsewhere('a', { deleted: true })
+      slow('before')
+      await sync()
+      expect(await todo()).toBeUndefined()
+      expect(cloud.rows.get('a').deleted).toBe(true)
+    })
+
+    it('and an edit ten seconds after the deletion is kept', async () => {
+      await plan()
+      await sync()
+      at(1)
+      cloud.elsewhere('a', { deleted: true })
+      vi.setSystemTime(Date.now() + 10_000)
+      await db.todos.update('a', { title: 'Still needed' })
+      slow('after')
+      await sync()
+      expect(await todo()).toMatchObject({ title: 'Still needed' })
+    })
+
+    it('but a changed clock is noticed', async () => {
+      await plan()
+      await sync()
+      at(1)
+      cloud.elsewhere('a', { deleted: true })
+      // The clock of the device is set ten minutes ahead, then the user edits.
+      cloud.ahead = 10 * minute
+      vi.setSystemTime(Date.now() + 11 * minute)
+      await db.todos.update('a', { title: 'Still needed' })
+      slow('after')
+      await sync()
+      expect(await todo()).toMatchObject({ title: 'Still needed' })
+      await db.todos.update('a', { title: 'Edited' })
+      cloud.elsewhere('a', { deleted: true }, cloud.now() + minute)
+      cloud.after = null
+      await sync()
+      expect(await todo()).toBeUndefined()
+    })
+  })
+
+  it('has the latest to-dos when only the push fails, and continues from the new position', async () => {
+    await plan()
+    await sync()
+    at(1)
+    await db.todos.update('a', { title: 'Does not arrive' })
+    cloud.elsewhere('b', { title: 'New' })
+    cloud.before = method => { if (method === 'POST') throw new Error('down') }
+    expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
+    expect(await todoSyncManager.isUpToDate()).toBe('synced')
+    expect(await todo('b')).toMatchObject({ title: 'New' })
+    expect((await db.settings.get('cloudTodosLastSync') as any).cursors['10:1']).toBe(new Date(start + minute).toISOString())
+    cloud.before = null
+    at(2)
+    await sync()
+    expect(cloud.rows.get('a')).toMatchObject({ title: 'Does not arrive' })
   })
 })

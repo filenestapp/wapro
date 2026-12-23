@@ -325,6 +325,8 @@ class TodoSchedulerService {
       return { claimed: false, reason: 'db-unavailable' };
     }
 
+    // Whole seconds, as the cloud stores it. The time identifies this run after a sync.
+    const executedAt = new Date(Math.floor(now.getTime() / 1000) * 1000);
     let claimed = false;
     let claimedTodo = null;
 
@@ -335,7 +337,7 @@ class TodoSchedulerService {
 
         const patch = {
           executed: true,
-          executedAt: now,
+          executedAt,
           completed: false,
           executionError: refusedError || TODO_INTERRUPTED_ERROR,
         };
@@ -355,7 +357,7 @@ class TodoSchedulerService {
 
     return {
       claimed: true,
-      executedAt: now,
+      executedAt,
       todo: claimedTodo,
     };
   }

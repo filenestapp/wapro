@@ -176,3 +176,30 @@ func TestTodoPushWithTheVersionOfTheCloud(t *testing.T) {
 		})
 	}
 }
+
+type usersTodos struct {
+	repositories.CloudTodoRepository
+	created []string
+}
+
+func (s *usersTodos) FindByUserIDAndTodoID(context.Context, uint, string) (*models.CloudTodo, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+func (s *usersTodos) Create(_ context.Context, row *models.CloudTodo) error {
+	if row.TodoID == "taken" {
+		return gorm.ErrDuplicatedKey
+	}
+	s.created = append(s.created, row.TodoID)
+	return nil
+}
+
+// The store has no FindByTodoID, so a search that ignores the user would panic.
+func TestTodoPushByUserLeavesTodosOfOthersAloneAndGoesOn(t *testing.T) {
+	store := &usersTodos{}
+	fields := map[string]any{"title": "Mine"}
+	result, err := NewCloudTodoService(store).PushByUser(context.Background(), &models.User{TenantID: 4},
+		[]CloudTodoUpsert{{ID: "taken", Version: 1, UpdatedAt: time.Now(), Payload: fields}, {ID: "mine", Version: 1, UpdatedAt: time.Now(), Payload: fields}})
+	if err != nil || len(result.Synced) != 1 || result.Synced[0].ID != "mine" || len(result.Conflicts) != 0 || len(store.created) != 1 {
+		t.Fatalf("%v %+v", err, result)
+	}
+}

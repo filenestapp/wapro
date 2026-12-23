@@ -98,7 +98,9 @@ class SyncQueueManager {
           debugLogger.error('Failed to update retry count:', err);
         });
 
-        if (item.retryCount >= this.retryPolicy.maxRetries) {
+        // Without its queue entry a deleted to-do would come back from the cloud and could be sent.
+        const keep = item.entityType === 'todo' && item.operationType === 'delete';
+        if (item.retryCount >= this.retryPolicy.maxRetries && !keep) {
           debugLogger.error(`Max retries reached for ${item.operationType} ${item.entityType}:`, error);
           successfulItems.push(item.id!); // 移除达到最大重试次数的项目
         } else {
@@ -117,6 +119,12 @@ class SyncQueueManager {
 
     this.processing = false;
     debugLogger.log(`Queue processing completed. ${this.queue.length} items remaining`);
+  }
+
+  /** Remove an item that was sent outside the queue. */
+  async removeFromQueue(id: string): Promise<void> {
+    this.queue = this.queue.filter(item => item.id !== id);
+    await this.removeItemsFromDatabase([id]);
   }
 
   /**

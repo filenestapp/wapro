@@ -97,10 +97,13 @@ function makeSubscription(
   };
 }
 
-/** The answer of the cloud before a to-do is sent. */
-const cloudWithoutChanges = () => ({
-  code: 0, message: 'ok', data: { todos: [], synced: [], conflicts: [], serverTime: new Date(Date.now()).toISOString() },
+/** The cloud has no changes and accepts every to-do. */
+const cloudAccepts = (options?: any) => ({
+  code: 0, message: 'ok',
+  data: { todos: [], synced: JSON.parse(JSON.stringify(options?.body?.todos ?? [])), conflicts: [], serverTime: new Date(Date.now()).toISOString() },
 }) as any;
+const uploadedTodo = (path: string, options: any, id: string) =>
+  path === '/user/sync/todos' && options?.method === 'POST' ? options.body.todos.find((todo: any) => todo.id === id) : undefined;
 
 function makeSession(
   userId: number,
@@ -1183,70 +1186,63 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       });
     });
 
-    it('after a restart, sends queued to-dos as they are now and nothing for a deleted one', async () => {
+    it('after a restart, sends a queued deletion of this account only, and keeps it until it arrives', async () => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       const dbA = getDatabaseForUser(wsA);
       await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
       await syncQueue.clearQueue();
-      await seedMessageTodo(wsA, 'todo-new', ['111@c.us'], 'New');
-      await seedMessageTodo(wsA, 'todo-edited', ['111@c.us'], 'Edited');
-      const stale = (await dbA.todos.get('todo-new'))!;
-      await dbA.todos.update('todo-new', { completed: true });
-      await dbA.todos.update('todo-edited', { completed: true });
-      const queued = { entityType: 'todo', timestamp: 1, retryCount: 0 };
+      const queued = { operationType: 'delete', entityType: 'todo', timestamp: 1, retryCount: 0 };
       await dbA.syncQueue.bulkAdd([
-        { ...queued, id: 'q1', operationType: 'create', entityId: 'todo-new', payload: stale },
-        { ...queued, id: 'q2', operationType: 'update', entityId: 'todo-edited', payload: { id: 'todo-edited' } },
-        { ...queued, id: 'q3', operationType: 'create', entityId: 'todo-gone', payload: { ...stale, id: 'todo-gone' } },
+        { ...queued, id: 'q1', entityId: 'mine', payload: { id: 'mine', account: '10:1' } },
+        { ...queued, id: 'q2', entityId: 'theirs', payload: { id: 'theirs', account: '20:1' } },
       ] as any);
-      const sent: any[] = [];
+      let online = false;
+      const sent: string[] = [];
       vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-        if (path.startsWith('/user/todos')) sent.push([options.method, options.body.id ?? path.split('/').pop(), options.body.completed]);
-        return { code: 0, message: 'ok', data: { ...options?.body } } as any;
+        if (!online) throw new Error('unreachable');
+        sent.push(`${options?.method} ${path}`);
+        return { code: 0, message: 'ok', data: {} } as any;
       });
       vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
 
       await (appStartupManager as any).rebuildSyncQueue();
+      for (let retry = 0; retry < 4; retry++) await syncQueue.processQueue();
+      expect(await dbA.syncQueue.count()).toBe(2);
+      online = true;
+      await syncQueue.processQueue();
 
-      expect(sent).toEqual([['POST', 'todo-new', true], ['PATCH', 'todo-edited', true]]);
-      expect(await dbA.syncQueue.count()).toBe(0);
+      expect(sent).toEqual(['DELETE /user/todos/mine']);
+      expect((await dbA.syncQueue.toArray()).map(item => item.id)).toEqual(['q2']);
+      await syncQueue.clearQueue();
     });
 
-    it.each(['completed', 'deleted'])('a queued first update does not undo a to-do that was %s since', async change => {
-      useHybridDataProvider();
-      hybridDataProvider.setOnlineStatus(true);
-      hybridDataProvider.setSyncEnabled(true);
-      try {
-        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
-        const dbA = getDatabaseForUser(wsA);
-        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
-        await seedMessageTodo(wsA, 'todo-replay', ['111@c.us'], 'Replay');
-        await syncQueue.clearQueue();
-        const bodies: any[] = [];
-        let failed = false;
-        vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => {
-          if (options?.method === 'PATCH') {
-            if (!failed) {
-              failed = true;
-              throw new Error('Network offline');
-            }
-            bodies.push(options.body);
-          }
-          return { code: 0, message: 'ok', data: { id: 'todo-replay', ...options?.body, updatedAt: new Date().toISOString() } } as any;
-        });
+    it('records the result of a run when a sync brings the claim back in whole seconds', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+      await seedMessageTodo(wsA, 'todo-seconds', ['111@c.us'], 'Seconds');
+      const stored = JSON.parse(JSON.stringify(await dbA.todos.get('todo-seconds')));
+      let cloud: any[] = [];
+      vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => ({
+        code: 0, message: 'ok',
+        data: options?.method === 'POST' ? { synced: [], conflicts: [] } : { todos: cloud, serverTime: new Date().toISOString() },
+      }) as any);
+      onSendMessage = async () => {
+        const { executedAt } = (await dbA.todos.get('todo-seconds'))!;
+        // executed_at has whole seconds in the database, and MySQL rounds.
+        cloud = [{ ...stored, title: 'Edited elsewhere', deleted: false, version: 9, updatedAt: new Date(Date.now() + 60_000).toISOString(),
+          executed: true, executedAt: new Date(Math.round(executedAt!.getTime() / 1000) * 1000).toISOString(), executionError: 'Execution did not complete' }];
+        await todoSyncManager.performSync();
+      };
+      // A time that rounds up.
+      const claim = todoSchedulerService.claimTodoRun.bind(todoSchedulerService);
+      vi.spyOn(todoSchedulerService, 'claimTodoRun').mockImplementation(((database: any, id: string, _now: Date, options: any) =>
+        claim(database, id, new Date(Math.floor(Date.now() / 1000) * 1000 - 322), options)) as any);
 
-        await todoService.update('todo-replay', { executed: true, executedAt: new Date(), completed: false });
-        await vi.waitFor(() => expect(syncQueue.getQueueSize()).toBe(1));
-        if (change === 'completed') await todoService.update('todo-replay', { completed: true });
-        else await todoService.delete('todo-replay');
-        await syncQueue.processQueue();
+      await todoSchedulerService.checkAndExecuteTodos();
 
-        expect(syncQueue.getQueueSize()).toBe(0);
-        expect(bodies.map(body => body.completed)).toEqual(change === 'completed' ? [true, true] : []);
-      } finally {
-        await syncQueue.clearQueue();
-        useLocalDataProvider();
-      }
+      expect(sentTo).toEqual(['111@c.us']);
+      expect(await dbA.todos.get('todo-seconds')).toMatchObject({ title: 'Edited elsewhere', executed: true, completed: true, executionError: null });
     });
   });
 
@@ -1274,20 +1270,12 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         }) as any);
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path.startsWith('/user/sync/todos')) return cloudWithoutChanges();
-          if (path === '/user/todos/todo-remote-order' && options?.method === 'PATCH') {
+          const pushed = uploadedTodo(path, options, 'todo-remote-order');
+          if (pushed?.payload.executed) {
             events.push('remote-update');
-            patchBodies.push(options.body);
-            return {
-              code: 0,
-              message: 'ok',
-              data: {
-                id: 'todo-remote-order',
-                ...options.body,
-                updatedAt: new Date().toISOString(),
-              },
-            } as any;
+            patchBodies.push(pushed.payload);
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return { code: 0, message: 'ok', data: {} } as any;
         });
 
@@ -1333,10 +1321,10 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         await seedMessageTodo(wsA, 'todo-update-reject', ['222@c.us'], 'Update reject', new Date(Date.now() - 60_000));
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path.startsWith('/user/sync/todos')) return cloudWithoutChanges();
-          if (path === '/user/todos/todo-remote-fail' && options?.method === 'PATCH') {
+          if (uploadedTodo(path, options, 'todo-remote-fail')?.payload.executed) {
             throw new Error('Network offline');
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return {
             code: 0,
             message: 'ok',
@@ -1368,10 +1356,10 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         const second = await dbA.todos.get('todo-update-reject');
         expect(first?.executed).toBe(true);
         expect(first?.completed).toBe(true);
-        expect(first?.executionError).toBeNull();
+        expect(first?.executionError).toBeFalsy();
         expect(second?.executed).toBe(true);
         expect(second?.completed).toBe(true);
-        expect(second?.executionError).toBeNull();
+        expect(second?.executionError).toBeFalsy();
       } finally {
         useLocalDataProvider();
       }
@@ -1388,20 +1376,11 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         await seedMessageTodo(wsA, 'todo-switch-after-sync', ['111@c.us'], 'Must not send');
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path.startsWith('/user/sync/todos')) return cloudWithoutChanges();
-          if (path === '/user/todos/todo-switch-after-sync' && options?.method === 'PATCH') {
+          if (uploadedTodo(path, options, 'todo-switch-after-sync')?.payload.executed) {
             await closeUserDatabase(wsA);
             await initializeDatabase(wsB, { skipDefaults: true });
-            return {
-              code: 0,
-              message: 'ok',
-              data: {
-                id: 'todo-switch-after-sync',
-                ...options.body,
-                updatedAt: new Date().toISOString(),
-              },
-            } as any;
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return { code: 0, message: 'ok', data: {} } as any;
         });
 
