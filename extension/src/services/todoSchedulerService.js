@@ -5,6 +5,21 @@ import { workflowService } from './workflowService';
 import whatsappService from './whatsapp';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
+import { captureWorkflowSession } from './bulkDispatchSession';
+import { getCurrentDatabase } from '../utils/database';
+import {
+  isWorkflowPlanUnknownResult,
+  WorkflowPlanUnknownError,
+} from '../pages/Workflows/utils/workflowAccess';
+
+const captureOriginalDatabase = () => {
+  try {
+    const db = getCurrentDatabase();
+    return typeof db?.isOpen === 'function' ? db : null;
+  } catch {
+    return null;
+  }
+};
 
 class TodoSchedulerService {
   constructor() {
@@ -16,6 +31,7 @@ class TodoSchedulerService {
     this.templatesCache = null;
     this.workflowsCache = null;
     this.cacheExpiry = null;
+    this.cacheSession = null;
     this.cacheDuration = 5 * 60 * 1000; // 5 minutes
   }
 
@@ -53,6 +69,10 @@ class TodoSchedulerService {
       this.intervalId = null;
     }
     this.isRunning = false;
+    this.templatesCache = null;
+    this.workflowsCache = null;
+    this.cacheExpiry = null;
+    this.cacheSession = null;
     debugLogger.log('[TodoScheduler] Stopped scheduler');
   }
 
@@ -60,13 +80,18 @@ class TodoSchedulerService {
    * Check if cache is valid
    */
   isCacheValid() {
-    return this.cacheExpiry && Date.now() < this.cacheExpiry;
+    return Boolean(
+      this.cacheExpiry &&
+      Date.now() < this.cacheExpiry &&
+      (!this.cacheSession || this.cacheSession.current())
+    );
   }
 
   /**
    * Refresh templates and workflows cache
    */
   async refreshCache() {
+    const session = captureWorkflowSession();
     try {
       debugLogger.log('[TodoScheduler] Refreshing templates and workflows cache');
 
@@ -85,10 +110,18 @@ class TodoSchedulerService {
 
       // Get workflows from actions
       const workflows = await hybridDataProvider.actions.list();
+      if (!session.current()) {
+        this.templatesCache = null;
+        this.workflowsCache = null;
+        this.cacheExpiry = null;
+        this.cacheSession = null;
+        return;
+      }
 
       this.templatesCache = templates || [];
       this.workflowsCache = workflows || [];
       this.cacheExpiry = Date.now() + this.cacheDuration;
+      this.cacheSession = session;
 
       debugLogger.log(`[TodoScheduler] Cached ${this.templatesCache.length} templates and ${this.workflowsCache.length} workflows`);
     } catch (error) {
@@ -136,12 +169,19 @@ class TodoSchedulerService {
    * Check for due todos and execute them
    */
   async checkAndExecuteTodos() {
+    const session = captureWorkflowSession();
     try {
       // Refresh cache to ensure we have latest templates and workflows
       await this.refreshCache();
+      if (!session.current()) {
+        return;
+      }
 
       const now = new Date();
       const todos = await todoService.list();
+      if (!session.current()) {
+        return;
+      }
 
       // Find todos that:
       // 1. Have autoExecute enabled
@@ -163,9 +203,33 @@ class TodoSchedulerService {
 
       debugLogger.log(`[TodoScheduler] Found ${dueTodos.length} todos to execute`);
 
-      // Execute each due todo
+      let planUnknown = false;
+
+      // Execute each due todo, stopping if the session or workspace changes.
       for (const todo of dueTodos) {
-        await this.executeTodo(todo);
+        if (!session.current()) {
+          break;
+        }
+        if (planUnknown && todo.executionConfig?.type === 'workflow' && todo.executionConfig.workflowId) {
+          const workflow = await this.getWorkflow(todo.executionConfig.workflowId);
+          if (!session.current()) {
+            break;
+          }
+          if (workflow && !workflow.isDefault) {
+            continue;
+          }
+        }
+        const outcome = await this.executeTodo(todo, session);
+        if (outcome === 'plan-unknown') {
+          planUnknown = true;
+          if (!session.current()) {
+            break;
+          }
+          continue;
+        }
+        if (!outcome || !session.current()) {
+          break;
+        }
       }
     } catch (error) {
       debugLogger.error('[TodoScheduler] Error checking todos:', error);
@@ -173,9 +237,26 @@ class TodoSchedulerService {
   }
 
   /**
+   * Persist execution state directly to the workspace DB captured before the run.
+   */
+  async updateTodoInOriginalDb(originalDb, todoId, updateData) {
+    if (!originalDb || !originalDb.isOpen()) return;
+    try {
+      await originalDb.todos.update(todoId, updateData);
+    } catch (err) {
+      debugLogger.error(`[TodoScheduler] Failed to update todo ${todoId} in original DB:`, err);
+    }
+  }
+
+  /**
    * Execute a single todo
    */
-  async executeTodo(todo) {
+  async executeTodo(todo, existingSession = null) {
+    const session = existingSession || captureWorkflowSession();
+    if (!session.current()) {
+      return false;
+    }
+    const originalDb = captureOriginalDatabase();
     let executionSuccess = false;
     let errorMessage = '';
 
@@ -200,6 +281,10 @@ class TodoSchedulerService {
           throw new Error(`Unknown execution type: ${executionConfig.type}`);
         }
       } catch (execError) {
+        if (execError instanceof WorkflowPlanUnknownError) {
+          debugLogger.log(`[TodoScheduler] Plan could not be checked for todo "${todo.title}"; keeping todo pending for next check`);
+          return session.current() ? 'plan-unknown' : false;
+        }
         errorMessage = execError.message || execError.toString();
         debugLogger.error(`[TodoScheduler] Execution failed for todo "${todo.title}":`, execError);
         executionSuccess = false;
@@ -211,29 +296,40 @@ class TodoSchedulerService {
         executedAt: new Date(),
       };
 
-      // If execution was successful, also mark as completed
-      if (executionSuccess) {
+      // If execution was successful and the session is still current, also mark as completed
+      if (executionSuccess && session.current()) {
         updateData.completed = true;
         updateData.executionError = null; // Clear any previous errors
 
         debugLogger.log(`[TodoScheduler] Successfully executed todo: ${todo.title}`);
       } else {
-        // Keep execution error for failed executions
-        updateData.executionError = errorMessage;
-        debugLogger.warn(`[TodoScheduler] Todo execution failed: ${todo.title}`, { error: errorMessage });
+        // Keep execution error for failed or stopped executions; never mark as completed
+        updateData.executionError = errorMessage || 'Workflow run did not complete';
+        debugLogger.warn(`[TodoScheduler] Todo execution failed: ${todo.title}`, { error: updateData.executionError });
       }
 
-      await todoService.update(todo.id, updateData);
+      if (session.current()) {
+        await todoService.update(todo.id, updateData);
+        return true;
+      }
+      await this.updateTodoInOriginalDb(originalDb, todo.id, updateData);
+      return false;
 
     } catch (error) {
       debugLogger.error(`[TodoScheduler] Error in executeTodo for "${todo.title}":`, error);
 
       // Mark todo as executed but failed (outer catch block for system errors)
-      await todoService.update(todo.id, {
+      const failureData = {
         executed: true,
         executedAt: new Date(),
         executionError: error.message || 'Unknown error'
-      });
+      };
+      if (session.current()) {
+        await todoService.update(todo.id, failureData);
+        return true;
+      }
+      await this.updateTodoInOriginalDb(originalDb, todo.id, failureData);
+      return false;
     }
   }
 
@@ -469,15 +565,25 @@ class TodoSchedulerService {
       contactIds: contactIds || [],
     };
 
-    // Execute workflow using workflowService
+    // executeWorkflow reports failures (including access refusals) as a non-zero code rather
+    // than throwing, so only code 0 counts as a successful run.
+    let result;
     try {
-      const result = await workflowService.executeWorkflow(executionConfig.workflowId, context);
-      debugLogger.log(`[TodoScheduler] Workflow executed successfully:`, result);
+      result = await workflowService.executeWorkflow(executionConfig.workflowId, context);
     } catch (error) {
       debugLogger.error(`[TodoScheduler] Workflow execution failed:`, error);
-      throw new Error(`Failed to execute workflow: ${error.message}`);
+      throw new Error(error?.message || 'Workflow run did not complete');
     }
 
+    if (isWorkflowPlanUnknownResult(result)) {
+      throw new WorkflowPlanUnknownError();
+    }
+
+    if (result?.code !== 0) {
+      throw new Error(result?.message || 'Workflow run did not complete');
+    }
+
+    debugLogger.log(`[TodoScheduler] Workflow executed successfully:`, result);
     debugLogger.log(`[TodoScheduler] Successfully executed workflow: ${workflow.name || workflow.id}`);
   }
 

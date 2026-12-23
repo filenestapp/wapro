@@ -16,8 +16,11 @@ import {
   flowIntegrationNeeds,
   flowUsesIntegration,
   getWorkflowAccess,
+  resetFlowAccessPrompts,
 } from '../../src/pages/Workflows/utils/workflowAccess';
-import { SUBSCRIPTION_STORAGE_KEY } from '../../src/services/billingService';
+import { authService } from '../../src/services/authService';
+import { websocketService } from '../../src/services/websocketService';
+import { translations } from '../../src/i18n/translations';
 import { workflowService } from '../../src/services/workflowService';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { webhookService } from '../../src/services/webhookService';
@@ -31,9 +34,11 @@ import whatsappService from '../../src/services/whatsapp';
 // `features` is the plan snapshot's feature map; null means no snapshot (signed out).
 const NO_INTEGRATIONS = { plugins_webhooks: false };
 const BUSINESS_FEATURES = { plugins_webhooks: true };
-const FREE = { pages: { ...defaultExtensionPages }, operations: { ...defaultExtensionOperations }, features: null };
+const SIGNED_OUT = null;
+const FREE = { plan: 'free', pages: { ...defaultExtensionPages }, operations: { ...defaultExtensionOperations }, features: null };
 // #122 delta for paid Pro and an active Pro trial: two pages and four operations, nothing else.
 const PRO = {
+  plan: 'pro',
   pages: { ...FREE.pages, workflow: true, 'message-forwarding': true, credentials: false, plugins: false },
   features: NO_INTEGRATIONS,
   operations: {
@@ -48,40 +53,102 @@ const PRO = {
     'plugins:delete': false,
   },
 };
-const PRO_TRIAL = { pages: { ...PRO.pages }, operations: { ...PRO.operations }, features: NO_INTEGRATIONS };
+const PRO_TRIAL = { plan: 'trial', pages: { ...PRO.pages }, operations: { ...PRO.operations }, features: NO_INTEGRATIONS };
 const allTrue = (map) => Object.fromEntries(Object.keys(map).map((key) => [key, true]));
-const BUSINESS = { pages: allTrue(FREE.pages), operations: allTrue(FREE.operations), features: BUSINESS_FEATURES };
+const BUSINESS = { plan: 'business', pages: allTrue(FREE.pages), operations: allTrue(FREE.operations), features: BUSINESS_FEATURES };
 // Business role: plugins allowed, saved keys page denied.
 const BUSINESS_NO_KEYS = {
+  plan: 'business',
   pages: { ...BUSINESS.pages, credentials: false },
   operations: { ...BUSINESS.operations, 'credentials:update': false },
   features: BUSINESS_FEATURES,
 };
 // Business role: saved keys allowed, plugin management denied.
 const BUSINESS_KEYS_NO_PLUGINS = {
+  plan: 'business',
   pages: { ...BUSINESS.pages, plugins: false },
   operations: { ...BUSINESS.operations, 'plugins:create': false, 'plugins:update': false, 'plugins:delete': false },
   features: BUSINESS_FEATURES,
 };
 // Business role: Flows only, neither management page.
 const BUSINESS_FLOWS_ONLY = {
+  plan: 'business',
   pages: { ...BUSINESS.pages, plugins: false, credentials: false },
   operations: { ...BUSINESS_KEYS_NO_PLUGINS.operations, 'credentials:update': false },
   features: BUSINESS_FEATURES,
 };
 // A Business role that may use keys but not add new ones.
-const BUSINESS_READ_KEYS = { pages: { ...BUSINESS.pages }, operations: { ...BUSINESS.operations, 'credentials:update': false }, features: BUSINESS_FEATURES };
+const BUSINESS_READ_KEYS = { plan: 'business', pages: { ...BUSINESS.pages }, operations: { ...BUSINESS.operations, 'credentials:update': false }, features: BUSINESS_FEATURES };
 // Management pages without the Business entitlement grant nothing.
-const PRO_WITH_PAGES = { pages: { ...PRO.pages, plugins: true, credentials: true }, operations: { ...PRO.operations, 'credentials:update': true }, features: NO_INTEGRATIONS };
+const PRO_WITH_PAGES = {
+  plan: 'pro',
+  pages: { ...PRO.pages, plugins: true, credentials: true },
+  operations: { ...PRO.operations, 'credentials:update': true },
+  features: NO_INTEGRATIONS,
+  snapshotPages: { ...PRO.pages, plugins: true, credentials: true },
+  snapshotOperations: { ...PRO.operations, 'credentials:update': true },
+};
+
+const SYNTHETIC_TENANT_ID = 10;
+const buildPlanSnapshot = (permissions) => {
+  const plan = permissions.plan || 'free';
+  const isFree = plan === 'free';
+  const isBusiness = plan === 'business';
+  const isTrial = plan === 'trial';
+  const basePages = isBusiness ? BUSINESS.pages : isFree ? FREE.pages : PRO.pages;
+  const baseOperations = isBusiness ? BUSINESS.operations : isFree ? FREE.operations : PRO.operations;
+  return {
+    tenantId: SYNTHETIC_TENANT_ID,
+    planCode: isFree ? 'free' : isBusiness ? 'business' : 'pro',
+    effectivePlanCode: isFree ? 'free' : isBusiness ? 'business' : 'pro',
+    planName: isBusiness ? 'Business' : isFree ? 'Free' : 'Pro',
+    status: isTrial ? 'trialing' : isFree ? 'expired' : 'active',
+    billingInterval: 'month',
+    seatLimit: isBusiness ? 3 : 1,
+    seatsUsed: 1,
+    aiCreditsLimit: isBusiness ? 10000 : isFree ? 50 : 2000,
+    aiCreditsUsed: 0,
+    aiCreditsRemaining: isBusiness ? 10000 : isFree ? 50 : 2000,
+    storageLimitMb: isBusiness ? 10240 : isFree ? 100 : 2048,
+    periodKey: '2026-12',
+    trialEndsAt: isTrial
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : isFree
+        ? '2026-12-01T00:00:00Z'
+        : null,
+    cancelAtPeriodEnd: false,
+    hasStripeCustomer: !isFree && !isTrial,
+    features: isBusiness ? BUSINESS_FEATURES : NO_INTEGRATIONS,
+    pages: { ...(permissions.snapshotPages || basePages) },
+    operations: { ...(permissions.snapshotOperations || baseOperations) },
+  };
+};
 
 const setPlan = (permissions) => {
-  if (permissions.features) {
-    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify({ effectivePlanCode: 'synthetic', features: permissions.features }));
-  } else {
-    localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
+  if (!permissions) {
+    authService.logout();
+    return;
   }
-  window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: {} }));
-  window.dispatchEvent(new CustomEvent('auth:permissions-updated', { detail: { pages: permissions.pages, operations: permissions.operations } }));
+  authService._applyAuthenticatedSession({
+    user: {
+      id: 1,
+      externalId: '1@c.us',
+      email: 'user1@example.com',
+      displayName: 'Synthetic user',
+      phone: '650000001',
+      locale: 'en',
+      role: 'member',
+    },
+    tenant: { id: SYNTHETIC_TENANT_ID, code: 'tenant-10', name: 'Synthetic workspace' },
+    token: 'synthetic-jwt-token',
+    refreshToken: 'synthetic-refresh-token',
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    permissions: {
+      pages: { ...permissions.pages },
+      operations: { ...permissions.operations },
+    },
+    subscription: buildPlanSnapshot(permissions),
+  });
 };
 const publish = (permissions) => act(() => setPlan(permissions));
 
@@ -168,6 +235,9 @@ let sendMessage;
 
 beforeEach(() => {
   localStorage.clear();
+  resetFlowAccessPrompts();
+  vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined);
+  vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
   callWebhook = vi.spyOn(webhookService, 'callWebhook').mockResolvedValue({ code: 0, message: 'ok', data: null });
   getCredentialAuth = vi.spyOn(credentialService, 'getCredentialAuth').mockResolvedValue({ headers: {} });
   getAllCredentials = vi.spyOn(credentialService, 'getAllCredentials').mockResolvedValue([{ id: 'cred-1', name: 'Synthetic key' }]);
@@ -177,7 +247,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  publish(FREE);
+  publish(SIGNED_OUT);
+  authService.cleanup();
+  resetFlowAccessPrompts();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -232,31 +304,32 @@ describe('workflow access helper', () => {
 
 describe('flow execution boundary', () => {
   it.each([
-    ['paid Pro', PRO],
-    ['Pro trial', PRO_TRIAL],
-    ['Free after expiry', FREE],
-    ['Pro with management pages but no entitlement', PRO_WITH_PAGES],
-    ['Business role without keys (flow has a saved key)', BUSINESS_NO_KEYS],
-    ['Business Flows-only role (flow has a saved key)', BUSINESS_FLOWS_ONLY],
-  ])('%s: a saved web address flow with a key is refused with no request and no key read', async (_label, permissions) => {
+    ['paid Pro', PRO, WORKFLOW_INTEGRATION_DENIED],
+    ['Pro trial', PRO_TRIAL, WORKFLOW_INTEGRATION_DENIED],
+    ['Free after expiry', FREE, translations.en.flowPlanUpgradeRequired],
+    ['Pro with management pages but no entitlement', PRO_WITH_PAGES, WORKFLOW_INTEGRATION_DENIED],
+    ['Business role without keys (flow has a saved key)', BUSINESS_NO_KEYS, WORKFLOW_INTEGRATION_DENIED],
+    ['Business Flows-only role (flow has a saved key)', BUSINESS_FLOWS_ONLY, WORKFLOW_INTEGRATION_DENIED],
+  ])('%s: a saved web address flow with a key is refused with no request and no key read', async (_label, permissions, expectedMessage) => {
     publish(permissions);
     const result = await workflowService.executeWorkflow('flow-webhook', { chatId: '' });
     expect(result.code).toBe(-1);
-    expect(result.message).toBe(WORKFLOW_INTEGRATION_DENIED);
+    expect(result.message).toBe(expectedMessage);
     expect(callWebhook).not.toHaveBeenCalled();
     expect(getCredentialAuth).not.toHaveBeenCalled();
     expect(getAllCredentials).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['paid Pro', PRO],
-    ['Pro trial', PRO_TRIAL],
-    ['Free after expiry', FREE],
-    ['Pro with management pages but no entitlement', PRO_WITH_PAGES],
-  ])('%s: a plain web address flow is refused too', async (_label, permissions) => {
+    ['paid Pro', PRO, WORKFLOW_INTEGRATION_DENIED],
+    ['Pro trial', PRO_TRIAL, WORKFLOW_INTEGRATION_DENIED],
+    ['Free after expiry', FREE, translations.en.flowPlanUpgradeRequired],
+    ['Pro with management pages but no entitlement', PRO_WITH_PAGES, WORKFLOW_INTEGRATION_DENIED],
+  ])('%s: a plain web address flow is refused too', async (_label, permissions, expectedMessage) => {
     publish(permissions);
     const result = await workflowService.executeWorkflow('flow-plain-webhook', { chatId: '' });
-    expect(result.message).toBe(WORKFLOW_INTEGRATION_DENIED);
+    expect(result.code).toBe(-1);
+    expect(result.message).toBe(expectedMessage);
     expect(callWebhook).not.toHaveBeenCalled();
   });
 
@@ -326,7 +399,7 @@ describe('flow execution boundary', () => {
 
   it('sign-out stops scheduled web address flows and records the refusal as a failed run', async () => {
     publish(BUSINESS);
-    publish(FREE);
+    publish(SIGNED_OUT);
     const scheduled = { ...plainWebhookFlow, action: JSON.stringify({ ...JSON.parse(plainWebhookFlow.action), schedule: { enabled: true, intervalMinutes: 5 } }) };
     FLOWS[scheduled.id] = scheduled;
     const update = vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue(undefined);
@@ -339,7 +412,7 @@ describe('flow execution boundary', () => {
     expect(getCredentialAuth).not.toHaveBeenCalled();
     const { schedule } = JSON.parse(update.mock.calls[0][1].action);
     expect(schedule.failureCount).toBe(1);
-    expect(schedule.lastError).toBe(WORKFLOW_INTEGRATION_DENIED);
+    expect(schedule.lastError).toBe(translations.en.authRequiredFlows);
   });
 });
 

@@ -9,11 +9,19 @@
 // credentials page alone never grants webhooks without the entitlement. Anything unclear is denied.
 import { useEffect, useMemo, useState } from 'react';
 import { authService } from '../../../services/authService';
-import { getCachedSubscriptionSnapshot } from '../../../services/billingService';
+import {
+  getCachedSubscriptionSnapshot,
+  getValidOfflineEntitlementLease,
+  rereadPlan,
+} from '../../../services/billingService';
+import { openSignInPrompt } from '../../../services/auth/signInPrompt';
+import { t } from '../../../utils/translation';
 import { WORKFLOW_NODE_TYPES } from './workflowGraph';
 
 export const WORKFLOW_INTEGRATION_DENIED = 'WORKFLOW_INTEGRATION_ACCESS_DENIED';
 export const WORKFLOW_INTEGRATION_FEATURE = 'plugins_webhooks';
+export const WORKFLOW_PLAN_UNKNOWN = 'WORKFLOW_PLAN_UNKNOWN';
+export const WORKFLOW_PLAN_UNKNOWN_CODE = -2;
 
 export const getWorkflowAccess = (pages, operations, features) => {
   const webhooks = features?.[WORKFLOW_INTEGRATION_FEATURE] === true && pages?.workflow === true;
@@ -147,4 +155,192 @@ export const assertWorkflowIntegrationAccess = (config) => {
   if (!accessAllows(getCurrentWorkflowAccess(), { webhooks: true, credentials: hasSecret(config) })) {
     throw new WorkflowIntegrationAccessError();
   }
+};
+
+// Track which refusal causes have already shown a prompt in this panel session.
+const promptedFlowAccessCauses = new Set();
+
+export const resetFlowAccessPrompts = () => {
+  promptedFlowAccessCauses.clear();
+};
+
+export const flowPlanDeniedMessage = (reason) => {
+  if (reason === 'signIn') return t('authRequiredFlows');
+  if (reason === 'verify') return t('accessVerify');
+  return t('flowPlanUpgradeRequired');
+};
+
+/**
+ * Shows the sign-in, email verification, or upgrade prompt for a refused Flow run,
+ * at most once per panel session and cause.
+ */
+export const notifyFlowPlanDenied = (reason) => {
+  if (!reason || promptedFlowAccessCauses.has(reason)) return false;
+  promptedFlowAccessCauses.add(reason);
+  if (typeof window === 'undefined') return true;
+  if (reason === 'signIn') {
+    openSignInPrompt('authRequiredFlows');
+  } else if (reason === 'verify') {
+    window.dispatchEvent(new CustomEvent('billing:open-account-email'));
+  } else {
+    window.dispatchEvent(new CustomEvent('billing:open-upgrade', {
+      detail: {
+        code: 'UPGRADE_REQUIRED',
+        feature: 'workflow',
+        message: flowPlanDeniedMessage('upgrade'),
+      },
+    }));
+  }
+  return true;
+};
+
+export const flowPlanUnknownMessage = () => t('flowPlanCheckUnavailable');
+
+export const isWorkflowPlanUnknownResult = (result) => Boolean(
+  result && (result.code === WORKFLOW_PLAN_UNKNOWN_CODE || result.data?.code === WORKFLOW_PLAN_UNKNOWN)
+);
+
+export class WorkflowPlanUnknownError extends Error {
+  constructor() {
+    super(flowPlanUnknownMessage());
+    this.name = 'WorkflowPlanUnknownError';
+    this.code = WORKFLOW_PLAN_UNKNOWN;
+  }
+}
+
+export class WorkflowPlanAccessError extends Error {
+  constructor(reason) {
+    super(flowPlanDeniedMessage(reason));
+    this.name = 'WorkflowPlanAccessError';
+    this.reason = reason;
+    this.code = reason === 'signIn'
+      ? 'SIGN_IN_REQUIRED'
+      : reason === 'verify'
+        ? 'EMAIL_VERIFICATION_REQUIRED'
+        : 'UPGRADE_REQUIRED';
+  }
+}
+
+/**
+ * Decides from the current auth session, cached plan snapshot, and offline entitlement lease
+ * whether Flows are allowed by the account and plan, separate from role grants.
+ *
+ * Returns:
+ * - { status: 'allowed' }
+ * - { status: 'unknown' } (signed in, plan not loaded yet for this workspace or stale)
+ * - { status: 'denied', reason: 'signIn' | 'upgrade' | 'verify' }
+ */
+export const getFlowPlanDecision = (nowMs = Date.now()) => {
+  if (!authService.isAuthenticated()) {
+    return { status: 'denied', reason: 'signIn' };
+  }
+
+  let state = null;
+  try {
+    state = authService.getState();
+  } catch {
+    state = null;
+  }
+
+  const tenantId = state?.userAuth?.tenant?.id;
+  const userId = state?.userAuth?.user?.id || state?.userId;
+
+  let snapshot = null;
+  try {
+    snapshot = getCachedSubscriptionSnapshot();
+  } catch {
+    snapshot = null;
+  }
+
+  if (!snapshot) {
+    return { status: 'unknown' };
+  }
+
+  if (snapshot.verificationOnly) {
+    const scope = tenantId && userId ? `${tenantId}:${userId}` : undefined;
+    if (snapshot.verificationScope && scope && snapshot.verificationScope !== scope) {
+      return { status: 'unknown' };
+    }
+    return snapshot.emailVerificationRequired
+      ? { status: 'denied', reason: 'verify' }
+      : { status: 'unknown' };
+  }
+
+  if (!tenantId || !('tenantId' in snapshot) || snapshot.tenantId !== tenantId) {
+    return { status: 'unknown' };
+  }
+
+  if (snapshot.emailVerificationRequired === true) {
+    return { status: 'denied', reason: 'verify' };
+  }
+
+  if (snapshot.pages?.workflow === false || snapshot.effectivePlanCode === 'free') {
+    if (snapshot.effectivePlanCode === 'pro' || snapshot.effectivePlanCode === 'business') {
+      return { status: 'unknown' };
+    }
+    return { status: 'denied', reason: 'upgrade' };
+  }
+
+  const trialEndsAtMs = snapshot.trialEndsAt ? Date.parse(snapshot.trialEndsAt) : NaN;
+  const hasExpiredTrial = snapshot.status === 'trialing'
+    && snapshot.effectivePlanCode !== 'free'
+    && Number.isFinite(trialEndsAtMs)
+    && trialEndsAtMs <= nowMs;
+  if (hasExpiredTrial) {
+    return { status: 'unknown' };
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  let lease = null;
+  try {
+    lease = getValidOfflineEntitlementLease(nowSec);
+  } catch {
+    lease = null;
+  }
+
+  if (lease) {
+    return lease.permissions?.pages?.workflow === true
+      ? { status: 'allowed' }
+      : { status: 'denied', reason: 'upgrade' };
+  }
+
+  const hasExpiredLease = (typeof snapshot.entitlementExpiresAt === 'number'
+    && snapshot.entitlementExpiresAt <= nowSec)
+    || Boolean(snapshot.entitlementToken);
+
+  if (hasExpiredLease || state?.isOnline === false) {
+    return { status: 'unknown' };
+  }
+
+  if (snapshot.pages?.workflow === true) {
+    return { status: 'allowed' };
+  }
+
+  return { status: 'unknown' };
+};
+
+/**
+ * Checks whether the current account and plan allow running a saved Flow.
+ * If the plan snapshot has not loaded yet (or its trial/lease date has passed), waits once
+ * via rereadPlan(). If the plan is still unknown, throws WorkflowPlanUnknownError without
+ * running or prompting so callers can try again later.
+ *
+ * @param {{ assertCurrent?: () => void }} [session]
+ */
+export const ensureFlowPlanAccess = async (session) => {
+  let decision = getFlowPlanDecision();
+  if (decision.status === 'unknown') {
+    await rereadPlan();
+    session?.assertCurrent?.();
+    decision = getFlowPlanDecision();
+  }
+  if (decision.status === 'unknown') {
+    throw new WorkflowPlanUnknownError();
+  }
+  if (decision.status === 'denied') {
+    notifyFlowPlanDenied(decision.reason);
+    throw new WorkflowPlanAccessError(decision.reason);
+  }
+  session?.assertCurrent?.();
+  promptedFlowAccessCauses.clear();
 };
