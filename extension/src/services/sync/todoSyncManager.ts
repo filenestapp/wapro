@@ -1,7 +1,7 @@
 import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
-import { apiClient, APIError } from '../apiClient';
+import { apiClient } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
@@ -28,20 +28,6 @@ export function currentAccount(): string {
 
 /** To-dos in the cloud stay with the user, also in another workspace. */
 export const currentUser = (): string => String(authService.getState().userId ?? 0);
-
-/** Over WebSocket, apiClient returns the body of an error answer instead of throwing. */
-function assertAccepted(response: { code: number } | undefined) {
-  if (!response || response.code === 0) return;
-  const { code, message, data, feature, remaining, limit }: Record<string, any> = response;
-  const status = typeof code === 'number' ? code
-    : code === 'UPGRADE_REQUIRED' ? 402
-    : code === 'EMAIL_VERIFICATION_REQUIRED' ? 403 : 0;
-  const error = new APIError(message || 'The cloud refused the to-do request', status, code ?? 0,
-    { ...(data && typeof data === 'object' ? data : {}), feature, remaining, limit }, false);
-  // The paywall, as after an answer over HTTP.
-  error.dispatchErrorEvent({ includeApiError: false });
-  throw error;
-}
 
 /** What a sync, upload or deletion started with. It ends after a switch, so to-dos never reach another workspace or account. */
 interface Context {
@@ -300,12 +286,10 @@ class TodoSyncManager {
     });
     const timer = setTimeout(stop, REQUEST_LIMIT_MS);
     try {
-      const response = await Promise.race([
+      return await Promise.race([
         apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: true }),
         stopped,
       ]);
-      assertAccepted(response);
-      return response;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);

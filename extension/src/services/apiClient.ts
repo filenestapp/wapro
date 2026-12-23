@@ -177,6 +177,37 @@ export class APIError extends Error {
   }
 }
 
+/** The HTTP status of the codes that are names. An answer over WebSocket does not carry it. */
+const CODE_STATUS: Record<string, number> = {
+  UPGRADE_REQUIRED: 402,
+  SEAT_LIMIT_REACHED: 402,
+  [EMAIL_VERIFICATION_REQUIRED]: 403,
+  AI_QUOTA_EXCEEDED: 429,
+};
+
+/** The error for an answer whose code is not 0, the same for every transport. */
+function errorFromAnswer(answer: Partial<ServerErrorResponse>, httpStatus?: number): APIError {
+  const { code, message, data } = answer;
+  const isStatus = typeof code === 'number' && code >= 100 && code < 600;
+  const status = httpStatus ?? (isStatus ? code : CODE_STATUS[String(code)] ?? 500);
+  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'retryAfterSeconds'] as const)
+    .filter(key => answer[key] !== undefined).map(key => [key, answer[key]]));
+  return new APIError(message || 'Request failed', status, code || status,
+    { ...(typeof data === 'object' && data !== null ? data : { rawData: data }), ...extra }, false);
+}
+
+/** The code of a write that may or may not have reached the server. */
+export const UNKNOWN_OUTCOME = -3;
+
+/**
+ * Whether a second identical request changes nothing more: reads, writes that set or delete one
+ * record, sync pushes, which the server compares with what it has, and WhatsApp events. Other POST requests can
+ * create, send or charge again.
+ */
+function isRepeatable(method: string, path: string): boolean {
+  return method !== 'POST' || /^\/(user\/)?sync\/|^\/events\/|^\/auth\/refresh-token$/.test(sanitizeApiPath(path));
+}
+
 /** The texts of AIErrorMessage in server/internal/services/ai_error.go. */
 const AI_ERROR_TEXTS = [
   'AI request timed out',
@@ -365,40 +396,16 @@ class APIClient {
   async request<TResponse, TBody = unknown>(path: string, options: RequestOptions<TBody> = {}): Promise<ApiResponse<TResponse>> {
     this.requireAccountForAi(path);
 
-    let recoveryAttempted = false;
     let errorToThrow: unknown;
 
     try {
-      const response = await this.requestOnce<TResponse, TBody>(path, options);
-      if (!this.isUnauthorizedResponse(response) || !this.canReauthenticate(path)) {
-        return response;
-      }
-
-      recoveryAttempted = true;
-      if (await this.reauthenticate()) {
-        const retriedResponse = await this.requestOnce<TResponse, TBody>(path, options);
-        if (!this.isUnauthorizedResponse(retriedResponse)) {
-          return retriedResponse;
-        }
-        errorToThrow = this.createUnauthorizedError(retriedResponse);
-      } else {
-        errorToThrow = this.createUnauthorizedError(response);
-      }
+      return await this.requestOnce<TResponse, TBody>(path, options);
     } catch (error) {
       errorToThrow = error;
-      if (
-        !recoveryAttempted &&
-        this.canReauthenticate(path) &&
-        this.isUnauthorizedError(error)
-      ) {
-        recoveryAttempted = true;
+      if (this.canReauthenticate(path) && this.isUnauthorizedError(error)) {
         if (await this.reauthenticate()) {
           try {
-            const retriedResponse = await this.requestOnce<TResponse, TBody>(path, options);
-            if (!this.isUnauthorizedResponse(retriedResponse)) {
-              return retriedResponse;
-            }
-            errorToThrow = this.createUnauthorizedError(retriedResponse);
+            return await this.requestOnce<TResponse, TBody>(path, options);
           } catch (retryError) {
             errorToThrow = retryError;
           }
@@ -442,10 +449,10 @@ class APIClient {
     // Try WebSocket first if connected (unless skipped)
     if (!options.skipWebSocket && '/upload' !== path && websocketService.isConnected()) {
       try {
-        const wsResponse = await this._requestViaWebSocket<TResponse, TBody>(path, options);
-        notifyIfEmailVerificationRequired(wsResponse?.code);
-        return wsResponse;
+        return await this._requestViaWebSocket<TResponse, TBody>(path, options);
       } catch (wsError) {
+        // The server answered.
+        if (wsError instanceof APIError) throw wsError;
         // The caller gave up, so do not send it again with HTTP.
         if (options.signal?.aborted) throw wsError;
         const isReconnecting = (wsError as any).code === 'WEBSOCKET_RECONNECTING';
@@ -464,23 +471,13 @@ class APIClient {
             reason: getSafeErrorDetails(wsError),
           });
 
-          // Check if error message is an ApiResponse in JSON format
-          try {
-            if (errorMessage && typeof errorMessage === 'string') {
-              const parsedResponse = JSON.parse(errorMessage);
-              if (parsedResponse && typeof parsedResponse === 'object' && 'code' in parsedResponse) {
-                debugLogger.log('[API] WebSocket returned an API response without HTTP fallback', {
-                  code: parsedResponse.code,
-                });
-                notifyIfEmailVerificationRequired(parsedResponse.code);
-                return parsedResponse as ApiResponse<TResponse>;
-              }
-            }
-          } catch (parseError) {
-            // Not a valid JSON response, continue to HTTP fallback
-          }
         } else {
           debugLogger.warn('[API] WebSocket reconnecting; retrying request with HTTP');
+        }
+        const method = options.method ?? 'GET';
+        if (!(wsError as any).notSent && !isRepeatable(method, path)) {
+          throw new APIError('The connection was interrupted. The request may have been completed.', 0,
+            UNKNOWN_OUTCOME, { type: 'UNKNOWN_OUTCOME' }, false);
         }
         // Fall through to HTTP request
       }
@@ -505,10 +502,6 @@ class APIClient {
     return !/\/auth\/(identify|bind-whatsapp|refresh-token)$/.test(endpoint) && !isPublicAuthPath(path);
   }
 
-  private isUnauthorizedResponse(response: ApiResponse<unknown>): boolean {
-    return response?.code === 401;
-  }
-
   private isUnauthorizedError(error: unknown): boolean {
     if (error instanceof APIError) {
       return error.status === 401 || error.code === 401 || /\b401\b|invalidtoken/i.test(error.message);
@@ -516,16 +509,6 @@ class APIClient {
     const status = (error as any)?.status;
     const code = (error as any)?.code;
     return status === 401 || code === 401;
-  }
-
-  private createUnauthorizedError(response: ApiResponse<unknown>): APIError {
-    return new APIError(
-      response.message || 'Authentication token was rejected.',
-      401,
-      response.code || 401,
-      response.data,
-      false
-    );
   }
 
   private async reauthenticateWithDetails(): Promise<AuthRecoveryResult> {
@@ -640,24 +623,30 @@ class APIClient {
     };
     try {
       const response = await websocketService.request<any>(action, params, undefined, timeout, metadata);
-      if (!response.success) {
-        throw new APIError(
-          response.error || 'WebSocket request failed',
-          0,
-          0,
-          response.data,
-          false
-        );
-      }
-
-      const responseData = response.data as ApiResponse<TResponse>;
+      // An answer without a body, such as 204.
+      const responseData: ApiResponse<TResponse> = response.data ?? { code: 0, data: undefined };
+      if (responseData.code !== 0) throw errorFromAnswer(responseData);
       this.logTraceSuccess(trace, { code: responseData?.code });
       if (!isPublicAuthPath(path)) this.sendMessgeToWindow(responseData);
       return responseData;
     } catch (error) {
-      this.logTraceFailure(trace, error);
-      throw error;
+      const failure = this.answeredError(error) ?? error;
+      this.logTraceFailure(trace, failure);
+      throw failure;
     }
+  }
+
+  /** The error of a refused WebSocket request, or null if the server did not answer it. */
+  private answeredError(error: unknown): APIError | null {
+    if (error instanceof APIError) return error;
+    const message = error instanceof Error ? error.message : '';
+    try {
+      const answer = JSON.parse(message);
+      if (answer && typeof answer === 'object') return errorFromAnswer({ message: answer.error, ...answer });
+    } catch {
+      // Not the body of an HTTP answer.
+    }
+    return (error as { answered?: boolean })?.answered ? errorFromAnswer({ message }) : null;
   }
 
   private sendMessgeToWindow(message: ApiResponse<any>) {
@@ -745,30 +734,10 @@ class APIClient {
       const isJson = contentType?.includes('application/json');
 
       if (!response.ok) {
-        let errorMessage = 'Request failed';
-        let errorCode: number | string = response.status;
-        let errorData: any = null;
-
-        if (isJson) {
-          try {
-            const errorPayload: ServerErrorResponse = await response.json();
-            errorMessage = errorPayload.message || errorMessage;
-            errorCode = errorPayload.code || errorCode;
-            errorData = {
-              ...(typeof errorPayload.data === 'object' && errorPayload.data !== null ? errorPayload.data : { rawData: errorPayload.data }),
-              ...(errorPayload.feature !== undefined ? { feature: errorPayload.feature } : {}),
-              ...(errorPayload.remaining !== undefined ? { remaining: errorPayload.remaining } : {}),
-              ...(errorPayload.limit !== undefined ? { limit: errorPayload.limit } : {}),
-              ...(errorPayload.retryAfterSeconds !== undefined ? { retryAfterSeconds: errorPayload.retryAfterSeconds } : {}),
-            };
-          } catch {
-            // If parsing JSON fails, use default message
-          }
-        } else {
-          errorMessage = await response.text();
-        }
-
-        throw new APIError(errorMessage, response.status, errorCode, errorData, false);
+        // Without a readable body, only the status is known.
+        const answer: Partial<ServerErrorResponse> | null = isJson ? await response.json().catch(() => null) : null;
+        if (answer) throw errorFromAnswer(answer, response.status);
+        throw new APIError(isJson ? 'Request failed' : await response.text(), response.status, response.status, null, false);
       }
 
       if (response.status === 204) {
@@ -779,7 +748,7 @@ class APIClient {
       if (isJson) {
         const serverResponse: ApiResponse<TResponse> = await response.json();
         if(serverResponse.code !== 0) {
-          throw new APIError(serverResponse.message || 'Request failed', serverResponse.code, serverResponse.code, serverResponse.data, false);
+          throw errorFromAnswer(serverResponse as Partial<ServerErrorResponse>);
         }
         this.logTraceSuccess(trace, {
           status: response.status,

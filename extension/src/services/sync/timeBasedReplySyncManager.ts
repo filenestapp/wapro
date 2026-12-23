@@ -258,7 +258,9 @@ class TimeBasedReplySyncManager {
 
           if (reply.id) {
             // 更新现有reply
-            await remoteDataProvider.timeBasedReplies.update(reply.id, payload);
+            const updated = await remoteDataProvider.timeBasedReplies.update(reply.id, payload);
+            // The cloud does not have it yet.
+            if (!updated) await remoteDataProvider.timeBasedReplies.create(payload);
             // await apiClient.request(`/user/sync/timebased-replies/${reply.id}`, {
             //   method: 'PUT',
             //   body: payload
