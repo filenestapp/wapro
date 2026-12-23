@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../../src/services/apiClient'
 import { authService } from '../../src/services/authService'
+import { billingService } from '../../src/services/billingService'
 import { websocketService } from '../../src/services/websocketService'
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 import { contactCache } from '../../src/utils/database/contactCache'
@@ -65,7 +66,7 @@ describe('the timed sync shows no error message and no upgrade window', () => {
   afterEach(() => { for (const name of names) window.removeEventListener(name, shown) })
 
   const now = new Date()
-  const row = { id: 'x1', name: 'One', title: 'One', content: 'One', status: 'draft', tag: 'one', enabled: true, version: 2, createdAt: now, updatedAt: now, timestamp: now }
+  const row = { id: 'x1', key: 'language', value: 'es', name: 'One', title: 'One', content: 'One', status: 'draft', tag: 'one', enabled: true, version: 2, createdAt: now, updatedAt: now, timestamp: now }
   const modules: Array<[string, { performSync(): Promise<{ status: string }> }, string]> = [
     ['contacts', contactSyncManager, 'contacts'], ['messages', messageSyncManager, 'messages'],
     ['knowledge', knowledgeSyncManager, 'knowledgeEntries'], ['actions', actionSyncManager, 'actions'],
@@ -73,28 +74,34 @@ describe('the timed sync shows no error message and no upgrade window', () => {
     ['AI reports', aiAnalysisReportSyncManager, 'aiAnalysisReports'], ['media', mediaSyncManager, 'media'],
     ['media tags', mediaSyncManager, 'mediaTags'], ['campaigns', campaignSyncManager, 'campaigns'],
     ['call logs', callLogSyncManager, 'callLogs'], ['plugins', pluginSyncManager, 'plugins'],
+    ['to-dos', todoSyncManager, 'todos'], ['time-based replies', timeBasedReplySyncManager as any, 'timeBasedReplies'],
+    ['settings', { performSync: () => syncUserSettings().then(() => ({ status: 'succeeded' }), () => ({ status: 'failed' })) }, 'settings'],
   ]
   it.each(modules.flatMap(([name, manager, table]) => [refusals[0], refusals[2]].map(body => [name, body.code, manager, table, body] as const)))(
-    '%s after %s', async (_name, _code, manager, table, body) => {
+    '%s after %s', async (_name, code, manager, table, body) => {
+      const status = table === 'todos' && code === 'UPGRADE_REQUIRED' ? 'skipped' : 'failed'
       const writes: string[] = []
       vi.mocked(globalThis.fetch).mockImplementation(async (_url, init) => {
         if (init?.method !== 'GET') writes.push('http')
         return new Response(JSON.stringify(body), { status: 402, headers: { 'content-type': 'application/json' } })
       })
+      // The server answers this for every plan.
+      vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
       // Nothing to upload, so the download is refused.
       answer = () => refuse(body)
-      expect((await manager.performSync()).status).toBe('failed')
+      expect((await manager.performSync()).status).toBe(status)
       // The upload is refused.
       await (db as any)[table].put(row)
       contactCache.invalidate()
       try {
         answer = action => {
           // Campaigns and media read something else first. The position is saved as a setting.
-          if (action.startsWith('GET') || action.includes('/user/settings')) return {}
+          if (action.startsWith('GET')) return { todos: [], serverTime: new Date().toISOString() }
+          if (action.includes('/user/settings') && table !== 'settings') return {}
           writes.push(action)
           return refuse(body)
         }
-        expect((await manager.performSync()).status).toBe('failed')
+        expect((await manager.performSync()).status).toBe(status)
       } finally {
         await (db as any)[table].clear()
         contactCache.invalidate()

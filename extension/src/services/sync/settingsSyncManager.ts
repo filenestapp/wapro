@@ -139,14 +139,14 @@ export function planSettingsSync(
  */
 export async function syncUserSettings(): Promise<SettingsSyncResult> {
   const [remoteSettings, localSettings] = await Promise.all([
-    remoteDataProvider.settings.list(),
+    remoteDataProvider.settings.list(false),
     dbUtils.getSettings(),
   ]);
   const plan = planSettingsSync(remoteSettings, localSettings);
 
   let uploaded = 0;
   for (const localSetting of plan.toUpload) {
-    const syncedSetting = await remoteDataProvider.settings.set(localSetting.key, localSetting.value);
+    const syncedSetting = await remoteDataProvider.settings.set(localSetting.key, localSetting.value, false);
     await dbUtils.bulkUpsertSettings([{
       key: syncedSetting.key,
       value: syncedSetting.value,

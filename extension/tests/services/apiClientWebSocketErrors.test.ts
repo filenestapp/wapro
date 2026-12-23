@@ -104,6 +104,13 @@ describe('a request without an answer', () => {
       expect(events['api:error']).toHaveLength(1)
     })
 
+  it('has the same rules for a method in lower case', async () => {
+    socket.mockRejectedValue(lost())
+    expect(await failure(apiClient.request('/proxy', { method: 'post' as any }))).toMatchObject({ code: UNKNOWN_OUTCOME })
+    expect(await apiClient.request('/user/todos/a', { method: 'delete' as any })).toMatchObject({ data: 'http' })
+    expect(http).toHaveBeenCalledTimes(1)
+  })
+
   it('takes 404 as deleted when a deletion is sent again, but not when it is sent once', async () => {
     http.mockImplementation(async () => json(404, { code: 404, message: 'Not found' }))
     socket.mockRejectedValue(lost())

@@ -3,6 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
+import { dbUtils } from '../../utils/database';
 import { localDataProvider } from './localProvider';
 import type {
   ContactDataProvider,
@@ -64,6 +65,20 @@ const cloud = {
   requestWithPagination: <TResponse, TBody = unknown>(path: string, options?: RequestOptions<TBody>) =>
     apiClient.requestWithPagination<TResponse, TBody>(path, quiet(options)),
 };
+
+/**
+ * For a creation whose first request may have been completed: the server would store the record
+ * twice. While it waited, the user can have changed or deleted the record, so it is read last.
+ */
+async function createIfMissing<T>(path: string, read: () => Promise<T | null | undefined>, create: (record: T) => Promise<unknown>): Promise<void> {
+  try {
+    await cloud.request(path);
+  } catch (error) {
+    if (!(error instanceof APIError && error.status === 404)) throw error;
+    const record = await read();
+    if (record) await create(record);
+  }
+}
 
 type RemoteContactResponse = Omit<DbContact, 'createdAt' | 'updatedAt'> & {
   createdAt?: string | null;
@@ -914,10 +929,11 @@ class RemoteCampaignProvider implements CampaignDataProvider {
   }
 }
 
+/** The timed sync passes `keepPaywallEvent = false`: only an action of the user opens the upgrade window. */
 class RemoteSettingsProvider implements SettingsDataProvider {
-  async list(): Promise<DbSetting[]> {
+  async list(keepPaywallEvent = true): Promise<DbSetting[]> {
     try {
-      const response = await cloud.request<{ settings: any[] }>('/user/settings');
+      const response = await cloud.request<{ settings: any[] }>('/user/settings', { keepPaywallEvent });
       return (response.data?.settings || []).map(setting => ({
         key: setting.key,
         value: setting.value,
@@ -949,11 +965,12 @@ class RemoteSettingsProvider implements SettingsDataProvider {
     }
   }
 
-  async set(key: string, value: any): Promise<DbSetting> {
+  async set(key: string, value: any, keepPaywallEvent = true): Promise<DbSetting> {
     try {
       const response = await cloud.request<{ setting: any }>(`/user/settings/${key}`, {
         method: 'PUT',
-        body: { value }
+        body: { value },
+        keepPaywallEvent
       });
 
       const setting = response.data?.setting;
@@ -1005,10 +1022,11 @@ class RemoteSettingsProvider implements SettingsDataProvider {
   }
 }
 
+/** `keepPaywallEvent` as in RemoteSettingsProvider. */
 class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
-  async list(): Promise<DbTimeBasedReply[]> {
+  async list(keepPaywallEvent = true): Promise<DbTimeBasedReply[]> {
     try {
-      const response = await cloud.request<{ replies: any[] }>('/user/timebased-replies');
+      const response = await cloud.request<{ replies: any[] }>('/user/timebased-replies', { keepPaywallEvent });
       return (response.data?.replies || []).map(reply => ({
         id: reply.id,
         name: reply.name,
@@ -1054,11 +1072,12 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     }
   }
 
-  async create(payload: TimeBasedReplyCreatePayload): Promise<DbTimeBasedReply> {
+  async create(payload: TimeBasedReplyCreatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply> {
     try {
       const response = await cloud.request<DbTimeBasedReply>('/user/timebased-replies', {
         method: 'POST',
-        body: payload
+        body: payload,
+        keepPaywallEvent
       });
 
       const reply = response.data;
@@ -1084,11 +1103,12 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     }
   }
 
-  async update(id: string, payload: TimeBasedReplyUpdatePayload): Promise<DbTimeBasedReply | null> {
+  async update(id: string, payload: TimeBasedReplyUpdatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply | null> {
     try {
       const response = await cloud.request<DbTimeBasedReply>(`/user/timebased-replies/${id}`, {
         method: 'PATCH',
-        body: payload
+        body: payload,
+        keepPaywallEvent
       });
 
       const reply = response.data;
@@ -1271,17 +1291,10 @@ class RemoteActionProvider implements ActionDataProvider {
     }
   }
 
-  /**
-   * For a creation whose first request may have been completed: the server would store the action
-   * twice. `/user/sync/actions` also compares IDs, but refuses an action without a description.
-   */
-  async createOnce(payload: DbAction): Promise<void> {
-    try {
-      await cloud.request(`/user/actions/${encodeURIComponent(payload.id)}`);
-    } catch (error) {
-      if (!(error instanceof APIError && error.status === 404)) throw error;
-      await this.create(payload as ActionCreatePayload);
-    }
+  /** Send a new action that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/actions/${encodeURIComponent(id)}`, () => dbUtils.getAction(id),
+      action => this.create(action as ActionCreatePayload));
   }
 
   async update(id: string, payload: ActionUpdatePayload): Promise<DbAction | null> {
@@ -2088,6 +2101,12 @@ class RemotePluginProvider implements PluginDataProvider {
     return response.data!;
   }
 
+  /** Send a new plugin that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/plugins/${encodeURIComponent(id)}`, () => dbUtils.getPlugin(id),
+      plugin => this.create(plugin));
+  }
+
   async update(id: string, payload: PluginUpdatePayload): Promise<DbPlugin | null> {
     try {
       const response = await cloud.request<DbPlugin>(`/user/plugins/${id}`, {
@@ -2104,7 +2123,12 @@ class RemotePluginProvider implements PluginDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await cloud.request(`/user/plugins/${id}`, { method: 'DELETE' });
+    try {
+      await cloud.request(`/user/plugins/${id}`, { method: 'DELETE' });
+    } catch (error) {
+      // Never uploaded, or already deleted.
+      if (!(error instanceof APIError && error.status === 404)) throw error;
+    }
   }
 
   async toggle(id: string, enabled: boolean): Promise<DbPlugin> {

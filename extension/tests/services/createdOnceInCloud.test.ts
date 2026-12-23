@@ -17,17 +17,12 @@ function answer(action: string, body: any): any {
   const [method, path] = action.split(':')
   const [, , kind, id] = path.split('?')[0].split('/')
   sent.push(`${method} ${path}`)
-  if (kind === 'sync') {
-    for (const item of body.plugins) {
-      if (!item.icon || !item.scope || !item.position || Number.isNaN(Date.parse(item.updatedAt))) refuse(400)
-      const row = rows.find(row => row.id === item.id)
-      if (!row) rows.push(item)
-      else if (item.version > row.version) Object.assign(row, item)
-    }
-    return { synced: [], conflicts: [] }
-  }
+  if (kind === 'sync') refuse(500)
   if (method === 'POST') { rows.push({ version: 1, ...body }); return body }
-  return rows.find(row => row.id === id) ?? refuse(404)
+  const row = rows.find(row => row.id === id) ?? refuse(404)
+  if (method === 'PATCH') Object.assign(row, body)
+  if (method === 'DELETE') row.deleted = true
+  return row
 }
 
 beforeEach(async () => {
@@ -64,7 +59,9 @@ const kinds = {
   // A flow needs no description.
   action: () => hybridDataProvider.actions.create({ id: 'x1', name: 'One', action: '{}', label: 'frontend', description: '' }),
 }
-describe.each(Object.entries(kinds))('a new %s is in the cloud once', (_kind, create) => {
+const table = { plugin: () => hybridDataProvider.plugins, action: () => hybridDataProvider.actions }
+describe.each(Object.entries(kinds))('a new %s is in the cloud once', (kind, create) => {
+  const records = () => table[kind as keyof typeof table]()
   const retries = {
     'the queue': () => syncQueue.processQueue(),
     'the queue after a restart': async () => {
@@ -83,6 +80,26 @@ describe.each(Object.entries(kinds))('a new %s is in the cloud once', (_kind, cr
       expect(rows[0]).toMatchObject({ id: 'x1', name: 'One' })
       expect(syncQueue.getQueueSize()).toBe(0)
       expect(await db.syncQueue.count()).toBe(0)
+    })
+  }
+
+  for (const [name, retry] of Object.entries(retries)) {
+    it.each(['answer', 'request'] as const)(`with an edit made after the %s was lost and before ${name} sends it again`, async what => {
+      lose = what
+      await create()
+      await records().update('x1', { name: 'Edited' })
+      await retry()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ id: 'x1', name: 'Edited' })
+    })
+
+    it.each(['answer', 'request'] as const)(`and stays deleted when the %s was lost and it was deleted before ${name} sends it again`, async what => {
+      lose = what
+      await create()
+      await records().delete('x1')
+      await retry()
+      expect(rows.filter(row => !row.deleted)).toEqual([])
+      expect(syncQueue.getQueueSize()).toBe(0)
     })
   }
 

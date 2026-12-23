@@ -723,7 +723,7 @@ export class HybridDataProvider implements DataProvider {
         'action',
         result.id,
         result,
-        () => remoteDataProvider.actions.createOnce(result)
+        () => remoteDataProvider.actions.createOnce(result.id)
       );
 
       return result;
@@ -1349,7 +1349,7 @@ export class HybridDataProvider implements DataProvider {
         'plugin',
         result.id,
         result,
-        () => remoteDataProvider.plugins.bulkUpsert([result])
+        () => remoteDataProvider.plugins.createOnce(result.id)
       );
       return result;
     },

@@ -410,6 +410,10 @@ describe('one to-do on several devices (#243)', () => {
     it.each(refusals)('$status for a pull', async ({ status, body }) => {
       refused = { method: 'GET', body }
       expect(await todoSyncManager.performSync()).toEqual({ status: status === 402 ? 'skipped' : 'failed' })
+      // Only a change that the user makes opens the upgrade window, also when it asks for the first answer.
+      expect(paywall).not.toHaveBeenCalled()
+      ;(todoSyncManager as any).clock = null
+      await hybridDataProvider.todos.update('a', { title: 'Refused' } as any)
       expect(paywall).toHaveBeenCalledTimes(status === 402 ? 1 : 0)
     })
 

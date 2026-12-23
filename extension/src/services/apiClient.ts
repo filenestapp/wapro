@@ -395,6 +395,8 @@ class APIClient {
 
   async request<TResponse, TBody = unknown>(path: string, options: RequestOptions<TBody> = {}): Promise<ApiResponse<TResponse>> {
     this.requireAccountForAi(path);
+    // The page scripts pass on the method as they got it.
+    if (options.method) options = { ...options, method: options.method.toUpperCase() as HttpMethod };
 
     let errorToThrow: unknown;
 
