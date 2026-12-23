@@ -22,8 +22,8 @@ const (
 	maxProxyResponseBytes = 5 * 1024 * 1024 // 5 MiB
 	maxProxyRedirects     = 3
 
-	// proxyRequestTimeout matches how long the panel waits for a Flow or plugin call.
-	proxyRequestTimeout = 5 * time.Minute
+	// proxyRequestTimeout stays below the panel's own 5 minute wait, so the panel always gets an answer.
+	proxyRequestTimeout = 4*time.Minute + 30*time.Second
 )
 
 // ProxyHandler handles HTTP proxy requests for external URLs
@@ -97,11 +97,20 @@ func isAllowedProxyMethod(method string) bool {
 	}
 }
 
+// withoutURL keeps the cause of a url.Error and leaves out the address.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
 // validateProxyURL validates scheme and rejects obvious internal/non-public targets before dialing.
 func validateProxyURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return errors.New("invalid URL")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -200,7 +209,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"code":    http.StatusBadRequest,
-			"message": fmt.Sprintf("Failed to create request: %v", err),
+			"message": "Failed to create request",
 		})
 		return
 	}
@@ -233,11 +242,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		// url.Error repeats the full URL, whose query can hold an API key.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
+		err = withoutURL(err)
 		c.JSON(http.StatusBadGateway, gin.H{
 			"code":    http.StatusBadGateway,
 			"message": fmt.Sprintf("Failed to reach target server: %v", err),

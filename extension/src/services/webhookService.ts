@@ -38,12 +38,16 @@ async function zohoHeaders(credentialId?: string): Promise<Record<string, string
   }
 }
 
-/** Adds query parameters to an address, before any #fragment. */
+/** Sets query parameters of an address, before any #fragment. The rest of the address stays as typed. */
 function withQuery(url: string, query: Record<string, string>): string {
   const [address, ...fragment] = url.split('#');
-  const separator = !address.includes('?') ? '?' : /[?&]$/.test(address) ? '' : '&';
+  const [path, ...search] = address.split('?');
+  const kept = search.join('?').split('&').filter((pair) => {
+    const [name] = [...new URLSearchParams(pair).keys()];
+    return pair !== '' && !Object.keys(query).includes(name);
+  });
   const hash = fragment.length > 0 ? `#${fragment.join('#')}` : '';
-  return `${address}${separator}${new URLSearchParams(query)}${hash}`;
+  return `${path}?${[...kept, new URLSearchParams(query)].join('&')}${hash}`;
 }
 
 /**

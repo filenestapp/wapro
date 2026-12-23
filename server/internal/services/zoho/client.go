@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
@@ -118,7 +120,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, errors.New("failed to create request")
 	}
 
 	// Set headers
@@ -132,6 +134,11 @@ func (c *Client) doRequest(ctx context.Context, method, url string, payload inte
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// Only the cause: a url.Error repeats the whole URL.
+		var urlErr *neturl.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}
 

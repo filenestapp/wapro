@@ -22,6 +22,8 @@ describe('webhookService', () => {
     ['https://a.example/hook', 'https://a.example/hook?api_key=a%26b'],
     ['https://a.example/hook?x=1', 'https://a.example/hook?x=1&api_key=a%26b'],
     ['https://a.example/hook?', 'https://a.example/hook?api_key=a%26b'],
+    ['https://a.example/hook?api_key=old&x=1&api%5Fkey=older', 'https://a.example/hook?x=1&api_key=a%26b'],
+    ['https://a.example/hook?q=a+b%20c&api_key2=1', 'https://a.example/hook?q=a+b%20c&api_key2=1&api_key=a%26b'],
     ['https://a.example/hook?x=1#top', 'https://a.example/hook?x=1&api_key=a%26b#top'],
   ])('sends an API key kept in the address of %s', async (url, expected) => {
     withCredential({ type: 'apiKey', value: 'a&b', query: { api_key: 'a&b' } });

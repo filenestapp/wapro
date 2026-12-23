@@ -130,8 +130,40 @@ func TestProxyErrorOmitsTargetURL(t *testing.T) {
 	}
 }
 
-func TestProxyWaitsAsLongAsThePanel(t *testing.T) {
-	if got := newSafeProxyHTTPClient().Timeout; got != 5*time.Minute {
+// The panel waits 5 minutes (webhookService.ts) and must get the answer before that.
+func TestProxyAnswersBeforeThePanelGivesUp(t *testing.T) {
+	if got := newSafeProxyHTTPClient().Timeout; got < 4*time.Minute || got > 5*time.Minute-15*time.Second {
 		t.Fatalf("proxy timeout = %s", got)
+	}
+}
+
+func TestProxyStopsAfterTooManyRedirects(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Location", "https://target.example/next")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+	client := newSafeProxyHTTPClient()
+	client.Transport = redirectTo{upstream.URL}
+	gin.SetMode(gin.TestMode)
+	h := &ProxyHandler{httpClient: client}
+	r := gin.New()
+	r.POST("/api/proxy", h.ProxyRequest)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/proxy",
+		strings.NewReader(`{"url":"https://93.184.216.34/hook","method":"GET"}`)))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "too many redirects") || calls != maxProxyRedirects {
+		t.Fatalf("calls = %d, answer = %d %s", calls, w.Code, w.Body.String())
+	}
+}
+
+func TestProxyDoesNotRepeatAnInvalidURL(t *testing.T) {
+	for _, raw := range []string{"https://a.example:port-value/hook", "https://a.example/%zz?q=private-value", "ftp://a.example/private-value"} {
+		err := validateProxyURL(raw)
+		if err == nil || strings.Contains(err.Error(), "-value") {
+			t.Fatalf("validateProxyURL(%q) = %v", raw, err)
+		}
 	}
 }

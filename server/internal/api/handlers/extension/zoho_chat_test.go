@@ -134,8 +134,11 @@ func TestZohoOutageIsAFailure(t *testing.T) {
 	if code, body := zoho.call(t, http.MethodGet, "/zoho?contactId=6581234567%40c.us", "zoho-token", ""); code != http.StatusInternalServerError {
 		t.Fatalf("status %d: %v", code, body)
 	}
-	if code, body := zoho.call(t, http.MethodGet, "/zoho?contactId=6581234567%40c.us&dc=mars", "zoho-token", ""); code != http.StatusBadRequest {
-		t.Fatalf("unknown region: %d %v", code, body)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		code, body := zoho.call(t, method, "/zoho?contactId=6581234567%40c.us&dc=mars", "zoho-token", `{"contactInfo":{}}`)
+		if code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), "Unknown Zoho region") {
+			t.Fatalf("unknown region: %d %v", code, body)
+		}
 	}
 }
 
@@ -174,5 +177,12 @@ func TestZohoSyncKeepsTheOldBody(t *testing.T) {
 	}
 	if code, _ := zoho.call(t, http.MethodPost, "/zoho", "zoho-token", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("empty body: %d", code)
+	}
+}
+
+func TestZohoCardKeepsFieldOrder(t *testing.T) {
+	got, err := json.Marshal(cardFields{{"联系人", "Ann"}, {"邮箱", "a@example.com"}, {"商机", []string{"Roof"}}})
+	if want := `{"联系人":"Ann","邮箱":"a@example.com","商机":["Roof"]}`; err != nil || string(got) != want {
+		t.Fatalf("card = %s, %v", got, err)
 	}
 }

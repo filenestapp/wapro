@@ -55,6 +55,10 @@ func (h *ZohoHandler) SyncToZoho(c *gin.Context) {
 	}
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
@@ -98,6 +102,10 @@ func (h *ZohoHandler) GetDealsByContact(c *gin.Context) {
 	}
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
@@ -137,6 +145,10 @@ func (h *ZohoHandler) GetDealsByContactWithPagination(c *gin.Context) {
 	perPage := getIntQuery(c, "perPage", 20)
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")

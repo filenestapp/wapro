@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -26,13 +27,14 @@ func ExtendDeadline(budget time.Duration) gin.HandlerFunc {
 func ExtendRequestDeadline(c *gin.Context, budget time.Duration) {
 	controller := http.NewResponseController(c.Writer)
 	deadline := time.Now().Add(budget)
-	if err := controller.SetWriteDeadline(deadline); err != nil {
+	// Requests relayed over the WebSocket have no connection of their own, so nothing to extend.
+	if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		log.Printf("[ExtendDeadline] failed to extend write deadline for %s: %v", c.FullPath(), err)
 	}
 	// The body (for example a base64 attachment) is usually read inside the handler,
 	// so the read side needs the same extension. An expired read deadline also cancels
 	// the context of a request that is still being answered.
-	if err := controller.SetReadDeadline(deadline); err != nil {
+	if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		log.Printf("[ExtendDeadline] failed to extend read deadline for %s: %v", c.FullPath(), err)
 	}
 }

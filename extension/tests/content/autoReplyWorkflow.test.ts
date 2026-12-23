@@ -4,6 +4,29 @@ import { iframeWorkflowService } from '../../content/services/iframeWorkflowServ
 
 afterEach(() => vi.restoreAllMocks());
 
+it('sends nothing to the customer when the external system failed', async () => {
+  const service = AutoReplyService.getInstance() as any;
+  const execute = vi.spyOn(iframeWorkflowService, 'executeWorkflowViaIframe').mockResolvedValue({
+    code: 502,
+    data: { upstreamStatus: 500 },
+    message: 'Target server returned status 500',
+  } as any);
+  const sendAutoReply = vi.spyOn(service, 'sendAutoReply').mockResolvedValue(undefined);
+
+  await service
+    .handleRootMenuState(
+      'message-1',
+      '1',
+      '111@c.us',
+      { state: ContextState.ROOT_MENU, language: 'en', workflowMessages: [] },
+      { knowledgeEntries: [{ answerType: 'workflow', workflowId: 'flow-1' }] }
+    )
+    .catch(() => undefined);
+
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(sendAutoReply).not.toHaveBeenCalled();
+});
+
 it('runs the flow of the menu entry the customer picked', async () => {
   const service = AutoReplyService.getInstance() as any;
   const executeWorkflow = vi

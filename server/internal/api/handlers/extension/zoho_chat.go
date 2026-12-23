@@ -1,7 +1,9 @@
 package extension
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -100,15 +102,7 @@ func (h *ZohoHandler) ChatCard(c *gin.Context) {
 		card(h.t(c, "zoho.noMatch"), list, true)
 		return
 	case len(contacts) > 1:
-		names := []string{h.t(c, "zoho.severalMatches")}
-		for i, contact := range contacts {
-			if i == zohoChatContactsMax {
-				names = append(names, "…")
-				break
-			}
-			names = append(names, zohoContactName(contact))
-		}
-		card(strings.Join(names, "\n"), list, false)
+		card(h.severalMatches(c, contacts), list, false)
 		return
 	}
 
@@ -118,9 +112,9 @@ func (h *ZohoHandler) ChatCard(c *gin.Context) {
 		h.zohoFailure(c, err, func(text string) { card(text, "", false) })
 		return
 	}
-	data := gin.H{h.t(c, "zoho.contact"): zohoContactName(contact)}
+	data := cardFields{{h.t(c, "zoho.contact"), zohoContactName(contact)}}
 	if contact.Email != "" {
-		data[h.t(c, "zoho.email")] = contact.Email
+		data = append(data, cardField{h.t(c, "zoho.email"), contact.Email})
 	}
 	rows := make([]string, 0, len(deals))
 	for _, deal := range deals {
@@ -134,9 +128,53 @@ func (h *ZohoHandler) ChatCard(c *gin.Context) {
 		rows = append(rows, strings.Join(parts, " · "))
 	}
 	if len(rows) > 0 {
-		data[h.t(c, "zoho.deals")] = rows
+		data = append(data, cardField{h.t(c, "zoho.deals"), rows})
 	}
 	card(data, list+"/"+contact.ID, true)
+}
+
+// cardFields is a JSON object that keeps its order, because a plugin shows the fields as they come.
+type cardFields []cardField
+
+type cardField struct {
+	label string
+	value interface{}
+}
+
+func (f cardFields) MarshalJSON() ([]byte, error) {
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, field := range f {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		label, err := json.Marshal(field.label)
+		if err != nil {
+			return nil, err
+		}
+		value, err := json.Marshal(field.value)
+		if err != nil {
+			return nil, err
+		}
+		out.Write(label)
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
+}
+
+// severalMatches names the first contacts that share the chat's number.
+func (h *ZohoHandler) severalMatches(c *gin.Context, contacts []zoho.Contact) string {
+	lines := []string{h.t(c, "zoho.severalMatches")}
+	for i, contact := range contacts {
+		if i == zohoChatContactsMax {
+			lines = append(lines, "…")
+			break
+		}
+		lines = append(lines, zohoContactName(contact))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func zohoContactName(contact zoho.Contact) string {
@@ -179,7 +217,7 @@ func (h *ZohoHandler) syncChatContact(c *gin.Context, client *zoho.Client, chat 
 		return
 	}
 	if len(matches) > 1 {
-		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "zoho.severalMatches"))
+		response.Error(c, http.StatusConflict, http.StatusConflict, h.severalMatches(c, matches))
 		return
 	}
 	email := strings.TrimSpace(chat.CustomData.Email)
