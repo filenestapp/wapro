@@ -70,6 +70,10 @@ func NewCloudChatMessageRepository(db *gorm.DB) CloudChatMessageRepository {
 	return &cloudChatMessageRepository{db: db}
 }
 
+// sqlIsGroupChat is isGroupChatID in SQL. It is exact, unlike a comparison in the collation of the
+// column, for which "a@ĝ.us" is a group too.
+const sqlIsGroupChat = "chat_id LIKE _utf8mb4'%@g.us' COLLATE utf8mb4_bin"
+
 func isGroupChatID(chatID string) bool {
 	return strings.HasSuffix(chatID, "@g.us")
 }
@@ -594,9 +598,9 @@ func (r *cloudChatMessageRepository) findExistingForUpsert(ctx context.Context, 
 	var existing models.CloudChatMessage
 	query := r.db.WithContext(ctx).Where("tenant_id = ?", message.TenantID)
 	if isGroupChatID(message.ChatID) {
-		query = query.Where("message_id = ? AND chat_id = ?", message.MessageID, message.ChatID)
+		query = query.Where("message_id = ? AND chat_id = ? AND "+sqlIsGroupChat, message.MessageID, message.ChatID)
 	} else {
-		query = query.Where("user_id = ? AND message_id = ?", message.UserID, message.MessageID)
+		query = query.Where("user_id = ? AND message_id = ? AND (chat_id IS NULL OR NOT "+sqlIsGroupChat+")", message.UserID, message.MessageID)
 	}
 	if err := query.First(&existing).Error; err != nil {
 		return nil, err
@@ -612,8 +616,7 @@ func (r *cloudChatMessageRepository) findExistingAfterDuplicate(ctx context.Cont
 		return existing, err
 	}
 	existing = &models.CloudChatMessage{}
-	// Exact, as in isGroupChatID: "a@G.US" from an older server is a private chat.
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id = ? AND chat_id LIKE _utf8mb4'%@g.us' COLLATE utf8mb4_bin",
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id = ? AND "+sqlIsGroupChat,
 		message.TenantID, message.MessageID).First(existing).Error; err != nil {
 		return nil, err
 	}

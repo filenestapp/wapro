@@ -6,7 +6,7 @@
 -- See README.md for the preconditions and the way back.
 
 -- Give up rather than queue every other statement on these tables behind a waiting ALTER.
-SET @old_lock_wait_timeout := @@SESSION.lock_wait_timeout;
+SET @old_lock_wait_timeout := COALESCE(@old_lock_wait_timeout, @@SESSION.lock_wait_timeout);
 SET SESSION lock_wait_timeout = 60;
 
 -- The user who owns the message, or 0 for a group message. A column, because MySQL can only add
@@ -72,3 +72,4 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 SET SESSION lock_wait_timeout = @old_lock_wait_timeout;
+SET @old_lock_wait_timeout := NULL;

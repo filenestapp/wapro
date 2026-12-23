@@ -164,7 +164,7 @@ To go back:
 1. Run the older server again.
 2. Check that the old key still fits. For the SQL baseline that is `(message_id)`: no `message_id` may
    be stored twice in the whole table, which is only true until two owners have stored the same
-   message. For an older GORM database it was `(tenant_id, user_id, message_id)`, which always fits.
+   message. For an older GORM database it was `(tenant_id, user_id, message_id)`: check it the same way.
 3. Add the old key again as `UNIQUE INDEX idx_chat_message_unique`.
 4. Drop `uq_chat_message_owner`, `idx_chat_message_message_id` and then the column `owner_user_id`.
    The other two indexes can stay.

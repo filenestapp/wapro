@@ -359,6 +359,25 @@ func TestStoreMessagesStopsOnDatabaseError(t *testing.T) {
 	}
 }
 
+// A bad message at the end of a batch does not stop the next batch.
+func TestStoreMessagesGoesOnAfterRowError(t *testing.T) {
+	var messages []CloudChatMessageUpsert
+	for i := range chatMessageStoreBatch + 1 {
+		messages = append(messages, CloudChatMessageUpsert{ID: fmt.Sprint(i), ChatID: "1@c.us"})
+	}
+	messages[chatMessageStoreBatch-1].ID = "long"
+	repo := &failingStoreRepo{errs: []error{&mysql.MySQLError{Number: 1406, SQLState: [5]byte([]byte("22001"))}}}
+	results, err := (&cloudChatMessageService{repo: repo}).PushByUser(t.Context(), &models.User{TenantID: 1}, messages)
+	if err != nil || len(results) != len(messages) || repo.batches != 2 {
+		t.Fatalf("%d results, %d batches, %v", len(results), repo.batches, err)
+	}
+	for id, result := range results {
+		if want := map[bool]string{true: chatMessageTooLong, false: "ok"}[id == "long"]; result != want {
+			t.Errorf("%s: %q, want %q", id, result, want)
+		}
+	}
+}
+
 func TestChatMessageBatchSize(t *testing.T) {
 	records := func(count, bytes int) []*models.CloudChatMessage {
 		list := make([]*models.CloudChatMessage, count)

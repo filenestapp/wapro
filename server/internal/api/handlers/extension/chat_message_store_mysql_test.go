@@ -265,12 +265,30 @@ func TestChatMessageOtherUserMySQL(t *testing.T) {
 			if err := db.Exec("INSERT INTO cloud_chat_messages (tenant_id, user_id, message_id, chat_id, body) VALUES (1,1,'old1','a@G.US','mine'),(1,1,'old2','a@ĝ.us','mine')").Error; err != nil {
 				t.Fatal(err)
 			}
-			_, results = pushChatMessages(t, db, 1, 2, chatMessage("old1", "x@g.us", "other"), chatMessage("old2", "x@g.us", "other"))
+			_, results = pushChatMessages(t, db, 1, 2, chatMessage("old1", "a@g.us", "other"), chatMessage("old2", "a@g.us", "other"))
 			if results["old1"] != want || results["old2"] != want {
 				t.Errorf("results %v", results)
 			}
 			if n := countRows(t, db, "cloud_chat_messages WHERE message_id IN ('old1', 'old2') AND user_id = 1 AND body = 'mine'"); n != 2 {
 				t.Error("another user changed an older private message")
+			}
+			// The same through the way that stores one message after another: "long" spoils the batch.
+			_, results = pushChatMessages(t, db, 1, 2, chatMessage("old1", "a@g.us", "again"), chatMessage("old2", "a@g.us", "again"),
+				chatMessage("long", "a@c.us", strings.Repeat("x", 70000)))
+			if results["old1"] != want || results["old2"] != want {
+				t.Errorf("one by one: results %v", results)
+			}
+			if n := countRows(t, db, "cloud_chat_messages WHERE message_id IN ('old1', 'old2') AND user_id = 1 AND body = 'mine'"); n != 2 {
+				t.Error("one by one: another user changed an older private message")
+			}
+			// A private message with the ID of a group message leaves the row of the group alone.
+			pushChatMessages(t, db, 1, 1, chatMessage("same", "x@g.us", "group"))
+			_, results = pushChatMessages(t, db, 1, 1, chatMessage("same", "a@c.us", "private"), chatMessage("long", "a@c.us", strings.Repeat("x", 70000)))
+			if results["same"] != want {
+				t.Errorf("same ID: results %v", results)
+			}
+			if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'same' AND chat_id = 'x@g.us' AND body = 'group'"); n != 1 {
+				t.Error("a private message changed a group message")
 			}
 			if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'p1' AND user_id = 1 AND body = 'mine' AND chat_id = 'a@c.us'"); n != 1 {
 				t.Error("another user changed a private message")
