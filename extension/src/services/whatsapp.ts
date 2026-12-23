@@ -1,5 +1,5 @@
 import ActionsConfig from '../config/actionsConfig';
-import { withoutFlowTokens } from '../utils/actionSecrets';
+import { flowListItem } from '../utils/actionSecrets';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -44,6 +44,9 @@ interface PendingRequest {
   reject: (reason?: any) => void;
   timeoutId?: ReturnType<typeof setTimeout>;
 }
+
+/** What the WhatsApp page needs to show a plugin. */
+const pluginBadge = ({ id, name, icon, position }: any, content: any) => ({ id, name, icon, position, content });
 
 // WhatsApp API service - communicates with content script
 class WhatsAppService {
@@ -407,17 +410,11 @@ class WhatsAppService {
                 suppressErrorToast: true,
               });
 
-              return {
-                ...plugin,
-                content: webhookResponse || null
-              };
+              return pluginBadge(plugin, webhookResponse || null);
             } catch (error) {
               debugLogger.error(`[PLUGINS_REQUEST] Failed to fetch content for plugin ${plugin.name}:`, error);
               // Return plugin without content on error
-              return {
-                ...plugin,
-                content: null
-              };
+              return pluginBadge(plugin, null);
             }
           }));
 
@@ -492,20 +489,16 @@ class WhatsAppService {
       case 'SYNC_TO_PLUGIN': {
         try {
           const { pluginId, chatId } = (message as any).payload || {};
-          debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId, 'chatId:', chatId);
+          debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId);
 
           // Get contact info for the chatId
           const contactInfo = await contactService.get(chatId);
-          debugLogger.log('[SYNC_TO_PLUGIN] Contact info:', contactInfo);
 
           // Get current user
           const currentUser = await this.getCurrentUser();
-          debugLogger.log('[SYNC_TO_PLUGIN] Current user:', currentUser);
 
           // Sync data to plugin using pluginService
-          const syncResponse = await pluginService.syncToPlugin(pluginId, chatId, contactInfo, currentUser);
-
-          debugLogger.log('[SYNC_TO_PLUGIN] Sync completed, response:', syncResponse);
+          await pluginService.syncToPlugin(pluginId, contactInfo, currentUser);
 
           // Send success response back to content
           this.sendToContent(
@@ -513,18 +506,17 @@ class WhatsAppService {
             {
               success: true,
               pluginId,
-              chatId,
-              response: syncResponse
+              chatId
             },
             message.requestId
           );
         } catch (error: any) {
-          debugLogger.error('[SYNC_TO_PLUGIN] Failed to sync data to plugin:', error);
+          debugLogger.error('[SYNC_TO_PLUGIN] Failed to sync data to plugin:', error?.code);
           this.sendToContent(
             'SYNC_TO_PLUGIN_RESPONSE',
             {
               success: false,
-              error: error?.message || 'sync to plugin error'
+              error: error?.message === 'error.auth.missingToken' ? 'Please sign in to WA Pro first.' : error?.message
             },
             message.requestId
           );
@@ -772,7 +764,7 @@ class WhatsAppService {
         break;
 
       case 'FUNCTION_CLICKED':
-        debugLogger.log('Function clicked:', message.payload);
+        debugLogger.log('Function clicked');
         break;
 
       case 'LIST_ACTIONS_REQUEST': {
@@ -786,8 +778,8 @@ class WhatsAppService {
             allActions = await hybridDataProvider.actions.listFrontend();
           }
           // The page only lists flows; the panel runs them with their stored settings.
-          allActions = allActions.map((item) => ({ ...item, action: withoutFlowTokens(item.action) }));
-          debugLogger.log('Retrieved frontend actions:', allActions);
+          allActions = allActions.map(flowListItem);
+          debugLogger.log('Retrieved frontend actions:', allActions.length);
 
           this.sendToContent(
             message.response || 'LIST_ACTIONS_RESPONSE',
@@ -838,7 +830,7 @@ class WhatsAppService {
           // Execute workflow using workflowService
           const result = await workflowService.executeWorkflow(workflowId, workflowContext);
 
-          debugLogger.log('WhatsApp Service: Workflow execution result', result);
+          debugLogger.log('WhatsApp Service: Workflow execution result', { workflowId, code: result?.code });
 
           // Send response back
           this.sendToContent(

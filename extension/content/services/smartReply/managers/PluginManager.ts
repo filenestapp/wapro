@@ -3,6 +3,7 @@ import { debugLogger } from '../../../utils/debug';
 import { postMessageToWindow } from '../../../utils/utils';
 import { IconManager } from './IconManager';
 import { ChatStripUI } from '../../ui/ChatStripUI';
+import { MainUI } from '../../ui/MainUI';
 
 /**
  * Plugin data interface
@@ -40,6 +41,7 @@ Handles:
 export class PluginManager extends Singleton<PluginManager> {
   private chatId: string = '';
   private displayVersion = 0;
+  private openTooltips = new Map<string, AbortController>();
   private iconManager: IconManager;
 
   constructor() {
@@ -87,28 +89,51 @@ export class PluginManager extends Singleton<PluginManager> {
   }
 
   /**
-   * Send this chat's contact to a plugin. Rejects with the reason when the plugin did not accept it.
+   * Send a contact to a plugin through the panel. Rejects with the reason when the plugin did not
+   * accept it. `signal` stops waiting for the answer.
    */
-  private syncToPlugin(pluginId: string): Promise<void> {
+  private syncToPlugin(pluginId: string, chatId: string, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
-      const finish = (settle: () => void) => {
+      const mainUI = MainUI.getInstance();
+      const panelWasReady = mainUI.getAppReady();
+      const finish = (error?: Error) => {
         clearTimeout(timeout);
         window.removeEventListener('message', handleMessage);
-        settle();
+        signal.removeEventListener('abort', handleAbort);
+        if (error) reject(error);
+        else resolve();
       };
+      const handleAbort = () => finish(new Error('Closed.'));
       const handleMessage = (event: MessageEvent) => {
-        if (event.data?.type !== 'SYNC_TO_PLUGIN_RESPONSE' || event.data.requestId !== requestId) return;
-        const { success, error } = event.data.payload || {};
-        finish(() => (success ? resolve() : reject(new Error(error || ''))));
+        const desktop = document.documentElement.dataset.waProDesktop === 'true';
+        const panel = desktop ? window : mainUI.iframe?.contentWindow;
+        if (!panel || event.source !== panel) return;
+        const { type, payload } = event.data || {};
+        // Only a panel that has just started sends its settings along with APP_READY.
+        if (type === 'APP_READY' && payload?.btnConfig && panelWasReady) {
+          finish(new Error('WA Pro restarted. Please try again.'));
+        } else if (type === 'SYNC_TO_PLUGIN_RESPONSE' && event.data.requestId === requestId) {
+          finish(payload?.success ? undefined : new Error(payload?.error || ''));
+        }
       };
       // The panel itself gives up on a plugin after 5 minutes.
-      const timeout = setTimeout(() => finish(() => reject(new Error('No answer.'))), SYNC_TIMEOUT_MS);
+      const timeout = setTimeout(() => finish(new Error('No answer.')), SYNC_TIMEOUT_MS);
       window.addEventListener('message', handleMessage);
-      const requestId = postMessageToWindow({
+      signal.addEventListener('abort', handleAbort);
+      const { requestId } = mainUI.sendToIframe({
         type: 'SYNC_TO_PLUGIN',
-        payload: { pluginId, chatId: this.chatId }
+        payload: { pluginId, chatId }
       });
     });
+  }
+
+  /**
+   * Remove a plugin's tooltip and stop what its Sync button was waiting for
+   */
+  private closeTooltip(pluginId: string): void {
+    this.openTooltips.get(pluginId)?.abort();
+    this.openTooltips.delete(pluginId);
+    document.getElementById(`wa-plugin-tooltip-${pluginId}`)?.remove();
   }
 
   /**
@@ -123,8 +148,7 @@ export class PluginManager extends Singleton<PluginManager> {
         if (!container.closest('.wa-pro-strip')) container.remove();
       });
 
-      const allPluginTooltips = document.querySelectorAll('[id^="wa-plugin-tooltip-"]');
-      allPluginTooltips.forEach(tooltip => tooltip.remove());
+      [...this.openTooltips.keys()].forEach(pluginId => this.closeTooltip(pluginId));
     } catch (error) {
       debugLogger.error('[Plugins] Error clearing plugins:', error);
     }
@@ -190,8 +214,7 @@ export class PluginManager extends Singleton<PluginManager> {
       debugLogger.log(`[Plugins] displaySinglePlugin: ${plugin.name}`, {
         position,
         hasContent: !!pluginContent,
-        contentKeys: pluginContent ? Object.keys(pluginContent) : [],
-        contentData: pluginContent
+        contentKeys: pluginContent ? Object.keys(pluginContent) : []
       });
 
       // Create badge content container
@@ -306,7 +329,6 @@ export class PluginManager extends Singleton<PluginManager> {
       badge.addEventListener('mouseenter', () => {
         debugLogger.log(`[Plugins] ===== Mouse enter detected on badge =====`);
         debugLogger.log(`[Plugins] Plugin name: ${plugin.name}, Plugin ID: ${plugin.id}`);
-        debugLogger.log(`[Plugins] Plugin content:`, pluginContent);
 
         badge.style.background = 'rgba(91, 59, 234, 0.25)';
         badge.style.transform = 'scale(1.05)';
@@ -448,14 +470,12 @@ export class PluginManager extends Singleton<PluginManager> {
       debugLogger.log(`[Plugins] ===== showPluginTooltip START =====`);
       debugLogger.log(`[Plugins] Plugin ID: ${pluginId}`);
       debugLogger.log(`[Plugins] Badge element:`, badge);
-      debugLogger.log(`[Plugins] Content data:`, content);
 
       // Remove existing tooltip with same ID if it exists
-      const existingTooltip = document.getElementById(`wa-plugin-tooltip-${pluginId}`);
-      if (existingTooltip) {
-        debugLogger.log(`[Plugins] Removing existing tooltip`);
-        existingTooltip.remove();
-      }
+      this.closeTooltip(pluginId);
+      const chatId = this.chatId;
+      const closed = new AbortController();
+      this.openTooltips.set(pluginId, closed);
 
       // Detect dark mode
       const isDarkMode = document.body.classList.contains('dark') ||
@@ -778,21 +798,27 @@ export class PluginManager extends Singleton<PluginManager> {
           syncError.style.cssText = `flex-basis: 100%; white-space: pre-line; color: ${isDarkMode ? '#FDA29B' : '#B42318'};`;
           linkContainer.style.flexWrap = 'wrap';
 
+          let resetTimer: ReturnType<typeof setTimeout> | undefined;
+          const showSyncButton = (text: string, background = isDarkMode ? '#3a3a3a' : '#f0f0f0') => {
+            clearTimeout(resetTimer);
+            syncButton.textContent = text;
+            syncButton.style.background = background;
+          };
+          closed.signal.addEventListener('abort', () => clearTimeout(resetTimer));
+
           syncButton.addEventListener('click', async () => {
             syncButton.disabled = true;
-            syncButton.textContent = 'Syncing…';
+            showSyncButton('Syncing…');
             syncError.remove();
             try {
-              await this.syncToPlugin(pluginId);
-              syncButton.textContent = '✓ Synced!';
-              syncButton.style.background = isDarkMode ? '#2d5a2d' : '#90EE90';
-              setTimeout(() => {
-                syncButton.textContent = '🔄 Sync';
-                syncButton.style.background = isDarkMode ? '#3a3a3a' : '#f0f0f0';
-              }, 2000);
+              await this.syncToPlugin(pluginId, chatId, closed.signal);
+              if (closed.signal.aborted) return;
+              showSyncButton('✓ Synced!', isDarkMode ? '#2d5a2d' : '#90EE90');
+              resetTimer = setTimeout(() => showSyncButton('🔄 Sync'), 2000);
             } catch (error) {
-              debugLogger.error('[Plugins] Sync failed:', error);
-              syncButton.textContent = '🔄 Sync';
+              if (closed.signal.aborted) return;
+              debugLogger.error('[Plugins] Sync failed:', pluginId);
+              showSyncButton('🔄 Sync');
               syncError.textContent = `Sync failed. ${error instanceof Error ? error.message : ''}`.trim();
               linkContainer.appendChild(syncError);
             } finally {
@@ -830,7 +856,7 @@ export class PluginManager extends Singleton<PluginManager> {
 
       // Add mouse leave handler to tooltip to hide it when mouse leaves
       tooltip.addEventListener('mouseleave', () => {
-        tooltip.remove();
+        this.closeTooltip(pluginId);
       });
 
       debugLogger.log(`[Plugins] Tooltip fully created for plugin ${pluginId}`);
@@ -881,7 +907,7 @@ export class PluginManager extends Singleton<PluginManager> {
           copyButton.textContent = '📋';
           copyButton.style.background = isDarkMode ? '#3a3a3a' : '#f0f0f0';
         }, 1500);
-        debugLogger.log(`[Plugins] Value copied to clipboard:`, text);
+        debugLogger.log(`[Plugins] Value copied to clipboard`);
       } catch (error) {
         debugLogger.error('[Plugins] Failed to copy value:', error);
       }

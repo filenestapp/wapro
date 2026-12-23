@@ -70,8 +70,13 @@ describe('webhookService', () => {
   it('reports a plugin that did not accept the contact', async () => {
     vi.spyOn(pluginService, 'getPlugin').mockResolvedValue({ webhookUrl: '/user/plugin/zoho' } as any);
     request.mockResolvedValue({ code: 409, message: 'Several contacts match' } as any);
-    await expect(pluginService.syncToPlugin('crm', '1@c.us', {}, null)).rejects.toThrow('Several contacts match');
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow('Several contacts match');
+    expect(request).toHaveBeenLastCalledWith('/user/plugin/zoho', expect.objectContaining({ suppressErrorToast: true }));
+    request.mockResolvedValue({ code: 500 } as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow(/^$/);
+    request.mockResolvedValue(null as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow(/^$/);
     request.mockResolvedValue({ code: 0, data: {}, message: 'Success' } as any);
-    await expect(pluginService.syncToPlugin('crm', '1@c.us', {}, null)).resolves.toMatchObject({ code: 0 });
+    await expect(pluginService.syncToPlugin('crm', {}, null)).resolves.toMatchObject({ code: 0 });
   });
 });

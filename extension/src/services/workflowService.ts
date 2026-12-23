@@ -36,7 +36,6 @@ import {
   WORKFLOW_PLAN_UNKNOWN_CODE,
   WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
-import { withoutFlowTokens } from '../utils/actionSecrets';
 
 const CURRENT_USER_WAIT_MS = 3000;
 
@@ -69,7 +68,7 @@ class WorkflowService {
   ): Promise<ApiResponse<any>> {
     try {
       session.assertCurrent();
-      debugLogger.log('WorkflowService: Executing workflow', { functionId, context });
+      debugLogger.log('WorkflowService: Executing workflow', { functionId });
 
       if (visitedWorkflowIds.has(functionId)) {
         throw new Error(`Workflow cycle detected: ${functionId}`);
@@ -95,7 +94,7 @@ class WorkflowService {
         throw new Error('Invalid action configuration');
       }
 
-      debugLogger.log('WorkflowService: Action config parsed', withoutFlowTokens(actionConfig));
+      debugLogger.log('WorkflowService: Action config parsed', { functionId, actionType: actionConfig?.actionType });
 
       // Refuse the whole run before any step if it, or a flow it links to, calls a web address
       // or uses a saved key or token that the current plan and role do not allow.
@@ -109,7 +108,7 @@ class WorkflowService {
       // Step 3: Execute the action using webhook service
       const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds, session);
 
-      debugLogger.log('WorkflowService: Action executed', result);
+      debugLogger.log('WorkflowService: Action executed', { functionId, code: result?.code });
 
       return result;
     } catch (error) {
@@ -440,7 +439,6 @@ class WorkflowService {
    */
   private async executeMessageAction(actionConfig: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
     session.assertCurrent();
-    debugLogger.log('WorkflowService: Executing message action', actionConfig);
 
     // Step 1: Filter contacts based on contactFilters
     const filteredContacts = await this.filterContactsByConfig(actionConfig.contactFilters);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { hybridDataProvider } from '../../../services/dataProviders/hybridProvider';
 import { exportRecords } from '../../../utils/configTransfer';
-import { restoreFlowTokens, withoutFlowTokens } from '../../../utils/actionSecrets';
+import { importedFlowAction, withoutFlowAccess } from '../../../utils/actionSecrets';
 
 export const useWorkflows = (t, { success, error, warning }) => {
   const [workflows, setWorkflows] = useState([]);
@@ -94,13 +94,21 @@ export const useWorkflows = (t, { success, error, warning }) => {
     }
 
     try {
-      const exportData = customWorkflows.map(({ id, createdAt, updatedAt, ...rest }) => ({
-        id,
-        ...rest,
-        action: withoutFlowTokens(rest.action),
-        isDefault: false
-      }));
-      const tokensLeftOut = exportData.some(({ action }, index) => action !== customWorkflows[index].action);
+      const exportData = customWorkflows.map(
+        ({ id, name, action, checked, icon, label, description, priority, version }) => ({
+          id,
+          name,
+          action: withoutFlowAccess(action),
+          checked,
+          icon,
+          label,
+          description,
+          isDefault: false,
+          priority,
+          version,
+        })
+      );
+      const accessLeftOut = exportData.some(({ action }, index) => action !== customWorkflows[index].action);
       exportRecords({
         format,
         rows: exportData,
@@ -120,7 +128,7 @@ export const useWorkflows = (t, { success, error, warning }) => {
       });
 
       success(t('success'), t('workflowsExported'));
-      if (tokensLeftOut) warning(t('warning'), t('fpExportWithoutTokens'));
+      if (accessLeftOut) warning(t('warning'), t('fpExportWithoutTokens'));
     } catch (err) {
       debugLogger.error('Failed to export workflows:', err);
       error(t('error'), t('exportFailed'));
@@ -129,11 +137,11 @@ export const useWorkflows = (t, { success, error, warning }) => {
 
   const importWorkflows = useCallback(async (workflowsToImport) => {
     try {
-      // Exported files carry no tokens, so a flow that is still here keeps its own.
+      // Files carry no keys or tokens, so a flow that is still here keeps its own.
       const current = new Map((await hybridDataProvider.actions.list()).map((workflow) => [workflow.id, workflow.action]));
       await hybridDataProvider.actions.bulkUpsert(workflowsToImport.map((workflow) => ({
         ...workflow,
-        action: restoreFlowTokens(workflow.action, current.get(workflow.id)),
+        action: importedFlowAction(workflow.action, current.get(workflow.id)),
       })));
       await loadWorkflows();
       success(

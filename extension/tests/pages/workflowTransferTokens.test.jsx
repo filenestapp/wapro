@@ -6,11 +6,11 @@ import * as transfer from '../../src/utils/configTransfer';
 
 afterEach(() => vi.restoreAllMocks());
 
-const flow = (id, token) => ({
+const flow = (id, token, more) => ({
   id,
   name: id,
   isDefault: false,
-  action: JSON.stringify({ webhookUrl: 'https://a.example/hook', ...(token && { token }) }),
+  action: JSON.stringify({ webhookUrl: 'https://a.example/hook', ...(token && { token }), ...more }),
 });
 const t = (key) => key;
 
@@ -33,6 +33,23 @@ it('leaves tokens out of an exported file and says so', async () => {
   notify.warning.mockClear();
   act(() => result.current.exportWorkflows('csv', ({ id }) => id === 'b'));
   expect(notify.warning).not.toHaveBeenCalled();
+});
+
+it('leaves saved key choices and fields outside the format out of the file', async () => {
+  const file = vi.spyOn(transfer, 'exportRecords').mockImplementation(() => {});
+  const { result, notify } = await openFlows([{ ...flow('a', '', { credentialId: 'key-1' }), userId: 'someone' }]);
+  act(() => result.current.exportWorkflows('json'));
+  expect(JSON.stringify(file.mock.calls)).not.toMatch(/key-1|someone/);
+  expect(notify.warning).toHaveBeenCalledWith('warning', 'fpExportWithoutTokens');
+});
+
+it('never takes a saved key choice from a file, but keeps the one made here', async () => {
+  const save = vi.spyOn(hybridDataProvider.actions, 'bulkUpsert').mockResolvedValue({ addedIds: [], updatedIds: ['a'] });
+  const { result } = await openFlows([flow('a', '', { credentialId: 'key-1' })]);
+  const moved = { credentialId: 'key-1', webhookUrl: 'https://b.example' };
+  await act(() => result.current.importWorkflows([flow('a'), flow('new', '', { credentialId: 'key-1' }), flow('a', '', moved)]));
+  const actions = save.mock.calls[0][0].map(({ action }) => JSON.parse(action));
+  expect(actions.map(({ credentialId }) => credentialId)).toEqual(['key-1', undefined, undefined]);
 });
 
 it('keeps the token of a flow that is imported over itself', async () => {
