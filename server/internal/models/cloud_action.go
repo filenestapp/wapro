@@ -34,14 +34,20 @@ func (CloudAction) TableName() string {
 	return "cloud_actions"
 }
 
-// BeforeSave and AfterFind keep device-only settings out of storage and out of every answer, also for
-// rows and panel versions from before the panel left them out itself.
+// BeforeSave and AfterFind apply CleanFlowConfig on every route while SetCleanStoredFlows is on. GORM
+// does not call BeforeSave for updates from a map or of a single column.
 func (a *CloudAction) BeforeSave(*gorm.DB) error {
-	a.Action, _ = CleanFlowConfig(a.Action)
+	a.cleanConfig()
 	return nil
 }
 
 func (a *CloudAction) AfterFind(*gorm.DB) error {
-	a.Action, _ = CleanFlowConfig(a.Action)
+	a.cleanConfig()
 	return nil
+}
+
+func (a *CloudAction) cleanConfig() {
+	if cleanStoredFlows.Load() {
+		a.Action, _ = CleanFlowConfig(a.Action)
+	}
 }

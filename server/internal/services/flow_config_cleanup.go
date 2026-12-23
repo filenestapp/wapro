@@ -25,9 +25,12 @@ func (storedFlow) TableName() string { return models.CloudAction{}.TableName() }
 
 // CleanStoredFlowConfigs applies models.CleanFlowConfig to flows stored earlier. Without apply it only
 // counts. Versions and times stay the same, so no panel sees the row as a newer edit. It can be
-// stopped and run again.
+// stopped and run again. It covers cloud_actions only.
 func CleanStoredFlowConfigs(ctx context.Context, db *gorm.DB, apply bool, batch int) (FlowConfigCleanupResult, error) {
 	var result FlowConfigCleanupResult
+	if batch <= 0 {
+		batch = 200
+	}
 	// SQL logging would print the settings.
 	db = db.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
 	for lastID := uint(0); ; {
