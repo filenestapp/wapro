@@ -6,7 +6,34 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
+import { db } from '../../utils/database';
+import type { ChatMessage, DbContact, DbTodo, WAContact } from '../../types/whatsapp';
+
+const known = <T extends object>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
+
+const toTodoUpdate = (todo: DbTodo): any => known({
+  title: todo.title,
+  completed: todo.completed,
+  dueDate: todo.dueDate,
+  contactIds: todo.contactIds,
+  autoExecute: todo.autoExecute,
+  executionConfig: todo.executionConfig && known(todo.executionConfig),
+  messageId: todo.messageId,
+  executed: todo.executed,
+  executedAt: todo.executedAt,
+  executionError: todo.executionError,
+  version: todo.version,
+});
+
+/**
+ * A queued change runs later. It sends the to-do as it is then, so it cannot undo a newer change,
+ * and nothing when the to-do was deleted.
+ */
+const withCurrentTodo = async (id: string, send: (fields: any) => Promise<unknown>) => {
+  const current = await db.todos.get(id);
+  if (current) await send(toTodoUpdate(current));
+};
 
 /**
  * 混合数据提供者 - 实现本地优先，远程同步的策略
@@ -356,7 +383,7 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.todos.create(payload);
       payload.id = result.id;
       await this.syncToRemote(
-        () => remoteDataProvider.todos.create(payload),
+        () => withCurrentTodo(result.id!, fields => remoteDataProvider.todos.create({ ...fields, id: result.id })),
         'create',
         'todo',
         result.id,
@@ -370,54 +397,12 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.todos.update(id, payload);
       if (!result) return result;
 
-      console.log('🔍 hybridProvider.update - local result:', {
-        id: result.id,
-        title: result.title,
-        autoExecute: result.autoExecute,
-        executionConfig: result.executionConfig,
-        executed: result.executed
-      });
-
-      // Clean executionConfig by removing undefined values
-      const cleanedExecutionConfig = result.executionConfig
-        ? Object.fromEntries(
-            Object.entries(result.executionConfig).filter(([_, v]) => v !== undefined)
-          )
-        : result.executionConfig;
-
-      const updatePayload = {
-        title: result.title,
-        completed: result.completed,
-        dueDate: result.dueDate,
-        contactIds: result.contactIds,
-        autoExecute: result.autoExecute,
-        executionConfig: cleanedExecutionConfig,
-        messageId: result.messageId,
-        executed: result.executed,
-        executedAt: result.executedAt,
-        executionError: result.executionError,
-        version: result.version
-      };
-
-      // Remove undefined values from entire payload
-      const finalPayload = Object.fromEntries(
-        Object.entries(updatePayload).filter(([_, v]) => v !== undefined)
-      );
-
-      console.log('📤 hybridProvider.update - sending to remote:', {
-        id,
-        autoExecute: finalPayload.autoExecute,
-        executionConfig: finalPayload.executionConfig,
-        executed: finalPayload.executed,
-        fullPayload: finalPayload
-      });
-
       await this.syncToRemote(
-        () => remoteDataProvider.todos.update(id, finalPayload),
+        () => withCurrentTodo(id, fields => remoteDataProvider.todos.update(id, fields)),
         'update',
         'todo',
         id,
-        { id, updatePayload: finalPayload }
+        { id, updatePayload: toTodoUpdate(result) }
       );
 
       return result;

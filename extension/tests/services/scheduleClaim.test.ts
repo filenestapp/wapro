@@ -978,6 +978,79 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
     });
   });
 
+  describe('to-dos of an account with several devices (#238)', () => {
+    it('runs only a to-do that this device planned', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await seedMessageTodo(wsA, 'todo-here', ['111@c.us'], 'Here');
+      await seedMessageTodo(wsA, 'todo-laptop', ['222@c.us'], 'Laptop');
+      await dbA.todos.update('todo-laptop', { 'executionConfig.deviceId': 'laptop' } as any);
+
+      await todoSchedulerService.checkAndExecuteTodos();
+
+      expect(sentTo).toEqual(['111@c.us']);
+      expect((await dbA.todos.get('todo-laptop'))?.executed).toBeFalsy();
+    });
+
+    it('a cloud copy with a higher version that was read before the claim does not undo it', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await seedMessageTodo(wsA, 'todo-behind', ['111@c.us'], 'Behind');
+      const seeded = (await dbA.todos.get('todo-behind'))!;
+      const claim = await todoSchedulerService.claimTodoRun(dbA, 'todo-behind', new Date());
+      expect(claim.claimed).toBe(true);
+      vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => ({
+        code: 0, message: 'ok',
+        data: options?.method === 'POST' ? { synced: [], conflicts: [] } : {
+          todos: [{ ...JSON.parse(JSON.stringify(seeded)), executed: false, executedAt: null, deleted: false,
+            version: 9, updatedAt: new Date(Date.now() + 60_000).toISOString() }],
+        },
+      }) as any);
+
+      await todoSyncManager.performSync();
+      expect(await dbA.todos.get('todo-behind')).toMatchObject({ version: 9, executed: true, executedAt: claim.executedAt });
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(sentTo).toEqual([]);
+    });
+
+    it.each(['completed', 'deleted'])('a queued first update does not undo a to-do that was %s since', async change => {
+      useHybridDataProvider();
+      hybridDataProvider.setOnlineStatus(true);
+      hybridDataProvider.setSyncEnabled(true);
+      try {
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        const dbA = getDatabaseForUser(wsA);
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+        await seedMessageTodo(wsA, 'todo-replay', ['111@c.us'], 'Replay');
+        await syncQueue.clearQueue();
+        const bodies: any[] = [];
+        let failed = false;
+        vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => {
+          if (options?.method === 'PATCH') {
+            if (!failed) {
+              failed = true;
+              throw new Error('Network offline');
+            }
+            bodies.push(options.body);
+          }
+          return { code: 0, message: 'ok', data: { id: 'todo-replay', ...options?.body, updatedAt: new Date().toISOString() } } as any;
+        });
+
+        await todoService.update('todo-replay', { executed: true, executedAt: new Date(), completed: false });
+        await vi.waitFor(() => expect(syncQueue.getQueueSize()).toBe(1));
+        if (change === 'completed') await todoService.update('todo-replay', { completed: true });
+        else await todoService.delete('todo-replay');
+        await syncQueue.processQueue();
+
+        expect(syncQueue.getQueueSize()).toBe(0);
+        expect(bodies.map(body => body.completed)).toEqual(change === 'completed' ? [true, true] : []);
+      } finally {
+        await syncQueue.clearQueue();
+        useLocalDataProvider();
+      }
+    });
+  });
+
   describe('to-do claim remote update before first message', () => {
     it('runs claim, then remote update (keeping autoExecute and executionConfig), then first message', async () => {
       useHybridDataProvider();
