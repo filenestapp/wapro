@@ -1,7 +1,22 @@
 import whatsappService from './whatsapp';
 import { debugLogger } from '../utils/debug';
-import { APIError, apiClient, isPaywallErrorCode } from './apiClient';
+import { APIError, apiClient, isPaywallErrorCode, type SSESessionIdentity } from './apiClient';
+import { authService } from './authService';
 import type { ChatMessage } from '../types/whatsapp';
+
+function readAISessionIdentity(): SSESessionIdentity | null {
+  const signedIn = authService.isAuthenticated();
+  const state = authService.getState();
+  const userId = state.userId || state.userAuth?.user?.id || 0;
+  if (!signedIn || !userId) return null;
+  const externalId = state.userAuth?.user?.externalId?.trim() || undefined;
+  return {
+    signedIn,
+    userId,
+    tenantId: state.userAuth?.tenant?.id ?? null,
+    ...(externalId ? { externalId } : {}),
+  };
+}
 
 export interface ChatMessagesOptions {
   messageId?: string;
@@ -145,7 +160,10 @@ export const aiChatService = {
         '/user/ai/analyze-conversations',
         request,
         callbacks,
-        { timeout: 10 * 60 * 1000 } // 10 minutes timeout
+        {
+          timeout: 10 * 60 * 1000, // 10 minutes timeout
+          getSessionIdentity: readAISessionIdentity,
+        }
       );
     } catch (error) {
       // Opens the upgrade dialog when the plan or the AI credits do not allow the analysis.
