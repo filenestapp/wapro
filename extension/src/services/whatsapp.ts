@@ -32,6 +32,7 @@ import { campaignService } from './campaignService';
 import { aiAssistantService, NoAssistantReply } from './aiAssistantService';
 import { loadMessageForwardRules } from './messageForwardingRules';
 import { callLogSyncManager } from './sync/callLogSyncManager';
+import { chatListSyncManager } from './sync/chatListSyncManager';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
 
 interface ServiceListener {
@@ -674,6 +675,8 @@ class WhatsAppService {
 
           // Sync message to cloud
           try {
+            await chatListSyncManager.noteMessage(contactId, msg.timestamp)
+              .catch(noteError => debugLogger.error('Failed to note a late message:', noteError));
             await hybridDataProvider.chatMessages.syncToCloud(msg);
             debugLogger.log('Message synced to cloud:', msg.id);
 
@@ -683,10 +686,7 @@ class WhatsAppService {
               debugLogger.log('Message added to exclude list:', msg.id);
             }
             if (msg.id && msg.timestamp) {
-              await contactService.updateCustomData(contactId, {
-                lastSyncedCloudMessageId: msg.id,
-                lastSyncedCloudMessageTimestamp: msg.timestamp,
-              });
+              // Not the cloud cursor: messages before this one may not be uploaded yet.
               await dbUtils.chatLastMessages.upsert(contactId, msg.id, msg.timestamp);
             }
           } catch (syncError) {

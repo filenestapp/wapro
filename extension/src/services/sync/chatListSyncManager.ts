@@ -1,8 +1,10 @@
-import { ChatMessage, ChatMessagesMap, DbContact } from '../../types/whatsapp';
+import { ChatMessage, DbContact } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
-import { db, dbUtils } from '../../utils/database';
-import { apiClient } from '../apiClient';
+import { db, dbUtils, getCurrentDatabase } from '../../utils/database';
+import type { DbChatUpload, WAProDatabase } from '../../utils/database/schema';
+import { apiClient, APIError } from '../apiClient';
 import { authService } from '../authService';
+import { isCloudSyncRefusal } from '../billingService';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
@@ -10,18 +12,81 @@ import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
 
 const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
-const CHAT_SYNC_TRACKING_KEY = 'chatSyncTracking';
 const CHAT_MESSAGE_SYNC_BATCH_SIZE = 200;
+const UPLOAD_TIMEOUT_MS = 120_000;
+const MAX_PARALLEL_UPLOADS = 4; // chats
+const HOUR_MS = 60 * 60_000;
+const MAX_REFUSED_NOTED = 1000;
 
-interface ChatTrackingInfo {
-  chatId: string;
-  lastMessageId: string;
-  lastMessageTimestamp: number;
+export interface UploadResult {
+  success: boolean;
+  messageCount: number;
+  /** Messages that the server can never store. They are skipped. */
+  refusedCount: number;
+  lastSyncedMessageId: string;
+  lastSyncedMessageTimestamp: number;
+  /** Uploading is not allowed (any more), so the other chats need not be tried. */
+  stopped?: boolean;
 }
+
+interface UploadOptions {
+  mode: 'full' | 'incremental';
+  batchSize?: number;
+  parseQuoteMsg?: boolean;
+  download?: boolean;
+  onProgress?: (progress: { phase: string; batchCount: number; syncedMessages: number }) => void;
+  signal?: AbortSignal;
+  /** Only what is new. The unfinished history is left to the runs over all chats. */
+  newOnly?: boolean;
+  /** Also what failed several times and would wait otherwise. */
+  force?: boolean;
+}
+
+/** What the Contacts page shows about the uploads of one chat. */
+export interface UploadInfo {
+  hasUploads: boolean;
+  refusedCount: number;
+}
+
+/** WhatsApp cannot read this chat. The connection and the server are not the problem. */
+class ChatFailure extends Error {}
+
+const withFailure = <T extends { failures?: number; retryAt?: number }>(state: T): T => {
+  const failures = (state.failures ?? 0) + 1;
+  const wait = failures < 3 ? 0 : Math.min(2 ** (failures - 3), 6) * HOUR_MS;
+  return { ...state, failures, retryAt: Date.now() + wait };
+};
+
+const isDue = (state: { retryAt?: number }): boolean => (state.retryAt ?? 0) <= Date.now();
+
+/** One user can belong to several workspaces, and each has its own messages in the cloud. */
+const currentAccount = (): string => `${authService.getState().userAuth?.tenant?.id ?? 0}/${authService.getUserId()}`;
+
+/** The server will give the same answer again. */
+const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' && /^invalid payload\b/.test(result);
+
+/** Waits for the promise, but no longer than until the signal aborts. */
+const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Promise<void> => {
+  if (!signal) {
+    await promise;
+    return;
+  }
+  let stop = () => {};
+  const aborted = new Promise<void>(resolve => { stop = resolve; });
+  signal.addEventListener('abort', stop);
+  try {
+    if (!signal.aborted) await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+};
 
 class ChatListSyncManager {
   private syncing = false;
   private intervalId: number | null = null;
+  private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean; sameAccount: () => boolean }>();
+  private runningUploads = 0;
+  private waitingUploads: Array<() => void> = [];
 
   private get module(): SyncModule {
     return getModuleByKey('chatList') || {
@@ -72,148 +137,90 @@ class ChatListSyncManager {
   }
 
   /**
-   * 执行聊天列表同步的三步逻辑：
-   * 1. 发送 GET_ALL_CHAT_MESSAGES 事件获取聊天数据
-   * 2. 记录同步时间戳和每个chatId的lastMessageID及timestamp（在getAllChatMessages中处理）
-   * 3. 调用 /api/user/sync/chat-messages 同步消息
+   * Full sync: uploads the whole history of every chat again, whatever the cursors say.
    */
   async performSync(): Promise<ModuleSyncResult> {
-    if (this.syncing) return { status: 'skipped' };
-    this.syncing = true;
+    return this.runForContacts('Full', () => true, contact => this.syncContactMessagesPaginated(contact, { mode: 'full' }));
+  }
 
-    try {
-      debugLogger.log('Starting chat list sync...');
+  // Chat messages leave the device only while the user is signed in and Cloud Sync is on.
+  private async canUploadMessages(): Promise<boolean> {
+    return authService.isAuthenticated() && await isCloudSyncEnabled();
+  }
 
-      // return;
-
-      // 步骤1: 执行sync方法，发送事件GET_ALL_CHAT_MESSAGES
-      // 同时会处理步骤2：提取最新消息信息并更新tracking数据
-      const messages = await this.getAllChatMessages();
-
-      if (!messages) {
-        debugLogger.log('No chat data received, skipping sync');
-        return { status: 'failed' };
-      }
-
-      // 步骤3: 同步消息到云端
-      let syncedChatsCount = 0;
-      for (const [chatId, chatMessages] of Object.entries(messages)) {
-        await this.syncChatMessages(chatMessages);
-        debugLogger.log("Chat synced:", chatId);
-        syncedChatsCount++;
-      }
-
-      // 更新最后同步时间
-      await this.setLastSync(new Date().toISOString());
-
-      debugLogger.log(`Chat list sync completed. Synced ${syncedChatsCount} chats.`);
-      return { status: 'succeeded' };
-
-    } catch (error) {
-      debugLogger.warn('Chat list sync failed:', error);
-      return { status: 'failed' };
-    } finally {
-      this.syncing = false;
-    }
+  /** A check that the account and the WhatsApp number, which has its own database, stay the same. */
+  private watchAccount(): () => boolean {
+    const session = authService.getSessionGeneration();
+    const database = getCurrentDatabase();
+    return () => session === authService.getSessionGeneration() && database === getCurrentDatabase();
   }
 
   /**
-   * 步骤1: 发送 GET_ALL_CHAT_MESSAGES 事件获取聊天数据
-   * 优化：需要读取最近的syncTime作为timestamp，读取excludeMessageIds，使用数据库存储lastMessageIdMap
+   * Uploads one batch and returns the IDs of the messages that the server can never store, or null
+   * if uploading is not allowed (any more). Throws unless the server gave a final answer for every
+   * message, so that a caller never moves its cursor past a lost message.
    */
-  private async getAllChatMessages(): Promise<ChatMessagesMap | null> {
-    try {
-      //return null;
-      debugLogger.log('Requesting all chat messages...');
-
-      // 读取最近的syncTime作为timestamp
-      const trackingData = await this.getChatSyncTracking();
-      const syncTime = trackingData?.syncTimestamp || 0;
-
-      // 读取excludeMessageIds
-      const excludeMessageIds = await dbUtils.excludeMessageIds.getBeforeTime(syncTime);
-
-      debugLogger.log('Using syncTime:', syncTime);
-      debugLogger.log('Excluding message IDs:', excludeMessageIds.length);
-
-      // 从数据库构建lastMessageIdMap
-      const lastMessageIdMap = await dbUtils.chatLastMessages.buildLastMessageIdMap();
-
-      debugLogger.log('Using lastMessageIdMap:', Object.keys(lastMessageIdMap).length, 'chats');
-
-      // 通过 WhatsApp 服务发送 GET_ALL_CHAT_MESSAGES 请求
-      const response = await whatsappService.request('GET_ALL_CHAT_MESSAGES', {
-        timestamp: syncTime,
-        lastMessageIdMap,
-        excludeMessageIds,
-        parseQuoteMsg: false,
-        download: false,
-        maxMessagesPerChat: 50
-      });
-
-      debugLogger.log('Received chat list data:', response);
-
-      // 简化处理：直接从响应中提取每个chatId的最后一条消息并存储到数据库
-      if (response) {
-        await dbUtils.chatLastMessages.extractAndStoreFromChatMessagesMap(response);
-      }
-
-      return response;
-
-    } catch (error) {
-      debugLogger.error('Failed to get all chat messages:', error);
-      throw error;
+  private async syncChatMessages(messages: ChatMessage[], sameAccount: () => boolean, signal?: AbortSignal): Promise<string[] | null> {
+    // A message without an ID can never be stored.
+    const uploadable = messages.filter(message => message?.id);
+    if (uploadable.length < messages.length) {
+      debugLogger.warn(`Skipping ${messages.length - uploadable.length} messages without an ID`);
     }
+    if (uploadable.length === 0) return [];
+    const results = await this.sendChatMessages(uploadable, sameAccount, signal);
+    if (!results) return null;
+    const missing = uploadable.filter(({ id }) => results[id] !== 'ok' && results[id] !== 'deleted');
+    const refused = missing.filter(({ id }) => isFinalRefusal(results[id]));
+    if (refused.length < missing.length) {
+      throw new Error(`The server did not store ${missing.length - refused.length} of ${uploadable.length} messages`);
+    }
+    if (refused.length > 0) {
+      debugLogger.warn(`The server can never store ${refused.length} of ${uploadable.length} messages`);
+    }
+    return refused.map(({ id }) => id);
   }
 
-  
-  /**
-   * 获取聊天追踪信息
-   */
-  async getChatSyncTracking(): Promise<{ syncTimestamp: number; chats: ChatTrackingInfo[] } | null> {
-    try {
-      const setting = await db.settings.get(CHAT_SYNC_TRACKING_KEY);
-      if (!setting?.value) return null;
-
-      const trackingData = JSON.parse(setting.value);
-      return {
-        syncTimestamp: trackingData.syncTimestamp,
-        chats: trackingData.chats || []
-      };
-    } catch (error) {
-      debugLogger.error('Failed to get chat sync tracking:', error);
+  /** Sends one request. Returns the result for each message, or null if uploading is not allowed. */
+  private async sendChatMessages(messages: ChatMessage[], sameAccount: () => boolean, signal?: AbortSignal): Promise<Record<string, string> | null> {
+    if (!(await this.canUploadMessages()) || !sameAccount()) {
+      debugLogger.log('Not signed in, cloud sync is off or the account changed, skipping chat message upload');
       return null;
     }
-  }
-
-  /**
-   * 步骤3: 调用 /api/user/sync/chat-messages 同步消息 (只做POST同步)
-   */
-  private async syncChatMessages(messages: ChatMessage[]): Promise<void> {
-    if (!authService.isAuthenticated()) {
-      debugLogger.log('User is not authenticated, skipping chat message cloud sync');
-      return;
-    }
+    // request() can send a batch again over HTTP. It must not do so for the next account.
+    const cancel = new AbortController();
+    const onSessionChange = () => { if (!sameAccount()) cancel.abort(); };
+    const onCancel = () => cancel.abort();
+    const timer = setTimeout(onCancel, UPLOAD_TIMEOUT_MS);
+    signal?.addEventListener('abort', onCancel);
+    if (signal?.aborted) onCancel();
+    window.addEventListener('auth:session-changed', onSessionChange);
     try {
-      debugLogger.log('Syncing chat messages to cloud...', messages);
-
-      // 直接调用 POST 同步，不需要 GET 拉取
-      // 这里可以传递需要同步的数据，如果没有特定数据则调用通用同步
-      await apiClient.request('/user/sync/chat-messages', {
+      const response = await apiClient.request<Record<string, string>>('/user/sync/chat-messages', {
         method: 'POST',
-        body: {
-          messages: messages
-        }
+        body: { messages },
+        timeout: UPLOAD_TIMEOUT_MS,
+        signal: cancel.signal,
+        suppressErrorToast: true,
       });
-
-      debugLogger.log('Chat messages sync completed');
-
+      // Over WebSocket, request() returns the body of an error answer instead of throwing.
+      if (response?.code !== 0) {
+        throw new APIError(response?.message || 'The server did not accept the messages',
+          Number(response?.code) || 0, response?.code ?? 0, response, false);
+      }
+      if (!response.data || typeof response.data !== 'object') {
+        throw new Error('The server did not report a result for the messages');
+      }
+      return response.data;
     } catch (error) {
-      debugLogger.error('Failed to sync chat messages:', error);
+      if (!sameAccount() || await isCloudSyncRefusal(error)) return null;
+      if (!signal?.aborted) debugLogger.error('Failed to sync chat messages:', error);
       throw error;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onCancel);
+      window.removeEventListener('auth:session-changed', onSessionChange);
     }
   }
-
 
   /**
    * 获取特定聊天的最后消息信息
@@ -271,57 +278,44 @@ class ChatListSyncManager {
   }
 
   /**
-   * 手动触发旧的批量同步（保留作为备选方案）
-   */
-  async syncNowLegacy(): Promise<ModuleSyncResult> {
-    return this.performSync();
-  }
-
-  /**
-   * 增量同步：逐个contact同步聊天记录
-   * 优化版本，避免一次性加载所有聊天记录
+   * Incremental sync: uploads what is new since each chat's cloud cursor, and the history of a chat
+   * as far as it is not uploaded yet.
    */
   async performIncrementalSync(): Promise<ModuleSyncResult> {
+    return this.runForContacts(
+      'Incremental',
+      (contact, state) => this.shouldSyncCloudIncrementally(contact, state),
+      contact => this.syncContactMessagesPaginated(contact, { mode: 'incremental' }),
+    );
+  }
+
+  /** Syncs the chats one after another. A failed chat does not stop the others. */
+  private async runForContacts(
+    label: string,
+    needsSync: (contact: DbContact, state: DbChatUpload) => boolean,
+    sync: (contact: DbContact) => Promise<UploadResult>,
+  ): Promise<ModuleSyncResult> {
     if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
 
     try {
-      debugLogger.log('Starting incremental chat sync...');
+      const sameAccount = this.watchAccount();
+      if (!(await this.canUploadMessages())) return { status: 'skipped' };
 
-      // 步骤1: 获取所有有聊天记录的contacts
-      const contactsWithChats = await this.getContactsWitChats();
-      debugLogger.log(`Found ${contactsWithChats.length} contacts with chat history`);
-      const contactsNeedingSync = contactsWithChats.filter(contact => this.shouldSyncCloudIncrementally(contact));
-      debugLogger.log(`Found ${contactsNeedingSync.length} contacts with active preview newer than last cloud sync`);
+      const states = new Map((await db.chatUploads.where('account').equals(currentAccount()).toArray())
+        .map(state => [state.chatId, state]));
+      const contacts = (await this.getContactsWitChats()).filter(contact => !contact.contactInfo.spam
+        && needsSync(contact, states.get(contact.id) ?? { account: currentAccount(), chatId: contact.id }));
+      debugLogger.log(`${label} chat sync: ${contacts.length} chats`);
 
-      let syncedCount = 0;
-      let newSyncCount = 0;
-      let incrementalSyncCount = 0;
       let failedCount = 0;
-
-      // 步骤2: 逐个同步每个contact的聊天记录
-      for (const contact of contactsNeedingSync) {
+      for (const contact of contacts) {
+        // Signed out or switched off meanwhile, or another account: a deliberate stop, not a failure.
+        if (!(await this.canUploadMessages()) || !sameAccount()) return { status: 'skipped' };
         try {
-          const syncResult = await this.syncContactMessages(contact, CHAT_MESSAGE_SYNC_BATCH_SIZE, false, true, true);
-
-          if (!syncResult.success) {
-            failedCount++;
-            continue;
-          }
-
-          if (syncResult.isFirstSync) {
-            newSyncCount++;
-          } else if (syncResult.hasNewMessages) {
-            incrementalSyncCount++;
-          }
-
-          syncedCount++;
-
-          // 每同步10个contacts输出一次进度
-          if (syncedCount % 10 === 0) {
-            debugLogger.log(`Progress: ${syncedCount}/${contactsNeedingSync.length} contacts processed`);
-          }
-
+          const result = await sync(contact);
+          if (result.stopped) return { status: 'skipped' };
+          if (!result.success) failedCount++;
         } catch (error) {
           failedCount++;
           debugLogger.error(`Failed to sync contact ${contact.id}:`, error);
@@ -329,18 +323,15 @@ class ChatListSyncManager {
       }
 
       if (failedCount > 0) {
-        debugLogger.warn(`Incremental sync completed with ${failedCount} failed contacts`);
+        debugLogger.warn(`${label} chat sync completed with ${failedCount} failed chats`);
         return { status: 'failed' };
       }
 
-      // 更新最后同步时间
+      if (!sameAccount()) return { status: 'skipped' };
       await this.setLastSync(new Date().toISOString());
-
-      debugLogger.log(`Incremental sync completed: ${syncedCount} total, ${newSyncCount} first-time, ${incrementalSyncCount} incremental`);
       return { status: 'succeeded' };
-
     } catch (error) {
-      debugLogger.error('Incremental sync failed:', error);
+      debugLogger.error(`${label} chat sync failed:`, error);
       return { status: 'failed' };
     } finally {
       this.syncing = false;
@@ -370,110 +361,93 @@ class ChatListSyncManager {
     }
   }
 
-  private shouldSyncCloudIncrementally(contact: DbContact): boolean {
-    if (contact.contactInfo.spam) {
-      return false;
-    }
+  private shouldSyncCloudIncrementally(contact: DbContact, state: DbChatUpload): boolean {
+    if (!this.extractPreviewTimestamp(contact.contactInfo.preview)) return false;
+    return (this.hasNews(contact, state) && isDue(state)) || (!!state.backfill && isDue(state.backfill));
+  }
 
-    const previewTime = this.extractPreviewTimestamp(contact.contactInfo.preview);
-    if (!previewTime) {
-      return false;
-    }
+  private hasNews(contact: DbContact, state: DbChatUpload): boolean {
+    return state.preview !== this.previewKey(contact) || state.missedSince !== undefined;
+  }
 
-    const lastCloudSyncTime = contact.customData.lastSyncedCloudMessageTimestamp || 0;
-    return lastCloudSyncTime === 0 || previewTime > lastCloudSyncTime;
+  /** Changes with every new message, also within one second. */
+  private previewKey(contact: DbContact): string {
+    const { preview } = contact.contactInfo;
+    return `${preview?.id ?? ''}|${this.extractPreviewTimestamp(preview) ?? ''}`;
   }
 
   /**
-   * 同步单个contact的消息
+   * Notes a message that has just arrived, for every account that has uploads of this chat. A late one
+   * belongs before the cursor, where an incremental upload does not look. The next run goes back to
+   * its time. During an upload the cursor moves, so then every message is noted.
    */
-  public async syncContactMessages(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
-    return this.syncContactMessagesInternal(contact, count, parseQuoteMsg, download, cloud);
+  async noteMessage(contactId: string, timestamp: number): Promise<void> {
+    if (!timestamp) return;
+    const isUploading = this.uploads.has(contactId);
+    await db.chatUploads.where('chatId').equals(contactId).modify(state => {
+      if (!isUploading && (state.cursorTime === undefined || timestamp > state.cursorTime)) return;
+      state.missedSince = Math.min(state.missedSince ?? timestamp, timestamp);
+      state.missedCount = (state.missedCount ?? 0) + 1;
+    });
   }
 
-  private async syncContactMessagesInternal(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number }> {
-    const isFirstSync = cloud ? !contact.customData.lastSyncedCloudMessageTimestamp : !contact.customData.lastSyncedMessageTimestamp;
-    let hasNewMessages = false;
-    let messageCount = 0;
-    let messages: ChatMessage[] = [];
-    let lastSyncedMessageId = '';
-    let lastSyncedMessageTimestamp = 0;
+  /** What is known about the uploads of one chat for the current account. */
+  async getUploadInfo(contactId: string): Promise<UploadInfo> {
+    const state = await this.readUploadState(getCurrentDatabase(), currentAccount(), contactId);
+    return { hasUploads: !!state.cursorId, refusedCount: state.refused?.length ?? 0 };
+  }
 
-    if(contact.contactInfo.spam) {
-      debugLogger.log(`Skipping sync for spam contact ${contact.contactInfo.displayName || contact.contactInfo.id}`);
-      return { success: true, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
+  /**
+   * Syncs one contact's messages.
+   * cloud=true uploads what is new since the cloud cursor. A chat that was never uploaded is left
+   * to the runs over all chats: this is called for all contacts at the same time.
+   * cloud=false uploads nothing: it returns what is new since the local cursor, for the statistics
+   * on this device. The two cursors are independent.
+   */
+  public async syncContactMessages(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number; stopped?: boolean }> {
+    const { contactInfo, customData } = contact;
+    const cursorId = customData.lastSyncedMessageId;
+    const state = cloud ? await this.readUploadState(getCurrentDatabase(), currentAccount(), contact.id) : undefined;
+    const cursorTimestamp = state
+      ? (state.cursorId && state.cursorTime) || 0
+      : (cursorId && customData.lastSyncedMessageTimestamp) || 0;
+    const isFirstSync = !cursorTimestamp;
+    const batchSize = count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE;
+    const unchanged = { success: true, isFirstSync, hasNewMessages: false, messageCount: 0, messages: [] as ChatMessage[], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+
+    if (contactInfo.spam) return unchanged;
+    if (state) {
+      const upload = this.uploads.get(contact.id);
+      const running = upload?.sameAccount() ? upload.result : undefined;
+      if (!running && (isFirstSync || !isDue(state) || !this.hasNews(contact, state))) return unchanged;
+      const result = await (running
+        ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, download, newOnly: true }));
+      return { ...unchanged, ...result, hasNewMessages: !isFirstSync && result.messageCount > 0 };
     }
+    if (!isFirstSync && (this.extractPreviewTimestamp(contactInfo.preview) || 0) <= cursorTimestamp) return unchanged;
 
     try {
-      if (isFirstSync) {
-        // 首次同步：全量分批获取，直接复用 syncContactMessagesPaginated
-        const result = await this.syncContactMessagesPaginated(contact, {
-          mode: cloud ? 'cloud' : 'full',
-          batchSize: count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE,
-          parseQuoteMsg,
-          download,
-        });
-        messageCount = result.messageCount;
-        lastSyncedMessageId = result.lastSyncedMessageId;
-        lastSyncedMessageTimestamp = result.lastSyncedMessageTimestamp;
-        if (!result.success) {
-          return { success: false, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
-        }
-        debugLogger.log(`Full sync completed for ${contact.contactInfo.displayName || contact.contactInfo.id}: ${messageCount} total messages`);
-      } else {
-        // 增量同步：检查是否有新消息
-        const previewTime = this.extractPreviewTimestamp(contact.contactInfo.preview);
-        const lastSyncTime = (cloud ? contact.customData.lastSyncedCloudMessageTimestamp || 0 : contact.customData.lastSyncedMessageTimestamp) || 0;
-        const lastKnownMessageId = cloud
-          ? (contact.customData.lastSyncedCloudMessageId || contact.customData.lastSyncedMessageId || '')
-          : (contact.customData.lastSyncedMessageId || '');
+      // The statistics start with the messages after the first run, which only needs the newest one.
+      const messages = isFirstSync
+        ? await this.getFirstTimeSyncMessages(contactInfo.id, 1, false, false, true)
+        : await this.getIncrementalSyncMessages(contactInfo.id, cursorId!, batchSize, parseQuoteMsg, download, true);
+      const latest = messages[messages.length - 1];
+      if (!latest) return unchanged;
 
-        if (lastKnownMessageId && previewTime && previewTime > lastSyncTime) {
-          if (cloud) {
-            // 云同步按批获取 lastSyncedMessageId 之后的消息，避免一次性拉取过多。
-            const result = await this.syncContactMessagesPaginated(contact, {
-              mode: 'incremental',
-              batchSize: count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE,
-              parseQuoteMsg,
-              download,
-            });
-            lastSyncedMessageId = result.lastSyncedMessageId;
-            lastSyncedMessageTimestamp = result.lastSyncedMessageTimestamp;
-            hasNewMessages = result.messageCount > 0;
-            messageCount = result.messageCount;
-            if (!result.success) {
-              return { success: false, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
-            }
-          } else {
-            messages = await this.getIncrementalSyncMessages(
-              contact.contactInfo.id,
-              lastKnownMessageId,
-              count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE,
-              parseQuoteMsg,
-              download,
-              true
-            );
-
-            if (messages && messages.length > 0) {
-              await this.syncChatMessages(messages);
-              const latestMessage = messages[messages.length - 1];
-              await this.updateContactSyncInfo(contact, latestMessage.id, latestMessage.timestamp);
-              lastSyncedMessageId = latestMessage.id;
-              lastSyncedMessageTimestamp = latestMessage.timestamp;
-              hasNewMessages = true;
-              messageCount = messages.length;
-            }
-          }
-          debugLogger.log(`Incremental sync for ${contact.contactInfo.displayName || contact.contactInfo.id}: ${messageCount} new messages`);
-        } else if (lastKnownMessageId && previewTime && previewTime <= lastSyncTime) {
-          debugLogger.log(`Skipping ${contact.contactInfo.displayName || contact.contactInfo.id}: preview is not newer than last sync`);
-        }
-      }
-      return { success: true, isFirstSync, hasNewMessages, messageCount, messages, lastSyncedMessageId, lastSyncedMessageTimestamp };
-
+      // A full page may have cut a second in two. One second less brings the chat back.
+      const timestamp = !isFirstSync && messages.length >= batchSize ? latest.timestamp - 1 : latest.timestamp;
+      await this.updateContactSyncInfo(contact, latest.id, timestamp);
+      return {
+        ...unchanged,
+        hasNewMessages: !isFirstSync,
+        messageCount: isFirstSync ? 0 : messages.length,
+        messages: isFirstSync ? [] : messages,
+        lastSyncedMessageId: latest.id,
+        lastSyncedMessageTimestamp: timestamp,
+      };
     } catch (error) {
-      debugLogger.error(`Failed to sync messages for contact ${contact.contactInfo.id}:`, error);
-      return { success: false, isFirstSync, hasNewMessages, messageCount: 0, messages: [], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+      debugLogger.error(`Failed to sync messages for contact ${contactInfo.id}:`, error);
+      return { ...unchanged, success: false };
     }
   }
 
@@ -593,20 +567,15 @@ class ChatListSyncManager {
     }
   }
 
-  private async updateContactSyncCloudInfo(
-    contact: DbContact,
-    lastMessageId: string,
-    lastMessageTimestamp: number
-  ): Promise<void> {
-    try {
-      await hybridDataProvider.contacts.update(contact.id, {
-        lastSyncedCloudMessageId: lastMessageId,
-        lastSyncedCloudMessageTimestamp: lastMessageTimestamp
-      });
+  private async readUploadState(database: WAProDatabase, account: string, chatId: string): Promise<DbChatUpload> {
+    return await database.chatUploads.get([account, chatId]) ?? { account, chatId };
+  }
 
-    } catch (error) {
-      debugLogger.error(`Failed to update sync info for contact ${contact.id}:`, error);
-    }
+  /** Changes the upload state in one step with reading it. */
+  private async changeUploadState(database: WAProDatabase, account: string, chatId: string, change: (state: DbChatUpload) => DbChatUpload): Promise<void> {
+    await database.transaction('rw', database.chatUploads, async () => {
+      await database.chatUploads.put(change(await this.readUploadState(database, account, chatId)));
+    });
   }
 
   /**
@@ -615,8 +584,8 @@ class ChatListSyncManager {
   async clearSyncData(): Promise<void> {
     try {
       await db.settings.delete(this.storageKey);
-      await db.settings.delete(CHAT_SYNC_TRACKING_KEY);
       await dbUtils.chatLastMessages.clear();
+      await db.chatUploads.clear();
       debugLogger.log('Chat list sync data cleared');
     } catch (error) {
       debugLogger.error('Failed to clear chat list sync data:', error);
@@ -636,156 +605,253 @@ class ChatListSyncManager {
   }
 
   /**
-   * Paginated contact message sync with progress and cancellation support.
-   * Designed for per-contact sync from the Contacts page UI.
+   * Paginated upload of one contact's messages, with progress and cancellation support.
+   * It reads and moves the cloud cursor only. 'incremental' uploads what is new since the cursor and
+   * then goes on with an unfinished history. 'full' uploads the whole history again.
+   * One upload runs per chat, and MAX_PARALLEL_UPLOADS in all. A second incremental call joins a
+   * running one of the same account that does as much, unless it has its own progress or cancel button. Any other call
+   * waits for it.
    */
-  async syncContactMessagesPaginated(
-    contact: DbContact,
-    options: {
-      mode: 'full' | 'incremental' | 'cloud';
-      batchSize?: number;
-      parseQuoteMsg?: boolean;
-      download?: boolean;
-      onProgress?: (progress: { phase: string; batchCount: number; syncedMessages: number }) => void;
-      signal?: AbortSignal;
-    }
-  ): Promise<{ success: boolean; messageCount: number; lastSyncedMessageId: string; lastSyncedMessageTimestamp: number }> {
-    const batchSize = options.batchSize || CHAT_MESSAGE_SYNC_BATCH_SIZE;
-    const parseQuoteMsg = options.parseQuoteMsg ?? true;
-    const download = options.download ?? true;
-    const cloud = options.mode === 'cloud';
-    let totalSynced = 0;
-    let lastSyncedMessageId = '';
-    let lastSyncedMessageTimestamp = 0;
-    let batchCount = 0;
-
+  async syncContactMessagesPaginated(contact: DbContact, options: UploadOptions): Promise<UploadResult> {
+    const cancelled: UploadResult = { success: false, messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
     const chatId = contact.contactInfo?.id;
-    if (!chatId) {
-      return { success: false, messageCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+    if (!chatId) return cancelled;
+    const { signal, newOnly = false } = options;
+    for (let running = this.uploads.get(contact.id); running; running = this.uploads.get(contact.id)) {
+      const doesAsMuch = running.sameAccount() && (newOnly || !running.newOnly);
+      if (options.mode === 'incremental' && doesAsMuch && !signal && !options.onProgress) return running.result;
+      await untilAborted(running.result, signal);
+      if (signal?.aborted) return cancelled;
     }
+    const sameAccount = this.watchAccount();
+    const result = this.withUploadSlot(() => this.uploadChat(contact.id, chatId, options), signal)
+      .then(uploaded => uploaded ?? cancelled)
+      .finally(() => this.uploads.delete(contact.id));
+    this.uploads.set(contact.id, { result, newOnly, sameAccount });
+    return result;
+  }
 
-    try {
-      if (options.mode === 'incremental') {
-        // Incremental sync: get messages after last synced message
-        const afterMessageId = cloud
-          ? (contact.customData?.lastSyncedCloudMessageId || '')
-          : (contact.customData?.lastSyncedMessageId || '');
-
-        if (!afterMessageId) {
-          // No previous sync, fallback to full
-          return this.syncContactMessagesPaginated(contact, { ...options, mode: 'full' });
-        }
-
-        options.onProgress?.({ phase: 'incremental', batchCount: 0, syncedMessages: 0 });
-
-        let cursorMessageId = afterMessageId;
-        const seenCursors = new Set<string>([afterMessageId]);
-
-        while (cursorMessageId) {
-          const messages = await this.getIncrementalSyncMessages(chatId, cursorMessageId, batchSize, parseQuoteMsg, download, true);
-          if (options.signal?.aborted) return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
-          if (!messages || messages.length === 0) {
-            break;
-          }
-
-          await this.syncChatMessages(messages);
-          const latest = messages[messages.length - 1];
-          lastSyncedMessageId = latest.id;
-          lastSyncedMessageTimestamp = latest.timestamp;
-          totalSynced += messages.length;
-
-          if (cloud) {
-            await this.updateContactSyncCloudInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-          } else {
-            await this.updateContactSyncInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-          }
-
-          batchCount++;
-          options.onProgress?.({ phase: 'incremental', batchCount, syncedMessages: totalSynced });
-          if (messages.length < batchSize || seenCursors.has(latest.id)) {
-            break;
-          }
-          seenCursors.add(latest.id);
-          cursorMessageId = latest.id;
-        }
-
-        options.onProgress?.({ phase: 'completed', batchCount, syncedMessages: totalSynced });
-      } else {
-        // Full sync: fetch in batches of 200
-        // First batch
-        options.onProgress?.({ phase: 'fetching', batchCount: 0, syncedMessages: 0 });
-
-        let messages = await this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, download, true);
-        const seenCursors = new Set<string>();
-        let olderPageFailed = false;
-        if (options.signal?.aborted) return { success: false, messageCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
-
-        while (messages && messages.length > 0) {
-          batchCount++;
-
-          // Upload batch to server
-          await this.syncChatMessages(messages);
-          if (options.signal?.aborted) return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
-
-          totalSynced += messages.length;
-          const latest = messages[messages.length - 1];
-          if (!lastSyncedMessageTimestamp || latest.timestamp > lastSyncedMessageTimestamp) {
-            lastSyncedMessageId = latest.id;
-            lastSyncedMessageTimestamp = latest.timestamp;
-          }
-
-          options.onProgress?.({ phase: 'syncing', batchCount, syncedMessages: totalSynced });
-
-          // If we got fewer than batchSize, we've reached the end
-          if (messages.length < batchSize) break;
-
-          // Check cancellation before next batch
-          if (options.signal?.aborted) {
-            // Save progress so far
-            if (cloud) {
-              await this.updateContactSyncCloudInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-            } else {
-              await this.updateContactSyncInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-            }
-            return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
-          }
-
-          // Fetch next batch using the oldest message as cursor (go further back in history)
-          const oldestMessage = messages[0];
-          if (!oldestMessage?.id || seenCursors.has(oldestMessage.id)) {
-            break;
-          }
-          seenCursors.add(oldestMessage.id);
-          try {
-            const moreMessages = await this.getBeforeSyncMessages(chatId, oldestMessage.id, batchSize, parseQuoteMsg, download, true);
-            messages = (moreMessages && moreMessages.length > 0) ? moreMessages : [];
-          } catch (error) {
-            debugLogger.error(`Failed to fetch older page for ${chatId}:`, error);
-            olderPageFailed = true;
-            break;
-          }
-        }
-
-        // Update contact sync info with the latest message
-        if (lastSyncedMessageId) {
-          if (cloud) {
-            await this.updateContactSyncCloudInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-          } else {
-            await this.updateContactSyncInfo(contact, lastSyncedMessageId, lastSyncedMessageTimestamp);
-          }
-        }
-
-        if (olderPageFailed) {
-          return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
-        }
-
-        options.onProgress?.({ phase: 'completed', batchCount, syncedMessages: totalSynced });
+  /** Runs when fewer than MAX_PARALLEL_UPLOADS others do. Returns null if it was cancelled before. */
+  private async withUploadSlot<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T | null> {
+    if (this.runningUploads < MAX_PARALLEL_UPLOADS) {
+      this.runningUploads++;
+    } else {
+      let start = () => {};
+      const place = new Promise<void>(resolve => { start = resolve; });
+      this.waitingUploads.push(start);
+      await untilAborted(place, signal);
+      const position = this.waitingUploads.indexOf(start);
+      if (position >= 0) { // cancelled, and it never got a place
+        this.waitingUploads.splice(position, 1);
+        return null;
       }
+    }
+    try {
+      return await run();
+    } finally {
+      const next = this.waitingUploads.shift();
+      if (next) next(); // takes over the place
+      else this.runningUploads--;
+    }
+  }
 
-      return { success: true, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
+  private async uploadChat(contactId: string, chatId: string, options: UploadOptions): Promise<UploadResult> {
+    const batchSize = options.batchSize || CHAT_MESSAGE_SYNC_BATCH_SIZE;
+    const parseQuoteMsg = options.parseQuoteMsg ?? false;
+    const download = options.download ?? false;
+    const database = getCurrentDatabase();
+    const account = currentAccount();
+    const sameAccount = this.watchAccount();
+    const uploaded = { messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+    let batchCount = 0;
+    let isStopped = false;
+    let isHistoryNew = false; // its start was read in this run, so it still exists
+    const refusedNow: string[] = [];
+
+    const cancelled = () => options.signal?.aborted === true;
+    const report = (phase: string) => {
+      if (!cancelled()) options.onProgress?.({ phase, batchCount, syncedMessages: uploaded.messageCount });
+    };
+    const save = async (change: (state: DbChatUpload) => DbChatUpload) => {
+      if (!sameAccount()) return;
+      try {
+        await this.changeUploadState(database, account, contactId, change);
+      } catch (error) {
+        debugLogger.error('Failed to save the upload state of a chat:', error);
+      }
+    };
+
+    // Reads and uploads one page. Returns its messages that have an ID, or null to end the upload.
+    const uploadPage = async (phase: string, read: () => Promise<ChatMessage[]>): Promise<ChatMessage[] | null> => {
+      if (cancelled()) return null;
+      report(phase);
+      const messages = await read().catch(error => { throw new ChatFailure(String(error?.message ?? error)); });
+      if (cancelled()) return null;
+      const page = messages.filter(message => message?.id);
+      if (messages.length === 0) return page;
+      const refused = await this.syncChatMessages(messages, sameAccount, options.signal);
+      if (!refused) {
+        isStopped = true;
+        return null;
+      }
+      batchCount++;
+      uploaded.messageCount += page.length - refused.length;
+      uploaded.refusedCount += refused.length;
+      const latest = page[page.length - 1];
+      if (latest && latest.timestamp > uploaded.lastSyncedMessageTimestamp) {
+        uploaded.lastSyncedMessageId = latest.id;
+        uploaded.lastSyncedMessageTimestamp = latest.timestamp;
+      }
+      if (refused.length > 0) {
+        refusedNow.push(...refused);
+        await save(state => ({
+          ...state, refused: [...new Set([...(state.refused ?? []), ...refused])].slice(-MAX_REFUSED_NOTED),
+        }));
+      }
+      report(phase);
+      return page;
+    };
+    const readBefore = (id: string) => () => this.getBeforeSyncMessages(chatId, id, batchSize, parseQuoteMsg, download, true);
+    const readAfter = (id: string) => () => this.getIncrementalSyncMessages(chatId, id, batchSize, parseQuoteMsg, download, true);
+    const readNewest = () => this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, download, true);
+
+    /** Uploads the newest page. What lies between it and the time until is left as the rest of the history. */
+    const uploadNewest = async (until: number, reset = false): Promise<boolean> => {
+      const page = await uploadPage('fetching', readNewest);
+      if (!page) return false;
+      const oldest = page[0];
+      const latest = page[page.length - 1];
+      await save(current => {
+        const { missedSince, missedCount } = current;
+        const state: DbChatUpload = reset
+          ? { account, chatId: contactId, missedSince, missedCount, refused: refusedNow.slice(-MAX_REFUSED_NOTED) }
+          : { ...current };
+        if (!oldest) return state;
+        state.cursorId = latest.id;
+        state.cursorTime = latest.timestamp;
+        // Strictly older, because a page border can cut a second in two.
+        if (oldest.timestamp >= until) {
+          isHistoryNew = true;
+          state.backfill = { ...state.backfill, oldestId: oldest.id, until: Math.min(until, state.backfill?.until ?? until) };
+        } else if (state.backfill && oldest.timestamp < state.backfill.until) {
+          delete state.backfill; // this page covers it
+        }
+        return state;
+      });
+      return true;
+    };
+
+    const readState = () => this.readUploadState(database, account, contactId);
+
+    const uploadNew = async (contact: DbContact): Promise<boolean> => {
+      const state = await readState();
+      const full = options.mode === 'full';
+      if (full || !state.cursorId) {
+        if (!(await uploadNewest(0, full))) return false;
+      } else if (state.missedSince !== undefined) {
+        // A message noted during an upload can be newer than the cursor. Nothing between them may be left out.
+        if (!(await uploadNewest(Math.min(state.missedSince, state.cursorTime ?? state.missedSince)))) return false;
+      } else {
+        let cursorId = state.cursorId;
+        const seen = new Set([cursorId]);
+        for (let first = true; ; first = false) {
+          // WhatsApp may have deleted the message of the cursor since. Then it finds nothing after it,
+          // or fails. The newest page tells what is new, whatever its time.
+          let isUnread = false;
+          const page: ChatMessage[] | null = await uploadPage('incremental', first
+            ? () => readAfter(cursorId)().catch(() => { isUnread = true; return []; })
+            : readAfter(cursorId));
+          if (!page) return false;
+          const latest = page[page.length - 1];
+          if (!latest) {
+            const hasNews = isUnread || state.preview !== this.previewKey(contact);
+            if (first && hasNews && !(await uploadNewest(state.cursorTime ?? 0))) return false;
+            break;
+          }
+          if (seen.has(latest.id)) break;
+          cursorId = latest.id;
+          seen.add(cursorId);
+          await save(current => ({ ...current, cursorId: latest.id, cursorTime: latest.timestamp }));
+        }
+      }
+      await save(({ failures: _failures, retryAt: _retryAt, ...current }) => {
+        // A message that arrived late during this run is still to come.
+        if (current.missedCount === state.missedCount) {
+          delete current.missedSince;
+          delete current.missedCount;
+        }
+        return { ...current, preview: this.previewKey(contact) };
+      });
+      return true;
+    };
+
+    const uploadHistory = async (): Promise<boolean> => {
+      let backfill = (await readState()).backfill;
+      if (!backfill || (!options.force && options.mode !== 'full' && !isDue(backfill))) return true;
+      const seen = new Set([backfill.oldestId]);
+      const isResumed = !isHistoryNew;
+      // WhatsApp also fails when the message to resume from is gone. Every third time, the history starts
+      // again from the newest message. The failures stay noted until the end, so this cannot go on and on.
+      const { failures = 0, retryAt } = backfill;
+      const mayRestart = failures % 3 === 2;
+      let isRestarted = false;
+      for (let first = true; backfill; first = false) {
+        const { oldestId, until }: { oldestId: string; until: number } = backfill;
+        const page = await uploadPage('syncing', () => readBefore(oldestId)().catch(error => {
+          if (!first || !isResumed || !mayRestart) throw error;
+          isRestarted = true;
+          return [];
+        }));
+        if (!page) return false;
+        const oldest = page[0];
+        if (!oldest && first && isResumed) {
+          // The start of the history, or that message is gone. Going back from the newest one tells.
+          if (!(await uploadNewest(until))) return false;
+          const next: DbChatUpload['backfill'] = (await readState()).backfill;
+          if (next && next.oldestId !== oldestId) {
+            backfill = next;
+            seen.add(next.oldestId);
+            continue;
+          }
+          if (next && isRestarted) throw new ChatFailure('WhatsApp cannot read the older messages');
+        }
+        const noted = isRestarted ? { failures, retryAt } : {};
+        backfill = oldest && !seen.has(oldest.id) && oldest.timestamp >= until ? { ...noted, oldestId: oldest.id, until } : undefined;
+        if (oldest) seen.add(oldest.id);
+        const progress = backfill;
+        await save(({ backfill: _done, ...current }) => (progress ? { ...current, backfill: progress } : current));
+      }
+      return true;
+    };
+
+    const finish = (success: boolean): UploadResult => ({ success, ...uploaded, ...(isStopped ? { stopped: true } : {}) });
+    let failedPart: 'new' | 'history' = 'new';
+    try {
+      if (!(await this.canUploadMessages())) {
+        isStopped = true;
+        return finish(false);
+      }
+      const contact = await database.contacts.get(contactId);
+      if (!contact) return finish(false);
+      await save(state => state); // from now on, noteMessage() finds it
+      const state = await readState();
+      if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && isDue(state))) {
+        if (!(await uploadNew(contact))) return finish(false);
+      }
+      failedPart = 'history';
+      if (!options.newOnly && !(await uploadHistory())) return finish(false);
+      report('completed');
+      return finish(!cancelled());
     } catch (error) {
-      debugLogger.error(`Paginated sync failed for ${chatId}:`, error);
-      return { success: false, messageCount: totalSynced, lastSyncedMessageId, lastSyncedMessageTimestamp };
+      if (cancelled()) return finish(false);
+      debugLogger.error('Paginated chat sync failed:', error);
+      if (error instanceof ChatFailure) {
+        await save(state => {
+          if (failedPart === 'new') return withFailure(state);
+          return state.backfill ? { ...state, backfill: withFailure(state.backfill) } : state;
+        });
+      }
+      return finish(false);
     }
   }
 }
