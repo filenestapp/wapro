@@ -1,7 +1,7 @@
 import { ChatMessage, DbContact } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
-import { db, dbUtils } from '../../utils/database';
-import { invalidateContactCache } from '../../utils/database/contactCache';
+import { db, dbUtils, getCurrentDatabase } from '../../utils/database';
+import type { DbChatUpload, WAProDatabase } from '../../utils/database/schema';
 import { apiClient, APIError } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
@@ -12,13 +12,11 @@ import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
 
 const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
-const CHAT_SYNC_TRACKING_KEY = 'chatSyncTracking';
 const CHAT_MESSAGE_SYNC_BATCH_SIZE = 200;
 const UPLOAD_TIMEOUT_MS = 120_000;
 const MAX_PARALLEL_UPLOADS = 4; // chats
 const HOUR_MS = 60 * 60_000;
-const MAX_REFUSED_ALONE = 20;
-const MAX_REFUSED_NOTED = 100;
+const MAX_REFUSED_NOTED = 1000;
 
 export interface UploadResult {
   success: boolean;
@@ -44,59 +42,49 @@ interface UploadOptions {
   force?: boolean;
 }
 
-/** Counts failures of one chat in a row. From the third on, the next try waits for retryAt. */
-interface Failures {
-  failures?: number;
-  retryAt?: number;
+/** What the Contacts page shows about the uploads of one chat. */
+export interface UploadInfo {
+  hasUploads: boolean;
+  refusedCount: number;
 }
 
-/**
- * The upload state of one chat, in customData.cloudMessages. It only counts for the account that
- * wrote it. The fields lastSyncedCloudMessage* of older versions do not count.
- */
-interface CloudState extends Failures {
-  account: number;
-  /** The newest uploaded message. Older ones may be missing: see backfill and missedSince. */
-  cursorId?: string;
-  cursorTime?: number;
-  /** The chat preview at the last finished run. Another preview means that there is something new. */
-  preview?: string;
-  /** The rest of the history: from oldestId back to the time until. */
-  backfill?: Failures & { oldestId: string; until: number };
-  /** A message from this time arrived late and may be missing before the cursor. */
-  missedSince?: number;
-  /** IDs of messages that the server can never store. */
-  refused?: string[];
-}
-
-/** This chat is the problem, not the connection or the server as a whole. */
+/** WhatsApp cannot read this chat. The connection and the server are not the problem. */
 class ChatFailure extends Error {}
 
-const withFailure = <T extends Failures>(state: T): T => {
+const withFailure = <T extends { failures?: number; retryAt?: number }>(state: T): T => {
   const failures = (state.failures ?? 0) + 1;
   const wait = failures < 3 ? 0 : Math.min(2 ** (failures - 3), 6) * HOUR_MS;
   return { ...state, failures, retryAt: Date.now() + wait };
 };
 
-const isDue = (state: Failures): boolean => (state.retryAt ?? 0) <= Date.now();
+const isDue = (state: { retryAt?: number }): boolean => (state.retryAt ?? 0) <= Date.now();
 
-const cloudState = (contact: DbContact): CloudState => {
-  const account = authService.getUserId();
-  const state = (contact.customData as { cloudMessages?: CloudState } | undefined)?.cloudMessages;
-  return state?.account === account ? state : { account };
+/** One user can belong to several workspaces, and each has its own messages in the cloud. */
+const currentAccount = (): string => `${authService.getState().userAuth?.tenant?.id ?? 0}/${authService.getUserId()}`;
+
+/** The server will give the same answer again. */
+const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' && /^invalid payload\b/.test(result);
+
+/** Waits for the promise, but no longer than until the signal aborts. */
+const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Promise<void> => {
+  if (!signal) {
+    await promise;
+    return;
+  }
+  let stop = () => {};
+  const aborted = new Promise<void>(resolve => { stop = resolve; });
+  signal.addEventListener('abort', stop);
+  try {
+    if (!signal.aborted) await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
 };
-
-/** The server will give the same answer again. Older servers send the database error itself. */
-const isFinalRefusal = (result: unknown): boolean =>
-  typeof result === 'string' && /^invalid payload\b|\bError (1264|1366|1406|3140)\b/.test(result);
-
-const isBadRequest = (error: unknown): boolean =>
-  error instanceof APIError && (error.status === 400 || Number(error.code) === 400);
 
 class ChatListSyncManager {
   private syncing = false;
   private intervalId: number | null = null;
-  private uploads = new Map<string, Promise<UploadResult>>();
+  private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean }>();
   private runningUploads = 0;
   private waitingUploads: Array<() => void> = [];
 
@@ -163,8 +151,8 @@ class ChatListSyncManager {
   /** A check that the account and the WhatsApp number, which has its own database, stay the same. */
   private watchAccount(): () => boolean {
     const session = authService.getSessionGeneration();
-    const contacts = db.contacts;
-    return () => session === authService.getSessionGeneration() && contacts === db.contacts;
+    const database = getCurrentDatabase();
+    return () => session === authService.getSessionGeneration() && database === getCurrentDatabase();
   }
 
   /**
@@ -172,49 +160,28 @@ class ChatListSyncManager {
    * if uploading is not allowed (any more). Throws unless the server gave a final answer for every
    * message, so that a caller never moves its cursor past a lost message.
    */
-  private async syncChatMessages(messages: ChatMessage[], sameAccount: () => boolean): Promise<string[] | null> {
+  private async syncChatMessages(messages: ChatMessage[], sameAccount: () => boolean, signal?: AbortSignal): Promise<string[] | null> {
     // A message without an ID can never be stored.
     const uploadable = messages.filter(message => message?.id);
     if (uploadable.length < messages.length) {
       debugLogger.warn(`Skipping ${messages.length - uploadable.length} messages without an ID`);
     }
-    const refused: string[] = [];
-    let stored = 0;
-    const pending = uploadable.length > 0 ? [uploadable] : [];
-    while (pending.length > 0) {
-      const batch = pending.shift()!;
-      try {
-        const results = await this.sendChatMessages(batch, sameAccount);
-        if (!results) return null;
-        const missing = batch.filter(({ id }) => results[id] !== 'ok' && results[id] !== 'deleted');
-        const final = missing.filter(({ id }) => isFinalRefusal(results[id]));
-        if (final.length < missing.length) {
-          throw new ChatFailure(`The server did not store ${missing.length - final.length} of ${batch.length} messages`);
-        }
-        refused.push(...final.map(({ id }) => id));
-        stored += batch.length - final.length;
-      } catch (error) {
-        if (!isBadRequest(error)) throw error;
-        // Older servers refuse a whole batch for one bad message. Halve it until that one is alone.
-        if (batch.length > 1) {
-          const middle = Math.ceil(batch.length / 2);
-          pending.unshift(batch.slice(0, middle), batch.slice(middle));
-          continue;
-        }
-        refused.push(batch[0].id);
-        if (stored === 0 && refused.length >= MAX_REFUSED_ALONE) {
-          throw new ChatFailure('The server refuses every message');
-        }
-      }
+    if (uploadable.length === 0) return [];
+    const results = await this.sendChatMessages(uploadable, sameAccount, signal);
+    if (!results) return null;
+    const missing = uploadable.filter(({ id }) => results[id] !== 'ok' && results[id] !== 'deleted');
+    const refused = missing.filter(({ id }) => isFinalRefusal(results[id]));
+    if (refused.length < missing.length) {
+      throw new Error(`The server did not store ${missing.length - refused.length} of ${uploadable.length} messages`);
     }
     if (refused.length > 0) {
       debugLogger.warn(`The server can never store ${refused.length} of ${uploadable.length} messages`);
     }
-    return refused;
+    return refused.map(({ id }) => id);
   }
 
   /** Sends one request. Returns the result for each message, or null if uploading is not allowed. */
-  private async sendChatMessages(messages: ChatMessage[], sameAccount: () => boolean): Promise<Record<string, string> | null> {
+  private async sendChatMessages(messages: ChatMessage[], sameAccount: () => boolean, signal?: AbortSignal): Promise<Record<string, string> | null> {
     if (!(await this.canUploadMessages()) || !sameAccount()) {
       debugLogger.log('Not signed in, cloud sync is off or the account changed, skipping chat message upload');
       return null;
@@ -222,7 +189,10 @@ class ChatListSyncManager {
     // request() can send a batch again over HTTP. It must not do so for the next account.
     const cancel = new AbortController();
     const onSessionChange = () => { if (!sameAccount()) cancel.abort(); };
-    const timer = setTimeout(() => cancel.abort(), UPLOAD_TIMEOUT_MS);
+    const onCancel = () => cancel.abort();
+    const timer = setTimeout(onCancel, UPLOAD_TIMEOUT_MS);
+    signal?.addEventListener('abort', onCancel);
+    if (signal?.aborted) onCancel();
     window.addEventListener('auth:session-changed', onSessionChange);
     try {
       const response = await apiClient.request<Record<string, string>>('/user/sync/chat-messages', {
@@ -243,10 +213,11 @@ class ChatListSyncManager {
       return response.data;
     } catch (error) {
       if (!sameAccount() || await isCloudSyncRefusal(error)) return null;
-      if (!isBadRequest(error)) debugLogger.error('Failed to sync chat messages:', error);
+      if (!signal?.aborted) debugLogger.error('Failed to sync chat messages:', error);
       throw error;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onCancel);
       window.removeEventListener('auth:session-changed', onSessionChange);
     }
   }
@@ -313,7 +284,7 @@ class ChatListSyncManager {
   async performIncrementalSync(): Promise<ModuleSyncResult> {
     return this.runForContacts(
       'Incremental',
-      contact => this.shouldSyncCloudIncrementally(contact),
+      (contact, state) => this.shouldSyncCloudIncrementally(contact, state),
       contact => this.syncContactMessagesPaginated(contact, { mode: 'incremental' }),
     );
   }
@@ -321,7 +292,7 @@ class ChatListSyncManager {
   /** Syncs the chats one after another. A failed chat does not stop the others. */
   private async runForContacts(
     label: string,
-    needsSync: (contact: DbContact) => boolean,
+    needsSync: (contact: DbContact, state: DbChatUpload) => boolean,
     sync: (contact: DbContact) => Promise<UploadResult>,
   ): Promise<ModuleSyncResult> {
     if (this.syncing) return { status: 'skipped' };
@@ -331,8 +302,10 @@ class ChatListSyncManager {
       const sameAccount = this.watchAccount();
       if (!(await this.canUploadMessages())) return { status: 'skipped' };
 
-      const contacts = (await this.getContactsWitChats())
-        .filter(contact => !contact.contactInfo.spam && needsSync(contact));
+      const states = new Map((await db.chatUploads.where('account').equals(currentAccount()).toArray())
+        .map(state => [state.chatId, state]));
+      const contacts = (await this.getContactsWitChats()).filter(contact => !contact.contactInfo.spam
+        && needsSync(contact, states.get(contact.id) ?? { account: currentAccount(), chatId: contact.id }));
       debugLogger.log(`${label} chat sync: ${contacts.length} chats`);
 
       let failedCount = 0;
@@ -388,13 +361,12 @@ class ChatListSyncManager {
     }
   }
 
-  private shouldSyncCloudIncrementally(contact: DbContact): boolean {
+  private shouldSyncCloudIncrementally(contact: DbContact, state: DbChatUpload): boolean {
     if (!this.extractPreviewTimestamp(contact.contactInfo.preview)) return false;
-    const state = cloudState(contact);
     return (this.hasNews(contact, state) && isDue(state)) || (!!state.backfill && isDue(state.backfill));
   }
 
-  private hasNews(contact: DbContact, state: CloudState): boolean {
+  private hasNews(contact: DbContact, state: DbChatUpload): boolean {
     return state.preview !== this.previewKey(contact) || state.missedSince !== undefined;
   }
 
@@ -405,19 +377,24 @@ class ChatListSyncManager {
   }
 
   /**
-   * Notes a message that has just arrived. A late one, older than the chat preview, belongs before
-   * the cursor, where an incremental upload does not look. The next run goes back to its time.
+   * Notes a message that has just arrived, for every account that has uploads of this chat. A late one
+   * belongs before the cursor, where an incremental upload does not look. The next run goes back to
+   * its time. During an upload the cursor moves, so then every message is noted.
    */
   async noteMessage(contactId: string, timestamp: number): Promise<void> {
-    const contacts = db.contacts;
-    const contact = timestamp ? await contacts.get(contactId) : undefined;
-    if (!contact || timestamp >= (this.extractPreviewTimestamp(contact.contactInfo?.preview) ?? 0)) return;
-    const { cursorTime } = cloudState(contact);
-    if (!this.uploads.has(contact.contactInfo.id) && (cursorTime === undefined || timestamp > cursorTime)) return;
-    await this.changeCloudState(contacts, contactId, state => ({
-      ...state,
-      missedSince: Math.min(state.missedSince ?? timestamp, timestamp),
-    }));
+    if (!timestamp) return;
+    const isUploading = this.uploads.has(contactId);
+    await db.chatUploads.where('chatId').equals(contactId).modify(state => {
+      if (!isUploading && (state.cursorTime === undefined || timestamp > state.cursorTime)) return;
+      state.missedSince = Math.min(state.missedSince ?? timestamp, timestamp);
+      state.missedCount = (state.missedCount ?? 0) + 1;
+    });
+  }
+
+  /** What is known about the uploads of one chat for the current account. */
+  async getUploadInfo(contactId: string): Promise<UploadInfo> {
+    const state = await this.readUploadState(getCurrentDatabase(), currentAccount(), contactId);
+    return { hasUploads: !!state.cursorId, refusedCount: state.refused?.length ?? 0 };
   }
 
   /**
@@ -430,8 +407,8 @@ class ChatListSyncManager {
   public async syncContactMessages(contact: DbContact, count:number=-1, parseQuoteMsg:boolean=true, download:boolean=true, cloud:boolean=false): Promise<{ success: boolean; isFirstSync: boolean; hasNewMessages: boolean; messageCount: number; messages: ChatMessage[], lastSyncedMessageId :string, lastSyncedMessageTimestamp: number; stopped?: boolean }> {
     const { contactInfo, customData } = contact;
     const cursorId = customData.lastSyncedMessageId;
-    const state = cloudState(contact);
-    const cursorTimestamp = cloud
+    const state = cloud ? await this.readUploadState(getCurrentDatabase(), currentAccount(), contact.id) : undefined;
+    const cursorTimestamp = state
       ? (state.cursorId && state.cursorTime) || 0
       : (cursorId && customData.lastSyncedMessageTimestamp) || 0;
     const isFirstSync = !cursorTimestamp;
@@ -439,8 +416,8 @@ class ChatListSyncManager {
     const unchanged = { success: true, isFirstSync, hasNewMessages: false, messageCount: 0, messages: [] as ChatMessage[], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
 
     if (contactInfo.spam) return unchanged;
-    if (cloud) {
-      const running = this.uploads.get(contactInfo.id);
+    if (state) {
+      const running = this.uploads.get(contact.id)?.result;
       if (!running && (isFirstSync || !isDue(state) || !this.hasNews(contact, state))) return unchanged;
       const result = await (running
         ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, download, newOnly: true }));
@@ -589,12 +566,15 @@ class ChatListSyncManager {
     }
   }
 
-  /** Changes the upload state on this device only, in one step with reading it. */
-  private async changeCloudState(contacts: typeof db.contacts, contactId: string, change: (state: CloudState) => CloudState): Promise<void> {
-    await contacts.where(':id').equals(contactId).modify(contact => {
-      contact.customData = { ...contact.customData, cloudMessages: change(cloudState(contact)) } as DbContact['customData'];
+  private async readUploadState(database: WAProDatabase, account: string, chatId: string): Promise<DbChatUpload> {
+    return await database.chatUploads.get([account, chatId]) ?? { account, chatId };
+  }
+
+  /** Changes the upload state in one step with reading it. */
+  private async changeUploadState(database: WAProDatabase, account: string, chatId: string, change: (state: DbChatUpload) => DbChatUpload): Promise<void> {
+    await database.transaction('rw', database.chatUploads, async () => {
+      await database.chatUploads.put(change(await this.readUploadState(database, account, chatId)));
     });
-    invalidateContactCache();
   }
 
   /**
@@ -603,8 +583,8 @@ class ChatListSyncManager {
   async clearSyncData(): Promise<void> {
     try {
       await db.settings.delete(this.storageKey);
-      await db.settings.delete(CHAT_SYNC_TRACKING_KEY); // left by older versions
       await dbUtils.chatLastMessages.clear();
+      await db.chatUploads.clear();
       debugLogger.log('Chat list sync data cleared');
     } catch (error) {
       debugLogger.error('Failed to clear chat list sync data:', error);
@@ -627,35 +607,48 @@ class ChatListSyncManager {
    * Paginated upload of one contact's messages, with progress and cancellation support.
    * It reads and moves the cloud cursor only. 'incremental' uploads what is new since the cursor and
    * then goes on with an unfinished history. 'full' uploads the whole history again.
-   * One upload runs per chat, and MAX_PARALLEL_UPLOADS in all. A second incremental call joins the
-   * running one, unless it has its own progress or cancel button. Any other call waits for it.
+   * One upload runs per chat, and MAX_PARALLEL_UPLOADS in all. A second incremental call joins a
+   * running one that does as much, unless it has its own progress or cancel button. Any other call
+   * waits for it.
    */
   async syncContactMessagesPaginated(contact: DbContact, options: UploadOptions): Promise<UploadResult> {
+    const cancelled: UploadResult = { success: false, messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
     const chatId = contact.contactInfo?.id;
-    if (!chatId) {
-      return { success: false, messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
+    if (!chatId) return cancelled;
+    const { signal, newOnly = false } = options;
+    for (let running = this.uploads.get(contact.id); running; running = this.uploads.get(contact.id)) {
+      const doesAsMuch = newOnly || !running.newOnly;
+      if (options.mode === 'incremental' && doesAsMuch && !signal && !options.onProgress) return running.result;
+      await untilAborted(running.result, signal);
+      if (signal?.aborted) return cancelled;
     }
-    for (let running = this.uploads.get(chatId); running; running = this.uploads.get(chatId)) {
-      if (options.mode === 'incremental' && !options.signal && !options.onProgress) return running;
-      await running;
-    }
-    const upload = this.withUploadSlot(() => this.uploadChat(contact.id, chatId, options))
-      .finally(() => this.uploads.delete(chatId));
-    this.uploads.set(chatId, upload);
-    return upload;
+    const result = this.withUploadSlot(() => this.uploadChat(contact.id, chatId, options), signal)
+      .then(uploaded => uploaded ?? cancelled)
+      .finally(() => this.uploads.delete(contact.id));
+    this.uploads.set(contact.id, { result, newOnly });
+    return result;
   }
 
-  private async withUploadSlot<T>(run: () => Promise<T>): Promise<T> {
-    if (this.runningUploads >= MAX_PARALLEL_UPLOADS) {
-      await new Promise<void>(resolve => this.waitingUploads.push(resolve)); // takes over a place
-    } else {
+  /** Runs when fewer than MAX_PARALLEL_UPLOADS others do. Returns null if it was cancelled before. */
+  private async withUploadSlot<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T | null> {
+    if (this.runningUploads < MAX_PARALLEL_UPLOADS) {
       this.runningUploads++;
+    } else {
+      let start = () => {};
+      const place = new Promise<void>(resolve => { start = resolve; });
+      this.waitingUploads.push(start);
+      await untilAborted(place, signal);
+      const position = this.waitingUploads.indexOf(start);
+      if (position >= 0) { // cancelled, and it never got a place
+        this.waitingUploads.splice(position, 1);
+        return null;
+      }
     }
     try {
       return await run();
     } finally {
       const next = this.waitingUploads.shift();
-      if (next) next();
+      if (next) next(); // takes over the place
       else this.runningUploads--;
     }
   }
@@ -664,7 +657,8 @@ class ChatListSyncManager {
     const batchSize = options.batchSize || CHAT_MESSAGE_SYNC_BATCH_SIZE;
     const parseQuoteMsg = options.parseQuoteMsg ?? false;
     const download = options.download ?? false;
-    const contacts = db.contacts;
+    const database = getCurrentDatabase();
+    const account = currentAccount();
     const sameAccount = this.watchAccount();
     const uploaded = { messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
     let batchCount = 0;
@@ -672,12 +666,14 @@ class ChatListSyncManager {
     let isHistoryNew = false; // its start was read in this run, so it still exists
     const refusedNow: string[] = [];
 
-    const report = (phase: string) => options.onProgress?.({ phase, batchCount, syncedMessages: uploaded.messageCount });
     const cancelled = () => options.signal?.aborted === true;
-    const save = async (change: (state: CloudState) => CloudState) => {
+    const report = (phase: string) => {
+      if (!cancelled()) options.onProgress?.({ phase, batchCount, syncedMessages: uploaded.messageCount });
+    };
+    const save = async (change: (state: DbChatUpload) => DbChatUpload) => {
       if (!sameAccount()) return;
       try {
-        await this.changeCloudState(contacts, contactId, change);
+        await this.changeUploadState(database, account, contactId, change);
       } catch (error) {
         debugLogger.error('Failed to save the upload state of a chat:', error);
       }
@@ -691,7 +687,7 @@ class ChatListSyncManager {
       if (cancelled()) return null;
       const page = messages.filter(message => message?.id);
       if (messages.length === 0) return page;
-      const refused = await this.syncChatMessages(messages, sameAccount);
+      const refused = await this.syncChatMessages(messages, sameAccount, options.signal);
       if (!refused) {
         isStopped = true;
         return null;
@@ -724,22 +720,29 @@ class ChatListSyncManager {
       const oldest = page[0];
       const latest = page[page.length - 1];
       await save(current => {
-        const state: CloudState = reset ? { account: current.account, missedSince: current.missedSince, refused: refusedNow.slice(-MAX_REFUSED_NOTED) } : { ...current };
+        const { missedSince, missedCount } = current;
+        const state: DbChatUpload = reset
+          ? { account, chatId: contactId, missedSince, missedCount, refused: refusedNow.slice(-MAX_REFUSED_NOTED) }
+          : { ...current };
         if (!oldest) return state;
         state.cursorId = latest.id;
         state.cursorTime = latest.timestamp;
         // Strictly older, because a page border can cut a second in two.
         if (oldest.timestamp >= until) {
           isHistoryNew = true;
-          state.backfill = { oldestId: oldest.id, until: Math.min(until, state.backfill?.until ?? until) };
+          state.backfill = { ...state.backfill, oldestId: oldest.id, until: Math.min(until, state.backfill?.until ?? until) };
+        } else if (state.backfill && oldest.timestamp < state.backfill.until) {
+          delete state.backfill; // this page covers it
         }
         return state;
       });
       return true;
     };
 
+    const readState = () => this.readUploadState(database, account, contactId);
+
     const uploadNew = async (contact: DbContact): Promise<boolean> => {
-      const state = cloudState(contact);
+      const state = await readState();
       const full = options.mode === 'full';
       if (full || !state.cursorId) {
         if (!(await uploadNewest(0, full))) return false;
@@ -749,15 +752,17 @@ class ChatListSyncManager {
         let cursorId = state.cursorId;
         const seen = new Set([cursorId]);
         for (let first = true; ; first = false) {
-          // WhatsApp may have deleted the message of the cursor since. Then it finds nothing after it.
+          // WhatsApp may have deleted the message of the cursor since. Then it finds nothing after it,
+          // or fails. The newest page tells what is new, whatever its time.
+          let isUnread = false;
           const page: ChatMessage[] | null = await uploadPage('incremental', first
-            ? () => readAfter(cursorId)().catch(() => [])
+            ? () => readAfter(cursorId)().catch(() => { isUnread = true; return []; })
             : readAfter(cursorId));
           if (!page) return false;
           const latest = page[page.length - 1];
           if (!latest) {
-            const isNewer = (this.extractPreviewTimestamp(contact.contactInfo.preview) ?? 0) > (state.cursorTime ?? 0);
-            if (first && isNewer && !(await uploadNewest(state.cursorTime ?? 0))) return false;
+            const hasNews = isUnread || state.preview !== this.previewKey(contact);
+            if (first && hasNews && !(await uploadNewest(state.cursorTime ?? 0))) return false;
             break;
           }
           if (seen.has(latest.id)) break;
@@ -768,37 +773,47 @@ class ChatListSyncManager {
       }
       await save(({ failures: _failures, retryAt: _retryAt, ...current }) => {
         // A message that arrived late during this run is still to come.
-        if (current.missedSince === state.missedSince) delete current.missedSince;
+        if (current.missedCount === state.missedCount) {
+          delete current.missedSince;
+          delete current.missedCount;
+        }
         return { ...current, preview: this.previewKey(contact) };
       });
       return true;
     };
 
     const uploadHistory = async (): Promise<boolean> => {
-      const readState = async () => {
-        const contact = await contacts.get(contactId);
-        return contact && cloudState(contact);
-      };
-      let backfill = (await readState())?.backfill;
+      let backfill = (await readState()).backfill;
       if (!backfill || (!options.force && options.mode !== 'full' && !isDue(backfill))) return true;
       const seen = new Set([backfill.oldestId]);
       const isResumed = !isHistoryNew;
+      // WhatsApp also fails when the message to resume from is gone. Every third time, the history starts
+      // again from the newest message. The failures stay noted until the end, so this cannot go on and on.
+      const { failures = 0, retryAt } = backfill;
+      const mayRestart = failures % 3 === 2;
+      let isRestarted = false;
       for (let first = true; backfill; first = false) {
         const { oldestId, until }: { oldestId: string; until: number } = backfill;
-        const page = await uploadPage('syncing', readBefore(oldestId));
+        const page = await uploadPage('syncing', () => readBefore(oldestId)().catch(error => {
+          if (!first || !isResumed || !mayRestart) throw error;
+          isRestarted = true;
+          return [];
+        }));
         if (!page) return false;
         const oldest = page[0];
         if (!oldest && first && isResumed) {
           // The start of the history, or that message is gone. Going back from the newest one tells.
           if (!(await uploadNewest(until))) return false;
-          const next: CloudState['backfill'] = (await readState())?.backfill;
+          const next: DbChatUpload['backfill'] = (await readState()).backfill;
           if (next && next.oldestId !== oldestId) {
             backfill = next;
             seen.add(next.oldestId);
             continue;
           }
+          if (next && isRestarted) throw new ChatFailure('WhatsApp cannot read the older messages');
         }
-        backfill = oldest && !seen.has(oldest.id) && oldest.timestamp >= until ? { oldestId: oldest.id, until } : undefined;
+        const noted = isRestarted ? { failures, retryAt } : {};
+        backfill = oldest && !seen.has(oldest.id) && oldest.timestamp >= until ? { ...noted, oldestId: oldest.id, until } : undefined;
         if (oldest) seen.add(oldest.id);
         const progress = backfill;
         await save(({ backfill: _done, ...current }) => (progress ? { ...current, backfill: progress } : current));
@@ -813,17 +828,19 @@ class ChatListSyncManager {
         isStopped = true;
         return finish(false);
       }
-      const contact = await contacts.get(contactId);
+      const contact = await database.contacts.get(contactId);
       if (!contact) return finish(false);
-      const state = cloudState(contact);
+      await save(state => state); // from now on, noteMessage() finds it
+      const state = await readState();
       if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && isDue(state))) {
         if (!(await uploadNew(contact))) return finish(false);
       }
       failedPart = 'history';
       if (!options.newOnly && !(await uploadHistory())) return finish(false);
       report('completed');
-      return finish(true);
+      return finish(!cancelled());
     } catch (error) {
+      if (cancelled()) return finish(false);
       debugLogger.error('Paginated chat sync failed:', error);
       if (error instanceof ChatFailure) {
         await save(state => {

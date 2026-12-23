@@ -57,6 +57,7 @@ vi.mock('../../src/services/authService', () => ({
     isAuthenticated: mocks.isAuthenticated,
     getSessionGeneration: () => 1,
     getUserId: () => 1,
+    getState: () => ({ userAuth: { tenant: { id: 1 } } }),
   },
 }));
 
@@ -113,29 +114,32 @@ vi.mock('../../src/services/dataProviders/localProvider', () => ({
   },
 }));
 
-vi.mock('../../src/utils/database', () => ({
-  db: {
+vi.mock('../../src/utils/database', async () => {
+  const { createDatabase } = await vi.importActual<typeof import('../../src/utils/database/schema')>('../../src/utils/database/schema');
+  const real = createDatabase('sync-managers-result');
+  const db = {
     settings: { get: mocks.dbSettingsGet },
     messages: { toArray: mocks.dbMessagesToArray },
     contacts: {
       toArray: mocks.dbContactsToArray,
       get: async (id: string) => (await mocks.dbContactsToArray()).find((contact: any) => contact.id === id),
-      where: () => ({
-        equals: (id: string) => ({
-          modify: async (change: (contact: any) => void) => change((await mocks.dbContactsToArray()).find((contact: any) => contact.id === id)),
-        }),
-      }),
     },
+    chatUploads: real.chatUploads,
+    transaction: real.transaction.bind(real),
     callLogs: { toArray: mocks.dbCallLogsToArray },
     media: { toArray: mocks.dbMediaToArray },
     mediaTags: { toArray: mocks.dbMediaTagsToArray },
-  },
-  dbUtils: {
-    getSetting: mocks.dbUtilsGetSetting,
-    setSetting: mocks.dbUtilsSetSetting,
-    getContacts: mocks.dbUtilsGetContacts,
-  },
-}));
+  };
+  return {
+    db,
+    getCurrentDatabase: () => db,
+    dbUtils: {
+      getSetting: mocks.dbUtilsGetSetting,
+      setSetting: mocks.dbUtilsSetSetting,
+      getContacts: mocks.dbUtilsGetContacts,
+    },
+  };
+});
 
 import { apiClient } from '../../src/services/apiClient';
 import { contactSyncManager } from '../../src/services/sync/contactSyncManager';

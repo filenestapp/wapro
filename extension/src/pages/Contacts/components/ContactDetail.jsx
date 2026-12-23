@@ -44,6 +44,7 @@ const ContactDetail = ({
   calls,
   todos,
   syncState,
+  uploadInfo,
   canUpdate,
   canDelete,
   canSyncMessages,
@@ -182,7 +183,7 @@ const ContactDetail = ({
                       {t('ctSyncMessages')}
                     </MenuItem>
                   )}
-                  {canSyncMessages && hasChat && !isSyncing && data.cloudMessages?.cursorTime && (
+                  {canSyncMessages && hasChat && !isSyncing && uploadInfo?.hasUploads && (
                     <MenuItem icon={Download} onClick={runFromMenu(() => onSyncMessages(contact, 'incremental', true))}>
                       {t('ctSyncNewOnly')}
                     </MenuItem>
@@ -204,9 +205,9 @@ const ContactDetail = ({
               </button>
             </p>
           )}
-          {!isSyncing && data.cloudMessages?.refused?.length > 0 && (
+          {!isSyncing && uploadInfo?.refusedCount > 0 && (
             <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-              {t('messagesNotStored', { count: data.cloudMessages.refused.length })}
+              {t('messagesNotStored', { count: uploadInfo.refusedCount })}
             </p>
           )}
         </div>
