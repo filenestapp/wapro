@@ -38,7 +38,7 @@ func callWith(t *testing.T, transport *http.Transport, method string, auth crede
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return call(ctx, newClient(transport), testRequest(method), auth, method == "GET")
+	return call(ctx, newClient(transport), testRequest(method), auth)
 }
 
 func TestSignIn(t *testing.T) {
@@ -77,7 +77,7 @@ func TestFailuresByStatus(t *testing.T) {
 	}
 }
 
-func TestOnlyReadsAreTriedAgain(t *testing.T) {
+func TestOnlyGetIsTriedAgain(t *testing.T) {
 	for _, test := range []struct {
 		method  string
 		status  int
@@ -103,6 +103,41 @@ func TestOnlyReadsAreTriedAgain(t *testing.T) {
 		})
 		if res := callWith(t, transport, method, credentials{}); res.failure != FailUnreachable || calls.Load() != want {
 			t.Errorf("broken %s: %+v after %d calls", method, res, calls.Load())
+		}
+	}
+}
+
+// The HTTP client sends some requests again by itself when a connection it had kept breaks.
+func TestWritesAreSentOnceOverAKeptConnection(t *testing.T) {
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		var calls, connections atomic.Int32
+		transport := externalSystem(t, func(_ http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 2 {
+				panic(http.ErrAbortHandler)
+			}
+		})
+		dial := transport.DialContext
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			connections.Add(1)
+			return dial(ctx, network, address)
+		}
+		if res := callWith(t, transport, method, credentials{}); res.failure != "" {
+			t.Fatalf("first %s: %+v", method, res)
+		}
+		if res := callWith(t, transport, method, credentials{}); res.failure != FailUnreachable || calls.Load() != 2 || connections.Load() != 1 {
+			t.Errorf("%s: %+v after %d calls on %d connections", method, res, calls.Load(), connections.Load())
+		}
+	}
+}
+
+func TestRetryable(t *testing.T) {
+	for _, failure := range []string{FailAuth, FailNotFound, FailRateLimited, FailRejected, FailUpstream, FailUnreachable, FailTimeout,
+		FailBlocked, FailRedirect, FailAnswer, FailNoSecret} {
+		passing := failure == FailUpstream || failure == FailUnreachable || failure == FailTimeout
+		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+			if want := failure == FailRateLimited || (passing && method == "GET"); retryable(failure, method) != want {
+				t.Errorf("%s of a %s: want %v", failure, method, want)
+			}
 		}
 	}
 }
@@ -136,6 +171,22 @@ func TestRedirects(t *testing.T) {
 	}
 }
 
+func TestNoRedirectWithTheKeyInTheAddress(t *testing.T) {
+	for in, want := range map[string]int32{InQuery: 1, InHeader: 2} {
+		var calls atomic.Int32
+		transport := externalSystem(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Path != "/moved" {
+				http.Redirect(w, r, "/moved", http.StatusFound)
+			}
+		})
+		res := callWith(t, transport, "GET", credentials{authType: AuthAPIKey, in: in, name: "key", secret: "s"})
+		if (res.failure == FailRedirect) != (in == InQuery) || calls.Load() != want {
+			t.Errorf("%s: %+v after %d calls", in, res, calls.Load())
+		}
+	}
+}
+
 func TestLimitsOfACall(t *testing.T) {
 	large := externalSystem(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, strings.Repeat("a", maxAnswerBytes+1)) })
 	if res := callWith(t, large, "GET", credentials{}); res.failure != FailAnswer {
@@ -147,7 +198,7 @@ func TestLimitsOfACall(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if res := call(ctx, newClient(slow), testRequest("GET"), credentials{}, true); res.failure != FailTimeout {
+	if res := call(ctx, newClient(slow), testRequest("GET"), credentials{}); res.failure != FailTimeout {
 		t.Errorf("slow answer: %s", res.failure)
 	}
 
@@ -157,7 +208,7 @@ func TestLimitsOfACall(t *testing.T) {
 	}
 	local := testRequest("GET")
 	local.url.Host = "127.0.0.1"
-	if res := call(context.Background(), newClient(publicTransport()), local, credentials{}, true); res.failure != FailBlocked {
+	if res := call(context.Background(), newClient(publicTransport()), local, credentials{}); res.failure != FailBlocked {
 		t.Errorf("local address: %s", res.failure)
 	}
 }

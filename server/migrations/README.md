@@ -185,3 +185,15 @@ stores the others. Afterwards a manual full sync stores the messages that were r
 
 To go back, change the column to `TEXT` again, which also copies the table. MySQL refuses that while a
 longer message is stored. Then delete the row of this file from `schema_migrations`.
+
+### Integration tables
+
+`20261223_003_integrations_mysql.sql` creates `integration_connections`, `integration_actions` and
+`integration_runs` for `/api/integrations`. It changes no existing table and can be run again.
+
+Run it before the first start of the server that has these routes. That server also needs
+`INTEGRATION_SECRET_KEYS` (see `.env.example`). Without it the routes answer `503` and the rest of the
+server works. An older server ignores the tables.
+
+To go back, run the older server and drop the three tables, `integration_connections` last. This deletes
+all connections, actions and runs. Then delete the row of this file from `schema_migrations`.

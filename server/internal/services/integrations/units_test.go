@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,29 +91,33 @@ func TestRequestCheck(t *testing.T) {
 		request Request
 		kind    string
 	}{
-		"method":              {Request{Method: "TRACE"}, KindRead},
-		"writing get":         {Request{Method: "GET"}, KindWrite},
-		"get with body":       {Request{Method: "GET", Body: "x"}, KindRead},
-		"reading delete":      {Request{Method: "DELETE"}, KindRead},
-		"relative path":       {Request{Method: "GET", Path: "orders"}, KindRead},
-		"query in path":       {Request{Method: "GET", Path: "/a?b=c"}, KindRead},
-		"parent":              {Request{Method: "GET", Path: "/a/../b"}, KindRead},
-		"escaped parent":      {Request{Method: "GET", Path: "/a/%2e%2e/b"}, KindRead},
-		"twice escaped":       {Request{Method: "GET", Path: "/a/%252e%252e/b"}, KindRead},
-		"escaped slash":       {Request{Method: "GET", Path: "/a%2f..%2fb"}, KindRead},
-		"bad escape":          {Request{Method: "GET", Path: "/a%zz"}, KindRead},
-		"list in path":        {Request{Method: "GET", Path: "/{{contact.tags}}"}, KindRead},
-		"messages in query":   {Request{Method: "GET", Query: map[string]string{"a": "{{chat.messages}}"}}, KindRead},
-		"messages in a text":  {Request{Method: "POST", Body: "all: {{chat.messages}}"}, KindRead},
-		"unknown name":        {Request{Method: "POST", Body: "{{contact.secret}}"}, KindRead},
-		"expression":          {Request{Method: "POST", Body: "{{contact.name | upper}}"}, KindRead},
-		"open braces":         {Request{Method: "POST", Body: "{{contact.name"}, KindRead},
-		"name in field name":  {Request{Method: "POST", Body: map[string]any{"{{contact.name}}": 1}}, KindRead},
-		"sign-in header":      {Request{Method: "GET", Headers: map[string]string{"authorization": "x"}}, KindRead},
-		"host header":         {Request{Method: "GET", Headers: map[string]string{"Host": "x"}}, KindRead},
-		"header line break":   {Request{Method: "GET", Headers: map[string]string{"A": "x\r\nB: y"}}, KindRead},
-		"header placeholder":  {Request{Method: "GET", Headers: map[string]string{"A": "{{contact.name}}"}}, KindRead},
-		"invalid header name": {Request{Method: "GET", Headers: map[string]string{"A B": "x"}}, KindRead},
+		"method":               {Request{Method: "TRACE"}, KindRead},
+		"writing get":          {Request{Method: "GET"}, KindWrite},
+		"get with body":        {Request{Method: "GET", Body: "x"}, KindRead},
+		"reading delete":       {Request{Method: "DELETE"}, KindRead},
+		"relative path":        {Request{Method: "GET", Path: "orders"}, KindRead},
+		"query in path":        {Request{Method: "GET", Path: "/a?b=c"}, KindRead},
+		"parent":               {Request{Method: "GET", Path: "/a/../b"}, KindRead},
+		"escaped parent":       {Request{Method: "GET", Path: "/a/%2e%2e/b"}, KindRead},
+		"twice escaped":        {Request{Method: "GET", Path: "/a/%252e%252e/b"}, KindRead},
+		"escaped slash":        {Request{Method: "GET", Path: "/a%2f..%2fb"}, KindRead},
+		"bad escape":           {Request{Method: "GET", Path: "/a%zz"}, KindRead},
+		"list in path":         {Request{Method: "GET", Path: "/{{contact.tags}}"}, KindRead},
+		"messages in query":    {Request{Method: "GET", Query: map[string]string{"a": "{{chat.messages}}"}}, KindRead},
+		"messages in a text":   {Request{Method: "POST", Body: "all: {{chat.messages}}"}, KindRead},
+		"unknown name":         {Request{Method: "POST", Body: "{{contact.secret}}"}, KindRead},
+		"expression":           {Request{Method: "POST", Body: "{{contact.name | upper}}"}, KindRead},
+		"open braces":          {Request{Method: "POST", Body: "{{contact.name"}, KindRead},
+		"name in field name":   {Request{Method: "POST", Body: map[string]any{"{{contact.name}}": 1}}, KindRead},
+		"sign-in header":       {Request{Method: "GET", Headers: map[string]string{"authorization": "x"}}, KindRead},
+		"host header":          {Request{Method: "GET", Headers: map[string]string{"Host": "x"}}, KindRead},
+		"idempotency header":   {Request{Method: "POST", Headers: map[string]string{"idempotency-key": "x"}}, KindWrite},
+		"idempotency header 2": {Request{Method: "POST", Headers: map[string]string{"X-Idempotency-Key": "x"}}, KindWrite},
+		"parent with suffix":   {Request{Method: "GET", Path: "/a/..;x/b"}, KindRead},
+		"escaped suffix":       {Request{Method: "GET", Path: "/a/%2e.%3bx/b"}, KindRead},
+		"header line break":    {Request{Method: "GET", Headers: map[string]string{"A": "x\r\nB: y"}}, KindRead},
+		"header placeholder":   {Request{Method: "GET", Headers: map[string]string{"A": "{{contact.name}}"}}, KindRead},
+		"invalid header name":  {Request{Method: "GET", Headers: map[string]string{"A B": "x"}}, KindRead},
 	} {
 		var refused *InputError
 		if _, err := test.request.check(test.kind); !errors.As(err, &refused) {
@@ -163,7 +168,7 @@ func TestBuildFillsAndEscapes(t *testing.T) {
 		t.Error("the content type was not kept")
 	}
 
-	for _, name := range []string{"", "..", ".", "../../admin", `..\admin`, "%2e%2e"} {
+	for _, name := range []string{"", "..", ".", "../../admin", `..\admin`, "%2e%2e", "..;x", "a/..;x/b", "..%3Bx", ".;", "..\t", ".. "} {
 		if _, err := request.build("https://api.example.com/v1", map[string]any{"contact.name": name}); name != "" && err == nil {
 			t.Errorf("accepted %q in the path", name)
 		}
@@ -228,27 +233,90 @@ func TestReadOutput(t *testing.T) {
 
 func TestLimiter(t *testing.T) {
 	l, now := newLimiter(), time.Now()
+	// take starts a run that ends at once, so only the runs per minute count.
+	take := func(at time.Time, user, connection string) time.Duration {
+		wait, done := l.take(at, user, connection)
+		if (wait == 0) != (done != nil) {
+			t.Fatal("a refused run can be ended, or a started one cannot")
+		}
+		if done != nil {
+			done()
+		}
+		return wait
+	}
 	for i := range runsPerUser {
-		if l.take(now, "user:1", "connection:a") != 0 {
+		if take(now, "user:1", "connection:a") != 0 {
 			t.Fatalf("stopped at %d", i)
 		}
 	}
-	if wait := l.take(now.Add(20*time.Second), "user:1", "connection:a"); wait != 40*time.Second {
+	if wait := take(now.Add(20*time.Second), "user:1", "connection:a"); wait != 40*time.Second {
 		t.Fatalf("wait %v", wait)
 	}
 	for i := range runsPerConnection - runsPerUser {
-		if l.take(now, "user:2", "connection:a") != 0 {
+		if take(now, "user:2", "connection:a") != 0 {
 			t.Fatalf("second user stopped at %d", i)
 		}
 	}
-	if l.take(now, "user:3", "connection:a") == 0 {
+	if take(now, "user:3", "connection:a") == 0 {
 		t.Fatal("the connection has no limit")
 	}
-	if l.take(now, "user:3", "connection:b") != 0 {
+	if take(now, "user:3", "connection:b") != 0 {
 		t.Fatal("a refused run was counted")
 	}
-	if l.take(now.Add(limitWindow), "user:1", "connection:a") != 0 {
+	if take(now.Add(limitWindow), "user:1", "connection:a") != 0 {
 		t.Fatal("the window does not end")
+	}
+}
+
+func TestLimiterOfRunsAtTheSameTime(t *testing.T) {
+	l, now := newLimiter(), time.Now()
+	var ends []func()
+	for i := range runningInAll {
+		wait, done := l.take(now, fmt.Sprintf("user:%d", i/runningPerUser), "connection:a")
+		if wait != 0 {
+			t.Fatalf("stopped at %d", i)
+		}
+		ends = append(ends, done)
+		if i == runningPerUser-1 {
+			if wait, _ := l.take(now, "user:0", "connection:b"); wait != runningWait {
+				t.Fatalf("one user can start more: %v", wait)
+			}
+		}
+	}
+	if wait, _ := l.take(now, "user:new", "connection:b"); wait != runningWait {
+		t.Fatalf("the server can start more: %v", wait)
+	}
+	ends[0]()
+	if wait, done := l.take(now, "user:new", "connection:b"); wait != 0 {
+		t.Fatalf("a run that ended still counts: %v", wait)
+	} else {
+		done()
+	}
+	for _, end := range ends[1:] {
+		end()
+	}
+	if l.inAll != 0 || len(l.running) != 0 {
+		t.Fatalf("left %d, %v", l.inAll, l.running)
+	}
+}
+
+func TestActionLimits(t *testing.T) {
+	action := func(name string, timeout int) ActionInput {
+		return ActionInput{Name: name, Kind: KindRead, Request: Request{Method: "GET"}, TimeoutSeconds: timeout}
+	}
+	for _, good := range []ActionInput{action("a", 0), action(strings.Repeat("é", 80), minTimeout), action(" a ", MaxTimeout)} {
+		if _, err := good.check(); err != nil {
+			t.Errorf("%q, %d s: %v", good.Name, good.TimeoutSeconds, err)
+		}
+	}
+	for _, bad := range []ActionInput{action("", 30), action("  ", 30), action("a\nb", 30), action(strings.Repeat("a", 81), 30),
+		action("a", minTimeout-1), action("a", MaxTimeout+1), action("a", -1)} {
+		if _, err := bad.check(); err == nil {
+			t.Errorf("accepted %q, %d s", bad.Name, bad.TimeoutSeconds)
+		}
+	}
+	if _, err := checkAuth(Auth{Type: AuthAPIKey, In: InHeader, Name: "idempotency-key"}); err == nil {
+		t.Error("accepted a transport header as the name of a key")
 	}
 }
 
@@ -258,7 +326,12 @@ func TestCheckBaseURL(t *testing.T) {
 			t.Errorf("%q: %q, %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{"", "http://api.example.com", "https://", "https://user:pw@api.example.com", "https://api.example.com?a=b",
+	path := strings.Repeat("a", maxBaseURL-len("https://api.example.com/"))
+	if _, err := checkBaseURL("https://api.example.com/" + path); err != nil {
+		t.Errorf("longest address: %v", err)
+	}
+	for _, raw := range []string{"https://api.example.com/a" + path, "https://api.example.com/" + strings.Repeat("é", 100), "https://api.example.com/..;x/b",
+		"", "http://api.example.com", "https://", "https://user:pw@api.example.com", "https://api.example.com?a=b",
 		"https://api.example.com#x", "https://localhost", "https://127.0.0.1", "https://[::1]", "https://169.254.169.254/latest",
 		"https://api.example.com/../x", "https://api.example.com/{{contact.id}}", "https:api.example.com"} {
 		if got, err := checkBaseURL(raw); err == nil {

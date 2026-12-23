@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS `integration_runs` (
   `upstream_status` int DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_integration_runs_tenant_started` (`tenant_id`, `started_at`, `id`),
+  KEY `idx_integration_runs_user_started` (`tenant_id`, `user_id`, `started_at`, `id`),
   KEY `idx_integration_runs_started` (`started_at`),
   CONSTRAINT `fk_integration_runs_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

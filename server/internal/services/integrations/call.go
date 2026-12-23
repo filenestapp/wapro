@@ -25,6 +25,7 @@ const (
 	FailBlocked     = "blocked_address"
 	FailRedirect    = "redirect_refused"
 	FailAnswer      = "invalid_answer"
+	FailNoSecret    = "sign_in_missing"
 )
 
 const (
@@ -54,6 +55,17 @@ func (c credentials) apply(req *http.Request) {
 		query.Set(c.name, c.secret)
 		req.URL.RawQuery = query.Encode()
 	}
+}
+
+// client returns the client to send with. A redirect would drop a key that is in the address, so
+// such a request follows none.
+func (c credentials) client(client *http.Client) *http.Client {
+	if c.authType != AuthAPIKey || c.in != InQuery {
+		return client
+	}
+	strict := *client
+	strict.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirect }
+	return &strict
 }
 
 // newClient makes the client for all runs. dial is netguard.DialPublic outside of tests.
@@ -111,11 +123,12 @@ func failureOf(status int) string {
 	}
 }
 
-// call sends the request, and a read once more after a passing failure. ctx carries the time limit
+// call sends the request, and a GET once more after a passing failure. ctx carries the time limit
 // for both tries. Errors of the HTTP client name the address, so they are never returned or logged.
-func call(ctx context.Context, client *http.Client, out *outgoing, auth credentials, read bool) result {
+func call(ctx context.Context, client *http.Client, out *outgoing, auth credentials) result {
+	client = auth.client(client)
 	res, passing := send(ctx, client, out, auth)
-	if !read || !passing {
+	if out.method != http.MethodGet || !passing {
 		return res
 	}
 	select {

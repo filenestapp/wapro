@@ -40,6 +40,7 @@ const (
 	maxConnections = 50
 	maxActions     = 200
 	maxRunsPage    = 100
+	maxBaseURL     = 500
 	runRetention   = 30 * 24 * time.Hour
 
 	defaultTimeout = 30
@@ -56,14 +57,15 @@ var (
 	ErrLimit       = repositories.ErrIntegrationLimit
 )
 
-// InputError says what is wrong with a request. Its text never repeats a value that was sent.
+// InputError says what is wrong with a request. Its text can name a field or
+// placeholder that was sent, but never repeats a value.
 type InputError struct{ text string }
 
 func (e *InputError) Error() string { return e.text }
 
 func invalid(format string, args ...any) error { return &InputError{fmt.Sprintf(format, args...)} }
 
-// RateError means that too many runs were started. Wait is the time until the next one may start.
+// RateError means that too many runs were started or have not ended. Wait is when to try again.
 type RateError struct{ Wait time.Duration }
 
 func (e *RateError) Error() string { return "too many runs" }
@@ -201,14 +203,19 @@ func checkName(name string) (string, error) {
 func checkBaseURL(raw string) (string, error) {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
 	parsed, err := url.Parse(raw)
-	if err != nil || len(raw) > 500 || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil ||
+	if err != nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil ||
 		strings.ContainsAny(raw, "?#\\{}") || strings.ContainsFunc(raw, unicode.IsControl) || leavesPath(parsed.EscapedPath()) {
 		return "", invalid("baseUrl must be an https address without user info, query or fragment")
 	}
 	if netguard.IsBlockedHost(parsed.Hostname()) {
 		return "", invalid("baseUrl must be a public address")
 	}
-	return parsed.String(), nil
+	// Escaping can make it longer than what was sent, and the column holds 500 characters.
+	address := parsed.String()
+	if len(address) > maxBaseURL {
+		return "", invalid("baseUrl can have at most %d characters, with special ones escaped", maxBaseURL)
+	}
+	return address, nil
 }
 
 func hostOf(baseURL string) string {
@@ -521,18 +528,28 @@ func (s *Service) Actions(ctx context.Context, caller Caller) ([]Action, error) 
 		}
 		view, err := actionView(caller, &rows[i], rows[i].Connection.Team())
 		if err != nil {
-			return nil, err
+			// One damaged row must not hide the others.
+			logger.Error("Integration: action left out of the list", map[string]interface{}{"error": err.Error()})
+			continue
 		}
 		views = append(views, view)
 	}
 	return views, nil
 }
 
+// actionConnection finds the connection that an action names.
+func (s *Service) actionConnection(ctx context.Context, caller Caller, id string) (*models.IntegrationConnection, error) {
+	if id == "" {
+		return nil, invalid("connectionId is required")
+	}
+	return s.editableConnection(ctx, caller, id)
+}
+
 func (s *Service) CreateAction(ctx context.Context, caller Caller, input ActionInput) (*Action, error) {
 	if !s.Available() {
 		return nil, ErrUnavailable
 	}
-	connection, err := s.editableConnection(ctx, caller, input.ConnectionID)
+	connection, err := s.actionConnection(ctx, caller, input.ConnectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +594,7 @@ func (s *Service) UpdateAction(ctx context.Context, caller Caller, id string, in
 	}
 	team := row.Connection.Team()
 	if input.ConnectionID != row.ConnectionID {
-		connection, err := s.editableConnection(ctx, caller, input.ConnectionID)
+		connection, err := s.actionConnection(ctx, caller, input.ConnectionID)
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +654,7 @@ func (s *Service) Test(ctx context.Context, caller Caller, action ActionInput, i
 	if !s.Available() {
 		return nil, ErrUnavailable
 	}
-	connection, err := s.editableConnection(ctx, caller, action.ConnectionID)
+	connection, err := s.actionConnection(ctx, caller, action.ConnectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -661,9 +678,11 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	if err != nil {
 		return nil, err
 	}
-	if wait := s.limiter.take(time.Now(), fmt.Sprintf("user:%d", caller.UserID), "connection:"+connection.ID); wait > 0 {
+	wait, done := s.limiter.take(time.Now(), fmt.Sprintf("user:%d", caller.UserID), "connection:"+connection.ID)
+	if wait > 0 {
 		return nil, &RateError{Wait: wait}
 	}
+	defer done()
 
 	timeout := time.Duration(action.TimeoutSeconds) * time.Second
 	if started != nil {
@@ -679,11 +698,11 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	if secret, err := s.secretOf(connection); err != nil {
 		// The key it was stored with is gone, so it has to be entered again.
 		logger.Warn("Integration: stored sign-in data cannot be read", map[string]interface{}{"connectionId": connection.ID})
-		res = result{failure: FailAuth}
+		res = result{failure: FailNoSecret}
 	} else {
 		limited, cancel := context.WithTimeout(ctx, timeout)
 		res = call(limited, s.client, out, credentials{authType: connection.AuthType, in: connection.AuthIn,
-			name: connection.AuthName, username: connection.AuthUsername, secret: secret}, action.Kind == KindRead)
+			name: connection.AuthName, username: connection.AuthUsername, secret: secret})
 		cancel()
 		if res.failure == "" {
 			if output, err = readOutput(res.body, res.contentType, action.Output); err != nil {
@@ -708,18 +727,19 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	}
 	if res.failure != "" {
 		return nil, &RunError{RunID: run.ID, Type: res.failure, UpstreamStatus: run.UpstreamStatus,
-			Retryable: retryable(res.failure, action.Kind)}
+			Retryable: retryable(res.failure, action.Request.Method)}
 	}
 	return &RunResult{RunID: run.ID, Output: output, DurationMs: run.DurationMs}, nil
 }
 
-// retryable reports whether another try can help without the risk of writing twice.
-func retryable(failure, kind string) bool {
+// retryable reports whether another try can help without the risk of writing twice. A POST can write
+// even if it is marked as a read, so only a GET counts as safe.
+func retryable(failure, method string) bool {
 	switch failure {
 	case FailRateLimited:
 		return true
 	case FailUpstream, FailUnreachable, FailTimeout:
-		return kind == KindRead
+		return method == http.MethodGet
 	default:
 		return false
 	}

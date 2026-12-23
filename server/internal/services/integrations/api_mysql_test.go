@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -77,7 +78,7 @@ func openDatabase(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	// The real migration, twice: it can be repeated.
-	migration, err := os.ReadFile("../../../migrations/20261223_002_integrations_mysql.sql")
+	migration, err := os.ReadFile("../../../migrations/20261223_003_integrations_mysql.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,6 +364,139 @@ func TestIntegrationsMySQL(t *testing.T) {
 		owner.want(400, 400, "POST", run, `{"input":{"contact":{"phone":"`+strings.Repeat("1", 256<<10)+`"}}}`)
 	})
 
+	t.Run("an action needs its connection and can move to another one", func(t *testing.T) {
+		for _, body := range []string{actionBody("", ""), actionBody("", `,"version":1`)} {
+			owner.want(400, 400, "POST", "/actions", body)
+			owner.want(400, 400, "PUT", fmt.Sprintf("/actions/%v", action["id"]), body)
+			owner.want(400, 400, "POST", "/actions/test", `{"action":`+body+`}`)
+		}
+		private := owner.want(200, 0, "POST", "/connections", connectionBody("personal", withSecret))
+		second := owner.want(200, 0, "POST", "/connections", strings.Replace(connectionBody("team", withSecret), "/v1", "/v2", 1))
+		moving := owner.want(200, 0, "POST", "/actions", actionBody(team["id"], ""))
+		path := fmt.Sprintf("/actions/%v", moving["id"])
+		owner.want(400, 400, "PUT", path, actionBody(private["id"], `,"version":1`))
+		owner.want(404, "INTEGRATION_NOT_FOUND", "PUT", path, actionBody(personal["id"], `,"version":1`))
+		if moved := owner.want(200, 0, "PUT", path, actionBody(second["id"], `,"version":1`)); moved["connectionId"] != second["id"] || moved["version"] != 2.0 {
+			t.Errorf("got %v", moved)
+		}
+		answer := f.answer
+		defer func() { f.answer = answer }()
+		f.answer = func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"items":[{"no":%q}]}`, r.URL.Path) }
+		if result := member.want(200, 0, "POST", path+"/run", input); fmt.Sprint(result["output"]) != "map[no:/v2/orders]" {
+			t.Errorf("got %v", result)
+		}
+		owner.want(200, 0, "DELETE", fmt.Sprintf("/connections/%v", second["id"]), "")
+		owner.want(200, 0, "DELETE", fmt.Sprintf("/connections/%v", private["id"]), "")
+	})
+
+	t.Run("a damaged action does not hide the others", func(t *testing.T) {
+		damaged := owner.want(200, 0, "POST", "/actions", actionBody(team["id"], ""))
+		before := len(member.list("/actions"))
+		if err := f.db.Exec("UPDATE integration_actions SET request = '{' WHERE id = ?", damaged["id"]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if after := len(member.list("/actions")); after != before-1 {
+			t.Errorf("%d actions listed, then %d", before, after)
+		}
+		owner.want(200, 0, "DELETE", fmt.Sprintf("/actions/%v", damaged["id"]), "")
+	})
+
+	t.Run("a client that disconnects does not stop a run", func(t *testing.T) {
+		answer := f.answer
+		defer func() { f.answer = answer }()
+		ctx, disconnect := context.WithCancel(context.Background())
+		f.answer = func(w http.ResponseWriter, _ *http.Request) {
+			disconnect()
+			time.Sleep(200 * time.Millisecond)
+			io.WriteString(w, `{}`)
+		}
+		before := len(owner.list("/runs"))
+		req := httptest.NewRequest("POST", "/api/integrations"+run, strings.NewReader(input)).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+owner.token)
+		f.handler.ServeHTTP(httptest.NewRecorder(), req)
+		if runs := owner.list("/runs"); len(runs) != before+1 || runs[0]["result"] != "ok" {
+			t.Errorf("%d runs before, now %v", before, runs)
+		}
+	})
+
+	t.Run("a user has few runs at the same time", func(t *testing.T) {
+		answer := f.answer
+		defer func() { f.answer = answer }()
+		release, arrived := make(chan struct{}), make(chan struct{}, 10)
+		f.answer = func(w http.ResponseWriter, _ *http.Request) {
+			arrived <- struct{}{}
+			<-release
+			io.WriteString(w, `{}`)
+		}
+		var group sync.WaitGroup
+		for range 5 {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				if got := member.call("POST", run, input); got.status != 200 {
+					t.Errorf("got %d %s", got.status, got.text)
+				}
+			}()
+		}
+		for range 5 {
+			<-arrived
+		}
+		got := member.call("POST", run, input)
+		close(release)
+		group.Wait()
+		if got.status != 429 || got.header.Get("Retry-After") != "5" || !strings.Contains(got.text, `"data":null`) {
+			t.Errorf("got %d %s", got.status, got.text)
+		}
+		member.want(200, 0, "POST", run, input)
+	})
+
+	t.Run("errors keep their code over the WebSocket bridge", func(t *testing.T) {
+		server := httptest.NewServer(f.handler)
+		defer server.Close()
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/api/ws",
+			http.Header{"Authorization": {"Bearer " + owner.token}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		ask := func(id, action, body string) (success bool, data, failure map[string]any) {
+			t.Helper()
+			message := fmt.Sprintf(`{"id":%q,"type":"request","action":%q,"params":{"body":%s}}`, id, action, body)
+			if err := conn.WriteMessage(websocket.TextMessage, []byte(message)); err != nil {
+				t.Fatal(err)
+			}
+			conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			for {
+				var got struct {
+					ID      string         `json:"id"`
+					Success bool           `json:"success"`
+					Data    map[string]any `json:"data"`
+					Error   string         `json:"error"`
+				}
+				if err := conn.ReadJSON(&got); err != nil {
+					t.Fatal(err)
+				}
+				if got.ID == id {
+					json.Unmarshal([]byte(got.Error), &failure)
+					return got.Success, got.Data, failure
+				}
+			}
+		}
+		if ok, data, _ := ask("1", "POST:/api/integrations"+run, input); !ok || data["code"] != 0.0 {
+			t.Errorf("got %v, %v", ok, data)
+		}
+		if ok, _, failure := ask("2", "POST:/api/integrations/actions/act_none/run", input); ok || failure["code"] != "INTEGRATION_NOT_FOUND" {
+			t.Errorf("got %v, %v", ok, failure)
+		}
+		answer := f.answer
+		defer func() { f.answer = answer }()
+		f.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(403) }
+		if ok, _, failure := ask("3", "POST:/api/integrations"+run, input); ok || failure["code"] != "INTEGRATION_RUN_FAILED" ||
+			!strings.Contains(fmt.Sprint(failure["data"]), "type:auth_failed") {
+			t.Errorf("got %v, %v", ok, failure)
+		}
+	})
+
 	t.Run("an unsaved action can be tested", func(t *testing.T) {
 		result := owner.want(200, 0, "POST", "/actions/test", `{"action":`+actionBody(team["id"], "")+`,"input":{"contact":{"phone":"7"}}}`)
 		if fmt.Sprint(result["output"]) != "map[no:A-7]" {
@@ -430,7 +564,7 @@ func TestIntegrationsMySQL(t *testing.T) {
 		current := f.handler
 		defer func() { f.handler = current }()
 		f.handler = f.router(f.newService("b:MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjI="))
-		if got := owner.call("POST", run, input); !strings.Contains(got.text, `"type":"auth_failed","upstreamStatus":null`) {
+		if got := owner.call("POST", run, input); !strings.Contains(got.text, `"type":"sign_in_missing","upstreamStatus":null`) {
 			t.Errorf("got %s", got.text)
 		}
 		if items := owner.list("/connections"); items[0]["hasSecret"] != false {
@@ -453,6 +587,14 @@ func TestIntegrationsMySQL(t *testing.T) {
 			}
 		}
 		plan("pro")
+		id := fmt.Sprint(team["id"])
+		owner.want(402, "UPGRADE_REQUIRED", "POST", "/connections", connectionBody("team", withSecret))
+		owner.want(402, "UPGRADE_REQUIRED", "PUT", "/connections/"+id, connectionBody("team", `,"version":1`))
+		owner.want(402, "UPGRADE_REQUIRED", "DELETE", "/connections/"+id, "")
+		owner.want(402, "UPGRADE_REQUIRED", "POST", "/actions", actionBody(id, ""))
+		owner.want(402, "UPGRADE_REQUIRED", "PUT", fmt.Sprintf("/actions/%v", action["id"]), actionBody(id, `,"version":1`))
+		owner.want(402, "UPGRADE_REQUIRED", "DELETE", fmt.Sprintf("/actions/%v", action["id"]), "")
+		owner.want(402, "UPGRADE_REQUIRED", "POST", "/actions/test", `{"action":`+actionBody(id, "")+`}`)
 		for _, path := range []string{"/connections", "/actions", "/runs"} {
 			owner.want(402, "UPGRADE_REQUIRED", "GET", path, "")
 		}

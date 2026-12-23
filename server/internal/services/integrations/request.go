@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/http/httpguts"
 )
@@ -26,10 +27,12 @@ const (
 	maxDepth       = 20
 )
 
-// transportHeaders are set by the HTTP client.
+// transportHeaders are set by the HTTP client or change how it sends a request. With an idempotency
+// key it sends a write again by itself when a connection breaks.
 var transportHeaders = map[string]bool{
 	"Host": true, "Content-Length": true, "Transfer-Encoding": true, "Connection": true, "Proxy-Connection": true,
 	"Keep-Alive": true, "Upgrade": true, "Te": true, "Trailer": true, "Expect": true, "Accept-Encoding": true,
+	"Idempotency-Key": true, "X-Idempotency-Key": true,
 }
 
 // signInHeaders hold what belongs into the connection's sign-in data.
@@ -112,10 +115,12 @@ func checkPath(path string) ([]string, error) {
 }
 
 // leavesPath reports whether a path has a part that means "this" or "the one above", also in
-// escaped form.
+// escaped form or with something after it that some servers cut off, as in "..;x".
 func leavesPath(path string) bool {
 	for range 3 {
 		for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+			part, _, _ = strings.Cut(part, ";")
+			part = strings.TrimFunc(part, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 			if part == "." || part == ".." {
 				return true
 			}

@@ -90,6 +90,7 @@ var integrationRunMessages = map[string]string{
 	integrations.FailTimeout:     "The external system did not answer in time",
 	integrations.FailBlocked:     "The address is not public",
 	integrations.FailRedirect:    "The external system redirected the request",
+	integrations.FailNoSecret:    "The sign-in data has to be entered again",
 	integrations.FailAnswer:      "The answer of the external system could not be read",
 }
 
@@ -98,7 +99,7 @@ func integrationFailure(c *gin.Context, err error) {
 	var rate *integrations.RateError
 	var run *integrations.RunError
 	coded := func(status int, code, message string) {
-		c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+		c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message, "data": nil})
 	}
 	switch {
 	case errors.As(err, &input):
@@ -107,7 +108,7 @@ func integrationFailure(c *gin.Context, err error) {
 		wait := int(math.Ceil(rate.Wait.Seconds()))
 		c.Header("Retry-After", strconv.Itoa(wait))
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-			"code": http.StatusTooManyRequests, "message": "Too many runs", "retryAfterSeconds": wait,
+			"code": http.StatusTooManyRequests, "message": "Too many runs", "data": nil, "retryAfterSeconds": wait,
 		})
 	case errors.As(err, &run):
 		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{
