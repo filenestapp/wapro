@@ -139,7 +139,36 @@ const versionPatches: Record<number, StoreSchema> = {
   35: {
     messageForwardRules: 'id, enabled, sourceChatId, targetChatId, senderId, updatedAt',
   },
+  36: {
+    chatUploads: '[account+chatId], account, chatId',
+  },
 };
+
+/**
+ * How far the messages of one chat are uploaded for one account. It describes what this device did, so
+ * it is not part of any sync.
+ */
+export interface DbChatUpload {
+  /** Workspace and user, for example "3/7". */
+  account: string;
+  chatId: string;
+  /** The newest uploaded message. Older ones may be missing: see backfill and missedSince. */
+  cursorId?: string;
+  cursorTime?: number;
+  /** The chat preview at the last finished run. Another preview means that there is something new. */
+  preview?: string;
+  /** Failures in a row. From the third on, the next try waits for retryAt. */
+  failures?: number;
+  retryAt?: number;
+  /** The rest of the history: from oldestId back to the time until. */
+  backfill?: { oldestId: string; until: number; failures?: number; retryAt?: number };
+  /** A message from this time arrived late and may be missing before the cursor. */
+  missedSince?: number;
+  /** Counts these messages, to notice one that arrives during an upload. */
+  missedCount?: number;
+  /** IDs of messages that the server can never store. */
+  refused?: string[];
+}
 
 const applyDatabaseSchema = (db: WAProDatabase) => {
   let stores = { ...baseStores };
@@ -217,6 +246,7 @@ export class WAProDatabase extends Dexie {
   globalDailyStats!: Table<DbGlobalDailyStats>;
   messageIndex!: Table<DbMessageIndexEntry>;
   messageForwardRules!: Table<DbMessageForwardRule>;
+  chatUploads!: Table<DbChatUpload>;
 
   constructor(databaseName: string) {
     super(databaseName);

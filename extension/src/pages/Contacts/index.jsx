@@ -18,6 +18,9 @@ import { useBatchOperations } from './hooks/useBatchOperations';
 import { useCsvOperations } from './hooks/useCsvOperations';
 import { useGroupMembers } from './hooks/useGroupMembers';
 import { useContactMessageSync } from './hooks/useContactMessageSync';
+import { authService } from '../../services/authService';
+import { isCloudSyncEnabled } from '../../services/syncTimeManager';
+import { chatListSyncManager } from '../../services/sync/chatListSyncManager';
 
 // Import child components
 import ContactRow from './components/ContactRow';
@@ -510,6 +513,33 @@ const Contacts = ({ onPageChange }) => {
 
   // The contact shown on the right, and its history.
   const [activeId, setActiveId] = useState(null);
+  const activeSyncing = !!activeId && messageSyncHook.isSyncing(activeId);
+  // Messages are only uploaded while signed in with Cloud Sync on. Read again for each opened contact,
+  // after its messages were uploaded, and when the account or its plan changes.
+  const [cloudSyncOn, setCloudSyncOn] = useState(false);
+  const [uploadInfo, setUploadInfo] = useState(null);
+  useEffect(() => {
+    let current = true;
+    let request = 0;
+    const read = async () => {
+      const id = ++request;
+      const [enabled, info] = await Promise.all([
+        isCloudSyncEnabled().catch(() => false),
+        activeId ? chatListSyncManager.getUploadInfo(activeId).catch(() => null) : null,
+      ]);
+      if (!current || id !== request) return;
+      setCloudSyncOn(enabled && authService.isAuthenticated());
+      setUploadInfo(info && { ...info, contactId: activeId });
+    };
+    read();
+    window.addEventListener('auth:session-changed', read);
+    window.addEventListener('billing:subscription-updated', read);
+    return () => {
+      current = false;
+      window.removeEventListener('auth:session-changed', read);
+      window.removeEventListener('billing:subscription-updated', read);
+    };
+  }, [activeId, activeSyncing]);
   // Which history tab the details open on; the request counter re-applies it.
   const [detailTab, setDetailTab] = useState({ tab: 'todos', request: 0 });
   const [showTagTools, setShowTagTools] = useState(false);
@@ -878,9 +908,10 @@ const Contacts = ({ onPageChange }) => {
           calls={history.calls}
           todos={history.todos}
           syncState={activeContact ? messageSyncHook.getSyncState(activeContact.id) : null}
+          uploadInfo={uploadInfo?.contactId === activeId ? uploadInfo : null}
           canUpdate={canUpdateContact}
           canDelete={canDeleteContact}
-          canSyncMessages={canSyncContacts}
+          canSyncMessages={canSyncContacts && cloudSyncOn}
           onClose={() => setActiveId(null)}
           closeOnEscape={!editingContact && !showAddModal && !showGroupMembersModal && !showCsvConfirm}
           initialHistoryTab={detailTab.tab}

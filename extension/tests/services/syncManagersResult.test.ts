@@ -14,9 +14,6 @@ const mocks = vi.hoisted(() => ({
   dbUtilsGetSetting: vi.fn(),
   dbUtilsSetSetting: vi.fn(),
   dbUtilsGetContacts: vi.fn(),
-  dbUtilsExcludeGetBeforeTime: vi.fn(),
-  dbUtilsChatLastBuildMap: vi.fn(),
-  dbUtilsChatLastExtract: vi.fn(),
   localCampaignsList: vi.fn(),
   localCampaignsGet: vi.fn(),
   localCampaignsCreate: vi.fn(),
@@ -58,6 +55,9 @@ vi.mock('../../src/services/settingService', () => ({
 vi.mock('../../src/services/authService', () => ({
   authService: {
     isAuthenticated: mocks.isAuthenticated,
+    getSessionGeneration: () => 1,
+    getUserId: () => 1,
+    getState: () => ({ userAuth: { tenant: { id: 1 } } }),
   },
 }));
 
@@ -114,28 +114,32 @@ vi.mock('../../src/services/dataProviders/localProvider', () => ({
   },
 }));
 
-vi.mock('../../src/utils/database', () => ({
-  db: {
+vi.mock('../../src/utils/database', async () => {
+  const { createDatabase } = await vi.importActual<typeof import('../../src/utils/database/schema')>('../../src/utils/database/schema');
+  const real = createDatabase('sync-managers-result');
+  const db = {
     settings: { get: mocks.dbSettingsGet },
     messages: { toArray: mocks.dbMessagesToArray },
-    contacts: { toArray: mocks.dbContactsToArray },
+    contacts: {
+      toArray: mocks.dbContactsToArray,
+      get: async (id: string) => (await mocks.dbContactsToArray()).find((contact: any) => contact.id === id),
+    },
+    chatUploads: real.chatUploads,
+    transaction: real.transaction.bind(real),
     callLogs: { toArray: mocks.dbCallLogsToArray },
     media: { toArray: mocks.dbMediaToArray },
     mediaTags: { toArray: mocks.dbMediaTagsToArray },
-  },
-  dbUtils: {
-    getSetting: mocks.dbUtilsGetSetting,
-    setSetting: mocks.dbUtilsSetSetting,
-    getContacts: mocks.dbUtilsGetContacts,
-    excludeMessageIds: {
-      getBeforeTime: mocks.dbUtilsExcludeGetBeforeTime,
+  };
+  return {
+    db,
+    getCurrentDatabase: () => db,
+    dbUtils: {
+      getSetting: mocks.dbUtilsGetSetting,
+      setSetting: mocks.dbUtilsSetSetting,
+      getContacts: mocks.dbUtilsGetContacts,
     },
-    chatLastMessages: {
-      buildLastMessageIdMap: mocks.dbUtilsChatLastBuildMap,
-      extractAndStoreFromChatMessagesMap: mocks.dbUtilsChatLastExtract,
-    },
-  },
-}));
+  };
+});
 
 import { apiClient } from '../../src/services/apiClient';
 import { contactSyncManager } from '../../src/services/sync/contactSyncManager';
@@ -168,9 +172,6 @@ describe('sync managers result reporting and last-sync time protection', () => {
     mocks.dbCallLogsToArray.mockResolvedValue([]);
     mocks.dbMediaToArray.mockResolvedValue([]);
     mocks.dbMediaTagsToArray.mockResolvedValue([]);
-    mocks.dbUtilsExcludeGetBeforeTime.mockResolvedValue([]);
-    mocks.dbUtilsChatLastBuildMap.mockResolvedValue({});
-    mocks.dbUtilsChatLastExtract.mockResolvedValue(undefined);
     mocks.localCampaignsList.mockResolvedValue([]);
     mocks.localCampaignsGet.mockResolvedValue(null);
     mocks.localTimeRepliesList.mockResolvedValue([]);
@@ -316,10 +317,11 @@ describe('sync managers result reporting and last-sync time protection', () => {
     mocks.dbContactsToArray.mockResolvedValue([contactA, contactB]);
     mocks.waRequest
       .mockResolvedValueOnce([{ id: 'm1', timestamp: 200 }])
-      .mockResolvedValueOnce([{ id: 'm2', timestamp: 200 }]);
+      .mockResolvedValueOnce([{ id: 'm2', timestamp: 200 }])
+      .mockResolvedValue([]);
     mocks.apiRequest
       .mockRejectedValueOnce(new Error('chat A upload failed'))
-      .mockResolvedValueOnce({ data: {} });
+      .mockResolvedValueOnce({ code: 0, data: { m2: 'ok' } });
 
     const result = await chatListSyncManager.syncAll();
 
@@ -345,137 +347,10 @@ describe('sync managers result reporting and last-sync time protection', () => {
     await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
     (chatListSyncManager as any).syncing = false;
 
-    // Legacy performSync also reports failed on GET_ALL_CHAT_MESSAGES failure
-    mocks.waRequest.mockRejectedValueOnce(new Error('legacy fetch failed'));
+    // The full sync reports a failed fetch too
+    mocks.waRequest.mockRejectedValueOnce(new Error('fetch failed'));
     await expect(chatListSyncManager.performSync()).resolves.toEqual({ status: 'failed' });
     expect(mocks.settingSet).not.toHaveBeenCalledWith('chatListLastSync', expect.any(String));
-  });
-
-  it('chatListSyncManager saves cursor once when an older page fails in full mode, reports failed without completed phase, and next sync runs incrementally', async () => {
-    const contact: any = {
-      id: 'chat-paginated@c.us',
-      contactInfo: { id: 'chat-paginated@c.us', hasChat: true, preview: { t: 200 } },
-      customData: {},
-    };
-    const firstPage = [
-      { id: 'm1', timestamp: 100 },
-      { id: 'm2', timestamp: 200 },
-    ];
-    const progressPhases: string[] = [];
-
-    mocks.waRequest
-      .mockResolvedValueOnce(firstPage)
-      .mockRejectedValueOnce(new Error('older page fetch failed'));
-
-    const firstResult = await chatListSyncManager.syncContactMessagesPaginated(contact, {
-      mode: 'full',
-      batchSize: 2,
-      parseQuoteMsg: false,
-      download: false,
-      onProgress: ({ phase }) => progressPhases.push(phase),
-    });
-
-    expect(firstResult).toEqual({
-      success: false,
-      messageCount: 2,
-      lastSyncedMessageId: 'm2',
-      lastSyncedMessageTimestamp: 200,
-    });
-    expect(mocks.hybridContactsUpdate).toHaveBeenCalledTimes(1);
-    expect(mocks.hybridContactsUpdate).toHaveBeenCalledWith('chat-paginated@c.us', {
-      lastSyncedMessageId: 'm2',
-      lastSyncedMessageTimestamp: 200,
-    });
-    expect(progressPhases).toContain('fetching');
-    expect(progressPhases).toContain('syncing');
-    expect(progressPhases).not.toContain('completed');
-    expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
-    expect(mocks.apiRequest).toHaveBeenCalledWith('/user/sync/chat-messages', {
-      method: 'POST',
-      body: { messages: firstPage },
-    });
-
-    // Apply the persisted cursor and simulate a newer message on the next sync.
-    const savedPatch = mocks.hybridContactsUpdate.mock.calls[0][1];
-    const updatedContact: any = {
-      ...contact,
-      contactInfo: { ...contact.contactInfo, preview: { t: 300 } },
-      customData: { ...contact.customData, ...savedPatch },
-    };
-    const incrementalPage = [{ id: 'm3', timestamp: 300 }];
-
-    mocks.waRequest.mockClear();
-    mocks.apiRequest.mockClear();
-    mocks.hybridContactsUpdate.mockClear();
-    mocks.waRequest.mockResolvedValueOnce(incrementalPage);
-
-    const nextResult = await chatListSyncManager.syncContactMessages(updatedContact, 2, false, false, false);
-
-    expect(nextResult.success).toBe(true);
-    expect(nextResult.isFirstSync).toBe(false);
-    expect(nextResult.hasNewMessages).toBe(true);
-    expect(nextResult.messageCount).toBe(1);
-    expect(mocks.waRequest).toHaveBeenCalledTimes(1);
-    expect(mocks.waRequest).toHaveBeenCalledWith('GET_CHAT_MESSAGES_HISTORY', {
-      chatId: 'chat-paginated@c.us',
-      options: {
-        direction: 'after',
-        id: 'm2',
-        count: 2,
-      },
-      parseQuoteMsg: false,
-      download: false,
-    });
-    expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
-    expect(mocks.apiRequest).toHaveBeenCalledWith('/user/sync/chat-messages', {
-      method: 'POST',
-      body: { messages: incrementalPage },
-    });
-  });
-
-  it('chatListSyncManager saves cloud cursor once when an older page fails during syncAll, reports failed, and avoids re-uploading first page on next sync', async () => {
-    const firstPage = Array.from({ length: 200 }, (_, index) => ({
-      id: `m${index + 1}`,
-      timestamp: 100 + index,
-    }));
-    const newest = firstPage[firstPage.length - 1];
-    const contact: any = {
-      id: 'chat-cloud@c.us',
-      contactInfo: { id: 'chat-cloud@c.us', hasChat: true, preview: { t: newest.timestamp } },
-      customData: {},
-    };
-
-    mocks.dbContactsToArray.mockResolvedValue([contact]);
-    mocks.waRequest
-      .mockResolvedValueOnce(firstPage)
-      .mockRejectedValueOnce(new Error('second cloud page failed'));
-
-    const firstSync = await chatListSyncManager.syncAll();
-
-    expect(firstSync).toEqual({ status: 'failed' });
-    expect(mocks.hybridContactsUpdate).toHaveBeenCalledTimes(1);
-    expect(mocks.hybridContactsUpdate).toHaveBeenCalledWith('chat-cloud@c.us', {
-      lastSyncedCloudMessageId: newest.id,
-      lastSyncedCloudMessageTimestamp: newest.timestamp,
-    });
-    expect(mocks.settingSet).not.toHaveBeenCalledWith('chatListLastSync', expect.any(String));
-
-    const savedCloudPatch = mocks.hybridContactsUpdate.mock.calls[0][1];
-    const updatedContact: any = {
-      ...contact,
-      customData: { ...contact.customData, ...savedCloudPatch },
-    };
-
-    mocks.dbContactsToArray.mockResolvedValue([updatedContact]);
-    mocks.waRequest.mockClear();
-    mocks.apiRequest.mockClear();
-    mocks.hybridContactsUpdate.mockClear();
-
-    const secondSync = await chatListSyncManager.syncAll();
-
-    expect(secondSync).toEqual({ status: 'succeeded' });
-    expect(mocks.waRequest).not.toHaveBeenCalled();
-    expect(mocks.apiRequest).not.toHaveBeenCalled();
   });
 
   it('chatListSyncManager does not save cursor when the first page or an upload fails in paginated full mode', async () => {
