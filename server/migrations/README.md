@@ -173,35 +173,39 @@ To go back:
 `MEDIUMTEXT`, so that messages over 65,535 bytes can be stored. It changes no content.
 
 MySQL copies the whole table for this. Others can read during the copy, but every write to the table
-waits until it is done, and such requests can time out. At the start and at the end the file also waits
-for a short exclusive lock. While it waits at the end, new reads queue behind it as well. If that wait
-takes more than 60 seconds, for instance because of an open transaction that has read the table, MySQL
-discards the whole copy and the old table stays. Run the file again then.
+waits until it is done, and such requests can time out. The copy starts once no open transaction has
+written to the table. At the end it needs a short exclusive lock, so it also waits for transactions that
+have read the table, and new reads queue behind it. Each wait may take 60 seconds. If the one at the end
+takes longer, MySQL discards the whole copy and the old table stays. Run the file again then.
 
 Run it in a maintenance window. Before it:
 
 - Verify a restorable backup, and rehearse on a copy with as many rows as production. Note how long it
   takes.
-- Check that the data disk has room for a second copy of the table with its indexes, and for the binary
-  log if there is one.
+- Check that the data disk has room for a second copy of the table with its indexes, on the primary and
+  on every replica.
 - Expect replicas to fall behind: each starts its own copy only when the one on the primary is done.
 - Look for long transactions with `SELECT * FROM information_schema.INNODB_TRX`, and stop the jobs that
   read or write chat messages.
 
 Run this file alone and only once at a time. Without `--dir` the runner applies every pending file, so
 put a copy of this one into an empty directory. The ledger knows a file by its name and content, so it
-counts as applied afterwards:
+counts as applied afterwards. Do not change the copy: with another content every later run would stop
+with a checksum error. In the root of the repository:
 
 ```bash
 dir="$(mktemp -d)"
 cp server/migrations/20261223_002_chat_message_body_mediumtext_mysql.sql "$dir"
 server/scripts/run-migrations.sh --env-file server/.env --dir "$dir" --dry-run
 server/scripts/run-migrations.sh --env-file server/.env --dir "$dir"
+rm -r "$dir"
 ```
 
 Losing the connection, or killing the client, does not stop the copy on the server. Look for the `ALTER`
-in `SHOW FULL PROCESSLIST` before starting it again, and end it with `KILL <id>` if it has to stop. If it
-finished without the client, run the file again: it changes nothing and is recorded.
+in `SHOW FULL PROCESSLIST` before starting it again, and end it with `KILL <id>` if it has to stop. An
+`ALTER` that is gone from the list has not always succeeded. `SHOW FULL COLUMNS FROM cloud_chat_messages`
+tells: if `body` is `mediumtext`, it is done, and running the file again changes nothing and records it.
+If `body` is still `text`, running the file again copies the whole table again.
 
 It does not depend on a server version. Until it has run, the server refuses a longer message alone and
 stores the others. Afterwards a manual full sync stores the messages that were refused before.
@@ -225,4 +229,11 @@ ALTER TABLE cloud_chat_messages
   ALGORITHM=COPY, LOCK=SHARED;
 ```
 
-At last delete the row of this file from `schema_migrations`.
+At last delete the row of this file from the ledger, and check that one row was deleted. With a wrong
+name MySQL deletes nothing and reports no error:
+
+```sql
+DELETE FROM schema_migrations WHERE version = '20261223_002_chat_message_body_mediumtext_mysql.sql';
+```
+
+After that the next run without `--dir` applies the file again.
