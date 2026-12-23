@@ -19,9 +19,9 @@ export function account() {
   return { owner, key, session: key + ':' + authService.getSessionGeneration() }
 }
 
-type Scope = ReturnType<typeof account>
+export type Scope = ReturnType<typeof account>
 
-function ensure(scope: Scope) {
+export function ensure(scope: Scope) {
   if (!scope.owner || !whatsappService.getConnectionInfo().ready || account().session !== scope.session) throw new Error('account')
 }
 
@@ -55,8 +55,8 @@ export function listChats(scope: Scope) {
   return request<ChatRef[]>(scope, { op: 'list' })
 }
 
-export function readChat(scope: Scope, chatId: string) {
-  return request<ScanResult>(scope, { op: 'read', chatId })
+export function readChat(scope: Scope, chatId: string, texts = false) {
+  return request<ScanResult>(scope, { op: 'read', chatId, ...(texts && { texts }) })
 }
 
 export async function recheck(scope: Scope, item: FollowUp) {
@@ -122,40 +122,68 @@ export async function draftReply(scope: Scope, item: FollowUp) {
   return content.trim()
 }
 
-export function linkedTask(todos: DbTodo[], item: FollowUp, previousId?: string) {
+export function linkedTask(todos: DbTodo[], item: Pick<FollowUp, 'chatId' | 'id'>, previousId?: string) {
   return todos.find(t => t.contactIds?.includes(item.chatId) &&
     (t.messageId === item.id || (previousId && t.id === previousId)))
 }
 
 const saving = new Set<string>()
-export async function saveReminder(scope: Scope, item: FollowUp, title: string, dueDate: Date, previousId?: string) {
-  if (item.kind === 'callback' && (!validTime(+dueDate) || +dueDate < item.at)) throw new Error('confirmTime')
-  const key = scope.key + ':' + item.chatId
+// One writer per chat, in this panel and in others.
+async function locked<T>(scope: Scope, chatId: string, write: () => Promise<T>): Promise<T> {
+  const key = scope.key + ':' + chatId
   if (saving.has(key)) throw new Error('busy')
   saving.add(key)
   try {
-    const write = async () => {
-      ensure(scope)
-      const db = getCurrentDatabase()
-      if (db !== getDatabaseForUser(scope.owner)) throw new Error('account')
-      const todos = await todoService.list()
-      const existing = linkedTask(todos, item, previousId)
-      if (existing?.completed || existing?.autoExecute || (existing && !previousId) ||
-          (previousId && previousId !== existing?.id)) throw new Error('duplicate')
-      await recheck(scope, item)
-      if (getCurrentDatabase() !== db) throw new Error('account')
-      const permission = existing ? 'todolist:update' : 'todolist:create'
-      if (authService.getState().lastPermissions?.operations[permission] !== true) throw new Error('denied')
-      const fields = { title: title.trim(), dueDate, messageId: item.id, autoExecute: false }
-      const task = existing?.id
-        ? await todoService.update(existing.id, fields)
-        : await todoService.create({ ...fields, completed: false, contactIds: [item.chatId] })
-      ensure(scope)
-      if (!task?.id) throw new Error('saveFailed')
-      return task.id
-    }
-    return navigator.locks ? await navigator.locks.request('smart-follow-up:' + key, write) : await write()
+    return navigator.locks ? await navigator.locks.request('smart-follow-up:' + key, write) as T : await write()
   } finally {
     saving.delete(key)
   }
+}
+
+function accountDatabase(scope: Scope) {
+  ensure(scope)
+  const db = getCurrentDatabase()
+  if (db !== getDatabaseForUser(scope.owner)) throw new Error('account')
+  return db
+}
+
+/** Save a suggestion of the AI analysis as a normal to-do for the cited message. */
+export function saveSuggestion(scope: Scope, chatId: string, messageId: string, title: string, dueDate: Date) {
+  return locked(scope, chatId, async () => {
+    const db = accountDatabase(scope)
+    if (linkedTask(await todoService.list(), { chatId, id: messageId })) throw new Error('duplicate')
+    // Only an opt-out or messages that cannot be checked refuse the to-do. The text may have changed since.
+    const { status } = await readChat(scope, chatId)
+    if (status === 'blocked' || status === 'unavailable') throw new Error(status)
+    if (getCurrentDatabase() !== db) throw new Error('account')
+    if (authService.getState().lastPermissions?.operations['todolist:create'] !== true) throw new Error('denied')
+    const task = await todoService.create({
+      title: title.trim(), dueDate, messageId, contactIds: [chatId], completed: false, autoExecute: false,
+    })
+    ensure(scope)
+    if (!task?.id) throw new Error('saveFailed')
+    return task.id
+  })
+}
+
+export async function saveReminder(scope: Scope, item: FollowUp, title: string, dueDate: Date, previousId?: string) {
+  if (item.kind === 'callback' && (!validTime(+dueDate) || +dueDate < item.at)) throw new Error('confirmTime')
+  return locked(scope, item.chatId, async () => {
+    const db = accountDatabase(scope)
+    const todos = await todoService.list()
+    const existing = linkedTask(todos, item, previousId)
+    if (existing?.completed || existing?.autoExecute || (existing && !previousId) ||
+        (previousId && previousId !== existing?.id)) throw new Error('duplicate')
+    await recheck(scope, item)
+    if (getCurrentDatabase() !== db) throw new Error('account')
+    const permission = existing ? 'todolist:update' : 'todolist:create'
+    if (authService.getState().lastPermissions?.operations[permission] !== true) throw new Error('denied')
+    const fields = { title: title.trim(), dueDate, messageId: item.id, autoExecute: false }
+    const task = existing?.id
+      ? await todoService.update(existing.id, fields)
+      : await todoService.create({ ...fields, completed: false, contactIds: [item.chatId] })
+    ensure(scope)
+    if (!task?.id) throw new Error('saveFailed')
+    return task.id
+  })
 }

@@ -3,7 +3,8 @@ import { useExtensionPermissions } from '../../contexts/ExtensionPermissionConte
 import whatsapp from '../../services/whatsapp'
 import { flagsKey } from '../../services/smartFollowUpTime'
 import { todayQueues } from './todayQueues'
-import { account, draftReply, insertDraft, listChats, readChat, recheck, saveReminder } from '../../services/smartFollowUp'
+import { account, draftReply, insertDraft, linkedTask, listChats, readChat, recheck, saveReminder, saveSuggestion } from '../../services/smartFollowUp'
+import { aiAccess, analyzeChats, batchCount, BATCH_CREDITS, creditsLeft, textsToSend } from '../../services/smartFollowUpAi'
 
 function subscribe(fn) {
   whatsapp.on('status-changed', fn)
@@ -39,7 +40,7 @@ function failure(error) {
     'draftFailed', 'duplicate', 'denied', 'saveFailed'].includes(error?.message) ? error.message : 'error'
 }
 
-export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
+export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
   const [scope] = useState(account)
   const { hasOperation, hasPage } = useExtensionPermissions()
   const key = flagsKey(scope)
@@ -51,6 +52,7 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
   const [note, setNote] = useState('')
   const generation = useRef(0)
   const working = useRef(false)
+  const stopping = useRef(false)
   const alive = useRef(false)
 
   useEffect(() => {
@@ -118,7 +120,17 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
     writeFlags(saved)
   }
 
+  const suggestionTask = (chat, suggestion) => linkedTask(todos, { chatId: chat.chatId, id: suggestion.source.id })
+
   function close() {
+    // After an account change no result will arrive, so the dialog closes at once.
+    if (progress?.ai && account().session === scope.session) return stop()
+    // The results exist only in this dialog. Ask once before they are gone.
+    if (panel?.ai && !panel.leaving &&
+        panel.ai.analysed.some(chat => chat.suggestions.some(s => !suggestionTask(chat, s)))) {
+      setPanel({ ...panel, leaving: true })
+      return
+    }
     generation.current++
     setPanel(null)
     setProgress(null)
@@ -159,8 +171,46 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
     })
   }
 
+  /** Send no further batch. The one on its way still brings its result. */
+  function stop() {
+    stopping.current = true
+    setProgress(prev => prev && { ...prev, stopping: true })
+  }
+
+  function analyze() {
+    const { chats, balance, ...local } = panel
+    stopping.current = false
+    run(async current => {
+      const ai = await analyzeChats(scope, chats, {
+        locale: language, balance, stopped: () => stopping.current || !current(),
+        onBatch: (count, total) => { if (current()) setProgress({ ai: true, count, total, stopping: stopping.current }) },
+      })
+      if (current()) setPanel({ ...local, mode: 'results', ai })
+    })
+  }
+
+  // The dialog shows a failure beside the suggestion, so the other results stay.
+  async function addSuggestion(chat, suggestion, title, dueDate) {
+    // Another tab may have stored the stop, or the opt-out may no longer be among the newest messages.
+    if (readFlags(key)['stop:' + chat.chatId]?.stopped) return 'blocked'
+    let failed = null
+    await run(async current => {
+      try {
+        await saveSuggestion(scope, chat.chatId, suggestion.source.id, title, dueDate)
+        if (current()) await refreshTodos()
+      } catch (error) {
+        failed = failure(error)
+        if (failed === 'account') throw error
+        if (failed === 'blocked' && current()) recordScan([], [chat.chatId])
+      }
+    })
+    return failed
+  }
+
   function scan(selection) {
     run(async current => {
+      const access = aiAccess()
+      const chats = []
       const found = []
       const errors = []
       const invalid = {}
@@ -169,11 +219,13 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
         setProgress({ count: i + 1, total: selection.length })
         let result
         try {
-          result = await readChat(scope, chat.chatId)
+          result = await readChat(scope, chat.chatId, access === 'ready')
         } catch (e) {
           if (e.message === 'account') throw e
           result = { status: 'unavailable' }
         }
+        const lines = textsToSend(result.lines || [])
+        if (lines.length) chats.push({ chatId: chat.chatId, name: chat.name, lines })
         if (result.status === 'found') found.push(result.item)
         else {
           invalid[chat.chatId] = result.status === 'clear' ? 'stale' : result.status
@@ -188,7 +240,11 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
         items: [...prev.items.filter(x => !scanned.has(x.chatId)), ...found],
         invalid: { ...Object.fromEntries(Object.entries(prev.invalid).filter(([id]) => !scanned.has(id))), ...invalid }
       }))
-      setPanel({ mode: 'results', total: selection.length, found, errors })
+      const unsent = selection.filter(x => !chats.some(c => c.chatId === x.chatId)).map(x => x.name)
+      const local = { total: selection.length, found, errors, unsent, signIn: access === 'signIn' }
+      if (!chats.length) return setPanel({ ...local, mode: 'results' })
+      const balance = await creditsLeft()
+      if (current()) setPanel({ ...local, mode: 'consent', chats, balance })
     })
   }
 
@@ -259,6 +315,14 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now) {
     showOldDrafts() { setNote(''); setPanel({mode:'oldDrafts'}) },
     ...queues, canContact,
     ignored, busy, progress, panel, note, close, choose, scan, edit, save,
+    analyze, addSuggestion, suggestionTask,
+    batches: panel?.chats ? batchCount(panel.chats.length) : 0, batchCredits: BATCH_CREDITS,
+    skipAnalysis() { setPanel(({ chats: _chats, balance: _balance, ...local }) => ({ ...local, mode: 'results' })) },
+    stay() { setPanel({ ...panel, leaving: false }) },
+    openSource(chat, suggestion) {
+      return whatsapp.request('OPEN_CHAT', { chatId: chat.chatId, messageId: suggestion.source.id }).then(() => null, () => 'error')
+    },
+    canAdd: hasPage('todolist') && hasOperation('todolist:create'),
     open, ai, generate, insert, setDraft,
     itemFor: todo => data.items.find(item => item.kind === 'callback' && item.id === todo.messageId &&
       queues.confirmation(item)?.taskId === todo.id && canContact(item)),

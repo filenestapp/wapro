@@ -780,7 +780,8 @@ class APIClient {
           status: response.status,
           code: serverResponse.code,
         });
-        if (!isPublicAuthPath(path)) this.sendMessgeToWindow(serverResponse);
+        // Suggestions made from customer messages stay out of the window's message log.
+        if (!isPublicAuthPath(path) && path !== '/user/ai/follow-up/analyze') this.sendMessgeToWindow(serverResponse);
         return serverResponse;
       }
 

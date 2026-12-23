@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/handlers/extension"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 )
 
@@ -375,6 +376,15 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	userAI.POST("/generateTextVariations", middleware.MeterAICredits(deps.BillingService, "ai.text_variations", 2), aiTranslatorHandler.GenerateTextVariations)
 	userAI.POST("/analyze-conversations", middleware.MeterAICredits(deps.BillingService, "ai.analyze_conversations", 5), aiAnalysisHandler.AnalyzeConversations)
 	userAI.POST("/analyze-conversations-sync", middleware.MeterAICredits(deps.BillingService, "ai.analyze_conversations_sync", 5), aiAnalysisHandler.AnalyzeConversationsSync)
+
+	// Smart Follow-up. The handler deducts its credits after a successful analysis.
+	var followUpAI services.FollowUpAnalysisService
+	if deps.Config != nil {
+		followUpAI = services.NewFollowUpAnalysisService(deps.Config.OpenAI.APIKey, deps.Config.OpenAI.BaseURL, deps.Config.OpenAI.Model)
+	}
+	followUpHandler := extension.NewFollowUpAnalysisHandler(followUpAI, deps.BillingService)
+	userAI.POST("/follow-up/analyze", followUpHandler.Limit, middleware.ExtendDeadline(extension.FollowUpBudget),
+		middleware.MaxBodySize(extension.FollowUpMaxBody), followUpHandler.Analyze)
 
 	// AI Assistant routes
 	userAI.POST("/assistant/analyze", middleware.MeterAICredits(deps.BillingService, "ai.assistant", 3), aiAssistantHandler.Analyze)
