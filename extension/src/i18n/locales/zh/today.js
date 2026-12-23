@@ -18,6 +18,8 @@ export default {
   todayAllTodos: "全部待办",
   todayTodosEmpty: "今天没有到期的待办。",
   todayAddTodo: "添加待办",
+  todayAddTodoAria: "为 {name} 添加待办",
+  todayTodoAdded: "已有待办",
   todayMarkDone: "把「{title}」标为完成",
   todayDueAt: "今天 {time}",
   todayOverdueAt: "已过期，原定 {time}",

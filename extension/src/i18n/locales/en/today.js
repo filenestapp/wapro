@@ -18,6 +18,8 @@ export default {
   todayAllTodos: "All to-dos",
   todayTodosEmpty: "Nothing due today.",
   todayAddTodo: "Add a to-do",
+  todayAddTodoAria: "Add a to-do for {name}",
+  todayTodoAdded: "To-do added",
   todayMarkDone: "Mark \"{title}\" as done",
   todayDueAt: "Today {time}",
   todayOverdueAt: "Overdue since {time}",

@@ -18,6 +18,8 @@ export default {
   todayAllTodos: "Todas las tareas",
   todayTodosEmpty: "No vence nada hoy.",
   todayAddTodo: "Añadir tarea",
+  todayAddTodoAria: "Añadir tarea para {name}",
+  todayTodoAdded: "Tarea añadida",
   todayMarkDone: "Marcar «{title}» como hecha",
   todayDueAt: "Hoy {time}",
   todayOverdueAt: "Vencida desde las {time}",

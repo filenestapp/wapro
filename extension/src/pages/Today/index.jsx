@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cake, Check, Clock, MessageCircle, Plus, Send } from 'lucide-react';
+import { Cake, Check, Clock, ListPlus, MessageCircle, Plus, Send } from 'lucide-react';
 import { SmartFollowUp } from './SmartFollowUp';
 import { useSmartFollowUp, useTodaySession } from './useSmartFollowUp';
+import { WaitingTodoDialog } from './WaitingTodoDialog';
+import { waitingTodo } from './waitingTodo';
+import { account } from '../../services/smartFollowUp';
+import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import { useTranslation } from '../../hooks/useTranslation';
 import whatsappService from '../../services/whatsapp';
 import { todoService } from '../../services/todoService';
@@ -86,6 +90,11 @@ const Empty = ({ children }) => (
 
 const TodayView = ({ onPageChange }) => {
   const { t, currentLanguage } = useTranslation();
+  const { hasOperation, hasPage } = useExtensionPermissions();
+  const canAddTodo = hasPage('todolist') && hasOperation('todolist:create');
+  // The account this page was opened for. A session change opens the page again.
+  const [scope] = useState(account);
+  const [todoChat, setTodoChat] = useState(null);
   const [now, setNow] = useState(() => new Date());
   const [waiting, setWaiting] = useState([]);
   const [dismissedWaiting, setDismissedWaiting] = useState(() => loadDismissedWaiting());
@@ -244,6 +253,23 @@ const TodayView = ({ onPageChange }) => {
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="sr-only sm:not-sr-only">{t('todayDismissWaiting')}</span>
                     </button>
+                    {waitingTodo(todos, chat) ? (
+                      <span className="inline-flex flex-none items-center gap-1 px-1.5 py-1 text-xs text-gray-500 sm:px-2.5 dark:text-gray-400">
+                        <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t('todayTodoAdded')}
+                      </span>
+                    ) : canAddTodo && (
+                      <button
+                        type="button"
+                        onClick={() => setTodoChat(chat)}
+                        aria-label={t('todayAddTodoAria', { name: chat.name })}
+                        title={t('todayAddTodo')}
+                        className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 px-1.5 sm:px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] hover:bg-[#F3F0FF] dark:border-gray-600 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/20"
+                      >
+                        <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="sr-only sm:not-sr-only">{t('todayAddTodo')}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openChat(chat.chatId)}
@@ -311,6 +337,19 @@ const TodayView = ({ onPageChange }) => {
             {t('todayAddTodo')}
           </button>
         </Section>
+
+        {todoChat && (
+          <WaitingTodoDialog
+            chat={todoChat}
+            preview={messagePreview(todoChat, t)}
+            scope={scope}
+            onClose={() => setTodoChat(null)}
+            onSaved={() => {
+              setTodoChat(null);
+              refreshTodos().catch((error) => debugLogger.error('[Today] refresh to-dos failed:', error));
+            }}
+          />
+        )}
 
         {(running.length > 0 || autoReplies.length > 0 || birthdays > 0) && (
           <Section title={t('todayRunningTitle')}>
