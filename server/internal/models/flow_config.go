@@ -5,15 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
-
-var cleanStoredFlows atomic.Bool
-
-// SetCleanStoredFlows turns CleanFlowConfig on for every flow that is saved or read. It is off by
-// default: panels from before #241 take the server's copy over their own in some cases (a newer
-// version, a flow without a version, a new sign-in), so most users must have the newer panel first.
-func SetCleanStoredFlows(on bool) { cleanStoredFlows.Store(on) }
 
 // jsonMember is one member of a JSON object, exactly as it was written.
 type jsonMember struct {
