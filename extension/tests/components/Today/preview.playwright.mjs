@@ -11,6 +11,8 @@ import config from '../../../tailwind.config.js'
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
 const output = process.env.TODAY_EVIDENCE
+// TODAY_PART=ai or base runs one half, so both can run at the same time. Without it everything runs.
+const part = process.env.TODAY_PART
 const builtHost = process.env.USE_BUILT_HOST === '1'
 if (output) await mkdir(output, { recursive: true })
 const screen = async (p,name) => {
@@ -29,6 +31,7 @@ const services = {
   ...Object.fromEntries(['contactService','campaignService','timeBasedReplyService'].map(name=>[name,'export const '+name+'={list:async()=>[]}'])),
 }
 const setup = () => {
+  if(location.search.includes('fresh'))localStorage.clear()
   document.documentElement.dataset.waProDesktop='true'
   const owner='100@c.us'
   const now=Math.floor(Date.now()/1000)
@@ -63,10 +66,13 @@ const setup = () => {
     setInputText:text=>{window.calls.inserts++;document.querySelector('[contenteditable]').textContent=text},
     sendTextMessage:()=>window.calls.sends++
   }}
-  window.auth={getSessionGeneration:()=>window.generation||0,getState:()=>({userId:1,lastPermissions:{operations:{smartReply:true,'todolist:create':true,'todolist:update':true}}})}
+  window.auth={isAuthenticated:()=>!location.search.includes('signedOut'),getSessionGeneration:()=>window.generation||0,getState:()=>({userId:1,lastPermissions:{operations:{smartReply:true,'todolist:create':true,'todolist:update':true}}})}
   window.todos={list:async()=>[...store],create:async(data)=>{const row={...data,id:'new'+store.length};store.push(row);return row},
     update:async(id,data)=>Object.assign(store.find(t=>t.id===id),data)}
-  window.api={request:async()=>{window.calls.ai++;if(window.quota)throw {status:429};return {code:0,data:{type:'reply',replyContent:'Any questions about the quote?'}}}}
+  window.api={request:async(path,options)=>{
+    if(path==='/billing/subscription')return {code:0,data:{aiCreditsRemaining:window.credits??50}}
+    if(path==='/user/ai/follow-up/analyze'){window.batches=[...(window.batches||[]),options.body];return window.analyze(options.body)}
+    window.calls.ai++;if(window.quota)throw {status:429};return {code:0,data:{type:'reply',replyContent:'Any questions about the quote?'}}}}
   window.wa={
     on(){},off(){},getConnectionInfo:()=>({ready:true,user:{id:owner}}),
     request:async(type,{chatId})=>{if(type==='OPEN_CHAT')window.active=chats.findIndex(c=>c.id===chatId)},
@@ -105,7 +111,7 @@ const script = (await build({
   plugins:[{name:'synthetic',setup(builder){
     builder.onResolve({filter:/^\./},args=>{
       const name=args.path.split('/').pop()
-      if(Object.hasOwn(services,name) && (args.path.includes("/services/") || args.path.includes("/hooks/") || args.path.includes("/utils/") || args.importer.endsWith("/smartFollowUp.ts")))return {path:name,namespace:'synthetic'}
+      if(Object.hasOwn(services,name) && (args.path.includes("/services/") || args.path.includes("/hooks/") || args.path.includes("/utils/") || /\/smartFollowUp(Ai)?\.ts$/.test(args.importer)))return {path:name,namespace:'synthetic'}
     })
     builder.onLoad({filter:/.*/,namespace:'synthetic'},args=>({contents:services[args.path]}))
   }}]
@@ -118,12 +124,12 @@ try {
  page.setDefaultTimeout(3000)
  await page.clock.setFixedTime(new Date('2026-12-18T02:30:00Z'))
  await page.route('**/*',route=>{
-   if(!route.request().url().startsWith('https://fixture.test/')){errors.push('unexpected request');return route.abort()}
+   if(!/^https:\/\/(fixture\.test|web\.whatsapp\.com)\//.test(route.request().url())){errors.push('unexpected request');return route.abort()}
    return route.fulfill({contentType:'text/html',body:'<style>'+css+'</style><div class="flex flex-col h-screen" id="root"></div><div id="main"><footer><div contenteditable="true" role="textbox"></div></footer></div>'})
  })
- async function open(lang,width,dark=false,future=false,deny=''){
+ async function open(lang,width,dark=false,future=false,deny='',site='https://fixture.test/?desktop=true'){
    await page.setViewportSize({width,height:730})
-   await page.goto('https://fixture.test/?desktop=true&lang='+lang+(future?'&case=future':'')+(deny&&'&deny='+deny))
+   await page.goto(site+'&lang='+lang+(future?'&case=future':'')+(deny&&'&deny='+deny))
    await page.evaluate(setup)
    if(dark)await page.evaluate(()=>document.documentElement.classList.add('dark'))
    if (builtHost) await page.addScriptTag({path:resolve('dist/content/wa-inject.js')})
@@ -140,6 +146,150 @@ try {
    await dlg.getByText(await label('sf_results'),{exact:true}).waitFor()
  }
  async function check(exp,expected){assert.deepEqual(await page.evaluate(exp),expected,exp)}
+ if(part!=='base'){
+ // The AI scan: only in the browser panel, after the free check and a second confirmation.
+ const browserPanel='https://web.whatsapp.com/?panel=browser&fresh'
+ async function openAi(lang,width,dark=false,deny='',site=browserPanel){
+   await open(lang,width,dark,false,deny,site)
+   await page.evaluate(async()=>{
+     const t=Math.floor(Date.now()/1000)
+     const chats=await window.WPP.chat.list()
+     for(let i=5;i<13;i++){
+       chats.push({formattedTitle:'Client '+i,id:(200+i)+'@c.us',t})
+       window.inputs.push([{id:{_serialized:'q'+i,fromMe:false},type:'chat',body:'I want to collect order A'+i+' on Monday',t}])
+     }
+     window.analyze=async body=>({code:0,data:{creditsCharged:2,chats:body.chats.map(c=>{
+       const m=c.messages.find(x=>x.text.includes('collect order'))
+       return {ref:c.ref,status:'ok',suggestions:m?[{kind:'request',action:'Prepare '+m.text.match(/A\d+/)[0],
+         dueAt:m.text.includes('A6')?null:Date.parse('2026-12-21T02:00:00Z'),dateOnly:true,sourceRef:m.ref}]:[]}
+     })}})
+   })
+ }
+ const toConsent=async()=>{
+   await click('sf_find');await click('sf_select');await click('sf_start')
+   await dlg.getByText(await label('sf_consent'),{exact:true}).waitFor()
+ }
+ const fits=()=>check('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth',true)
+ for(const [lang,width,dark] of [['zh',690,false],['en',440,true],['pt',320,false],['es',690,true]]){
+   await openAi(lang,width,dark)
+   await toConsent()
+   // Thirteen chats: one asked for no contact and one has no text, so eleven chats make two batches.
+   const text=await dlg.innerText()
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentSend',{count:11}))),text)
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentCost',{batches:2,credits:4}))),text)
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentLeft',{count:50}))),text)
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentSkipped',{count:2}))),text)
+   await fits()
+   await check('window.batches',undefined)
+   await screen(page,lang+'-ai-consent')
+   await click('sf_analyze',dlg)
+   await dlg.getByText(await page.evaluate(()=>window.t('sf_aiSummary',{count:11,total:13}))).waitFor()
+   await check('window.batches.map(b=>b.chats.length)',[10,1])
+   await check('/@c\\.us|David|Client|Maria|escribas/.test(JSON.stringify(window.batches))',false)
+   await check('window.batches[0].timeZone','Asia/Singapore')
+   await fits()
+   await screen(page,lang+'-ai-results')
+   assert.equal(await dlg.locator('form').count(),8)
+   const card=n=>dlg.locator('form').filter({hasText:'order A'+n+' '})
+   await card(5).locator('input').first().fill('Pack order A5')
+   assert.equal(await card(5).locator('input[type=datetime-local]').inputValue(),'2026-12-21T10:00')
+   await card(5).getByRole('button',{name:await label('sf_save')}).click()
+   await card(5).getByText(await label('todayTodoAdded')).waitFor()
+   await check('[window.store.length,window.store[2].title,window.store[2].messageId,window.store[2].contactIds,window.store[2].autoExecute,window.store[2].dueDate.toISOString()]',
+     [3,'Pack order A5','q5',['205@c.us'],false,'2026-12-21T02:00:00.000Z'])
+   // No clear time: the field is empty and nothing is saved until the user chooses one.
+   assert.equal(await card(6).locator('input[type=datetime-local]').inputValue(),'')
+   await card(6).getByRole('button',{name:await label('sf_save')}).click()
+   await check('window.store.length',3)
+   // The customer opts out after the analysis.
+   await page.evaluate(()=>window.inputs[7].push({id:{_serialized:'stop7',fromMe:false},type:'chat',body:'Stop messaging me',t:Math.floor(Date.now()/1000)}))
+   await card(7).getByRole('button',{name:await label('sf_save')}).click()
+   await card(7).getByText(await label('sf_blocked')).waitFor()
+   await check('window.store.length',3)
+   // Another tab stored a stop. The newest messages no longer show the opt-out.
+   await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>localStorage[k].includes('stop:'))
+     localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),'stop:208@c.us':{stopped:true}})})
+   await card(8).getByRole('button',{name:await label('sf_save')}).click()
+   await card(8).getByText(await label('sf_blocked')).waitFor()
+   await check('window.store.length',3)
+   // Closing asks once, because the other suggestions exist only here.
+   await page.keyboard.press('Escape')
+   await dlg.getByText(await label('sf_leave')).waitFor()
+   await fits()
+   await screen(page,lang+'-ai-leave')
+   await click('sf_stay',dlg)
+   assert.equal(await dlg.locator('form').count(),8)
+   await page.keyboard.press('Escape')
+   await click('sf_discard',dlg)
+   await dlg.waitFor({state:'hidden'})
+   await check('window.calls.ai+window.calls.sends+window.calls.inserts',0)
+   await check('/collect order|Prepare/.test(JSON.stringify(localStorage))',false)
+ }
+ // Free check only, no suggestions sent.
+ await openAi('en',690)
+ await toConsent();await click('sf_localOnly',dlg)
+ await dlg.getByText(await label('sf_results'),{exact:true}).waitFor()
+ assert.equal(await dlg.locator('blockquote').count(),3)
+ await check('window.batches',undefined)
+ // Stopping keeps the batch on its way and sends no other. Escape does the same as the button.
+ for(const stop of [()=>click('sf_aiStop',dlg),()=>page.keyboard.press('Escape')]){
+   await openAi('en',690)
+   await page.evaluate(()=>{const answer=window.analyze;window.analyze=async b=>{await new Promise(r=>window.release=r);return answer(b)}})
+   await toConsent();await click('sf_analyze',dlg)
+   await page.waitForFunction(()=>window.release)
+   await screen(page,'ai-progress')
+   await stop()
+   await dlg.getByText(await label('sf_aiStopping')).waitFor()
+   await page.evaluate(()=>window.release())
+   await dlg.getByText(await page.evaluate(()=>window.t('sf_aiSummary',{count:10,total:13}))).waitFor()
+   await check('window.batches.length',1)
+   assert((await dlg.innerText()).includes('Client 12'))
+ }
+ // After an account change nothing of the old account appears, and the dialog can be closed.
+ await openAi('en',690)
+ await page.evaluate(()=>{const answer=window.analyze;window.analyze=async b=>{await new Promise(r=>window.release=r);return answer(b)}})
+ await toConsent();await click('sf_analyze',dlg)
+ await page.waitForFunction(()=>window.release)
+ await page.evaluate(()=>{window.generation=1;window.release()})
+ await page.keyboard.press('Escape')
+ await dlg.waitFor({state:'hidden'})
+ await check('window.batches.length',1)
+ assert.equal(await page.getByText('Prepare A5').count(),0)
+ // A refusal midway keeps the finished batch and says why.
+ for(const [error,text] of [
+   [{status:429,code:'AI_QUOTA_EXCEEDED'},['sf_quota']],
+   [{status:429,code:429,data:{retryAfterSeconds:42}},['sf_wait',{count:42}]],
+   [{status:0,code:-2},['sf_lost']],
+ ]){
+   await openAi('en',690)
+   await page.evaluate(e=>{const answer=window.analyze;window.analyze=async b=>{if(window.batches.length>1){window.credits=46;throw e}return answer(b)}},error)
+   await toConsent();await click('sf_analyze',dlg)
+   await dlg.getByText(await page.evaluate(([k,a])=>window.t(k,a),text)).waitFor()
+   assert.equal(await dlg.locator('form').count(),7)
+   await check('window.batches.length',2)
+ }
+ await screen(page,'ai-lost')
+ // Too few credits, no to-do access, signed out and the desktop panel.
+ await openAi('en',690)
+ await page.evaluate(()=>window.credits=1)
+ await toConsent()
+ assert(await dlg.getByRole('button',{name:await label('sf_analyze')}).isDisabled())
+ await openAi('en',690,false,'page')
+ await toConsent()
+ await dlg.getByText(await label('sf_consentPlan')).waitFor()
+ await click('sf_analyze',dlg)
+ await dlg.getByText('Prepare A5',{exact:true}).waitFor()
+ assert.equal(await dlg.getByRole('button',{name:await label('sf_save')}).count(),0)
+ await screen(page,'ai-no-todos')
+ for(const [site,hint] of [[browserPanel+'&signedOut',1],['https://fixture.test/?desktop=true&fresh',0]]){
+   await openAi('en',690,false,'',site)
+   await scan()
+   assert.equal(await dlg.getByText(await label('sf_aiSignIn')).count(),hint)
+   assert.equal(await dlg.locator('blockquote').count(),3)
+   await check('window.batches',undefined)
+ }
+ }
+ if(part!=='ai'){
  // A narrower search discards hidden selections, even if the user later clears the search.
  await open('zh',690)
  await page.evaluate(async()=>{
@@ -692,6 +842,7 @@ try {
    await check('window.calls.inserts',1)
    await check('window.calls.sends',0)
  }
+ }
  assert.deepEqual(errors,[])
- console.log('Today synthetic browser journey passed at 690, 440 and 320px in four locales and both themes.')
+ console.log((part||'full')+': Today synthetic browser journey passed at 690, 440 and 320px in four locales and both themes.')
 } finally {await browser.close()}

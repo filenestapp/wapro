@@ -3,11 +3,15 @@ import { callbackHold, recognize, WEEK, type Candidate, type Line } from '../../
 
 export interface ChatRef { chatId: string; name: string }
 export interface FollowUp extends ChatRef, Candidate { revision: string }
-export type ScanResult = { status: 'blocked' | 'pause' | 'unavailable' | 'clear' } | { status: 'found'; item: FollowUp }
+export type ScanResult = ({ status: 'blocked' | 'pause' | 'unavailable' | 'clear' } | { status: 'found'; item: FollowUp }) & {
+  /** The readable texts, only for a scan that can continue with an AI analysis. */
+  lines?: Line[]
+}
 export type ScanRequest = {
   op: 'list' | 'read' | 'insert'
   owner: string
   chatId?: string
+  texts?: boolean
   revision?: string
   draft?: string
   confirmation?: {chatId: string; messageId: string; revision: string; taskId: string; due: number}
@@ -54,8 +58,9 @@ const chatRef = (chat: any): ChatRef => ({
 const stamp = (m: any) => Number(m?.t || m?.timestamp || 0) * 1000
 const weekStart = () => Date.now() - WEEK
 
-// Keep raw models inside the host. The panel receives only the evidence for a matched item.
-export async function inspectChat(chat: any, messages: any[]): Promise<ScanResult> {
+// Keep raw models inside the host. The panel receives the evidence for a matched item,
+// and the texts only when the scan asks for them.
+export async function inspectChat(chat: any, messages: any[], texts = false): Promise<ScanResult> {
   if (!Array.isArray(messages) || !messages.length) return { status: 'unavailable' }
   const ordered = [...messages].sort((a,b) => stamp(a) - stamp(b)).slice(-20)
   const last = ordered[ordered.length - 1]
@@ -80,11 +85,13 @@ export async function inspectChat(chat: any, messages: any[]): Promise<ScanResul
   }
   if (!usable) return { status: 'unavailable' }
   const candidate = recognize(lines)
-  if (!candidate) return { status: 'clear' }
-  if (typeof candidate === 'string') return { status: candidate }
+  // A customer who asked for no contact is never analysed.
+  const shared = texts && candidate !== 'blocked' ? { lines: lines.filter(line => line.text) } : {}
+  if (!candidate) return { status: 'clear', ...shared }
+  if (typeof candidate === 'string') return { status: candidate, ...shared }
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(lines)))
   const revision = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
-  return { status: 'found', item: { ...chatRef(chat), ...candidate, revision } }
+  return { status: 'found', item: { ...chatRef(chat), ...candidate, revision }, ...shared }
 }
 
 function composer() {
@@ -111,7 +118,7 @@ export async function handleFollowUp(req: ScanRequest, wpp: any = window.WPP) {
   if (!sameAccount()) throw new Error('account')
   if (!eligible(chat, req.owner) || idOf(chat.id) !== id) throw new Error('unavailable')
   const messages = await wpp.chat.getMessages(id, { count: 20 })
-  const result = await inspectChat(chat, messages)
+  const result = await inspectChat(chat, messages, req.op === 'read' && req.texts === true)
   if (!sameAccount()) throw new Error('account')
   if (req.op === 'read') return result
   if (result.status === 'blocked' || result.status === 'pause') throw new Error(result.status)

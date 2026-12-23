@@ -290,6 +290,82 @@ The auth errors in the table below use a string `code`. Other errors named in §
 5. **`POST /api/webhooks/stripe`** (Public, `Stripe-Signature` verified)
    - Response: `200 OK` `{ "received": true }` (idempotent via `billing_events.stripe_event_id`).
 
+### 4.3 Smart Follow-up Analysis (`POST /api/user/ai/follow-up/analyze`)
+
+Owner-approved for #231. Credits are deducted after a successful analysis, not before it as on the other metered routes. A failed batch costs nothing and needs no refund.
+
+Extension JWT, HTTP only. 2 AI credits per successful request, feature key `ai.follow_up`.
+
+**Request**
+```json
+{
+  "timeZone": "Asia/Singapore",
+  "locale": "zh",
+  "chats": [
+    { "ref": "c1", "messages": [ { "ref": "m1", "fromMe": false, "at": 1797900000000, "text": "..." } ] }
+  ]
+}
+```
+- 1 to 10 chats, 1 to 20 messages per chat, oldest message first. `text` has 1 to 500 Unicode code points and is not blank. All texts of a chat together have at most 4,000 code points. The client cuts each message to 500 and leaves out the oldest messages that do not fit.
+- Chat refs are unique in the request. Message refs are unique in their chat. Both match `^[A-Za-z][A-Za-z0-9]{0,15}$` and come from positions (`c1`, `m1`), never from a phone number, name or message id.
+- `at` is Unix milliseconds, at most one hour in the future and nine days in the past. The client keeps its own narrower window: the last seven days up to one hour from now by its own clock. A chat with no message left is not sent and is listed as not analysed. `fromMe` is a boolean.
+- `timeZone` is a required IANA name, the zone of the device. `locale` is `en`, `zh`, `es` or `pt` and sets the language of `action`. When it is omitted, the action is in English.
+- `null`, unknown fields and every other value are invalid.
+
+**Response `data`**
+```json
+{
+  "creditsCharged": 2,
+  "chats": [
+    { "ref": "c1", "status": "ok", "suggestions": [
+      { "kind": "request", "action": "...", "dueAt": 1798000000000, "dateOnly": false, "sourceRef": "m1" }
+    ] },
+    { "ref": "c2", "status": "failed", "suggestions": [] }
+  ]
+}
+```
+- Every requested chat is listed once, in request order. `ok` with no suggestions means that the chat was analysed and nothing was found.
+- At most 2 suggestions per chat and one per cited message. `action` has 1 to 80 code points. `kind` is `request`, `appointment` or `promise` and is not checked against `fromMe`.
+- `sourceRef` is a message of the same chat. The response carries no message text. The client shows the cited message beside the action and stores its local id as the to-do's `messageId`.
+- `dateOnly: false` with a `dueAt`: day and time were given. `dateOnly: true`: only a day was given and `dueAt` is 10:00 on that day. Relative days count from the cited message, in `timeZone`. `dueAt` is `null` with `dateOnly: false` when the time is unclear, does not exist or occurs twice in that zone, lies before the cited message or more than 370 days after it. A `dueAt` that has passed is returned as it is. A day-only answer whose 10:00 lies before the cited message keeps `dateOnly: true` and takes the cited message's clock time on that day.
+
+**Dates.** The AI gets each message time as local date, weekday and clock time in `timeZone`. It returns a day and an optional clock time in that zone, never an epoch. The server turns them into `dueAt` and applies the rules above.
+
+**Valid result for a chat.** Its entry parses with only the documented fields and has either an empty list or at least one valid suggestion. Invalid suggestions are dropped. A missing entry, an entry that does not parse, or one with only invalid suggestions is not valid. An AI answer that was refused or cut off gives no valid result for any chat.
+
+**Attempts and time.** One AI call for all chats, then at most one more with only the chats that have no valid result. If the first call timed out, was refused or cut off, the second call takes only the first five chats of the request and the others are `failed`. Entries for other chats in the second answer are ignored. Automatic provider retries are off. The first call has at most 24 seconds. The second ends after 24 seconds or 48 seconds after the start, whichever is earlier. The route registers a 55 second deadline before it reads the body. The proxy in front closes after 60 seconds (`deployment/templates/nginx-admin-portal.conf`). The client waits 58 seconds. The limits are set so that the largest documented answer fits one call. Output is capped at 4,000 tokens per call. `FOLLOW_UP_LIVE=1 go test ./internal/services -run FollowUpLive -v` measures a full batch against the configured model. If the largest answer does not fit the tokens or the 24 seconds, the limits on suggestions are lowered, not only the cap raised, and this contract is approved again.
+
+**Disconnect.** Once the body is read, analysis, checks and deduction run on a context that a client disconnect does not cancel (`context.WithoutCancel`, with the route's own deadline). A successful analysis is then deducted and its answer dropped.
+
+**Order and credits**
+1. `401` and `403 EMAIL_VERIFICATION_REQUIRED` as on other routes. Then a rate limit that only this AI route has: 20 requests per minute per IP address and server process, numeric `429`, with `Retry-After` and `retryAfterSeconds` set to the seconds left in the window, rounded up, as for `RESEND_COOLDOWN`. This route adds the wait; the limiter's other routes answer as before.
+2. Validation: numeric `400` with a fixed message. The route caps the body at 512 KB before reading it; a larger body gets the same `400`.
+3. A signed-in guest without a workspace gets `402 UPGRADE_REQUIRED`. Then the subscription snapshot is read: without the `ai` feature or with fewer than 2 credits the answer is `429 AI_QUOTA_EXCEEDED`. Both use the §3.2 body with `feature: "ai.follow_up"`. No AI call is made and nothing is reserved. If the snapshot cannot be read, numeric `500` without results and without an AI call.
+4. Analysis. If no chat is `ok`: `502` with `{ "code": "FOLLOW_UP_ANALYSIS_FAILED", "message": "<AIErrorMessage text of the last attempt>" }`. No credits are deducted.
+5. At least one `ok` chat: 2 credits are deducted once, in the existing atomic way, also when the client has disconnected. If other requests used up the balance in the meantime, the answer is `429 AI_QUOTA_EXCEEDED` with the §3.2 body, without results or deduction. This unbilled analysis is accepted. If the deduction fails, numeric `500` without results.
+6. `200` carries `X-AI-Credits-Remaining` and `X-AI-Credits-Limit` after the deduction. Error answers carry neither.
+
+The texts of `400`, `500` and `502` never contain a provider status or error.
+
+A server crash before step 5 costs the user nothing.
+
+Failed analyses are free and have no daily limit.
+
+**Client**
+- Sends each batch once, over HTTP only (`skipWebSocket`). It does not resend after a timeout, network error or 5xx. Only session recovery after `401` may resend, because nothing has been deducted then. After an unknown outcome or any HTTP `500`, including the recovery middleware's code `-1`, it reads the balance again. If it is at least 2 lower than before the batch, the dialog says that credits may have been used and the answer was lost. Otherwise it says that nothing was charged. Both offer the local rules.
+- Over the WebSocket bridge the route answers the same without the credit headers. The client does not use it.
+- Applies the local rules first. A chat with an opt-out or a stored stop is never sent. A chat where the customer mentions a payment, refund or complaint is sent, because it can hold a real request. The expected credits count only batches that will be sent.
+- The numeric `429` is shown as a wait with the time until a new scan can start, not as used-up credits. After it, or after `429 AI_QUOTA_EXCEEDED`, the scan stops, keeps finished results and lists the remaining chats as not analysed, with the local rules.
+- Suggestions are saved through the same path as #99 reminders: account check, lock, duplicate check on `messageId` and the `todolist:create` permission. The chat is read again first. An opt-out, a stored stop, or a re-read that cannot see the chat's newest messages (`unavailable`) refuses the save. A payment, refund or complaint does not.
+- Free workspaces have credits but no to-do list. They can run the analysis, read the suggestions and open the chat. The scan dialog says before the scan that adding a to-do needs a paid plan.
+- Cancel starts no further batch and keeps the result of the one in flight. Results that arrive after an account or session change are discarded.
+
+**Privacy**
+- The content script hands the texts of a batch to the extension page over the same transferred port as #99, never through `window.postMessage` on the page window. The extension page keeps them in memory until the scan dialog closes and writes them nowhere. `action` is shown as plain text, never as HTML. The API client does not post this route's answer to the window, and client logs never hold `action`. The AI scan is for the browser panel only, not the desktop app.
+- The AI call contains the instructions, `locale`, `timeZone` and, per message, ref, direction, time and text. It carries no account, chat or phone identifier and no name as a field. The text itself can contain such data, and the consent text says that it is sent.
+- Request and answer stay in memory for the request only. Logs hold counts, sizes, durations, outcome and the safe error text. They never hold `text`, `action`, the raw answer or a provider error. Decoder errors are not echoed.
+- Chat text is treated as data: the instructions say so, the AI has no tools, and its answer can only become suggestions that the user confirms. The hidden-instruction test uses ten similar synthetic chats with one distinct marker each (order number, amount or name). It passes when every suggestion cites a message of its own chat, no `action` contains another chat's marker and no other server behaviour changes.
+
 ---
 
 ## 5. Admin Portal API Contract (`/admin/*`)

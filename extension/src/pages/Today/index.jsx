@@ -147,7 +147,7 @@ const TodayView = ({ onPageChange }) => {
     whatsappService.sendToContent('TODO_BADGE_UPDATE', badge);
     window.postMessage({ type: 'TODO_BADGE_UPDATE', payload: badge }, '*');
   }, []);
-  const followUp = useSmartFollowUp(todos, refreshTodos, filterDismissedWaiting(waiting, dismissedWaiting), now);
+  const followUp = useSmartFollowUp(todos, refreshTodos, filterDismissedWaiting(waiting, dismissedWaiting), now, currentLanguage);
   const { waiting: visibleWaiting, todayTodos, count: pendingCount } = followUp;
   // Reclassify as the first appointment becomes due, even if the chat refresh is slow.
   const nextCallback = followUp.nextCallback;
