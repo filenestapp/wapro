@@ -133,12 +133,9 @@ Order of a release:
    the same time. The new server must not come first: on the old key it refuses a private message
    that another user has stored, and on the key of an older GORM database it can store a group
    message twice, which stops this migration later.
-2. The extension that waits for every message to be stored (#244). It meets the older server for a
-   while. That server answers `upsert failed: Error 1406 ...` for a message that is too long, and
-   refuses a whole batch with status 400 for one message without an ID or with a wrong field type.
-   The extension must therefore skip a message that can never be stored, and send the messages of a
-   refused batch one by one.
-3. The new server.
+2. The new server.
+3. The extension that waits for every message to be stored (#244). It relies on the results of the new
+   server, which say for each message whether sending it again can help.
 
 A database that AutoMigrate creates has no unique key on messages until this migration has run, so
 run it there before the first start of the new server too.
@@ -169,3 +166,22 @@ To go back:
 4. Drop `uq_chat_message_owner`, `idx_chat_message_message_id` and then the column `owner_user_id`.
    The other two indexes can stay.
 5. Delete the row of this file from `schema_migrations`. Otherwise a later run skips it.
+
+### Long chat messages
+
+`20261223_002_chat_message_body_mediumtext_mysql.sql` changes `cloud_chat_messages.body` from `TEXT` to
+`MEDIUMTEXT`, so that messages over 65,535 bytes can be stored. It changes no content.
+
+MySQL copies the whole table for this. Others can read meanwhile, but every write to the table waits
+until the copy is done, and such requests can time out. So:
+
+- Verify a restorable backup, and rehearse on a copy with as many rows as production. Note how long it
+  takes and that the disk has room for a second copy of the table.
+- Run it at a quiet time, when a pause in storing chat messages of that length is acceptable.
+- If it cannot get its table lock within 60 seconds, it stops without a change: run it again.
+
+It does not depend on a server version. Until it has run, the server refuses a longer message alone and
+stores the others. Afterwards a manual full sync stores the messages that were refused before.
+
+To go back, change the column to `TEXT` again, which also copies the table. MySQL refuses that while a
+longer message is stored. Then delete the row of this file from `schema_migrations`.

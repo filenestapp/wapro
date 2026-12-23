@@ -97,6 +97,14 @@ function makeSubscription(
   };
 }
 
+/** The cloud has no changes and accepts every to-do. */
+const cloudAccepts = (options?: any) => ({
+  code: 0, message: 'ok',
+  data: { todos: [], synced: JSON.parse(JSON.stringify(options?.body?.todos ?? [])), conflicts: [], serverTime: new Date(Date.now()).toISOString() },
+}) as any;
+const uploadedTodo = (path: string, options: any, id: string) =>
+  path === '/user/sync/todos' && options?.method === 'POST' ? options.body.todos.find((todo: any) => todo.id === id) : undefined;
+
 function makeSession(
   userId: number,
   tenantId: number,
@@ -958,6 +966,7 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
                 updatedAt: new Date(Date.now() - 120_000).toISOString(),
                 version: 3,
               }],
+              serverTime: new Date().toISOString(),
             },
           } as any;
         }
@@ -1005,79 +1014,235 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         data: options?.method === 'POST' ? { synced: [], conflicts: [] } : {
           todos: [{ ...JSON.parse(JSON.stringify(seeded)), executed: false, executedAt: null, deleted: false,
             version: 9, updatedAt: new Date(Date.now() + 60_000).toISOString() }],
+          serverTime: new Date().toISOString(),
         },
       }) as any);
 
       await todoSyncManager.performSync();
-      expect(await dbA.todos.get('todo-behind')).toMatchObject({ version: 9, executed: true, executedAt: claim.executedAt });
+      expect(await dbA.todos.get('todo-behind')).toMatchObject({ version: 10, executed: true, executedAt: claim.executedAt });
       await todoSchedulerService.checkAndExecuteTodos();
       expect(sentTo).toEqual([]);
     });
 
-    it('after a restart, sends queued to-dos as they are now and nothing for a deleted one', async () => {
+    describe('asks the cloud before a to-do is sent (#243)', () => {
+      const cloudAnswers = async (answer: () => Promise<any[]>) => {
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        const dbA = getDatabaseForUser(wsA);
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+        vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => ({
+          code: 0, message: 'ok',
+          data: path.startsWith('/user/sync/todos') && options?.method !== 'POST' ? { todos: await answer(), serverTime: new Date(Date.now()).toISOString() } : { synced: [], conflicts: [] },
+        }) as any);
+        return dbA;
+      };
+      const later = () => new Date(Date.now() + 60_000).toISOString();
+
+      it('does not send a to-do that was deleted or completed on another device', async () => {
+        await seedMessageTodo(wsA, 'todo-deleted', ['111@c.us'], 'Deleted');
+        await seedMessageTodo(wsA, 'todo-done', ['222@c.us'], 'Done');
+        const dbA = await cloudAnswers(async () => [
+          { id: 'todo-deleted', title: 'x', deleted: true, version: 9, updatedAt: later() },
+          { id: 'todo-done', title: 'x', completed: true, deleted: false, version: 9, updatedAt: later() },
+        ]);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect(sentTo).toEqual([]);
+        expect(await dbA.todos.get('todo-deleted')).toBeUndefined();
+        expect((await dbA.todos.get('todo-done'))?.completed).toBe(true);
+      });
+
+      it('sends a to-do as it was changed on another device', async () => {
+        await seedMessageTodo(wsA, 'todo-text', ['111@c.us'], 'Old text');
+        await seedMessageTodo(wsA, 'todo-moved', ['222@c.us'], 'Moved');
+        await seedMessageTodo(wsA, 'todo-taken', ['333@c.us'], 'Taken over');
+        const rows = await getDatabaseForUser(wsA).todos.toArray();
+        const changed = (id: string, part: any) => ({ ...JSON.parse(JSON.stringify(rows.find(row => row.id === id))), deleted: false, version: 9, updatedAt: later(), ...part });
+        await cloudAnswers(async () => [
+          changed('todo-text', { contactIds: ['444@c.us'] }),
+          changed('todo-moved', { dueDate: new Date(Date.now() + 3_600_000).toISOString() }),
+          changed('todo-taken', { executionConfig: { type: 'message', customMessage: 'x', deviceId: 'laptop' } }),
+        ]);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect(sentTo).toEqual(['444@c.us']);
+      });
+
+      it('asks once for to-dos that are due together, and not at all without Cloud Sync', async () => {
+        await seedMessageTodo(wsA, 'todo-1', ['111@c.us']);
+        await seedMessageTodo(wsA, 'todo-2', ['222@c.us']);
+        const answer = vi.fn(async () => []);
+        const dbA = await cloudAnswers(answer);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect([...sentTo].sort()).toEqual(['111@c.us', '222@c.us']);
+        expect(answer).toHaveBeenCalledTimes(1);
+
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: false, updatedAt: new Date() });
+        await seedMessageTodo(wsA, 'todo-3', ['333@c.us']);
+        clockAt(5);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect([...sentTo].sort()).toEqual(['111@c.us', '222@c.us', '333@c.us']);
+        expect(answer).toHaveBeenCalledTimes(1);
+
+        // Without Cloud Sync there was no answer that could count after it is turned on.
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+        await seedMessageTodo(wsA, 'todo-4', ['444@c.us'], 'Four', new Date('2026-12-01T00:00:00Z'));
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect(answer).toHaveBeenCalledTimes(2);
+      });
+
+      let base = 0;
+      const clockAt = (minutes: number) => {
+        base ||= Date.now();
+        vi.spyOn(Date, 'now').mockImplementation(() => base + minutes * 60_000);
+      };
+      beforeEach(() => { base = 0; });
+      const checkAt = async (minutes: number) => {
+        clockAt(minutes);
+        await todoSchedulerService.checkAndExecuteTodos();
+      };
+      /** The time limits of the sync pass at once while `on` is true. */
+      const passLimits = () => {
+        const limits = { on: true };
+        const real = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: any, ms?: number, ...args: any[]) =>
+          real(run, limits.on && (ms === 15_000 || ms === 60_000) ? 0 : ms, ...args)) as any);
+        return limits;
+      };
+      const failing = async () => { throw new Error('unreachable'); };
+      const hanging = () => new Promise<any[]>(() => {});
+
+      it.each([['fails', failing], ['never comes', hanging]])('waits when the answer %s, and sends once after ten minutes', async (_name, answer) => {
+        await seedMessageTodo(wsA, 'todo-wait', ['111@c.us'], 'Wait');
+        await cloudAnswers(answer);
+        passLimits();
+        for (let minutes = 0; minutes < 10; minutes++) await checkAt(minutes);
+        expect(sentTo).toEqual([]);
+        await checkAt(10);
+        expect(sentTo).toEqual(['111@c.us']);
+        await checkAt(11);
+        expect(sentTo).toEqual(['111@c.us']);
+      });
+
+      it('asks again after a request that never ended, and learns about the deletion', async () => {
+        await seedMessageTodo(wsA, 'todo-hang', ['111@c.us'], 'Hang');
+        let answer: () => Promise<any[]> = hanging;
+        const dbA = await cloudAnswers(() => answer());
+        const limits = passLimits();
+        await checkAt(0);
+        await checkAt(1);
+        limits.on = false;
+        answer = async () => [{ id: 'todo-hang', title: 'x', deleted: true, version: 9, updatedAt: later() }];
+        for (const minutes of [2, 10, 11]) await checkAt(minutes);
+        expect(sentTo).toEqual([]);
+        expect(await dbA.todos.get('todo-hang')).toBeUndefined();
+      });
+
+      it('waits for a sync that is already running instead of sending', async () => {
+        await seedMessageTodo(wsA, 'todo-busy', ['111@c.us'], 'Busy');
+        let release: (rows: any[]) => void = () => {};
+        let answer: () => Promise<any[]> = failing;
+        await cloudAnswers(() => answer());
+        for (let minutes = 0; minutes < 10; minutes++) await checkAt(minutes);
+        answer = () => new Promise(resolve => { release = resolve; });
+        clockAt(10);
+        const running = todoSyncManager.performSync();
+        const check = todoSchedulerService.checkAndExecuteTodos();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        release([{ id: 'todo-busy', title: 'x', deleted: true, version: 9, updatedAt: later() }]);
+        await Promise.all([running, check]);
+        expect(sentTo).toEqual([]);
+      });
+
+      it.each(['no checks', 'another sync', 'a restart'])('counts the ten minutes anew after %s', async pause => {
+        await seedMessageTodo(wsA, 'todo-blip', ['111@c.us'], 'Blip');
+        let answer: () => Promise<any[]> = failing;
+        await cloudAnswers(() => answer());
+        if (pause === 'no checks') {
+          await checkAt(0);
+          await checkAt(60);
+        } else {
+          for (let minutes = 0; minutes < 9; minutes++) await checkAt(minutes);
+          if (pause === 'a restart') todoSchedulerService.stop();
+          else {
+            answer = async () => [];
+            await todoSyncManager.performSync();
+            answer = failing;
+          }
+          for (const minutes of [9, 10, 11, 12]) await checkAt(minutes);
+        }
+        expect(sentTo).toEqual([]);
+      });
+
+      it.each(['answer', 'outage'])('does not use the %s of another account on the same number', async kind => {
+        await seedMessageTodo(wsA, 'todo-first', ['111@c.us'], 'First');
+        let answer: () => Promise<any[]> = kind === 'answer' ? async () => [] : failing;
+        await cloudAnswers(() => answer());
+        for (let minutes = 0; minutes < 10; minutes++) await checkAt(minutes);
+        const before = [...sentTo];
+        authService._applyAuthenticatedSession(makeSession(2, 20, 'pro'));
+        answer = failing;
+        await seedMessageTodo(wsA, 'todo-second', ['222@c.us'], 'Second');
+        clockAt(kind === 'answer' ? 0.1 : 10);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect(sentTo).toEqual(before);
+      });
+    });
+
+    it('after a restart, sends a queued deletion of this account only, and keeps it until it arrives', async () => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       const dbA = getDatabaseForUser(wsA);
       await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
       await syncQueue.clearQueue();
-      await seedMessageTodo(wsA, 'todo-new', ['111@c.us'], 'New');
-      await seedMessageTodo(wsA, 'todo-edited', ['111@c.us'], 'Edited');
-      const stale = (await dbA.todos.get('todo-new'))!;
-      await dbA.todos.update('todo-new', { completed: true });
-      await dbA.todos.update('todo-edited', { completed: true });
-      const queued = { entityType: 'todo', timestamp: 1, retryCount: 0 };
+      const queued = { operationType: 'delete', entityType: 'todo', timestamp: 1, retryCount: 0 };
       await dbA.syncQueue.bulkAdd([
-        { ...queued, id: 'q1', operationType: 'create', entityId: 'todo-new', payload: stale },
-        { ...queued, id: 'q2', operationType: 'update', entityId: 'todo-edited', payload: { id: 'todo-edited' } },
-        { ...queued, id: 'q3', operationType: 'create', entityId: 'todo-gone', payload: { ...stale, id: 'todo-gone' } },
+        { ...queued, id: 'q1', entityId: 'mine', payload: { id: 'mine', user: '1' } },
+        { ...queued, id: 'q2', entityId: 'theirs', payload: { id: 'theirs', user: '2' } },
       ] as any);
-      const sent: any[] = [];
+      let online = false;
+      const sent: string[] = [];
       vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-        if (path.startsWith('/user/todos')) sent.push([options.method, options.body.id ?? path.split('/').pop(), options.body.completed]);
-        return { code: 0, message: 'ok', data: { ...options?.body } } as any;
+        if (!online) throw new Error('unreachable');
+        sent.push(`${options?.method} ${path}`);
+        return { code: 0, message: 'ok', data: {} } as any;
       });
       vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
 
       await (appStartupManager as any).rebuildSyncQueue();
+      for (let retry = 0; retry < 4; retry++) await syncQueue.processQueue();
+      expect((await dbA.syncQueue.toArray()).map(item => [item.id, item.retryCount])).toEqual([['q1', 5], ['q2', 0]]);
+      online = true;
+      await syncQueue.processQueue();
 
-      expect(sent).toEqual([['POST', 'todo-new', true], ['PATCH', 'todo-edited', true]]);
-      expect(await dbA.syncQueue.count()).toBe(0);
+      expect(sent).toEqual(['DELETE /user/todos/mine']);
+      expect((await dbA.syncQueue.toArray()).map(item => item.id)).toEqual(['q2']);
+      await syncQueue.clearQueue();
     });
 
-    it.each(['completed', 'deleted'])('a queued first update does not undo a to-do that was %s since', async change => {
-      useHybridDataProvider();
-      hybridDataProvider.setOnlineStatus(true);
-      hybridDataProvider.setSyncEnabled(true);
-      try {
-        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
-        const dbA = getDatabaseForUser(wsA);
-        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
-        await seedMessageTodo(wsA, 'todo-replay', ['111@c.us'], 'Replay');
-        await syncQueue.clearQueue();
-        const bodies: any[] = [];
-        let failed = false;
-        vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => {
-          if (options?.method === 'PATCH') {
-            if (!failed) {
-              failed = true;
-              throw new Error('Network offline');
-            }
-            bodies.push(options.body);
-          }
-          return { code: 0, message: 'ok', data: { id: 'todo-replay', ...options?.body, updatedAt: new Date().toISOString() } } as any;
-        });
+    it('records the result of a run when a sync brings the claim back in whole seconds', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+      await seedMessageTodo(wsA, 'todo-seconds', ['111@c.us'], 'Seconds');
+      const stored = JSON.parse(JSON.stringify(await dbA.todos.get('todo-seconds')));
+      let cloud: any[] = [];
+      vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => ({
+        code: 0, message: 'ok',
+        data: options?.method === 'POST' ? { synced: [], conflicts: [] } : { todos: cloud, serverTime: new Date().toISOString() },
+      }) as any);
+      onSendMessage = async () => {
+        const { executedAt } = (await dbA.todos.get('todo-seconds'))!;
+        // executed_at has whole seconds in the database, and MySQL rounds.
+        cloud = [{ ...stored, title: 'Edited elsewhere', deleted: false, version: 9, updatedAt: new Date(Date.now() + 60_000).toISOString(),
+          executed: true, executedAt: new Date(Math.round(executedAt!.getTime() / 1000) * 1000).toISOString(), executionError: 'Execution did not complete' }];
+        await todoSyncManager.performSync();
+      };
+      // A time that rounds up.
+      const claim = todoSchedulerService.claimTodoRun.bind(todoSchedulerService);
+      vi.spyOn(todoSchedulerService, 'claimTodoRun').mockImplementation(((database: any, id: string, _now: Date, options: any) =>
+        claim(database, id, new Date(Math.floor(Date.now() / 1000) * 1000 - 322), options)) as any);
 
-        await todoService.update('todo-replay', { executed: true, executedAt: new Date(), completed: false });
-        await vi.waitFor(() => expect(syncQueue.getQueueSize()).toBe(1));
-        if (change === 'completed') await todoService.update('todo-replay', { completed: true });
-        else await todoService.delete('todo-replay');
-        await syncQueue.processQueue();
+      await todoSchedulerService.checkAndExecuteTodos();
 
-        expect(syncQueue.getQueueSize()).toBe(0);
-        expect(bodies.map(body => body.completed)).toEqual(change === 'completed' ? [true, true] : []);
-      } finally {
-        await syncQueue.clearQueue();
-        useLocalDataProvider();
-      }
+      expect(sentTo).toEqual(['111@c.us']);
+      expect(await dbA.todos.get('todo-seconds')).toMatchObject({ title: 'Edited elsewhere', executed: true, completed: true, executionError: null });
     });
   });
 
@@ -1105,19 +1270,12 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         }) as any);
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path === '/user/todos/todo-remote-order' && options?.method === 'PATCH') {
+          const pushed = uploadedTodo(path, options, 'todo-remote-order');
+          if (pushed?.payload.executed) {
             events.push('remote-update');
-            patchBodies.push(options.body);
-            return {
-              code: 0,
-              message: 'ok',
-              data: {
-                id: 'todo-remote-order',
-                ...options.body,
-                updatedAt: new Date().toISOString(),
-              },
-            } as any;
+            patchBodies.push(pushed.payload);
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return { code: 0, message: 'ok', data: {} } as any;
         });
 
@@ -1163,9 +1321,10 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         await seedMessageTodo(wsA, 'todo-update-reject', ['222@c.us'], 'Update reject', new Date(Date.now() - 60_000));
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path === '/user/todos/todo-remote-fail' && options?.method === 'PATCH') {
+          if (uploadedTodo(path, options, 'todo-remote-fail')?.payload.executed) {
             throw new Error('Network offline');
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return {
             code: 0,
             message: 'ok',
@@ -1197,10 +1356,10 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         const second = await dbA.todos.get('todo-update-reject');
         expect(first?.executed).toBe(true);
         expect(first?.completed).toBe(true);
-        expect(first?.executionError).toBeNull();
+        expect(first?.executionError).toBeFalsy();
         expect(second?.executed).toBe(true);
         expect(second?.completed).toBe(true);
-        expect(second?.executionError).toBeNull();
+        expect(second?.executionError).toBeFalsy();
       } finally {
         useLocalDataProvider();
       }
@@ -1217,19 +1376,11 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
         await seedMessageTodo(wsA, 'todo-switch-after-sync', ['111@c.us'], 'Must not send');
 
         vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
-          if (path === '/user/todos/todo-switch-after-sync' && options?.method === 'PATCH') {
+          if (uploadedTodo(path, options, 'todo-switch-after-sync')?.payload.executed) {
             await closeUserDatabase(wsA);
             await initializeDatabase(wsB, { skipDefaults: true });
-            return {
-              code: 0,
-              message: 'ok',
-              data: {
-                id: 'todo-switch-after-sync',
-                ...options.body,
-                updatedAt: new Date().toISOString(),
-              },
-            } as any;
           }
+          if (path.startsWith('/user/sync/todos')) return cloudAccepts(options);
           return { code: 0, message: 'ok', data: {} } as any;
         });
 

@@ -436,6 +436,9 @@ class APIClient {
       }
     }
 
+    // Not after the caller gave up while the token was refreshed.
+    if (options.signal?.aborted) throw new Error('The request was cancelled');
+
     // Try WebSocket first if connected (unless skipped)
     if (!options.skipWebSocket && '/upload' !== path && websocketService.isConnected()) {
       try {
@@ -443,6 +446,8 @@ class APIClient {
         notifyIfEmailVerificationRequired(wsResponse?.code);
         return wsResponse;
       } catch (wsError) {
+        // The caller gave up, so do not send it again with HTTP.
+        if (options.signal?.aborted) throw wsError;
         const isReconnecting = (wsError as any).code === 'WEBSOCKET_RECONNECTING';
         const errorMessage = wsError instanceof Error ? wsError.message : String(wsError);
 

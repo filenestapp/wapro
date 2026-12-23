@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null, todos: new Map<string, any>() }));
+const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
 
 vi.mock('../../src/utils/database', () => ({
   db: {
-    todos: { get: async (id: string) => mocks.todos.get(id) },
     syncQueue: { add: vi.fn(async () => 'id'), delete: vi.fn(), update: vi.fn(), clear: vi.fn() },
   },
   dbUtils: { getSetting: vi.fn(async () => mocks.turnedOn) },
@@ -12,13 +11,16 @@ vi.mock('../../src/utils/database', () => ({
 vi.mock('../../src/services/appStartupManager', () => ({ appStartupManager: { triggerSync: vi.fn() } }));
 vi.mock('../../src/services/dataProviders/localProvider', () => ({
   localDataProvider: {
-    todos: { create: vi.fn(async (todo) => { mocks.todos.set(todo.id, todo); return todo; }), delete: vi.fn() },
+    todos: { create: vi.fn(async (todo) => todo), delete: vi.fn() },
     plugins: { delete: vi.fn() },
   },
 }));
+vi.mock('../../src/services/sync/todoSyncManager', () => ({
+  currentUser: () => '3',
+  todoSyncManager: { upload: vi.fn(async () => undefined), sendDeletion: vi.fn(async () => undefined), syncSoon: vi.fn(), retryNow: vi.fn(), cancelRetry: vi.fn() },
+}));
 vi.mock('../../src/services/dataProviders/remoteProvider', () => ({
   remoteDataProvider: {
-    todos: { create: vi.fn(async () => undefined), delete: vi.fn(async () => undefined) },
     plugins: { delete: vi.fn(async () => undefined) },
   },
 }));
@@ -30,6 +32,7 @@ import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../../src/services/sync
 import { HybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { localDataProvider } from '../../src/services/dataProviders/localProvider';
 import { remoteDataProvider } from '../../src/services/dataProviders/remoteProvider';
+import { todoSyncManager } from '../../src/services/sync/todoSyncManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 
 const plan = (cloudSync: boolean, tenantId = 7) =>
@@ -68,19 +71,19 @@ describe('cloud sync follows the plan', () => {
     plan(false);
     await provider.todos.create({ id: 't1' } as any);
     expect(localDataProvider.todos.create).toHaveBeenCalledTimes(1);
-    expect(remoteDataProvider.todos.create).not.toHaveBeenCalled();
+    expect(todoSyncManager.upload).not.toHaveBeenCalled();
     expect(syncQueue.getQueueSize()).toBe(0);
 
     plan(true);
     await provider.todos.create({ id: 't2' } as any);
-    expect(remoteDataProvider.todos.create).toHaveBeenCalledTimes(1);
+    expect(todoSyncManager.upload).toHaveBeenCalledTimes(1);
   });
 
   it('still removes cloud copies, except on the plugin routes', async () => {
     plan(false);
     await provider.todos.delete('t1' as any);
     await provider.plugins.delete('p1' as any);
-    expect(remoteDataProvider.todos.delete).toHaveBeenCalledTimes(1);
+    expect(todoSyncManager.sendDeletion).toHaveBeenCalledTimes(1);
     expect(localDataProvider.plugins.delete).toHaveBeenCalledTimes(1);
     expect(remoteDataProvider.plugins.delete).not.toHaveBeenCalled();
   });
@@ -105,13 +108,13 @@ describe('cloud sync follows the plan', () => {
     plan(true);
     const reread = vi.spyOn(billingService, 'getSubscription').mockImplementation(async () => { plan(false); return null; });
     const refusal = () => new APIError('upgrade', 402, 'UPGRADE_REQUIRED', { feature: 'cloud_sync' }, false);
-    vi.mocked(remoteDataProvider.todos.create).mockRejectedValueOnce(refusal());
+    vi.mocked(todoSyncManager.upload).mockRejectedValueOnce(refusal());
 
     await provider.todos.create({ id: 't1' } as any);
     await provider.todos.create({ id: 't2' } as any);
 
     expect(localDataProvider.todos.create).toHaveBeenCalledTimes(2);
-    expect(remoteDataProvider.todos.create).toHaveBeenCalledTimes(1);
+    expect(todoSyncManager.upload).toHaveBeenCalledTimes(1);
     expect(reread).toHaveBeenCalledTimes(1);
     expect(syncQueue.getQueueSize()).toBe(0);
 
@@ -127,11 +130,12 @@ describe('cloud sync follows the plan', () => {
     expect(syncQueue.getQueueSize()).toBe(0);
   });
 
-  it('still queues a change after any other failure', async () => {
+  it('syncs a to-do later after any other failure, without a queue entry', async () => {
     plan(true);
-    vi.mocked(remoteDataProvider.todos.create).mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
+    vi.mocked(todoSyncManager.upload).mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
     await provider.todos.create({ id: 't1' } as any);
-    await vi.waitFor(() => expect(syncQueue.getQueueSize()).toBe(1));
+    expect(todoSyncManager.syncSoon).toHaveBeenCalledTimes(1);
+    expect(syncQueue.getQueueSize()).toBe(0);
   });
 
   it('keeps queued uploads while the account email is unverified', async () => {

@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"gorm.io/gorm"
@@ -62,5 +63,10 @@ func (r *adminTodoRepository) GetTodo(ctx context.Context, id string) (*models.C
 }
 
 func (r *adminTodoRepository) DeleteTodo(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Model(&models.CloudTodo{}).Where("id = ?", id).Update("is_deleted", true).Error
+	// As a deletion by the user: devices compare the version and the time with their own edits.
+	return r.db.WithContext(ctx).Model(&models.CloudTodo{}).Where("id = ? AND is_deleted = ?", id, false).Updates(map[string]any{
+		"is_deleted":      true,
+		"data_updated_at": time.Now().UTC().Truncate(time.Millisecond),
+		"version":         gorm.Expr("version + 1"),
+	}).Error
 }

@@ -6,7 +6,6 @@ import { apiClient } from './apiClient';
 import { syncQueue } from './dataProviders/syncQueue';
 import { remoteDataProvider } from './dataProviders/remoteProvider';
 import { localDataProvider } from './dataProviders/localProvider';
-import { uploadTodo } from './dataProviders/todoUpload';
 import { contactSyncManager } from './sync/contactSyncManager';
 import { messageSyncManager } from './sync/messageSyncManager';
 import { todoSyncManager } from './sync/todoSyncManager';
@@ -1273,14 +1272,9 @@ class AppStartupManager {
 
         // Todo operations
         if (entityType === 'todo') {
-          if ((operationType === 'create' || operationType === 'update') && payload?.id) {
-            return () => uploadTodo(operationType, payload.id);
-          }
+          // Created and changed to-dos are not queued, the sync finds them.
           if (operationType === 'delete' && payload?.id) {
-            return () => remoteDataProvider.todos.delete(payload.id);
-          }
-          if (operationType === 'bulkUpsert' && payload?.todos) {
-            return () => remoteDataProvider.todos.bulkUpsert(payload.todos);
+            return () => todoSyncManager.sendDeletion(payload.id, payload.user);
           }
         }
 

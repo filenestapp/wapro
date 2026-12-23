@@ -1,11 +1,72 @@
 import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
-import { apiClient } from '../apiClient';
+import { apiClient, APIError } from '../apiClient';
+import { authService } from '../authService';
+import { isCloudSyncRefusal } from '../billingService';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
-import { settingService } from '../settingService';
 import { plannedHere, plannedInCloud } from '../todoDevice';
+import { inOrder, isUnsynced, nextStep, noteDeletion, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
+import type { WAProDatabase } from '../../utils/database/schema';
 import type { ModuleSyncResult } from '../appStartupManager';
+
+const UP_TO_DATE_WAIT_MS = 15_000;
+const RECENT_ANSWER_MS = 30_000;
+const REQUEST_LIMIT_MS = 60_000;
+const PULL_OVERLAP_MS = 60_000;
+
+// A sample of the clock difference can be wrong by half of the time that the answer took.
+const PRECISE_ANSWER_MS = 5_000;
+const RETRY_MS = 30_000;
+const MAX_RETRY_MS = 5 * 60_000;
+
+/** The workspace and user that to-dos in the cloud belong to. */
+export function currentAccount(): string {
+  const { userId, userAuth } = authService.getState();
+  return `${userAuth?.tenant?.id ?? 0}:${userId ?? 0}`;
+}
+
+/** To-dos in the cloud stay with the user, also in another workspace. */
+export const currentUser = (): string => String(authService.getState().userId ?? 0);
+
+/** Over WebSocket, apiClient returns the body of an error answer instead of throwing. */
+function assertAccepted(response: { code: number } | undefined) {
+  if (!response || response.code === 0) return;
+  const { code, message, data, feature, remaining, limit }: Record<string, any> = response;
+  const status = typeof code === 'number' ? code
+    : code === 'UPGRADE_REQUIRED' ? 402
+    : code === 'EMAIL_VERIFICATION_REQUIRED' ? 403 : 0;
+  const error = new APIError(message || 'The cloud refused the to-do request', status, code ?? 0,
+    { ...(data && typeof data === 'object' ? data : {}), feature, remaining, limit }, false);
+  // The paywall, as after an answer over HTTP.
+  error.dispatchErrorEvent({ includeApiError: false });
+  throw error;
+}
+
+/** What a sync, upload or deletion started with. It ends after a switch, so to-dos never reach another workspace or account. */
+interface Context {
+  database: WAProDatabase;
+  account: string;
+  stop: AbortController;
+}
+
+const isCurrent = ({ database, account }: Context) => getCurrentDatabase() === database && currentAccount() === account;
+
+function assertCurrent(context: Context) {
+  if (!isCurrent(context)) throw new Error('The workspace or account changed during the to-do sync');
+}
+
+async function within<T>(limit: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The cloud did not answer in time')), limit);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 type SyncPushPayload = {
   todos: Array<{
@@ -46,17 +107,15 @@ interface SyncTodoItem extends SyncTodoFields {
 }
 
 class TodoSyncManager {
-  private syncing = false;
-  /** A newer edit of this device got a version above the cloud copy and must be pushed again. */
-  private rebased = false;
-  /** The workspace this sync started in. */
-  private syncDb: ReturnType<typeof getCurrentDatabase> | null = null;
-
-  /** Stops the sync after a workspace switch, so the to-dos of one workspace never reach another. */
-  private get db() {
-    if (!this.syncDb || getCurrentDatabase() !== this.syncDb) throw new Error('The workspace changed during the to-do sync');
-    return this.syncDb;
-  }
+  private readonly contexts = new Set<Context>();
+  private active: { context: Context; result: Promise<ModuleSyncResult> } | null = null;
+  /** When the current workspace and account last got all changes, by the time the sync started. */
+  private answered: { database: WAProDatabase; account: string; time: number } | null = null;
+  /** Server time minus the time of this device, and how long that answer took. */
+  private clock: { offset: number; took: number } | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelay = RETRY_MS;
+  private cancelledRetries = 0;
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -99,131 +158,278 @@ class TodoSyncManager {
     return this.performSync();
   }
 
+  /** Sync a little later, after an upload that failed. Goes on until a sync succeeds or does not apply any more. */
+  syncSoon(delay = this.retryDelay) {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    const { cancelledRetries } = this;
+    this.retryTimer = setTimeout(async () => {
+      this.retryTimer = null;
+      const failed = !authService.isAuthenticated() ? false : (await this.syncAll()).status === 'failed';
+      this.retryDelay = failed ? Math.min(this.retryDelay * 2, MAX_RETRY_MS) : RETRY_MS;
+      if (failed && cancelledRetries === this.cancelledRetries) this.syncSoon();
+    }, delay);
+  }
+
+  /** Sync was turned off. */
+  cancelRetry() {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.cancelledRetries += 1;
+  }
+
+  /** Do not wait any longer for a sync that failed before, because the network is back. */
+  retryNow() {
+    if (this.retryTimer !== null) this.syncSoon(0);
+  }
+
+  /** When the last sync that got all changes of the current workspace and account started, or 0. */
+  succeededAt(): number {
+    const last = this.answered;
+    return last && last.database === getCurrentDatabase() && last.account === currentAccount() ? last.time : 0;
+  }
+
+  /**
+   * Whether this device has the latest to-dos, so it can send one. A recent answer of the cloud counts, also when
+   * the changes of this device did not reach the cloud. 'off' means that there is no cloud to ask.
+   */
+  async isUpToDate(): Promise<'synced' | 'failed' | 'off'> {
+    if (!authService.isAuthenticated() || !(await isCloudSyncEnabled())) return 'off';
+    const recent = () => {
+      const age = Date.now() - this.succeededAt();
+      return age >= 0 && age < RECENT_ANSWER_MS;
+    };
+    if (!recent()) await within(UP_TO_DATE_WAIT_MS, this.performSync()).catch(() => undefined);
+    return recent() ? 'synced' : 'failed';
+  }
+
+  private open(): Context {
+    const context = { database: getCurrentDatabase(), account: currentAccount(), stop: new AbortController() };
+    // The requests of a workspace or account that was left are of no use, and nothing waits for them.
+    for (const other of this.contexts) if (!isCurrent(other)) other.stop.abort();
+    this.contexts.add(context);
+    return context;
+  }
+
+  /** A second call for the same workspace and account joins the sync that is running. */
   async performSync(): Promise<ModuleSyncResult> {
-    if (this.syncing) return { status: 'skipped' };
-    this.syncing = true;
+    let context: Context;
     try {
-      this.syncDb = getCurrentDatabase();
-      const lastSyncIso = await this.getLastSync();
-      const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
-      // Taken before the push, so a change made during the sync belongs to the next one.
-      const started = new Date();
-
-      this.rebased = false;
-      await this.pushChanges(lastSync);
-      await this.pullChanges(lastSync);
-      // Each push can meet another change in the cloud. After three, the next sync tries again from the same time.
-      for (let push = 0; this.rebased; push++) {
-        if (push === 3) throw new Error('To-dos keep changing in the cloud');
-        this.rebased = false;
-        await this.pushChanges(lastSync);
+      context = this.open();
+    } catch {
+      return { status: 'failed' };
+    }
+    try {
+      while (this.active) {
+        const { context: running, result } = this.active;
+        if (running.database === context.database && running.account === context.account) return await result;
+        await result;
       }
+      const result = this.run(context).finally(() => { this.active = null; });
+      this.active = { context, result };
+      return await result;
+    } finally {
+      this.contexts.delete(context);
+    }
+  }
 
-      await this.setLastSync(started.toISOString());
+  private async run(context: Context): Promise<ModuleSyncResult> {
+    try {
+      const time = Date.now();
+      const cursor = await this.getCursor(context);
+      const serverTime = await this.pullChanges(context, cursor);
+      const gotAll = async () => {
+        await this.setCursor(context, serverTime);
+        this.answered = { database: context.database, account: context.account, time };
+      };
+      // Without a position the answer leaves deleted to-dos out. The first push asks about all to-dos of this device.
+      if (cursor) await gotAll();
+      let again = await this.pushTodos(context, { all: !cursor });
+      if (!cursor) await gotAll();
+      // Another device can change the same to-do between two requests. After three more pushes the next sync tries again.
+      for (let push = 1; again; push++) {
+        if (push > 3) throw new Error('To-dos keep changing in the cloud');
+        again = await this.pushTodos(context);
+      }
       return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Todo sync failed:', error);
+      // Without the plan this also reads the plan again, so the next sync is skipped.
+      if (await isCloudSyncRefusal(error)) return { status: 'skipped' };
       return { status: 'failed' };
+    }
+  }
+
+  /** Send these to-dos after an edit. The cloud refuses one that changed there, and this device takes or merges the change. */
+  async upload(ids: string[]): Promise<void> {
+    // The time of an edit needs the clock of the server.
+    if (!this.clock) await this.performSync();
+    if (!this.clock) throw new Error('The cloud did not answer');
+    const context = this.open();
+    try {
+      for (let push = 0; await this.pushTodos(context, { ids }); push++) {
+        if (push === 3) throw new Error('To-dos keep changing in the cloud');
+      }
     } finally {
-      this.syncing = false;
+      this.contexts.delete(context);
     }
   }
 
-  private async pushChanges(lastSync?: Date) {
+  /** Delete a to-do of this user in the cloud. */
+  async sendDeletion(id: string, user: string): Promise<void> {
+    if (currentUser() !== user) throw new Error('The deletion belongs to another user');
+    const ended = noteDeletion(id);
+    const context = this.open();
     try {
-      const todos = await this.db.todos.toArray();
-      const dirty = todos.filter(todo => {
-        if (!todo.updatedAt) return true;
-        if (!lastSync) return true;
-        return todo.updatedAt > lastSync;
-      });
-
-      if (dirty.length === 0) return;
-
-      const payload: SyncPushPayload = {
-        todos: dirty.map(todo => ({
-          id: String(todo.id ?? ''),
-          payload: {
-            title: todo.title,
-            completed: todo.completed ?? false,
-            // Null clears the date in the cloud.
-            dueDate: todo.dueDate ? new Date(todo.dueDate) : null,
-            contactIds: todo.contactIds ?? [],
-            // A field this device does not know is left out, and the cloud keeps its value.
-            autoExecute: todo.autoExecute,
-            executionConfig: todo.autoExecute && todo.executionConfig ? plannedHere(todo.executionConfig, todo) : todo.executionConfig,
-            executed: todo.executed,
-            executedAt: todo.executedAt,
-            executionError: todo.executionError,
-            messageId: todo.messageId,
-          },
-          updatedAt: (todo.updatedAt ?? new Date()).toISOString(),
-          version: todo.version || 1,
-          deleted: false,
-        })),
-      };
-
-      const response = await apiClient.request<SyncResponseData, SyncPushPayload>(
-        '/user/sync/todos',
-        {
-          method: 'POST',
-          body: payload,
-        }
-      );
-
-      // Handle response structure: data.synced and data.conflicts
-      const synced = response.data?.synced ?? [];
-      const conflicts = response.data?.conflicts ?? [];
-
-      // Process synced items
-      for (const item of synced) {
-        await this.applyRemoteTodo(item);
-      }
-
-      // Process conflict items
-      if (conflicts.length > 0) {
-        debugLogger.warn('Todo sync conflicts detected:', conflicts.length);
-        for (const item of conflicts) {
-          await this.applyRemoteTodo(item);
-        }
-      }
-    } catch (error) {
-      debugLogger.warn('Failed to push todo changes:', error);
-      throw error;
+      await inOrder([id], () => this.request(context, `/user/todos/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+    } finally {
+      ended();
+      this.contexts.delete(context);
     }
   }
 
-  private async pullChanges(lastSync?: Date) {
+  /** Every request ends, so a lost connection never blocks the next sync. */
+  private async request<TResponse>(context: Context, path: string, options: { method?: 'POST' | 'DELETE'; body?: any } = {}) {
+    // Right before the request is sent.
+    assertCurrent(context);
+    const request = new AbortController();
+    const stop = () => request.abort();
+    const { signal } = context.stop;
+    signal.addEventListener('abort', stop);
+    const stopped = new Promise<never>((_, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('The to-do request was stopped')), { once: true });
+    });
+    const timer = setTimeout(stop, REQUEST_LIMIT_MS);
     try {
-      const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ todos: SyncTodoItem[] }>(`/user/sync/todos${sinceParam}`);
-      const items = response.data?.todos ?? [];
-      for (const item of items) {
-        await this.applyRemoteTodo(item);
-      }
-    } catch (error) {
-      debugLogger.warn('Failed to pull todo changes:', error);
-      throw error;
+      const response = await Promise.race([
+        apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: true }),
+        stopped,
+      ]);
+      assertAccepted(response);
+      return response;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
     }
   }
 
-  private async applyRemoteTodo(item: SyncTodoItem) {
+  /** The time of an edit made here, by the clock of the server. */
+  private serverTime(todo: DbTodo): number {
+    return (todo.updatedAt ? new Date(todo.updatedAt).getTime() : 0) + (this.clock?.offset ?? 0);
+  }
+
+  private setClock(serverTime: number, asked: number) {
+    const took = Date.now() - asked;
+    const offset = Math.round(serverTime - asked - took / 2);
+    const known = this.clock;
+    // A slow answer does not replace a better sample, unless it proves that the clock was changed.
+    if (known && took > PRECISE_ANSWER_MS && took > known.took && Math.abs(offset - known.offset) <= (took + known.took) / 2) return;
+    this.clock = { offset, took };
+  }
+
+  /** Push what the cloud does not have. Returns whether a to-do met a change in the cloud and must be pushed again. */
+  private async pushTodos(context: Context, { ids, all = false }: { ids?: string[]; all?: boolean } = {}): Promise<boolean> {
+    const { todos } = context.database;
+    const read = async (keys?: string[]) => (keys ? await todos.bulkGet(keys) : await todos.toArray()).filter((todo): todo is DbTodo =>
+      // A to-do of another account on this number stays here.
+      !!todo && (all || isUnsynced(todo)) && (!todo.syncedBy || todo.syncedBy === context.account));
+    const wanted = (await read(ids)).map(todo => String(todo.id));
+    if (wanted.length === 0) return false;
+
+    return inOrder(wanted, async () => {
+      // As they are now: a request before this one can have changed or synced them.
+      const rows = await read(wanted);
+      if (rows.length === 0) return false;
+      const body: SyncPushPayload = { todos: rows.map(todo => this.toItem(todo)) };
+      const asked = nextStep();
+      const { data } = await this.request<SyncResponseData>(context, '/user/sync/todos', { method: 'POST', body });
+
+      if (!data) throw new Error('The cloud did not say what it did with the to-dos');
+      for (const item of data.synced ?? []) await this.applyRemoteTodo(context, item, asked);
+      let again = false;
+      for (const item of data.conflicts ?? []) {
+        await this.applyRemoteTodo(context, item, asked);
+        const todo = await todos.get(item.id);
+        if (todo && isUnsynced(todo)) again = true;
+      }
+      return again;
+    });
+  }
+
+  private toItem(todo: DbTodo): SyncPushPayload['todos'][number] {
+    return {
+      id: String(todo.id),
+      payload: {
+        title: todo.title,
+        completed: todo.completed ?? false,
+        // Null clears the date in the cloud.
+        dueDate: todo.dueDate ? new Date(todo.dueDate) : null,
+        contactIds: todo.contactIds ?? [],
+        // A field this device does not know is left out, and the cloud keeps its value.
+        autoExecute: todo.autoExecute,
+        executionConfig: todo.autoExecute && todo.executionConfig ? plannedHere(todo.executionConfig, todo) : todo.executionConfig,
+        executed: todo.executed,
+        executedAt: todo.executedAt,
+        executionError: todo.executionError,
+        messageId: todo.messageId,
+      },
+      // A synced to-do has the time of the server already.
+      updatedAt: new Date(isUnsynced(todo) ? this.serverTime(todo) : todo.syncedTime!).toISOString(),
+      version: todo.version || 1,
+      deleted: false,
+    };
+  }
+
+  /** Returns the time of the server at the start of its answer, from which the next pull continues. */
+  private async pullChanges(context: Context, cursor?: string): Promise<string> {
+    // A write that was still running at that time is in the next answer. A to-do that comes again changes nothing.
+    const since = cursor ? `?since=${encodeURIComponent(new Date(Date.parse(cursor) - PULL_OVERLAP_MS).toISOString())}` : '';
+    const asked = nextStep();
+    const askedAt = Date.now();
+    const { data } = await this.request<{ todos: SyncTodoItem[]; serverTime: string }>(context, `/user/sync/todos${since}`);
+    const serverTime = Date.parse(data?.serverTime ?? '');
+    if (!Number.isFinite(serverTime)) throw new Error('The to-do answer has no server time');
+    this.setClock(serverTime, askedAt);
+    for (const item of data?.todos ?? []) await this.applyRemoteTodo(context, item, asked);
+    return data!.serverTime;
+  }
+
+  /** `asked` is the step of the request, see todoSyncState.ts. */
+  private async applyRemoteTodo(context: Context, item: SyncTodoItem, asked: number) {
+    const { database, account } = context;
+    assertCurrent(context);
+    const user = currentUser();
     // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
-    await this.db.transaction('rw', this.db.todos, async () => {
+    await database.transaction('rw', database.todos, database.syncQueue, async () => {
       const { id, version } = item;
-      const existing = await this.db.todos.get(id);
+      const existing = await database.todos.get(id);
+      const updatedAt = new Date(item.updatedAt);
+      const cloudTime = updatedAt.getTime();
       const localVersion = existing?.version ?? 0;
 
+      if (!existing) {
+        if (item.deleted) return;
+        // Deleted here, and the cloud does not know it yet or answered before it knew.
+        if (wasDeletedAfter(id, asked)) return;
+        const waiting = await database.syncQueue.where('entityId').equals(id)
+          .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete' && entry.payload?.user === user).count();
+        if (waiting) return;
+      }
+
+      const unsynced = !!existing && isUnsynced(existing);
+      const editedLater = unsynced && this.serverTime(existing) > cloudTime;
+      const raised = Math.max(localVersion, version + 1);
+
       if (item.deleted) {
-        if (existing && localVersion <= version) await this.db.todos.delete(id);
+        // Only an edit made here after the deletion brings the to-do back, with the next push.
+        if (editedLater) await storeUnsynced(database, { ...existing!, version: raised }, account);
+        else await database.todos.delete(id);
         return;
       }
 
-      const fields = item.payload ?? item;
-      const updatedAt = new Date(item.updatedAt);
-      const localTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
-      if (existing && localVersion === version && localTime === updatedAt.getTime()) return;
+      // An older answer, or nothing new.
+      if (existing && !unsynced && existing.syncedBy === account && (localVersion > version || (localVersion === version && existing.syncedTime === cloudTime))) return;
 
+      const fields = item.payload ?? item;
       // An execution on either side counts, or an executed to-do would become due again.
       const execution = fields.executed ? {
         executed: true,
@@ -235,16 +441,14 @@ class TodoSyncManager {
         executionError: existing?.executionError ?? '',
       };
 
-      if (existing && (localVersion > version || localTime > updatedAt.getTime())) {
-        const rebase = localVersion <= version;
-        if (rebase) this.rebased = true;
-        if (rebase || (fields.executed && !existing.executed)) {
-          await this.store({ ...existing, ...execution, id, version: rebase ? version + 1 : localVersion });
-        }
+      if (editedLater) {
+        // This device did not know the execution, so its edit does not undo the completion either.
+        const completed = existing!.completed || (!!fields.executed && !existing!.executed && !!fields.completed);
+        await storeUnsynced(database, { ...existing!, ...execution, completed, version: raised }, account);
         return;
       }
 
-      await this.store({
+      const todo: DbTodo = {
         ...existing,
         id,
         title: fields.title ?? existing?.title ?? '',
@@ -259,23 +463,31 @@ class TodoSyncManager {
         createdAt: existing?.createdAt ?? updatedAt,
         updatedAt,
         version,
-      });
+      };
+      if (existing?.executed && !fields.executed) {
+        // The cloud does not have the execution of this device yet.
+        await storeUnsynced(database, { ...todo, updatedAt: new Date(), version: version + 1 }, account);
+      } else {
+        await storeSynced(database, todo, account);
+      }
     });
   }
 
-  /** The table hooks set the times of a new row and raise a version that does not change. The first write takes that. */
-  private async store(todo: DbTodo) {
-    await this.db.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
-    await this.db.todos.put(todo);
+  // `value` is shown as the last sync. Each account on this number has its own position in its cloud data.
+  private async getCursor({ database, account }: Context): Promise<string | undefined> {
+    const setting: any = await database.settings.get(this.storageKey);
+    return setting?.cursors?.[account];
   }
 
-  private async getLastSync(): Promise<string | null> {
-    const setting = await this.db.settings.get(this.storageKey);
-    return setting?.value ?? null;
-  }
-
-  private async setLastSync(value: string) {
-    if (this.db) await settingService.setSetting(this.storageKey, value);
+  private async setCursor(context: Context, serverTime: string) {
+    assertCurrent(context);
+    const { settings } = context.database;
+    const setting: any = await settings.get(this.storageKey);
+    // Written directly: this belongs to this device and must not reach the cloud settings.
+    await settings.put({
+      ...setting, key: this.storageKey, value: new Date().toISOString(), updatedAt: new Date(),
+      cursors: { ...setting?.cursors, [context.account]: serverTime },
+    });
   }
 }
 
