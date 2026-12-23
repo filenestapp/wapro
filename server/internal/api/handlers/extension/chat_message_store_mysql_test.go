@@ -158,6 +158,9 @@ func TestChatMessageOwnerMigrationResumesMySQL(t *testing.T) {
 		if n := countRows(t, db, indexes); n != 4 {
 			t.Errorf("after %d steps: %d of 4 indexes", done, n)
 		}
+		if n := countRows(t, db, "information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME = 'idx_chat_message_unique'"); n != 0 {
+			t.Errorf("after %d steps: the old key is still there", done)
+		}
 	}
 }
 
@@ -197,10 +200,17 @@ func TestChatListUsesIndexesMySQL(t *testing.T) {
 		if err := db.Raw("EXPLAIN " + queries[i]).Scan(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
+		table, found := []string{"m2", "s2"}[i], false
 		for _, step := range plan {
-			if (step.Table == "m2" && i == 0 || step.Table == "s2") && step.Key != index {
-				t.Errorf("%s uses %q, want %s", step.Table, step.Key, index)
+			if step.Table == table {
+				found = true
+				if step.Key != index {
+					t.Errorf("%s uses %q, want %s", table, step.Key, index)
+				}
 			}
+		}
+		if !found {
+			t.Errorf("no %s in the plan %v", table, plan)
 		}
 	}
 }

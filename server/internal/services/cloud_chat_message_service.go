@@ -468,7 +468,7 @@ func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID ui
 
 	for len(records) > 0 {
 		size := chatMessageBatchSize(records)
-		stored := s.storeRecords(ctx, tenantID, user.ID, records[:size], results)
+		stored, err := s.storeRecords(ctx, tenantID, user.ID, records[:size], results)
 		records = records[size:]
 		for _, record := range stored {
 			if record.IsDeleted {
@@ -478,6 +478,12 @@ func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID ui
 			}
 		}
 		s.updateChatListsInRedis(ctx, user, stored)
+		if err != nil {
+			for _, record := range records {
+				results[record.MessageID] = storeFailure(err)
+			}
+			break
+		}
 	}
 	return results
 }
@@ -494,14 +500,15 @@ func chatMessageBatchSize(records []*models.CloudChatMessage) int {
 	return len(records)
 }
 
-// storeRecords stores the records and returns the stored ones. The others get their result here.
-func (s *cloudChatMessageService) storeRecords(ctx context.Context, tenantID, userID uint, records []*models.CloudChatMessage, results map[string]string) []*models.CloudChatMessage {
+// storeRecords stores the records and returns the stored ones. The others get their result here. An
+// error means that the database, not a message, is the problem: storing more would fail too.
+func (s *cloudChatMessageService) storeRecords(ctx context.Context, tenantID, userID uint, records []*models.CloudChatMessage, results map[string]string) ([]*models.CloudChatMessage, error) {
 	err := s.storeBatch(ctx, tenantID, userID, records)
 	if repositories.IsLockError(err) {
 		err = s.storeBatch(ctx, tenantID, userID, records)
 	}
 	if err == nil {
-		return records
+		return records, nil
 	}
 
 	// One message can spoil the statement for all. Find it by storing them one by one. Any other
@@ -519,7 +526,10 @@ func (s *cloudChatMessageService) storeRecords(ctx context.Context, tenantID, us
 		}
 		results[record.MessageID] = storeFailure(err)
 	}
-	return stored
+	if oneByOne {
+		return stored, nil
+	}
+	return stored, err
 }
 
 func storeFailure(err error) string {

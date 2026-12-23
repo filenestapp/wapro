@@ -287,6 +287,9 @@ func (r *failingStoreRepo) Upsert(_ context.Context, message *models.CloudChatMe
 	if message.MessageID == "long" {
 		return nil, &mysql.MySQLError{Number: 1406, SQLState: [5]byte([]byte("22001")), Message: "Data too long: secret"}
 	}
+	if message.MessageID == "lost" {
+		return nil, errors.New("secret")
+	}
 	return message, nil
 }
 
@@ -318,6 +321,39 @@ func TestStoreMessagesFailures(t *testing.T) {
 			}
 			if repo.batches != test.batches || repo.rows != test.rows {
 				t.Errorf("%d batches and %d rows, want %d and %d", repo.batches, repo.rows, test.batches, test.rows)
+			}
+		})
+	}
+}
+
+// When the database is the problem, neither the rest of the batch nor the next batch is tried.
+func TestStoreMessagesStopsOnDatabaseError(t *testing.T) {
+	var messages []CloudChatMessageUpsert
+	for i := range 3 * chatMessageStoreBatch {
+		messages = append(messages, CloudChatMessageUpsert{ID: fmt.Sprint(i), ChatID: "1@c.us"})
+	}
+	messages[2].ID = "lost"
+	bad := &mysql.MySQLError{Number: 1406, SQLState: [5]byte([]byte("22001"))}
+	for name, test := range map[string]struct {
+		err          error
+		rows, stored int
+	}{
+		"in the batch":        {errors.New("secret"), 0, 0},
+		"between single rows": {bad, 3, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &failingStoreRepo{errs: []error{test.err}}
+			results, err := (&cloudChatMessageService{repo: repo}).PushByUser(t.Context(), &models.User{TenantID: 1}, messages)
+			stored := 0
+			for id, result := range results {
+				if result == "ok" {
+					stored++
+				} else if result != chatMessageNotStored {
+					t.Errorf("%s: %q", id, result)
+				}
+			}
+			if err != nil || len(results) != len(messages) || stored != test.stored || repo.batches != 1 || repo.rows != test.rows {
+				t.Errorf("%d results, %d stored, %d batches, %d rows, %v", len(results), stored, repo.batches, repo.rows, err)
 			}
 		})
 	}

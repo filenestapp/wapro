@@ -5,6 +5,7 @@
 -- Servers from before and after this file work with both schemas. See README.md for the way back.
 
 -- Give up rather than queue every other statement on these tables behind a waiting ALTER.
+SET @old_lock_wait_timeout := @@SESSION.lock_wait_timeout;
 SET SESSION lock_wait_timeout = 60;
 
 -- The user who owns the message, or 0 for a group message. A column, because MySQL can only add
@@ -68,3 +69,5 @@ SET @ddl := IF(@has_state_user_chat, 'SELECT 1',
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+SET SESSION lock_wait_timeout = @old_lock_wait_timeout;
