@@ -702,7 +702,7 @@ export const authService = {
       || sessionGeneration !== this._sessionGeneration;
     const current = () => this._state.lastPermissions || this.getDefaultPermissionSet();
     try {
-      const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions');
+      const response = await apiClient.request<Partial<ExtensionPermissionSet>>('/auth/permissions', { suppressErrorToast: true });
       // A partial or empty retry must not restore permissive legacy defaults.
       if (current().roleUnavailable && !response.data?.roleUnavailable) {
         for (const kind of ['pages', 'operations'] as const) {

@@ -104,6 +104,22 @@ describe('a request without an answer', () => {
       expect(events['api:error']).toHaveLength(1)
     })
 
+  it('takes 404 as deleted when a deletion is sent again, but not when it is sent once', async () => {
+    http.mockImplementation(async () => json(404, { code: 404, message: 'Not found' }))
+    socket.mockRejectedValue(lost())
+    expect(await apiClient.request('/user/todos/a', { method: 'DELETE' })).toEqual({ code: 0, data: undefined })
+    expect(events['api:error']).toEqual([])
+    expect(await failure(apiClient.request('/user/todos/a', { method: 'PATCH' }))).toMatchObject({ status: 404 })
+    socket.mockRejectedValue(Object.assign(new Error('not connected'), { notSent: true }))
+    expect(await failure(apiClient.request('/user/todos/a', { method: 'DELETE' }))).toMatchObject({ status: 404 })
+  })
+
+  it('is sent with HTTP when the connection was lost just before', async () => {
+    socket.mockRestore()
+    vi.mocked(websocketService.isConnected).mockReturnValueOnce(true).mockReturnValue(false)
+    expect(await apiClient.request('/proxy', { method: 'POST' })).toMatchObject({ data: 'http' })
+  })
+
   it('is sent with HTTP when the WebSocket could not send it', async () => {
     socket.mockRestore()
     vi.useFakeTimers()

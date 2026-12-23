@@ -91,7 +91,9 @@ export class HybridDataProvider implements DataProvider {
     operationType: string,
     entityType: string,
     entityId?: any,
-    payload?: any
+    payload?: any,
+    /** Sent by the queue instead, when a second identical operation is not harmless. */
+    retry: () => Promise<unknown> = operation
   ): Promise<void> {
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
     const id = authService.generateUniqueId('syncQueue');
@@ -99,7 +101,7 @@ export class HybridDataProvider implements DataProvider {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
       await syncQueue.addToQueue({
         id: id,
-        operation: operation,
+        operation: retry,
         operationType: operationType,
         entityType: entityType,
         entityId: entityId,
@@ -117,7 +119,7 @@ export class HybridDataProvider implements DataProvider {
       // 同步失败，加入队列（包含payload用于恢复）
       await syncQueue.addToQueue({
         id: id,
-        operation,
+        operation: retry,
         operationType,
         entityType,
         entityId,
@@ -720,7 +722,8 @@ export class HybridDataProvider implements DataProvider {
         'create',
         'action',
         result.id,
-        result
+        result,
+        () => remoteDataProvider.actions.createOnce(result)
       );
 
       return result;
@@ -1345,7 +1348,8 @@ export class HybridDataProvider implements DataProvider {
         'create',
         'plugin',
         result.id,
-        result
+        result,
+        () => remoteDataProvider.plugins.bulkUpsert([result])
       );
       return result;
     },

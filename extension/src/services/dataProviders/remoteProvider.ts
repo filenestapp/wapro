@@ -1271,6 +1271,19 @@ class RemoteActionProvider implements ActionDataProvider {
     }
   }
 
+  /**
+   * For a creation whose first request may have been completed: the server would store the action
+   * twice. `/user/sync/actions` also compares IDs, but refuses an action without a description.
+   */
+  async createOnce(payload: DbAction): Promise<void> {
+    try {
+      await cloud.request(`/user/actions/${encodeURIComponent(payload.id)}`);
+    } catch (error) {
+      if (!(error instanceof APIError && error.status === 404)) throw error;
+      await this.create(payload as ActionCreatePayload);
+    }
+  }
+
   async update(id: string, payload: ActionUpdatePayload): Promise<DbAction | null> {
     try {
       // Convert action object to JSON string if needed

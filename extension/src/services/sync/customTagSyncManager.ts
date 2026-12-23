@@ -125,6 +125,7 @@ class CustomTagSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -145,7 +146,7 @@ class CustomTagSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ tags: SyncCustomTagItem[] }>(`/user/sync/custom-tags${sinceParam}`);
+      const response = await apiClient.request<{ tags: SyncCustomTagItem[] }>(`/user/sync/custom-tags${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
         await this.applyRemoteCustomTag(item);

@@ -334,17 +334,17 @@ class APIClient {
   }
 
   /**
-   * Refresh token if needed.
-   * @param options - Pass `{ suppressErrorToast: true }` (used by SSE requests) so a failed refresh does not emit a global `api:error` toast.
+   * Refresh token if needed. A failed refresh shows no error message: the request that needed the
+   * token reports its own error.
    */
-  async refreshTokenIfNeeded(options?: { suppressErrorToast?: boolean }): Promise<RefreshOutcome> {
+  async refreshTokenIfNeeded(): Promise<RefreshOutcome> {
     // If already refreshing, wait for that to complete
     if (this.tokenRefreshPromise) {
       return this.tokenRefreshPromise;
     }
 
     // Create refresh promise
-    this.tokenRefreshPromise = this._performTokenRefresh(options);
+    this.tokenRefreshPromise = this._performTokenRefresh();
 
     try {
       return await this.tokenRefreshPromise;
@@ -353,7 +353,7 @@ class APIClient {
     }
   }
 
-  private async _performTokenRefresh(options?: { suppressErrorToast?: boolean }): Promise<RefreshOutcome> {
+  private async _performTokenRefresh(): Promise<RefreshOutcome> {
     const token = this.authToken;
     if (!token) return 'unavailable';
 
@@ -364,7 +364,7 @@ class APIClient {
           method: 'POST',
           skipTokenRefresh: true, // Prevent infinite loop
           timeout: 15_000,
-          ...(options?.suppressErrorToast ? { suppressErrorToast: true } : {}),
+          suppressErrorToast: true,
         }
       );
 
@@ -478,6 +478,15 @@ class APIClient {
         if (!(wsError as any).notSent && !isRepeatable(method, path)) {
           throw new APIError('The connection was interrupted. The request may have been completed.', 0,
             UNKNOWN_OUTCOME, { type: 'UNKNOWN_OUTCOME' }, false);
+        }
+        if (method === 'DELETE' && !(wsError as any).notSent) {
+          try {
+            return await this._requestViaHTTP<TResponse, TBody>(path, options);
+          } catch (error) {
+            // The first request deleted it.
+            if (error instanceof APIError && error.status === 404) return { code: 0, data: undefined };
+            throw error;
+          }
         }
         // Fall through to HTTP request
       }
@@ -1054,7 +1063,7 @@ class APIClient {
 
         // Renew an expired or expiring token before sending, same as normal requests.
         if (this.isTokenExpired() && this.refreshToken) {
-          await waitWithAbort(this.refreshTokenIfNeeded({ suppressErrorToast: true }));
+          await waitWithAbort(this.refreshTokenIfNeeded());
           token = this.assertSameSSESession(
             wasSignedIn,
             initialIdentity,

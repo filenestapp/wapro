@@ -259,7 +259,7 @@ class WebSocketService {
     }
   ): Promise<T> {
     if (!this.isConnected()) {
-      throw new Error('WebSocket is not connected');
+      throw Object.assign(new Error('WebSocket is not connected'), { notSent: true });
     }
 
     const requestId = this.generateRequestId();

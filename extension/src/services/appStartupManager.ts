@@ -1349,7 +1349,7 @@ class AppStartupManager {
         // Action operations
         if (entityType === 'action') {
           if (operationType === 'create' && payload) {
-            return () => remoteDataProvider.actions.create(payload);
+            return () => remoteDataProvider.actions.createOnce(payload);
           }
           if (operationType === 'update' && payload?.id && payload?.payload) {
             return () => remoteDataProvider.actions.update(payload.id, payload.payload);
@@ -1473,7 +1473,7 @@ class AppStartupManager {
         // Plugin operations
         if (entityType === 'plugin') {
           if (operationType === 'create' && payload) {
-            return () => remoteDataProvider.plugins.create(payload);
+            return () => remoteDataProvider.plugins.bulkUpsert([payload]);
           }
           if (operationType === 'update' && payload?.id && payload?.payload) {
             return () => remoteDataProvider.plugins.update(payload.id, payload.payload);

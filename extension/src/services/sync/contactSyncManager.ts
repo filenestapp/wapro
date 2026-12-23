@@ -142,6 +142,7 @@ class ContactSyncManager {
         {
           method: 'POST',
           body: { contacts: payload },
+          suppressErrorToast: true,
           skipWebSocket:true
         },
       );
@@ -164,7 +165,8 @@ class ContactSyncManager {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
       const response = await apiClient.request<{ contacts: SyncResponseItem[] }>(
-        `/user/sync/contacts${sinceParam}`
+        `/user/sync/contacts${sinceParam}`,
+        { suppressErrorToast: true }
       );
 
       const items = response.data?.contacts ?? [];

@@ -129,6 +129,7 @@ class MessageSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -150,7 +151,7 @@ class MessageSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ messages: SyncMessageItem[] }>(`/user/sync/messages${sinceParam}`);
+      const response = await apiClient.request<{ messages: SyncMessageItem[] }>(`/user/sync/messages${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.messages ?? [];
       for (const item of items) {
         await this.applyRemoteMessage(item);

@@ -133,6 +133,7 @@ class AIPromptSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -156,7 +157,7 @@ class AIPromptSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ prompts: SyncAIPromptItem[] }>(`/user/sync/ai-prompts${sinceParam}`);
+      const response = await apiClient.request<{ prompts: SyncAIPromptItem[] }>(`/user/sync/ai-prompts${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.prompts ?? [];
       for (const item of items) {
         await this.applyRemotePrompt(item);
