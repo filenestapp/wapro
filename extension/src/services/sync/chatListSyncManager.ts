@@ -15,6 +15,10 @@ const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
 const CHAT_MESSAGE_SYNC_BATCH_SIZE = 200;
 const UPLOAD_TIMEOUT_MS = 120_000;
 const MAX_PARALLEL_UPLOADS = 4; // chats
+const MAX_PARALLEL_CHATS = 3; // of a run over all chats, so that a place is left for the user
+const MAX_CHAT_READS = 4;
+const MAX_MEDIA_UPLOADS = 3;
+const MAX_MEDIA_TRIES = 3; // one per run
 const HOUR_MS = 60 * 60_000;
 const MAX_REFUSED_NOTED = 1000;
 
@@ -33,7 +37,6 @@ interface UploadOptions {
   mode: 'full' | 'incremental';
   batchSize?: number;
   parseQuoteMsg?: boolean;
-  download?: boolean;
   onProgress?: (progress: { phase: string; batchCount: number; syncedMessages: number }) => void;
   signal?: AbortSignal;
   /** Only what is new. The unfinished history is left to the runs over all chats. */
@@ -65,6 +68,10 @@ const currentAccount = (): string => `${authService.getState().userAuth?.tenant?
 /** The server will give the same answer again. */
 const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' && /^invalid payload\b/.test(result);
 
+/** The body of a media message is the link to its uploaded file. WhatsApp's own body is a thumbnail. */
+const mediaLink = (message: ChatMessage | null | undefined): string | undefined =>
+  (message?.isMedia && /^https?:\/\//.test(message.body ?? '') ? message.body : undefined);
+
 /** Waits for the promise, but no longer than until the signal aborts. */
 const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Promise<void> => {
   if (!signal) {
@@ -87,6 +94,9 @@ class ChatListSyncManager {
   private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean; sameAccount: () => boolean }>();
   private runningUploads = 0;
   private waitingUploads: Array<() => void> = [];
+  private chatReads = 0;
+  private waitingReads: Array<() => void> = [];
+  private uploadingMedia = false;
 
   private get module(): SyncModule {
     return getModuleByKey('chatList') || {
@@ -222,6 +232,91 @@ class ChatListSyncManager {
     }
   }
 
+  /** Puts the known links into a page. A media message without one gets it later: see uploadPendingMedia. */
+  private async withMediaLinks(database: WAProDatabase, account: string, messages: ChatMessage[]): Promise<ChatMessage[]> {
+    const media = messages.filter(message => message?.id && message.isMedia);
+    if (media.length === 0) return messages;
+    const rows = await database.chatMedia.bulkGet(media.map(({ id }) => [account, id]));
+    const links = new Map(media.map((message, index) => [message, rows[index]?.link]));
+    return messages.map(message => (links.has(message)
+      ? { ...message, body: links.get(message) ?? mediaLink(message) ?? message.caption ?? '' }
+      : message));
+  }
+
+  /** Notes the files of uploaded messages that have no link yet. */
+  private async noteMissingMedia(database: WAProDatabase, account: string, messages: ChatMessage[]): Promise<void> {
+    const ids = messages.filter(message => message?.id && message.isMedia && !mediaLink(message)).map(({ id }) => id);
+    if (ids.length === 0) return;
+    await database.transaction('rw', database.chatMedia, async () => {
+      const rows = await database.chatMedia.bulkGet(ids.map(id => [account, id]));
+      await database.chatMedia.bulkPut(ids.filter((_id, index) => !rows[index])
+        .map(messageId => ({ account, messageId, tries: 0 })));
+    });
+  }
+
+  /**
+   * Fetches the noted media files, a few at a time, and uploads each message again with its link.
+   * A file that cannot be fetched is tried again in the next run, and given up after three runs.
+   */
+  private async uploadPendingMedia(): Promise<void> {
+    // During a run over all chats the text goes first. The run starts the media at its end.
+    if (this.uploadingMedia || this.syncing) return;
+    this.uploadingMedia = true;
+    try {
+      const sameAccount = this.watchAccount();
+      const { chatMedia } = getCurrentDatabase();
+      const account = currentAccount();
+      const tried = new Set<string>();
+      while (await this.canUploadMessages() && sameAccount()) {
+        const pending = await chatMedia.where('[account+tries]').between([account, 0], [account, MAX_MEDIA_TRIES])
+          .filter(row => !tried.has(row.messageId)).limit(MAX_MEDIA_UPLOADS).toArray();
+        if (pending.length === 0) return;
+        const messages = await Promise.all(pending.map(({ messageId }) => this.fetchMediaMessage(messageId)));
+        const linked = messages.filter(message => message !== null);
+        if (linked.length > 0 && !(await this.syncChatMessages(linked, sameAccount))) return;
+        if (!sameAccount()) return;
+        for (const [index, { messageId, tries = 0 }] of pending.entries()) {
+          tried.add(messageId);
+          const link = mediaLink(messages[index]);
+          if (link) await chatMedia.put({ account, messageId, link });
+          else if (tries + 1 < MAX_MEDIA_TRIES) await chatMedia.put({ account, messageId, tries: tries + 1 });
+          else await chatMedia.delete([account, messageId]);
+        }
+      }
+    } catch (error) {
+      debugLogger.error('Failed to upload chat media:', error); // They stay noted for the next run.
+    } finally {
+      this.uploadingMedia = false;
+    }
+  }
+
+  /** The message with the link to its uploaded file as body, or null if that did not work. */
+  private async fetchMediaMessage(messageId: string): Promise<ChatMessage | null> {
+    try {
+      const message: ChatMessage | null = await whatsappService.request('GET_MESSAGE_WITH_MEDIA', { messageId });
+      return message?.id === messageId && mediaLink(message) ? message : null;
+    } catch (error) {
+      debugLogger.warn('Failed to fetch chat media:', error);
+      return null;
+    }
+  }
+
+  /** Reads chat history from WhatsApp, at most MAX_CHAT_READS pages at the same time. */
+  private async readHistory(payload: object): Promise<ChatMessage[]> {
+    if (this.chatReads >= MAX_CHAT_READS) {
+      await new Promise<void>(resolve => this.waitingReads.push(resolve)); // takes over a place
+    } else {
+      this.chatReads++;
+    }
+    try {
+      return (await whatsappService.request('GET_CHAT_MESSAGES_HISTORY', payload)) || [];
+    } finally {
+      const next = this.waitingReads.shift();
+      if (next) next();
+      else this.chatReads--;
+    }
+  }
+
   /**
    * 获取特定聊天的最后消息信息
    */
@@ -289,7 +384,7 @@ class ChatListSyncManager {
     );
   }
 
-  /** Syncs the chats one after another. A failed chat does not stop the others. */
+  /** Syncs a few chats at a time, then starts the media. A failed chat does not stop the others. */
   private async runForContacts(
     label: string,
     needsSync: (contact: DbContact, state: DbChatUpload) => boolean,
@@ -309,18 +404,27 @@ class ChatListSyncManager {
       debugLogger.log(`${label} chat sync: ${contacts.length} chats`);
 
       let failedCount = 0;
-      for (const contact of contacts) {
-        // Signed out or switched off meanwhile, or another account: a deliberate stop, not a failure.
-        if (!(await this.canUploadMessages()) || !sameAccount()) return { status: 'skipped' };
-        try {
-          const result = await sync(contact);
-          if (result.stopped) return { status: 'skipped' };
-          if (!result.success) failedCount++;
-        } catch (error) {
-          failedCount++;
-          debugLogger.error(`Failed to sync contact ${contact.id}:`, error);
+      let isStopped = false;
+      const remaining = contacts.values();
+      const syncRemaining = async () => {
+        for (const contact of remaining) {
+          // Signed out or switched off meanwhile, or another account: a deliberate stop, not a failure.
+          if (isStopped || !(await this.canUploadMessages()) || !sameAccount()) {
+            isStopped = true;
+            return;
+          }
+          try {
+            const result = await sync(contact);
+            if (result.stopped) isStopped = true;
+            else if (!result.success) failedCount++;
+          } catch (error) {
+            failedCount++;
+            debugLogger.error(`Failed to sync contact ${contact.id}:`, error);
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: MAX_PARALLEL_CHATS }, syncRemaining));
+      if (isStopped) return { status: 'skipped' };
 
       if (failedCount > 0) {
         debugLogger.warn(`${label} chat sync completed with ${failedCount} failed chats`);
@@ -335,6 +439,7 @@ class ChatListSyncManager {
       return { status: 'failed' };
     } finally {
       this.syncing = false;
+      void this.uploadPendingMedia();
     }
   }
 
@@ -380,15 +485,20 @@ class ChatListSyncManager {
    * Notes a message that has just arrived, for every account that has uploads of this chat. A late one
    * belongs before the cursor, where an incremental upload does not look. The next run goes back to
    * its time. During an upload the cursor moves, so then every message is noted.
+   * It also keeps the link to a media file, so that the chat sync does not fetch it again.
    */
-  async noteMessage(contactId: string, timestamp: number): Promise<void> {
-    if (!timestamp) return;
+  async noteMessage(contactId: string, message: ChatMessage): Promise<void> {
+    const { id, timestamp } = message;
+    const link = mediaLink(message);
+    const media = link && id && authService.isAuthenticated() ? { account: currentAccount(), messageId: id, link } : undefined;
+    const { chatMedia, chatUploads } = getCurrentDatabase();
     const isUploading = this.uploads.has(contactId);
-    await db.chatUploads.where('chatId').equals(contactId).modify(state => {
+    if (timestamp) await chatUploads.where('chatId').equals(contactId).modify(state => {
       if (!isUploading && (state.cursorTime === undefined || timestamp > state.cursorTime)) return;
       state.missedSince = Math.min(state.missedSince ?? timestamp, timestamp);
       state.missedCount = (state.missedCount ?? 0) + 1;
     });
+    if (media) await chatMedia.put(media);
   }
 
   /** What is known about the uploads of one chat for the current account. */
@@ -421,7 +531,7 @@ class ChatListSyncManager {
       const running = upload?.sameAccount() ? upload.result : undefined;
       if (!running && (isFirstSync || !isDue(state) || !this.hasNews(contact, state))) return unchanged;
       const result = await (running
-        ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, download, newOnly: true }));
+        ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, newOnly: true }));
       return { ...unchanged, ...result, hasNewMessages: !isFirstSync && result.messageCount > 0 };
     }
     if (!isFirstSync && (this.extractPreviewTimestamp(contactInfo.preview) || 0) <= cursorTimestamp) return unchanged;
@@ -459,7 +569,7 @@ class ChatListSyncManager {
     try {
       debugLogger.log(`Getting first-time sync messages for ${chatId} (limit: ${count})`);
 
-      const response = await whatsappService.request('GET_CHAT_MESSAGES_HISTORY', {
+      const response = await this.readHistory({
         chatId: chatId,
         options: {
           count: count
@@ -468,7 +578,7 @@ class ChatListSyncManager {
         download: download
       });
 
-      return response || [];
+      return response;
     } catch (error) {
       debugLogger.error(`Failed to get first-time sync messages for ${chatId}:`, error);
       if (throwOnError) throw error;
@@ -480,7 +590,7 @@ class ChatListSyncManager {
     try {
       debugLogger.log(`Getting previous sync messages for ${chatId} before ${afterMessageId}`);
 
-      const response = await whatsappService.request('GET_CHAT_MESSAGES_HISTORY', {
+      const response = await this.readHistory({
         chatId: chatId,
         options: {
           direction: 'before',
@@ -491,7 +601,7 @@ class ChatListSyncManager {
         download: download
       });
 
-      return response || [];
+      return response;
     } catch (error) {
       debugLogger.error(`Failed to get incremental sync messages for ${chatId}:`, error);
       if (throwOnError) throw error;
@@ -507,7 +617,7 @@ class ChatListSyncManager {
     try {
       debugLogger.log(`Getting incremental sync messages for ${chatId} after ${afterMessageId}`);
 
-      const response = await whatsappService.request('GET_CHAT_MESSAGES_HISTORY', {
+      const response = await this.readHistory({
         chatId: chatId,
         options: {
           direction: 'after',
@@ -518,7 +628,7 @@ class ChatListSyncManager {
         download: download
       });
 
-      return response || [];
+      return response;
     } catch (error) {
       debugLogger.error(`Failed to get incremental sync messages for ${chatId}:`, error);
       if (throwOnError) throw error;
@@ -586,6 +696,7 @@ class ChatListSyncManager {
       await db.settings.delete(this.storageKey);
       await dbUtils.chatLastMessages.clear();
       await db.chatUploads.clear();
+      await db.chatMedia.clear();
       debugLogger.log('Chat list sync data cleared');
     } catch (error) {
       debugLogger.error('Failed to clear chat list sync data:', error);
@@ -607,7 +718,8 @@ class ChatListSyncManager {
   /**
    * Paginated upload of one contact's messages, with progress and cancellation support.
    * It reads and moves the cloud cursor only. 'incremental' uploads what is new since the cursor and
-   * then goes on with an unfinished history. 'full' uploads the whole history again.
+   * then goes on with an unfinished history. 'full' uploads the whole history again. The media files
+   * follow in the background.
    * One upload runs per chat, and MAX_PARALLEL_UPLOADS in all. A second incremental call joins a
    * running one of the same account that does as much, unless it has its own progress or cancel button. Any other call
    * waits for it.
@@ -658,7 +770,6 @@ class ChatListSyncManager {
   private async uploadChat(contactId: string, chatId: string, options: UploadOptions): Promise<UploadResult> {
     const batchSize = options.batchSize || CHAT_MESSAGE_SYNC_BATCH_SIZE;
     const parseQuoteMsg = options.parseQuoteMsg ?? false;
-    const download = options.download ?? false;
     const database = getCurrentDatabase();
     const account = currentAccount();
     const sameAccount = this.watchAccount();
@@ -685,8 +796,9 @@ class ChatListSyncManager {
     const uploadPage = async (phase: string, read: () => Promise<ChatMessage[]>): Promise<ChatMessage[] | null> => {
       if (cancelled()) return null;
       report(phase);
-      const messages = await read().catch(error => { throw new ChatFailure(String(error?.message ?? error)); });
+      const history = await read().catch(error => { throw new ChatFailure(String(error?.message ?? error)); });
       if (cancelled()) return null;
+      const messages = await this.withMediaLinks(database, account, history);
       const page = messages.filter(message => message?.id);
       if (messages.length === 0) return page;
       const refused = await this.syncChatMessages(messages, sameAccount, options.signal);
@@ -694,6 +806,7 @@ class ChatListSyncManager {
         isStopped = true;
         return null;
       }
+      if (sameAccount()) await this.noteMissingMedia(database, account, page);
       batchCount++;
       uploaded.messageCount += page.length - refused.length;
       uploaded.refusedCount += refused.length;
@@ -711,9 +824,9 @@ class ChatListSyncManager {
       report(phase);
       return page;
     };
-    const readBefore = (id: string) => () => this.getBeforeSyncMessages(chatId, id, batchSize, parseQuoteMsg, download, true);
-    const readAfter = (id: string) => () => this.getIncrementalSyncMessages(chatId, id, batchSize, parseQuoteMsg, download, true);
-    const readNewest = () => this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, download, true);
+    const readBefore = (id: string) => () => this.getBeforeSyncMessages(chatId, id, batchSize, parseQuoteMsg, false, true);
+    const readAfter = (id: string) => () => this.getIncrementalSyncMessages(chatId, id, batchSize, parseQuoteMsg, false, true);
+    const readNewest = () => this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, false, true);
 
     /** Uploads the newest page. What lies between it and the time until is left as the rest of the history. */
     const uploadNewest = async (until: number, reset = false): Promise<boolean> => {
@@ -852,6 +965,8 @@ class ChatListSyncManager {
         });
       }
       return finish(false);
+    } finally {
+      void this.uploadPendingMedia();
     }
   }
 }

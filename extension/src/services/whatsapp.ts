@@ -675,7 +675,7 @@ class WhatsAppService {
 
           // Sync message to cloud
           try {
-            await chatListSyncManager.noteMessage(contactId, msg.timestamp)
+            await chatListSyncManager.noteMessage(contactId, msg)
               .catch(noteError => debugLogger.error('Failed to note a late message:', noteError));
             await hybridDataProvider.chatMessages.syncToCloud(msg);
             debugLogger.log('Message synced to cloud:', msg.id);
