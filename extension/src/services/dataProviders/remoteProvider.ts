@@ -74,14 +74,14 @@ const cloud = {
 async function createIfMissing<T>(path: string, read: () => Promise<T | null | undefined>, create: (record: T) => Promise<unknown>): Promise<void> {
   const account = currentAccount();
   const database = getCurrentDatabase();
-  try {
-    await cloud.request(path);
-  } catch (error) {
-    if (!(error instanceof APIError && error.status === 404)) throw error;
-    const record = await read();
-    if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
-    if (record) await create(record);
-  }
+  const missing = await cloud.request(path).then(() => false, error => {
+    if (error instanceof APIError && error.status === 404) return true;
+    throw error;
+  });
+  const record = missing ? await read() : null;
+  // Otherwise the answer can be about another account.
+  if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+  if (record) await create(record);
 }
 
 type RemoteContactResponse = Omit<DbContact, 'createdAt' | 'updatedAt'> & {

@@ -78,7 +78,8 @@ export class HybridDataProvider implements DataProvider {
       debugLogger.log('User is not authenticated, skipping cloud sync', entityType, operationType, entityId);
       return false;
     }
-    if (!(await isCloudSyncTurnedOn()) || !planAllowsCloudWrite(operationType, entityType)) {
+    // The plan first: the account can change while the setting is read.
+    if (!planAllowsCloudWrite(operationType, entityType) || !(await isCloudSyncTurnedOn())) {
       debugLogger.warn('Cloud sync is disabled, skipping sync', entityType, operationType, entityId);
       return false;
     }
@@ -97,11 +98,12 @@ export class HybridDataProvider implements DataProvider {
     /** Sent by the queue instead, when a second identical operation is not harmless. */
     retry: () => Promise<unknown> = operation
   ): Promise<void> {
-    // The account can change before the request fails.
+    // The account can change during the check and the request.
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
     const id = authService.generateUniqueId('syncQueue');
-    if (!this.syncEnabled || !this.isOnline) {
+    const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
+    if (changed || !this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
       await syncQueue.addToQueue({
         ...owner,
@@ -111,7 +113,7 @@ export class HybridDataProvider implements DataProvider {
         entityType: entityType,
         entityId: entityId,
         timestamp: Date.now(),
-        lastError: 'Offline or sync disabled'
+        lastError: changed ? 'The account changed' : 'Offline or sync disabled'
       }, payload);
       return;
     }
@@ -385,6 +387,9 @@ export class HybridDataProvider implements DataProvider {
 
     delete: async (id: string) => {
       const ended = noteDeletion(id);
+      // The account can change during the check.
+      const user = currentUser();
+      const database = getCurrentDatabase();
       try {
         if (!(await this.mayWrite('delete', 'todo', id))) {
           await localDataProvider.todos.delete(id);
@@ -392,10 +397,9 @@ export class HybridDataProvider implements DataProvider {
         }
         // Kept until the cloud confirms it, also when the panel closes now.
         const queueId = authService.generateUniqueId('syncQueue');
-        const user = currentUser();
         const operation = () => todoSyncManager.sendDeletion(id, user);
         await syncQueue.addToQueue(
-          { id: queueId, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: Date.now() },
+          { id: queueId, database, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: Date.now() },
           { id, user }
         );
         await localDataProvider.todos.delete(id);

@@ -3,7 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { getCurrentDatabase } from '../../utils/database';
 import type { WAProDatabase } from '../../utils/database/schema';
 import { authService } from '../authService';
-import { currentAccount, currentUser } from '../currentAccount';
+import { currentAccount, currentUser, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 
 /** Failed sync operations are retried by the periodic queue worker. */
@@ -60,6 +60,8 @@ class SyncQueueManager {
       database: item.database ?? getCurrentDatabase(),
       retryCount: 0
     };
+    // Nobody could send it.
+    if (queueItem.entityType !== 'todo' && !isAccount(queueItem.account)) return;
 
     // 保存到数据库并获取生成的 ID
     try {
@@ -271,13 +273,14 @@ class SyncQueueManager {
    * 从数据库中删除队列项
    */
   private async removeItemsFromDatabase(items: string[]): Promise<void> {
-    try {
-      for (const item of items) {
+    for (const item of items) {
+      try {
         const database = this.queue.find(({ id }) => id === item)?.database ?? getCurrentDatabase();
         await database.syncQueue.delete(item);
+      } catch (error) {
+        // The database of one item can be closed.
+        debugLogger.error('Failed to remove an item from the database:', error);
       }
-    } catch (error) {
-      debugLogger.error('Failed to remove items from database:', error);
     }
   }
 
@@ -298,11 +301,13 @@ class SyncQueueManager {
 
       debugLogger.log(`Rebuilding operations for ${items.length} queue items...`);
 
+      // Nothing is awaited in this loop, or an item that was sent meanwhile would be added again.
+      const unusable: string[] = [];
       for (const item of items) {
         // This also runs after a reconnection, when the queue is still in memory.
         if (this.queue.some(({ id, database: own }) => id === item.id && own === database)) continue;
         // Without an account nobody may send it.
-        const operation = item.entityType === 'todo' || item.account ? operationBuilder(item) : null;
+        const operation = item.entityType === 'todo' || isAccount(item.account) ? operationBuilder(item) : null;
 
         if (operation) {
           const queueItem: QueueItem = {
@@ -323,10 +328,11 @@ class SyncQueueManager {
           this.queue = [...this.queue.filter(({ id }) => id !== item.id), queueItem];
         } else {
           debugLogger.warn(`Could not rebuild operation for ${item.operationType} ${item.entityType}`);
-          // 删除无法重建的项目
-          await database.syncQueue.delete(item.id!);
+          unusable.push(item.id);
         }
       }
+      // 删除无法重建的项目
+      await database.syncQueue.bulkDelete(unusable);
 
       debugLogger.log(`Successfully rebuilt ${this.queue.length} queue operations`);
 

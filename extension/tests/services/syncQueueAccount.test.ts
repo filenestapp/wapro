@@ -5,6 +5,7 @@ import { authService } from '../../src/services/authService'
 import { billingService } from '../../src/services/billingService'
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider'
 import { syncQueue } from '../../src/services/dataProviders/syncQueue'
+import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 
 const HOME = '15550000005@c.us'
@@ -69,6 +70,15 @@ const others: Record<string, () => Promise<void>> = {
   'another database': () => use(10, 1, '15550000006@c.us'),
   'another user with another database': () => use(20, 2, '15550000006@c.us'),
 }
+/** Change the account while a save waits for the setting of Cloud Sync. */
+const whileChecking = (leave: () => Promise<void>) => {
+  const read = db.settings.get.bind(db.settings)
+  vi.spyOn(db.settings, 'get').mockImplementationOnce((async (key: any) => {
+    const row = await read(key)
+    await leave()
+    return row
+  }) as any)
+}
 const mine = [{ account: '10:1', id: 'x1' }]
 
 describe.each(Object.entries(kinds))('a %s that waits in the queue', (_kind, create) => {
@@ -125,9 +135,29 @@ describe.each(Object.entries(kinds))('a %s that waits in the queue', (_kind, cre
     expect(stored).toEqual(mine)
   })
 
-  it('is not sent without an account', async () => {
+  it.each(Object.entries(others))('belongs to the account that made it when %s comes while the plan is checked', async (_name, leave) => {
+    connected = true
+    whileChecking(leave)
     await create()
-    await db.syncQueue.toCollection().modify(item => { delete item.account })
+    expect(stored).toEqual([])
+    await syncQueue.processQueue()
+    expect(stored).toEqual([])
+    await use(10, 1)
+    await syncQueue.processQueue()
+    expect(stored).toEqual(mine)
+  })
+
+  it('is not kept without a signed-in user', async () => {
+    tenant = 0
+    user = 0
+    await create()
+    expect(syncQueue.getQueueSize()).toBe(0)
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each([undefined, '0:0'])('is not sent with the account %s', async none => {
+    await create()
+    await db.syncQueue.toCollection().modify(item => { item.account = none })
     connected = true
     await restart()
     expect(stored).toEqual([])
@@ -147,6 +177,68 @@ describe.each(['plugin', 'action'])('a %s', kind => {
     await syncQueue.processQueue()
     expect(stored).toEqual(mine)
   })
+})
+
+it.each(['plugin', 'action'])('a %s stays in the queue when the answer that it exists comes after a change of the user', async kind => {
+  await kinds[kind]()
+  connected = true
+  stored = [{ account: '10:1', id: 'x1' }]
+  during = async () => { during = null; await use(10, 2) }
+  await syncQueue.processQueue()
+  expect(syncQueue.getQueueSize()).toBe(1)
+  await use(10, 1)
+  await syncQueue.processQueue()
+  expect(syncQueue.getQueueSize()).toBe(0)
+  expect(stored).toEqual(mine)
+})
+
+it('an item that is being sent is not added again by a rebuild that also finds an unusable one', async () => {
+  await db.syncQueue.add({ id: '0', operationType: 'unknown', entityType: 'unknown', timestamp: 1, retryCount: 0, account: '10:1' })
+  await kinds.contact()
+  connected = true
+  let answer!: () => void
+  during = () => new Promise<void>(resolve => { answer = resolve })
+  const sending = syncQueue.processQueue()
+  await vi.waitFor(() => expect(answer).toBeDefined())
+  during = null
+  // The item is sent and removed while the rebuild deletes the unusable one.
+  const remove = db.syncQueue.delete.bind(db.syncQueue)
+  const finish = async () => { answer(); await sending }
+  vi.spyOn(db.syncQueue, 'delete').mockImplementation(((id: string) => id === '0' ? finish().then(() => remove(id)) : remove(id)) as any)
+  const removeAll = db.syncQueue.bulkDelete.bind(db.syncQueue)
+  vi.spyOn(db.syncQueue, 'bulkDelete').mockImplementation(((ids: string[]) => finish().then(() => removeAll(ids))) as any)
+  await (appStartupManager as any).rebuildSyncQueue()
+  await syncQueue.processQueue()
+  expect(stored).toEqual(mine)
+  expect(await db.syncQueue.count()).toBe(0)
+  expect(syncQueue.getQueueSize()).toBe(0)
+})
+
+it('an item of a closed database does not keep the others from being removed', async () => {
+  await kinds.contact()
+  await kinds.plugin()
+  connected = true
+  const remove = db.syncQueue.delete.bind(db.syncQueue)
+  vi.spyOn(db.syncQueue, 'delete').mockRejectedValueOnce(new Error('Database has been closed')).mockImplementation(remove as any)
+  await syncQueue.processQueue()
+  expect((await db.syncQueue.toArray()).map(item => item.entityType)).toEqual(['contact'])
+})
+
+it('a to-do is deleted in the cloud for the user who deleted it', async () => {
+  const deletions: string[] = []
+  vi.spyOn(todoSyncManager, 'sendDeletion').mockImplementation(async (_id, owner) => {
+    if (owner !== String(user)) throw new Error('The deletion belongs to another user')
+    deletions.push(owner)
+  })
+  await db.todos.put({ id: 't1', title: 'One', completed: false } as any)
+  whileChecking(() => use(10, 2))
+  await hybridDataProvider.todos.delete('t1')
+  await syncQueue.processQueue()
+  expect(deletions).toEqual([])
+  await use(10, 1)
+  await syncQueue.processQueue()
+  expect(deletions).toEqual(['1'])
+  expect(await db.syncQueue.count()).toBe(0)
 })
 
 it('the rest of the queue stops when the account changes', async () => {
