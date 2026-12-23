@@ -2,16 +2,24 @@ import { debugLogger } from '../utils/debug';
 import { workflowService } from './workflowService';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { captureWorkflowSession } from './bulkDispatchSession';
-import { getCurrentDatabase } from '../utils/database';
-import { isWorkflowPlanUnknownResult } from '../pages/Workflows/utils/workflowAccess';
+import {
+  captureOriginalDatabase,
+  checkFlowPlanBeforeClaim,
+  getInFlightKey,
+  isClaimContextActive,
+  isCurrentDatabase,
+} from './scheduleClaim';
 
-const captureOriginalDatabase = () => {
-  try {
-    const db = getCurrentDatabase();
-    return typeof db?.isOpen === 'function' ? db : null;
-  } catch {
-    return null;
-  }
+const WORKFLOW_INTERRUPTED_ERROR = 'Workflow run did not complete';
+
+// Scheduled Flows currently executing in this panel, keyed by workspace DB + workflow ID,
+// so a slow run or overlapping check never starts the same Flow a second time.
+const inFlightWorkflowKeys = new Set();
+
+let claimCounter = 0;
+const createClaimId = () => {
+  claimCounter += 1;
+  return `claim_${Date.now()}_${claimCounter}_${Math.random().toString(36).slice(2, 8)}`;
 };
 
 /**
@@ -28,6 +36,7 @@ class WorkflowSchedulerService {
     this.workflowsCache = null;
     this.cacheExpiry = null;
     this.cacheSession = null;
+    this.cacheDb = null;
     this.cacheDuration = 5 * 60 * 1000; // 5 minutes
   }
 
@@ -68,9 +77,7 @@ class WorkflowSchedulerService {
       this.intervalId = null;
     }
     this.isRunning = false;
-    this.workflowsCache = null;
-    this.cacheExpiry = null;
-    this.cacheSession = null;
+    this.clearCache();
     debugLogger.log('[WorkflowScheduler] Stopped scheduler');
   }
 
@@ -81,7 +88,8 @@ class WorkflowSchedulerService {
     return Boolean(
       this.cacheExpiry &&
       Date.now() < this.cacheExpiry &&
-      (!this.cacheSession || this.cacheSession.current())
+      (!this.cacheSession || this.cacheSession.current()) &&
+      (!this.cacheDb || isCurrentDatabase(this.cacheDb))
     );
   }
 
@@ -90,21 +98,21 @@ class WorkflowSchedulerService {
    */
   async refreshCache() {
     const session = captureWorkflowSession();
+    const originalDb = captureOriginalDatabase();
     try {
       debugLogger.log('[WorkflowScheduler] Refreshing workflows cache');
 
       // Get workflows from hybrid provider
       const workflows = await hybridDataProvider.actions.list();
-      if (!session.current()) {
-        this.workflowsCache = null;
-        this.cacheExpiry = null;
-        this.cacheSession = null;
+      if (!session.current() || (originalDb && !isCurrentDatabase(originalDb))) {
+        this.clearCache();
         return;
       }
 
       this.workflowsCache = workflows || [];
       this.cacheExpiry = Date.now() + this.cacheDuration;
       this.cacheSession = session;
+      this.cacheDb = originalDb;
 
       debugLogger.log(`[WorkflowScheduler] Cached ${this.workflowsCache.length} workflows`);
     } catch (error) {
@@ -116,7 +124,9 @@ class WorkflowSchedulerService {
    * Get workflows (with caching)
    */
   async getWorkflows() {
-    if (!this.isCacheValid()) {
+    if (this.isCacheValid()) {
+      debugLogger.log('[WorkflowScheduler] Using cached workflows');
+    } else {
       await this.refreshCache();
     }
     return this.workflowsCache || [];
@@ -127,38 +137,20 @@ class WorkflowSchedulerService {
    */
   async checkAndExecuteWorkflows() {
     const session = captureWorkflowSession();
+    const originalDb = captureOriginalDatabase();
+    if (!originalDb || !originalDb.isOpen()) {
+      this.clearCache();
+      return;
+    }
     try {
-      // Check cache validity
-      if (this.isCacheValid()) {
-        debugLogger.log('[WorkflowScheduler] Using cached workflows');
-      } else {
-        await this.refreshCache();
-      }
-      if (!session.current()) {
-        this.workflowsCache = null;
-        this.cacheExpiry = null;
-        this.cacheSession = null;
-        return;
-      }
-
       const now = new Date();
       const workflows = await this.getWorkflows();
-      if (!session.current()) {
-        this.workflowsCache = null;
-        this.cacheExpiry = null;
-        this.cacheSession = null;
+      if (!isClaimContextActive(session, originalDb)) {
+        this.clearCache();
         return;
       }
 
-      // Find workflows that:
-      // 1. Have schedule enabled
-      // 2. Have a nextRunAt that has passed
-      const dueWorkflows = workflows.filter(workflow => {
-        const actionData = this.parseActionData(workflow.action);
-        return actionData.schedule?.enabled &&
-               actionData.schedule.nextRunAt &&
-               new Date(actionData.schedule.nextRunAt) <= now;
-      });
+      const dueWorkflows = workflows.filter(workflow => this.isActionDue(workflow, now));
 
       if (dueWorkflows.length === 0) {
         return;
@@ -170,36 +162,183 @@ class WorkflowSchedulerService {
 
       // Execute each due workflow, stopping if the session or workspace changes.
       for (const workflow of dueWorkflows) {
-        if (!session.current()) {
-          this.workflowsCache = null;
-          this.cacheExpiry = null;
-          this.cacheSession = null;
-          break;
-        }
         if (planUnknown && !workflow.isDefault) {
           continue;
         }
         const outcome = await this.executeWorkflow(workflow, session);
+        if (!outcome) {
+          this.clearCache();
+          break;
+        }
         if (outcome === 'plan-unknown') {
           planUnknown = true;
-          if (!session.current()) {
-            this.workflowsCache = null;
-            this.cacheExpiry = null;
-            this.cacheSession = null;
-            break;
-          }
-          continue;
-        }
-        if (!outcome || !session.current()) {
-          this.workflowsCache = null;
-          this.cacheExpiry = null;
-          this.cacheSession = null;
-          break;
         }
       }
     } catch (error) {
       debugLogger.error('[WorkflowScheduler] Error checking workflows:', error);
     }
+  }
+
+  /**
+   * Clear workflows cache
+   */
+  clearCache() {
+    this.workflowsCache = null;
+    this.cacheExpiry = null;
+    this.cacheSession = null;
+    this.cacheDb = null;
+  }
+
+  /**
+   * Check whether a stored action has an enabled schedule whose due time has passed.
+   */
+  isActionDue(action, now = new Date()) {
+    if (!action) return false;
+    const actionData = this.parseActionData(action.action);
+    const schedule = actionData?.schedule;
+    if (!schedule?.enabled || !schedule.nextRunAt) return false;
+    const dueTime = new Date(schedule.nextRunAt).getTime();
+    return Number.isFinite(dueTime) && dueTime <= now.getTime();
+  }
+
+  /**
+   * Atomically claim a due scheduled workflow in the original workspace DB before any step runs.
+   * Only the caller whose transaction advances nextRunAt may start the run.
+   */
+  async claimWorkflowRun(originalDb, workflowId, now = new Date(), { refusedError = null } = {}) {
+    if (!originalDb || !originalDb.isOpen()) {
+      return { claimed: false, reason: 'db-unavailable' };
+    }
+
+    const claimId = createClaimId();
+    let claimed = false;
+    let claimedActionJson = null;
+    let claimedVersion;
+
+    try {
+      await originalDb.transaction('rw', originalDb.actions, async () => {
+        const current = await originalDb.actions.get(workflowId);
+        if (!this.isActionDue(current, now)) return;
+
+        const actionData = this.parseActionData(current.action);
+        const schedule = actionData.schedule;
+
+        schedule.nextRunAt = this.calculateNextRunFrom(schedule, now);
+        schedule.lastRunAt = now;
+        schedule.runCount = (schedule.runCount || 0) + 1;
+        schedule.failureCount = (schedule.failureCount || 0) + 1;
+        schedule.lastError = refusedError || WORKFLOW_INTERRUPTED_ERROR;
+        if (refusedError) {
+          delete schedule.lastClaimId;
+        } else {
+          schedule.lastClaimId = claimId;
+        }
+
+        const serialized = JSON.stringify(actionData);
+        await originalDb.actions.update(workflowId, {
+          action: serialized,
+        });
+
+        const stored = await originalDb.actions.get(workflowId);
+        claimed = true;
+        claimedActionJson = serialized;
+        claimedVersion = stored?.version;
+      });
+    } catch (err) {
+      debugLogger.error(`[WorkflowScheduler] Failed to claim workflow ${workflowId}:`, err);
+      return { claimed: false, reason: 'db-error', error: err };
+    }
+
+    if (!claimed) {
+      return { claimed: false, reason: 'not-due' };
+    }
+
+    return {
+      claimed: true,
+      claimId,
+      actionJson: claimedActionJson,
+      version: claimedVersion,
+    };
+  }
+
+  /**
+   * Push a scheduler-written action JSON through hybridDataProvider only when the stored record
+   * still matches what the transaction wrote, so an editor save in between is not overwritten.
+   */
+  async syncActionIfUnchanged(originalDb, workflowId, expectedActionJson, expectedVersion, session = null) {
+    if (!expectedActionJson || !originalDb || !originalDb.isOpen()) {
+      return false;
+    }
+    try {
+      const latest = await originalDb.actions.get(workflowId);
+      if (!latest || latest.action !== expectedActionJson || latest.version !== expectedVersion) {
+        return false;
+      }
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
+      }
+      await hybridDataProvider.actions.update(workflowId, {
+        action: expectedActionJson,
+      });
+      return true;
+    } catch (err) {
+      debugLogger.error(`[WorkflowScheduler] Failed to sync schedule for workflow ${workflowId}:`, err);
+      return false;
+    }
+  }
+
+  /**
+   * Record the run outcome without moving nextRunAt a second time and without overwriting
+   * schedule edits, disables, or deletions made during the run.
+   * Returns whether the original session and workspace database are still active.
+   */
+  async finalizeWorkflowRun(originalDb, workflowId, claimId, success, error = null, session = null) {
+    if (!originalDb || !originalDb.isOpen()) {
+      return false;
+    }
+    const stillCurrentContext = isClaimContextActive(session, originalDb);
+    let updatedActionJson = null;
+    let updatedVersion;
+
+    try {
+      await originalDb.transaction('rw', originalDb.actions, async () => {
+        const current = await originalDb.actions.get(workflowId);
+        if (!current) return;
+
+        const actionData = this.parseActionData(current.action);
+        const schedule = actionData?.schedule;
+        if (!schedule || schedule.lastClaimId !== claimId) return;
+
+        if (success && stillCurrentContext) {
+          schedule.failureCount = 0;
+          schedule.lastError = null;
+        } else {
+          schedule.lastError = error || WORKFLOW_INTERRUPTED_ERROR;
+        }
+        delete schedule.lastClaimId;
+
+        updatedActionJson = JSON.stringify(actionData);
+        await originalDb.actions.update(workflowId, {
+          action: updatedActionJson,
+        });
+        const stored = await originalDb.actions.get(workflowId);
+        updatedVersion = stored?.version;
+      });
+    } catch (err) {
+      debugLogger.error(`[WorkflowScheduler] Failed to finalize schedule for workflow ${workflowId}:`, err);
+      return isClaimContextActive(session, originalDb);
+    }
+
+    if (!isClaimContextActive(session, originalDb)) {
+      return false;
+    }
+
+    if (updatedActionJson) {
+      await this.syncActionIfUnchanged(originalDb, workflowId, updatedActionJson, updatedVersion, session);
+      return isClaimContextActive(session, originalDb);
+    }
+
+    return true;
   }
 
   /**
@@ -210,163 +349,158 @@ class WorkflowSchedulerService {
     if (!session.current()) {
       return false;
     }
+    if (!workflow?.id) {
+      return true;
+    }
     const originalDb = captureOriginalDatabase();
-    let executionSuccess = false;
-    let errorMessage = '';
-
-    try {
-      debugLogger.log(`[WorkflowScheduler] Executing workflow: ${workflow.name}`);
-
-      // Execute workflow with scheduled context
-      const context = {
-        chatId: 'scheduled',
-        scheduledExecution: true,
-        timestamp: Date.now(),
-        workflowName: workflow.name,
-        workflowId: workflow.id
-      };
-
-      // executeWorkflow reports failures (including access refusals) as a non-zero code rather
-      // than throwing, so only code 0 counts as a successful run.
-      const result = await workflowService.executeWorkflow(workflow.id, context);
-      if (isWorkflowPlanUnknownResult(result)) {
-        debugLogger.log(`[WorkflowScheduler] Plan could not be checked for workflow "${workflow.name}"; keeping due time for next check`);
-        if (!session.current()) {
-          this.workflowsCache = null;
-          this.cacheExpiry = null;
-          this.cacheSession = null;
-          return false;
-        }
-        return 'plan-unknown';
-      }
-      if (result?.code !== 0) {
-        throw new Error(result?.message || 'Workflow run did not complete');
-      }
-      executionSuccess = true;
-
-      debugLogger.log(`[WorkflowScheduler] Successfully executed workflow: ${workflow.name}`);
-
-    } catch (error) {
-      errorMessage = error?.message || error?.toString() || 'Unknown error';
-      debugLogger.error(`[WorkflowScheduler] Execution failed for workflow "${workflow.name}":`, error);
-      executionSuccess = false;
-    }
-
-    // Update schedule after execution attempt. After a session or workspace change, advance
-    // nextRunAt only in the original workspace's local DB and never write to the new workspace.
-    if (session.current()) {
-      await this.updateScheduleAfterExecution(workflow.id, executionSuccess, errorMessage, session, originalDb);
-    } else {
-      await this.updateScheduleInOriginalDb(originalDb, workflow.id, false, errorMessage);
-    }
-
-    // Invalidate cache so next check sees the updated nextRunAt
-    this.cacheExpiry = null;
-    if (!session.current()) {
-      this.workflowsCache = null;
-      this.cacheSession = null;
+    if (!originalDb || !originalDb.isOpen()) {
+      debugLogger.warn(`[WorkflowScheduler] Cannot claim workflow "${workflow.name || workflow.id}": local database unavailable`);
       return false;
     }
-    return true;
+
+    const inFlightKey = getInFlightKey(originalDb, workflow.id);
+    if (inFlightWorkflowKeys.has(inFlightKey)) {
+      debugLogger.log(`[WorkflowScheduler] Workflow "${workflow.name || workflow.id}" is already running; skipping overlapping check`);
+      return true;
+    }
+    inFlightWorkflowKeys.add(inFlightKey);
+
+    try {
+      let current;
+      try {
+        current = await originalDb.actions.get(workflow.id);
+      } catch (err) {
+        debugLogger.error(`[WorkflowScheduler] Failed to read workflow ${workflow.id} before claim:`, err);
+        return isClaimContextActive(session, originalDb);
+      }
+
+      if (!isClaimContextActive(session, originalDb)) {
+        this.clearCache();
+        return false;
+      }
+
+      if (!this.isActionDue(current, new Date())) {
+        this.cacheExpiry = null;
+        return true;
+      }
+
+      // Decide Flow plan access before claiming so an unknown plan never consumes the due time.
+      let refusedError = null;
+      if (!current.isDefault) {
+        const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, WORKFLOW_INTERRUPTED_ERROR);
+        if (planCheck.status === 'context-changed') {
+          this.clearCache();
+          return false;
+        }
+        if (planCheck.status === 'plan-unknown') {
+          debugLogger.log(`[WorkflowScheduler] Plan could not be checked for workflow "${workflow.name}"; keeping due time for next check`);
+          return 'plan-unknown';
+        }
+        refusedError = planCheck.refusedError;
+      }
+
+      const claim = await this.claimWorkflowRun(originalDb, workflow.id, new Date(), { refusedError });
+      this.cacheExpiry = null;
+
+      if (!claim.claimed) {
+        if (!isClaimContextActive(session, originalDb)) {
+          this.clearCache();
+          return false;
+        }
+        return true;
+      }
+
+      if (!isClaimContextActive(session, originalDb)) {
+        if (!refusedError) {
+          await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, false, WORKFLOW_INTERRUPTED_ERROR, session);
+        }
+        this.clearCache();
+        return false;
+      }
+
+      if (refusedError) {
+        await this.syncActionIfUnchanged(originalDb, workflow.id, claim.actionJson, claim.version, session);
+        if (!isClaimContextActive(session, originalDb)) {
+          this.clearCache();
+          return false;
+        }
+        return true;
+      }
+
+      let executionSuccess = false;
+      let errorMessage = '';
+
+      try {
+        debugLogger.log(`[WorkflowScheduler] Executing workflow: ${workflow.name}`);
+
+        // Execute workflow with scheduled context
+        const context = {
+          chatId: 'scheduled',
+          scheduledExecution: true,
+          timestamp: Date.now(),
+          workflowName: workflow.name,
+          workflowId: workflow.id
+        };
+
+        // executeWorkflow reports failures (including access refusals or post-claim plan-unknown)
+        // as a non-zero code rather than throwing, so only code 0 counts as a successful run.
+        const result = await workflowService.executeWorkflow(workflow.id, context);
+        if (result?.code !== 0) {
+          throw new Error(result?.message || WORKFLOW_INTERRUPTED_ERROR);
+        }
+        executionSuccess = true;
+
+        debugLogger.log(`[WorkflowScheduler] Successfully executed workflow: ${workflow.name}`);
+
+      } catch (error) {
+        errorMessage = error?.message || error?.toString() || 'Unknown error';
+        debugLogger.error(`[WorkflowScheduler] Execution failed for workflow "${workflow.name}":`, error);
+        executionSuccess = false;
+      }
+
+      const stillActive = await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, executionSuccess, errorMessage, session);
+
+      // Invalidate cache so next check sees the finalized state
+      this.cacheExpiry = null;
+      if (!stillActive) {
+        this.clearCache();
+        return false;
+      }
+      return true;
+    } finally {
+      inFlightWorkflowKeys.delete(inFlightKey);
+    }
   }
 
   /**
-   * Apply execution outcome and next run time onto parsed actionData.
+   * Calculate next run time from a reference instant, ensuring the result is strictly after now
+   * whenever a positive interval is configured.
    */
-  applyScheduleUpdate(actionData, success, error = null) {
-    const schedule = actionData.schedule;
-    if (!schedule) return false;
+  calculateNextRunFrom(schedule, now = new Date()) {
+    if (!schedule?.enabled) return null;
 
-    // Update execution tracking
-    schedule.lastRunAt = new Date();
-    schedule.runCount = (schedule.runCount || 0) + 1;
+    const interval = this.getIntervalMilliseconds(schedule);
+    if (!interval || interval <= 0) return null;
 
-    if (success) {
-      schedule.failureCount = 0;
-      schedule.lastError = null;
+    let nextRun;
+    if (schedule.startTime) {
+      nextRun = this.calculateNextRunWithStartTime(schedule, now);
     } else {
-      schedule.failureCount = (schedule.failureCount || 0) + 1;
-      schedule.lastError = error || 'Unknown error';
+      nextRun = new Date(now.getTime() + interval);
     }
 
-    // Calculate next run time
-    schedule.nextRunAt = this.calculateNextRun(schedule);
-    return true;
-  }
-
-  /**
-   * Persist schedule advancement directly to the workspace DB captured before the run.
-   */
-  async updateScheduleInOriginalDb(originalDb, workflowId, success, error = null) {
-    if (!originalDb || !originalDb.isOpen()) return;
-    try {
-      await originalDb.transaction('rw', originalDb.actions, async () => {
-        const workflow = await originalDb.actions.get(workflowId);
-        if (!workflow) return;
-        const actionData = this.parseActionData(workflow.action);
-        if (!this.applyScheduleUpdate(actionData, success, error)) return;
-        await originalDb.actions.update(workflowId, {
-          action: JSON.stringify(actionData),
-        });
-      });
-      debugLogger.log(`[WorkflowScheduler] Schedule updated in original workspace DB for workflow ${workflowId}`);
-    } catch (err) {
-      debugLogger.error(`[WorkflowScheduler] Failed to update schedule in original DB for workflow ${workflowId}:`, err);
+    if (nextRun && nextRun.getTime() <= now.getTime()) {
+      nextRun = new Date(nextRun.getTime() + interval);
     }
-  }
 
-  /**
-   * Update schedule after execution
-   */
-  async updateScheduleAfterExecution(workflowId, success, error = null, session = null, originalDb = null) {
-    try {
-      if (session && !session.current()) {
-        await this.updateScheduleInOriginalDb(originalDb, workflowId, false, error);
-        return;
-      }
-      const workflow = await hybridDataProvider.actions.get(workflowId);
-      if (session && !session.current()) {
-        await this.updateScheduleInOriginalDb(originalDb, workflowId, false, error);
-        return;
-      }
-      if (!workflow) {
-        debugLogger.warn(`[WorkflowScheduler] Workflow not found: ${workflowId}`);
-        return;
-      }
-
-      const actionData = this.parseActionData(workflow.action);
-      if (!this.applyScheduleUpdate(actionData, success, error)) return;
-
-      // Save updated workflow
-      await hybridDataProvider.actions.update(workflowId, {
-        action: JSON.stringify(actionData)
-      });
-
-      debugLogger.log(`[WorkflowScheduler] Schedule updated for workflow ${workflowId}, next run: ${actionData.schedule.nextRunAt}`);
-
-    } catch (err) {
-      debugLogger.error(`[WorkflowScheduler] Failed to update schedule for workflow ${workflowId}:`, err);
-    }
+    return nextRun;
   }
 
   /**
    * Calculate next run time based on schedule
    */
   calculateNextRun(schedule) {
-    if (!schedule.enabled) return null;
-
-    const now = new Date();
-    const interval = this.getIntervalMilliseconds(schedule);
-
-    if (!interval || interval === 0) return null;
-
-    // If start time is specified, use it as the base
-    if (schedule.startTime) {
-      return this.calculateNextRunWithStartTime(schedule, now);
-    }
-
-    // Default: simple interval-based calculation
-    return new Date(now.getTime() + interval);
+    return this.calculateNextRunFrom(schedule, new Date());
   }
 
   /**

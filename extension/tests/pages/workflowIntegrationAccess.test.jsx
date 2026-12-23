@@ -21,6 +21,7 @@ import {
 import { authService } from '../../src/services/authService';
 import { websocketService } from '../../src/services/websocketService';
 import { translations } from '../../src/i18n/translations';
+import { closeAllDatabases, getCurrentDatabase, initializeDatabase } from '../../src/utils/database';
 import { workflowService } from '../../src/services/workflowService';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { webhookService } from '../../src/services/webhookService';
@@ -400,13 +401,17 @@ describe('flow execution boundary', () => {
   it('sign-out stops scheduled web address flows and records the refusal as a failed run', async () => {
     publish(BUSINESS);
     publish(SIGNED_OUT);
-    const scheduled = { ...plainWebhookFlow, action: JSON.stringify({ ...JSON.parse(plainWebhookFlow.action), schedule: { enabled: true, intervalMinutes: 5 } }) };
+    const scheduled = { ...plainWebhookFlow, action: JSON.stringify({ ...JSON.parse(plainWebhookFlow.action), schedule: { enabled: true, intervalMinutes: 5, nextRunAt: new Date(Date.now() - 60_000).toISOString() } }) };
     FLOWS[scheduled.id] = scheduled;
+    // The scheduler claims the due time in the local database before it does anything else.
+    await initializeDatabase('integration-access-schedule', { skipDefaults: true });
+    await getCurrentDatabase().actions.put(scheduled);
     const update = vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue(undefined);
     try {
       await workflowSchedulerService.executeWorkflow(scheduled);
     } finally {
       FLOWS[plainWebhookFlow.id] = plainWebhookFlow;
+      await closeAllDatabases();
     }
     expect(callWebhook).not.toHaveBeenCalled();
     expect(getCredentialAuth).not.toHaveBeenCalled();
