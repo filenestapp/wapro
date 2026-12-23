@@ -1364,13 +1364,6 @@ class AppStartupManager {
 
 
 
-        // ChatMessage operations
-        if (entityType === 'chatMessage') {
-          if (operationType === 'syncToCloud' && payload) {
-            return () => remoteDataProvider.chatMessages.syncToCloud(payload);
-          }
-        }
-
         // Media operations
         if (entityType === 'media') {
           if (operationType === 'create' && payload) {

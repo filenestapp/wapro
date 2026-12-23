@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   apiRequest: vi.fn(),
@@ -967,5 +967,130 @@ describe('reads of the chat history', () => {
     await vi.waitFor(() => expect(active).toBe(0));
     expect(new Set(uploaded).size).toBe(12);
     expect(most).toBe(4);
+  });
+});
+
+describe('a message whose live upload failed', () => {
+  const upload = (n: number) => chatListSyncManager.uploadMessage('a@c.us', message('a@c.us', n));
+  const fail = () => mocks.apiRequest.mockRejectedValueOnce(new Error('503'));
+  const requests = () => mocks.apiRequest.mock.calls.length;
+
+  beforeEach(async () => {
+    (chatListSyncManager as any).missedChats.clear();
+    addChat('a@c.us', 10);
+    await chatListSyncManager.syncAll();
+    takeUploaded();
+    newest['a@c.us'] = 11; // the preview stays old, or an older one was put over the new one
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.apiRequest.mockClear();
+  });
+  afterEach(async () => {
+    // Lets a retry that is still waiting find nothing to do.
+    (chatListSyncManager as any).missedChats.clear();
+    if (vi.isFakeTimers()) await vi.runAllTimersAsync();
+    vi.useRealTimers();
+  });
+  const wait = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    while ((chatListSyncManager as any).isRetrying) await new Promise(resolve => setImmediate(resolve));
+  };
+
+  it.each([
+    ['the request fails', () => { throw new Error('503'); }],
+    ['WebSocket brings an error answer', () => ({ code: 500, message: 'down' })],
+    ['the server could not store it', () => ({ code: 0, data: { 'a@c.us#11': 'database error' } })],
+  ])('is uploaded soon when %s', async (_name, answer) => {
+    mocks.apiRequest.mockImplementationOnce(async () => answer());
+    await expect(upload(11)).resolves.toBe(false);
+    expect((await cloud('a@c.us')).missedSince).toBe(11);
+    await wait(29_999);
+    expect(requests()).toBe(1);
+    await wait(1);
+    expect(takeUploaded()).toContain('a@c.us#11');
+    expect((await cloud('a@c.us')).missedSince).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is tried less and less often, and at once when the network is back', async () => {
+    fail(); fail(); fail();
+    await upload(11);
+    await wait(30_000);
+    expect(requests()).toBe(2);
+    await wait(59_999);
+    expect(requests()).toBe(2);
+    await wait(1);
+    expect(requests()).toBe(3);
+    window.dispatchEvent(new Event('online'));
+    await wait(0);
+    expect(takeUploaded()).toContain('a@c.us#11');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not sent for another account or after sync was turned off, and stays noted', async () => {
+    fail();
+    await upload(11);
+    mocks.session = 2;
+    mocks.account = 8;
+    await wait(30_000);
+    mocks.account = 7;
+    fail();
+    await upload(11);
+    mocks.cloudSyncOn = false;
+    await wait(30_000);
+    expect(requests()).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
+    mocks.cloudSyncOn = true;
+    vi.useRealTimers();
+    mocks.contacts[0].contactInfo.preview = null;
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toContain('a@c.us#11');
+  });
+
+  it('is noted by the next try when that failed at first', async () => {
+    fail();
+    const change = vi.spyOn(chatListSyncManager as any, 'changeUploadState')
+      .mockRejectedValueOnce(new Error('disk full')).mockRejectedValueOnce(new Error('disk full'));
+    await upload(11);
+    expect((await cloud('a@c.us')).missedSince).toBeUndefined();
+    await wait(30_000);
+    expect(takeUploaded()).toEqual([]);
+    await wait(60_000);
+    expect(takeUploaded()).toContain('a@c.us#11');
+    expect(vi.getTimerCount()).toBe(0);
+    change.mockRestore();
+  });
+
+  it('is left to the runs over all chats when nothing of the chat is uploaded yet', async () => {
+    addChat('b@c.us', 5);
+    fail();
+    await chatListSyncManager.uploadMessage('b@c.us', message('b@c.us', 5));
+    await wait(30_000);
+    expect(requests()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toContain('b@c.us#5');
+  });
+
+  it('does not wait for a running upload of its chat', async () => {
+    fail();
+    await upload(11);
+    const uploads = (chatListSyncManager as any).uploads;
+    uploads.set('a@c.us', { result: new Promise(() => {}), newOnly: false, sameAccount: () => true });
+    await wait(30_000);
+    expect(requests()).toBe(1);
+    uploads.delete('a@c.us');
+    await wait(60_000);
+    expect(takeUploaded()).toContain('a@c.us#11');
+  });
+
+  it('needs no other try when the server has it, can never store it, or may not get it', async () => {
+    await expect(upload(11)).resolves.toBe(true);
+    mocks.apiRequest.mockResolvedValueOnce({ code: 0, data: { 'a@c.us#11': 'invalid payload' } });
+    await expect(upload(11)).resolves.toBe(false);
+    mocks.cloudSyncOn = false;
+    await expect(upload(11)).resolves.toBe(false);
+    expect(requests()).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

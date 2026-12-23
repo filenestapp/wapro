@@ -126,6 +126,16 @@ export const createContactOps = ({ db, log }: Deps) => ({
     }
   },
 
+  /** Saves the preview of a message that has just arrived, unless the saved one is newer. */
+  async saveContactPreview(id: string, preview: { id: string; t: number; body: string; type: string }): Promise<void> {
+    await db.contacts.where('id').equals(id).modify(({ contactInfo }) => {
+      contactInfo.hasChat = true;
+      const known = contactInfo.preview;
+      if (preview.t >= (known?.t || known?.timestamp || 0)) contactInfo.preview = preview;
+    });
+    invalidateContactCache();
+  },
+
   async upsertContactById(contactData: Omit<DbContact, 'createdAt' | 'updatedAt'>): Promise<string> {
     try {
       const existingContact = await db.contacts.get(contactData.id);

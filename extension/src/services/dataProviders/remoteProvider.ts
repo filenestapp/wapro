@@ -1,4 +1,4 @@
-import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, ChatMessage, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
+import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
@@ -1679,26 +1679,6 @@ class RemoteAIPromptProvider implements AIPromptDataProvider {
 }
 
 class RemoteChatMessageProvider {
-  /**
-   * Sync chat messages to cloud server
-   */
-  async syncToCloud(messages: ChatMessage | ChatMessage[]): Promise<any> {
-    try {
-      const payload = {
-        messages: Array.isArray(messages) ? messages : [messages]
-      };
-
-      const response = await apiClient.request('/user/sync/chat-messages', {
-        method: 'POST',
-        body: payload
-      });
-      return response.data;
-    } catch (error) {
-      debugLogger.error('Failed to sync chat messages to cloud:', error);
-      throw error;
-    }
-  }
-
   /**
    * Pull chat messages from cloud server
    */
