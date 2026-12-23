@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "Sem chave salva",
   fpNewKey: "Nova chave",
   fpToken: "Token (opcional)",
-  fpTokenHint: "Enviado ao seu sistema em cada pedido",
+  fpTokenHint: "Enviado ao seu sistema em cada pedido. Fica só neste dispositivo; digite-o de novo nos outros",
   fpMethod: "Método",
   fpPriority: "Ordem",
   fpPriorityHint: "Números maiores vêm primeiro, inclusive nos botões do chat.",
@@ -137,5 +137,6 @@ export default {
   fpMissingKey: "Chave não encontrada",
   fpMissingKeyHint: "A chave que este fluxo usa não foi encontrada (talvez tenha sido excluída). Escolha outra ou Sem chave salva.",
   fpIntegrationLocked: "Este fluxo envia ao seu sistema, o que exige o WAPro Business e acesso do seu administrador. Ele fica como está, não vai rodar e você ainda pode excluí-lo.",
+  fpExportWithoutTokens: "O arquivo não inclui as chaves salvas escolhidas nem os tokens digitados. Se importar em outro dispositivo ou depois de excluir o fluxo, configure-os de novo.",
   fpIntegrationSkipped: "{count} fluxos que enviam ao seu sistema ficaram de fora. Eles exigem o WAPro Business e acesso do seu administrador.",
 };

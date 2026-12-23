@@ -2,6 +2,8 @@ package models
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // CloudAction represents an action configuration stored in the cloud (for backward compatibility)
@@ -30,4 +32,11 @@ type CloudAction struct {
 
 func (CloudAction) TableName() string {
 	return "cloud_actions"
+}
+
+// BeforeSave keeps settings that belong on the user's device out of storage. GORM does not call it for
+// updates from a map or of a single column.
+func (a *CloudAction) BeforeSave(*gorm.DB) error {
+	a.Action, _ = CleanFlowConfig(a.Action)
+	return nil
 }

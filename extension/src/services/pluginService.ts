@@ -146,6 +146,11 @@ class PluginService {
       if (contactId) {
         const separator = url.includes('?') ? '&' : '?';
         url = `${url}${separator}contactId=${encodeURIComponent(contactId)}`;
+        // A chat with a hidden number has no phone in its ID. Only WA Pro's own endpoints get the known one.
+        if (contactId.endsWith('@lid') && plugin.webhookUrl.startsWith('/')) {
+          const phone = (await getDataProvider().contacts.get(contactId).catch(() => null))?.contactInfo?.phone;
+          if (phone) url += `&phone=${encodeURIComponent(phone)}`;
+        }
       }
 
       // Call webhook using the common webhook service with GET method
@@ -168,7 +173,7 @@ class PluginService {
         sync: result.data.sync || null,
       };
     } catch (error) {
-      debugLogger.error('[Plugin Service] Failed to call webhook:', error);
+      debugLogger.error('[Plugin Service] Failed to call webhook:', plugin.id, (error as { code?: unknown })?.code);
       throw error;
     }
   }
@@ -176,19 +181,17 @@ class PluginService {
   /**
    * Sync contact and user data to plugin webhook
    * @param pluginId - Plugin ID to sync to
-   * @param chatId - Chat ID for the contact
    * @param contactInfo - Contact information to sync
    * @param currentUser - Current user information to sync
    * @returns Promise with sync response
    */
   async syncToPlugin(
     pluginId: string,
-    chatId: string,
     contactInfo: any,
     currentUser: any
   ): Promise<any> {
     try {
-      debugLogger.log('[Plugin Service] Syncing data to plugin, pluginId:', pluginId, 'chatId:', chatId);
+      debugLogger.log('[Plugin Service] Syncing data to plugin, pluginId:', pluginId);
 
       // Get plugin details
       const plugin = await this.getPlugin(pluginId);
@@ -204,21 +207,23 @@ class PluginService {
         timestamp: new Date().toISOString()
       };
 
-      debugLogger.log('[Plugin Service] Sending sync data:', syncData);
-
       // POST to plugin webhook with sync data
       const syncResponse = await webhookService.callWebhook({
         url: plugin.webhookUrl,
         method: 'POST',
         credentialId: plugin.credentialId,
-        body: syncData
+        body: syncData,
+        suppressErrorToast: true, // the Sync button shows the reason
       });
+      if (!syncResponse || syncResponse.code !== 0) {
+        throw new Error(syncResponse?.message || '');
+      }
 
-      debugLogger.log('[Plugin Service] Sync completed, response:', syncResponse);
+      debugLogger.log('[Plugin Service] Sync completed, pluginId:', pluginId);
 
       return syncResponse;
     } catch (error) {
-      debugLogger.error('[Plugin Service] Failed to sync data to plugin:', error);
+      debugLogger.error('[Plugin Service] Failed to sync data to plugin:', pluginId, (error as { code?: unknown })?.code);
       throw error;
     }
   }

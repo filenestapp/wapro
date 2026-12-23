@@ -23,6 +23,33 @@ export interface WebhookRequestOptions {
 // Use ApiResponse for consistency with the rest of the application
 // export type WebhookResponse<T = any> = ApiResponse<T>;
 
+/** WA Pro's own Zoho endpoint, the only one that takes a third-party token next to the WA Pro login. */
+const ZOHO_PATH = /^\/user\/plugin\/zoho(?:[?#]|$)/;
+
+/** Without a usable key the server answers with a text that tells the user to choose one. */
+async function zohoHeaders(credentialId?: string): Promise<Record<string, string>> {
+  if (!credentialId) return {};
+  try {
+    const { value } = await credentialService.getCredentialAuth(credentialId);
+    const token = value.replace(/^(?:Bearer|Zoho-oauthtoken)\s+/i, '').trim();
+    return token ? { 'X-Zoho-Auth-Token': token } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Sets query parameters of an address, before any #fragment. Other parameters stay as typed. */
+function withQuery(url: string, query: Record<string, string>): string {
+  const [address, ...fragment] = url.split('#');
+  const [path, ...search] = address.split('?');
+  const kept = search.join('?').split('&').filter((pair) => {
+    const [name] = [...new URLSearchParams(pair).keys()];
+    return pair !== '' && !Object.keys(query).includes(name);
+  });
+  const hash = fragment.length > 0 ? `#${fragment.join('#')}` : '';
+  return `${path}?${[...kept, new URLSearchParams(query)].join('&')}${hash}`;
+}
+
 /**
  * Webhook Service - Handles all webhook HTTP requests with authentication
  */
@@ -84,19 +111,22 @@ class WebhookService {
         throw new APIError('error.auth.missingToken', 401, 401, undefined, !suppressErrorToast);
       }
 
-      debugLogger.log('WebhookService: Using apiClient for relative path', { url, method });
+      debugLogger.log('WebhookService: Using apiClient for relative path', { method });
 
       try {
         // For relative paths, use apiClient which handles authentication via WebSocket/HTTP
+        const zoho = ZOHO_PATH.test(url);
         const response = await apiClient.request<T>(url, {
           method: method as any,
           body,
-          headers: customHeaders,
+          headers: zoho ? { ...customHeaders, ...(await zohoHeaders(credentialId)) } : customHeaders,
+          // WebSocket requests carry no custom headers.
+          ...(zoho && { skipWebSocket: true }),
           timeout,
           suppressErrorToast,
         });
 
-        debugLogger.log('WebhookService: apiClient request successful', response);
+        debugLogger.log('WebhookService: apiClient request successful', { code: response?.code });
 
         // Handle todos in response data
         // await this.processTodosFromResponse(response.data);
@@ -115,7 +145,7 @@ class WebhookService {
     }
 
     // For absolute URLs, use proxy API with credential authentication
-    debugLogger.log('WebhookService: Calling webhook via proxy', { url, method, hasCredential: !!credentialId });
+    debugLogger.log('WebhookService: Calling webhook via proxy', { method, hasCredential: !!credentialId });
 
     try {
       // Prepare proxy request headers
@@ -128,7 +158,7 @@ class WebhookService {
       let credentialAuth: any = null;
       if (credentialId) {
         try {
-          debugLogger.log('WebhookService: Getting credential auth for proxy', credentialId);
+          debugLogger.log('WebhookService: Getting credential auth for proxy');
           credentialAuth = await credentialService.getCredentialAuth(credentialId);
 
           // Apply authentication to proxy request headers
@@ -162,19 +192,15 @@ class WebhookService {
         proxyRequestBody.body = body;
       }
 
-      // Add credentialId if using query parameter auth
-      // Note: Query parameter authentication is not yet supported in proxy mode
-      // Only header-based authentication is currently supported
-      // TODO: Implement query parameter auth support in backend proxy handler
-      // if (credentialAuth?.query) {
-      //   proxyRequestBody.credentialId = credentialId;
-      // }
+      // An API key kept in the address is added last, so it never reaches the logs.
+      if (credentialAuth?.query) {
+        proxyRequestBody.url = withQuery(url, credentialAuth.query);
+      }
 
       debugLogger.log('WebhookService: Making proxied request via apiClient', {
-        url,
         method,
         hasBody: !!proxyRequestBody.body,
-        hasAuth: !!(proxyHeaders['Authorization'] || proxyRequestBody.credentialId),
+        hasAuth: !!(proxyHeaders['Authorization'] || credentialAuth),
       });
 
       // Use apiClient to call proxy endpoint (POST /proxy)
@@ -182,9 +208,10 @@ class WebhookService {
         method: 'POST',
         body: proxyRequestBody,
         timeout,
+        suppressErrorToast,
       });
 
-      debugLogger.log('WebhookService: Proxy request successful', proxyResponse);
+      debugLogger.log('WebhookService: Proxy request successful', { code: proxyResponse?.code });
 
       // Handle todos in response data
       // await this.processTodosFromResponse(proxyResponse.data);

@@ -4,6 +4,7 @@ import { debugLogger } from '../../../utils/debug';
 import ContactSelector from '../../../components/ContactSelector';
 import whatsappService from '../../../services/whatsapp';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { runsHere } from '../../../services/todoDevice';
 
 const formatDue = (value) => {
   const date = new Date(value);
@@ -79,6 +80,7 @@ const TodoItem = ({
               <span className={`${pill} bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]`}>
                 {item.executionConfig?.type === 'workflow' ? <Zap className="h-3 w-3" aria-hidden="true" /> : <Clock className="h-3 w-3" aria-hidden="true" />}
                 {item.executionConfig?.type === 'workflow' ? t('tdAutoFlow') : t('tdAutoMessage')}
+                {!item.executed && !runsHere(item) && <span title={t('tdOtherDeviceHint')}>· {t('tdOtherDevice')}</span>}
                 {item.executed && (
                   <span className="inline-flex items-center gap-0.5" title={item.executedAt ? `${t('executedAt')}: ${new Date(item.executedAt).toLocaleString()}` : undefined}>
                     · <CheckCircle className="h-3 w-3" aria-hidden="true" /> {t('executed')}

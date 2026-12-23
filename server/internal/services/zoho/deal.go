@@ -71,89 +71,15 @@ func (d *Deal) MarshalJSON() ([]byte, error) {
 	return json.Marshal(aux)
 }
 
-// GetByContactID retrieves all deals associated with a contact
+// GetByContactID retrieves the first page of deals associated with a contact
 func (s *DealService) GetByContactID(ctx context.Context, contactID string) ([]Deal, error) {
-	url := s.client.buildURL("/Deals/search")
-
-	payload := map[string]interface{}{
-		"criteria": map[string]interface{}{
-			"field":    "Contact_Name.id",
-			"operator": "equal",
-			"value":    contactID,
-		},
-	}
-
-	resp, err := s.client.doRequest(ctx, "POST", url, payload)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get deals by contact: %w", err)
-	}
-
-	var result Response
-	if err := s.client.parseResponse(resp, &result); err != nil {
-		return nil, err
-	}
-
-	deals := make([]Deal, 0)
-	for _, data := range result.Data {
-		var deal Deal
-		if err := json.Unmarshal(data, &deal); err != nil {
-			s.client.logger.Error("Failed to parse deal", map[string]interface{}{"error": err})
-			continue
-		}
-		deals = append(deals, deal)
-	}
-
-	s.client.logger.Info("Retrieved deals for contact", map[string]interface{}{
-		"contactID": contactID,
-		"count":     len(deals),
-	})
-
-	return deals, nil
+	deals, _, err := s.ListForContact(ctx, contactID, 1, 200)
+	return deals, err
 }
 
 // GetByContactIDWithPagination retrieves deals with pagination support
 func (s *DealService) GetByContactIDWithPagination(ctx context.Context, contactID string, page, perPage int) ([]Deal, *ResponseInfo, error) {
-	url := s.client.buildURL("/Deals/search")
-
-	payload := map[string]interface{}{
-		"criteria": map[string]interface{}{
-			"field":    "Contact_Name.id",
-			"operator": "equal",
-			"value":    contactID,
-		},
-		"page":     page,
-		"per_page": perPage,
-	}
-
-	resp, err := s.client.doRequest(ctx, "POST", url, payload)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get deals with pagination: %w", err)
-	}
-
-	var result Response
-	if err := s.client.parseResponse(resp, &result); err != nil {
-		return nil, nil, err
-	}
-
-	deals := make([]Deal, 0)
-	for _, data := range result.Data {
-		var deal Deal
-		if err := json.Unmarshal(data, &deal); err != nil {
-			s.client.logger.Error("Failed to parse deal", map[string]interface{}{"error": err})
-			continue
-		}
-		deals = append(deals, deal)
-	}
-
-	s.client.logger.Info("Retrieved deals for contact with pagination", map[string]interface{}{
-		"contactID":  contactID,
-		"count":      len(deals),
-		"page":       page,
-		"perPage":    perPage,
-		"totalCount": result.Info.Count,
-	})
-
-	return deals, result.Info, nil
+	return s.ListForContact(ctx, contactID, page, perPage)
 }
 
 // GetByID retrieves a deal by ID

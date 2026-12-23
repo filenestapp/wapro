@@ -31,8 +31,10 @@ func NewZohoHandler(translator *i18n.Manager, zohoService *zohoService.Service) 
 
 // ZohoSyncRequest represents the request payload for syncing data to Zoho
 type ZohoSyncRequest struct {
-	ContactInfo map[string]interface{} `json:"contactInfo" binding:"required"`
+	ContactInfo map[string]interface{} `json:"contactInfo"`
 	CurrentInfo map[string]interface{} `json:"currentInfo"`
+	// Contact is sent by a plugin's Sync button instead of ContactInfo.
+	Contact *zohoChatSync `json:"contact"`
 }
 
 // SyncToZoho syncs contact and current info to Zoho CRM using SDK
@@ -47,11 +49,24 @@ func (h *ZohoHandler) SyncToZoho(c *gin.Context) {
 		response.BadRequestError(c, fmt.Sprintf("Invalid request payload: %v", err))
 		return
 	}
+	if req.ContactInfo == nil && req.Contact == nil {
+		response.BadRequestError(c, "contactInfo or contact is required")
+		return
+	}
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
+		return
+	}
+
+	if req.Contact != nil {
+		h.syncChatContact(c, client, *req.Contact)
 		return
 	}
 
@@ -87,6 +102,10 @@ func (h *ZohoHandler) GetDealsByContact(c *gin.Context) {
 	}
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
@@ -126,6 +145,10 @@ func (h *ZohoHandler) GetDealsByContactWithPagination(c *gin.Context) {
 	perPage := getIntQuery(c, "perPage", 20)
 
 	// Get Zoho client (user-specific token required)
+	if _, ok := zohoRegionOf(c); !ok {
+		response.BadRequestError(c, h.t(c, "error.zoho.region"))
+		return
+	}
 	client := h.getClient(c)
 	if client == nil {
 		response.BadRequestError(c, "X-Zoho-Auth-Token header is required")
@@ -166,8 +189,12 @@ func (h *ZohoHandler) getClient(c *gin.Context) *zoho.Client {
 		return nil
 	}
 
+	region, ok := zohoRegionOf(c)
+	if !ok {
+		return nil
+	}
 	config := &zoho.Config{
-		BaseURL:    "https://www.zohoapis.com",
+		BaseURL:    region.api,
 		APIVersion: "v8",
 		AuthToken:  authToken,
 	}

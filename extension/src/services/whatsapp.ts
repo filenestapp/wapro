@@ -1,4 +1,5 @@
 import ActionsConfig from '../config/actionsConfig';
+import { flowListItem } from '../utils/actionSecrets';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -20,7 +21,6 @@ import { MediaFile, mediaService, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 import knowledgeTranslationService from './knowledgeTranslationService';
 import { hybridDataProvider } from './dataProvider';
-import { credentialService } from './credentialService';
 import { workflowService } from './workflowService';
 import { calculateChecksumFromArrayBuffer, calculateFileChecksum, convertArrayToMapFormat, convertContactIdToKey, getImageDimensions } from '../utils/common';
 import { authService } from './authService';
@@ -32,6 +32,7 @@ import { campaignService } from './campaignService';
 import { aiAssistantService, NoAssistantReply } from './aiAssistantService';
 import { loadMessageForwardRules } from './messageForwardingRules';
 import { callLogSyncManager } from './sync/callLogSyncManager';
+import { chatListSyncManager } from './sync/chatListSyncManager';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
 
 interface ServiceListener {
@@ -44,6 +45,9 @@ interface PendingRequest {
   reject: (reason?: any) => void;
   timeoutId?: ReturnType<typeof setTimeout>;
 }
+
+/** What the WhatsApp page needs to show a plugin. */
+const pluginBadge = ({ id, name, icon, position }: any, content: any) => ({ id, name, icon, position, content });
 
 // WhatsApp API service - communicates with content script
 class WhatsAppService {
@@ -376,7 +380,7 @@ class WhatsAppService {
         // Content script is requesting enabled plugins for a chat
         try {
           const { chatId } = message.payload || {};
-          debugLogger.log('[PLUGINS_REQUEST] Received request for plugins, chatId:', chatId);
+          debugLogger.log('[PLUGINS_REQUEST] Received request for plugins');
 
           // Get all enabled plugins
           const allPlugins = await pluginService.getPlugins();
@@ -407,17 +411,11 @@ class WhatsAppService {
                 suppressErrorToast: true,
               });
 
-              return {
-                ...plugin,
-                content: webhookResponse || null
-              };
+              return pluginBadge(plugin, webhookResponse || null);
             } catch (error) {
               debugLogger.error(`[PLUGINS_REQUEST] Failed to fetch content for plugin ${plugin.name}:`, error);
               // Return plugin without content on error
-              return {
-                ...plugin,
-                content: null
-              };
+              return pluginBadge(plugin, null);
             }
           }));
 
@@ -492,20 +490,16 @@ class WhatsAppService {
       case 'SYNC_TO_PLUGIN': {
         try {
           const { pluginId, chatId } = (message as any).payload || {};
-          debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId, 'chatId:', chatId);
+          debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId);
 
           // Get contact info for the chatId
           const contactInfo = await contactService.get(chatId);
-          debugLogger.log('[SYNC_TO_PLUGIN] Contact info:', contactInfo);
 
           // Get current user
           const currentUser = await this.getCurrentUser();
-          debugLogger.log('[SYNC_TO_PLUGIN] Current user:', currentUser);
 
           // Sync data to plugin using pluginService
-          const syncResponse = await pluginService.syncToPlugin(pluginId, chatId, contactInfo, currentUser);
-
-          debugLogger.log('[SYNC_TO_PLUGIN] Sync completed, response:', syncResponse);
+          await pluginService.syncToPlugin(pluginId, contactInfo, currentUser);
 
           // Send success response back to content
           this.sendToContent(
@@ -513,18 +507,19 @@ class WhatsAppService {
             {
               success: true,
               pluginId,
-              chatId,
-              response: syncResponse
-            }
+              chatId
+            },
+            message.requestId
           );
         } catch (error: any) {
-          debugLogger.error('[SYNC_TO_PLUGIN] Failed to sync data to plugin:', error);
+          debugLogger.error('[SYNC_TO_PLUGIN] Failed to sync data to plugin:', error?.code);
           this.sendToContent(
             'SYNC_TO_PLUGIN_RESPONSE',
             {
               success: false,
-              error: error?.message || 'sync to plugin error'
-            }
+              error: error?.message === 'error.auth.missingToken' ? 'Please sign in to WA Pro first.' : error?.message
+            },
+            message.requestId
           );
         }
         break;
@@ -680,6 +675,8 @@ class WhatsAppService {
 
           // Sync message to cloud
           try {
+            await chatListSyncManager.noteMessage(contactId, msg.timestamp)
+              .catch(noteError => debugLogger.error('Failed to note a late message:', noteError));
             await hybridDataProvider.chatMessages.syncToCloud(msg);
             debugLogger.log('Message synced to cloud:', msg.id);
 
@@ -689,10 +686,7 @@ class WhatsAppService {
               debugLogger.log('Message added to exclude list:', msg.id);
             }
             if (msg.id && msg.timestamp) {
-              await contactService.updateCustomData(contactId, {
-                lastSyncedCloudMessageId: msg.id,
-                lastSyncedCloudMessageTimestamp: msg.timestamp,
-              });
+              // Not the cloud cursor: messages before this one may not be uploaded yet.
               await dbUtils.chatLastMessages.upsert(contactId, msg.id, msg.timestamp);
             }
           } catch (syncError) {
@@ -770,7 +764,7 @@ class WhatsAppService {
         break;
 
       case 'FUNCTION_CLICKED':
-        debugLogger.log('Function clicked:', message.payload);
+        debugLogger.log('Function clicked');
         break;
 
       case 'LIST_ACTIONS_REQUEST': {
@@ -783,7 +777,9 @@ class WhatsAppService {
           } else {
             allActions = await hybridDataProvider.actions.listFrontend();
           }
-          debugLogger.log('Retrieved frontend actions:', allActions);
+          // The page only lists flows; the panel runs them with their stored settings.
+          allActions = allActions.map(flowListItem);
+          debugLogger.log('Retrieved frontend actions:', allActions.length);
 
           this.sendToContent(
             message.response || 'LIST_ACTIONS_RESPONSE',
@@ -834,7 +830,7 @@ class WhatsAppService {
           // Execute workflow using workflowService
           const result = await workflowService.executeWorkflow(workflowId, workflowContext);
 
-          debugLogger.log('WhatsApp Service: Workflow execution result', result);
+          debugLogger.log('WhatsApp Service: Workflow execution result', { workflowId, code: result?.code });
 
           // Send response back
           this.sendToContent(
@@ -846,40 +842,6 @@ class WhatsAppService {
           debugLogger.error('WhatsApp Service: Workflow execution error', error);
           this.sendToContent(
             message.response || 'EXECUTE_WORKFLOW_RESPONSE',
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Unknown error'
-            },
-            message.requestId
-          );
-        }
-        break;
-
-      case 'GET_CREDENTIAL_AUTH_REQUEST':
-        try {
-          const credentialId = message.payload?.credentialId;
-          if (!credentialId) {
-            throw new Error('Credential ID is required');
-          }
-
-          // Get credential authentication data
-          const credentialAuth = await credentialService.getCredentialAuth(credentialId);
-          debugLogger.log('Credential auth retrieved:', credentialAuth);
-          // Send response back
-          this.sendToContent(
-            message.response || 'GET_CREDENTIAL_AUTH_RESPONSE',
-            {
-              success: true,
-              data: credentialAuth
-            },
-            message.requestId
-          );
-        } catch (error) {
-          debugLogger.error('Failed to get credential auth:', error);
-
-          // Send error response
-          this.sendToContent(
-            message.response || 'GET_CREDENTIAL_AUTH_RESPONSE',
             {
               success: false,
               error: error instanceof Error ? error.message : 'Unknown error'

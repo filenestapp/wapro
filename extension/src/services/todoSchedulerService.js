@@ -1,4 +1,5 @@
 import { debugLogger } from '../utils/debug';
+import { runsHere } from './todoDevice';
 import { todoService } from './todoService';
 import { messageService } from './messageService';
 import { workflowService } from './workflowService';
@@ -240,6 +241,8 @@ class TodoSchedulerService {
     if (!todo) return false;
     if (!todo.autoExecute || todo.executed || todo.completed) return false;
     if (!todo.executionConfig || !todo.dueDate) return false;
+    // Another device of the account planned it and sends it.
+    if (!runsHere(todo)) return false;
     const dueTime = new Date(todo.dueDate).getTime();
     return Number.isFinite(dueTime) && dueTime <= now.getTime();
   }

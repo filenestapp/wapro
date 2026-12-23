@@ -25,6 +25,8 @@ export function useContactMessageSync(showAlert, t) {
 
     const controller = new AbortController();
     abortControllers.current.set(contactId, controller);
+    // After a cancel, this run neither changes what is shown nor reports anything.
+    const isCurrent = () => abortControllers.current.get(contactId) === controller;
 
     updateSyncState(contactId, {
       syncing: true,
@@ -40,8 +42,10 @@ export function useContactMessageSync(showAlert, t) {
       const result = await chatListSyncManager.syncContactMessagesPaginated(contact, {
         mode,
         batchSize: 200,
+        force: true,
         signal: controller.signal,
         onProgress: (progress) => {
+          if (!isCurrent()) return;
           updateSyncState(contactId, {
             phase: progress.phase,
             batchCount: progress.batchCount,
@@ -50,6 +54,7 @@ export function useContactMessageSync(showAlert, t) {
         },
       });
 
+      if (!isCurrent()) return;
       updateSyncState(contactId, {
         syncing: false,
         phase: result.success ? 'completed' : 'cancelled',
@@ -62,29 +67,38 @@ export function useContactMessageSync(showAlert, t) {
           message: t('messagesSynced', { count: result.messageCount }),
           type: 'success',
         });
-      } else if (!result.success && !controller.signal.aborted) {
+      }
+      // The contact details also show how many messages cannot be stored, so a failure goes first.
+      if (result.stopped) {
+        showAlert?.({ title: t('error'), message: t('messageSyncOff'), type: 'error' });
+      } else if (!result.success) {
         showAlert?.({
           title: t('error'),
           message: t('syncFailed'),
           type: 'error',
         });
+      } else if (result.refusedCount > 0) {
+        showAlert?.({
+          title: t('syncMessages'),
+          message: t('messagesNotStored', { count: result.refusedCount }),
+          type: 'warning',
+        });
       }
     } catch (error) {
+      if (!isCurrent()) return;
       debugLogger.error(`Sync failed for contact ${contactId}:`, error);
       updateSyncState(contactId, {
         syncing: false,
         phase: 'error',
         error: error.message,
       });
-      if (!background) {
-        showAlert?.({
-          title: t('error'),
-          message: error.message || t('syncFailed'),
-          type: 'error',
-        });
-      }
+      showAlert?.({
+        title: t('error'),
+        message: t('syncFailed'),
+        type: 'error',
+      });
     } finally {
-      abortControllers.current.delete(contactId);
+      if (isCurrent()) abortControllers.current.delete(contactId);
     }
   }, [syncStates, updateSyncState, showAlert, t]);
 

@@ -16,6 +16,7 @@ import { websocketService } from '../../src/services/websocketService';
 import { webhookService } from '../../src/services/webhookService';
 import whatsappService from '../../src/services/whatsapp';
 import { hybridDataProvider, useHybridDataProvider, useLocalDataProvider } from '../../src/services/dataProvider';
+import { appStartupManager } from '../../src/services/appStartupManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import {
   closeAllDatabases,
@@ -975,6 +976,108 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       expect(todoAfterSync?.executed).toBe(true);
       expect(todoAfterSync?.completed).toBe(false);
       expect(todoAfterSync?.executionError).toBe('Execution did not complete');
+    });
+  });
+
+  describe('to-dos of an account with several devices (#238)', () => {
+    it('runs only a to-do that this device planned', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await seedMessageTodo(wsA, 'todo-here', ['111@c.us'], 'Here');
+      await seedMessageTodo(wsA, 'todo-laptop', ['222@c.us'], 'Laptop');
+      await dbA.todos.update('todo-laptop', { 'executionConfig.deviceId': 'laptop' } as any);
+
+      await todoSchedulerService.checkAndExecuteTodos();
+
+      expect(sentTo).toEqual(['111@c.us']);
+      expect((await dbA.todos.get('todo-laptop'))?.executed).toBeFalsy();
+    });
+
+    it('a cloud copy with a higher version that was read before the claim does not undo it', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await seedMessageTodo(wsA, 'todo-behind', ['111@c.us'], 'Behind');
+      const seeded = (await dbA.todos.get('todo-behind'))!;
+      const claim = await todoSchedulerService.claimTodoRun(dbA, 'todo-behind', new Date());
+      expect(claim.claimed).toBe(true);
+      vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => ({
+        code: 0, message: 'ok',
+        data: options?.method === 'POST' ? { synced: [], conflicts: [] } : {
+          todos: [{ ...JSON.parse(JSON.stringify(seeded)), executed: false, executedAt: null, deleted: false,
+            version: 9, updatedAt: new Date(Date.now() + 60_000).toISOString() }],
+        },
+      }) as any);
+
+      await todoSyncManager.performSync();
+      expect(await dbA.todos.get('todo-behind')).toMatchObject({ version: 9, executed: true, executedAt: claim.executedAt });
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(sentTo).toEqual([]);
+    });
+
+    it('after a restart, sends queued to-dos as they are now and nothing for a deleted one', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const dbA = getDatabaseForUser(wsA);
+      await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+      await syncQueue.clearQueue();
+      await seedMessageTodo(wsA, 'todo-new', ['111@c.us'], 'New');
+      await seedMessageTodo(wsA, 'todo-edited', ['111@c.us'], 'Edited');
+      const stale = (await dbA.todos.get('todo-new'))!;
+      await dbA.todos.update('todo-new', { completed: true });
+      await dbA.todos.update('todo-edited', { completed: true });
+      const queued = { entityType: 'todo', timestamp: 1, retryCount: 0 };
+      await dbA.syncQueue.bulkAdd([
+        { ...queued, id: 'q1', operationType: 'create', entityId: 'todo-new', payload: stale },
+        { ...queued, id: 'q2', operationType: 'update', entityId: 'todo-edited', payload: { id: 'todo-edited' } },
+        { ...queued, id: 'q3', operationType: 'create', entityId: 'todo-gone', payload: { ...stale, id: 'todo-gone' } },
+      ] as any);
+      const sent: any[] = [];
+      vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => {
+        if (path.startsWith('/user/todos')) sent.push([options.method, options.body.id ?? path.split('/').pop(), options.body.completed]);
+        return { code: 0, message: 'ok', data: { ...options?.body } } as any;
+      });
+      vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
+
+      await (appStartupManager as any).rebuildSyncQueue();
+
+      expect(sent).toEqual([['POST', 'todo-new', true], ['PATCH', 'todo-edited', true]]);
+      expect(await dbA.syncQueue.count()).toBe(0);
+    });
+
+    it.each(['completed', 'deleted'])('a queued first update does not undo a to-do that was %s since', async change => {
+      useHybridDataProvider();
+      hybridDataProvider.setOnlineStatus(true);
+      hybridDataProvider.setSyncEnabled(true);
+      try {
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        const dbA = getDatabaseForUser(wsA);
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+        await seedMessageTodo(wsA, 'todo-replay', ['111@c.us'], 'Replay');
+        await syncQueue.clearQueue();
+        const bodies: any[] = [];
+        let failed = false;
+        vi.spyOn(apiClient, 'request').mockImplementation(async (_path: string, options?: any) => {
+          if (options?.method === 'PATCH') {
+            if (!failed) {
+              failed = true;
+              throw new Error('Network offline');
+            }
+            bodies.push(options.body);
+          }
+          return { code: 0, message: 'ok', data: { id: 'todo-replay', ...options?.body, updatedAt: new Date().toISOString() } } as any;
+        });
+
+        await todoService.update('todo-replay', { executed: true, executedAt: new Date(), completed: false });
+        await vi.waitFor(() => expect(syncQueue.getQueueSize()).toBe(1));
+        if (change === 'completed') await todoService.update('todo-replay', { completed: true });
+        else await todoService.delete('todo-replay');
+        await syncQueue.processQueue();
+
+        expect(syncQueue.getQueueSize()).toBe(0);
+        expect(bodies.map(body => body.completed)).toEqual(change === 'completed' ? [true, true] : []);
+      } finally {
+        await syncQueue.clearQueue();
+        useLocalDataProvider();
+      }
     });
   });
 
