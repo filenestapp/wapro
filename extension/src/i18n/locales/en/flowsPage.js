@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "No saved key",
   fpNewKey: "New key",
   fpToken: "Token (optional)",
-  fpTokenHint: "Sent to your system with each request",
+  fpTokenHint: "Sent to your system with each request. Stays on this device, so enter it again on your other devices",
   fpMethod: "Request method",
   fpPriority: "Order",
   fpPriorityHint: "Higher numbers come first, including in the chat's buttons.",

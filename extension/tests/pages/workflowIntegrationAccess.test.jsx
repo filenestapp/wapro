@@ -243,6 +243,7 @@ beforeEach(() => {
   getAllCredentials = vi.spyOn(credentialService, 'getAllCredentials').mockResolvedValue([{ id: 'cred-1', name: 'Synthetic key' }]);
   addCredential = vi.spyOn(credentialService, 'addCredential').mockResolvedValue({ id: 'cred-2', name: 'New synthetic key' });
   sendMessage = vi.spyOn(workflowService, 'executeMessageAction').mockResolvedValue({ code: 0, message: 'sent', data: null });
+  vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(null);
   vi.spyOn(hybridDataProvider.actions, 'get').mockImplementation(async (id) => FLOWS[id] || null);
 });
 

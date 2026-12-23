@@ -14,11 +14,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 )
 
 const (
 	maxProxyResponseBytes = 5 * 1024 * 1024 // 5 MiB
 	maxProxyRedirects     = 3
+
+	// proxyRequestTimeout matches how long the panel waits for a Flow or plugin call.
+	proxyRequestTimeout = 5 * time.Minute
 )
 
 // ProxyHandler handles HTTP proxy requests for external URLs
@@ -72,7 +77,7 @@ func newSafeProxyHTTPClient() *http.Client {
 	}
 
 	return &http.Client{
-		Timeout:   30 * time.Second,
+		Timeout:   proxyRequestTimeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxProxyRedirects {
@@ -220,6 +225,7 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 	// Set User-Agent to identify proxy requests
 	req.Header.Set("User-Agent", "WA-Pro-Proxy/1.0")
 
+	middleware.ExtendRequestDeadline(c, proxyRequestTimeout+30*time.Second)
 	client := h.httpClient
 	if client == nil {
 		client = newSafeProxyHTTPClient()
@@ -227,6 +233,11 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 
 	resp, err := client.Do(req)
 	if err != nil {
+		// url.Error repeats the full URL, whose query can hold an API key.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		c.JSON(http.StatusBadGateway, gin.H{
 			"code":    http.StatusBadGateway,
 			"message": fmt.Sprintf("Failed to reach target server: %v", err),
@@ -234,6 +245,17 @@ func (h *ProxyHandler) ProxyRequest(c *gin.Context) {
 		return
 	}
 	defer resp.Body.Close()
+
+	// Anything but a 2xx is a failure. The target's own body stays out of the answer: callers use
+	// response texts as messages to customers.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"code":    http.StatusBadGateway,
+			"message": fmt.Sprintf("Target server returned status %d", resp.StatusCode),
+			"data":    gin.H{"upstreamStatus": resp.StatusCode},
+		})
+		return
+	}
 
 	// Read bounded response body
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponseBytes+1))
