@@ -4,6 +4,7 @@ import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
+import { plannedHere, plannedInCloud } from '../todoDevice';
 import type { ModuleSyncResult } from '../appStartupManager';
 
 // const LAST_SYNC_KEY = 'cloudTodosLastSync';
@@ -141,7 +142,7 @@ class TodoSyncManager {
             contactIds: todo.contactIds ?? [],
             // A field this device does not know is left out, and the cloud keeps its value.
             autoExecute: todo.autoExecute,
-            executionConfig: todo.executionConfig,
+            executionConfig: todo.autoExecute && todo.executionConfig ? plannedHere(todo.executionConfig, todo) : todo.executionConfig,
             executed: todo.executed,
             executedAt: todo.executedAt,
             executionError: todo.executionError,
@@ -243,7 +244,7 @@ class TodoSyncManager {
         contactIds: fields.contactIds ?? [],
         dueDate: fields.dueDate ? new Date(fields.dueDate) : undefined,
         autoExecute: fields.autoExecute ?? false,
-        executionConfig: fields.executionConfig ?? undefined,
+        executionConfig: plannedInCloud(fields.executionConfig, existing),
         messageId: fields.messageId ?? '',
         ...execution,
         createdAt: existing?.createdAt ?? updatedAt,

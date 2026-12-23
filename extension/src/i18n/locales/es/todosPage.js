@@ -14,6 +14,8 @@ export default {
   tdOpenChat: "Abrir chat",
   tdPeople: "Personas",
   tdAutoMessage: "Envía un mensaje al vencer",
+  tdOtherDevice: "en otro dispositivo",
+  tdOtherDeviceHint: "Otro dispositivo ejecuta esta tarea. Para ejecutarla aquí, desactiva la ejecución automática, guarda y vuelve a activarla.",
   tdAutoFlow: "Ejecuta un flujo al vencer",
   tdWhat: "Qué hay que hacer",
   tdWhen: "Vence",

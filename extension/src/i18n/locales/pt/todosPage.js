@@ -14,6 +14,8 @@ export default {
   tdOpenChat: "Abrir conversa",
   tdPeople: "Pessoas",
   tdAutoMessage: "Envia uma mensagem no prazo",
+  tdOtherDevice: "em outro dispositivo",
+  tdOtherDeviceHint: "Outro dispositivo executa esta tarefa. Para executá-la aqui, desative a execução automática, salve e ative de novo.",
   tdAutoFlow: "Executa um fluxo no prazo",
   tdWhat: "O que precisa ser feito",
   tdWhen: "Prazo",

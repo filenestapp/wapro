@@ -3,6 +3,9 @@ import { apiClient } from '../../src/services/apiClient'
 import { settingService } from '../../src/services/settingService'
 // The real database, because its table hooks change times and versions.
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
+import { todoService } from '../../src/services/todoService'
+import { useLocalDataProvider } from '../../src/services/dataProvider'
+import { deviceId, runsHere } from '../../src/services/todoDevice'
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
 
 const request = vi.spyOn(apiClient, 'request')
@@ -52,7 +55,7 @@ describe('to-do sync', () => {
     const [[a, b]] = pushes()
     expect(a.payload).toEqual({
       title: 'Send quote', completed: false, contactIds: ['1@c.us'], dueDate: '2026-12-24T01:00:00.000Z', autoExecute: true,
-      executionConfig: { type: 'message' }, messageId: 'm1', executed: true, executedAt: late.toISOString(), executionError: 'offline' })
+      executionConfig: { type: 'message', deviceId: deviceId() }, messageId: 'm1', executed: true, executedAt: late.toISOString(), executionError: 'offline' })
     expect(b.payload).toEqual({ title: 'Old', completed: false, contactIds: [], dueDate: null })
   })
 
@@ -61,7 +64,8 @@ describe('to-do sync', () => {
     const before = Date.now()
     expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
     const stored = await todo()
-    expect(stored).toMatchObject({ ...planned, createdAt: late, updatedAt: late, version: 2, executed: false })
+    expect(stored).toMatchObject({ ...planned, createdAt: late, updatedAt: late, version: 2, executed: false,
+      executionConfig: { type: 'message', deviceId: 'other' } })
     expect(Date.parse(await lastSync())).toBeGreaterThanOrEqual(before)
     await todoSyncManager.performSync()
     expect(await todo()).toEqual(stored)
@@ -120,6 +124,50 @@ describe('to-do sync', () => {
     pulled = [remote({ deleted: true, version: 5 })]
     await todoSyncManager.performSync()
     expect(await todo()).toBeUndefined()
+  })
+
+  describe('automatic execution runs on one device', () => {
+    const config = (id?: string) => ({ type: 'message', customMessage: 'Hello', ...(id && { deviceId: id }) }) as any
+    const pull = async (part: any) => {
+      pulled = [remote(part)]
+      await todoSyncManager.performSync()
+      return (await todo())!
+    }
+
+    it('does not run a to-do that another device planned, also from an older version', async () => {
+      expect(runsHere(await pull({ executionConfig: config('laptop') }))).toBe(false)
+      await db.todos.clear()
+      expect(runsHere(await pull({ version: 3, executionConfig: config() }))).toBe(false)
+    })
+
+    it('keeps running a to-do of this device after an edit elsewhere', async () => {
+      await given({ ...planned, executionConfig: config() })
+      expect(runsHere(await pull({ title: 'Older client', executionConfig: config() }))).toBe(true)
+      expect(runsHere(await pull({ title: 'New device', version: 3, updatedAt: latest.toISOString(), executionConfig: config('other') }))).toBe(true)
+    })
+
+    it('stops when another device takes the plan over', async () => {
+      await given({ ...planned, executionConfig: config(deviceId()) })
+      expect(runsHere(await pull({ executionConfig: config('laptop') }))).toBe(false)
+    })
+
+    it('leaves the plan of another device alone unless its settings change', async () => {
+      useLocalDataProvider()
+      await given({ ...planned, executionConfig: config('laptop') })
+      await todoService.update('a', { title: 'New title', autoExecute: true, executionConfig: config() })
+      expect((await todo())!.executionConfig!.deviceId).toBe('laptop')
+      await todoService.update('a', { autoExecute: true, executionConfig: { ...config(), customMessage: 'Changed' } })
+      expect(runsHere((await todo())!)).toBe(true)
+    })
+
+    it('takes a plan over when it is turned off and on again', async () => {
+      useLocalDataProvider()
+      await given({ ...planned, executionConfig: config('laptop') })
+      await todoService.update('a', { autoExecute: false, executionConfig: null as any })
+      await todoService.update('a', { autoExecute: true, executionConfig: config() })
+      expect((await todo())!.executionConfig!.deviceId).toBe(deviceId())
+      expect((await todoService.create({ title: 'New', autoExecute: true, executionConfig: config() } as any)).executionConfig!.deviceId).toBe(deviceId())
+    })
   })
 
   it('leaves the last sync time alone when the pull fails', async () => {
