@@ -1,9 +1,25 @@
 -- MySQL 8.0.13+. The baseline makes message_id unique for the whole table, so a group message
 -- that one tenant stored was refused for every other tenant. Identity is now per tenant for a
 -- group message (its members share one row) and per user for a private one.
--- Changes no rows. Servers from before and after this file work with both schemas.
--- To go back, while no message_id is stored twice: add UNIQUE INDEX idx_chat_message_unique
--- (message_id) and drop uq_chat_message_owner and idx_chat_message_message_id.
+-- Changes no rows and lets others read and write meanwhile. MySQL refuses the file if it cannot.
+-- Servers from before and after this file work with both schemas. See README.md for the way back.
+
+-- Give up rather than queue every other statement on these tables behind a waiting ALTER.
+SET SESSION lock_wait_timeout = 60;
+
+-- The user who owns the message, or 0 for a group message. A column, because MySQL can only add
+-- an index on an expression by copying the table. The comparison is exact, as in the server.
+SET @has_owner := EXISTS (
+  SELECT 1 FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cloud_chat_messages'
+    AND COLUMN_NAME = 'owner_user_id'
+);
+SET @ddl := IF(@has_owner, 'SELECT 1',
+  'ALTER TABLE cloud_chat_messages ADD COLUMN owner_user_id BIGINT UNSIGNED GENERATED ALWAYS AS (IF(chat_id LIKE _utf8mb4''%@g.us'' COLLATE utf8mb4_bin, 0, user_id)) VIRTUAL, ALGORITHM=INSTANT');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
 SET @has_owner_key := EXISTS (
   SELECT 1 FROM information_schema.STATISTICS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cloud_chat_messages'
@@ -33,11 +49,11 @@ SET @drop_old := (
 );
 -- One ALTER, so a failed uniqueness check leaves the old key in place.
 SET @changes := CONCAT_WS(', ',
-  IF(@has_owner_key, NULL, 'ADD UNIQUE INDEX uq_chat_message_owner (tenant_id, message_id, (IF(chat_id LIKE ''%@g.us'', 0, user_id)))'),
+  IF(@has_owner_key, NULL, 'ADD UNIQUE INDEX uq_chat_message_owner (tenant_id, message_id, owner_user_id)'),
   IF(@has_message_lookup, NULL, 'ADD INDEX idx_chat_message_message_id (message_id)'),
   IF(@has_user_chat, NULL, 'ADD INDEX idx_chat_message_user_chat_time (user_id, chat_id, is_deleted, `timestamp`)'),
   @drop_old);
-SET @ddl := IF(@changes = '', 'SELECT 1', CONCAT('ALTER TABLE cloud_chat_messages ', @changes));
+SET @ddl := IF(@changes = '', 'SELECT 1', CONCAT('ALTER TABLE cloud_chat_messages ', @changes, ', ALGORITHM=INPLACE, LOCK=NONE'));
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
@@ -48,7 +64,7 @@ SET @has_state_user_chat := EXISTS (
     AND INDEX_NAME = 'idx_chat_message_user_state_user_chat_time'
 );
 SET @ddl := IF(@has_state_user_chat, 'SELECT 1',
-  'ALTER TABLE cloud_chat_message_user_states ADD INDEX idx_chat_message_user_state_user_chat_time (user_id, chat_id, is_deleted, `timestamp`)');
+  'ALTER TABLE cloud_chat_message_user_states ADD INDEX idx_chat_message_user_state_user_chat_time (user_id, chat_id, is_deleted, `timestamp`), ALGORITHM=INPLACE, LOCK=NONE');
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;

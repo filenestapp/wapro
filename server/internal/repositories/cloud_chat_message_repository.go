@@ -470,6 +470,7 @@ func (r *cloudChatMessageRepository) UpsertBatch(ctx context.Context, tenantID, 
 	ids := make([]string, len(messages))
 	for i, message := range messages {
 		ids[i] = message.MessageID
+		message.ID = 0 // An earlier attempt that failed leaves the ID of a row that does not exist.
 	}
 	var rows []*models.CloudChatMessage
 	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id IN ?", tenantID, ids).Find(&rows).Error; err != nil {
@@ -603,58 +604,47 @@ func (r *cloudChatMessageRepository) findExistingForUpsert(ctx context.Context, 
 	return &existing, nil
 }
 
+// findExistingAfterDuplicate finds the row that refused the insert, if the message may update it. A
+// private message never reaches the row of another user. A group message may have moved to a new chat.
 func (r *cloudChatMessageRepository) findExistingAfterDuplicate(ctx context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error) {
-	if existing, err := r.findExistingForUpsert(ctx, message); err == nil {
-		return existing, nil
-	} else if err != gorm.ErrRecordNotFound {
+	existing, err := r.findExistingForUpsert(ctx, message)
+	if err != gorm.ErrRecordNotFound || !isGroupChatID(message.ChatID) {
+		return existing, err
+	}
+	existing = &models.CloudChatMessage{}
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND message_id = ? AND chat_id LIKE ?",
+		message.TenantID, message.MessageID, "%@g.us").First(existing).Error; err != nil {
 		return nil, err
 	}
-
-	queries := []func(*gorm.DB) *gorm.DB{
-		func(query *gorm.DB) *gorm.DB {
-			return query.Where("tenant_id = ? AND is_from_me = ? AND chat_id = ? AND message_id = ? AND timestamp = ?",
-				message.TenantID, message.IsFromMe, message.ChatID, message.MessageID, message.Timestamp)
-		},
-		func(query *gorm.DB) *gorm.DB {
-			return query.Where("tenant_id = ? AND chat_id = ? AND message_id = ?",
-				message.TenantID, message.ChatID, message.MessageID)
-		},
-		func(query *gorm.DB) *gorm.DB {
-			return query.Where("tenant_id = ? AND user_id = ? AND message_id = ?",
-				message.TenantID, message.UserID, message.MessageID)
-		},
-		func(query *gorm.DB) *gorm.DB {
-			return query.Where("tenant_id = ? AND message_id = ?",
-				message.TenantID, message.MessageID)
-		},
-	}
-
-	for _, buildQuery := range queries {
-		var existing models.CloudChatMessage
-		err := buildQuery(r.db.WithContext(ctx)).First(&existing).Error
-		if err == nil {
-			return &existing, nil
-		}
-		if err != gorm.ErrRecordNotFound {
-			return nil, err
-		}
-	}
-
-	return nil, gorm.ErrRecordNotFound
+	return existing, nil
 }
 
 // IsInvalidRowError reports whether MySQL refused a row for its values, so that storing the same
 // row again cannot succeed.
 func IsInvalidRowError(err error) bool {
 	var mysqlErr *mysql.MySQLError
-	if !errors.As(err, &mysqlErr) {
-		return false
-	}
-	switch mysqlErr.Number {
-	case 1264, 1366, 1406, 3140: // out of range, wrong characters, too long, invalid JSON
-		return true
-	}
-	return false
+	// Class 22 is "data exception": too long, out of range, invalid JSON. 1366 (wrong characters)
+	// has no class of its own.
+	return errors.As(err, &mysqlErr) && (string(mysqlErr.SQLState[:2]) == "22" || mysqlErr.Number == 1366)
+}
+
+// IsRowError reports whether one row of a statement can be the reason that all of them failed.
+func IsRowError(err error) bool {
+	return IsInvalidRowError(err) || isDuplicateEntryError(err)
+}
+
+// IsLockError reports whether another writer was in the way, so that the statement can be repeated.
+func IsLockError(err error) bool {
+	return IsDeadlockError(err) || isMySQLError(err, 1205)
+}
+
+func IsDeadlockError(err error) bool {
+	return isMySQLError(err, 1213)
+}
+
+func isMySQLError(err error, number uint16) bool {
+	var mysqlErr *mysql.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == number
 }
 
 func isDuplicateEntryError(err error) bool {
@@ -1009,12 +999,16 @@ func (r *cloudChatMessageRepository) ListSinceByUserID(ctx context.Context, user
 	return result, nil
 }
 
+// useChatIndex goes after SELECT. For "the last message of a chat" MySQL otherwise walks back through
+// the messages of all users by time, which takes minutes when a chat has been quiet for long.
+const useChatIndex = "/*+ SET_VAR(optimizer_switch='prefer_ordering_index=off') */"
+
 func (r *cloudChatMessageRepository) GetChatListByUserID(ctx context.Context, userID uint, limit, offset int) ([]ChatListItem, int64, error) {
 	items := []ChatListItem{}
 
 	var directItems []ChatListItem
 	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
+		SELECT `+useChatIndex+`
 			chat_id,
 			(
 				SELECT m2.body
@@ -1037,7 +1031,7 @@ func (r *cloudChatMessageRepository) GetChatListByUserID(ctx context.Context, us
 
 	var groupItems []ChatListItem
 	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
+		SELECT `+useChatIndex+`
 			s.chat_id,
 			(
 				SELECT m2.body

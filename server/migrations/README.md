@@ -121,15 +121,39 @@ different owners have stored the same external ID.
 
 ### Chat message identity
 
-`20261223_001_chat_message_owner_identity_mysql.sql` stores a group message once per tenant
-and a private one once per user, instead of once in the whole table. It changes no rows.
-Data under the baseline key always passes. On an older GORM database, a group message stored
-twice in one tenant stops the ALTER and leaves the old key in place: investigate those rows first.
+`20261223_001_chat_message_owner_identity_mysql.sql` needs MySQL 8.0.13 or later. It stores a group
+message once per tenant and a private one once per user, instead of once in the whole table. It
+changes no rows. Others can read and write while it runs. If it cannot get its short table locks
+within 60 seconds, it stops: run it again, finished steps are skipped.
 
-Server versions from before and after this change work with both schemas, so the migration can run
-first, on its own. An extension release that waits for every message to be stored (#244) needs only
-this migration to be live, not the new server. The ALTER reads the whole table and can take a while
-on a large one: run it at a quiet time, after a verified backup.
+Order of a release:
 
-To go back, restore `UNIQUE INDEX idx_chat_message_unique (message_id)` and drop
-`uq_chat_message_owner`. This is only possible until two owners have stored the same message.
+1. This migration alone, before a new server. Servers from before and after this change work with
+   both schemas, so nothing else has to change at the same time. A new server on the old schema can
+   store a group message twice if two members upload it at once, and that stops the migration later.
+2. The extension that waits for every message to be stored (#244).
+3. The new server.
+
+A database that AutoMigrate creates has no unique key on messages until this migration has run, so
+run it there before the first start of the new server too.
+
+Before it:
+
+- Verify a restorable backup, and rehearse on a copy with as many rows as production.
+- Find group messages that one tenant stored twice. Only an older GORM database can have them, and
+  they stop the migration with the old key still in place:
+
+  ```sql
+  SELECT tenant_id, message_id, COUNT(*) FROM cloud_chat_messages
+  WHERE chat_id LIKE '%@g.us' GROUP BY tenant_id, message_id HAVING COUNT(*) > 1;
+  ```
+
+  Merge each group: keep the row with the latest `data_updated_at` (on a tie the highest `id`), make
+  sure that every member has a row in `cloud_chat_message_user_states`, then delete the other rows.
+  Their `user_id` only says who uploaded them.
+
+To go back, first run the old server again and check that no `message_id` is stored twice in the
+whole table. That is only true until two owners have stored the same message. Then add
+`UNIQUE INDEX idx_chat_message_unique (message_id)` and drop `uq_chat_message_owner`,
+`idx_chat_message_message_id` and the column `owner_user_id`, in this order. The other two indexes
+can stay.

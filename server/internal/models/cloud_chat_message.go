@@ -8,7 +8,7 @@ import (
 
 // CloudChatMessage stores WhatsApp chat message data in the SaaS backend.
 // A group message is stored once per tenant, a private one once per user. The unique key for that
-// is an expression that GORM tags cannot describe: see uq_chat_message_owner in server/migrations.
+// uses a generated column that only exists in SQL: see uq_chat_message_owner in server/migrations.
 type CloudChatMessage struct {
 	BaseModel
 	TenantID        uint           `gorm:"index:idx_chat_message_tenant_chat" json:"tenantId"`

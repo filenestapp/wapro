@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-redis/redis/v8"
+	"github.com/go-sql-driver/mysql"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"gorm.io/datatypes"
@@ -261,5 +263,79 @@ func TestPushByUserUpdatesChatListsPerChat(t *testing.T) {
 	}
 	if results["a"] != "ok" || results["c"] != "ok" || results["d"] != "deleted" {
 		t.Fatalf("results %v", results)
+	}
+}
+
+type failingStoreRepo struct {
+	chatStoreRepo
+	errs          []error
+	batches, rows int
+}
+
+func (r *failingStoreRepo) UpsertBatch(context.Context, uint, uint, []*models.CloudChatMessage) error {
+	r.batches++
+	if len(r.errs) == 0 {
+		return nil
+	}
+	err := r.errs[0]
+	r.errs = r.errs[1:]
+	return err
+}
+
+func (r *failingStoreRepo) Upsert(_ context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error) {
+	r.rows++
+	if message.MessageID == "long" {
+		return nil, &mysql.MySQLError{Number: 1406, SQLState: [5]byte([]byte("22001")), Message: "Data too long: secret"}
+	}
+	return message, nil
+}
+
+func TestStoreMessagesFailures(t *testing.T) {
+	failure := func(number uint16, state string) error {
+		return &mysql.MySQLError{Number: number, SQLState: [5]byte([]byte(state)), Message: "secret"}
+	}
+	tooLong, deadlock, timeout := failure(1406, "22001"), failure(1213, "40001"), failure(1205, "HY000")
+	for name, test := range map[string]struct {
+		errs          []error
+		batches, rows int
+		short, long   string
+	}{
+		"stored":               {nil, 1, 0, "ok", "ok"},
+		"one bad message":      {[]error{tooLong}, 1, 2, "ok", chatMessageTooLong},
+		"one deadlock":         {[]error{deadlock}, 2, 0, "ok", "ok"},
+		"two deadlocks":        {[]error{deadlock, deadlock}, 2, 2, "ok", chatMessageTooLong},
+		"another writer waits": {[]error{timeout, timeout}, 2, 0, chatMessageNotStored, chatMessageNotStored},
+		"lost connection":      {[]error{errors.New("secret")}, 1, 0, chatMessageNotStored, chatMessageNotStored},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &failingStoreRepo{errs: test.errs}
+			service := &cloudChatMessageService{repo: repo}
+			results, err := service.PushByUser(t.Context(), &models.User{TenantID: 1}, []CloudChatMessageUpsert{
+				{ID: "short", ChatID: "1@c.us"}, {ID: "long", ChatID: "1@c.us"},
+			})
+			if err != nil || results["short"] != test.short || results["long"] != test.long {
+				t.Errorf("results %v, error %v", results, err)
+			}
+			if repo.batches != test.batches || repo.rows != test.rows {
+				t.Errorf("%d batches and %d rows, want %d and %d", repo.batches, repo.rows, test.batches, test.rows)
+			}
+		})
+	}
+}
+
+func TestChatMessageBatchSize(t *testing.T) {
+	records := func(count, bytes int) []*models.CloudChatMessage {
+		list := make([]*models.CloudChatMessage, count)
+		for i := range list {
+			list[i] = &models.CloudChatMessage{Body: strings.Repeat("x", bytes)}
+		}
+		return list
+	}
+	for _, test := range []struct{ count, bytes, want int }{
+		{5, 10, 5}, {200, 10, 200}, {201, 10, 200}, {200, 1 << 16, 16}, {3, 2 << 20, 1},
+	} {
+		if got := chatMessageBatchSize(records(test.count, test.bytes)); got != test.want {
+			t.Errorf("%d messages of %d bytes: %d, want %d", test.count, test.bytes, got, test.want)
+		}
 	}
 }

@@ -3,15 +3,16 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 
 	"github.com/go-redis/redis/v8"
+	"github.com/go-sql-driver/mysql"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
@@ -160,7 +161,6 @@ type CloudChatMessageService interface {
 	MarkAsRevoked(ctx context.Context, user *models.User, messageID, chatType string) error
 
 	// Message lookup methods
-	FindByMessageIDByUser(ctx context.Context, user *models.User, messageID string) (*CloudChatMessageDTO, error)
 	GetMessagesByContactsAndDateRange(ctx context.Context, contacts []models.CloudContact, startTimestamp, endTimestamp int64) (PhoneChatMessagesResult, error)
 
 	// Redis chat list management
@@ -429,11 +429,21 @@ func (s *cloudChatMessageService) BulkUpsert(ctx context.Context, tenant *models
 	return s.storeMessages(ctx, tenant.ID, user, upserts), nil
 }
 
-// chatMessageStoreBatch limits the size of one SQL statement.
-const chatMessageStoreBatch = 200
+// Limits of one SQL statement. MySQL refuses a statement over max_allowed_packet, 4 MB on some servers.
+const (
+	chatMessageStoreBatch = 200
+	chatMessageStoreBytes = 1 << 20
+)
+
+// Results never carry the text of a database error, which can quote the message.
+const (
+	chatMessageTooLong    = "invalid payload: a value is too long"
+	chatMessageNotAllowed = "invalid payload: a value is not accepted"
+	chatMessageNotStored  = "upsert failed: try again later"
+)
 
 // storeMessages stores the messages and reports a result for each message ID: "ok", "deleted",
-// "invalid payload: ..." (sending it again cannot help) or "... failed: ..." (it may help).
+// "invalid payload: ..." (sending it again cannot help) or "upsert failed: ..." (it may help).
 func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID uint, user *models.User, upserts []CloudChatMessageUpsert) map[string]string {
 	results := make(map[string]string, len(upserts))
 	records := make([]*models.CloudChatMessage, 0, len(upserts))
@@ -441,7 +451,7 @@ func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID ui
 	for _, upsert := range upserts {
 		record, err := s.dtoToModel(upsert, tenantID, user.ID)
 		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("invalid payload: %v", err)
+			results[upsert.ID] = chatMessageNotAllowed
 			continue
 		}
 		if record.Source == "" {
@@ -456,20 +466,10 @@ func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID ui
 		records = append(records, record)
 	}
 
-	for start := 0; start < len(records); start += chatMessageStoreBatch {
-		batch := records[start:min(start+chatMessageStoreBatch, len(records))]
-		stored := batch
-		if err := s.storeBatch(ctx, tenantID, user.ID, batch); err != nil {
-			// One message can spoil the statement for all. Find it by storing them one by one.
-			stored = nil
-			for _, record := range batch {
-				if err := s.storeOne(ctx, record); err != nil {
-					results[record.MessageID] = storeFailure(err)
-					continue
-				}
-				stored = append(stored, record)
-			}
-		}
+	for len(records) > 0 {
+		size := chatMessageBatchSize(records)
+		stored := s.storeRecords(ctx, tenantID, user.ID, records[:size], results)
+		records = records[size:]
 		for _, record := range stored {
 			if record.IsDeleted {
 				results[record.MessageID] = "deleted"
@@ -482,11 +482,55 @@ func (s *cloudChatMessageService) storeMessages(ctx context.Context, tenantID ui
 	return results
 }
 
-func storeFailure(err error) string {
-	if repositories.IsInvalidRowError(err) {
-		return fmt.Sprintf("invalid payload: %v", err)
+// chatMessageBatchSize returns how many of the first records go into one statement, at least one.
+func chatMessageBatchSize(records []*models.CloudChatMessage) int {
+	bytes := 0
+	for i, record := range records {
+		bytes += len(record.Body) + len(record.Extra)
+		if i == chatMessageStoreBatch || i > 0 && bytes > chatMessageStoreBytes {
+			return i
+		}
 	}
-	return fmt.Sprintf("upsert failed: %v", err)
+	return len(records)
+}
+
+// storeRecords stores the records and returns the stored ones. The others get their result here.
+func (s *cloudChatMessageService) storeRecords(ctx context.Context, tenantID, userID uint, records []*models.CloudChatMessage, results map[string]string) []*models.CloudChatMessage {
+	err := s.storeBatch(ctx, tenantID, userID, records)
+	if repositories.IsLockError(err) {
+		err = s.storeBatch(ctx, tenantID, userID, records)
+	}
+	if err == nil {
+		return records
+	}
+
+	// One message can spoil the statement for all. Find it by storing them one by one. Any other
+	// error would only come back for each of them.
+	var stored []*models.CloudChatMessage
+	oneByOne := repositories.IsRowError(err) || repositories.IsDeadlockError(err)
+	for _, record := range records {
+		if oneByOne {
+			err = s.storeOne(ctx, record)
+			if err == nil {
+				stored = append(stored, record)
+				continue
+			}
+			oneByOne = repositories.IsRowError(err) || repositories.IsDeadlockError(err)
+		}
+		results[record.MessageID] = storeFailure(err)
+	}
+	return stored
+}
+
+func storeFailure(err error) string {
+	var mysqlErr *mysql.MySQLError
+	switch {
+	case errors.As(err, &mysqlErr) && mysqlErr.Number == 1406:
+		return chatMessageTooLong
+	case repositories.IsInvalidRowError(err):
+		return chatMessageNotAllowed
+	}
+	return chatMessageNotStored
 }
 
 func (s *cloudChatMessageService) storeBatch(ctx context.Context, tenantID, userID uint, records []*models.CloudChatMessage) error {
@@ -566,6 +610,12 @@ func (s *cloudChatMessageService) dtoToModel(dto CloudChatMessageDTO, tenantID, 
 		return nil, fmt.Errorf("failed to marshal extra: %w", err)
 	}
 
+	// Other spellings of the group suffix would be a private chat here and a group in SQL.
+	chatID := dto.ChatID
+	if at := strings.LastIndexByte(chatID, '@'); at >= 0 && strings.EqualFold(chatID[at:], "@g.us") {
+		chatID = chatID[:at] + "@g.us"
+	}
+
 	updatedAt := dto.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
@@ -580,7 +630,7 @@ func (s *cloudChatMessageService) dtoToModel(dto CloudChatMessageDTO, tenantID, 
 		TenantID:        tenantID,
 		UserID:          userID,
 		MessageID:       dto.ID,
-		ChatID:          dto.ChatID,
+		ChatID:          chatID,
 		From:            dto.From,
 		To:              dto.To,
 		Body:            dto.Body,
@@ -1134,24 +1184,6 @@ func (s *cloudChatMessageService) UpdateAckStatus(ctx context.Context, user *mod
 // MarkAsRevoked marks a message as revoked (changes type to "revoked")
 func (s *cloudChatMessageService) MarkAsRevoked(ctx context.Context, user *models.User, messageID, chatType string) error {
 	return s.repo.MarkAsRevoked(ctx, user.ID, messageID, chatType)
-}
-
-// FindByMessageIDByUser finds a message by ID for a specific user
-func (s *cloudChatMessageService) FindByMessageIDByUser(ctx context.Context, user *models.User, messageID string) (*CloudChatMessageDTO, error) {
-	if messageID == "" {
-		return nil, fmt.Errorf("message ID is required")
-	}
-
-	message, err := s.repo.FindByUserIDAndMessageID(ctx, user.ID, messageID)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, nil // Return nil if not found
-		}
-		return nil, fmt.Errorf("failed to find message: %w", err)
-	}
-
-	dto := s.modelToDTO(message)
-	return &dto, nil
 }
 
 func (s *cloudChatMessageService) GetMessagesByContactsAndDateRange(ctx context.Context, contacts []models.CloudContact, startTimestamp, endTimestamp int64) (PhoneChatMessagesResult, error) {

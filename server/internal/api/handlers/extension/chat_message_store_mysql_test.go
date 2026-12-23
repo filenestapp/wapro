@@ -139,6 +139,128 @@ func TestChatMessageOwnerMigrationKeepsKeyOnDuplicatesMySQL(t *testing.T) {
 	}
 }
 
+// The migration can stop between its statements. Running it again finishes it.
+func TestChatMessageOwnerMigrationResumesMySQL(t *testing.T) {
+	sql, err := os.ReadFile("../../../../migrations/20261223_001_chat_message_owner_identity_mysql.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := strings.SplitAfter(string(sql), "DEALLOCATE PREPARE stmt;")
+	for done := 1; done <= 2; done++ {
+		db := chatMessageTestDB(t)
+		if err := db.Connection(func(db *gorm.DB) error { return db.Exec(strings.Join(steps[:done], "")).Error }); err != nil {
+			t.Fatal(err)
+		}
+		if err := migrateChatMessages(t, db); err != nil {
+			t.Fatalf("after %d steps: %v", done, err)
+		}
+		indexes := "information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND SEQ_IN_INDEX = 1 AND INDEX_NAME IN ('uq_chat_message_owner', 'idx_chat_message_message_id', 'idx_chat_message_user_chat_time', 'idx_chat_message_user_state_user_chat_time')"
+		if n := countRows(t, db, indexes); n != 4 {
+			t.Errorf("after %d steps: %d of 4 indexes", done, n)
+		}
+	}
+}
+
+// Looking up the last message of a chat must not read all messages of the user.
+func TestChatListUsesIndexesMySQL(t *testing.T) {
+	db := chatMessageTestDB(t)
+	if err := migrateChatMessages(t, db); err != nil {
+		t.Fatal(err)
+	}
+	var messages []string
+	for i := range 300 {
+		messages = append(messages, chatMessage(fmt.Sprintf("p%d", i), fmt.Sprintf("%d@c.us", i%30), "x"),
+			chatMessage(fmt.Sprintf("g%d", i), fmt.Sprintf("%d@g.us", i%30), "x"))
+	}
+	for user := range uint(4) {
+		pushChatMessages(t, db, user+1, user+1, messages...)
+	}
+	if err := db.Exec("ANALYZE TABLE cloud_chat_messages, cloud_chat_message_user_states").Error; err != nil {
+		t.Fatal(err)
+	}
+	// The statements that the repository really sends.
+	var queries []string
+	if err := db.Callback().Row().After("gorm:row").Register("test:capture", func(tx *gorm.DB) {
+		queries = append(queries, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err := repositories.NewCloudChatMessageRepository(db).GetChatListByUserID(t.Context(), 1, 100, 0)
+	if err != nil || len(items) != 60 || total != 60 || len(queries) != 2 {
+		t.Fatalf("%d chats, %d queries, %v", len(items), len(queries), err)
+	}
+	for i, index := range []string{"idx_chat_message_user_chat_time", "idx_chat_message_user_state_user_chat_time"} {
+		var plan []struct {
+			Table string
+			Key   string
+		}
+		if err := db.Raw("EXPLAIN " + queries[i]).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range plan {
+			if (step.Table == "m2" && i == 0 || step.Table == "s2") && step.Key != index {
+				t.Errorf("%s uses %q, want %s", step.Table, step.Key, index)
+			}
+		}
+	}
+}
+
+func TestChatMessageUnchangedNotWrittenMySQL(t *testing.T) {
+	db := chatMessageTestDB(t)
+	if err := migrateChatMessages(t, db); err != nil {
+		t.Fatal(err)
+	}
+	old := "updated_at = '2020-01-01' AND data_updated_at = '2020-01-01'"
+	batch := []string{chatMessage("p1", "a@c.us", "hello"), chatMessage("g1", "x@g.us", "hello")}
+	pushChatMessages(t, db, 1, 1, batch...)
+	if err := db.Exec("UPDATE cloud_chat_messages SET updated_at = '2020-01-01', data_updated_at = '2020-01-01'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, results := pushChatMessages(t, db, 1, 1, batch...); results["p1"] != "ok" || results["g1"] != "ok" {
+		t.Errorf("results %v", results)
+	}
+	if n := countRows(t, db, "cloud_chat_messages WHERE "+old); n != 2 {
+		t.Errorf("%d of 2 unchanged messages left alone", n)
+	}
+	pushChatMessages(t, db, 1, 1, chatMessage("p1", "a@c.us", "edited"), batch[1])
+	if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'g1' AND "+old); n != 1 {
+		t.Error("an edit of another message wrote this one")
+	}
+	if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'p1' AND body = 'edited' AND NOT ("+old+")"); n != 1 {
+		t.Error("the edit was not written")
+	}
+}
+
+// A private message never reaches the row of another user, whatever the schema or the spelling.
+func TestChatMessageOtherUserMySQL(t *testing.T) {
+	for _, migrated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("migrated=%v", migrated), func(t *testing.T) {
+			db := chatMessageTestDB(t)
+			if migrated {
+				if err := migrateChatMessages(t, db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pushChatMessages(t, db, 1, 1, chatMessage("p1", "a@c.us", "mine"), chatMessage("g1", "x@G.US", "group"))
+			_, results := pushChatMessages(t, db, 1, 2, chatMessage("p1", "a@c.us", "other"), chatMessage("g1", "x@g.us", "group"))
+			want := "upsert failed: try again later" // The old key has room for one owner.
+			if migrated {
+				want = "ok"
+			}
+			if results["p1"] != want || results["g1"] != "ok" {
+				t.Errorf("results %v", results)
+			}
+			pushChatMessages(t, db, 1, 2, chatMessage("p1", "a@G.US", "other"))
+			if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'p1' AND user_id = 1 AND body = 'mine' AND chat_id = 'a@c.us'"); n != 1 {
+				t.Error("another user changed a private message")
+			}
+			if n := countRows(t, db, "cloud_chat_messages WHERE message_id = 'g1' AND BINARY chat_id = 'x@g.us'"); n != 1 {
+				t.Errorf("%d rows for one group message", n)
+			}
+		})
+	}
+}
+
 // The server can be deployed before or after the migration.
 func TestChatMessagePushMySQL(t *testing.T) {
 	for _, migrated := range []bool{false, true} {
@@ -181,7 +303,8 @@ func TestChatMessagePushMySQL(t *testing.T) {
 			}
 
 			// Messages that cannot be stored fail alone, before and inside the database.
-			expect(map[string]string{"ok1": "ok", "#1": "invalid payload", "bad": "invalid payload", "long": "invalid payload"}, 1, 1,
+			expect(map[string]string{"ok1": "ok", "#1": "invalid payload: missing message id",
+				"bad": "invalid payload: a field has the wrong type", "long": "invalid payload: a value is too long"}, 1, 1,
 				chatMessage("ok1", "a@c.us", "x"), chatMessage("", "a@c.us", "no ID"), `{"id":"bad","chatId":7}`,
 				chatMessage("long", "a@c.us", strings.Repeat("x", 70000)))
 			if body(1, 1, "ok1") != "x" {
