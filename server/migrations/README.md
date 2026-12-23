@@ -172,16 +172,57 @@ To go back:
 `20261223_002_chat_message_body_mediumtext_mysql.sql` changes `cloud_chat_messages.body` from `TEXT` to
 `MEDIUMTEXT`, so that messages over 65,535 bytes can be stored. It changes no content.
 
-MySQL copies the whole table for this. Others can read meanwhile, but every write to the table waits
-until the copy is done, and such requests can time out. So:
+MySQL copies the whole table for this. Others can read during the copy, but every write to the table
+waits until it is done, and such requests can time out. At the start and at the end the file also waits
+for a short exclusive lock. While it waits at the end, new reads queue behind it as well. If that wait
+takes more than 60 seconds, for instance because of an open transaction that has read the table, MySQL
+discards the whole copy and the old table stays. Run the file again then.
+
+Run it in a maintenance window. Before it:
 
 - Verify a restorable backup, and rehearse on a copy with as many rows as production. Note how long it
-  takes and that the disk has room for a second copy of the table.
-- Run it at a quiet time, when a pause in storing chat messages of that length is acceptable.
-- If it cannot get its table lock within 60 seconds, it stops without a change: run it again.
+  takes.
+- Check that the data disk has room for a second copy of the table with its indexes, and for the binary
+  log if there is one.
+- Expect replicas to fall behind: each starts its own copy only when the one on the primary is done.
+- Look for long transactions with `SELECT * FROM information_schema.INNODB_TRX`, and stop the jobs that
+  read or write chat messages.
+
+Run this file alone and only once at a time. Without `--dir` the runner applies every pending file, so
+put a copy of this one into an empty directory. The ledger knows a file by its name and content, so it
+counts as applied afterwards:
+
+```bash
+dir="$(mktemp -d)"
+cp server/migrations/20261223_002_chat_message_body_mediumtext_mysql.sql "$dir"
+server/scripts/run-migrations.sh --env-file server/.env --dir "$dir" --dry-run
+server/scripts/run-migrations.sh --env-file server/.env --dir "$dir"
+```
+
+Losing the connection, or killing the client, does not stop the copy on the server. Look for the `ALTER`
+in `SHOW FULL PROCESSLIST` before starting it again, and end it with `KILL <id>` if it has to stop. If it
+finished without the client, run the file again: it changes nothing and is recorded.
 
 It does not depend on a server version. Until it has run, the server refuses a longer message alone and
 stores the others. Afterwards a manual full sync stores the messages that were refused before.
 
-To go back, change the column to `TEXT` again, which also copies the table. MySQL refuses that while a
-longer message is stored. Then delete the row of this file from `schema_migrations`.
+To go back, first look for messages that no longer fit, and decide what happens to them:
+
+```sql
+SELECT id, LENGTH(body) FROM cloud_chat_messages WHERE LENGTH(body) > 65535;
+```
+
+Then change the column, which copies the table again. In strict mode MySQL refuses while a longer
+message is stored. Without it, MySQL cuts the message off with only a warning, so set the mode in the
+same session. Use the character set and collation that `SHOW FULL COLUMNS FROM cloud_chat_messages`
+gives for `body`, for example:
+
+```sql
+SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',STRICT_ALL_TABLES');
+SET SESSION lock_wait_timeout = 60;
+ALTER TABLE cloud_chat_messages
+  MODIFY COLUMN body TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL,
+  ALGORITHM=COPY, LOCK=SHARED;
+```
+
+At last delete the row of this file from `schema_migrations`.
