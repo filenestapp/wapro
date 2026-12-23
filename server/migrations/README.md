@@ -118,3 +118,54 @@ uniqueness to the owner tuple in one ALTER and preserves the baseline lookup ind
 Run it on existing GORM databases as well as SQL baseline installations. AutoMigrate
 alone cannot remove the old unique index. Do not restore global uniqueness after
 different owners have stored the same external ID.
+
+### Chat message identity
+
+`20261223_001_chat_message_owner_identity_mysql.sql` needs MySQL 8.0.13 or later. The chat
+list needs 8.0.21 or later to be fast: older versions ignore its optimizer hint. The file stores a group
+message once per tenant and a private one once per user, instead of once in the whole table. It
+changes no rows. Others can read and write while it runs. If it cannot get its short table locks
+within 60 seconds, it stops: run it again, finished steps are skipped.
+
+Order of a release:
+
+1. This migration alone. The older server works with the new schema, so nothing else has to change at
+   the same time. The new server must not come first: on the old key it refuses a private message
+   that another user has stored, and on the key of an older GORM database it can store a group
+   message twice, which stops this migration later.
+2. The extension that waits for every message to be stored (#244). It meets the older server for a
+   while. That server answers `upsert failed: Error 1406 ...` for a message that is too long, and
+   refuses a whole batch with status 400 for one message without an ID or with a wrong field type.
+   The extension must therefore skip a message that can never be stored, and send the messages of a
+   refused batch one by one.
+3. The new server.
+
+A database that AutoMigrate creates has no unique key on messages until this migration has run, so
+run it there before the first start of the new server too.
+
+Before it:
+
+- Verify a restorable backup, and rehearse on a copy with as many rows as production.
+- Find group messages that one tenant stored twice. Only an older GORM database can have them, and
+  they stop the migration with the old key still in place:
+
+  ```sql
+  SELECT tenant_id, message_id, COUNT(*) FROM cloud_chat_messages
+  WHERE chat_id LIKE _utf8mb4'%@g.us' COLLATE utf8mb4_bin
+  GROUP BY tenant_id, message_id HAVING COUNT(*) > 1;
+  ```
+
+  Merge each group: keep the row with the latest `data_updated_at` (on a tie the highest `id`), make
+  sure that every member has a row in `cloud_chat_message_user_states`, then delete the other rows.
+  Their `user_id` only says who uploaded them.
+
+To go back:
+
+1. Run the older server again.
+2. Check that the old key still fits. For the SQL baseline that is `(message_id)`: no `message_id` may
+   be stored twice in the whole table, which is only true until two owners have stored the same
+   message. For an older GORM database it was `(tenant_id, user_id, message_id)`: check it the same way.
+3. Add the old key again as `UNIQUE INDEX idx_chat_message_unique`.
+4. Drop `uq_chat_message_owner`, `idx_chat_message_message_id` and then the column `owner_user_id`.
+   The other two indexes can stay.
+5. Delete the row of this file from `schema_migrations`. Otherwise a later run skips it.

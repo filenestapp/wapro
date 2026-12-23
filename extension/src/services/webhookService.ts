@@ -111,7 +111,7 @@ class WebhookService {
         throw new APIError('error.auth.missingToken', 401, 401, undefined, !suppressErrorToast);
       }
 
-      debugLogger.log('WebhookService: Using apiClient for relative path', { url, method });
+      debugLogger.log('WebhookService: Using apiClient for relative path', { method });
 
       try {
         // For relative paths, use apiClient which handles authentication via WebSocket/HTTP
@@ -126,7 +126,7 @@ class WebhookService {
           suppressErrorToast,
         });
 
-        debugLogger.log('WebhookService: apiClient request successful', response);
+        debugLogger.log('WebhookService: apiClient request successful', { code: response?.code });
 
         // Handle todos in response data
         // await this.processTodosFromResponse(response.data);
@@ -145,7 +145,7 @@ class WebhookService {
     }
 
     // For absolute URLs, use proxy API with credential authentication
-    debugLogger.log('WebhookService: Calling webhook via proxy', { url, method, hasCredential: !!credentialId });
+    debugLogger.log('WebhookService: Calling webhook via proxy', { method, hasCredential: !!credentialId });
 
     try {
       // Prepare proxy request headers
@@ -158,7 +158,7 @@ class WebhookService {
       let credentialAuth: any = null;
       if (credentialId) {
         try {
-          debugLogger.log('WebhookService: Getting credential auth for proxy', credentialId);
+          debugLogger.log('WebhookService: Getting credential auth for proxy');
           credentialAuth = await credentialService.getCredentialAuth(credentialId);
 
           // Apply authentication to proxy request headers
@@ -198,7 +198,6 @@ class WebhookService {
       }
 
       debugLogger.log('WebhookService: Making proxied request via apiClient', {
-        url,
         method,
         hasBody: !!proxyRequestBody.body,
         hasAuth: !!(proxyHeaders['Authorization'] || credentialAuth),
@@ -212,7 +211,7 @@ class WebhookService {
         suppressErrorToast,
       });
 
-      debugLogger.log('WebhookService: Proxy request successful', proxyResponse);
+      debugLogger.log('WebhookService: Proxy request successful', { code: proxyResponse?.code });
 
       // Handle todos in response data
       // await this.processTodosFromResponse(proxyResponse.data);

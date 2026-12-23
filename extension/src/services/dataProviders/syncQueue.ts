@@ -43,7 +43,6 @@ class SyncQueueManager {
     };
 
     // 保存到数据库并获取生成的 ID
-    debugLogger.log('add to queue', queueItem, payload);
     try {
       await this.saveQueueToDatabase(queueItem, payload);
       this.queue.push(queueItem);
