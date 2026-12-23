@@ -257,12 +257,53 @@ func TestPushByUserUpdatesChatListsPerChat(t *testing.T) {
 		{ID: "c", ChatID: "2@g.us", Timestamp: 30}, {ID: "d", ChatID: "1@c.us", Deleted: true},
 	})
 	slices.Sort(cache.calls)
-	want := []string{"add cl:42:1@c.us a@10 b@20", "add cl:g:2@g.us c@30", "remove cl:42:1@c.us[d]"}
+	want := []string{"add cl:42:1@c.us a@10 b@20", "add cl:42:2@g.us c@30", "remove cl:42:1@c.us[d]"}
 	if err != nil || !slices.Equal(cache.calls, want) {
 		t.Fatalf("commands %q, error %v", cache.calls, err)
 	}
 	if results["a"] != "ok" || results["c"] != "ok" || results["d"] != "deleted" {
 		t.Fatalf("results %v", results)
+	}
+}
+
+// Each member of a group has an own list, so that one member's deletion leaves the others alone.
+func TestGroupChatListsBelongToOneUser(t *testing.T) {
+	cache := &chatStoreRedis{}
+	service := &cloudChatMessageService{repo: chatStoreRepo{}, redis: cache}
+	for _, push := range []struct {
+		user, tenant uint
+		deleted      bool
+	}{{user: 42, tenant: 1}, {user: 43, tenant: 1}, {user: 44, tenant: 2}, {user: 42, tenant: 1, deleted: true}} {
+		user := &models.User{BaseModel: models.BaseModel{ID: push.user}, TenantID: push.tenant}
+		if _, err := service.PushByUser(t.Context(), user, []CloudChatMessageUpsert{
+			{ID: "a", ChatID: "2@g.us", Timestamp: 10, Deleted: push.deleted},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"add cl:42:2@g.us a@10", "add cl:43:2@g.us a@10", "add cl:44:2@g.us a@10", "remove cl:42:2@g.us[a]"}
+	if !slices.Equal(cache.calls, want) {
+		t.Fatalf("commands %q", cache.calls)
+	}
+}
+
+type tenantChatRepo struct {
+	repositories.CloudChatMessageRepository
+}
+
+func (tenantChatRepo) FindByChatIDAndTimestampRange(_ context.Context, tenantID uint, chatID string, start, end int64, limit, offset int) ([]*models.CloudChatMessage, int64, error) {
+	if tenantID != 1 || chatID != "2@g.us" || start != 5 || end != 50 || limit != 10 || offset != 10 {
+		return nil, 0, errors.New("unexpected query")
+	}
+	return []*models.CloudChatMessage{{MessageID: "a", ChatID: chatID}}, 11, nil
+}
+
+// The messages of a group for a whole tenant come from the database. The cache would panic here.
+func TestGetByChatIDReadsGroupsFromDatabase(t *testing.T) {
+	service := &cloudChatMessageService{repo: tenantChatRepo{}, redis: &chatStoreRedis{}}
+	messages, total, err := service.GetByChatID(t.Context(), 1, "2@g.us", 2, 10, ChatTimestampRange{StartTimestamp: 5, EndTimestamp: 50})
+	if err != nil || total != 11 || len(messages) != 1 || messages[0].ID != "a" {
+		t.Fatalf("messages %+v, total %d, error %v", messages, total, err)
 	}
 }
 
