@@ -361,6 +361,13 @@ describe('flow execution boundary', () => {
     expect(result.code).not.toBe(0);
   });
 
+  it('a web address flow runs without the current user when the page refuses it', async () => {
+    publish(BUSINESS_KEYS_NO_PLUGINS);
+    vi.spyOn(whatsappService, 'getCurrentUser').mockRejectedValue(new Error('no page'));
+    expect((await workflowService.executeWorkflow('flow-plain-webhook', { chatId: '' })).code).toBe(0);
+    expect(callWebhook).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ currentUser: null }) }));
+  });
+
   it('Business role with keys but no plugin management keeps keyed web address flows', async () => {
     publish(BUSINESS_KEYS_NO_PLUGINS);
     expect((await workflowService.executeWorkflow('flow-webhook', { chatId: '' })).code).toBe(0);

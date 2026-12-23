@@ -38,7 +38,7 @@ async function zohoHeaders(credentialId?: string): Promise<Record<string, string
   }
 }
 
-/** Sets query parameters of an address, before any #fragment. The rest of the address stays as typed. */
+/** Sets query parameters of an address, before any #fragment. Other parameters stay as typed. */
 function withQuery(url: string, query: Record<string, string>): string {
   const [address, ...fragment] = url.split('#');
   const [path, ...search] = address.split('?');

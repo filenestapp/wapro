@@ -27,6 +27,7 @@ type fakeZoho struct {
 	answers map[string]string
 	status  int
 	calls   []string
+	raw     string // the last answer, as sent
 }
 
 func (f *fakeZoho) call(t *testing.T, method, target, token, body string) (int, map[string]interface{}) {
@@ -67,6 +68,8 @@ func (f *fakeZoho) call(t *testing.T, method, target, token, body string) (int, 
 	})
 	r.GET("/zoho", h.ChatCard)
 	r.POST("/zoho", h.SyncToZoho)
+	r.GET("/zoho/deals", h.GetDealsByContact)
+	r.GET("/zoho/deals/paginated", h.GetDealsByContactWithPagination)
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if token != "" {
 		req.Header.Set("X-Zoho-Auth-Token", token)
@@ -76,6 +79,7 @@ func (f *fakeZoho) call(t *testing.T, method, target, token, body string) (int, 
 	if strings.Contains(w.Body.String(), "private detail") {
 		t.Fatalf("Zoho's own text reached the caller: %s", w.Body.String())
 	}
+	f.raw = w.Body.String()
 	var parsed map[string]interface{}
 	if err := json.Unmarshal(w.Body.Bytes(), &parsed); err != nil {
 		t.Fatalf("answer is not JSON: %s", w.Body.String())
@@ -134,8 +138,9 @@ func TestZohoOutageIsAFailure(t *testing.T) {
 	if code, body := zoho.call(t, http.MethodGet, "/zoho?contactId=6581234567%40c.us", "zoho-token", ""); code != http.StatusInternalServerError {
 		t.Fatalf("status %d: %v", code, body)
 	}
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		code, body := zoho.call(t, method, "/zoho?contactId=6581234567%40c.us&dc=mars", "zoho-token", `{"contactInfo":{}}`)
+	for _, request := range []string{"GET /zoho", "POST /zoho", "GET /zoho/deals", "GET /zoho/deals/paginated"} {
+		method, path, _ := strings.Cut(request, " ")
+		code, body := zoho.call(t, method, path+"?contactId=6581234567%40c.us&dc=mars", "zoho-token", `{"contactInfo":{}}`)
 		if code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), "Unknown Zoho region") {
 			t.Fatalf("unknown region: %d %v", code, body)
 		}
@@ -163,6 +168,9 @@ func TestZohoSyncFromChat(t *testing.T) {
 			if code != tt.status {
 				t.Fatalf("status %d: %v", code, answer)
 			}
+			if code == http.StatusConflict && !strings.Contains(tt.zoho.raw, "Tan\\nLim") {
+				t.Fatalf("the matches are not named: %s", tt.zoho.raw)
+			}
 			if last := tt.zoho.calls[len(tt.zoho.calls)-1]; tt.last != "" && last != tt.last {
 				t.Fatalf("last call = %s", last)
 			}
@@ -181,8 +189,12 @@ func TestZohoSyncKeepsTheOldBody(t *testing.T) {
 }
 
 func TestZohoCardKeepsFieldOrder(t *testing.T) {
-	got, err := json.Marshal(cardFields{{"联系人", "Ann"}, {"邮箱", "a@example.com"}, {"商机", []string{"Roof"}}})
-	if want := `{"联系人":"Ann","邮箱":"a@example.com","商机":["Roof"]}`; err != nil || string(got) != want {
-		t.Fatalf("card = %s, %v", got, err)
+	zoho := fakeZoho{answers: map[string]string{
+		"GET /crm/v8/Contacts/search":   `{"data":[{"id":"77","Last_Name":"Tan","Email":"tan@example.com"}]}`,
+		"GET /crm/v8/Contacts/77/Deals": `{"data":[{"id":"1","Deal_Name":"Roof"}]}`,
+	}}
+	zoho.call(t, http.MethodGet, "/zoho?contactId=6581234567%40c.us", "zoho-token", "")
+	if want := `{"Contact":"Tan","Email":"tan@example.com","Deals":["Roof"]}`; !strings.Contains(zoho.raw, want) {
+		t.Fatalf("card = %s", zoho.raw)
 	}
 }

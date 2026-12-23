@@ -137,25 +137,34 @@ func TestProxyAnswersBeforeThePanelGivesUp(t *testing.T) {
 	}
 }
 
-func TestProxyStopsAfterTooManyRedirects(t *testing.T) {
-	calls := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Location", "https://target.example/next")
-		w.WriteHeader(http.StatusFound)
-	}))
-	defer upstream.Close()
-	client := newSafeProxyHTTPClient()
-	client.Transport = redirectTo{upstream.URL}
-	gin.SetMode(gin.TestMode)
-	h := &ProxyHandler{httpClient: client}
-	r := gin.New()
-	r.POST("/api/proxy", h.ProxyRequest)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/proxy",
-		strings.NewReader(`{"url":"https://93.184.216.34/hook","method":"GET"}`)))
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "too many redirects") || calls != maxProxyRedirects {
-		t.Fatalf("calls = %d, answer = %d %s", calls, w.Code, w.Body.String())
+func TestProxyLimitsRedirects(t *testing.T) {
+	for _, tt := range []struct {
+		location, want string
+		calls          int
+	}{
+		{"https://93.184.216.34/next", "too many redirects", maxProxyRedirects},
+		{"http://169.254.169.254/latest", "", 1},
+		{"http://127.0.0.1/admin", "", 1},
+	} {
+		calls := 0
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.Header().Set("Location", tt.location)
+			w.WriteHeader(http.StatusFound)
+		}))
+		client := newSafeProxyHTTPClient()
+		client.Transport = redirectTo{upstream.URL}
+		gin.SetMode(gin.TestMode)
+		h := &ProxyHandler{httpClient: client}
+		r := gin.New()
+		r.POST("/api/proxy", h.ProxyRequest)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/proxy",
+			strings.NewReader(`{"url":"https://93.184.216.34/hook","method":"GET"}`)))
+		upstream.Close()
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), tt.want) || calls != tt.calls {
+			t.Fatalf("%s: calls = %d, answer = %d %s", tt.location, calls, w.Code, w.Body.String())
+		}
 	}
 }
 
