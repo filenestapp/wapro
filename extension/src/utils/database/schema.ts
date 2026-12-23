@@ -143,7 +143,7 @@ const versionPatches: Record<number, StoreSchema> = {
     chatUploads: '[account+chatId], account, chatId',
   },
   37: {
-    chatMedia: '[account+messageId], [account+tries]',
+    chatMedia: '[account+messageId], [account+retryAt]',
   },
 };
 
@@ -179,8 +179,10 @@ export interface DbChatMedia {
   messageId: string;
   /** The uploaded file. */
   link?: string;
-  /** How often fetching the file failed. Only set while there is no link. */
-  tries?: number;
+  /** How often fetching the file failed. */
+  failures?: number;
+  /** When to fetch the file. Only set while there is no link. */
+  retryAt?: number;
 }
 
 const applyDatabaseSchema = (db: WAProDatabase) => {

@@ -429,7 +429,7 @@ export class EventListener {
         // Uploads the file of a media message and returns the message with the link as its body.
         case 'GET_MESSAGE_WITH_MEDIA': {
           const mediaMessage = await this.WAPro.getMessageById(payload.messageId, false);
-          response = mediaMessage && await MessageService.getInstance().setWAPro(this.WAPro).parseMessage(mediaMessage, false, true);
+          response = mediaMessage && await MessageService.getInstance().setWAPro(this.WAPro).parseMessage(mediaMessage, false, true, payload.session);
           break;
         }
 

@@ -837,7 +837,7 @@ describe('media files', () => {
   };
   const photo = (id: string) => ({ id, isMedia: true, body: `https://files/${id}` });
   const bodies = () => mocks.apiRequest.mock.calls.map(([, options]) => options.body.messages.map((item: any) => item.body));
-  const pending = async () => (await db.chatMedia.toArray()).filter(row => !row.link).map(({ messageId, tries }) => ({ messageId, tries }));
+  const pending = async () => (await db.chatMedia.toArray()).filter(row => !row.link).map(({ messageId, failures = 0 }) => ({ messageId, failures }));
   const isIdle = () => vi.waitFor(() => expect((chatListSyncManager as any).uploadingMedia).toBe(false));
 
   it('follow after the text of all chats, three at a time, and are fetched once', async () => {
@@ -877,18 +877,48 @@ describe('media files', () => {
     expect(fetchMedia).not.toHaveBeenCalled();
   });
 
-  it('are tried again without the text, and given up after three runs', async () => {
+  it('are tried again without the text, and wait longer the more often that fails', async () => {
     addChat('a@c.us', 2);
     // Without the file, WhatsApp's answer has the caption as body.
     const fetchMedia = vi.fn((id: string) => (id.endsWith('#2') ? photo(id) : { id, isMedia: true, body: 'hi' }));
     photos(fetchMedia);
-    for (const left of [[{ messageId: 'a@c.us#1', tries: 1 }], [{ messageId: 'a@c.us#1', tries: 2 }], []]) {
+    const now = vi.spyOn(Date, 'now');
+    let time = 1_800_000_000_000;
+    const runAfter = async (hours: number) => {
+      now.mockReturnValue(time += hours * 3_600_000 + 1);
       await chatListSyncManager.syncAll();
       await isIdle();
-      expect(await pending()).toEqual(left);
+    };
+    for (const failures of [1, 2, 3]) {
+      await runAfter(0);
+      expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures }]);
     }
     expect(fetchMedia).toHaveBeenCalledTimes(4);
     expect(bodies()).toEqual([['hi', 'hi'], ['https://files/a@c.us#2']]);
+
+    fetchMedia.mockClear();
+    await runAfter(0.9);
+    expect(fetchMedia).not.toHaveBeenCalled();
+    await runAfter(0.1);
+    expect(fetchMedia).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 10; i++) await runAfter(7 * 24); // never more than a week
+    expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 14 }]);
+
+    fetchMedia.mockImplementation(photo);
+    await runAfter(7 * 24);
+    expect(await pending()).toEqual([]);
+    expect(bodies().at(-1)).toEqual(['https://files/a@c.us#1']);
+    now.mockRestore();
+  });
+
+  it('are not mistaken for uploaded when the caption is a link', async () => {
+    addChat('a@c.us', 1);
+    const caption = 'https://example.com';
+    photos(id => ({ id, isMedia: true, body: caption, caption }));
+    await chatListSyncManager.noteMessage('a@c.us', { ...message('a@c.us', 1), isMedia: true, body: caption, caption });
+    await chatListSyncManager.syncAll();
+    await isIdle();
+    expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 1 }]);
   });
 
   it('stay noted, for their account only, when the server or the user stops the upload', async () => {
@@ -897,7 +927,7 @@ describe('media files', () => {
     mocks.apiRequest.mockImplementationOnce(storeAll).mockRejectedValueOnce(new Error('503'));
     await chatListSyncManager.syncAll();
     await isIdle();
-    expect(await pending()).toEqual([{ messageId: 'a@c.us#1', tries: 0 }]);
+    expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 0 }]);
 
     mocks.cloudSyncOn = false;
     await chatListSyncManager.syncAll();

@@ -8,6 +8,7 @@ import { isCloudSyncRefusal } from '../billingService';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
+import { mediaSession } from '../mediaService';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
 
@@ -18,8 +19,9 @@ const MAX_PARALLEL_UPLOADS = 4; // chats
 const MAX_PARALLEL_CHATS = 3; // of a run over all chats, so that a place is left for the user
 const MAX_CHAT_READS = 4;
 const MAX_MEDIA_UPLOADS = 3;
-const MAX_MEDIA_TRIES = 3; // one per run
 const HOUR_MS = 60 * 60_000;
+const MAX_WAIT_HOURS = 6;
+const MAX_MEDIA_WAIT_HOURS = 7 * 24; // a file that WhatsApp no longer has never comes back
 const MAX_REFUSED_NOTED = 1000;
 
 export interface UploadResult {
@@ -54,9 +56,9 @@ export interface UploadInfo {
 /** WhatsApp cannot read this chat. The connection and the server are not the problem. */
 class ChatFailure extends Error {}
 
-const withFailure = <T extends { failures?: number; retryAt?: number }>(state: T): T => {
+const withFailure = <T extends { failures?: number; retryAt?: number }>(state: T, maxWaitHours = MAX_WAIT_HOURS): T => {
   const failures = (state.failures ?? 0) + 1;
-  const wait = failures < 3 ? 0 : Math.min(2 ** (failures - 3), 6) * HOUR_MS;
+  const wait = failures < 3 ? 0 : Math.min(2 ** (failures - 3), maxWaitHours) * HOUR_MS;
   return { ...state, failures, retryAt: Date.now() + wait };
 };
 
@@ -68,9 +70,12 @@ const currentAccount = (): string => `${authService.getState().userAuth?.tenant?
 /** The server will give the same answer again. */
 const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' && /^invalid payload\b/.test(result);
 
-/** The body of a media message is the link to its uploaded file. WhatsApp's own body is a thumbnail. */
+/**
+ * The body of a media message is the link to its uploaded file. Without the file it is WhatsApp's
+ * thumbnail or the caption, which can be a link itself.
+ */
 const mediaLink = (message: ChatMessage | null | undefined): string | undefined =>
-  (message?.isMedia && /^https?:\/\//.test(message.body ?? '') ? message.body : undefined);
+  (message?.isMedia && message.body !== message.caption && /^https?:\/\//.test(message.body ?? '') ? message.body : undefined);
 
 /** Waits for the promise, but no longer than until the signal aborts. */
 const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Promise<void> => {
@@ -250,13 +255,13 @@ class ChatListSyncManager {
     await database.transaction('rw', database.chatMedia, async () => {
       const rows = await database.chatMedia.bulkGet(ids.map(id => [account, id]));
       await database.chatMedia.bulkPut(ids.filter((_id, index) => !rows[index])
-        .map(messageId => ({ account, messageId, tries: 0 })));
+        .map(messageId => ({ account, messageId, retryAt: 0 })));
     });
   }
 
   /**
    * Fetches the noted media files, a few at a time, and uploads each message again with its link.
-   * A file that cannot be fetched is tried again in the next run, and given up after three runs.
+   * A file that cannot be fetched stays noted. The more often that happens, the longer it waits.
    */
   private async uploadPendingMedia(): Promise<void> {
     // During a run over all chats the text goes first. The run starts the media at its end.
@@ -266,21 +271,18 @@ class ChatListSyncManager {
       const sameAccount = this.watchAccount();
       const { chatMedia } = getCurrentDatabase();
       const account = currentAccount();
-      const tried = new Set<string>();
+      const start = Date.now(); // A file that fails in this run gets a later retryAt.
       while (await this.canUploadMessages() && sameAccount()) {
-        const pending = await chatMedia.where('[account+tries]').between([account, 0], [account, MAX_MEDIA_TRIES])
-          .filter(row => !tried.has(row.messageId)).limit(MAX_MEDIA_UPLOADS).toArray();
+        const pending = await chatMedia.where('[account+retryAt]').between([account, 0], [account, start])
+          .limit(MAX_MEDIA_UPLOADS).toArray();
         if (pending.length === 0) return;
         const messages = await Promise.all(pending.map(({ messageId }) => this.fetchMediaMessage(messageId)));
         const linked = messages.filter(message => message !== null);
         if (linked.length > 0 && !(await this.syncChatMessages(linked, sameAccount))) return;
         if (!sameAccount()) return;
-        for (const [index, { messageId, tries = 0 }] of pending.entries()) {
-          tried.add(messageId);
+        for (const [index, row] of pending.entries()) {
           const link = mediaLink(messages[index]);
-          if (link) await chatMedia.put({ account, messageId, link });
-          else if (tries + 1 < MAX_MEDIA_TRIES) await chatMedia.put({ account, messageId, tries: tries + 1 });
-          else await chatMedia.delete([account, messageId]);
+          await chatMedia.put(link ? { account, messageId: row.messageId, link } : withFailure(row, MAX_MEDIA_WAIT_HOURS));
         }
       }
     } catch (error) {
@@ -293,7 +295,7 @@ class ChatListSyncManager {
   /** The message with the link to its uploaded file as body, or null if that did not work. */
   private async fetchMediaMessage(messageId: string): Promise<ChatMessage | null> {
     try {
-      const message: ChatMessage | null = await whatsappService.request('GET_MESSAGE_WITH_MEDIA', { messageId });
+      const message: ChatMessage | null = await whatsappService.request('GET_MESSAGE_WITH_MEDIA', { messageId, session: mediaSession() });
       return message?.id === messageId && mediaLink(message) ? message : null;
     } catch (error) {
       debugLogger.warn('Failed to fetch chat media:', error);

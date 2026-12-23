@@ -17,7 +17,7 @@ import { todoService } from './todoService';
 import { contactService } from './contactService';
 import { apiClient, APIError } from './apiClient';
 import { websocketService } from './websocketService';
-import { MediaFile, mediaService, storeMediaInLibrary } from './mediaService';
+import { MediaFile, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 import knowledgeTranslationService from './knowledgeTranslationService';
 import { hybridDataProvider } from './dataProvider';
@@ -1731,6 +1731,11 @@ class WhatsAppService {
       }
 
       let uploadChecksum: string | undefined;
+      const metadata: Partial<uploadMetadata> = endpoint === '/upload' && body instanceof FormData
+        ? JSON.parse((body.get('metadata') as string) || '{}') : {};
+      const assertSession = () => {
+        if (metadata.session && metadata.session !== mediaSession()) throw new Error('Media session changed');
+      };
       if (endpoint === '/upload' && body instanceof FormData) {
         const file = body.get('file');
         if (file instanceof File) {
@@ -1755,6 +1760,7 @@ class WhatsAppService {
             body.set('checksum', checksum);
           }
         }
+        assertSession();
       }
 
       const translation = endpoint === '/user/ai/translator';
@@ -1776,7 +1782,6 @@ class WhatsAppService {
         const uploadReponse = response as UploadResponse;
         const fileUrl = uploadReponse.data.fileUrl;
         const fileName = uploadReponse.data.fileName || uploadReponse.data.fileKey || 'media-file';
-        const metadata = JSON.parse(body.get('metadata') as string) as uploadMetadata;
         try {
           const res = await fetch(fileUrl);
           const blob = await res.blob();
@@ -1813,6 +1818,7 @@ class WhatsAppService {
             version: 1,
             checksum,
           } as MediaFile;
+          assertSession();
           await storeMediaInLibrary(fileData);
         } catch (error) {
           debugLogger.warn('Failed to store uploaded media in library', error);
