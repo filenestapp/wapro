@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
+const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null, todos: new Map<string, any>() }));
 
 vi.mock('../../src/utils/database', () => ({
   db: {
+    todos: { get: async (id: string) => mocks.todos.get(id) },
     syncQueue: { add: vi.fn(async () => 'id'), delete: vi.fn(), update: vi.fn(), clear: vi.fn() },
   },
   dbUtils: { getSetting: vi.fn(async () => mocks.turnedOn) },
@@ -11,7 +12,7 @@ vi.mock('../../src/utils/database', () => ({
 vi.mock('../../src/services/appStartupManager', () => ({ appStartupManager: { triggerSync: vi.fn() } }));
 vi.mock('../../src/services/dataProviders/localProvider', () => ({
   localDataProvider: {
-    todos: { create: vi.fn(async (todo) => todo), delete: vi.fn() },
+    todos: { create: vi.fn(async (todo) => { mocks.todos.set(todo.id, todo); return todo; }), delete: vi.fn() },
     plugins: { delete: vi.fn() },
   },
 }));

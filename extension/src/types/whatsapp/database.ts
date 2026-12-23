@@ -193,6 +193,8 @@ export interface TodoExecutionConfig {
   customMessage?: string;
   // For workflow type
   workflowId?: string;
+  // The device that runs it, see todoDevice.ts
+  deviceId?: string;
 }
 
 export interface DbTodo {

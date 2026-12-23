@@ -1,20 +1,16 @@
-import { db, dbUtils } from '../../utils/database';
+import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
+import { plannedHere, plannedInCloud } from '../todoDevice';
 import type { ModuleSyncResult } from '../appStartupManager';
-
-// const LAST_SYNC_KEY = 'cloudTodosLastSync';
-// const SYNC_INTERVAL_MS = 5 * 60_000;
-
-
 
 type SyncPushPayload = {
   todos: Array<{
     id: string;
-    payload: Partial<DbTodo>;
+    payload: Omit<Partial<DbTodo>, 'dueDate'> & { dueDate: Date | null };
     updatedAt: string;
     version: number;
     deleted: boolean;
@@ -26,21 +22,24 @@ interface SyncResponseData {
   conflicts: Array<SyncTodoItem> | null;
 }
 
-interface SyncTodoItem {
+interface SyncTodoFields {
+  title?: string;
+  completed?: boolean;
+  dueDate?: string | null;
+  contactIds?: string[];
+  autoExecute?: boolean;
+  executed?: boolean;
+  executedAt?: string | null;
+  executionConfig?: any;
+  executionError?: string;
+  messageId?: string;
+}
+
+// The answer to a push holds the fields in `payload`, the answer to a pull holds them in the item itself.
+interface SyncTodoItem extends SyncTodoFields {
   id: string;
-  deleted: boolean;
-  payload: {
-    title?: string;
-    completed?: boolean;
-    dueDate?: Date | string | null;
-    contactIds?: string[];
-    autoExecute?: boolean;
-    executed?: boolean;
-    executedAt?: Date | string | null;
-    executionConfig?: any;
-    executionError?: string;
-    messageId?: string;
-  };
+  deleted?: boolean;
+  payload?: SyncTodoFields;
   source: string;
   updatedAt: string;
   version: number;
@@ -48,6 +47,16 @@ interface SyncTodoItem {
 
 class TodoSyncManager {
   private syncing = false;
+  /** A newer edit of this device got a version above the cloud copy and must be pushed again. */
+  private rebased = false;
+  /** The workspace this sync started in. */
+  private syncDb: ReturnType<typeof getCurrentDatabase> | null = null;
+
+  /** Stops the sync after a workspace switch, so the to-dos of one workspace never reach another. */
+  private get db() {
+    if (!this.syncDb || getCurrentDatabase() !== this.syncDb) throw new Error('The workspace changed during the to-do sync');
+    return this.syncDb;
+  }
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -94,13 +103,23 @@ class TodoSyncManager {
     if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
     try {
+      this.syncDb = getCurrentDatabase();
       const lastSyncIso = await this.getLastSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
+      // Taken before the push, so a change made during the sync belongs to the next one.
+      const started = new Date();
 
+      this.rebased = false;
       await this.pushChanges(lastSync);
       await this.pullChanges(lastSync);
+      // Each push can meet another change in the cloud. After three, the next sync tries again from the same time.
+      for (let push = 0; this.rebased; push++) {
+        if (push === 3) throw new Error('To-dos keep changing in the cloud');
+        this.rebased = false;
+        await this.pushChanges(lastSync);
+      }
 
-      await this.setLastSync(new Date().toISOString());
+      await this.setLastSync(started.toISOString());
       return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Todo sync failed:', error);
@@ -112,7 +131,7 @@ class TodoSyncManager {
 
   private async pushChanges(lastSync?: Date) {
     try {
-      const todos = await db.todos.toArray();
+      const todos = await this.db.todos.toArray();
       const dirty = todos.filter(todo => {
         if (!todo.updatedAt) return true;
         if (!lastSync) return true;
@@ -127,9 +146,16 @@ class TodoSyncManager {
           payload: {
             title: todo.title,
             completed: todo.completed ?? false,
-            // Keep as Date to satisfy Partial<DbTodo>
-            dueDate: todo.dueDate ? (todo.dueDate instanceof Date ? todo.dueDate : new Date(todo.dueDate as any)) : undefined,
+            // Null clears the date in the cloud.
+            dueDate: todo.dueDate ? new Date(todo.dueDate) : null,
             contactIds: todo.contactIds ?? [],
+            // A field this device does not know is left out, and the cloud keeps its value.
+            autoExecute: todo.autoExecute,
+            executionConfig: todo.autoExecute && todo.executionConfig ? plannedHere(todo.executionConfig, todo) : todo.executionConfig,
+            executed: todo.executed,
+            executedAt: todo.executedAt,
+            executionError: todo.executionError,
+            messageId: todo.messageId,
           },
           updatedAt: (todo.updatedAt ?? new Date()).toISOString(),
           version: todo.version || 1,
@@ -182,85 +208,74 @@ class TodoSyncManager {
   }
 
   private async applyRemoteTodo(item: SyncTodoItem) {
-    const id = item.id;
+    // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
+    await this.db.transaction('rw', this.db.todos, async () => {
+      const { id, version } = item;
+      const existing = await this.db.todos.get(id);
+      const localVersion = existing?.version ?? 0;
 
-    const existing = await db.todos.get(id);
-
-    // 使用version字段来判断，而不是updatedAt时间戳
-    const localVersion = existing?.version ?? 0;
-    const remoteVersion = item.version ?? 0;
-
-    if (localVersion > remoteVersion) {
-      // 本地版本更新，不覆盖
-      debugLogger.log('Local version is newer, skipping remote todo:', item.id, `(local: ${localVersion}, remote: ${remoteVersion})`);
-      return;
-    }
-
-    if (item.deleted) {
-      if (existing?.id != null) {
-        await db.todos.delete(existing.id);
+      if (item.deleted) {
+        if (existing && localVersion <= version) await this.db.todos.delete(id);
+        return;
       }
-      return;
-    }
 
-    if (existing && localVersion === remoteVersion) return;
+      const fields = item.payload ?? item;
+      const updatedAt = new Date(item.updatedAt);
+      const localTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+      if (existing && localVersion === version && localTime === updatedAt.getTime()) return;
 
-    const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
+      // An execution on either side counts, or an executed to-do would become due again.
+      const execution = fields.executed ? {
+        executed: true,
+        executedAt: fields.executedAt ? new Date(fields.executedAt) : undefined,
+        executionError: fields.executionError ?? '',
+      } : {
+        executed: existing?.executed ?? false,
+        executedAt: existing?.executedAt,
+        executionError: existing?.executionError ?? '',
+      };
 
-    // Extract data from payload
-    const payload = item.payload;
-
-    // Handle dueDate - can be Date, string, null, or undefined
-    let processedDueDate: Date | undefined = undefined;
-    if (payload.dueDate) {
-      if (payload.dueDate instanceof Date) {
-        processedDueDate = payload.dueDate;
-      } else if (typeof payload.dueDate === 'string') {
-        processedDueDate = new Date(payload.dueDate);
+      if (existing && (localVersion > version || localTime > updatedAt.getTime())) {
+        const rebase = localVersion <= version;
+        if (rebase) this.rebased = true;
+        if (rebase || (fields.executed && !existing.executed)) {
+          await this.store({ ...existing, ...execution, id, version: rebase ? version + 1 : localVersion });
+        }
+        return;
       }
-    }
 
-    // Handle executedAt - can be Date, string, null, or undefined
-    let processedExecutedAt: Date | undefined = undefined;
-    if (payload.executedAt) {
-      if (payload.executedAt instanceof Date) {
-        processedExecutedAt = payload.executedAt;
-      } else if (typeof payload.executedAt === 'string') {
-        processedExecutedAt = new Date(payload.executedAt);
-      }
-    }
+      await this.store({
+        ...existing,
+        id,
+        title: fields.title ?? existing?.title ?? '',
+        // The other device may not know that this one executed and completed the to-do.
+        completed: existing?.executed && !fields.executed ? existing.completed : fields.completed ?? false,
+        contactIds: fields.contactIds ?? [],
+        dueDate: fields.dueDate ? new Date(fields.dueDate) : undefined,
+        autoExecute: fields.autoExecute ?? false,
+        executionConfig: plannedInCloud(fields.executionConfig, existing),
+        messageId: fields.messageId ?? '',
+        ...execution,
+        createdAt: existing?.createdAt ?? updatedAt,
+        updatedAt,
+        version,
+      });
+    });
+  }
 
-    const record: DbTodo = {
-      id: item.id,
-      title: payload.title ?? '',
-      completed: payload.completed ?? false,
-      contactIds: payload.contactIds ?? [],
-      dueDate: processedDueDate,
-      autoExecute: payload.autoExecute ?? false,
-      executed: payload.executed ?? false,
-      executedAt: processedExecutedAt,
-      executionConfig: payload.executionConfig ?? null,
-      executionError: payload.executionError ?? '',
-      messageId: payload.messageId ?? '',
-      createdAt: remoteUpdatedAt ?? new Date(),
-      updatedAt: remoteUpdatedAt ?? new Date(),
-      version: remoteVersion,
-    };
-    if (existing) {
-      await dbUtils.updateTodo(id, record);
-    } else {
-      await dbUtils.addTodo(record);
-    }
+  /** The table hooks set the times of a new row and raise a version that does not change. The first write takes that. */
+  private async store(todo: DbTodo) {
+    await this.db.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
+    await this.db.todos.put(todo);
   }
 
   private async getLastSync(): Promise<string | null> {
-    const setting = await db.settings.get(this.storageKey);
+    const setting = await this.db.settings.get(this.storageKey);
     return setting?.value ?? null;
   }
 
   private async setLastSync(value: string) {
-    await settingService.setSetting(this.storageKey, value);
-    // await db.settings.put({ key: this.storageKey, value, updatedAt: new Date() });
+    if (this.db) await settingService.setSetting(this.storageKey, value);
   }
 }
 
