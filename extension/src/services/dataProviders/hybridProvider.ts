@@ -7,6 +7,7 @@ import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { uploadTodo } from './todoUpload';
+import { noteDeletion } from '../sync/todoSyncState';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
 /**
@@ -88,7 +89,7 @@ export class HybridDataProvider implements DataProvider {
     const id = authService.generateUniqueId('syncQueue');
     if (!this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      syncQueue.addToQueue({
+      await syncQueue.addToQueue({
         id: id,
         operation: operation,
         operationType: operationType,
@@ -106,7 +107,7 @@ export class HybridDataProvider implements DataProvider {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
       if (await isCloudSyncRefusal(error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
-      syncQueue.addToQueue({
+      await syncQueue.addToQueue({
         id: id,
         operation,
         operationType,
@@ -383,6 +384,7 @@ export class HybridDataProvider implements DataProvider {
     },
 
     delete: async (id: string) => {
+      noteDeletion(id);
       await localDataProvider.todos.delete(id);
 
       await this.syncToRemote(

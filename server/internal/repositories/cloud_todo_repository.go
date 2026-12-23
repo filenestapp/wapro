@@ -85,11 +85,17 @@ func (r *cloudTodoRepository) ListByUserID(ctx context.Context, userID uint) ([]
 }
 
 // ListByUserIDAndSince lists what was written since then, with deleted to-dos, so a device learns about a deletion.
+// Without a time it lists all to-dos that are not deleted.
 // It uses the time of the write here: data_updated_at is the time of the edit on a device, which can reach the cloud much later.
 func (r *cloudTodoRepository) ListByUserIDAndSince(ctx context.Context, userID uint, since time.Time) ([]models.CloudTodo, error) {
+	query := r.db.WithContext(ctx).Where("user_id = ?", userID)
+	if since.IsZero() {
+		query = query.Where("is_deleted = ?", false)
+	} else {
+		query = query.Where("updated_at >= ?", since)
+	}
 	var todos []models.CloudTodo
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND updated_at > ?", userID, since).
+	if err := query.
 		Order("data_updated_at DESC").
 		Find(&todos).Error; err != nil {
 		return nil, err

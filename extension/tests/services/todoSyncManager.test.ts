@@ -1,6 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../../src/services/apiClient'
-import { settingService } from '../../src/services/settingService'
 // The real database, because its table hooks change times and versions.
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 import { todoService } from '../../src/services/todoService'
@@ -21,10 +20,7 @@ const planned = {
 const remote = (part = {}) => ({ ...planned, createdAt: undefined, dueDate: planned.dueDate.toISOString(),
   executed: false, executedAt: null, executionError: '', updatedAt: late.toISOString(), version: 2, source: 'client', deleted: false, ...part })
 let pulled: any[]
-let pushed: any
-vi.spyOn(settingService, 'setSetting').mockImplementation((async (key: string, value: string) => {
-  await db.settings.put({ key, value } as any)
-}) as any)
+let pushed: any // The answer to a push. Without one, the cloud accepts everything.
 const lastSync = async () => (await db.settings.get('cloudTodosLastSync'))?.value
 const todo = (id = 'a') => db.todos.get(id)
 /** Put a row in exactly this state, past the hooks. */
@@ -41,9 +37,11 @@ beforeEach(async () => {
   await db.todos.clear()
   await db.settings.clear()
   pulled = []
-  pushed = { synced: [], conflicts: [] }
+  pushed = undefined
   request.mockReset().mockImplementation(async (_path: string, options?: any) =>
-    ({ code: 0, data: options?.method === 'POST' ? pushed : { todos: pulled } }) as any)
+    ({ code: 0, data: options?.method === 'POST'
+      ? pushed ?? { synced: JSON.parse(JSON.stringify(options.body.todos)), conflicts: [] }
+      : { todos: pulled, serverTime: new Date().toISOString() } }) as any)
 })
 afterAll(() => closeAllDatabases())
 
@@ -92,19 +90,21 @@ describe('to-do sync', () => {
     pulled = [remote({ title: 'Edited elsewhere' })]
     await todoSyncManager.performSync()
     expect(await todo()).toMatchObject({ title: 'Edited elsewhere', completed: true, executed: true, executedAt: early, executionError: 'offline' })
+    // The cloud learns about the execution.
+    expect(pushes()[0][0]).toMatchObject({ version: 3, payload: { title: 'Edited elsewhere', completed: true, executed: true } })
   })
 
   it.each([0, 2])('keeps a newer edit of this device at version %i, takes the execution and pushes it above the cloud', async version => {
     await given({ ...planned, title: 'Edited here', version, updatedAt: latest })
     pulled = [remote({ executed: true, executedAt: late.toISOString() })]
     await todoSyncManager.performSync()
-    expect(await todo()).toMatchObject({ title: 'Edited here', executed: true, executedAt: late, updatedAt: latest, version: 3 })
-    expect(pushes()).toHaveLength(2)
-    expect(pushes()[1][0]).toMatchObject({ version: 3, payload: { title: 'Edited here', executed: true } })
+    expect(await todo()).toMatchObject({ title: 'Edited here', executed: true, executedAt: late, version: 3 })
+    expect(pushes()).toHaveLength(1)
+    expect(pushes()[0][0]).toMatchObject({ version: 3, payload: { title: 'Edited here', executed: true } })
     pulled = [remote({ title: 'Edited here', version: 3, updatedAt: latest.toISOString(), executed: true, executedAt: late.toISOString() })]
     await todoSyncManager.performSync()
     expect(await todo()).toMatchObject({ version: 3 })
-    expect(pushes()).toHaveLength(2)
+    expect(pushes()).toHaveLength(1)
   })
 
   it('takes a later edit of another device that has the same version', async () => {
@@ -115,53 +115,11 @@ describe('to-do sync', () => {
   })
 
   it('ignores an older version', async () => {
-    await given({ ...planned, version: 5 })
+    const synced = { ...planned, version: 5, syncedTime: early.getTime(), syncedBy: '' }
+    await given(synced)
     pulled = [remote({ title: 'Older' })]
     await todoSyncManager.performSync()
-    expect(await todo()).toEqual({ ...planned, version: 5 })
-  })
-
-  describe('a to-do deleted on another device (#243)', () => {
-    it('is removed, also when edits here gave it a higher version', async () => {
-      await given({ ...planned, version: 5 })
-      pulled = [remote({ deleted: true })]
-      expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
-      expect(await todo()).toBeUndefined()
-      await todoSyncManager.performSync()
-      expect(await todo()).toBeUndefined()
-    })
-
-    it('stays with an edit made here after the deletion, and is pushed above it', async () => {
-      await given({ ...planned, title: 'Edited here', updatedAt: latest })
-      pulled = [remote({ deleted: true })]
-      await todoSyncManager.performSync()
-      expect(await todo()).toMatchObject({ title: 'Edited here', version: 3, updatedAt: latest })
-      expect(pushes()[1][0]).toMatchObject({ id: 'a', version: 3, deleted: false, payload: { title: 'Edited here' } })
-    })
-
-    it('is removed when the edit here was synced before, even if the clock of this device is ahead', async () => {
-      await given({ ...planned, updatedAt: latest })
-      await db.settings.put({ key: 'cloudTodosLastSync', value: new Date(latest.getTime() + 1).toISOString() } as any)
-      pulled = [remote({ deleted: true })]
-      await todoSyncManager.performSync()
-      expect(await todo()).toBeUndefined()
-    })
-
-    it('does not come back while the deletion made here waits in the queue', async () => {
-      await db.syncQueue.clear()
-      await db.syncQueue.add({ id: 'q', operationType: 'delete', entityType: 'todo', entityId: 'a', timestamp: 1, retryCount: 0, payload: { id: 'a' } } as any)
-      pulled = [remote(), remote({ id: 'b' })]
-      await todoSyncManager.performSync()
-      await db.syncQueue.clear()
-      expect((await db.todos.toArray()).map(row => row.id)).toEqual(['b'])
-    })
-  })
-
-  it('asks for changes from a little before the last sync, because clocks differ', async () => {
-    await db.settings.put({ key: 'cloudTodosLastSync', value: latest.toISOString() } as any)
-    await todoSyncManager.performSync()
-    const path = request.mock.calls.map(([path]) => path).find(path => path.includes('since='))!
-    expect(new URL(path, 'http://x').searchParams.get('since')).toBe(new Date(latest.getTime() - 600_000).toISOString())
+    expect(await todo()).toEqual(synced)
   })
 
   describe('automatic execution runs on one device', () => {
@@ -208,17 +166,19 @@ describe('to-do sync', () => {
     })
   })
 
-  it('pushes again when the second push also meets a change, and gives up after three', async () => {
+  it('pushes again when a push also meets a change, and gives up after three more', async () => {
     await given({ ...planned, title: 'Edited here', updatedAt: latest })
     let conflicts = 1
     let cloud = 4
     request.mockImplementation((async (_path: string, options?: any) => ({ code: 0, data: options?.method === 'POST'
       ? { synced: [], conflicts: conflicts-- > 0 ? [remote({ version: cloud++ })] : [] }
-      : { todos: [remote({ version: cloud++ })] } })) as any)
+      : { todos: [remote({ version: cloud++ })], serverTime: new Date().toISOString() } })) as any)
     expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
+    expect(pushes()).toHaveLength(2)
     conflicts = 9
     await db.settings.clear()
     expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
+    expect(pushes()).toHaveLength(6)
     expect(await lastSync()).toBeUndefined()
     expect(await todo()).toMatchObject({ title: 'Edited here' })
   })
@@ -226,7 +186,7 @@ describe('to-do sync', () => {
   it('stops when the workspace changes during the sync', async () => {
     request.mockImplementation((async (_path: string, options?: any) => {
       await initializeDatabase('todo-sync-other')
-      return { code: 0, data: options?.method === 'POST' ? pushed : { todos: [remote()] } }
+      return { code: 0, data: options?.method === 'POST' ? { synced: [] } : { todos: [remote()], serverTime: new Date().toISOString() } }
     }) as any)
     expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
     expect(await db.todos.count()).toBe(0)

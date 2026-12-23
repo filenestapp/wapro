@@ -18,8 +18,6 @@ import {
 
 const TODO_INTERRUPTED_ERROR = 'Execution did not complete';
 
-// One answer of the cloud counts for the to-dos that are due together.
-const CLOUD_ANSWER_MS = 30_000;
 // A to-do can be deleted or changed on another device. Without an answer of the cloud it waits this long and is then sent.
 const CLOUD_WAIT_MS = 10 * 60_000;
 
@@ -48,10 +46,8 @@ class TodoSchedulerService {
     this.cacheDb = null;
     this.cacheDuration = 5 * 60 * 1000; // 5 minutes
 
-    // The last answer of the cloud, see hasLatestTodos
-    this.cloudDb = null;
-    this.cloudAnsweredAt = 0;
-    this.cloudMissingSince = 0;
+    // Since when the cloud does not answer, see hasLatestTodos
+    this.cloudOutage = null;
   }
 
   /**
@@ -88,6 +84,7 @@ class TodoSchedulerService {
       this.intervalId = null;
     }
     this.isRunning = false;
+    this.cloudOutage = null;
     this.templatesCache = null;
     this.workflowsCache = null;
     this.cacheExpiry = null;
@@ -222,7 +219,18 @@ class TodoSchedulerService {
       let planUnknown = false;
 
       // Execute each due todo, stopping if the session or workspace changes.
-      for (const todo of dueTodos) {
+      for (const { id } of dueTodos) {
+        if (!(await this.hasLatestTodos(session, originalDb))) {
+          break;
+        }
+        // The answer can have changed or removed it.
+        const todo = await originalDb.todos.get(id);
+        if (!isClaimContextActive(session, originalDb)) {
+          break;
+        }
+        if (!this.isTodoDue(todo)) {
+          continue;
+        }
         if (planUnknown && todo.executionConfig?.type === 'workflow' && todo.executionConfig.workflowId) {
           const workflow = await this.getWorkflowFromDb(originalDb, todo.executionConfig.workflowId);
           if (!isClaimContextActive(session, originalDb)) {
@@ -231,10 +239,6 @@ class TodoSchedulerService {
           if (workflow && !workflow.isDefault) {
             continue;
           }
-        }
-        const canSend = await this.hasLatestTodos(originalDb);
-        if (!canSend || !isClaimContextActive(session, originalDb)) {
-          break;
         }
         const outcome = await this.executeTodo(todo, session);
         if (!outcome) {
@@ -251,23 +255,27 @@ class TodoSchedulerService {
 
   /**
    * Ask the cloud for changes from other devices before a to-do is sent. Without an answer the to-do stays due
-   * for the next check, until the cloud was out of reach for CLOUD_WAIT_MS.
+   * for the next check, until the cloud was out of reach for CLOUD_WAIT_MS without a break.
    */
-  async hasLatestTodos(originalDb) {
-    const now = Date.now();
-    if (this.cloudDb !== originalDb) {
-      this.cloudDb = originalDb;
-      this.cloudAnsweredAt = 0;
-      this.cloudMissingSince = 0;
-    }
-    if (now - this.cloudAnsweredAt < CLOUD_ANSWER_MS) return true;
-    if (await todoSyncManager.isUpToDate()) {
-      this.cloudAnsweredAt = Date.now();
-      this.cloudMissingSince = 0;
+  async hasLatestTodos(session, originalDb) {
+    const answer = await todoSyncManager.isUpToDate();
+    // The answer belongs to a workspace or account that was left. It says nothing about the current one.
+    if (!isClaimContextActive(session, originalDb)) return false;
+
+    if (answer !== 'failed') {
+      this.cloudOutage = null;
       return true;
     }
-    this.cloudMissingSince ||= now;
-    return now - this.cloudMissingSince >= CLOUD_WAIT_MS;
+
+    const now = Date.now();
+    const outage = this.cloudOutage;
+    // The outage starts anew in another workspace or account, after an answer, and after a time without checks,
+    // such as a sleeping computer or no due to-do.
+    const goesOn = outage && outage.db === originalDb && outage.session.current()
+      && todoSyncManager.succeededAt() < outage.since
+      && now - outage.lastFailure <= 3 * this.checkInterval;
+    this.cloudOutage = { db: originalDb, session, since: goesOn ? outage.since : now, lastFailure: now };
+    return now - this.cloudOutage.since >= CLOUD_WAIT_MS;
   }
 
   /**

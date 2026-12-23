@@ -214,6 +214,9 @@ export interface DbTodo {
   executionError?: string;
   // Message link field
   messageId?: string; // Store related message ID for navigation
+  // Local only, see todoSyncState.ts: updatedAt of the version that the cloud has, and the account it belongs to
+  syncedTime?: number;
+  syncedBy?: string;
 }
 
 export interface DbKnowledgeEntry {

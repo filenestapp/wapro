@@ -119,13 +119,15 @@ func (h *TodoSyncHandler) PullByUser(c *gin.Context) {
 		return
 	}
 
+	// Taken before the query: the device continues from here, and a later write is in its next answer.
+	serverTime := time.Now().UTC()
 	items, err := h.todos.ListTodosByUserAndSince(c.Request.Context(), user, since)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 
-	response.Success(c, gin.H{"todos": items})
+	response.Success(c, gin.H{"todos": items, "serverTime": serverTime})
 }
 
 // PushByUser is optimized for user-based operations

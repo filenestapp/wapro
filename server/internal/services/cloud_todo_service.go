@@ -166,11 +166,14 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			continue
 		}
 
-		if input.Version == existing.Version {
+		// The device sent this before and did not get the answer, or it asks whether the cloud still has it.
+		if input.Version == existing.Version && input.Deleted == existing.IsDeleted && input.UpdatedAt.Equal(existing.DataUpdatedAt) {
+			result.Synced = append(result.Synced, makeTodoSyncDTO(existing))
 			continue
 		}
 
-		if input.Version < existing.Version {
+		// Two devices can reach the same version with different edits.
+		if input.Version <= existing.Version {
 			result.Conflicts = append(result.Conflicts, makeTodoSyncDTO(existing))
 			continue
 		}
@@ -761,7 +764,8 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 		return TodoDTO{}, findErr
 	}
 
-	now := time.Now().UTC()
+	// The database keeps milliseconds. The device must get the same time that later answers have.
+	now := time.Now().UTC().Truncate(time.Millisecond)
 
 	if existing == nil || errors.Is(findErr, gorm.ErrRecordNotFound) {
 		record := &models.CloudTodo{
@@ -843,7 +847,7 @@ func (s *cloudTodoService) DeleteTodoByUser(ctx context.Context, user *models.Us
 
 	existing.IsDeleted = true
 	existing.Source = "extension"
-	existing.DataUpdatedAt = time.Now().UTC()
+	existing.DataUpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
 	existing.Version = maxUint(existing.Version+1, 1)
 
 	return s.todos.Update(ctx, existing)

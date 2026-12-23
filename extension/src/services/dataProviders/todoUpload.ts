@@ -1,5 +1,7 @@
-import { db } from '../../utils/database';
+import { getCurrentDatabase } from '../../utils/database';
 import type { DbTodo } from '../../types/whatsapp';
+import { authService } from '../authService';
+import { storeSynced } from '../sync/todoSyncState';
 import { remoteDataProvider } from './remoteProvider';
 
 const known = <T extends object>(fields: T) =>
@@ -10,7 +12,9 @@ const known = <T extends object>(fields: T) =>
  * as it is then, so it cannot undo a newer change, and nothing when the to-do was deleted.
  */
 export async function uploadTodo(operation: 'create' | 'update', id: string): Promise<void> {
-  const todo: DbTodo | undefined = await db.todos.get(id);
+  const database = getCurrentDatabase();
+  const user = String(authService.getState().userId ?? '');
+  const todo: DbTodo | undefined = await database.todos.get(id);
   if (!todo) return;
   const fields: any = known({
     title: todo.title,
@@ -25,6 +29,19 @@ export async function uploadTodo(operation: 'create' | 'update', id: string): Pr
     executionError: todo.executionError,
     version: todo.version,
   });
-  if (operation === 'create') await remoteDataProvider.todos.create({ ...fields, id });
-  else await remoteDataProvider.todos.update(id, fields);
+  const saved: (DbTodo & { deleted?: boolean }) | null = operation === 'create'
+    ? await remoteDataProvider.todos.create({ ...fields, id })
+    : await remoteDataProvider.todos.update(id, fields);
+
+  // Remember that the cloud has this version. It stays unsynced, and the next sync decides, when the to-do was
+  // deleted or executed elsewhere.
+  if (!saved?.version || !saved.updatedAt || saved.deleted) return;
+  if (!!saved.executed !== !!todo.executed || !!saved.completed !== !!todo.completed) return;
+  if (getCurrentDatabase() !== database) return;
+  await database.transaction('rw', database.todos, async () => {
+    const now = await database.todos.get(id);
+    // An edit made during the request is not in the cloud yet.
+    if (now?.updatedAt?.getTime() !== todo.updatedAt?.getTime() || now?.version !== todo.version) return;
+    await storeSynced(database, { ...now!, version: saved.version, updatedAt: saved.updatedAt }, user);
+  });
 }

@@ -147,3 +147,32 @@ func TestDeletedTodoReachesOtherDevicesAndStaysDeleted(t *testing.T) {
 		t.Fatalf("%+v %+v", result, store.row)
 	}
 }
+
+func TestTodoPushWithTheVersionOfTheCloud(t *testing.T) {
+	stored := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	for name, test := range map[string]struct {
+		storedDeleted, deleted bool
+		at                     time.Time
+		conflict               bool
+	}{
+		"the same request again":              {at: stored},
+		"another edit":                        {at: stored.Add(time.Minute), conflict: true},
+		"an edit against a deletion":          {storedDeleted: true, at: stored.Add(time.Minute), conflict: true},
+		"an edit at the time of the deletion": {storedDeleted: true, at: stored, conflict: true},
+		"a deletion against an edit":          {deleted: true, at: stored.Add(time.Minute), conflict: true},
+		"the same deletion again":             {storedDeleted: true, deleted: true, at: stored},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := plannedTodo()
+			store.row.Version, store.row.DataUpdatedAt, store.row.IsDeleted = 2, stored, test.storedDeleted
+			result, err := NewCloudTodoService(store).Push(context.Background(), &models.Tenant{}, &models.User{},
+				[]CloudTodoUpsert{{ID: "a", Version: 2, UpdatedAt: test.at, Deleted: test.deleted, Payload: map[string]any{"title": "Pushed"}}})
+			if err != nil || (len(result.Conflicts) == 1) != test.conflict || len(result.Synced)+len(result.Conflicts) != 1 {
+				t.Fatalf("%v %+v", err, result)
+			}
+			if store.row.Title != "Send quote" || store.row.IsDeleted != test.storedDeleted {
+				t.Fatalf("%+v", store.row)
+			}
+		})
+	}
+}

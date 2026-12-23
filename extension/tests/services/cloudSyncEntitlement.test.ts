@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null, todos: new Map<string, any>() }));
 
 vi.mock('../../src/utils/database', () => ({
+  getCurrentDatabase: () => ({ todos: { get: async (id: string) => mocks.todos.get(id) } }),
   db: {
-    todos: { get: async (id: string) => mocks.todos.get(id) },
     syncQueue: { add: vi.fn(async () => 'id'), delete: vi.fn(), update: vi.fn(), clear: vi.fn() },
   },
   dbUtils: { getSetting: vi.fn(async () => mocks.turnedOn) },
