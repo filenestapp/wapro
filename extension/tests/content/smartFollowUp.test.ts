@@ -403,6 +403,17 @@ describe('selected private chat bridge',()=>{
     expect((await inspectChat(chat,[message,...Array(20).fill({...message,body:'ok'})])).status).toBe('clear')
     expect((await inspectChat({...chat,previewMessage:{t:t+1}},[message])).status).toBe('unavailable')
   })
+
+  it('shares the readable texts only when the scan asks, and never after an opt-out',async()=>{
+    const {api,t}=fixture()
+    const text=(id:string,body:string,extra={})=>({t,body,type:'chat',id:{_serialized:id,fromMe:false},...extra})
+    api.chat.getMessages.mockResolvedValue([text('a','Can I collect it?'),text('b','photo',{type:'image'}),text('c','I want a refund')] as any)
+    expect(await handleFollowUp({owner,op:'read',chatId},api)).toEqual({status:'pause'})
+    expect(await handleFollowUp({owner,op:'read',chatId,texts:true},api)).toEqual({status:'pause',lines:[
+      {id:'a',mine:false,at:t*1000,text:'Can I collect it?'},{id:'c',mine:false,at:t*1000,text:'I want a refund'}]})
+    api.chat.getMessages.mockResolvedValue([text('a','Can I collect it?'),text('b','Stop messaging me')] as any)
+    expect(await handleFollowUp({owner,op:'read',chatId,texts:true},api)).toEqual({status:'blocked'})
+  })
   it.each(['Actually, tomorrow at 2pm London time.', '明天还是周一下午三点？', 'Or Monday at 3pm?', '换个时间吧。', "Let's do it some other time."])(
     'rejects an old draft and holds an uncertain correction: %s',async text=>{
     const {api,message,t}=fixture()
