@@ -1,4 +1,4 @@
-import { db, dbUtils } from '../../utils/database';
+import { db } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
@@ -14,7 +14,7 @@ import type { ModuleSyncResult } from '../appStartupManager';
 type SyncPushPayload = {
   todos: Array<{
     id: string;
-    payload: Partial<DbTodo>;
+    payload: Omit<Partial<DbTodo>, 'dueDate'> & { dueDate: Date | null };
     updatedAt: string;
     version: number;
     deleted: boolean;
@@ -26,21 +26,24 @@ interface SyncResponseData {
   conflicts: Array<SyncTodoItem> | null;
 }
 
-interface SyncTodoItem {
+interface SyncTodoFields {
+  title?: string;
+  completed?: boolean;
+  dueDate?: string | null;
+  contactIds?: string[];
+  autoExecute?: boolean;
+  executed?: boolean;
+  executedAt?: string | null;
+  executionConfig?: any;
+  executionError?: string;
+  messageId?: string;
+}
+
+// The answer to a push holds the fields in `payload`, the answer to a pull holds them in the item itself.
+interface SyncTodoItem extends SyncTodoFields {
   id: string;
-  deleted: boolean;
-  payload: {
-    title?: string;
-    completed?: boolean;
-    dueDate?: Date | string | null;
-    contactIds?: string[];
-    autoExecute?: boolean;
-    executed?: boolean;
-    executedAt?: Date | string | null;
-    executionConfig?: any;
-    executionError?: string;
-    messageId?: string;
-  };
+  deleted?: boolean;
+  payload?: SyncTodoFields;
   source: string;
   updatedAt: string;
   version: number;
@@ -127,9 +130,16 @@ class TodoSyncManager {
           payload: {
             title: todo.title,
             completed: todo.completed ?? false,
-            // Keep as Date to satisfy Partial<DbTodo>
-            dueDate: todo.dueDate ? (todo.dueDate instanceof Date ? todo.dueDate : new Date(todo.dueDate as any)) : undefined,
+            // Null clears the date in the cloud.
+            dueDate: todo.dueDate ? new Date(todo.dueDate) : null,
             contactIds: todo.contactIds ?? [],
+            // A field this device does not know is left out, and the cloud keeps its value.
+            autoExecute: todo.autoExecute,
+            executionConfig: todo.executionConfig,
+            executed: todo.executed,
+            executedAt: todo.executedAt,
+            executionError: todo.executionError,
+            messageId: todo.messageId,
           },
           updatedAt: (todo.updatedAt ?? new Date()).toISOString(),
           version: todo.version || 1,
@@ -182,75 +192,53 @@ class TodoSyncManager {
   }
 
   private async applyRemoteTodo(item: SyncTodoItem) {
-    const id = item.id;
-
+    const { id } = item;
     const existing = await db.todos.get(id);
 
-    // 使用version字段来判断，而不是updatedAt时间戳
-    const localVersion = existing?.version ?? 0;
-    const remoteVersion = item.version ?? 0;
-
-    if (localVersion > remoteVersion) {
-      // 本地版本更新，不覆盖
-      debugLogger.log('Local version is newer, skipping remote todo:', item.id, `(local: ${localVersion}, remote: ${remoteVersion})`);
-      return;
-    }
-
     if (item.deleted) {
-      if (existing?.id != null) {
-        await db.todos.delete(existing.id);
-      }
+      if (existing && (existing.version ?? 0) <= item.version) await db.todos.delete(id);
       return;
     }
 
-    if (existing && localVersion === remoteVersion) return;
-
-    const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
-
-    // Extract data from payload
-    const payload = item.payload;
-
-    // Handle dueDate - can be Date, string, null, or undefined
-    let processedDueDate: Date | undefined = undefined;
-    if (payload.dueDate) {
-      if (payload.dueDate instanceof Date) {
-        processedDueDate = payload.dueDate;
-      } else if (typeof payload.dueDate === 'string') {
-        processedDueDate = new Date(payload.dueDate);
-      }
-    }
-
-    // Handle executedAt - can be Date, string, null, or undefined
-    let processedExecutedAt: Date | undefined = undefined;
-    if (payload.executedAt) {
-      if (payload.executedAt instanceof Date) {
-        processedExecutedAt = payload.executedAt;
-      } else if (typeof payload.executedAt === 'string') {
-        processedExecutedAt = new Date(payload.executedAt);
-      }
-    }
-
-    const record: DbTodo = {
-      id: item.id,
-      title: payload.title ?? '',
-      completed: payload.completed ?? false,
-      contactIds: payload.contactIds ?? [],
-      dueDate: processedDueDate,
-      autoExecute: payload.autoExecute ?? false,
-      executed: payload.executed ?? false,
-      executedAt: processedExecutedAt,
-      executionConfig: payload.executionConfig ?? null,
-      executionError: payload.executionError ?? '',
-      messageId: payload.messageId ?? '',
-      createdAt: remoteUpdatedAt ?? new Date(),
-      updatedAt: remoteUpdatedAt ?? new Date(),
-      version: remoteVersion,
+    const fields = item.payload ?? item;
+    const updatedAt = new Date(item.updatedAt);
+    // An execution on either side counts, or an executed to-do would become due again.
+    const executed = fields.executed === true || existing?.executed === true;
+    const execution = fields.executed ? {
+      executed,
+      executedAt: fields.executedAt ? new Date(fields.executedAt) : undefined,
+      executionError: fields.executionError ?? '',
+    } : {
+      executed,
+      executedAt: existing?.executedAt,
+      executionError: existing?.executionError ?? '',
     };
+
     if (existing) {
-      await dbUtils.updateTodo(id, record);
-    } else {
-      await dbUtils.addTodo(record);
+      const localVersion = existing.version ?? 0;
+      const changedHere = existing.updatedAt != null && new Date(existing.updatedAt) > updatedAt;
+      if (localVersion >= item.version || changedHere) {
+        if (fields.executed && !existing.executed) await db.todos.update(id, execution);
+        return;
+      }
     }
+
+    // Written directly, because dbUtils.updateTodo keeps the old version and an old due date.
+    await db.todos.put({
+      ...existing,
+      id,
+      title: fields.title ?? existing?.title ?? '',
+      completed: fields.completed ?? false,
+      contactIds: fields.contactIds ?? [],
+      dueDate: fields.dueDate ? new Date(fields.dueDate) : undefined,
+      autoExecute: fields.autoExecute ?? false,
+      executionConfig: fields.executionConfig ?? undefined,
+      messageId: fields.messageId ?? '',
+      ...execution,
+      createdAt: existing?.createdAt ?? updatedAt,
+      updatedAt,
+      version: item.version,
+    });
   }
 
   private async getLastSync(): Promise<string | null> {

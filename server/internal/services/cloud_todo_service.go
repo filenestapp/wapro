@@ -175,34 +175,7 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			continue
 		}
 
-		hasPayloadUpdate := payload.Title != "" || len(payload.ContactIDs) > 0 || payload.DueDate != nil || input.Deleted
-		if hasPayloadUpdate {
-			if payload.Title != "" {
-				existing.Title = payload.Title
-			}
-			existing.Completed = payload.Completed
-			if len(payload.ContactIDs) > 0 {
-				existing.ContactIDs = encodeStringSlice(payload.ContactIDs)
-			}
-			if payload.DueDate != nil {
-				existing.DueDate = cloneTimePtr(payload.DueDate)
-			} else if input.Payload != nil {
-				// explicit null clears due date
-				if _, hasKey := input.Payload["dueDate"]; hasKey {
-					existing.DueDate = nil
-				}
-			}
-			existing.LegacyPayload = payloadJSON
-			// Update auto-execution fields
-			existing.AutoExecute = payload.AutoExecute
-			existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
-			existing.Executed = payload.Executed
-			existing.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
-			existing.ExecutionError = payload.ExecutionError
-			// Update message link field
-			existing.MessageID = payload.MessageID
-		}
-
+		applyTodoPayload(existing, input.Payload, payload)
 		existing.DataUpdatedAt = input.UpdatedAt
 		existing.Version = maxUint(input.Version, existing.Version)
 		existing.Source = "client"
@@ -214,6 +187,46 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 	}
 
 	return result, nil
+}
+
+// applyTodoPayload writes the pushed fields. Older clients do not send all of them, and a missing field keeps its value.
+func applyTodoPayload(record *models.CloudTodo, sent map[string]any, payload todoPayload) {
+	has := func(key string) bool {
+		_, ok := sent[key]
+		return ok
+	}
+	if payload.Title != "" {
+		record.Title = payload.Title
+	}
+	if has("completed") {
+		record.Completed = payload.Completed
+	}
+	if has("contactIds") {
+		record.ContactIDs = encodeStringSlice(payload.ContactIDs)
+	}
+	if has("dueDate") {
+		record.DueDate = cloneTimePtr(payload.DueDate)
+	}
+	if has("autoExecute") {
+		record.AutoExecute = payload.AutoExecute
+	}
+	if has("executionConfig") {
+		record.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
+	}
+	// An executed to-do stays executed. A device that has not seen the execution must not make it due again.
+	if payload.Executed || !record.Executed {
+		record.Executed = payload.Executed
+		if has("executedAt") {
+			record.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
+		}
+		if has("executionError") {
+			record.ExecutionError = payload.ExecutionError
+		}
+	}
+	if has("messageId") {
+		record.MessageID = payload.MessageID
+	}
+	record.LegacyPayload = encodeTodoPayload(todoPayloadFromRecord(record))
 }
 
 func (s *cloudTodoService) ListTodos(ctx context.Context, tenant *models.Tenant) ([]TodoDTO, error) {
