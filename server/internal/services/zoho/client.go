@@ -154,7 +154,12 @@ func (c *Client) parseResponse(resp *http.Response, result interface{}) error {
 
 	// Check for error status codes
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Zoho API returned error status %d: %s", resp.StatusCode, string(body))
+		// The body can repeat customer data, so only the status and Zoho's own error code are kept.
+		var failure struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(body, &failure)
+		return NewAPIError(resp.StatusCode, "request failed", failure.Code)
 	}
 
 	if result != nil && len(body) > 0 {
