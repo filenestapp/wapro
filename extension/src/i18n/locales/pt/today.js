@@ -18,6 +18,8 @@ export default {
   todayAllTodos: "Todas as tarefas",
   todayTodosEmpty: "Nada vence hoje.",
   todayAddTodo: "Adicionar tarefa",
+  todayAddTodoAria: "Adicionar tarefa para {name}",
+  todayTodoAdded: "Tarefa adicionada",
   todayMarkDone: "Marcar \"{title}\" como feita",
   todayDueAt: "Hoje {time}",
   todayOverdueAt: "Atrasada desde {time}",

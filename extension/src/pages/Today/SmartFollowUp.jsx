@@ -3,18 +3,18 @@ import { CalendarClock, Check, ChevronRight, Clock, MessageCircle, ScanLine, Spa
 import { callbackBoundary, validTime } from '../../../content/utils/smartFollowUp'
 import { useTranslation } from '../../hooks/useTranslation'
 
-const button = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl border border-gray-200 px-2.5 py-1 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-700'
-const primary = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl bg-[#5B3BEA] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4A2BC9] disabled:opacity-50 dark:bg-[#7C63F7]'
-const link = 'text-xs font-medium text-[#4A2BC9] hover:underline disabled:opacity-50 dark:text-[#B9A8FF]'
-const muted = 'text-xs leading-5 text-gray-500 dark:text-gray-400'
-const field = 'mt-1 block w-full min-w-0 rounded-lg border border-gray-300 bg-white p-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100'
+export const button = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl border border-gray-200 px-2.5 py-1 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-700'
+export const primary = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl bg-[#5B3BEA] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4A2BC9] disabled:opacity-50 dark:bg-[#7C63F7]'
+export const link = 'text-xs font-medium text-[#4A2BC9] hover:underline disabled:opacity-50 dark:text-[#B9A8FF]'
+export const muted = 'text-xs leading-5 text-gray-500 dark:text-gray-400'
+export const field = 'mt-1 block w-full min-w-0 rounded-lg border border-gray-300 bg-white p-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100'
 
 function format(date, language, dateOnly = false) {
   const day = { month:'short', day:'numeric' }
   return new Date(date).toLocaleString(language, dateOnly ? day : { ...day, hour:'2-digit', minute:'2-digit' })
 }
 
-const localInput = time => {
+export const localInput = time => {
   const date = new Date(time)
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
