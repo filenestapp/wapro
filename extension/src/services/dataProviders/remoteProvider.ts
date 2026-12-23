@@ -3,7 +3,8 @@ import { debugLogger } from '../../utils/debug';
 import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
-import { dbUtils } from '../../utils/database';
+import { dbUtils, getCurrentDatabase } from '../../utils/database';
+import { currentAccount } from '../currentAccount';
 import { localDataProvider } from './localProvider';
 import type {
   ContactDataProvider,
@@ -71,11 +72,14 @@ const cloud = {
  * twice. While it waited, the user can have changed or deleted the record, so it is read last.
  */
 async function createIfMissing<T>(path: string, read: () => Promise<T | null | undefined>, create: (record: T) => Promise<unknown>): Promise<void> {
+  const account = currentAccount();
+  const database = getCurrentDatabase();
   try {
     await cloud.request(path);
   } catch (error) {
     if (!(error instanceof APIError && error.status === 404)) throw error;
     const record = await read();
+    if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
     if (record) await create(record);
   }
 }

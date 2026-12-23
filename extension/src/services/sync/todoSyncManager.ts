@@ -4,6 +4,7 @@ import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
+import { currentAccount, currentUser } from '../currentAccount';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { plannedHere, plannedInCloud } from '../todoDevice';
 import { inOrder, isUnsynced, nextStep, noteDeletion, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
@@ -19,15 +20,6 @@ const PULL_OVERLAP_MS = 60_000;
 const PRECISE_ANSWER_MS = 5_000;
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 5 * 60_000;
-
-/** The workspace and user that to-dos in the cloud belong to. */
-export function currentAccount(): string {
-  const { userId, userAuth } = authService.getState();
-  return `${userAuth?.tenant?.id ?? 0}:${userId ?? 0}`;
-}
-
-/** To-dos in the cloud stay with the user, also in another workspace. */
-export const currentUser = (): string => String(authService.getState().userId ?? 0);
 
 /** What a sync, upload or deletion started with. It ends after a switch, so to-dos never reach another workspace or account. */
 interface Context {

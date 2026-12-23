@@ -6,7 +6,9 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import { currentUser, todoSyncManager } from '../sync/todoSyncManager';
+import { todoSyncManager } from '../sync/todoSyncManager';
+import { currentAccount, currentUser } from '../currentAccount';
+import { getCurrentDatabase } from '../../utils/database';
 import { noteDeletion } from '../sync/todoSyncState';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
@@ -95,11 +97,14 @@ export class HybridDataProvider implements DataProvider {
     /** Sent by the queue instead, when a second identical operation is not harmless. */
     retry: () => Promise<unknown> = operation
   ): Promise<void> {
+    // The account can change before the request fails.
+    const owner = { account: currentAccount(), database: getCurrentDatabase() };
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
     const id = authService.generateUniqueId('syncQueue');
     if (!this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
       await syncQueue.addToQueue({
+        ...owner,
         id: id,
         operation: retry,
         operationType: operationType,
@@ -118,6 +123,7 @@ export class HybridDataProvider implements DataProvider {
       if (await isCloudSyncRefusal(error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
       await syncQueue.addToQueue({
+        ...owner,
         id: id,
         operation: retry,
         operationType,

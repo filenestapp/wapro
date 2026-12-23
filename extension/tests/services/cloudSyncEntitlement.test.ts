@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
 
-vi.mock('../../src/utils/database', () => ({
-  db: {
+vi.mock('../../src/utils/database', () => {
+  const db = {
     syncQueue: { add: vi.fn(async () => 'id'), delete: vi.fn(), update: vi.fn(), clear: vi.fn() },
-  },
+  };
+  return {
+  db,
+  getCurrentDatabase: () => db,
   dbUtils: { getSetting: vi.fn(async () => mocks.turnedOn) },
-}));
+  };
+});
+vi.mock('../../src/services/currentAccount', () => ({ currentUser: () => '3', currentAccount: () => '7:3' }));
 vi.mock('../../src/services/appStartupManager', () => ({ appStartupManager: { triggerSync: vi.fn() } }));
 vi.mock('../../src/services/dataProviders/localProvider', () => ({
   localDataProvider: {
@@ -16,7 +21,6 @@ vi.mock('../../src/services/dataProviders/localProvider', () => ({
   },
 }));
 vi.mock('../../src/services/sync/todoSyncManager', () => ({
-  currentUser: () => '3',
   todoSyncManager: { upload: vi.fn(async () => undefined), sendDeletion: vi.fn(async () => undefined), syncSoon: vi.fn(), retryNow: vi.fn(), cancelRetry: vi.fn() },
 }));
 vi.mock('../../src/services/dataProviders/remoteProvider', () => ({
