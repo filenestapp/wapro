@@ -25,6 +25,8 @@ export interface PluginContent {
   sync?: any;
 }
 
+const SYNC_TIMEOUT_MS = 310000;
+
 /**
  * PluginManager - Manages plugin display and functionality
 
@@ -81,6 +83,31 @@ export class PluginManager extends Singleton<PluginManager> {
       };
 
       window.addEventListener('message', handleMessage);
+    });
+  }
+
+  /**
+   * Send this chat's contact to a plugin. Rejects with the reason when the plugin did not accept it.
+   */
+  private syncToPlugin(pluginId: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const finish = (settle: () => void) => {
+        clearTimeout(timeout);
+        window.removeEventListener('message', handleMessage);
+        settle();
+      };
+      const handleMessage = (event: MessageEvent) => {
+        if (event.data?.type !== 'SYNC_TO_PLUGIN_RESPONSE' || event.data.requestId !== requestId) return;
+        const { success, error } = event.data.payload || {};
+        finish(() => (success ? resolve() : reject(new Error(error || ''))));
+      };
+      // The panel itself gives up on a plugin after 5 minutes.
+      const timeout = setTimeout(() => finish(() => reject(new Error('No answer.'))), SYNC_TIMEOUT_MS);
+      window.addEventListener('message', handleMessage);
+      const requestId = postMessageToWindow({
+        type: 'SYNC_TO_PLUGIN',
+        payload: { pluginId, chatId: this.chatId }
+      });
     });
   }
 
@@ -746,31 +773,30 @@ export class PluginManager extends Singleton<PluginManager> {
             syncButton.style.background = isDarkMode ? '#3a3a3a' : '#f0f0f0';
           });
 
+          const syncError = document.createElement('div');
+          syncError.setAttribute('role', 'alert');
+          syncError.style.cssText = `flex-basis: 100%; white-space: pre-line; color: ${isDarkMode ? '#FDA29B' : '#B42318'};`;
+          linkContainer.style.flexWrap = 'wrap';
+
           syncButton.addEventListener('click', async () => {
+            syncButton.disabled = true;
+            syncButton.textContent = 'Syncing…';
+            syncError.remove();
             try {
-              debugLogger.log(`[Plugins] Sync button clicked, sending SYNC_TO_PLUGIN message`);
-
-              // Send sync message to window
-              postMessageToWindow({
-                type: 'SYNC_TO_PLUGIN',
-                payload: {
-                  pluginId: pluginId,
-                  chatId: this.chatId
-                }
-              });
-
+              await this.syncToPlugin(pluginId);
               syncButton.textContent = '✓ Synced!';
               syncButton.style.background = isDarkMode ? '#2d5a2d' : '#90EE90';
-              syncButton.style.color = isDarkMode ? '#e9e9e9' : '#333';
               setTimeout(() => {
                 syncButton.textContent = '🔄 Sync';
                 syncButton.style.background = isDarkMode ? '#3a3a3a' : '#f0f0f0';
-                syncButton.style.color = isDarkMode ? '#e9e9e9' : '#333';
               }, 2000);
-
-              debugLogger.log(`[Plugins] SYNC_TO_PLUGIN message sent for plugin ${pluginId}`);
             } catch (error) {
-              debugLogger.error('[Plugins] Failed to send sync message:', error);
+              debugLogger.error('[Plugins] Sync failed:', error);
+              syncButton.textContent = '🔄 Sync';
+              syncError.textContent = `Sync failed. ${error instanceof Error ? error.message : ''}`.trim();
+              linkContainer.appendChild(syncError);
+            } finally {
+              syncButton.disabled = false;
             }
           });
 

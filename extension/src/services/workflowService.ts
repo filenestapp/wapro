@@ -36,6 +36,7 @@ import {
   WORKFLOW_PLAN_UNKNOWN_CODE,
   WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
+import { withoutFlowTokens } from '../utils/actionSecrets';
 
 const CURRENT_USER_WAIT_MS = 3000;
 
@@ -94,7 +95,7 @@ class WorkflowService {
         throw new Error('Invalid action configuration');
       }
 
-      debugLogger.log('WorkflowService: Action config parsed', actionConfig);
+      debugLogger.log('WorkflowService: Action config parsed', withoutFlowTokens(actionConfig));
 
       // Refuse the whole run before any step if it, or a flow it links to, calls a web address
       // or uses a saved key or token that the current plan and role do not allow.

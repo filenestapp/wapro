@@ -1,4 +1,5 @@
 import ActionsConfig from '../config/actionsConfig';
+import { withoutFlowTokens } from '../utils/actionSecrets';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -514,7 +515,8 @@ class WhatsAppService {
               pluginId,
               chatId,
               response: syncResponse
-            }
+            },
+            message.requestId
           );
         } catch (error: any) {
           debugLogger.error('[SYNC_TO_PLUGIN] Failed to sync data to plugin:', error);
@@ -523,7 +525,8 @@ class WhatsAppService {
             {
               success: false,
               error: error?.message || 'sync to plugin error'
-            }
+            },
+            message.requestId
           );
         }
         break;
@@ -782,6 +785,8 @@ class WhatsAppService {
           } else {
             allActions = await hybridDataProvider.actions.listFrontend();
           }
+          // The page only lists flows; the panel runs them with their stored settings.
+          allActions = allActions.map((item) => ({ ...item, action: withoutFlowTokens(item.action) }));
           debugLogger.log('Retrieved frontend actions:', allActions);
 
           this.sendToContent(

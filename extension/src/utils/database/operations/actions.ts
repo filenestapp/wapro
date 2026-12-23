@@ -42,7 +42,7 @@ export const createActionOps = ({ db, log }: Deps) => ({
     }
     const id = await db.actions.add(payload as DbAction);
     const action = await db.actions.get(id as string);
-    await log('info', `Action created: ${action?.id}`, action);
+    await log('info', `Action created: ${action?.id}`);
     if (!action) {
       throw new Error('Failed to create action');
     }

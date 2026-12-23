@@ -137,5 +137,6 @@ export default {
   fpMissingKey: "找不到的密钥",
   fpMissingKeyHint: "找不到这个流程用的密钥（可能已删除）。请换一个，或选「不用保存的密钥」。",
   fpIntegrationLocked: "这个流程会发给你的系统，需要 WAPro Business 并由管理员开通权限。流程会原样保留，不会运行，你仍然可以删除它。",
+  fpExportWithoutTokens: "直接填在流程里的令牌不会写进文件。在别的设备导入后，需要重新填写。",
   fpIntegrationSkipped: "已跳过 {count} 个发给你系统的流程。它们需要 WAPro Business 并由管理员开通权限。",
 };

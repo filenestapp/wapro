@@ -216,8 +216,12 @@ class PluginService {
         url: plugin.webhookUrl,
         method: 'POST',
         credentialId: plugin.credentialId,
-        body: syncData
+        body: syncData,
+        suppressErrorToast: true, // the Sync button shows the reason
       });
+      if (syncResponse.code) {
+        throw new Error(syncResponse.message || 'Sync failed');
+      }
 
       debugLogger.log('[Plugin Service] Sync completed, response:', syncResponse);
 
