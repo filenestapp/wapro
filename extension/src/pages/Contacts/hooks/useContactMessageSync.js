@@ -76,13 +76,11 @@ export function useContactMessageSync(showAlert, t) {
         phase: 'error',
         error: error.message,
       });
-      if (!background) {
-        showAlert?.({
-          title: t('error'),
-          message: error.message || t('syncFailed'),
-          type: 'error',
-        });
-      }
+      showAlert?.({
+        title: t('error'),
+        message: t('syncFailed'),
+        type: 'error',
+      });
     } finally {
       abortControllers.current.delete(contactId);
     }

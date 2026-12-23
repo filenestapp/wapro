@@ -110,11 +110,11 @@ export async function syncChatMessagesToCloud(contactId: string): Promise<void> 
   }
   const dbContact = await contactService.get(contactId);
   if (!dbContact) {
-    debugLogger.log(`[CloudSync] Contact ${contactId} not found in database`);
+    debugLogger.log('[CloudSync] Contact not found in database');
     return;
   }
   const { success, messageCount } = await chatListSyncManager.syncContactMessages(dbContact, 200, false, false, true);
-  debugLogger.log(`[CloudSync] ${contactId}: ${messageCount} messages uploaded, success: ${success}`);
+  debugLogger.log(`[CloudSync] ${messageCount} messages uploaded, success: ${success}`);
 }
 
 /**

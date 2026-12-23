@@ -5,12 +5,21 @@ const mocks = vi.hoisted(() => ({
   waRequest: vi.fn(),
   cloudSyncOn: true,
   signedIn: true,
+  session: 1,
+  rereadPlan: vi.fn(),
   contacts: [] as any[],
   setSetting: vi.fn(),
 }));
 
-vi.mock('../../src/services/apiClient', () => ({ apiClient: { request: mocks.apiRequest } }));
-vi.mock('../../src/services/authService', () => ({ authService: { isAuthenticated: () => mocks.signedIn } }));
+vi.mock('../../src/services/apiClient', async importOriginal => ({
+  ...await importOriginal<object>(),
+  apiClient: { request: mocks.apiRequest },
+}));
+vi.mock('../../src/services/billingService', () => ({
+  isCloudSyncRefusal: async (error: any) => error.code === 'UPGRADE_REQUIRED',
+  rereadPlan: mocks.rereadPlan,
+}));
+vi.mock('../../src/services/authService', () => ({ authService: { isAuthenticated: () => mocks.signedIn, getSessionGeneration: () => mocks.session } }));
 vi.mock('../../src/services/syncTimeManager', () => ({
   getModuleByKey: () => undefined,
   isCloudSyncEnabled: async () => mocks.cloudSyncOn,
@@ -69,7 +78,7 @@ const customData = (id: string) => mocks.contacts.find(contact => contact.id ===
 const storeAll = async (_path: string, options: any) => {
   const ids = options.body.messages.map((item: any) => item.id);
   uploaded.push(...ids);
-  return { data: Object.fromEntries(ids.map((id: string) => [id, 'ok'])) };
+  return { code: 0, data: Object.fromEntries(ids.map((id: string) => [id, 'ok'])) };
 };
 
 beforeEach(() => {
@@ -77,6 +86,7 @@ beforeEach(() => {
   mocks.contacts.length = 0;
   mocks.cloudSyncOn = true;
   mocks.signedIn = true;
+  mocks.session = 1;
   uploaded = [];
   mocks.apiRequest.mockImplementation(storeAll);
   mocks.waRequest.mockImplementation(async (_type: string, { chatId, options }: any) => {
@@ -121,7 +131,7 @@ describe('incremental chat message sync', () => {
     await chatListSyncManager.syncAll();
     takeUploaded();
     receive('a@c.us', 2);
-    mocks.apiRequest.mockResolvedValueOnce({ data: { 'a@c.us#6': 'ok', 'a@c.us#7': 'upsert failed: x' } });
+    mocks.apiRequest.mockResolvedValueOnce({ code: 0, data: { 'a@c.us#6': 'ok', 'a@c.us#7': 'upsert failed: x' } });
     await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
     expect(customData('a@c.us').lastSyncedCloudMessageId).toBe('a@c.us#5');
 
@@ -134,6 +144,127 @@ describe('incremental chat message sync', () => {
     mocks.waRequest.mockResolvedValueOnce([{ id: '', timestamp: 1 }, message('a@c.us', 1)]);
     await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
     expect(takeUploaded()).toEqual(['a@c.us#1']);
+  });
+});
+
+describe('answers that do not confirm a message', () => {
+  // Over WebSocket, request() returns an error answer instead of throwing.
+  it.each([
+    ['an error answer', { code: 400, data: null }],
+    ['no results', { code: 0, data: null }],
+    ['a missing result', { code: 0, data: { 'a@c.us#1': 'ok' } }],
+  ])('keeps the cursor after %s', async (_name, answer) => {
+    addChat('a@c.us', 2);
+    mocks.apiRequest.mockResolvedValueOnce(answer);
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
+    expect(customData('a@c.us').lastSyncedCloudMessageId).toBeUndefined();
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(takeUploaded()).toHaveLength(2);
+  });
+
+  it.each([
+    ['an error', () => Promise.reject(Object.assign(new Error('x'), { code: 'UPGRADE_REQUIRED' }))],
+    ['an answer', () => Promise.resolve({ code: 402, data: null })],
+  ])('stops the run quietly when the plan refuses with %s', async (_name, refuse) => {
+    addChat('a@c.us', 1);
+    addChat('b@c.us', 1);
+    mocks.apiRequest.mockImplementation(refuse);
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
+    expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.apiRequest.mock.calls[0][1]).toMatchObject({ suppressErrorToast: true, timeout: 120_000 });
+    expect(mocks.setSetting).not.toHaveBeenCalled();
+  });
+});
+
+describe('unfinished uploads', () => {
+  it('goes on with older messages after a failed page, then with new ones', async () => {
+    addChat('a@c.us', 1000);
+    mocks.apiRequest.mockImplementationOnce(storeAll).mockImplementationOnce(storeAll).mockRejectedValueOnce(new Error('503'));
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
+    expect(takeUploaded()).toHaveLength(400);
+    expect(customData('a@c.us').lastSyncedCloudMessageId).toBeUndefined();
+
+    receive('a@c.us', 3);
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    const rest = takeUploaded();
+    expect(rest).toHaveLength(603);
+    expect(new Set(rest)).toContain('a@c.us#1');
+    expect(customData('a@c.us')).toMatchObject({
+      lastSyncedCloudMessageId: 'a@c.us#1003', lastSyncedCloudMessageTimestamp: 1003, cloudHistoryComplete: true, cloudBackfill: null,
+    });
+  });
+
+  it('does not count a cancelled full sync as complete', async () => {
+    addChat('a@c.us', 1000);
+    const cancel = new AbortController();
+    const result = await chatListSyncManager.syncContactMessagesPaginated(structuredClone(mocks.contacts[0]), {
+      mode: 'full',
+      signal: cancel.signal,
+      onProgress: ({ batchCount }) => { if (batchCount === 2) cancel.abort(); },
+    });
+    expect(result).toMatchObject({ success: false, messageCount: 400 });
+    expect(customData('a@c.us').cloudHistoryComplete).toBeUndefined();
+    await chatListSyncManager.syncAll();
+    expect(new Set(uploaded).size).toBe(1000);
+  });
+
+  it('uploads the history once more when the cursor comes from an older version', async () => {
+    addChat('a@c.us', 5);
+    Object.assign(customData('a@c.us'), { lastSyncedCloudMessageId: 'a@c.us#5', lastSyncedCloudMessageTimestamp: 5 });
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toHaveLength(5);
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toHaveLength(0);
+  });
+
+  it('comes back for the second half of a second that a page border cut in two', async () => {
+    addChat('a@c.us', 1);
+    await chatListSyncManager.syncAll();
+    receive('a@c.us', 201);
+    // The last two messages arrived within one second.
+    mocks.contacts[0].contactInfo.preview.t = 201;
+    takeUploaded();
+    mocks.apiRequest.mockImplementationOnce(storeAll).mockRejectedValueOnce(new Error('503'));
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toHaveLength(200);
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual(['a@c.us#202']);
+  });
+
+  it('runs one upload per chat at a time', async () => {
+    addChat('a@c.us', 3);
+    const contact = structuredClone(mocks.contacts[0]);
+    const runs = ['incremental', 'incremental', 'full'].map(mode =>
+      chatListSyncManager.syncContactMessagesPaginated(contact, { mode: mode as 'full' | 'incremental' }));
+    expect((await Promise.all(runs)).every(result => result.success)).toBe(true);
+    expect(mocks.apiRequest).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('another account during a run', () => {
+  it('uploads nothing more and saves nothing', async () => {
+    addChat('a@c.us', 1000);
+    addChat('b@c.us', 1);
+    mocks.apiRequest.mockImplementation(async (path: string, options: any) => {
+      mocks.session++;
+      return storeAll(path, options);
+    });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
+    expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
+    expect(customData('a@c.us').cloudBackfill).toBeUndefined();
+    expect(mocks.setSetting).not.toHaveBeenCalled();
+  });
+
+  it('aborts a batch on its way, so that it is not sent again for the next account', async () => {
+    addChat('a@c.us', 1);
+    mocks.apiRequest.mockImplementation((_path: string, { signal }: any) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+      window.dispatchEvent(new Event('auth:session-changed')); // the same session: not aborted
+      expect(signal.aborted).toBe(false);
+      mocks.session++;
+      window.dispatchEvent(new Event('auth:session-changed'));
+    }));
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
   });
 });
 
@@ -191,9 +322,25 @@ describe('Cloud Sync setting', () => {
       mocks.cloudSyncOn = false;
       return storeAll(path, options);
     });
-    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
     expect(mocks.apiRequest).toHaveBeenCalledTimes(1);
     expect(customData('a@c.us').lastSyncedCloudMessageId).toBeUndefined();
+  });
+
+  it('stops an incremental run in the middle, and completes it once it is on again', async () => {
+    addChat('a@c.us', 1);
+    await chatListSyncManager.syncAll();
+    receive('a@c.us', 250);
+    takeUploaded();
+    mocks.apiRequest.mockImplementationOnce(async (path: string, options: any) => {
+      mocks.cloudSyncOn = false;
+      return storeAll(path, options);
+    });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
+    expect(takeUploaded()).toHaveLength(200);
+    mocks.cloudSyncOn = true;
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(takeUploaded()).toHaveLength(50);
   });
 
   it('keeps local statistics working while it is off, and uploads everything once it is on', async () => {
