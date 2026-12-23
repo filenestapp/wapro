@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { CalendarClock, Check, ChevronRight, Clock, MessageCircle, ScanLine, Sparkles, X } from 'lucide-react'
 import { callbackBoundary, validTime } from '../../../content/utils/smartFollowUp'
 import { useTranslation } from '../../hooks/useTranslation'
+import { AiConsent, AiResults } from './AiFollowUp'
 
 export const button = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl border border-gray-200 px-2.5 py-1 text-xs font-medium hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:hover:bg-gray-700'
 export const primary = 'inline-flex min-h-8 items-center justify-center gap-1 rounded-xl bg-[#5B3BEA] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4A2BC9] disabled:opacity-50 dark:bg-[#7C63F7]'
@@ -9,7 +10,7 @@ export const link = 'text-xs font-medium text-[#4A2BC9] hover:underline disabled
 export const muted = 'text-xs leading-5 text-gray-500 dark:text-gray-400'
 export const field = 'mt-1 block w-full min-w-0 rounded-lg border border-gray-300 bg-white p-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100'
 
-function format(date, language, dateOnly = false) {
+export function format(date, language, dateOnly = false) {
   const day = { month:'short', day:'numeric' }
   return new Date(date).toLocaleString(language, dateOnly ? day : { ...day, hour:'2-digit', minute:'2-digit' })
 }
@@ -25,7 +26,7 @@ function followUpTime(item, language, t, confirmation) {
   return format(due, language, !confirmation && item.dateOnly)
 }
 
-function Evidence({ item, model }) {
+export function Evidence({ item, model }) {
   const { t, currentLanguage } = useTranslation()
   return <div className="min-w-0">
     <h3 className="break-words font-semibold">{item.name}</h3>
@@ -176,9 +177,9 @@ function FollowUpDialog({model}) {
     </header>
     {note && <p className="mb-3 rounded-lg bg-gray-100 p-2 text-xs dark:bg-gray-700" role="alert">{t('sf_'+note)}</p>}
     {progress ? <div role="status">
-      <p>{t('sf_progress',progress)}</p>
-      <progress className="my-4 w-full accent-[#5B3BEA]" value={progress.count} max={progress.total}/>
-      <button className={button} onClick={model.close}>{t('sf_cancel')}</button>
+      <p>{t(progress.stopping ? 'sf_aiStopping' : progress.ai ? 'sf_aiProgress' : 'sf_progress',progress)}</p>
+      <progress className="my-4 w-full accent-[#5B3BEA]" value={progress.ai ? progress.count - 1 : progress.count} max={progress.total}/>
+      <button className={button} disabled={progress.stopping} onClick={model.close}>{t(progress.ai ? 'sf_aiStop' : 'sf_cancel')}</button>
     </div> : <>
       {mode==='oldDrafts' && model.oldDrafts.map(draft=><div key={draft.revision} className="mb-4">
         <b>{draft.name}</b>
@@ -186,9 +187,12 @@ function FollowUpDialog({model}) {
         <textarea className={field} aria-label={draft.name} readOnly rows={4} value={draft.text}/>
       </div>)}
       {mode==='choose' && <Picker model={model}/>}
-      {mode==='results' && <>
+      {mode==='consent' && <AiConsent model={model}/>}
+      {mode==='results' && panel.ai && <AiResults model={model}/>}
+      {mode==='results' && !panel.ai && <>
         <p className={muted}>{t('sf_summary',{count:panel.total - panel.errors.length, total:panel.total})}</p>
         {panel.errors.length>0 && <p className="my-2 break-words text-xs text-[#B42318] dark:text-red-300">{t('sf_failed')} {panel.errors.join(', ')}</p>}
+        {panel.signIn && <p className={'my-2 '+muted}>{t('sf_aiSignIn')}</p>}
         {!found.length && panel.total>panel.errors.length && <p className="mt-3">{t('sf_none')}</p>}
         {found.map(item=><div className="space-y-3 border-t border-gray-200 py-3 dark:border-gray-700" key={item.id}>
           <Evidence model={model} item={item}/><Actions item={item} model={model}/>
