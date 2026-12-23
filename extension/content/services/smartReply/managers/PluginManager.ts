@@ -347,10 +347,10 @@ export class PluginManager extends Singleton<PluginManager> {
         badge.style.transform = 'scale(1)';
         badge.style.transition = 'all 0.2s';
 
-        // Small delay before hiding to allow mouse to move to tooltip
+        // Small delay before hiding to allow mouse to move to tooltip. A tooltip opened since then stays.
+        const tooltip = document.getElementById(tooltipId);
         setTimeout(() => {
-          const tooltip = document.getElementById(tooltipId);
-          if (tooltip && !tooltip.matches(':hover')) {
+          if (tooltip?.isConnected && !tooltip.matches(':hover')) {
             this.closeTooltip(plugin.id);
           }
         }, 50);

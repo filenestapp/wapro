@@ -146,25 +146,54 @@ it('stops waiting when the tooltip closes, is replaced, or the chat changes', ()
   }
 });
 
-it('stops waiting when the mouse leaves the badge', async () => {
+async function showBadge() {
   document.body.insertAdjacentHTML('beforeend', '<div id="main"><header></header></div>');
   vi.spyOn(manager, 'getEnabledPluginsFromIframe').mockResolvedValue({
     enabledPlugins: [{ id: 'crm', name: 'CRM', position: 'below-name', content: { content: 'Text', link: 'https://crm.example', sync: true } }],
   });
   await manager.displayPluginsInChat();
+  const badge = document.querySelector('.wa-plugin-badge')!;
+  const enter = () => {
+    badge.dispatchEvent(new MouseEvent('mouseenter'));
+    const tooltip = document.getElementById('wa-plugin-tooltip-crm')!;
+    [...tooltip.querySelectorAll('button')].find((item) => item.textContent?.includes('Sync'))!.click();
+    return tooltip;
+  };
+  const leave = () => {
+    badge.dispatchEvent(new MouseEvent('mouseleave'));
+    document.body.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); // where jsdom's :hover is now
+  };
+  return { enter, leave };
+}
+
+it('stops waiting when the mouse leaves the badge', async () => {
+  const { enter, leave } = await showBadge();
   vi.useFakeTimers();
   const listeners = countListeners();
-  const badge = document.querySelector('.wa-plugin-badge')!;
-  badge.dispatchEvent(new MouseEvent('mouseenter'));
-  const tooltip = document.getElementById('wa-plugin-tooltip-crm')!;
-  [...tooltip.querySelectorAll('button')].find((item) => item.textContent?.includes('Sync'))!.click();
+  const tooltip = enter();
   expect(listeners()).toBe(1);
-  badge.dispatchEvent(new MouseEvent('mouseleave'));
-  document.body.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); // where jsdom's :hover is now
+  leave();
   vi.advanceTimersByTime(50);
   expect(tooltip.isConnected).toBe(false);
   expect(listeners()).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('keeps the tooltip and its sync when the mouse comes straight back to the badge', async () => {
+  const { enter, leave } = await showBadge();
+  vi.useFakeTimers();
+  const listeners = countListeners();
+  enter();
+  leave();
+  vi.advanceTimersByTime(20);
+  const tooltip = enter();
+  document.body.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  vi.advanceTimersByTime(100);
+  expect(tooltip.isConnected).toBe(true);
+  expect(listeners()).toBe(1);
+  leave();
+  vi.advanceTimersByTime(50);
+  expect(tooltip.isConnected).toBe(false);
 });
 
 it('notices a restart also when the panel was still starting at the click', async () => {
