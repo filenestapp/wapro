@@ -29,8 +29,12 @@ import { createWorkflowNodeContext } from './workflowExecutionContext';
 import {
   actionBlockedFor,
   assertWorkflowIntegrationAccess,
+  ensureFlowPlanAccess,
   getCurrentWorkflowAccess,
   WorkflowIntegrationAccessError,
+  WORKFLOW_PLAN_UNKNOWN,
+  WORKFLOW_PLAN_UNKNOWN_CODE,
+  WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
 
 /**
@@ -50,14 +54,15 @@ class WorkflowService {
    */
   async executeWorkflow(functionId: string, context: WorkflowContext, visitedWorkflowIds: Set<string> = new Set()): Promise<ApiResponse<any>> {
     const session = captureWorkflowSession();
-    return await this.executeWorkflowWithSession(functionId, context, visitedWorkflowIds, session);
+    return await this.executeWorkflowWithSession(functionId, context, visitedWorkflowIds, session, visitedWorkflowIds.size === 0);
   }
 
   private async executeWorkflowWithSession(
     functionId: string,
     context: WorkflowContext,
     visitedWorkflowIds: Set<string>,
-    session: DispatchSession
+    session: DispatchSession,
+    checkFlowPlan: boolean = false
   ): Promise<ApiResponse<any>> {
     try {
       session.assertCurrent();
@@ -72,6 +77,13 @@ class WorkflowService {
       session.assertCurrent();
       if (!action) {
         throw new Error(`Action not found: ${functionId}`);
+      }
+
+      // Check Flow plan access once at the outermost start of a saved Flow run.
+      // Built-in default actions and linked Flows of an already-started run are exempt.
+      if (checkFlowPlan && !action.isDefault) {
+        await ensureFlowPlanAccess(session);
+        session.assertCurrent();
       }
 
       // Step 2: Parse action configuration
@@ -98,6 +110,14 @@ class WorkflowService {
 
       return result;
     } catch (error) {
+      if (error instanceof WorkflowPlanUnknownError) {
+        debugLogger.warn('WorkflowService: Plan could not be checked; deferring workflow run', { functionId });
+        return {
+          data: { code: WORKFLOW_PLAN_UNKNOWN, deferred: true },
+          message: error.message,
+          code: WORKFLOW_PLAN_UNKNOWN_CODE,
+        };
+      }
       debugLogger.error('WorkflowService: Execution failed', error);
       return {
         data: null,
@@ -263,7 +283,7 @@ class WorkflowService {
         if (!nodeConfig.workflowId) {
           throw new Error('Workflow node requires workflowId');
         }
-        return await this.executeWorkflowWithSession(nodeConfig.workflowId, context, visitedWorkflowIds, session);
+        return await this.executeWorkflowWithSession(nodeConfig.workflowId, context, visitedWorkflowIds, session, false);
       default:
         throw new Error(`Unsupported workflow node type: ${node.type}`);
     }
