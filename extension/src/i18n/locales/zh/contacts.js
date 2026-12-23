@@ -210,6 +210,8 @@ export default {
     noPreviousSync: '尚未同步过',
     fetchingMessages: '获取中...',
     messagesSynced: '已同步',
+    messagesNotStored: '有 {count} 条消息无法保存到云端，它们仍保留在 WhatsApp 中。',
+    messageSyncOff: '请先登录并开启云同步，再上传消息。',
     syncComplete: '同步完成',
     syncFailed: '同步失败',
     syncing: '同步中...',

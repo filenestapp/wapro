@@ -101,7 +101,8 @@ async function queueUpdates(contacts: WAContact[]): Promise<void> {
 }
 
 /**
- * Uploads a contact's new chat messages, if cloud sync is on.
+ * Uploads a contact's new chat messages, if cloud sync is on. A chat that was never uploaded is left
+ * to the runs over all chats.
  * Can be used for any contact type (individual, group, etc.)
  */
 export async function syncChatMessagesToCloud(contactId: string): Promise<void> {

@@ -206,6 +206,8 @@ export default {
     noPreviousSync: 'No previous sync',
     fetchingMessages: 'Fetching...',
     messagesSynced: 'synced',
+    messagesNotStored: '{count} messages cannot be stored in the cloud. They stay in WhatsApp.',
+    messageSyncOff: 'Sign in and turn on Cloud Sync to upload messages.',
     syncComplete: 'Done',
     syncFailed: 'Sync failed',
     syncing: 'Syncing...',

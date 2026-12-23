@@ -40,6 +40,7 @@ export function useContactMessageSync(showAlert, t) {
       const result = await chatListSyncManager.syncContactMessagesPaginated(contact, {
         mode,
         batchSize: 200,
+        force: true,
         signal: controller.signal,
         onProgress: (progress) => {
           updateSyncState(contactId, {
@@ -62,6 +63,15 @@ export function useContactMessageSync(showAlert, t) {
           message: t('messagesSynced', { count: result.messageCount }),
           type: 'success',
         });
+      }
+      if (result.refusedCount > 0) {
+        showAlert?.({
+          title: t('syncMessages'),
+          message: t('messagesNotStored', { count: result.refusedCount }),
+          type: 'warning',
+        });
+      } else if (result.stopped) {
+        showAlert?.({ title: t('error'), message: t('messageSyncOff'), type: 'error' });
       } else if (!result.success && !controller.signal.aborted) {
         showAlert?.({
           title: t('error'),

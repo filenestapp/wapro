@@ -182,7 +182,7 @@ const ContactDetail = ({
                       {t('ctSyncMessages')}
                     </MenuItem>
                   )}
-                  {canSyncMessages && hasChat && !isSyncing && data.lastSyncedCloudMessageTimestamp && (
+                  {canSyncMessages && hasChat && !isSyncing && data.cloudMessages?.cursorTime && (
                     <MenuItem icon={Download} onClick={runFromMenu(() => onSyncMessages(contact, 'incremental', true))}>
                       {t('ctSyncNewOnly')}
                     </MenuItem>
@@ -202,6 +202,11 @@ const ContactDetail = ({
               <button type="button" onClick={() => onCancelSync(contact.id)} className="text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
                 {t('cancel')}
               </button>
+            </p>
+          )}
+          {!isSyncing && data.cloudMessages?.refused?.length > 0 && (
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+              {t('messagesNotStored', { count: data.cloudMessages.refused.length })}
             </p>
           )}
         </div>

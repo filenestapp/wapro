@@ -32,6 +32,7 @@ import { campaignService } from './campaignService';
 import { aiAssistantService, NoAssistantReply } from './aiAssistantService';
 import { loadMessageForwardRules } from './messageForwardingRules';
 import { callLogSyncManager } from './sync/callLogSyncManager';
+import { chatListSyncManager } from './sync/chatListSyncManager';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
 
 interface ServiceListener {
@@ -680,6 +681,8 @@ class WhatsAppService {
 
           // Sync message to cloud
           try {
+            await chatListSyncManager.noteMessage(contactId, msg.timestamp)
+              .catch(noteError => debugLogger.error('Failed to note a late message:', noteError));
             await hybridDataProvider.chatMessages.syncToCloud(msg);
             debugLogger.log('Message synced to cloud:', msg.id);
 

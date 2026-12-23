@@ -196,6 +196,8 @@ export default {
     noPreviousSync: 'Nenhuma sincronização anterior',
     fetchingMessages: 'Buscando...',
     messagesSynced: 'sincronizadas',
+    messagesNotStored: '{count} mensagens não podem ser salvas na nuvem. Elas continuam no WhatsApp.',
+    messageSyncOff: 'Entre na sua conta e ative a sincronização na nuvem para enviar mensagens.',
     syncComplete: 'Concluído',
     syncFailed: 'Falha na sincronização',
     syncing: 'Sincronizando...',

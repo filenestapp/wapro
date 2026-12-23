@@ -56,6 +56,7 @@ vi.mock('../../src/services/authService', () => ({
   authService: {
     isAuthenticated: mocks.isAuthenticated,
     getSessionGeneration: () => 1,
+    getUserId: () => 1,
   },
 }));
 
@@ -116,7 +117,15 @@ vi.mock('../../src/utils/database', () => ({
   db: {
     settings: { get: mocks.dbSettingsGet },
     messages: { toArray: mocks.dbMessagesToArray },
-    contacts: { toArray: mocks.dbContactsToArray },
+    contacts: {
+      toArray: mocks.dbContactsToArray,
+      get: async (id: string) => (await mocks.dbContactsToArray()).find((contact: any) => contact.id === id),
+      where: () => ({
+        equals: (id: string) => ({
+          modify: async (change: (contact: any) => void) => change((await mocks.dbContactsToArray()).find((contact: any) => contact.id === id)),
+        }),
+      }),
+    },
     callLogs: { toArray: mocks.dbCallLogsToArray },
     media: { toArray: mocks.dbMediaToArray },
     mediaTags: { toArray: mocks.dbMediaTagsToArray },
@@ -304,7 +313,8 @@ describe('sync managers result reporting and last-sync time protection', () => {
     mocks.dbContactsToArray.mockResolvedValue([contactA, contactB]);
     mocks.waRequest
       .mockResolvedValueOnce([{ id: 'm1', timestamp: 200 }])
-      .mockResolvedValueOnce([{ id: 'm2', timestamp: 200 }]);
+      .mockResolvedValueOnce([{ id: 'm2', timestamp: 200 }])
+      .mockResolvedValue([]);
     mocks.apiRequest
       .mockRejectedValueOnce(new Error('chat A upload failed'))
       .mockResolvedValueOnce({ code: 0, data: { m2: 'ok' } });

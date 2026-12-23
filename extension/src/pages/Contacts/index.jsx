@@ -512,14 +512,20 @@ const Contacts = ({ onPageChange }) => {
 
   // The contact shown on the right, and its history.
   const [activeId, setActiveId] = useState(null);
-  // Messages are only uploaded while signed in with Cloud Sync on. Read again for each opened contact.
+  // Messages are only uploaded while signed in with Cloud Sync on. Read again for each opened contact
+  // and after a sign-in or sign-out.
   const [cloudSyncOn, setCloudSyncOn] = useState(false);
   useEffect(() => {
     let current = true;
-    isCloudSyncEnabled()
+    const read = () => isCloudSyncEnabled()
       .then((enabled) => enabled && authService.isAuthenticated(), () => false)
       .then((enabled) => { if (current) setCloudSyncOn(enabled); });
-    return () => { current = false; };
+    read();
+    window.addEventListener('auth:session-changed', read);
+    return () => {
+      current = false;
+      window.removeEventListener('auth:session-changed', read);
+    };
   }, [activeId]);
   // Which history tab the details open on; the request counter re-applies it.
   const [detailTab, setDetailTab] = useState({ tab: 'todos', request: 0 });
