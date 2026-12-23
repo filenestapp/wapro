@@ -122,7 +122,7 @@ export async function syncChatMessagesToCloud(contactId: string): Promise<void> 
  * Queue message statistics updates for contacts (with WAContact objects)
  * Only processes individual contacts (c.us or lid format)
  * Uses incremental sync - only fetches new messages since last sync
- * The statistics and the upload each have their own cursor in contact.customData
+ * The statistics have their own cursor in contact.customData, separate from the upload
  *
  * @param contact - WhatsApp contact object
  */

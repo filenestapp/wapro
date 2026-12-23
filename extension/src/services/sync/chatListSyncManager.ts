@@ -84,7 +84,7 @@ const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Pr
 class ChatListSyncManager {
   private syncing = false;
   private intervalId: number | null = null;
-  private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean }>();
+  private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean; sameAccount: () => boolean }>();
   private runningUploads = 0;
   private waitingUploads: Array<() => void> = [];
 
@@ -417,7 +417,8 @@ class ChatListSyncManager {
 
     if (contactInfo.spam) return unchanged;
     if (state) {
-      const running = this.uploads.get(contact.id)?.result;
+      const upload = this.uploads.get(contact.id);
+      const running = upload?.sameAccount() ? upload.result : undefined;
       if (!running && (isFirstSync || !isDue(state) || !this.hasNews(contact, state))) return unchanged;
       const result = await (running
         ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, download, newOnly: true }));
@@ -608,7 +609,7 @@ class ChatListSyncManager {
    * It reads and moves the cloud cursor only. 'incremental' uploads what is new since the cursor and
    * then goes on with an unfinished history. 'full' uploads the whole history again.
    * One upload runs per chat, and MAX_PARALLEL_UPLOADS in all. A second incremental call joins a
-   * running one that does as much, unless it has its own progress or cancel button. Any other call
+   * running one of the same account that does as much, unless it has its own progress or cancel button. Any other call
    * waits for it.
    */
   async syncContactMessagesPaginated(contact: DbContact, options: UploadOptions): Promise<UploadResult> {
@@ -617,15 +618,16 @@ class ChatListSyncManager {
     if (!chatId) return cancelled;
     const { signal, newOnly = false } = options;
     for (let running = this.uploads.get(contact.id); running; running = this.uploads.get(contact.id)) {
-      const doesAsMuch = newOnly || !running.newOnly;
+      const doesAsMuch = running.sameAccount() && (newOnly || !running.newOnly);
       if (options.mode === 'incremental' && doesAsMuch && !signal && !options.onProgress) return running.result;
       await untilAborted(running.result, signal);
       if (signal?.aborted) return cancelled;
     }
+    const sameAccount = this.watchAccount();
     const result = this.withUploadSlot(() => this.uploadChat(contact.id, chatId, options), signal)
       .then(uploaded => uploaded ?? cancelled)
       .finally(() => this.uploads.delete(contact.id));
-    this.uploads.set(contact.id, { result, newOnly });
+    this.uploads.set(contact.id, { result, newOnly, sameAccount });
     return result;
   }
 
@@ -747,7 +749,8 @@ class ChatListSyncManager {
       if (full || !state.cursorId) {
         if (!(await uploadNewest(0, full))) return false;
       } else if (state.missedSince !== undefined) {
-        if (!(await uploadNewest(state.missedSince))) return false;
+        // A message noted during an upload can be newer than the cursor. Nothing between them may be left out.
+        if (!(await uploadNewest(Math.min(state.missedSince, state.cursorTime ?? state.missedSince)))) return false;
       } else {
         let cursorId = state.cursorId;
         const seen = new Set([cursorId]);

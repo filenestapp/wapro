@@ -275,6 +275,37 @@ describe('another account during a run', () => {
   });
 });
 
+describe('the next account', () => {
+  it.each(['over all chats', 'of one contact'])('waits for an upload of the last one and then does its own, in a run %s', async (kind) => {
+    addChat('a@c.us', 3);
+    mocks.account = 8;
+    await chatListSyncManager.syncAll();
+    mocks.account = 7;
+    receive('a@c.us');
+    takeUploaded();
+    let release = () => {};
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    mocks.apiRequest.mockImplementationOnce(async (path: string, options: any) => {
+      await blocked;
+      return storeAll(path, options);
+    });
+    const contact = structuredClone(mocks.contacts[0]);
+    const last = chatListSyncManager.syncContactMessagesPaginated(contact, { mode: 'incremental' });
+    await vi.waitFor(() => expect(mocks.apiRequest).toHaveBeenCalledTimes(2));
+    mocks.account = 8;
+    mocks.session++;
+    const next = kind === 'over all chats'
+      ? chatListSyncManager.syncAll()
+      : chatListSyncManager.syncContactMessages(contact, 200, false, false, true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    await last;
+    const result = await next;
+    expect(result).toMatchObject(kind === 'over all chats' ? { status: 'succeeded' } : { success: true, messageCount: 1 });
+    expect(await cloud('a@c.us')).toMatchObject({ cursorId: 'a@c.us#4' });
+  });
+});
+
 describe('full chat message sync', () => {
   it('uploads the whole history again, whatever the cursors say', async () => {
     addChat('a@c.us', 450);
@@ -618,6 +649,43 @@ describe('messages outside the order', () => {
     expect((await cloud('a@c.us')).missedSince).toBe(500);
     await chatListSyncManager.syncAll();
     expect((await cloud('a@c.us')).missedSince).toBeUndefined();
+  });
+
+  it('do not hide those before them when they arrive during an upload that fails', async () => {
+    addChat('a@c.us', 1000);
+    await chatListSyncManager.syncAll();
+    takeUploaded();
+    receive('a@c.us', 250);
+    mocks.apiRequest.mockImplementationOnce(async () => {
+      receive('a@c.us');
+      await chatListSyncManager.noteMessage('a@c.us', 1251);
+      throw new Error('503');
+    });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
+    await chatListSyncManager.syncAll();
+    await chatListSyncManager.syncAll();
+    const ids = new Set(takeUploaded());
+    for (let n = 1001; n <= 1251; n++) expect(ids).toContain(`a@c.us#${n}`);
+  });
+
+  it('do not hide those before them for another account of the same number', async () => {
+    addChat('a@c.us', 1000);
+    await chatListSyncManager.syncAll();
+    mocks.account = 8;
+    await chatListSyncManager.syncAll();
+    receive('a@c.us', 250);
+    // Account 8 uploads while the next message arrives. It is noted for account 7 too.
+    mocks.apiRequest.mockImplementationOnce(async (path: string, options: any) => {
+      receive('a@c.us');
+      await chatListSyncManager.noteMessage('a@c.us', 1251);
+      return storeAll(path, options);
+    });
+    await chatListSyncManager.syncAll();
+    takeUploaded();
+    mocks.account = 7;
+    await chatListSyncManager.syncAll();
+    const ids = new Set(takeUploaded());
+    for (let n = 1001; n <= 1251; n++) expect(ids).toContain(`a@c.us#${n}`);
   });
 
   it('are noted for the account that is signed out at the time', async () => {
