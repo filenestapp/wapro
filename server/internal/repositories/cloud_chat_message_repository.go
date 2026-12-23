@@ -26,7 +26,6 @@ type CloudChatMessageRepository interface {
 	FindDedupByChatIDAndMessageIDs(ctx context.Context, tenantID uint, chatID string, messageIDs []string) ([]*models.CloudChatMessage, error)
 	FindReferencingMessages(ctx context.Context, tenantID uint, chatID, quotedMessageID string, limit int) ([]*models.CloudChatMessage, bool, error)
 	FindPrecedingMessages(ctx context.Context, tenantID uint, chatID string, beforeTimestamp int64, limit int) ([]*models.CloudChatMessage, error)
-	FindByChatIDAndMessageIDs(ctx context.Context, tenantID uint, chatID string, messageIDs []string) ([]*models.CloudChatMessage, error)
 	FindByMessageID(ctx context.Context, tenantID uint, messageID string) (*models.CloudChatMessage, error)
 	Create(ctx context.Context, message *models.CloudChatMessage) error
 	Update(ctx context.Context, message *models.CloudChatMessage) error
@@ -38,9 +37,7 @@ type CloudChatMessageRepository interface {
 
 	// User-based methods
 	FindByUserID(ctx context.Context, userID uint, limit, offset int) ([]*models.CloudChatMessage, int64, error)
-	FindByUserIDAndChatID(ctx context.Context, userID uint, chatID string, limit, offset int) ([]*models.CloudChatMessage, int64, error)
 	FindByUserIDAndChatIDAndTimestampRange(ctx context.Context, userID uint, chatID string, startTimestamp, endTimestamp int64, limit, offset int) ([]*models.CloudChatMessage, int64, error)
-	FindByUserIDAndChatIDFromTimestamp(ctx context.Context, userID uint, chatID string, timestamp int64) ([]*models.CloudChatMessage, error)
 	FindByUserIDsChatIDsAndTimestampRange(ctx context.Context, userIDs []uint, chatIDs []string, startTimestamp, endTimestamp int64) ([]*models.CloudChatMessage, error)
 	FindByUserIDAndMessageID(ctx context.Context, userID uint, messageID string) (*models.CloudChatMessage, error)
 	ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudChatMessage, error)
@@ -49,9 +46,6 @@ type CloudChatMessageRepository interface {
 	// Event handling methods
 	UpdateAckStatus(ctx context.Context, userID uint, messageID string, ack int) error
 	MarkAsRevoked(ctx context.Context, userID uint, messageID string, chatType string) error
-
-	// Batch methods for optimization
-	FindByMessageIDs(ctx context.Context, userID uint, messageIDs []string) ([]*models.CloudChatMessage, error)
 }
 
 type ChatListItem struct {
@@ -395,24 +389,6 @@ func sortMessagesAscending(messages []*models.CloudChatMessage) {
 	})
 }
 
-func (r *cloudChatMessageRepository) FindByChatIDAndMessageIDs(ctx context.Context, tenantID uint, chatID string, messageIDs []string) ([]*models.CloudChatMessage, error) {
-	if len(messageIDs) == 0 {
-		return []*models.CloudChatMessage{}, nil
-	}
-
-	query := r.db.WithContext(ctx).
-		Where("chat_id = ? AND message_id IN ? AND is_deleted = ?", chatID, messageIDs, false)
-	if tenantID != 0 {
-		query = query.Where("tenant_id = ?", tenantID)
-	}
-
-	var messages []*models.CloudChatMessage
-	if err := query.Find(&messages).Error; err != nil {
-		return nil, err
-	}
-	return messages, nil
-}
-
 func (r *cloudChatMessageRepository) FindByMessageID(ctx context.Context, tenantID uint, messageID string) (*models.CloudChatMessage, error) {
 	var message models.CloudChatMessage
 	if err := r.db.WithContext(ctx).
@@ -696,7 +672,7 @@ func (r *cloudChatMessageRepository) GetChatList(ctx context.Context, tenantID u
 		Table("cloud_chat_messages").
 		Select(`
 			chat_id,
-			MAX(body) as last_message_body,
+			MAX(LEFT(body, 51)) as last_message_body,
 			MAX(timestamp) as last_message_time,
 			COUNT(CASE WHEN is_from_me = false AND ack < 3 THEN 1 END) as unread_count,
 			COUNT(*) as total_message_count
@@ -799,10 +775,6 @@ func (r *cloudChatMessageRepository) findUserStates(ctx context.Context, userID 
 	return states, total, nil
 }
 
-func (r *cloudChatMessageRepository) findUserStatesByChatID(ctx context.Context, userID uint, chatID string, limit, offset int) ([]*models.CloudChatMessageUserState, int64, error) {
-	return r.findUserStatesByChatIDAndTimestampRange(ctx, userID, chatID, 0, 0, limit, offset)
-}
-
 func (r *cloudChatMessageRepository) findUserStatesByChatIDAndTimestampRange(ctx context.Context, userID uint, chatID string, startTimestamp, endTimestamp int64, limit, offset int) ([]*models.CloudChatMessageUserState, int64, error) {
 	var states []*models.CloudChatMessageUserState
 	var total int64
@@ -851,10 +823,6 @@ func (r *cloudChatMessageRepository) FindByUserID(ctx context.Context, userID ui
 	return paginateMessages(messages, limit, offset), directTotal + stateTotal, nil
 }
 
-func (r *cloudChatMessageRepository) FindByUserIDAndChatID(ctx context.Context, userID uint, chatID string, limit, offset int) ([]*models.CloudChatMessage, int64, error) {
-	return r.FindByUserIDAndChatIDAndTimestampRange(ctx, userID, chatID, 0, 0, limit, offset)
-}
-
 func (r *cloudChatMessageRepository) FindByUserIDAndChatIDAndTimestampRange(ctx context.Context, userID uint, chatID string, startTimestamp, endTimestamp int64, limit, offset int) ([]*models.CloudChatMessage, int64, error) {
 	if !isGroupChatID(chatID) {
 		return r.findDirectMessagesByUserAndChatIDAndTimestampRange(ctx, userID, chatID, startTimestamp, endTimestamp, limit, offset)
@@ -869,28 +837,6 @@ func (r *cloudChatMessageRepository) FindByUserIDAndChatIDAndTimestampRange(ctx 
 		return nil, 0, err
 	}
 	return messages, total, nil
-}
-
-func (r *cloudChatMessageRepository) FindByUserIDAndChatIDFromTimestamp(ctx context.Context, userID uint, chatID string, timestamp int64) ([]*models.CloudChatMessage, error) {
-	if !isGroupChatID(chatID) {
-		var messages []*models.CloudChatMessage
-		if err := r.db.WithContext(ctx).
-			Where("user_id = ? AND chat_id = ? AND is_deleted = ? AND timestamp >= ?", userID, chatID, false, timestamp).
-			Order("timestamp ASC, id ASC").
-			Find(&messages).Error; err != nil {
-			return nil, err
-		}
-		return messages, nil
-	}
-
-	var states []*models.CloudChatMessageUserState
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND chat_id = ? AND is_deleted = ? AND timestamp >= ?", userID, chatID, false, timestamp).
-		Order("timestamp ASC, id ASC").
-		Find(&states).Error; err != nil {
-		return nil, err
-	}
-	return r.hydrateMessagesForUserStates(ctx, states)
 }
 
 func (r *cloudChatMessageRepository) FindByUserIDsChatIDsAndTimestampRange(ctx context.Context, userIDs []uint, chatIDs []string, startTimestamp, endTimestamp int64) ([]*models.CloudChatMessage, error) {
@@ -1015,7 +961,7 @@ func (r *cloudChatMessageRepository) GetChatListByUserID(ctx context.Context, us
 		SELECT `+useChatIndex+`
 			chat_id,
 			(
-				SELECT m2.body
+				SELECT LEFT(m2.body, 51)
 				FROM cloud_chat_messages m2
 				WHERE m2.chat_id = m.chat_id AND m2.user_id = ? AND m2.is_deleted = false
 				  AND (m2.chat_id NOT LIKE ? OR m2.chat_id IS NULL)
@@ -1038,7 +984,7 @@ func (r *cloudChatMessageRepository) GetChatListByUserID(ctx context.Context, us
 		SELECT `+useChatIndex+`
 			s.chat_id,
 			(
-				SELECT m2.body
+				SELECT LEFT(m2.body, 51)
 				FROM cloud_chat_message_user_states s2
 				JOIN cloud_chat_messages m2
 					ON m2.tenant_id = s2.tenant_id AND m2.message_id = s2.message_id
@@ -1081,28 +1027,34 @@ func (r *cloudChatMessageRepository) findDirectMessagesByUser(ctx context.Contex
 	return messages, total, nil
 }
 
-func (r *cloudChatMessageRepository) findDirectMessagesByUserAndChatID(ctx context.Context, userID uint, chatID string, limit, offset int) ([]*models.CloudChatMessage, int64, error) {
-	return r.findDirectMessagesByUserAndChatIDAndTimestampRange(ctx, userID, chatID, 0, 0, limit, offset)
-}
+// useUserChatIndex goes after SELECT. It covers the count and the search for a page. On its own MySQL
+// often takes the index of the user alone and then reads every message of the user.
+const useUserChatIndex = "/*+ INDEX(cloud_chat_messages idx_chat_message_user_chat_time) */"
 
 func (r *cloudChatMessageRepository) findDirectMessagesByUserAndChatIDAndTimestampRange(ctx context.Context, userID uint, chatID string, startTimestamp, endTimestamp int64, limit, offset int) ([]*models.CloudChatMessage, int64, error) {
-	var messages []*models.CloudChatMessage
+	filter := func() *gorm.DB {
+		query := r.db.WithContext(ctx).Model(&models.CloudChatMessage{}).
+			Where("user_id = ? AND chat_id = ? AND is_deleted = ?", userID, chatID, false)
+		if startTimestamp > 0 {
+			query = query.Where("timestamp >= ?", startTimestamp)
+		}
+		if endTimestamp > 0 {
+			query = query.Where("timestamp <= ?", endTimestamp)
+		}
+		return query
+	}
+
 	var total int64
-
-	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND chat_id = ? AND is_deleted = ?", userID, chatID, false)
-	if startTimestamp > 0 {
-		query = query.Where("timestamp >= ?", startTimestamp)
-	}
-	if endTimestamp > 0 {
-		query = query.Where("timestamp <= ?", endTimestamp)
-	}
-	query = query.Order("timestamp DESC, id DESC")
-
-	if err := query.Model(&models.CloudChatMessage{}).Count(&total).Error; err != nil {
+	if err := filter().Select(useUserChatIndex + " COUNT(*)").Scan(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := query.Limit(limit).Offset(offset).Find(&messages).Error; err != nil {
+	// The IDs first, so that MySQL does not read the messages of the pages before this one.
+	var ids []uint
+	if err := filter().Select(useUserChatIndex + " id").Order("timestamp DESC, id DESC").Limit(limit).Offset(offset).Scan(&ids).Error; err != nil {
+		return nil, 0, err
+	}
+	messages, err := r.findByIDs(ctx, ids)
+	if err != nil {
 		return nil, 0, err
 	}
 	return messages, total, nil
@@ -1254,30 +1206,4 @@ func (r *cloudChatMessageRepository) MarkAsRevoked(ctx context.Context, userID u
 			"type":            chatType,
 			"data_updated_at": now,
 		}).Error
-}
-
-// FindByMessageIDs finds multiple messages by their IDs for a specific user
-func (r *cloudChatMessageRepository) FindByMessageIDs(ctx context.Context, userID uint, messageIDs []string) ([]*models.CloudChatMessage, error) {
-	if len(messageIDs) == 0 {
-		return []*models.CloudChatMessage{}, nil
-	}
-
-	var directMessages []*models.CloudChatMessage
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND message_id IN ? AND is_deleted = ? AND (chat_id NOT LIKE ? OR chat_id IS NULL)", userID, messageIDs, false, "%@g.us").
-		Find(&directMessages).Error; err != nil {
-		return nil, err
-	}
-
-	var states []*models.CloudChatMessageUserState
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND message_id IN ? AND is_deleted = ?", userID, messageIDs, false).
-		Find(&states).Error; err != nil {
-		return nil, err
-	}
-	groupMessages, err := r.hydrateMessagesForUserStates(ctx, states)
-	if err != nil {
-		return nil, err
-	}
-	return append(directMessages, groupMessages...), nil
 }

@@ -21,7 +21,7 @@ func queryPhoneHistory(t *testing.T, db *gorm.DB, admin *models.AdminUser, query
 	t.Helper()
 	repo := repositories.NewCloudContactRepository(db)
 	handler := NewAdminChatMessageHandler(
-		services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db), nil),
+		services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db)),
 		services.NewCloudContactService(repo), nil, services.NewAdminContactService(db, repo), i18n.NewManager("en"))
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)

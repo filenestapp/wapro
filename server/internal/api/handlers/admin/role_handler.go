@@ -290,7 +290,7 @@ func defaultAdminRolePermissions(role string) []string {
 			"campaigns:list", "campaigns:get", "campaigns:delete",
 			"time_based_replies:list", "time_based_replies:get", "time_based_replies:delete",
 			"custom_tags:list", "custom_tags:get", "custom_tags:delete",
-			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone", "chat_messages:update",
+			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone",
 			"permissions:list", "permissions:get",
 			"roles:list", "roles:get", "roles:create", "roles:update", "roles:delete",
 			"sessions:list", "sessions:get", "sessions:deactivate", "sessions:delete", "sessions:cleanup", "sessions:deactivate_user",
