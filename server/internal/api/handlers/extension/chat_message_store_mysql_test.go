@@ -42,7 +42,12 @@ func chatMessageTestDB(t *testing.T) *gorm.DB {
 
 func migrateChatMessages(t *testing.T, db *gorm.DB) error {
 	t.Helper()
-	sql, err := os.ReadFile("../../../../migrations/20261223_001_chat_message_owner_identity_mysql.sql")
+	return runChatMigration(t, db, "20261223_001_chat_message_owner_identity_mysql.sql")
+}
+
+func runChatMigration(t *testing.T, db *gorm.DB, name string) error {
+	t.Helper()
+	sql, err := os.ReadFile("../../../../migrations/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,6 +374,42 @@ func TestChatMessagePushMySQL(t *testing.T) {
 				t.Error("owners overwrite each other")
 			}
 		})
+	}
+}
+
+// The older limit of a body is 65,535 bytes.
+func TestChatMessageLongBodyMySQL(t *testing.T) {
+	db := chatMessageTestDB(t)
+	if err := migrateChatMessages(t, db); err != nil {
+		t.Fatal(err)
+	}
+	pushChatMessages(t, db, 1, 1, chatMessage("old", "a@c.us", "héllo 😀"))
+	if err := db.Exec("ALTER TABLE cloud_chat_messages MODIFY body TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin").Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runChatMigration(t, db, "20261223_002_chat_message_body_mediumtext_mysql.sql"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countRows(t, db, "information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cloud_chat_messages' AND COLUMN_NAME = 'body' AND DATA_TYPE = 'mediumtext' AND COLLATION_NAME = 'utf8mb4_bin' AND IS_NULLABLE = 'YES'"); n != 1 {
+		t.Error("the column has the wrong type, collation or null setting")
+	}
+
+	// WhatsApp allows 65,536 characters, here of 3 and 4 bytes.
+	long := strings.Repeat("长", 65535) + "😀"
+	_, results := pushChatMessages(t, db, 1, 1, chatMessage("p1", "a@c.us", long), chatMessage("g1", "x@g.us", long),
+		strings.Replace(chatMessage("bad", "a@c.us", "x"), `"type":"chat"`, `"type":"`+strings.Repeat("x", 40)+`"`, 1),
+		chatMessage("p2", "a@c.us", "short"))
+	if results["p1"] != "ok" || results["g1"] != "ok" || results["p2"] != "ok" || results["bad"] != "invalid payload: a value is too long" {
+		t.Errorf("results %v", results)
+	}
+	repo := repositories.NewCloudChatMessageRepository(db)
+	for id, want := range map[string]string{"old": "héllo 😀", "p1": long, "g1": long} {
+		message, err := repo.FindByUserIDAndMessageID(t.Context(), 1, id)
+		if err != nil || message == nil || message.Body != want {
+			t.Errorf("%s was not read back unchanged: %v", id, err)
+		}
 	}
 }
 

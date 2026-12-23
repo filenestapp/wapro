@@ -17,7 +17,7 @@ type CloudChatMessage struct {
 	ChatID          string         `gorm:"size:191;index:idx_chat_message_tenant_chat,idx_chat_message_chat" json:"chatId"` // chat/conversation id (phone number or group id)
 	From            string         `gorm:"size:191;index" json:"from"`
 	To              string         `gorm:"size:191;index" json:"to"`
-	Body            string         `gorm:"type:text" json:"body"`
+	Body            string         `gorm:"type:mediumtext" json:"body"`
 	Type            string         `gorm:"size:32;index" json:"type"`                         // chat, image, video, audio, document, etc.
 	Timestamp       int64          `gorm:"index:idx_chat_message_timestamp" json:"timestamp"` // Unix timestamp
 	IsFromMe        bool           `gorm:"index" json:"isFromMe"`
