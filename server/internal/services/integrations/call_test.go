@@ -1,0 +1,163 @@
+package integrations
+
+import (
+	"context"
+	"crypto/tls"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/netguard"
+)
+
+// externalSystem starts a local server that answers for every host name.
+func externalSystem(t *testing.T, handler http.HandlerFunc) *http.Transport {
+	t.Helper()
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // only this local server is ever reached
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		},
+	}
+}
+
+func testRequest(method string) *outgoing {
+	target, _ := url.Parse("https://api.example.com/v1/orders")
+	return &outgoing{method: method, url: target, query: url.Values{"q": {"a b"}}, header: http.Header{"X-Fixed": {"1"}}}
+}
+
+func callWith(t *testing.T, transport *http.Transport, method string, auth credentials) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return call(ctx, newClient(transport), testRequest(method), auth, method == "GET")
+}
+
+func TestSignIn(t *testing.T) {
+	for name, test := range map[string]struct {
+		auth  credentials
+		check func(*http.Request) bool
+	}{
+		"none":   {credentials{authType: AuthNone}, func(r *http.Request) bool { return r.Header.Get("Authorization") == "" }},
+		"header": {credentials{authType: AuthAPIKey, in: InHeader, name: "X-Api-Key", secret: "s"}, func(r *http.Request) bool { return r.Header.Get("X-Api-Key") == "s" }},
+		"query":  {credentials{authType: AuthAPIKey, in: InQuery, name: "key", secret: "s&t"}, func(r *http.Request) bool { return r.URL.Query().Get("key") == "s&t" }},
+		"bearer": {credentials{authType: AuthBearer, secret: "s"}, func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer s" }},
+		"basic": {credentials{authType: AuthBasic, username: "u", secret: "p:q"}, func(r *http.Request) bool {
+			user, password, _ := r.BasicAuth()
+			return user == "u" && password == "p:q"
+		}},
+	} {
+		transport := externalSystem(t, func(w http.ResponseWriter, r *http.Request) {
+			if !test.check(r) || r.URL.Path != "/v1/orders" || r.URL.Query().Get("q") != "a b" || r.Header.Get("X-Fixed") != "1" {
+				w.WriteHeader(http.StatusTeapot)
+			}
+			io.WriteString(w, "fine")
+		})
+		if res := callWith(t, transport, "GET", test.auth); res.failure != "" || string(res.body) != "fine" {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+}
+
+func TestFailuresByStatus(t *testing.T) {
+	for status, want := range map[int]string{200: "", 204: "", 304: FailRedirect, 400: FailRejected, 401: FailAuth, 403: FailAuth, 404: FailNotFound,
+		409: FailRejected, 429: FailRateLimited, 500: FailUpstream} {
+		transport := externalSystem(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		if res := callWith(t, transport, "GET", credentials{}); res.failure != want || res.status != status || (want != "" && res.body != nil) {
+			t.Errorf("%d: %+v", status, res)
+		}
+	}
+}
+
+func TestOnlyReadsAreTriedAgain(t *testing.T) {
+	for _, test := range []struct {
+		method  string
+		status  int
+		calls   int32
+		failure string
+	}{{"GET", 503, 2, ""}, {"POST", 503, 1, FailUpstream}, {"GET", 500, 1, FailUpstream}, {"GET", 429, 1, FailRateLimited}} {
+		var calls atomic.Int32
+		transport := externalSystem(t, func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(test.status)
+			}
+		})
+		if res := callWith(t, transport, test.method, credentials{}); res.failure != test.failure || calls.Load() != test.calls {
+			t.Errorf("%s %d: %+v after %d calls", test.method, test.status, res, calls.Load())
+		}
+	}
+	// A connection that breaks after the request was sent leaves a write unknown.
+	for method, want := range map[string]int32{"GET": 2, "POST": 1} {
+		var calls atomic.Int32
+		transport := externalSystem(t, func(http.ResponseWriter, *http.Request) {
+			calls.Add(1)
+			panic(http.ErrAbortHandler)
+		})
+		if res := callWith(t, transport, method, credentials{}); res.failure != FailUnreachable || calls.Load() != want {
+			t.Errorf("broken %s: %+v after %d calls", method, res, calls.Load())
+		}
+	}
+}
+
+func TestRedirects(t *testing.T) {
+	for name, test := range map[string]struct {
+		method, to string
+		status     int
+		failure    string
+		calls      int32
+	}{
+		"same host":      {"GET", "/moved", 302, "", 2},
+		"write kept":     {"POST", "/moved", 307, "", 2},
+		"write to read":  {"POST", "/moved", 302, FailRedirect, 1},
+		"other host":     {"GET", "https://other.example.com/moved", 302, FailRedirect, 1},
+		"other port":     {"GET", "https://api.example.com:8443/moved", 302, FailRedirect, 1},
+		"without TLS":    {"GET", "http://api.example.com/moved", 302, FailRedirect, 1},
+		"without an end": {"GET", "/v1/orders", 302, FailRedirect, maxRedirects + 1},
+	} {
+		var calls atomic.Int32
+		transport := externalSystem(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Path != "/moved" {
+				w.Header().Set("Location", test.to)
+				w.WriteHeader(test.status)
+			}
+		})
+		if res := callWith(t, transport, test.method, credentials{authType: AuthBearer, secret: "s"}); res.failure != test.failure || calls.Load() != test.calls {
+			t.Errorf("%s: %+v after %d calls", name, res, calls.Load())
+		}
+	}
+}
+
+func TestLimitsOfACall(t *testing.T) {
+	large := externalSystem(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, strings.Repeat("a", maxAnswerBytes+1)) })
+	if res := callWith(t, large, "GET", credentials{}); res.failure != FailAnswer {
+		t.Errorf("large answer: %s", res.failure)
+	}
+
+	release := make(chan struct{})
+	slow := externalSystem(t, func(http.ResponseWriter, *http.Request) { <-release })
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if res := call(ctx, newClient(slow), testRequest("GET"), credentials{}, true); res.failure != FailTimeout {
+		t.Errorf("slow answer: %s", res.failure)
+	}
+
+	blocked := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, netguard.ErrBlocked }}
+	if res := callWith(t, blocked, "GET", credentials{}); res.failure != FailBlocked {
+		t.Errorf("blocked address: %s", res.failure)
+	}
+	local := testRequest("GET")
+	local.url.Host = "127.0.0.1"
+	if res := call(context.Background(), newClient(publicTransport()), local, credentials{}, true); res.failure != FailBlocked {
+		t.Errorf("local address: %s", res.failure)
+	}
+}

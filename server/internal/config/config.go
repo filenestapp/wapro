@@ -57,6 +57,11 @@ type Config struct {
 		DefaultTrialDays           int
 		EntitlementSigningKey      string
 	}
+	Integrations struct {
+		// SecretKeys is "id:key,id:key" with keys of 32 bytes in base64. The first one encrypts, all
+		// decrypt. Empty turns integration connections off.
+		SecretKeys string
+	}
 	Auth struct {
 		EmailCodeRequired bool
 		// RequireVerifiedEmail refuses gated features to workspaces whose account email is not
@@ -176,6 +181,8 @@ func Load() *Config {
 	if cfg.Billing.EntitlementSigningKey == "" {
 		cfg.Billing.EntitlementSigningKey = cfg.Security.JWTSecret
 	}
+
+	cfg.Integrations.SecretKeys = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("INTEGRATION_SECRET_KEYS", "")), `"'`))
 
 	cfg.Auth.RecoveryPortalOrigin = strings.TrimSpace(getEnv("ADMIN_PORTAL_ORIGIN", ""))
 	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
