@@ -14,9 +14,6 @@ const mocks = vi.hoisted(() => ({
   dbUtilsGetSetting: vi.fn(),
   dbUtilsSetSetting: vi.fn(),
   dbUtilsGetContacts: vi.fn(),
-  dbUtilsExcludeGetBeforeTime: vi.fn(),
-  dbUtilsChatLastBuildMap: vi.fn(),
-  dbUtilsChatLastExtract: vi.fn(),
   localCampaignsList: vi.fn(),
   localCampaignsGet: vi.fn(),
   localCampaignsCreate: vi.fn(),
@@ -127,13 +124,6 @@ vi.mock('../../src/utils/database', () => ({
     getSetting: mocks.dbUtilsGetSetting,
     setSetting: mocks.dbUtilsSetSetting,
     getContacts: mocks.dbUtilsGetContacts,
-    excludeMessageIds: {
-      getBeforeTime: mocks.dbUtilsExcludeGetBeforeTime,
-    },
-    chatLastMessages: {
-      buildLastMessageIdMap: mocks.dbUtilsChatLastBuildMap,
-      extractAndStoreFromChatMessagesMap: mocks.dbUtilsChatLastExtract,
-    },
   },
 }));
 
@@ -168,9 +158,6 @@ describe('sync managers result reporting and last-sync time protection', () => {
     mocks.dbCallLogsToArray.mockResolvedValue([]);
     mocks.dbMediaToArray.mockResolvedValue([]);
     mocks.dbMediaTagsToArray.mockResolvedValue([]);
-    mocks.dbUtilsExcludeGetBeforeTime.mockResolvedValue([]);
-    mocks.dbUtilsChatLastBuildMap.mockResolvedValue({});
-    mocks.dbUtilsChatLastExtract.mockResolvedValue(undefined);
     mocks.localCampaignsList.mockResolvedValue([]);
     mocks.localCampaignsGet.mockResolvedValue(null);
     mocks.localTimeRepliesList.mockResolvedValue([]);
@@ -345,8 +332,8 @@ describe('sync managers result reporting and last-sync time protection', () => {
     await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
     (chatListSyncManager as any).syncing = false;
 
-    // Legacy performSync also reports failed on GET_ALL_CHAT_MESSAGES failure
-    mocks.waRequest.mockRejectedValueOnce(new Error('legacy fetch failed'));
+    // The full sync reports a failed fetch too
+    mocks.waRequest.mockRejectedValueOnce(new Error('fetch failed'));
     await expect(chatListSyncManager.performSync()).resolves.toEqual({ status: 'failed' });
     expect(mocks.settingSet).not.toHaveBeenCalledWith('chatListLastSync', expect.any(String));
   });
@@ -383,8 +370,8 @@ describe('sync managers result reporting and last-sync time protection', () => {
     });
     expect(mocks.hybridContactsUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.hybridContactsUpdate).toHaveBeenCalledWith('chat-paginated@c.us', {
-      lastSyncedMessageId: 'm2',
-      lastSyncedMessageTimestamp: 200,
+      lastSyncedCloudMessageId: 'm2',
+      lastSyncedCloudMessageTimestamp: 200,
     });
     expect(progressPhases).toContain('fetching');
     expect(progressPhases).toContain('syncing');
@@ -409,7 +396,7 @@ describe('sync managers result reporting and last-sync time protection', () => {
     mocks.hybridContactsUpdate.mockClear();
     mocks.waRequest.mockResolvedValueOnce(incrementalPage);
 
-    const nextResult = await chatListSyncManager.syncContactMessages(updatedContact, 2, false, false, false);
+    const nextResult = await chatListSyncManager.syncContactMessages(updatedContact, 2, false, false, true);
 
     expect(nextResult.success).toBe(true);
     expect(nextResult.isFirstSync).toBe(false);

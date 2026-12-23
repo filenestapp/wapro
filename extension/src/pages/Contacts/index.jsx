@@ -18,6 +18,7 @@ import { useBatchOperations } from './hooks/useBatchOperations';
 import { useCsvOperations } from './hooks/useCsvOperations';
 import { useGroupMembers } from './hooks/useGroupMembers';
 import { useContactMessageSync } from './hooks/useContactMessageSync';
+import { isCloudSyncEnabled } from '../../services/syncTimeManager';
 
 // Import child components
 import ContactRow from './components/ContactRow';
@@ -510,6 +511,13 @@ const Contacts = ({ onPageChange }) => {
 
   // The contact shown on the right, and its history.
   const [activeId, setActiveId] = useState(null);
+  // Messages are only uploaded with Cloud Sync on. Read again for each opened contact.
+  const [cloudSyncOn, setCloudSyncOn] = useState(false);
+  useEffect(() => {
+    let current = true;
+    isCloudSyncEnabled().then((enabled) => { if (current) setCloudSyncOn(enabled); });
+    return () => { current = false; };
+  }, [activeId]);
   // Which history tab the details open on; the request counter re-applies it.
   const [detailTab, setDetailTab] = useState({ tab: 'todos', request: 0 });
   const [showTagTools, setShowTagTools] = useState(false);
@@ -880,7 +888,7 @@ const Contacts = ({ onPageChange }) => {
           syncState={activeContact ? messageSyncHook.getSyncState(activeContact.id) : null}
           canUpdate={canUpdateContact}
           canDelete={canDeleteContact}
-          canSyncMessages={canSyncContacts}
+          canSyncMessages={canSyncContacts && cloudSyncOn}
           onClose={() => setActiveId(null)}
           closeOnEscape={!editingContact && !showAddModal && !showGroupMembersModal && !showCsvConfirm}
           initialHistoryTab={detailTab.tab}

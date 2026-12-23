@@ -689,10 +689,7 @@ class WhatsAppService {
               debugLogger.log('Message added to exclude list:', msg.id);
             }
             if (msg.id && msg.timestamp) {
-              await contactService.updateCustomData(contactId, {
-                lastSyncedCloudMessageId: msg.id,
-                lastSyncedCloudMessageTimestamp: msg.timestamp,
-              });
+              // Not the cloud cursor: messages before this one may not be uploaded yet.
               await dbUtils.chatLastMessages.upsert(contactId, msg.id, msg.timestamp);
             }
           } catch (syncError) {

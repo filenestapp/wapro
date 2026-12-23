@@ -1,12 +1,10 @@
-import type { DbContact, WAContact, ChatMessage } from '../types/whatsapp';
+import type { DbContact, WAContact } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
 import type { ContactFilter, ContactSyncOptions } from './dataProviders/types';
 import whatsappService from './whatsapp';
 import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
-import { apiClient } from './apiClient';
-import { db } from '../utils/database';
 import { isCloudSyncEnabled } from './syncTimeManager';
 
 // Profile picture update queue
@@ -83,11 +81,6 @@ async function queueUpdates(contacts: WAContact[]): Promise<void> {
   // Reset counter for new batch
   activeUpdateCount = 0;
 
-  // Read all synced message IDs once at the beginning (avoid repeated reads in loop)
-  const allSyncedRecords = await db.excludeMessageIds.toArray();
-  const syncedMessageIdSet = new Set(allSyncedRecords.map(record => record.messageId));
-  debugLogger.log(`Loaded ${syncedMessageIdSet.size} synced message IDs from excludeMessageIds table`);
-
   // Queue all updates in parallel
   // Only contacts that pass 1-day check will have delays
   const updatePromises = contacts.map((contact) => {
@@ -96,7 +89,7 @@ async function queueUpdates(contacts: WAContact[]): Promise<void> {
       queueProfilePictureUpdate(contact.id).catch(error => {
         debugLogger.warn(`Profile picture update failed for ${contact.id}:`, error);
       }),
-      queueMessageStatsUpdatesForContact(contact, syncedMessageIdSet).catch(error => {
+      queueMessageStatsUpdatesForContact(contact).catch(error => {
         debugLogger.warn(`Message stats update failed for ${contact.id}:`, error);
       })
     ]);
@@ -108,141 +101,31 @@ async function queueUpdates(contacts: WAContact[]): Promise<void> {
 }
 
 /**
- * Sync chat messages to cloud server
- * Filters out already synced messages using excludeMessageIds table
- * Updates excludeMessageIds table after successful sync
- * Splits messages into batches of max 200 messages per batch
- *
- * @param contactId - Contact ID for logging
- * @param messages - Messages to sync
- * @param syncedMessageIdSet - Set of already synced message IDs (optional, will be read if not provided)
- * @returns Promise<void>
+ * Uploads a contact's new chat messages, if cloud sync is on.
+ * Can be used for any contact type (individual, group, etc.)
  */
-async function syncChatMessagesToCloud(
-  contactId: string,
-  syncedMessageIdSet?: Set<string>
-): Promise<void> {
-
-  const isCloudSync = await isCloudSyncEnabled();
-  if (!isCloudSync) {
+export async function syncChatMessagesToCloud(contactId: string): Promise<void> {
+  if (!(await isCloudSyncEnabled())) {
     return;
   }
   const dbContact = await contactService.get(contactId);
-
   if (!dbContact) {
-    debugLogger.log(`[MessageStats] Contact ${contactId} not found in database`);
+    debugLogger.log(`[CloudSync] Contact ${contactId} not found in database`);
     return;
   }
-  const syncResult = await chatListSyncManager.syncContactMessages(dbContact, 200, false, false, true);
-  if (syncResult.messageCount > 0) {
-    debugLogger.log(`[MessageStats] Sync result for ${contactId}:`, syncResult);
-  }
-  const messages = syncResult.messages;
-
-  if (!messages || messages.length <= 0) {
-    return;
-  }
-
-  try {
-    // Read synced message IDs if not provided
-    let effectiveSyncedSet = syncedMessageIdSet;
-
-    if (!effectiveSyncedSet) {
-      const allSyncedRecords = await db.excludeMessageIds.toArray();
-      effectiveSyncedSet = new Set(allSyncedRecords.map(record => record.messageId));
-    }
-
-    // Filter out already synced messages
-    const unsyncedMessages = messages.filter(m => !effectiveSyncedSet.has(m.id));
-
-    if (unsyncedMessages.length === 0) {
-      debugLogger.log(`[CloudSync] All ${messages.length} messages already synced for ${contactId}`);
-      return;
-    }
-
-    debugLogger.log(`[CloudSync] Syncing ${unsyncedMessages.length} unsynced messages to cloud for ${contactId}`);
-
-    // Split into batches of max 200 messages
-    const batchSize = 200;
-    const batches: ChatMessage[][] = [];
-
-    for (let i = 0; i < unsyncedMessages.length; i += batchSize) {
-      batches.push(unsyncedMessages.slice(i, i + batchSize));
-    }
-
-    debugLogger.log(`[CloudSync] Split into ${batches.length} batches for ${contactId} (max ${batchSize} messages per batch)`);
-
-    // Collect all successfully synced message IDs
-    const successfullySyncedMessageIds: Array<{ messageId: string; timestamp: number }> = [];
-    let totalSyncedCount = 0;
-
-    // Sync each batch
-    for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
-      const batch = batches[batchIndex];
-      const batchNumber = batchIndex + 1;
-      const batchCount = batches.length;
-
-      try {
-        debugLogger.log(`[CloudSync] Syncing batch ${batchNumber}/${batchCount} (${batch.length} messages) for ${contactId}`);
-
-        // Sync this batch to cloud using HTTP (skip WebSocket)
-        await apiClient.request('/user/sync/chat-messages', {
-          method: 'POST',
-          body: {
-            messages: batch
-          }
-        });
-
-        debugLogger.log(`[CloudSync] Successfully synced batch ${batchNumber}/${batchCount} for ${contactId}`);
-
-        // Collect message IDs from this batch
-        successfullySyncedMessageIds.push(
-          ...batch.map(m => ({
-            messageId: m.id,
-            timestamp: m.timestamp || Date.now()
-          }))
-        );
-
-        totalSyncedCount += batch.length;
-      } catch (error) {
-        debugLogger.warn(`[CloudSync] Failed to sync batch ${batchNumber}/${batchCount} for ${contactId}:`, error);
-        // Continue with next batch even if this batch failed
-      }
-    }
-
-    // Batch update excludeMessageIds table with all successfully synced messages
-    if (successfullySyncedMessageIds.length > 0) {
-      const recordsToAdd = successfullySyncedMessageIds.map(item => ({
-        id: item.messageId,
-        messageId: item.messageId,
-        timestamp: item.timestamp,
-        createdAt: new Date()
-      }));
-      await db.excludeMessageIds.bulkPut(recordsToAdd);
-
-      debugLogger.log(`[CloudSync] Added ${successfullySyncedMessageIds.length} message IDs to excludeMessageIds table for ${contactId} (${totalSyncedCount}/${unsyncedMessages.length} total synced)`);
-    }
-
-    debugLogger.log(`[CloudSync] Completed syncing ${totalSyncedCount}/${unsyncedMessages.length} messages for ${contactId}`);
-  } catch (error) {
-    debugLogger.warn(`[CloudSync] Failed to sync messages to cloud for ${contactId}:`, error);
-    throw error; // Re-throw to let caller handle the error
-  }
+  const { success, messageCount } = await chatListSyncManager.syncContactMessages(dbContact, 200, false, false, true);
+  debugLogger.log(`[CloudSync] ${contactId}: ${messageCount} messages uploaded, success: ${success}`);
 }
 
 /**
  * Queue message statistics updates for contacts (with WAContact objects)
  * Only processes individual contacts (c.us or lid format)
  * Uses incremental sync - only fetches new messages since last sync
- * Reads and updates lastStatsMessageId from contact.customData
+ * The statistics and the upload each have their own cursor in contact.customData
  *
  * @param contact - WhatsApp contact object
- * @param syncedMessageIdSet - Set of already synced message IDs (shared across all contacts to avoid repeated reads)
  */
-async function queueMessageStatsUpdatesForContact(
-  contact: WAContact,
-  syncedMessageIdSet: Set<string>
-): Promise<void> {
+async function queueMessageStatsUpdatesForContact(contact: WAContact): Promise<void> {
 
   if (!contact.hasChat || !contact.preview?.id) {
     return;
@@ -265,15 +148,9 @@ async function queueMessageStatsUpdatesForContact(
   }
   const messages = syncResult.messages;
 
-  if (!messages || messages.length <= 0) {
-    return;
-  }
-
   try {
     if (individualContact) {
-      // Get contact from database to access customData
-      if (messages && messages.length > 0) {
-        // Sync messages to cloud using the shared function
+      if (messages.length > 0) {
         await messageStatsService.processContactMessages(contact.id, messages, syncResult.lastSyncedMessageId, syncResult.lastSyncedMessageTimestamp);
         debugLogger.log(`[MessageStats] Processed ${messages.length} messages for ${contactId}`);
       } else {
@@ -281,18 +158,12 @@ async function queueMessageStatsUpdatesForContact(
       }
     }
 
-    await syncChatMessagesToCloud(contactId, syncedMessageIdSet);
+    await syncChatMessagesToCloud(contactId);
 
   } catch (error) {
     debugLogger.warn(`[MessageStats] Failed to process ${contact.id}:`, error);
   }
 }
-
-/**
- * Export syncChatMessagesToCloud function for public use
- * Can be used to sync messages for any contact type (individual, group, etc.)
- */
-export { syncChatMessagesToCloud };
 
 /**
  * Queue message statistics updates for multiple contacts (by contactIds)

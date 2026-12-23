@@ -182,7 +182,7 @@ const ContactDetail = ({
                       {t('ctSyncMessages')}
                     </MenuItem>
                   )}
-                  {canSyncMessages && hasChat && !isSyncing && data.lastSyncedMessageTimestamp && (
+                  {canSyncMessages && hasChat && !isSyncing && data.lastSyncedCloudMessageTimestamp && (
                     <MenuItem icon={Download} onClick={runFromMenu(() => onSyncMessages(contact, 'incremental', true))}>
                       {t('ctSyncNewOnly')}
                     </MenuItem>
