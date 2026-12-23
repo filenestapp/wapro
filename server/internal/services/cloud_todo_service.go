@@ -788,7 +788,6 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	existing.Completed = payload.Completed
 	existing.ContactIDs = encodeStringSlice(payload.ContactIDs)
 	existing.DueDate = cloneTimePtr(payload.DueDate)
-	existing.LegacyPayload = payloadJSON
 	existing.DataUpdatedAt = now
 	existing.Version = maxUint(existing.Version+1, input.Version)
 	existing.Source = "extension"
@@ -796,11 +795,15 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	// Update auto-execution fields
 	existing.AutoExecute = payload.AutoExecute
 	existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
-	existing.Executed = payload.Executed
-	existing.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
-	existing.ExecutionError = payload.ExecutionError
+	// As in applyTodoPayload: an edit from a device that has not seen the execution does not undo it.
+	if payload.Executed || !existing.Executed {
+		existing.Executed = payload.Executed
+		existing.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
+		existing.ExecutionError = payload.ExecutionError
+	}
 	// Update message link field
 	existing.MessageID = payload.MessageID
+	existing.LegacyPayload = encodeTodoPayload(todoPayloadFromRecord(existing))
 
 	if err := s.todos.Update(ctx, existing); err != nil {
 		return TodoDTO{}, err

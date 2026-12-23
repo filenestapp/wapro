@@ -51,6 +51,8 @@ interface SyncTodoItem extends SyncTodoFields {
 
 class TodoSyncManager {
   private syncing = false;
+  /** A newer edit of this device got a version above the cloud copy and must be pushed again. */
+  private rebased = false;
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -99,11 +101,15 @@ class TodoSyncManager {
     try {
       const lastSyncIso = await this.getLastSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
+      // Taken before the push, so a change made during the sync belongs to the next one.
+      const started = new Date();
 
+      this.rebased = false;
       await this.pushChanges(lastSync);
       await this.pullChanges(lastSync);
+      if (this.rebased) await this.pushChanges(lastSync);
 
-      await this.setLastSync(new Date().toISOString());
+      await this.setLastSync(started.toISOString());
       return { status: 'succeeded' };
     } catch (error) {
       debugLogger.warn('Todo sync failed:', error);
@@ -192,53 +198,65 @@ class TodoSyncManager {
   }
 
   private async applyRemoteTodo(item: SyncTodoItem) {
-    const { id } = item;
-    const existing = await db.todos.get(id);
+    // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
+    await db.transaction('rw', db.todos, async () => {
+      const { id, version } = item;
+      const existing = await db.todos.get(id);
+      const localVersion = existing?.version ?? 0;
 
-    if (item.deleted) {
-      if (existing && (existing.version ?? 0) <= item.version) await db.todos.delete(id);
-      return;
-    }
-
-    const fields = item.payload ?? item;
-    const updatedAt = new Date(item.updatedAt);
-    // An execution on either side counts, or an executed to-do would become due again.
-    const executed = fields.executed === true || existing?.executed === true;
-    const execution = fields.executed ? {
-      executed,
-      executedAt: fields.executedAt ? new Date(fields.executedAt) : undefined,
-      executionError: fields.executionError ?? '',
-    } : {
-      executed,
-      executedAt: existing?.executedAt,
-      executionError: existing?.executionError ?? '',
-    };
-
-    if (existing) {
-      const localVersion = existing.version ?? 0;
-      const changedHere = existing.updatedAt != null && new Date(existing.updatedAt) > updatedAt;
-      if (localVersion >= item.version || changedHere) {
-        if (fields.executed && !existing.executed) await db.todos.update(id, execution);
+      if (item.deleted) {
+        if (existing && localVersion <= version) await db.todos.delete(id);
         return;
       }
-    }
 
-    // Written directly, because dbUtils.updateTodo keeps the old version and an old due date.
-    await db.todos.put({
-      ...existing,
-      id,
-      title: fields.title ?? existing?.title ?? '',
-      completed: fields.completed ?? false,
-      contactIds: fields.contactIds ?? [],
-      dueDate: fields.dueDate ? new Date(fields.dueDate) : undefined,
-      autoExecute: fields.autoExecute ?? false,
-      executionConfig: fields.executionConfig ?? undefined,
-      messageId: fields.messageId ?? '',
-      ...execution,
-      createdAt: existing?.createdAt ?? updatedAt,
-      updatedAt,
-      version: item.version,
+      const fields = item.payload ?? item;
+      const updatedAt = new Date(item.updatedAt);
+      const localTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+      if (existing && localVersion === version && localTime === updatedAt.getTime()) return;
+
+      // An execution on either side counts, or an executed to-do would become due again.
+      const execution = fields.executed ? {
+        executed: true,
+        executedAt: fields.executedAt ? new Date(fields.executedAt) : undefined,
+        executionError: fields.executionError ?? '',
+      } : {
+        executed: existing?.executed ?? false,
+        executedAt: existing?.executedAt,
+        executionError: existing?.executionError ?? '',
+      };
+
+      if (existing && (localVersion > version || localTime > updatedAt.getTime())) {
+        const rebase = localVersion <= version;
+        if (rebase) this.rebased = true;
+        if (rebase || (fields.executed && !existing.executed)) {
+          await this.store({ ...existing, ...execution, id, version: rebase ? version + 1 : localVersion });
+        }
+        return;
+      }
+
+      await this.store({
+        ...existing,
+        id,
+        title: fields.title ?? existing?.title ?? '',
+        // The other device may not know that this one executed and completed the to-do.
+        completed: existing?.executed && !fields.executed ? existing.completed : fields.completed ?? false,
+        contactIds: fields.contactIds ?? [],
+        dueDate: fields.dueDate ? new Date(fields.dueDate) : undefined,
+        autoExecute: fields.autoExecute ?? false,
+        executionConfig: fields.executionConfig ?? undefined,
+        messageId: fields.messageId ?? '',
+        ...execution,
+        createdAt: existing?.createdAt ?? updatedAt,
+        updatedAt,
+        version,
+      });
     });
+  }
+
+  /** The table hooks set the times of a new row and raise a version that does not change. The first write takes that. */
+  private async store(todo: DbTodo) {
+    await db.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
+    await db.todos.put(todo);
   }
 
   private async getLastSync(): Promise<string | null> {

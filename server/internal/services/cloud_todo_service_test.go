@@ -24,6 +24,9 @@ func (s *todoStore) FindByTodoID(context.Context, uint, string) (*models.CloudTo
 	}
 	return s.row, nil
 }
+func (s *todoStore) FindByUserIDAndTodoID(ctx context.Context, _ uint, id string) (*models.CloudTodo, error) {
+	return s.FindByTodoID(ctx, 0, id)
+}
 func (s *todoStore) Create(_ context.Context, row *models.CloudTodo) error { s.row = row; return nil }
 func (s *todoStore) Update(_ context.Context, row *models.CloudTodo) error { s.row = row; return nil }
 
@@ -88,5 +91,15 @@ func TestTodoPushNeverUndoesAnExecution(t *testing.T) {
 	row := store.row
 	if row.Title != "Edited elsewhere" || !row.Executed || row.ExecutedAt == nil || row.ExecutionError != "offline" {
 		t.Fatalf("%+v", row)
+	}
+}
+
+func TestTodoEditNeverUndoesAnExecution(t *testing.T) {
+	store := plannedTodo()
+	at := time.Date(2026, 12, 24, 1, 0, 5, 0, time.UTC)
+	store.row.Executed, store.row.ExecutedAt, store.row.ExecutionError = true, &at, "offline"
+	edited, err := NewCloudTodoService(store).UpsertTodoByUser(context.Background(), &models.User{}, TodoInput{ID: "a", Title: "Edited elsewhere", AutoExecute: true})
+	if err != nil || edited.Title != "Edited elsewhere" || !edited.Executed || edited.ExecutedAt == nil || edited.ExecutionError != "offline" {
+		t.Fatalf("%v %+v", err, edited)
 	}
 }
