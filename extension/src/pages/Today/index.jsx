@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cake, Check, Clock, ListPlus, MessageCircle, Plus, Send } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Cake, Check, Clock, ListChecks, ListPlus, MessageCircle, Plus, Send } from 'lucide-react';
 import { SmartFollowUp } from './SmartFollowUp';
 import { useSmartFollowUp, useTodaySession } from './useSmartFollowUp';
 import { WaitingTodoDialog } from './WaitingTodoDialog';
-import { waitingTodo } from './waitingTodo';
+import { readWaitingLinks, waitingTodo } from './waitingTodo';
 import { account } from '../../services/smartFollowUp';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -95,6 +95,12 @@ const TodayView = ({ onPageChange }) => {
   // The account this page was opened for. A session change opens the page again.
   const [scope] = useState(account);
   const [todoChat, setTodoChat] = useState(null);
+  const [todoSavedFor, setTodoSavedFor] = useState(null);
+  const chatButtons = useRef(new Map());
+  // The button that opened the form is gone after a save. Keep the focus in the same row.
+  useEffect(() => {
+    if (todoSavedFor) chatButtons.current.get(todoSavedFor)?.focus();
+  }, [todoSavedFor]);
   const [now, setNow] = useState(() => new Date());
   const [waiting, setWaiting] = useState([]);
   const [dismissedWaiting, setDismissedWaiting] = useState(() => loadDismissedWaiting());
@@ -190,6 +196,7 @@ const TodayView = ({ onPageChange }) => {
     onPageChange?.('contacts');
   };
 
+  const waitingLinks = readWaitingLinks(scope);
   const dateLabel = now.toLocaleDateString(DATE_LOCALES[currentLanguage] || undefined, { month: 'long', day: 'numeric', weekday: 'long' });
 
   return (
@@ -219,6 +226,7 @@ const TodayView = ({ onPageChange }) => {
         <SmartFollowUp model={followUp} openChat={openChat} />
 
         <Section title={t('todayWaitingTitle')} count={visibleWaiting.length} aside={visibleWaiting.length > 1 ? t('todayWaitingSort') : null}>
+          {todoSavedFor && <p role="status" className="px-2 pb-1 text-xs text-gray-500 dark:text-gray-400">{t('sf_saved')}</p>}
           {visibleWaiting.length === 0 ? (
             <Empty>{loaded ? t('todayWaitingEmpty') : '…'}</Empty>
           ) : (
@@ -253,15 +261,18 @@ const TodayView = ({ onPageChange }) => {
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="sr-only sm:not-sr-only">{t('todayDismissWaiting')}</span>
                     </button>
-                    {waitingTodo(todos, chat) ? (
-                      <span className="inline-flex flex-none items-center gap-1 px-1.5 py-1 text-xs text-gray-500 sm:px-2.5 dark:text-gray-400">
-                        <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t('todayTodoAdded')}
+                    {waitingTodo(todos, chat, waitingLinks) ? (
+                      <span title={t('todayTodoAdded')} className="inline-flex flex-none items-center gap-1 px-1.5 py-1 text-xs text-gray-500 sm:px-2.5 dark:text-gray-400">
+                        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="sr-only sm:not-sr-only">{t('todayTodoAdded')}</span>
                       </span>
                     ) : canAddTodo && (
                       <button
                         type="button"
-                        onClick={() => setTodoChat(chat)}
+                        onClick={() => {
+                          setTodoSavedFor(null);
+                          setTodoChat(chat);
+                        }}
                         aria-label={t('todayAddTodoAria', { name: chat.name })}
                         title={t('todayAddTodo')}
                         className="inline-flex flex-none items-center gap-1 rounded-full border border-gray-200 px-1.5 sm:px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] hover:bg-[#F3F0FF] dark:border-gray-600 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/20"
@@ -271,6 +282,10 @@ const TodayView = ({ onPageChange }) => {
                       </button>
                     )}
                     <button
+                      ref={(element) => {
+                        if (element) chatButtons.current.set(chat.chatId, element);
+                        else chatButtons.current.delete(chat.chatId);
+                      }}
                       type="button"
                       onClick={() => openChat(chat.chatId)}
                       title={t('todayOpenChat')}
@@ -345,6 +360,7 @@ const TodayView = ({ onPageChange }) => {
             scope={scope}
             onClose={() => setTodoChat(null)}
             onSaved={() => {
+              setTodoSavedFor(todoChat.chatId);
               setTodoChat(null);
               refreshTodos().catch((error) => debugLogger.error('[Today] refresh to-dos failed:', error));
             }}

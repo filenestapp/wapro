@@ -10,16 +10,15 @@ vi.mock('../../../src/services/authService', () => ({
   authService: { getState: () => ({ lastPermissions: { operations: { 'todolist:create': env.allowed } } }) },
 }));
 vi.mock('../../../src/services/todoService', () => ({
-  todoService: { list: async () => [...env.todos], create: (payload) => env.create(payload) },
+  todoService: { list: async () => { env.onList?.(); return [...env.todos]; }, create: (payload) => env.create(payload) },
 }));
 vi.mock('../../../src/utils/database', () => ({
   getCurrentDatabase: () => env.db, getDatabaseForUser: () => env.own,
 }));
 vi.mock('../../../src/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-vi.mock('../../../content/utils/smartFollowUp', () => ({}));
 
 import { WaitingTodoDialog } from '../../../src/pages/Today/WaitingTodoDialog';
-import { saveWaitingTodo, waitingTodo } from '../../../src/pages/Today/waitingTodo';
+import { readWaitingLinks, saveWaitingTodo, waitingTodo } from '../../../src/pages/Today/waitingTodo';
 
 const at = Date.UTC(2026, 11, 18, 2);
 const chat = { chatId: '500@c.us', name: 'Test Customer', timestamp: at / 1000 };
@@ -32,6 +31,8 @@ beforeEach(() => {
   env.db = env.own = {};
   env.allowed = true;
   env.todos = [];
+  env.onList = null;
+  localStorage.clear();
   env.create = vi.fn(async (payload) => {
     const todo = { ...payload, id: 'new', createdAt: new Date(at + 1000) };
     env.todos.push(todo);
@@ -40,12 +41,19 @@ beforeEach(() => {
 });
 
 describe('waitingTodo', () => {
-  it('finds only an open to-do for this chat, added after the last message', () => {
-    expect(waitingTodo([row()], chat)?.id).toBe('t1');
-    for (const patch of [
-      { completed: true }, { contactIds: ['501@c.us'] }, { contactIds: [chat.chatId, '501@c.us'] },
-      { contactIds: undefined }, { createdAt: new Date(at - 1000) },
-    ]) expect(waitingTodo([row(patch)], chat)).toBeUndefined();
+  const links = { [chat.chatId]: { todo: 't1', at: chat.timestamp } };
+
+  it('finds the open to-do added for the last message, whatever its creation time says', () => {
+    for (const createdAt of [new Date(at - 120000), new Date(at + 1000), undefined]) {
+      expect(waitingTodo([row({ createdAt })], chat, links)?.id).toBe('t1');
+    }
+  });
+
+  it('ignores other, completed and deleted to-dos, and lets a newer message have its own', () => {
+    expect(waitingTodo([row()], chat, {})).toBeUndefined();
+    expect(waitingTodo([row({ completed: true })], chat, links)).toBeUndefined();
+    expect(waitingTodo([], chat, links)).toBeUndefined();
+    expect(waitingTodo([row()], { ...chat, timestamp: chat.timestamp + 1 }, links)).toBeUndefined();
   });
 });
 
@@ -69,6 +77,40 @@ describe('saveWaitingTodo', () => {
     env.own = {};
     await expect(saveWaitingTodo(scope, chat, 'x', due)).rejects.toThrow('account');
     expect(env.create).not.toHaveBeenCalled();
+  });
+
+  it('stops when the account or the database changes while the list is read', async () => {
+    env.onList = () => { env.session = 's2'; };
+    await expect(saveWaitingTodo(scope, chat, 'x', due)).rejects.toThrow('account');
+    env.session = 's1';
+    env.onList = () => { env.db = {}; };
+    await expect(saveWaitingTodo(scope, chat, 'x', due)).rejects.toThrow('account');
+    expect(env.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the marks of another account apart', async () => {
+    await saveWaitingTodo(scope, chat, 'x', due);
+    expect(readWaitingLinks(scope)[chat.chatId]).toEqual({ todo: 'new', at: chat.timestamp });
+    expect(readWaitingLinks({ ...scope, key: 'other' })).toEqual({});
+  });
+
+  it('lets two panels add only one to-do', async () => {
+    let queue = Promise.resolve();
+    const request = vi.fn((name, work) => {
+      const run = queue.then(work);
+      queue = run.catch(() => {});
+      return run;
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    try {
+      const results = await Promise.allSettled([1, 2].map(() => saveWaitingTodo(scope, chat, 'x', due)));
+      expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+      expect(results[1].reason.message).toBe('duplicate');
+      expect(request.mock.calls[0][0]).toBe('waiting-todo:k:500@c.us');
+      expect(env.create).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('reports a save that returns nothing', async () => {

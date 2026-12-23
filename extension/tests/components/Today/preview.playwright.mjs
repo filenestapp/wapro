@@ -98,7 +98,8 @@ const script = (await build({
     const t=(key,args={})=>(translations[lang][key]||key).replace(/[{](\\w+)[}]/g,(_,k)=>args[k])
     window.translator={currentLanguage:lang,t}
     window.t=t
-    createRoot(document.getElementById('root')).render(<ExtensionPermissionProvider pagePermissions={{todolist:true}} operationPermissions={{smartReply:true,'todolist:create':true,'todolist:update':true}}><Today onPageChange={()=>{}}/></ExtensionPermissionProvider>)
+    const denied=new URLSearchParams(location.search).get('deny')
+    createRoot(document.getElementById('root')).render(<ExtensionPermissionProvider pagePermissions={{todolist:denied!=='page'}} operationPermissions={{smartReply:true,'todolist:create':denied!=='create','todolist:update':true}}><Today onPageChange={()=>{}}/></ExtensionPermissionProvider>)
   `},
   bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'synthetic',setup(builder){
@@ -120,9 +121,9 @@ try {
    if(!route.request().url().startsWith('https://fixture.test/')){errors.push('unexpected request');return route.abort()}
    return route.fulfill({contentType:'text/html',body:'<style>'+css+'</style><div class="flex flex-col h-screen" id="root"></div><div id="main"><footer><div contenteditable="true" role="textbox"></div></footer></div>'})
  })
- async function open(lang,width,dark=false,future=false){
+ async function open(lang,width,dark=false,future=false,deny=''){
    await page.setViewportSize({width,height:730})
-   await page.goto('https://fixture.test/?desktop=true&lang='+lang+(future?'&case=future':''))
+   await page.goto('https://fixture.test/?desktop=true&lang='+lang+(future?'&case=future':'')+(deny&&'&deny='+deny))
    await page.evaluate(setup)
    if(dark)await page.evaluate(()=>document.documentElement.classList.add('dark'))
    if (builtHost) await page.addScriptTag({path:resolve('dist/content/wa-inject.js')})
@@ -204,6 +205,7 @@ try {
    const add=page.getByRole('button',{name:await page.evaluate(()=>window.t('todayAddTodoAria',{name:'Lucas Silva'})),exact:true})
    await add.focus();await page.keyboard.press('Enter')
    await dlg.waitFor({state:'visible'})
+   await check('document.activeElement.tagName','INPUT')
    await check('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth',true)
    await screen(page,lang+'-waiting-todo')
    await page.keyboard.press('Escape')
@@ -215,7 +217,9 @@ try {
    await dlg.locator('input[type=datetime-local]').fill('2026-12-18T16:30')
    await dlg.getByRole('button',{name:await label('sf_save'),exact:true}).dblclick()
    await dlg.waitFor({state:'hidden'})
-   await page.getByText(await label('todayTodoAdded'),{exact:true}).waitFor()
+   await page.getByText(await label('todayTodoAdded'),{exact:true}).waitFor({state:'attached'})
+   assert.equal(await page.evaluate(()=>document.activeElement.title),await label('todayOpenChat'),'focus stays in the row')
+   await page.getByRole('status').filter({hasText:await label('sf_saved')}).waitFor()
    assert.equal(await add.count(),0)
    await check('window.store.length',3)
    await check('[window.store[2].title,window.store[2].contactIds,window.store[2].autoExecute,window.store[2].dueDate.toISOString()]',
@@ -225,6 +229,11 @@ try {
    await check('document.querySelector("#root>div").scrollWidth <= innerWidth',true)
    await check('window.calls',{reads:[],ai:0,sends:0,inserts:0})
    await screen(page,lang+'-waiting-added')
+ }
+ for(const deny of ['page','create','']){
+   await open('en',690,false,false,deny)
+   await page.getByText('Lucas Silva',{exact:true}).waitFor()
+   assert.equal(await page.getByRole('button',{name:'Add a to-do for Lucas Silva'}).count(),deny?0:1,'add to-do with denied '+deny)
  }
  await open('en',690)
  await page.evaluate(()=>window.delay=180)

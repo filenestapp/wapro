@@ -11,8 +11,9 @@ const ERRORS = ['account', 'denied', 'duplicate', 'saveFailed'];
 export function WaitingTodoDialog({ chat, preview, scope, onClose, onSaved }) {
   const { t } = useTranslation();
   const ref = useRef(null);
+  const titleRef = useRef(null);
   const saving = useRef(false);
-  const [title, setTitle] = useState(`${chat.name} · ${preview}`.slice(0, 150));
+  const [title, setTitle] = useState(Array.from(`${chat.name} · ${preview}`).slice(0, 140).join(''));
   const [when, setWhen] = useState(() => localInput(Date.now() + HOUR));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,6 +22,7 @@ export function WaitingTodoDialog({ chat, preview, scope, onClose, onSaved }) {
   useLayoutEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
+    titleRef.current.focus();
     return () => dialog.close();
   }, []);
 
@@ -61,7 +63,7 @@ export function WaitingTodoDialog({ chat, preview, scope, onClose, onSaved }) {
         <p className="break-words font-semibold">{chat.name}</p>
         <p dir="auto" className={`break-words ${muted}`}>{preview}</p>
         <label className="mt-3 block">{t('sf_title')}
-          <input className={field} required maxLength={150} value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input ref={titleRef} className={field} required maxLength={150} value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label className="mt-3 block">{t('sf_time')} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
           <input className={field} required type="datetime-local" min={localInput(Date.now())} value={when} onChange={(e) => setWhen(e.target.value)} />
