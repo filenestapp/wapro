@@ -66,4 +66,17 @@ describe('webhookService', () => {
     expect(calls[1][0]).toBe('/user/plugin/zoho?contactId=6581234567%40c.us');
     expect(calls[2][1].body.url).toBe('https://a.example/card?contactId=99%40lid');
   });
+
+  it('reports a plugin that did not accept the contact', async () => {
+    vi.spyOn(pluginService, 'getPlugin').mockResolvedValue({ webhookUrl: '/user/plugin/zoho' } as any);
+    request.mockResolvedValue({ code: 409, message: 'Several contacts match' } as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow('Several contacts match');
+    expect(request).toHaveBeenLastCalledWith('/user/plugin/zoho', expect.objectContaining({ suppressErrorToast: true }));
+    request.mockResolvedValue({ code: 500 } as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow(/^$/);
+    request.mockResolvedValue(null as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).rejects.toThrow(/^$/);
+    request.mockResolvedValue({ code: 0, data: {}, message: 'Success' } as any);
+    await expect(pluginService.syncToPlugin('crm', {}, null)).resolves.toMatchObject({ code: 0 });
+  });
 });

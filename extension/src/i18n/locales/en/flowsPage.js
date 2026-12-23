@@ -137,5 +137,6 @@ export default {
   fpMissingKey: "Key not found",
   fpMissingKeyHint: "The key this flow uses can't be found (it may have been deleted). Pick another, or choose No saved key.",
   fpIntegrationLocked: "This flow sends to your system, which needs WAPro Business and access from your admin. It is kept as it is, it won't run, and you can still delete it.",
+  fpExportWithoutTokens: "Saved key choices and typed tokens are not in the file. If you import it on another device, or after deleting the flow, set them again.",
   fpIntegrationSkipped: "{count} flows that send to your system were left out. They need WAPro Business and access from your admin.",
 };
