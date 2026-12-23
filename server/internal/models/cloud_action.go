@@ -2,6 +2,8 @@ package models
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // CloudAction represents an action configuration stored in the cloud (for backward compatibility)
@@ -30,4 +32,16 @@ type CloudAction struct {
 
 func (CloudAction) TableName() string {
 	return "cloud_actions"
+}
+
+// BeforeSave and AfterFind keep device-only settings out of storage and out of every answer, also for
+// rows and panel versions from before the panel left them out itself.
+func (a *CloudAction) BeforeSave(*gorm.DB) error {
+	a.Action, _ = CleanFlowConfig(a.Action)
+	return nil
+}
+
+func (a *CloudAction) AfterFind(*gorm.DB) error {
+	a.Action, _ = CleanFlowConfig(a.Action)
+	return nil
 }
