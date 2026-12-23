@@ -1,103 +1,35 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import workflowSchedulerService from '../../src/services/workflowSchedulerService'
 
 // ---------------------------------------------------------------------------
-// Pure-function replicas extracted from WorkflowSchedulerService
+// Thin adapters delegating to the real WorkflowSchedulerService instance
 // (see src/services/workflowSchedulerService.js)
 // ---------------------------------------------------------------------------
 
-/**
- * Returns true when (now - cacheTimestamp) < cacheDurationMs.
- * Mirrors the logic in isCacheValid() / cacheExpiry checks.
- */
 function isCacheValid(cacheTimestamp: number | null | undefined, cacheDurationMs: number): boolean {
-  if (cacheTimestamp == null) return false
-  return Date.now() - cacheTimestamp < cacheDurationMs
+  workflowSchedulerService.cacheExpiry = cacheTimestamp == null ? null : cacheTimestamp + cacheDurationMs
+  workflowSchedulerService.cacheSession = null
+  workflowSchedulerService.cacheDb = null
+  return workflowSchedulerService.isCacheValid()
 }
 
-/**
- * Parses the `action` field of a workflow.
- * - null / undefined            -> {}
- * - valid JSON string           -> parsed object
- * - invalid JSON string         -> {}
- * - plain object                -> returned as-is
- * - other type (number, etc.)   -> {}
- */
 function parseActionData(action: unknown): Record<string, any> {
-  if (!action) return {}
-  if (typeof action === 'string') {
-    try {
-      return JSON.parse(action)
-    } catch {
-      return {}
-    }
-  }
-  if (typeof action === 'object' && action !== null) {
-    return action as Record<string, any>
-  }
-  return {}
+  return workflowSchedulerService.parseActionData(action)
 }
 
-/**
- * Converts schedule interval fields (days / hours / minutes) to milliseconds.
- * Returns 0 when none are set.
- */
 function getIntervalMilliseconds(schedule: Record<string, any>): number {
-  let interval = 0
-  if (schedule.intervalDays) {
-    interval += schedule.intervalDays * 24 * 60 * 60 * 1000
-  }
-  if (schedule.intervalHours) {
-    interval += schedule.intervalHours * 60 * 60 * 1000
-  }
-  if (schedule.intervalMinutes) {
-    interval += schedule.intervalMinutes * 60 * 1000
-  }
-  return interval
+  return workflowSchedulerService.getIntervalMilliseconds(schedule)
 }
 
-/**
- * Returns the next run Date or null.
- * - schedule not enabled  -> null
- * - zero / missing interval -> null
- * - startTime present     -> delegates to calculateNextRunWithStartTime
- * - otherwise             -> now + interval
- */
 function calculateNextRun(schedule: Record<string, any> | null | undefined): Date | null {
-  if (!schedule?.enabled) return null
-
-  const now = new Date()
-  const interval = getIntervalMilliseconds(schedule)
-
-  if (!interval || interval === 0) return null
-
-  if (schedule.startTime) {
-    return calculateNextRunWithStartTime(schedule, now)
-  }
-
-  return new Date(now.getTime() + interval)
+  return workflowSchedulerService.calculateNextRun(schedule)
 }
 
-/**
- * Aligns the next run to the startTime ("HH:MM").
- * If today's slot already passed, advances by whole intervals.
- */
 function calculateNextRunWithStartTime(
   schedule: Record<string, any>,
   now: Date,
 ): Date {
-  const [hours, minutes] = schedule.startTime.split(':').map(Number)
-
-  const nextRun = new Date(now.getTime())
-  nextRun.setHours(hours, minutes, 0, 0)
-
-  if (nextRun <= now) {
-    const interval = getIntervalMilliseconds(schedule)
-    const diff = now.getTime() - nextRun.getTime()
-    const intervalsToSkip = Math.ceil(diff / interval)
-    nextRun.setTime(nextRun.getTime() + intervalsToSkip * interval)
-  }
-
-  return nextRun
+  return workflowSchedulerService.calculateNextRunWithStartTime(schedule, now)
 }
 
 // ===========================================================================
@@ -108,6 +40,10 @@ function calculateNextRunWithStartTime(
 // 1. isCacheValid
 // ---------------------------------------------------------------------------
 describe('workflowSchedulerService - isCacheValid', () => {
+  afterEach(() => {
+    workflowSchedulerService.clearCache()
+  })
+
   it('returns true when cache timestamp is within duration', () => {
     const ts = Date.now() - 1000 // 1 s ago
     expect(isCacheValid(ts, 5000)).toBe(true)
@@ -414,6 +350,29 @@ describe('workflowSchedulerService - calculateNextRunWithStartTime', () => {
     expect(result.getMinutes()).toBe(0)
   })
 
+  it('calculateNextRunFrom advances strictly past now when now equals startTime exactly', () => {
+    const now = new Date()
+    now.setHours(9, 0, 0, 0)
+
+    const result = workflowSchedulerService.calculateNextRunFrom(
+      { enabled: true, startTime: '09:00', intervalHours: 1 },
+      now,
+    )
+    expect(result).not.toBeNull()
+    expect(result!.getTime()).toBe(now.getTime() + 60 * 60 * 1000)
+  })
+
+  it('calculateNextRunFrom returns null when no positive interval is configured', () => {
+    const now = new Date()
+    expect(workflowSchedulerService.calculateNextRunFrom({ enabled: true }, now)).toBeNull()
+    expect(
+      workflowSchedulerService.calculateNextRunFrom(
+        { enabled: true, startTime: '09:00', intervalMinutes: 0 },
+        now,
+      ),
+    ).toBeNull()
+  })
+
   it('works with a short interval of 1 minute', () => {
     const now = new Date()
     now.setHours(8, 30, 15, 0)
@@ -594,6 +553,10 @@ describe('workflowSchedulerService - startTime edge cases', () => {
 describe('workflowSchedulerService - isCacheValid realistic cache window', () => {
   const FIVE_MINUTES = 5 * 60 * 1000
 
+  afterEach(() => {
+    workflowSchedulerService.clearCache()
+  })
+
   it('returns true for a cache set 4 minutes ago', () => {
     const ts = Date.now() - 4 * 60 * 1000
     expect(isCacheValid(ts, FIVE_MINUTES)).toBe(true)
@@ -622,24 +585,110 @@ describe('workflowSchedulerService - isCacheValid realistic cache window', () =>
 // 9. Run outcome: executeWorkflow reports failures as a non-zero code
 // ---------------------------------------------------------------------------
 describe('workflowSchedulerService - run outcome recording', () => {
-  const scheduledFlow = {
-    id: 'flow-scheduled',
-    name: 'Synthetic scheduled flow',
-    action: JSON.stringify({ customMessage: 'Hi', schedule: { enabled: true, intervalMinutes: 5, failureCount: 0 } }),
-  }
+  let dbCounter = 0
 
   const runWith = async (result: unknown) => {
     const { default: scheduler } = await import('../../src/services/workflowSchedulerService')
     const { workflowService } = await import('../../src/services/workflowService')
     const { hybridDataProvider } = await import('../../src/services/dataProviders/hybridProvider')
+    const { useLocalDataProvider } = await import('../../src/services/dataProvider')
+    const { authService } = await import('../../src/services/authService')
+    const { websocketService } = await import('../../src/services/websocketService')
+    const { initializeDatabase, getDatabaseForUser } = await import('../../src/utils/database')
+    const { resetFlowAccessPrompts } = await import('../../src/pages/Workflows/utils/workflowAccess')
+
+    useLocalDataProvider()
+    resetFlowAccessPrompts()
+    vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined)
+    vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {})
+    vi.spyOn(websocketService, 'isConnected').mockReturnValue(false)
+
+    dbCounter += 1
+    const dbUserId = `wf-sched-outcome-${Date.now()}-${dbCounter}`
+    await initializeDatabase(dbUserId, { skipDefaults: true })
+
+    authService._applyAuthenticatedSession({
+      user: {
+        id: 1,
+        externalId: '1@c.us',
+        email: 'user1@example.com',
+        displayName: 'User 1',
+        phone: '650000001',
+        locale: 'en',
+        role: 'member',
+      },
+      tenant: { id: 10, code: 'tenant-10', name: 'Workspace 10' },
+      token: 'jwt-outcome-test',
+      refreshToken: 'refresh-outcome-test',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      permissions: {
+        pages: { dashboard: true, contacts: true, workflow: true, settings: true },
+        operations: { 'workflow:create': true, 'workflow:update': true, 'workflow:delete': true },
+      },
+      subscription: {
+        tenantId: 10,
+        planCode: 'pro',
+        effectivePlanCode: 'pro',
+        planName: 'Pro',
+        status: 'active',
+        billingInterval: 'month',
+        seatLimit: 1,
+        seatsUsed: 1,
+        aiCreditsLimit: 2000,
+        aiCreditsUsed: 0,
+        aiCreditsRemaining: 2000,
+        storageLimitMb: 2048,
+        periodKey: '2026-12',
+        trialEndsAt: null,
+        cancelAtPeriodEnd: false,
+        hasStripeCustomer: true,
+        features: { cloud_sync: true, cloud_media: true, bulk_campaigns: true, ai: true, plugins_webhooks: false, team_portal: true },
+        pages: { dashboard: true, contacts: true, 'bulk-message': true, 'message-templates': true, workflow: true, credentials: false, plugins: false, settings: true },
+        operations: { 'workflow:create': true, 'workflow:update': true, 'workflow:delete': true },
+        emailVerificationRequired: false,
+      },
+    })
+
+    const scheduledFlow = {
+      id: 'flow-scheduled',
+      name: 'Synthetic scheduled flow',
+      action: JSON.stringify({
+        customMessage: 'Hi',
+        schedule: {
+          enabled: true,
+          intervalMinutes: 5,
+          failureCount: 0,
+          nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      }),
+      checked: 1,
+      icon: '',
+      label: 'frontend',
+      description: '',
+      isDefault: false,
+      priority: 1,
+    }
+    await getDatabaseForUser(dbUserId).actions.put(scheduledFlow)
+
     vi.spyOn(workflowService, 'executeWorkflow').mockResolvedValue(result as any)
-    vi.spyOn(hybridDataProvider.actions, 'get').mockResolvedValue(scheduledFlow as any)
-    const update = vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue(undefined as any)
+    const update = vi.spyOn(hybridDataProvider.actions, 'update')
     await scheduler.executeWorkflow(scheduledFlow)
-    return JSON.parse((update.mock.calls[0][1] as any).action).schedule
+
+    const stored = await getDatabaseForUser(dbUserId).actions.get('flow-scheduled')
+    expect(update).toHaveBeenCalledTimes(1)
+    return JSON.parse(String(stored?.action)).schedule
   }
 
-  afterEach(() => {
+  afterEach(async () => {
+    const { default: scheduler } = await import('../../src/services/workflowSchedulerService')
+    const { authService } = await import('../../src/services/authService')
+    const { closeAllDatabases } = await import('../../src/utils/database')
+    const { resetFlowAccessPrompts } = await import('../../src/pages/Workflows/utils/workflowAccess')
+    scheduler.stop()
+    authService.logout()
+    authService.cleanup()
+    resetFlowAccessPrompts()
+    await closeAllDatabases()
     vi.restoreAllMocks()
   })
 
@@ -647,12 +696,14 @@ describe('workflowSchedulerService - run outcome recording', () => {
     const schedule = await runWith({ code: -1, message: 'WORKFLOW_INTEGRATION_ACCESS_DENIED', data: null })
     expect(schedule.failureCount).toBe(1)
     expect(schedule.lastError).toBe('WORKFLOW_INTEGRATION_ACCESS_DENIED')
+    expect(schedule.runCount).toBe(1)
   })
 
   it('records a missing result as a failure', async () => {
     const schedule = await runWith(undefined)
     expect(schedule.failureCount).toBe(1)
     expect(schedule.lastError).toBeTruthy()
+    expect(schedule.runCount).toBe(1)
   })
 
   it('records code 0 as a success', async () => {
