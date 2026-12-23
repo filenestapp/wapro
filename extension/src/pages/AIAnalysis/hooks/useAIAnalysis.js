@@ -3,7 +3,7 @@ import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
 import { aiChatService } from '../../../services/aiChatService';
 import { hybridDataProvider } from '../../../services/dataProviders/hybridProvider';
-import { isPaywallErrorCode } from '../../../services/apiClient';
+import { EMAIL_VERIFICATION_REQUIRED, isPaywallErrorCode } from '../../../services/apiClient';
 import DEFAULT_PROMPTS from '../utils/defaultPrompts';
 
 const INITIAL_PROMPT_FORM = {
@@ -457,35 +457,45 @@ export const useAIAnalysis = (t) => {
       setIsStreaming(false);
 
       const keptPart = showIncomplete();
-      // The upgrade dialog is already open and explains the limit.
-      if (isPaywallErrorCode(error.code)) return;
+      // A billing, verification, or sign-in dialog is already open and explains the failure.
+      if (
+        isPaywallErrorCode(error?.code) ||
+        error?.code === EMAIL_VERIFICATION_REQUIRED ||
+        error?.code === 'SIGN_IN_REQUIRED' ||
+        error?.data?.dialogOpened
+      ) {
+        return;
+      }
 
+      const rawMessage = typeof error?.message === 'string' ? error.message : '';
       let errorMessage = t('analysisFailed') || 'Analysis failed';
-      let errorDetails = error.message || 'Unknown error occurred';
+      let errorDetails = rawMessage || 'Unknown error occurred';
 
-      if (error.code === 'STREAM_INTERRUPTED' || keptPart) {
+      if (error?.code === 'STREAM_INTERRUPTED' || keptPart) {
         errorMessage = t('analysisInterrupted');
         errorDetails = t(keptPart ? 'analysisInterruptedPartMessage' : 'analysisInterruptedMessage');
-      } else if (error.message.includes('timeout') || error.message.includes('timed out')) {
+      } else if (error?.code === 'SESSION_CHANGED') {
+        errorDetails = t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
+      } else if (rawMessage.includes('timeout') || rawMessage.includes('timed out')) {
         errorMessage = t('analysisTimeout') || 'Analysis Timeout';
         errorDetails = t('analysisTimeoutMessage') || 'The analysis request timed out. Please try again with fewer contacts or messages.';
-      } else if (error.message.includes('network') || error.message.includes('fetch') || error.message.includes('ERR_NETWORK')) {
+      } else if (rawMessage.includes('network') || rawMessage.includes('fetch') || rawMessage.includes('ERR_NETWORK')) {
         errorMessage = t('networkError') || 'Network Error';
         errorDetails = t('networkErrorMessage') || 'Unable to connect to the AI service. Please check your internet connection and try again.';
-      } else if (error.status === 429 || error.message.includes('rate limit') || error.message.includes('429')) {
+      } else if (error?.status === 429 || rawMessage.includes('rate limit') || rawMessage.includes('429')) {
         errorMessage = t('rateLimitError') || 'Rate Limit Exceeded';
         errorDetails = t('rateLimitErrorMessage') || 'Too many requests. Please wait a moment and try again.';
-      } else if (error.message.includes('API key') || error.message.includes('authentication') || error.message.includes('401')) {
+      } else if (rawMessage.includes('API key') || rawMessage.includes('authentication') || rawMessage.includes('401')) {
         errorMessage = t('authError') || 'Authentication Error';
         errorDetails = t('authErrorMessage') || 'Unable to authenticate with the AI service. Please check your API configuration.';
-      } else if (error.status >= 500 || error.message.includes('server error') || error.message.includes('500') || error.message.includes('502') || error.message.includes('503')) {
+      } else if (error?.status >= 500 || rawMessage.includes('server error') || rawMessage.includes('500') || rawMessage.includes('502') || rawMessage.includes('503')) {
         errorMessage = t('serverError') || 'Server Error';
         errorDetails = t('serverErrorMessage') || 'The AI service is temporarily unavailable. Please try again later.';
-      } else if (error.message.includes('No messages found') || error.message.includes('No data')) {
+      } else if (rawMessage.includes('No messages found') || rawMessage.includes('No data')) {
         errorMessage = t('noDataError') || 'No Data Available';
         errorDetails = t('noDataErrorMessage') || 'No messages found for the selected contacts. Try selecting different contacts or adjusting the message count.';
       } else {
-        errorDetails = (error.code !== 'AI_STREAM_ERROR' && error.message) || t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
+        errorDetails = (error?.code !== 'AI_STREAM_ERROR' && rawMessage) || t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
       }
 
       showToast('error', errorMessage, errorDetails, 8000);

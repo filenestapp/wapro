@@ -8,6 +8,18 @@ type RefreshOutcome = 'complete' | 'rejected' | 'unavailable';
 
 type ApiTransport = 'http' | 'websocket' | 'sse';
 
+export interface SSESessionIdentity {
+  signedIn: boolean;
+  userId: number | string;
+  tenantId: number | string | null;
+  externalId?: string;
+}
+
+interface AuthRecoveryResult {
+  recovered: boolean;
+  dialogOpened: boolean;
+}
+
 interface ApiRequestTrace {
   id: string;
   method: string;
@@ -54,6 +66,15 @@ export function sanitizeApiPath(path: string): string {
 
 export const EMAIL_VERIFICATION_REQUIRED = 'EMAIL_VERIFICATION_REQUIRED';
 export const EMAIL_VERIFICATION_REQUIRED_EVENT = 'billing:email-verification-required';
+
+function sameIdentity(a: SSESessionIdentity, b: SSESessionIdentity): boolean {
+  return (
+    a.signedIn === b.signedIn &&
+    a.userId === b.userId &&
+    (a.tenantId ?? null) === (b.tenantId ?? null) &&
+    (a.externalId ?? '') === (b.externalId ?? '')
+  );
+}
 
 /**
  * Contract §4.1.2: a gated request was refused until the workspace verifies (or binds) its account
@@ -180,7 +201,7 @@ class APIClient {
   private tokenExpiresAt: number | null = null;
   private tokenRefreshPromise: Promise<RefreshOutcome> | null = null;
   private unauthorizedHandler: (() => Promise<boolean>) | null = null;
-  private unauthorizedRecoveryPromise: Promise<boolean> | null = null;
+  private unauthorizedRecoveryPromise: Promise<AuthRecoveryResult> | null = null;
   private authRecoveryInProgress = false;
   private requestSequence = 0;
 
@@ -282,16 +303,17 @@ class APIClient {
   }
 
   /**
-   * Refresh token if needed
+   * Refresh token if needed.
+   * @param options - Pass `{ suppressErrorToast: true }` (used by SSE requests) so a failed refresh does not emit a global `api:error` toast.
    */
-  async refreshTokenIfNeeded(): Promise<RefreshOutcome> {
+  async refreshTokenIfNeeded(options?: { suppressErrorToast?: boolean }): Promise<RefreshOutcome> {
     // If already refreshing, wait for that to complete
     if (this.tokenRefreshPromise) {
       return this.tokenRefreshPromise;
     }
 
     // Create refresh promise
-    this.tokenRefreshPromise = this._performTokenRefresh();
+    this.tokenRefreshPromise = this._performTokenRefresh(options);
 
     try {
       return await this.tokenRefreshPromise;
@@ -300,7 +322,7 @@ class APIClient {
     }
   }
 
-  private async _performTokenRefresh(): Promise<RefreshOutcome> {
+  private async _performTokenRefresh(options?: { suppressErrorToast?: boolean }): Promise<RefreshOutcome> {
     const token = this.authToken;
     if (!token) return 'unavailable';
 
@@ -311,6 +333,7 @@ class APIClient {
           method: 'POST',
           skipTokenRefresh: true, // Prevent infinite loop
           timeout: 15_000,
+          ...(options?.suppressErrorToast ? { suppressErrorToast: true } : {}),
         }
       );
 
@@ -500,23 +523,46 @@ class APIClient {
     );
   }
 
-  private async reauthenticate(): Promise<boolean> {
+  private async reauthenticateWithDetails(): Promise<AuthRecoveryResult> {
     if (!this.unauthorizedHandler) {
-      return false;
+      return { recovered: false, dialogOpened: false };
     }
     if (this.unauthorizedRecoveryPromise) {
       return this.unauthorizedRecoveryPromise;
     }
 
-    const recoveryPromise = (async () => {
+    const recoveryPromise = (async (): Promise<AuthRecoveryResult> => {
+      const result: AuthRecoveryResult = { recovered: false, dialogOpened: false };
+      const markAuthDialog = () => {
+        result.dialogOpened = true;
+      };
+      const markEmailVerifyDialog = () => {
+        if (this.isSignedIn()) {
+          result.dialogOpened = true;
+        }
+      };
+      const resetDialog = () => {
+        result.dialogOpened = false;
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('billing:open-auth', markAuthDialog);
+        window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, markEmailVerifyDialog);
+        window.addEventListener('auth:session-changed', resetDialog);
+      }
       this.authRecoveryInProgress = true;
       try {
-        return await this.unauthorizedHandler!();
+        result.recovered = await this.unauthorizedHandler!();
+        return result;
       } catch (error) {
         debugLogger.warn('APIClient: Re-authentication after 401 failed:', getSafeErrorDetails(error));
-        return false;
+        return result;
       } finally {
         this.authRecoveryInProgress = false;
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('billing:open-auth', markAuthDialog);
+          window.removeEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, markEmailVerifyDialog);
+          window.removeEventListener('auth:session-changed', resetDialog);
+        }
       }
     })();
     this.unauthorizedRecoveryPromise = recoveryPromise;
@@ -528,6 +574,29 @@ class APIClient {
         this.unauthorizedRecoveryPromise = null;
       }
     }
+  }
+
+  private async reauthenticate(): Promise<boolean> {
+    const { recovered } = await this.reauthenticateWithDetails();
+    return recovered;
+  }
+
+  private assertSameSSESession(
+    wasSignedIn: boolean,
+    initial: SSESessionIdentity | null,
+    getSessionIdentity?: () => SSESessionIdentity | null
+  ): string {
+    const currentToken = this.getAuthToken();
+    if (!currentToken || (wasSignedIn && !this.isSignedIn())) {
+      throw new APIError('Session or workspace changed during renewal', 0, 'SESSION_CHANGED', null, false);
+    }
+
+    const current = getSessionIdentity ? getSessionIdentity() : null;
+    if (!initial || !current || !sameIdentity(initial, current)) {
+      throw new APIError('Session or workspace changed during renewal', 0, 'SESSION_CHANGED', null, false);
+    }
+
+    return currentToken;
   }
 
   /**
@@ -900,7 +969,7 @@ class APIClient {
    * @param urlOrFn - URL string or function that returns URL
    * @param body - Request body to send
    * @param callbacks - Callbacks for SSE events
-   * @param options - Optional settings (timeout, headers)
+   * @param options - Optional settings (timeout, headers, getSessionIdentity for renewal/401 identity checks)
    * @returns Promise that resolves when stream ends
    */
   public async createSSERequest<TBody>(
@@ -915,23 +984,21 @@ class APIClient {
     options?: {
       timeout?: number;
       headers?: HeadersInit;
+      getSessionIdentity?: () => SSESessionIdentity | null;
     }
   ): Promise<void> {
     // Resolve URL (string or function) and handle relative/absolute paths
-    let path = typeof urlOrFn === 'string' ? urlOrFn : urlOrFn();
+    const path = typeof urlOrFn === 'string' ? urlOrFn : urlOrFn();
     this.requireAccountForAi(path);
-    let url = '';
-    if (path.startsWith('http')) {
-      url = path;
-    } else {
-      url = `${this.baseUrl}${path}`;
-    }
+    const url = path.startsWith('http') ? path : `${this.baseUrl}${path}`;
 
-    const token = this.getAuthToken();
+    const initialToken = this.getAuthToken();
 
-    if (!token) {
+    if (!initialToken) {
       throw new Error('Authentication token not found');
     }
+    const wasSignedIn = this.isSignedIn();
+    const initialIdentity = options?.getSessionIdentity ? options.getSessionIdentity() : null;
 
     // Create AbortController for timeout
     const controller = new AbortController();
@@ -953,31 +1020,121 @@ class APIClient {
       }
     };
 
-    return new Promise((resolve, reject) => {
-      const fetchOptions = {
+    const waitWithAbort = <T>(promise: Promise<T>): Promise<T> => {
+      if (controller.signal.aborted) {
+        return Promise.reject(Object.assign(new Error('Request timed out'), { name: 'AbortError' }));
+      }
+      return new Promise<T>((res, rej) => {
+        const onAbort = () => rej(Object.assign(new Error('Request timed out'), { name: 'AbortError' }));
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+          (value) => {
+            controller.signal.removeEventListener('abort', onAbort);
+            res(value);
+          },
+          (err) => {
+            controller.signal.removeEventListener('abort', onAbort);
+            rej(err);
+          }
+        );
+      });
+    };
+
+    const serializedBody = JSON.stringify(body);
+    const sendFetch = (authToken: string) =>
+      fetch(url, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          'Authorization': `Bearer ${authToken}`,
           'Content-Type': 'application/json',
           'Connection': 'keep-alive',
           'Accept': 'text/event-stream',
-          ...(options?.headers || {})
+          ...(options?.headers || {}),
         },
-        body: JSON.stringify(body),
+        body: serializedBody,
         signal: controller.signal,
-      };
+      });
 
-      fetch(url, fetchOptions).then(response => {
+    const createUnrecoverableAuthError = (recovery?: AuthRecoveryResult): APIError => {
+      let dialogOpened = Boolean(recovery?.dialogOpened);
+      if (!dialogOpened && isAiPath(path) && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('billing:open-auth', {
+          detail: { mode: 'login', noticeKey: 'authSignInToContinue' },
+        }));
+        dialogOpened = true;
+        if (recovery) recovery.dialogOpened = true;
+      }
+      return new APIError(
+        'Authentication token was rejected.',
+        401,
+        isAiPath(path) ? 'SIGN_IN_REQUIRED' : 401,
+        { dialogOpened },
+        false
+      );
+    };
+
+    return new Promise((resolve, reject) => {
+      const run = async () => {
+        let token = initialToken;
+
+        // Renew an expired or expiring token before sending, same as normal requests.
+        if (this.isTokenExpired() && this.refreshToken) {
+          await waitWithAbort(this.refreshTokenIfNeeded({ suppressErrorToast: true }));
+          token = this.assertSameSSESession(
+            wasSignedIn,
+            initialIdentity,
+            options?.getSessionIdentity
+          );
+        }
+
+        let response = await sendFetch(token);
+
+        // Retry once on a pre-stream 401 after shared recovery for the same user and workspace.
+        if (response.status === 401) {
+          response.body?.cancel().catch(() => undefined);
+          if (!this.canReauthenticate(path)) {
+            throw createUnrecoverableAuthError();
+          }
+          const recovery = await waitWithAbort(this.reauthenticateWithDetails());
+          if (!recovery.recovered) {
+            throw createUnrecoverableAuthError(recovery);
+          }
+          token = this.assertSameSSESession(
+            wasSignedIn,
+            initialIdentity,
+            options?.getSessionIdentity
+          );
+          const resetRecoveryDialog = () => {
+            recovery.dialogOpened = false;
+          };
+          if (typeof window !== 'undefined') {
+            window.addEventListener('auth:session-changed', resetRecoveryDialog);
+          }
+          try {
+            response = await sendFetch(token);
+          } finally {
+            if (typeof window !== 'undefined') {
+              window.removeEventListener('auth:session-changed', resetRecoveryDialog);
+            }
+          }
+          if (response.status === 401) {
+            response.body?.cancel().catch(() => undefined);
+            throw createUnrecoverableAuthError(recovery);
+          }
+        }
+
         if (!response.ok) {
           // Keep the gate's structured code (contract §4.1.2) before failing the stream.
-          return response.json().catch(() => null).then((body) => {
-            notifyIfEmailVerificationRequired(body?.code);
-            if (isPaywallErrorCode(body?.code)) {
-              const { feature, remaining, limit } = body;
-              throw new APIError(body.message || 'Request failed', response.status, body.code, { feature, remaining, limit }, false);
-            }
-            throw Object.assign(new Error(`HTTP error! status: ${response.status}`), { status: response.status });
-          });
+          const errBody = await response.json().catch(() => null);
+          notifyIfEmailVerificationRequired(errBody?.code);
+          if (isPaywallErrorCode(errBody?.code)) {
+            const { feature, remaining, limit } = errBody;
+            throw new APIError(errBody.message || 'Request failed', response.status, errBody.code, { feature, remaining, limit }, false);
+          }
+          if (errBody?.code === EMAIL_VERIFICATION_REQUIRED) {
+            throw new APIError(errBody.message || 'Request failed', response.status, errBody.code, null, false);
+          }
+          throw Object.assign(new Error(`HTTP error! status: ${response.status}`), { status: response.status });
         }
 
         const reader = response.body?.getReader();
@@ -987,106 +1144,103 @@ class APIClient {
           throw new Error('Response body is not readable');
         }
 
-        const readStream = async () => {
-          let buffer = '';
-          let idleTimer: ReturnType<typeof setTimeout> | undefined;
-          const readNext = () => Promise.race([
-            reader.read(),
-            new Promise<never>((_, giveUp) => {
-              idleTimer = setTimeout(() => giveUp(streamInterrupted()), STREAM_IDLE_TIMEOUT_MS);
-            }),
-          ]).finally(() => clearTimeout(idleTimer));
+        let buffer = '';
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const readNext = () => Promise.race([
+          reader.read(),
+          new Promise<never>((_, giveUp) => {
+            idleTimer = setTimeout(() => giveUp(streamInterrupted()), STREAM_IDLE_TIMEOUT_MS);
+          }),
+        ]).finally(() => clearTimeout(idleTimer));
 
-          try {
-            while (true) {
-              const { done, value } = await readNext();
+        try {
+          while (true) {
+            const { done, value } = await readNext();
 
-              // A complete answer ends with an "end" event, which returns below.
-              if (done) throw streamInterrupted();
+            // A complete answer ends with an "end" event, which returns below.
+            if (done) throw streamInterrupted();
 
-              const chunk = decoder.decode(value, { stream: true });
-              buffer += chunk;
+            const chunk = decoder.decode(value, { stream: true });
+            buffer += chunk;
 
-              // Process complete SSE events (ended with double newlines)
-              while (buffer.includes('\n\n')) {
-                const eventDataEnd = buffer.indexOf('\n\n');
-                const eventData = buffer.slice(0, eventDataEnd);
-                buffer = buffer.slice(eventDataEnd + 2);
+            // Process complete SSE events (ended with double newlines)
+            while (buffer.includes('\n\n')) {
+              const eventDataEnd = buffer.indexOf('\n\n');
+              const eventData = buffer.slice(0, eventDataEnd);
+              buffer = buffer.slice(eventDataEnd + 2);
 
-                // Parse event and data lines
-                const lines = eventData.split('\n');
-                let eventType = '';
-                let dataContent = '';
+              // Parse event and data lines
+              const lines = eventData.split('\n');
+              let eventType = '';
+              let dataContent = '';
 
-                for (const line of lines) {
-                  // The first type counts: error text of older servers can contain more lines like it.
-                  if (!eventType && line.startsWith('event: ')) {
-                    eventType = line.substring(7);
-                  } else if (line.startsWith('data: ')) {
-                    dataContent = line.substring(6);
-                  }
-                }
-
-                if (eventType === 'start') {
-                  callbacks.onStart?.();
-                } else if (eventType === 'chunk') {
-                  // Decode escaped newlines and carriage returns
-                  const decodedContent = dataContent.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
-                  // Older servers also send a failure as text, just before the error event.
-                  if (!LEGACY_AI_ERROR_CHUNK.test(decodedContent)) {
-                    callbacks.onChunk?.(decodedContent);
-                  }
-                } else if (eventType === 'heartbeat') {
-                } else if (eventType === 'end') {
-                  logSuccess(response.status);
-                  resolve();
-                  try {
-                    callbacks.onEnd?.();
-                  } catch {
-                    // The answer is complete all the same.
-                  }
-                  return;
-                } else if (eventType === 'error') {
-                  logFailure(new Error('Server returned an SSE error event'));
-                  // Older servers send the provider's own text, which may hold a key. Pass on known texts only.
-                  const message = AI_ERROR_TEXTS.find((text) => dataContent === JSON.stringify({ error: text }))
-                    ?? 'AI analysis failed';
-                  // Reject first: a callback that throws must not leave the caller waiting.
-                  reject(Object.assign(new Error(message), { code: 'AI_STREAM_ERROR' }));
-                  try {
-                    callbacks.onError?.(message);
-                  } catch {
-                    // The caller already has the error.
-                  }
-                  return;
-                } else if (eventType !== '') {
-                  debugLogger.warn('[API] Ignoring unknown SSE event type', {
-                    eventType,
-                  });
+              for (const line of lines) {
+                // The first type counts: error text of older servers can contain more lines like it.
+                if (!eventType && line.startsWith('event: ')) {
+                  eventType = line.substring(7);
+                } else if (line.startsWith('data: ')) {
+                  dataContent = line.substring(6);
                 }
               }
-            }
-          } catch (error) {
-            logFailure(error);
-            debugLogger.error('[APIClient] SSE stream interrupted:', getSafeErrorDetails(error));
-            const interrupted = streamInterrupted();
-            // Reject first: a callback that throws must not leave the caller waiting.
-            reject(interrupted);
-            controller.abort();
-            try {
-              callbacks.onError?.(interrupted.message);
-            } catch {
-              // The caller already has the error.
-            }
-          } finally {
-            // Closes the connection if the server has not done so.
-            reader.cancel().catch(() => undefined);
-          }
-        };
 
-        // Returned so that the overall timeout below also covers reading the answer.
-        return readStream();
-      }).catch(error => {
+              if (eventType === 'start') {
+                callbacks.onStart?.();
+              } else if (eventType === 'chunk') {
+                // Decode escaped newlines and carriage returns
+                const decodedContent = dataContent.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+                // Older servers also send a failure as text, just before the error event.
+                if (!LEGACY_AI_ERROR_CHUNK.test(decodedContent)) {
+                  callbacks.onChunk?.(decodedContent);
+                }
+              } else if (eventType === 'heartbeat') {
+              } else if (eventType === 'end') {
+                logSuccess(response.status);
+                resolve();
+                try {
+                  callbacks.onEnd?.();
+                } catch {
+                  // The answer is complete all the same.
+                }
+                return;
+              } else if (eventType === 'error') {
+                logFailure(new Error('Server returned an SSE error event'));
+                // Older servers send the provider's own text, which may hold a key. Pass on known texts only.
+                const message = AI_ERROR_TEXTS.find((text) => dataContent === JSON.stringify({ error: text }))
+                  ?? 'AI analysis failed';
+                // Reject first: a callback that throws must not leave the caller waiting.
+                reject(Object.assign(new Error(message), { code: 'AI_STREAM_ERROR' }));
+                try {
+                  callbacks.onError?.(message);
+                } catch {
+                  // The caller already has the error.
+                }
+                return;
+              } else if (eventType !== '') {
+                debugLogger.warn('[API] Ignoring unknown SSE event type', {
+                  eventType,
+                });
+              }
+            }
+          }
+        } catch (error) {
+          logFailure(error);
+          debugLogger.error('[APIClient] SSE stream interrupted:', getSafeErrorDetails(error));
+          const interrupted = streamInterrupted();
+          // Reject first: a callback that throws must not leave the caller waiting.
+          reject(interrupted);
+          controller.abort();
+          try {
+            callbacks.onError?.(interrupted.message);
+          } catch {
+            // The caller already has the error.
+          }
+        } finally {
+          // Closes the connection if the server has not done so.
+          reader.cancel().catch(() => undefined);
+        }
+      };
+
+      run().catch((error: any) => {
         logFailure(error);
         const errorMessage = error instanceof Error ? error.message : 'Failed to connect to server';
         // Reject first: a callback that throws must not leave the caller waiting.
@@ -1105,7 +1259,7 @@ class APIClient {
         } else if (errorMessage.includes('ERR_') || errorMessage.includes('net::')) {
           debugLogger.error('[APIClient] Network error in SSE request:', errorMessage);
           fail(`Network error: ${errorMessage}`, new Error(`Network error: ${errorMessage}`));
-        } else if (error.name === 'AbortError') {
+        } else if (error?.name === 'AbortError') {
           fail('Request timed out. Please try again with fewer messages or contact support.', new Error('Request timed out'));
         } else {
           fail(errorMessage, error);
