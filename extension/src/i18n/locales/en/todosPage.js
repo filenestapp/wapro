@@ -14,6 +14,8 @@ export default {
   tdOpenChat: "Open chat",
   tdPeople: "People",
   tdAutoMessage: "Sends a message when due",
+  tdOtherDevice: "on another device",
+  tdOtherDeviceHint: "Another device runs this to-do. To run it here, turn automatic execution off, save, and turn it on again.",
   tdAutoFlow: "Runs a flow when due",
   tdWhat: "What needs doing",
   tdWhen: "Due",

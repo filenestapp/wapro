@@ -124,7 +124,7 @@ export default {
   fpNoSavedKey: "Sin clave guardada",
   fpNewKey: "Nueva clave",
   fpToken: "Token (opcional)",
-  fpTokenHint: "Se envía a tu sistema en cada solicitud",
+  fpTokenHint: "Se envía a tu sistema en cada solicitud. Se guarda solo en este dispositivo; escríbelo de nuevo en los demás",
   fpMethod: "Método",
   fpPriority: "Orden",
   fpPriorityHint: "Los números más altos van primero, también en los botones del chat.",
@@ -137,5 +137,6 @@ export default {
   fpMissingKey: "Clave no encontrada",
   fpMissingKeyHint: "No se encuentra la clave que usa este flujo (quizá se eliminó). Elige otra o Sin clave guardada.",
   fpIntegrationLocked: "Este flujo envía a tu sistema, lo que requiere WAPro Business y acceso de tu administrador. Se conserva tal cual, no se ejecutará y aún puedes eliminarlo.",
+  fpExportWithoutTokens: "El archivo no incluye las claves guardadas elegidas ni los tokens escritos. Si lo importas en otro dispositivo o después de eliminar el flujo, vuelve a configurarlos.",
   fpIntegrationSkipped: "Se omitieron {count} flujos que envían a tu sistema. Requieren WAPro Business y acceso de tu administrador.",
 };

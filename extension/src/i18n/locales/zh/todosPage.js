@@ -14,6 +14,8 @@ export default {
   tdOpenChat: "打开聊天",
   tdPeople: "联系人",
   tdAutoMessage: "到期自动发消息",
+  tdOtherDevice: "由另一台设备执行",
+  tdOtherDeviceHint: "这个待办由另一台设备执行。如要改由本机执行，请先关闭自动执行并保存，再重新开启。",
   tdAutoFlow: "到期自动运行流程",
   tdWhat: "要做什么",
   tdWhen: "截止时间",

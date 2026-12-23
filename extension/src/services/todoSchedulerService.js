@@ -1,4 +1,5 @@
 import { debugLogger } from '../utils/debug';
+import { runsHere } from './todoDevice';
 import { todoService } from './todoService';
 import { messageService } from './messageService';
 import { workflowService } from './workflowService';
@@ -6,18 +7,24 @@ import whatsappService from './whatsapp';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
 import { captureWorkflowSession } from './bulkDispatchSession';
-import { getCurrentDatabase } from '../utils/database';
 import {
-  isWorkflowPlanUnknownResult,
-  WorkflowPlanUnknownError,
-} from '../pages/Workflows/utils/workflowAccess';
+  captureOriginalDatabase,
+  checkFlowPlanBeforeClaim,
+  getInFlightKey,
+  isClaimContextActive,
+  isCurrentDatabase,
+} from './scheduleClaim';
 
-const captureOriginalDatabase = () => {
-  try {
-    const db = getCurrentDatabase();
-    return typeof db?.isOpen === 'function' ? db : null;
-  } catch {
-    return null;
+const TODO_INTERRUPTED_ERROR = 'Execution did not complete';
+
+// Auto-execute to-dos currently running in this panel, keyed by workspace DB + to-do ID,
+// so overlapping checks never start the same to-do a second time.
+const inFlightTodoKeys = new Set();
+
+const assertExecutionContext = (session, originalDb) => {
+  session?.assertCurrent?.();
+  if (originalDb && !isCurrentDatabase(originalDb)) {
+    throw new Error('Todo execution stopped because the workspace database changed');
   }
 };
 
@@ -32,6 +39,7 @@ class TodoSchedulerService {
     this.workflowsCache = null;
     this.cacheExpiry = null;
     this.cacheSession = null;
+    this.cacheDb = null;
     this.cacheDuration = 5 * 60 * 1000; // 5 minutes
   }
 
@@ -73,6 +81,7 @@ class TodoSchedulerService {
     this.workflowsCache = null;
     this.cacheExpiry = null;
     this.cacheSession = null;
+    this.cacheDb = null;
     debugLogger.log('[TodoScheduler] Stopped scheduler');
   }
 
@@ -83,7 +92,8 @@ class TodoSchedulerService {
     return Boolean(
       this.cacheExpiry &&
       Date.now() < this.cacheExpiry &&
-      (!this.cacheSession || this.cacheSession.current())
+      (!this.cacheSession || this.cacheSession.current()) &&
+      (!this.cacheDb || isCurrentDatabase(this.cacheDb))
     );
   }
 
@@ -92,6 +102,7 @@ class TodoSchedulerService {
    */
   async refreshCache() {
     const session = captureWorkflowSession();
+    const originalDb = captureOriginalDatabase();
     try {
       debugLogger.log('[TodoScheduler] Refreshing templates and workflows cache');
 
@@ -110,11 +121,12 @@ class TodoSchedulerService {
 
       // Get workflows from actions
       const workflows = await hybridDataProvider.actions.list();
-      if (!session.current()) {
+      if (!session.current() || (originalDb && !isCurrentDatabase(originalDb))) {
         this.templatesCache = null;
         this.workflowsCache = null;
         this.cacheExpiry = null;
         this.cacheSession = null;
+        this.cacheDb = null;
         return;
       }
 
@@ -122,6 +134,7 @@ class TodoSchedulerService {
       this.workflowsCache = workflows || [];
       this.cacheExpiry = Date.now() + this.cacheDuration;
       this.cacheSession = session;
+      this.cacheDb = originalDb;
 
       debugLogger.log(`[TodoScheduler] Cached ${this.templatesCache.length} templates and ${this.workflowsCache.length} workflows`);
     } catch (error) {
@@ -170,32 +183,24 @@ class TodoSchedulerService {
    */
   async checkAndExecuteTodos() {
     const session = captureWorkflowSession();
+    const originalDb = captureOriginalDatabase();
+    if (!originalDb || !originalDb.isOpen()) {
+      return;
+    }
     try {
       // Refresh cache to ensure we have latest templates and workflows
       await this.refreshCache();
-      if (!session.current()) {
+      if (!isClaimContextActive(session, originalDb)) {
         return;
       }
 
       const now = new Date();
       const todos = await todoService.list();
-      if (!session.current()) {
+      if (!isClaimContextActive(session, originalDb)) {
         return;
       }
 
-      // Find todos that:
-      // 1. Have autoExecute enabled
-      // 2. Have a due date that has passed
-      // 3. Have not been executed yet
-      // 4. Are not completed
-      const dueTodos = todos.filter(todo =>
-        todo.autoExecute &&
-        !todo.executed &&
-        !todo.completed &&
-        todo.dueDate &&
-        new Date(todo.dueDate) <= now &&
-        todo.executionConfig
-      );
+      const dueTodos = todos.filter(todo => this.isTodoDue(todo, now));
 
       if (dueTodos.length === 0) {
         return;
@@ -207,12 +212,9 @@ class TodoSchedulerService {
 
       // Execute each due todo, stopping if the session or workspace changes.
       for (const todo of dueTodos) {
-        if (!session.current()) {
-          break;
-        }
         if (planUnknown && todo.executionConfig?.type === 'workflow' && todo.executionConfig.workflowId) {
-          const workflow = await this.getWorkflow(todo.executionConfig.workflowId);
-          if (!session.current()) {
+          const workflow = await this.getWorkflowFromDb(originalDb, todo.executionConfig.workflowId);
+          if (!isClaimContextActive(session, originalDb)) {
             break;
           }
           if (workflow && !workflow.isDefault) {
@@ -220,15 +222,11 @@ class TodoSchedulerService {
           }
         }
         const outcome = await this.executeTodo(todo, session);
+        if (!outcome) {
+          break;
+        }
         if (outcome === 'plan-unknown') {
           planUnknown = true;
-          if (!session.current()) {
-            break;
-          }
-          continue;
-        }
-        if (!outcome || !session.current()) {
-          break;
         }
       }
     } catch (error) {
@@ -237,15 +235,154 @@ class TodoSchedulerService {
   }
 
   /**
-   * Persist execution state directly to the workspace DB captured before the run.
+   * Check whether a stored to-do is still eligible and due for auto-execution.
    */
-  async updateTodoInOriginalDb(originalDb, todoId, updateData) {
-    if (!originalDb || !originalDb.isOpen()) return;
-    try {
-      await originalDb.todos.update(todoId, updateData);
-    } catch (err) {
-      debugLogger.error(`[TodoScheduler] Failed to update todo ${todoId} in original DB:`, err);
+  isTodoDue(todo, now = new Date()) {
+    if (!todo) return false;
+    if (!todo.autoExecute || todo.executed || todo.completed) return false;
+    if (!todo.executionConfig || !todo.dueDate) return false;
+    // Another device of the account planned it and sends it.
+    if (!runsHere(todo)) return false;
+    const dueTime = new Date(todo.dueDate).getTime();
+    return Number.isFinite(dueTime) && dueTime <= now.getTime();
+  }
+
+  /**
+   * Check whether a stored to-do still belongs to this claim.
+   */
+  isTodoClaimCurrent(todo, claimTime) {
+    if (!todo || !todo.executed || !todo.executedAt || !claimTime) return false;
+    return new Date(todo.executedAt).getTime() === claimTime.getTime();
+  }
+
+  /**
+   * Read the target workflow from the original workspace DB (falling back to cache).
+   */
+  async getWorkflowFromDb(originalDb, workflowId) {
+    if (!workflowId) return null;
+    if (originalDb && originalDb.isOpen()) {
+      try {
+        const record = await originalDb.actions.get(workflowId);
+        return record || null;
+      } catch (err) {
+        debugLogger.error(`[TodoScheduler] Failed to read workflow ${workflowId} from original DB:`, err);
+      }
     }
+    return await this.getWorkflow(workflowId);
+  }
+
+  /**
+   * Atomically claim a due to-do in the original workspace DB before any message or Flow runs.
+   * Marks executed: true with completed: false and an honest executionError so an interrupted
+   * run neither repeats nor looks completed in TodoItem.
+   */
+  async claimTodoRun(originalDb, todoId, now = new Date(), { refusedError = null } = {}) {
+    if (!originalDb || !originalDb.isOpen()) {
+      return { claimed: false, reason: 'db-unavailable' };
+    }
+
+    let claimed = false;
+    let claimedTodo = null;
+
+    try {
+      await originalDb.transaction('rw', originalDb.todos, async () => {
+        const current = await originalDb.todos.get(todoId);
+        if (!this.isTodoDue(current, now)) return;
+
+        const patch = {
+          executed: true,
+          executedAt: now,
+          completed: false,
+          executionError: refusedError || TODO_INTERRUPTED_ERROR,
+        };
+
+        await originalDb.todos.update(todoId, patch);
+        claimed = true;
+        claimedTodo = { ...current, ...patch };
+      });
+    } catch (err) {
+      debugLogger.error(`[TodoScheduler] Failed to claim todo ${todoId}:`, err);
+      return { claimed: false, reason: 'db-error', error: err };
+    }
+
+    if (!claimed) {
+      return { claimed: false, reason: 'not-due' };
+    }
+
+    return {
+      claimed: true,
+      executedAt: now,
+      todo: claimedTodo,
+    };
+  }
+
+  /**
+   * Send a claimed or finalized to-do state through todoService.update while the local record
+   * still belongs to this claim and the original workspace is active. Failures are logged and
+   * never abort or restart the run.
+   */
+  async syncTodoIfClaimCurrent(originalDb, todoId, claimTime, patch, session = null) {
+    if (!originalDb || !originalDb.isOpen()) {
+      return false;
+    }
+    try {
+      const current = await originalDb.todos.get(todoId);
+      if (!this.isTodoClaimCurrent(current, claimTime)) {
+        return false;
+      }
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
+      }
+      await todoService.update(todoId, patch);
+      return true;
+    } catch (err) {
+      debugLogger.error(`[TodoScheduler] Failed to sync todo ${todoId}:`, err);
+      return false;
+    }
+  }
+
+  /**
+   * Record the final execution outcome in the original workspace DB without overwriting
+   * user edits, resets, or deletions made during the run.
+   * Returns whether the original session and workspace database are still active.
+   */
+  async finalizeTodoRun(originalDb, todoId, claimTime, success, error = null, session = null) {
+    if (!originalDb || !originalDb.isOpen()) {
+      return false;
+    }
+    const isSuccess = Boolean(success && isClaimContextActive(session, originalDb));
+    const outcomePatch = isSuccess
+      ? { completed: true, executionError: null }
+      : { executionError: error || TODO_INTERRUPTED_ERROR };
+    let finalized = false;
+
+    try {
+      await originalDb.transaction('rw', originalDb.todos, async () => {
+        const current = await originalDb.todos.get(todoId);
+        if (!this.isTodoClaimCurrent(current, claimTime)) return;
+
+        await originalDb.todos.update(todoId, outcomePatch);
+        finalized = true;
+      });
+    } catch (err) {
+      debugLogger.error(`[TodoScheduler] Failed to finalize todo ${todoId}:`, err);
+      return isClaimContextActive(session, originalDb);
+    }
+
+    if (!isClaimContextActive(session, originalDb)) {
+      return false;
+    }
+
+    if (finalized) {
+      await this.syncTodoIfClaimCurrent(originalDb, todoId, claimTime, {
+        executed: true,
+        executedAt: claimTime,
+        ...outcomePatch,
+      }, session);
+      return isClaimContextActive(session, originalDb);
+    }
+
+    return true;
   }
 
   /**
@@ -256,93 +393,128 @@ class TodoSchedulerService {
     if (!session.current()) {
       return false;
     }
+    if (!todo?.id) {
+      return true;
+    }
     const originalDb = captureOriginalDatabase();
-    let executionSuccess = false;
-    let errorMessage = '';
+    if (!originalDb || !originalDb.isOpen()) {
+      debugLogger.warn(`[TodoScheduler] Cannot claim todo "${todo.title || todo.id}": local database unavailable`);
+      return false;
+    }
+
+    const inFlightKey = getInFlightKey(originalDb, todo.id);
+    if (inFlightTodoKeys.has(inFlightKey)) {
+      debugLogger.log(`[TodoScheduler] Todo "${todo.title || todo.id}" is already running; skipping overlapping check`);
+      return true;
+    }
+    inFlightTodoKeys.add(inFlightKey);
 
     try {
-      debugLogger.log(`[TodoScheduler] Executing todo: ${todo.title}`);
-
-      const { executionConfig } = todo;
-
-      if (!executionConfig) {
-        throw new Error('No execution config found');
+      let current;
+      try {
+        current = await originalDb.todos.get(todo.id);
+      } catch (err) {
+        debugLogger.error(`[TodoScheduler] Failed to read todo ${todo.id} before claim:`, err);
+        return isClaimContextActive(session, originalDb);
       }
 
-      // Execute based on type with try-catch to catch actual execution errors
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
+      }
+
+      if (!this.isTodoDue(current, new Date())) {
+        return true;
+      }
+
+      // Decide Flow plan access before claiming workflow to-dos so an unknown plan keeps
+      // the to-do pending for the next check.
+      let refusedError = null;
+      if (current.executionConfig?.type === 'workflow' && current.executionConfig.workflowId) {
+        const targetWorkflow = await this.getWorkflowFromDb(originalDb, current.executionConfig.workflowId);
+        if (!isClaimContextActive(session, originalDb)) {
+          return false;
+        }
+        if (targetWorkflow && !targetWorkflow.isDefault) {
+          const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, 'Workflow run did not complete');
+          if (planCheck.status === 'context-changed') {
+            return false;
+          }
+          if (planCheck.status === 'plan-unknown') {
+            debugLogger.log(`[TodoScheduler] Plan could not be checked for todo "${current.title}"; keeping todo pending for next check`);
+            return 'plan-unknown';
+          }
+          refusedError = planCheck.refusedError;
+        }
+      }
+
+      const claim = await this.claimTodoRun(originalDb, todo.id, new Date(), { refusedError });
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
+      }
+      if (!claim.claimed) {
+        return true;
+      }
+
+      // Push the claimed state through todoService.update before the first message so cloud
+      // keeps autoExecute, executionConfig and the claimed execution fields.
+      await this.syncTodoIfClaimCurrent(originalDb, todo.id, claim.executedAt, {
+        executed: true,
+        executedAt: claim.executedAt,
+        completed: false,
+        executionError: refusedError || TODO_INTERRUPTED_ERROR,
+      }, session);
+
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
+      }
+
+      if (refusedError) {
+        return true;
+      }
+
+      const claimedTodo = claim.todo;
+      const { executionConfig } = claimedTodo;
+      let executionSuccess = false;
+      let errorMessage = '';
+
       try {
+        debugLogger.log(`[TodoScheduler] Executing todo: ${claimedTodo.title}`);
+
         if (executionConfig.type === 'message') {
-          await this.executeMessage(todo);
+          await this.executeMessage(claimedTodo, session, originalDb);
           executionSuccess = true;
         } else if (executionConfig.type === 'workflow') {
-          await this.executeWorkflow(todo);
+          await this.executeWorkflow(claimedTodo, originalDb, session);
           executionSuccess = true;
         } else {
           throw new Error(`Unknown execution type: ${executionConfig.type}`);
         }
       } catch (execError) {
-        if (execError instanceof WorkflowPlanUnknownError) {
-          debugLogger.log(`[TodoScheduler] Plan could not be checked for todo "${todo.title}"; keeping todo pending for next check`);
-          return session.current() ? 'plan-unknown' : false;
-        }
-        errorMessage = execError.message || execError.toString();
-        debugLogger.error(`[TodoScheduler] Execution failed for todo "${todo.title}":`, execError);
+        errorMessage = execError?.message || execError?.toString() || TODO_INTERRUPTED_ERROR;
+        debugLogger.error(`[TodoScheduler] Execution failed for todo "${claimedTodo.title}":`, execError);
         executionSuccess = false;
       }
 
-      // Mark todo as executed with result
-      const updateData = {
-        executed: true,
-        executedAt: new Date(),
-      };
-
-      // If execution was successful and the session is still current, also mark as completed
-      if (executionSuccess && session.current()) {
-        updateData.completed = true;
-        updateData.executionError = null; // Clear any previous errors
-
-        debugLogger.log(`[TodoScheduler] Successfully executed todo: ${todo.title}`);
+      if (executionSuccess) {
+        debugLogger.log(`[TodoScheduler] Successfully executed todo: ${claimedTodo.title}`);
       } else {
-        // Keep execution error for failed or stopped executions; never mark as completed
-        updateData.executionError = errorMessage || 'Workflow run did not complete';
-        debugLogger.warn(`[TodoScheduler] Todo execution failed: ${todo.title}`, { error: updateData.executionError });
+        debugLogger.warn(`[TodoScheduler] Todo execution failed: ${claimedTodo.title}`, {
+          error: errorMessage || TODO_INTERRUPTED_ERROR,
+        });
       }
 
-      if (session.current()) {
-        await todoService.update(todo.id, updateData);
-        return true;
-      }
-      await this.updateTodoInOriginalDb(originalDb, todo.id, updateData);
-      return false;
-
-    } catch (error) {
-      debugLogger.error(`[TodoScheduler] Error in executeTodo for "${todo.title}":`, error);
-
-      // Mark todo as executed but failed (outer catch block for system errors)
-      const failureData = {
-        executed: true,
-        executedAt: new Date(),
-        executionError: error.message || 'Unknown error'
-      };
-      if (session.current()) {
-        await todoService.update(todo.id, failureData);
-        return true;
-      }
-      await this.updateTodoInOriginalDb(originalDb, todo.id, failureData);
-      return false;
+      return await this.finalizeTodoRun(originalDb, todo.id, claim.executedAt, executionSuccess, errorMessage, session);
+    } finally {
+      inFlightTodoKeys.delete(inFlightKey);
     }
   }
 
   /**
-   * Execute message sending
+   * Send a single configured message to one contact, checking session and database validity
+   * after async lookups before dispatch.
    */
-  async executeMessage(todo) {
-    const { executionConfig, contactIds } = todo;
-
-    if (!contactIds || contactIds.length === 0) {
-      throw new Error('No contacts specified for message execution');
-    }
-
+  async sendMessageToContact(todo, contactId, session = null, originalDb = null) {
+    const { executionConfig } = todo;
     const {
       messageType = 'text',
       templateId,
@@ -351,102 +523,87 @@ class TodoSchedulerService {
       eventConfig
     } = executionConfig;
 
-    // Send message to each contact based on message type
-    const results = await Promise.allSettled(
-      contactIds.map(async (contactId) => {
-        try {
-          // Handle template-based messages
-          if (templateId) {
-            // Get template from cache
-            const template = await this.getTemplate(templateId);
-            if (!template) {
-              throw new Error(`Template not found: ${templateId}`);
-            }
+    // Handle template-based messages
+    if (templateId) {
+      const template = await this.getTemplate(templateId);
+      assertExecutionContext(session, originalDb);
+      if (!template) {
+        throw new Error(`Template not found: ${templateId}`);
+      }
 
-            // Parse template content to determine message type
-            const { type: templateMessageType, content: templateContent } = parseContent(template.content);
-            debugLogger.log(`[TodoScheduler] Template "${template.name || template.id}" is of type: ${templateMessageType}`);
+      const { type: templateMessageType, content: templateContent } = parseContent(template.content);
+      debugLogger.log(`[TodoScheduler] Template "${template.name || template.id}" is of type: ${templateMessageType}`);
 
-            if (templateMessageType === 'list' && templateContent) {
-              // Send list message from template
-              return await whatsappService.request('SEND_LIST_MESSAGE', {
-                contactId,
-                listConfig: this.buildListOptions(templateContent)
-              });
-            } else if (templateMessageType === 'event' && templateContent) {
-              // Send event message from template
-              return await whatsappService.request('SEND_EVENT_MESSAGE', {
-                contactId,
-                options: this.buildEventOptions(templateContent)
-              });
-            } else {
-              // Send text message from template
-              const messageContent = template.content || template.template || '';
-              if (!messageContent) {
-                throw new Error('Empty message content in template');
-              }
-              return await whatsappService.sendMessage(contactId, messageContent);
-            }
-          }
-
-          // Handle custom configured messages
-          if (messageType === 'list' && listConfig) {
-            // Send list message
-            debugLogger.log(`[TodoScheduler] Sending list message to ${contactId} for todo "${todo.title}"`);
-            return await whatsappService.request('SEND_LIST_MESSAGE', {
-              contactId,
-              listConfig: this.buildListOptions(listConfig)
-            });
-          } else if (messageType === 'event' && eventConfig) {
-            // Send event message
-            debugLogger.log(`[TodoScheduler] Sending event message to ${contactId} for todo "${todo.title}"`);
-            return await whatsappService.request('SEND_EVENT_MESSAGE', {
-              contactId,
-              options: this.buildEventOptions(eventConfig)
-            });
-          } else {
-            // Send text message (default or custom)
-            let messageContent = '';
-
-            if (customMessage) {
-              // Use custom message
-              messageContent = customMessage;
-              debugLogger.log(`[TodoScheduler] Using custom message for todo "${todo.title}"`);
-            } else {
-              throw new Error('No message source specified');
-            }
-
-            if (!messageContent) {
-              throw new Error('Empty message content');
-            }
-
-            return await whatsappService.sendMessage(contactId, messageContent);
-          }
-        } catch (error) {
-          debugLogger.error(`[TodoScheduler] Failed to send message to ${contactId}:`, error);
-          throw error;
+      if (templateMessageType === 'list' && templateContent) {
+        return await whatsappService.request('SEND_LIST_MESSAGE', {
+          contactId,
+          listConfig: this.buildListOptions(templateContent)
+        });
+      } else if (templateMessageType === 'event' && templateContent) {
+        return await whatsappService.request('SEND_EVENT_MESSAGE', {
+          contactId,
+          options: this.buildEventOptions(templateContent)
+        });
+      } else {
+        const messageContent = template.content || template.template || '';
+        if (!messageContent) {
+          throw new Error('Empty message content in template');
         }
-      })
-    );
+        return await whatsappService.sendMessage(contactId, messageContent);
+      }
+    }
 
-    // Analyze results to determine actual success
+    // Handle custom configured messages
+    if (messageType === 'list' && listConfig) {
+      debugLogger.log(`[TodoScheduler] Sending list message to ${contactId} for todo "${todo.title}"`);
+      return await whatsappService.request('SEND_LIST_MESSAGE', {
+        contactId,
+        listConfig: this.buildListOptions(listConfig)
+      });
+    } else if (messageType === 'event' && eventConfig) {
+      debugLogger.log(`[TodoScheduler] Sending event message to ${contactId} for todo "${todo.title}"`);
+      return await whatsappService.request('SEND_EVENT_MESSAGE', {
+        contactId,
+        options: this.buildEventOptions(eventConfig)
+      });
+    } else {
+      let messageContent = '';
+
+      if (customMessage) {
+        messageContent = customMessage;
+        debugLogger.log(`[TodoScheduler] Using custom message for todo "${todo.title}"`);
+      } else {
+        throw new Error('No message source specified');
+      }
+
+      if (!messageContent) {
+        throw new Error('Empty message content');
+      }
+
+      return await whatsappService.sendMessage(contactId, messageContent);
+    }
+  }
+
+  /**
+   * Execute message sending
+   */
+  async executeMessage(todo, session = null, originalDb = null) {
+    const { contactIds } = todo;
+
+    if (!contactIds || contactIds.length === 0) {
+      throw new Error('No contacts specified for message execution');
+    }
+
     const successfulSends = [];
     const failedSends = [];
 
-    results.forEach((result, index) => {
-      const contactId = contactIds[index];
-
-      if (result.status === 'rejected') {
-        // Promise rejected - definitely failed
-        failedSends.push({
-          contactId,
-          reason: result.reason?.message || result.reason || 'Promise rejected'
-        });
-      } else if (result.status === 'fulfilled') {
-        // Promise fulfilled - but need to check if actually successful
-        const returnValue = result.value;
-
-        // Check messageSendResult type: success when messageSendResult === 'OK'
+    for (let i = 0; i < contactIds.length; i += 1) {
+      const contactId = contactIds[i];
+      if (i > 0) {
+        assertExecutionContext(session, originalDb);
+      }
+      try {
+        const returnValue = await this.sendMessageToContact(todo, contactId, session, originalDb);
         if (returnValue && returnValue.messageSendResult === 'OK') {
           successfulSends.push({
             contactId,
@@ -454,14 +611,24 @@ class TodoSchedulerService {
             result: returnValue
           });
         } else {
-          // Failed - messageSendResult is not 'OK' or missing
           failedSends.push({
             contactId,
             reason: returnValue?.messageSendResult || 'Message send result was not OK'
           });
         }
+      } catch (error) {
+        if ((session && !session.current()) || (originalDb && !isCurrentDatabase(originalDb))) {
+          throw error;
+        }
+        debugLogger.error(`[TodoScheduler] Failed to send message to ${contactId}:`, error);
+        failedSends.push({
+          contactId,
+          reason: error?.message || error || 'Promise rejected'
+        });
       }
-    });
+    }
+
+    assertExecutionContext(session, originalDb);
 
     // Log results
     debugLogger.log(`[TodoScheduler] Message sending results: ${successfulSends.length} successful, ${failedSends.length} failed`);
@@ -542,15 +709,17 @@ class TodoSchedulerService {
   /**
    * Execute workflow
    */
-  async executeWorkflow(todo) {
+  async executeWorkflow(todo, originalDb = null, session = null) {
     const { executionConfig, contactIds } = todo;
 
     if (!executionConfig.workflowId) {
       throw new Error('No workflow specified');
     }
 
-    // Get workflow from cache
-    const workflow = await this.getWorkflow(executionConfig.workflowId);
+    // Get workflow from the original workspace DB (falling back to cache)
+    const workflow = await this.getWorkflowFromDb(originalDb, executionConfig.workflowId);
+    // workflowService captures the session that is current when it starts, so a switch must stop here.
+    assertExecutionContext(session, originalDb);
 
     if (!workflow) {
       throw new Error(`Workflow not found: ${executionConfig.workflowId}`);
@@ -573,10 +742,6 @@ class TodoSchedulerService {
     } catch (error) {
       debugLogger.error(`[TodoScheduler] Workflow execution failed:`, error);
       throw new Error(error?.message || 'Workflow run did not complete');
-    }
-
-    if (isWorkflowPlanUnknownResult(result)) {
-      throw new WorkflowPlanUnknownError();
     }
 
     if (result?.code !== 0) {

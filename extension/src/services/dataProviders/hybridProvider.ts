@@ -6,6 +6,7 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
+import { uploadTodo } from './todoUpload';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
 /**
@@ -356,7 +357,7 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.todos.create(payload);
       payload.id = result.id;
       await this.syncToRemote(
-        () => remoteDataProvider.todos.create(payload),
+        () => uploadTodo('create', result.id!),
         'create',
         'todo',
         result.id,
@@ -370,54 +371,12 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.todos.update(id, payload);
       if (!result) return result;
 
-      console.log('🔍 hybridProvider.update - local result:', {
-        id: result.id,
-        title: result.title,
-        autoExecute: result.autoExecute,
-        executionConfig: result.executionConfig,
-        executed: result.executed
-      });
-
-      // Clean executionConfig by removing undefined values
-      const cleanedExecutionConfig = result.executionConfig
-        ? Object.fromEntries(
-            Object.entries(result.executionConfig).filter(([_, v]) => v !== undefined)
-          )
-        : result.executionConfig;
-
-      const updatePayload = {
-        title: result.title,
-        completed: result.completed,
-        dueDate: result.dueDate,
-        contactIds: result.contactIds,
-        autoExecute: result.autoExecute,
-        executionConfig: cleanedExecutionConfig,
-        messageId: result.messageId,
-        executed: result.executed,
-        executedAt: result.executedAt,
-        executionError: result.executionError,
-        version: result.version
-      };
-
-      // Remove undefined values from entire payload
-      const finalPayload = Object.fromEntries(
-        Object.entries(updatePayload).filter(([_, v]) => v !== undefined)
-      );
-
-      console.log('📤 hybridProvider.update - sending to remote:', {
-        id,
-        autoExecute: finalPayload.autoExecute,
-        executionConfig: finalPayload.executionConfig,
-        executed: finalPayload.executed,
-        fullPayload: finalPayload
-      });
-
       await this.syncToRemote(
-        () => remoteDataProvider.todos.update(id, finalPayload),
+        () => uploadTodo('update', id),
         'update',
         'todo',
         id,
-        { id, updatePayload: finalPayload }
+        { id }
       );
 
       return result;

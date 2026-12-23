@@ -120,6 +120,10 @@ type Config struct {
 		// SensitiveContent shows customer content in diagnostic prints to the process output. Never credentials.
 		SensitiveContent bool
 	}
+	Flows struct {
+		// CleanStored applies the panel's current rules to stored flows (models.SetCleanStoredFlows).
+		CleanStored bool
+	}
 	// Messaging 配置开放 API 发送消息的兜底发送账号。
 	Messaging struct {
 		// DefaultSenderPhones 来自 WHATSAPP_DEFAULT_SENDER_PHONES（英文逗号分隔）。
@@ -235,6 +239,8 @@ func Load() *Config {
 	cfg.Logging.RetentionDays = getIntEnv("LOG_RETENTION_DAYS", 30)
 	cfg.Logging.EnableSQL = getEnv("LOG_ENABLE_SQL", "false") == "true"
 	cfg.Logging.SensitiveContent = getEnv("LOG_SENSITIVE_CONTENT", "false") == "true"
+
+	cfg.Flows.CleanStored = getEnv("CLEAN_STORED_FLOWS", "false") == "true"
 
 	cfg.Messaging.DefaultSenderPhones = splitAndTrim(getEnv("WHATSAPP_DEFAULT_SENDER_PHONES", ""))
 

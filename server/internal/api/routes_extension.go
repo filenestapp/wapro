@@ -441,6 +441,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	// Zoho CRM integration routes
 	zoho := secured.Group("/user/plugin/zoho")
 	zoho.Use(pluginsGate)
+	zoho.GET("", zohoHandler.ChatCard)
 	zoho.POST("", zohoHandler.SyncToZoho)
 	zoho.GET("/deals", zohoHandler.GetDealsByContact)
 	zoho.GET("/deals/paginated", zohoHandler.GetDealsByContactWithPagination)

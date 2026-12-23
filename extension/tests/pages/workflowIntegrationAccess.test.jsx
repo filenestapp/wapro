@@ -21,6 +21,7 @@ import {
 import { authService } from '../../src/services/authService';
 import { websocketService } from '../../src/services/websocketService';
 import { translations } from '../../src/i18n/translations';
+import { closeAllDatabases, getCurrentDatabase, initializeDatabase } from '../../src/utils/database';
 import { workflowService } from '../../src/services/workflowService';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { webhookService } from '../../src/services/webhookService';
@@ -28,6 +29,7 @@ import { credentialService } from '../../src/services/credentialService';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { messageService } from '../../src/services/messageService';
 import { customTagService } from '../../src/services/customTagService';
+import { APIError, apiClient } from '../../src/services/apiClient';
 import whatsappService from '../../src/services/whatsapp';
 
 // --- Permission fixtures (role permissions already intersected with the plan) ---------------
@@ -243,6 +245,7 @@ beforeEach(() => {
   getAllCredentials = vi.spyOn(credentialService, 'getAllCredentials').mockResolvedValue([{ id: 'cred-1', name: 'Synthetic key' }]);
   addCredential = vi.spyOn(credentialService, 'addCredential').mockResolvedValue({ id: 'cred-2', name: 'New synthetic key' });
   sendMessage = vi.spyOn(workflowService, 'executeMessageAction').mockResolvedValue({ code: 0, message: 'sent', data: null });
+  vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(null);
   vi.spyOn(hybridDataProvider.actions, 'get').mockImplementation(async (id) => FLOWS[id] || null);
 });
 
@@ -345,6 +348,26 @@ describe('flow execution boundary', () => {
     expect(getAllCredentials).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['over WebSocket', (request) => request.mockResolvedValue({ code: 502, message: 'Target server returned status 500', data: { upstreamStatus: 500 } })],
+    ['over HTTP', (request) => request.mockRejectedValue(new APIError('Target server returned status 500', 502, 502, undefined, false))],
+  ])('a failed external system makes the flow fail (%s)', async (_label, answer) => {
+    publish(BUSINESS_KEYS_NO_PLUGINS);
+    callWebhook.mockRestore();
+    const request = vi.spyOn(apiClient, 'request');
+    answer(request);
+    const result = await workflowService.executeWorkflow('flow-plain-webhook', { chatId: '' });
+    expect(request).toHaveBeenCalledWith('/proxy', expect.anything());
+    expect(result.code).not.toBe(0);
+  });
+
+  it('a web address flow runs without the current user when the page refuses it', async () => {
+    publish(BUSINESS_KEYS_NO_PLUGINS);
+    vi.spyOn(whatsappService, 'getCurrentUser').mockRejectedValue(new Error('no page'));
+    expect((await workflowService.executeWorkflow('flow-plain-webhook', { chatId: '' })).code).toBe(0);
+    expect(callWebhook).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ currentUser: null }) }));
+  });
+
   it('Business role with keys but no plugin management keeps keyed web address flows', async () => {
     publish(BUSINESS_KEYS_NO_PLUGINS);
     expect((await workflowService.executeWorkflow('flow-webhook', { chatId: '' })).code).toBe(0);
@@ -400,13 +423,17 @@ describe('flow execution boundary', () => {
   it('sign-out stops scheduled web address flows and records the refusal as a failed run', async () => {
     publish(BUSINESS);
     publish(SIGNED_OUT);
-    const scheduled = { ...plainWebhookFlow, action: JSON.stringify({ ...JSON.parse(plainWebhookFlow.action), schedule: { enabled: true, intervalMinutes: 5 } }) };
+    const scheduled = { ...plainWebhookFlow, action: JSON.stringify({ ...JSON.parse(plainWebhookFlow.action), schedule: { enabled: true, intervalMinutes: 5, nextRunAt: new Date(Date.now() - 60_000).toISOString() } }) };
     FLOWS[scheduled.id] = scheduled;
+    // The scheduler claims the due time in the local database before it does anything else.
+    await initializeDatabase('integration-access-schedule', { skipDefaults: true });
+    await getCurrentDatabase().actions.put(scheduled);
     const update = vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue(undefined);
     try {
       await workflowSchedulerService.executeWorkflow(scheduled);
     } finally {
       FLOWS[plainWebhookFlow.id] = plainWebhookFlow;
+      await closeAllDatabases();
     }
     expect(callWebhook).not.toHaveBeenCalled();
     expect(getCredentialAuth).not.toHaveBeenCalled();
