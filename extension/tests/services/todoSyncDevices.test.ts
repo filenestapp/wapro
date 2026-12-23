@@ -3,6 +3,8 @@ import { apiClient } from '../../src/services/apiClient'
 import { authService } from '../../src/services/authService'
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider'
+import { websocketService } from '../../src/services/websocketService'
+import { billingService } from '../../src/services/billingService'
 import { syncQueue } from '../../src/services/dataProviders/syncQueue'
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
 import { resetModuleSyncTime, getModuleByKey } from '../../src/services/syncTimeManager'
@@ -343,7 +345,7 @@ describe('one to-do on several devices (#243)', () => {
     let queued: any[] = []
     cloud.before = async method => { if (method === 'DELETE') queued = await db.syncQueue.toArray() }
     await hybridDataProvider.todos.delete('a')
-    expect(queued).toMatchObject([{ entityId: 'a', entityType: 'todo', operationType: 'delete', payload: { id: 'a', account: '10:1' } }])
+    expect(queued).toMatchObject([{ entityId: 'a', entityType: 'todo', operationType: 'delete', payload: { id: 'a', user: '1' } }])
     expect(await db.syncQueue.count()).toBe(0)
     expect(cloud.rows.get('a').deleted).toBe(true)
   })
@@ -361,6 +363,145 @@ describe('one to-do on several devices (#243)', () => {
     expect(cloud.rows.get('a').deleted).toBe(true)
     await sync()
     expect(await todo()).toBeUndefined()
+  })
+
+  describe('over WebSocket, where an error answer does not throw', () => {
+    const refusals = [
+      { status: 500, body: { code: 500, message: 'Internal error' } },
+      { status: 402, body: { code: 'UPGRADE_REQUIRED', feature: 'cloud_sync', message: 'Upgrade' } },
+      { status: 403, body: { code: 'EMAIL_VERIFICATION_REQUIRED', message: 'Verify' } },
+    ]
+    const paywall = vi.fn()
+    let refused: { method: string; body: any } | null
+
+    beforeEach(async () => {
+      await plan()
+      await sync()
+      at(1)
+      refused = null
+      paywall.mockClear()
+      window.addEventListener('billing:paywall-required', paywall)
+      vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any)
+      vi.spyOn(todoSyncManager, 'syncSoon')
+      vi.mocked(apiClient.request).mockRestore()
+      vi.spyOn(websocketService, 'isConnected').mockReturnValue(true)
+      vi.spyOn(websocketService, 'request').mockImplementation((async (action: string, params: any) => {
+        const [method, path] = action.split(/:(.*)/)
+        if (refused?.method === method) throw new Error(JSON.stringify(refused.body))
+        const { body, ...query } = params
+        const search = new URLSearchParams(query).toString()
+        return { success: true, data: await cloud.answer(search ? `${path}?${search}` : path, { method, body }) }
+      }) as any)
+    })
+    afterEach(() => {
+      window.removeEventListener('billing:paywall-required', paywall)
+      hybridDataProvider.setSyncEnabled(false)
+    })
+
+    it('syncs, uploads and deletes', async () => {
+      await sync()
+      await hybridDataProvider.todos.update('a', { title: 'Over WebSocket' } as any)
+      expect(cloud.rows.get('a')).toMatchObject({ title: 'Over WebSocket' })
+      await hybridDataProvider.todos.delete('a')
+      expect(cloud.rows.get('a').deleted).toBe(true)
+      expect(await db.syncQueue.count()).toBe(0)
+    })
+
+    it.each(refusals)('$status for a pull', async ({ status, body }) => {
+      refused = { method: 'GET', body }
+      expect(await todoSyncManager.performSync()).toEqual({ status: status === 402 ? 'skipped' : 'failed' })
+      expect(paywall).toHaveBeenCalledTimes(status === 402 ? 1 : 0)
+    })
+
+    it.each(refusals)('$status for an upload', async ({ status, body }) => {
+      refused = { method: 'POST', body }
+      await hybridDataProvider.todos.update('a', { title: 'Refused' } as any)
+      // The plan is read again after 402, and anything else is tried later.
+      expect(billingService.getSubscription).toHaveBeenCalledTimes(status === 402 ? 1 : 0)
+      expect(todoSyncManager.syncSoon).toHaveBeenCalledTimes(status === 402 ? 0 : 1)
+      expect(paywall).toHaveBeenCalledTimes(status === 402 ? 1 : 0)
+      refused = null
+      await sync()
+      expect(cloud.rows.get('a')).toMatchObject({ title: 'Refused' })
+    })
+
+    it.each(refusals)('$status for a deletion', async ({ status, body }) => {
+      refused = { method: 'DELETE', body }
+      await hybridDataProvider.todos.delete('a')
+      expect(await db.syncQueue.count()).toBe(status === 402 ? 0 : 1)
+      if (status === 402) return
+      await sync()
+      expect(await todo()).toBeUndefined()
+      refused = null
+      await syncQueue.processQueue()
+      expect(cloud.rows.get('a').deleted).toBe(true)
+      expect(await db.syncQueue.count()).toBe(0)
+    })
+  })
+
+  describe('a deletion that waits in the queue', () => {
+    beforeEach(async () => {
+      await plan()
+      await sync()
+      hybridDataProvider.setOnlineStatus(false)
+      await hybridDataProvider.todos.delete('a')
+      expect(await db.syncQueue.count()).toBe(1)
+    })
+
+    it('is sent after its user moved to another workspace', async () => {
+      tenant = 20
+      hybridDataProvider.setOnlineStatus(true)
+      await syncQueue.processQueue()
+      await vi.waitFor(async () => expect(await db.syncQueue.count()).toBe(0))
+      expect(cloud.rows.get('a').deleted).toBe(true)
+    })
+
+    it('does not touch another user, and is not tried or written for them', async () => {
+      user = '2'
+      cloud = new Cloud()
+      cloud.elsewhere('a', { title: 'Of the second user' })
+      const write = vi.spyOn(db.syncQueue, 'update')
+      hybridDataProvider.setOnlineStatus(true)
+      await syncQueue.processQueue()
+      await sync()
+      expect(await todo()).toMatchObject({ title: 'Of the second user' })
+      await expect(todoSyncManager.sendDeletion('a', '1')).rejects.toThrow('another user')
+      expect(cloud.requests).not.toContain('DELETE /user/todos/a')
+      expect(write).not.toHaveBeenCalled()
+      expect((await db.syncQueue.toArray())[0].retryCount).toBe(0)
+    })
+  })
+
+  describe('while sync is turned off in this panel', () => {
+    it('an edit does not start a sync', async () => {
+      hybridDataProvider.setSyncEnabled(false)
+      const later = vi.spyOn(todoSyncManager, 'syncSoon')
+      await plan()
+      expect(later).not.toHaveBeenCalled()
+      expect(cloud.requests).toEqual([])
+    })
+
+    it('a planned retry is cancelled, also one that is running', async () => {
+      await plan()
+      await sync()
+      at(1)
+      const timers = vi.spyOn(globalThis, 'setTimeout')
+      const cleared = vi.spyOn(globalThis, 'clearTimeout')
+      cloud.before = () => { throw new Error('down') }
+      await hybridDataProvider.todos.update('a', { title: 'Later' } as any)
+      const planned = () => timers.mock.calls.flatMap(([run, delay], index) => delay === 30_000 || delay === 60_000 && String(run).includes('retryTimer') ? [index] : [])
+      const [index] = planned()
+      const running = (timers.mock.calls[index][0] as any)()
+      hybridDataProvider.setSyncEnabled(false)
+      await running
+      expect(planned()).toEqual([index])
+
+      hybridDataProvider.setSyncEnabled(true)
+      await hybridDataProvider.todos.update('a', { title: 'Later still' } as any)
+      const timer = timers.mock.results[planned()[1]].value
+      hybridDataProvider.setSyncEnabled(false)
+      expect(cleared).toHaveBeenCalledWith(timer)
+    })
   })
 
   describe('another account or workspace', () => {

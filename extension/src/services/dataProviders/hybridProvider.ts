@@ -6,7 +6,7 @@ import { syncQueue } from './syncQueue';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import { currentAccount, todoSyncManager } from '../sync/todoSyncManager';
+import { currentUser, todoSyncManager } from '../sync/todoSyncManager';
 import { noteDeletion } from '../sync/todoSyncState';
 import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
 
@@ -56,6 +56,7 @@ export class HybridDataProvider implements DataProvider {
    */
   public setSyncEnabled(enabled: boolean): void {
     this.syncEnabled = enabled;
+    if (!enabled) todoSyncManager.cancelRetry();
   }
 
   /**
@@ -383,11 +384,11 @@ export class HybridDataProvider implements DataProvider {
         }
         // Kept until the cloud confirms it, also when the panel closes now.
         const queueId = authService.generateUniqueId('syncQueue');
-        const account = currentAccount();
-        const operation = () => todoSyncManager.sendDeletion(id, account);
+        const user = currentUser();
+        const operation = () => todoSyncManager.sendDeletion(id, user);
         await syncQueue.addToQueue(
           { id: queueId, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: Date.now() },
-          { id, account }
+          { id, user }
         );
         await localDataProvider.todos.delete(id);
         if (!this.syncEnabled || !this.isOnline) return;
@@ -415,8 +416,8 @@ export class HybridDataProvider implements DataProvider {
    * compares it with the changes of other devices before it sends it.
    */
   private async uploadTodos(ids: string[]): Promise<void> {
-    if (ids.length === 0 || !(await this.mayWrite('update', 'todo', ids))) return;
-    if (!this.syncEnabled || !this.isOnline) {
+    if (ids.length === 0 || !this.syncEnabled || !(await this.mayWrite('update', 'todo', ids))) return;
+    if (!this.isOnline) {
       todoSyncManager.syncSoon();
       return;
     }

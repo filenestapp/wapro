@@ -14,7 +14,11 @@ interface QueueItem {
   timestamp: number;
   retryCount: number;
   lastError?: string;
+  /** Only this user can send it. */
+  user?: string;
 }
+
+const userOf = (entityType: string, payload: any): string | undefined => entityType === 'todo' ? payload?.user : undefined;
 
 class SyncQueueManager {
   private queue: QueueItem[] = [];
@@ -39,6 +43,7 @@ class SyncQueueManager {
       entityId: item.entityId,
       timestamp: item.timestamp || Date.now(),
       lastError: item.lastError,
+      user: userOf(item.entityType, payload),
       retryCount: 0
     };
 
@@ -75,7 +80,10 @@ class SyncQueueManager {
     const itemsToProcess = [...this.queue];
     const successfulItems: string[] = [];
 
+    const user = String(authService.getState().userId ?? 0);
     for (const item of itemsToProcess) {
+      // Waits until its user is back.
+      if (item.user !== undefined && item.user !== user) continue;
       // The change is saved locally. Keeping it here could overwrite newer data after an upgrade.
       if (!planAllowsCloudWrite(item.operationType, item.entityType)) {
         if (!isAccountEmailUnverified()) successfulItems.push(item.id);
@@ -285,7 +293,8 @@ class SyncQueueManager {
             entityId: item.entityId,
             timestamp: item.timestamp,
             retryCount: item.retryCount,
-            lastError: item.lastError || ''
+            lastError: item.lastError || '',
+            user: userOf(item.entityType, item.payload)
           };
 
           this.queue.push(queueItem);

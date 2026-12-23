@@ -1,7 +1,7 @@
 import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
-import { apiClient } from '../apiClient';
+import { apiClient, APIError } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
@@ -24,6 +24,23 @@ const MAX_RETRY_MS = 5 * 60_000;
 export function currentAccount(): string {
   const { userId, userAuth } = authService.getState();
   return `${userAuth?.tenant?.id ?? 0}:${userId ?? 0}`;
+}
+
+/** To-dos in the cloud stay with the user, also in another workspace. */
+export const currentUser = (): string => String(authService.getState().userId ?? 0);
+
+/** Over WebSocket, apiClient returns the body of an error answer instead of throwing. */
+function assertAccepted(response: { code: number } | undefined) {
+  if (!response || response.code === 0) return;
+  const { code, message, data, feature, remaining, limit }: Record<string, any> = response;
+  const status = typeof code === 'number' ? code
+    : code === 'UPGRADE_REQUIRED' ? 402
+    : code === 'EMAIL_VERIFICATION_REQUIRED' ? 403 : 0;
+  const error = new APIError(message || 'The cloud refused the to-do request', status, code ?? 0,
+    { ...(data && typeof data === 'object' ? data : {}), feature, remaining, limit }, false);
+  // The paywall, as after an answer over HTTP.
+  error.dispatchErrorEvent({ includeApiError: false });
+  throw error;
 }
 
 /** What a sync, upload or deletion started with. It ends after a switch, so to-dos never reach another workspace or account. */
@@ -98,6 +115,7 @@ class TodoSyncManager {
   private clock: { offset: number; took: number } | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryDelay = RETRY_MS;
+  private cancelledRetries = 0;
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -143,12 +161,20 @@ class TodoSyncManager {
   /** Sync a little later, after an upload that failed. Goes on until a sync succeeds or does not apply any more. */
   syncSoon(delay = this.retryDelay) {
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    const { cancelledRetries } = this;
     this.retryTimer = setTimeout(async () => {
       this.retryTimer = null;
       const failed = !authService.isAuthenticated() ? false : (await this.syncAll()).status === 'failed';
       this.retryDelay = failed ? Math.min(this.retryDelay * 2, MAX_RETRY_MS) : RETRY_MS;
-      if (failed) this.syncSoon();
+      if (failed && cancelledRetries === this.cancelledRetries) this.syncSoon();
     }, delay);
+  }
+
+  /** Sync was turned off. */
+  cancelRetry() {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.cancelledRetries += 1;
   }
 
   /** Do not wait any longer for a sync that failed before, because the network is back. */
@@ -248,12 +274,12 @@ class TodoSyncManager {
     }
   }
 
-  /** Delete a to-do of this account in the cloud. */
-  async sendDeletion(id: string, account: string): Promise<void> {
+  /** Delete a to-do of this user in the cloud. */
+  async sendDeletion(id: string, user: string): Promise<void> {
+    if (currentUser() !== user) throw new Error('The deletion belongs to another user');
     const ended = noteDeletion(id);
     const context = this.open();
     try {
-      if (context.account !== account) throw new Error('The deletion belongs to another account');
       await inOrder([id], () => this.request(context, `/user/todos/${encodeURIComponent(id)}`, { method: 'DELETE' }));
     } finally {
       ended();
@@ -274,10 +300,12 @@ class TodoSyncManager {
     });
     const timer = setTimeout(stop, REQUEST_LIMIT_MS);
     try {
-      return await Promise.race([
+      const response = await Promise.race([
         apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: true }),
         stopped,
       ]);
+      assertAccepted(response);
+      return response;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
@@ -315,9 +343,10 @@ class TodoSyncManager {
       const asked = nextStep();
       const { data } = await this.request<SyncResponseData>(context, '/user/sync/todos', { method: 'POST', body });
 
-      for (const item of data?.synced ?? []) await this.applyRemoteTodo(context, item, asked);
+      if (!data) throw new Error('The cloud did not say what it did with the to-dos');
+      for (const item of data.synced ?? []) await this.applyRemoteTodo(context, item, asked);
       let again = false;
-      for (const item of data?.conflicts ?? []) {
+      for (const item of data.conflicts ?? []) {
         await this.applyRemoteTodo(context, item, asked);
         const todo = await todos.get(item.id);
         if (todo && isUnsynced(todo)) again = true;
@@ -368,6 +397,7 @@ class TodoSyncManager {
   private async applyRemoteTodo(context: Context, item: SyncTodoItem, asked: number) {
     const { database, account } = context;
     assertCurrent(context);
+    const user = currentUser();
     // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
     await database.transaction('rw', database.todos, database.syncQueue, async () => {
       const { id, version } = item;
@@ -381,7 +411,7 @@ class TodoSyncManager {
         // Deleted here, and the cloud does not know it yet or answered before it knew.
         if (wasDeletedAfter(id, asked)) return;
         const waiting = await database.syncQueue.where('entityId').equals(id)
-          .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete').count();
+          .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete' && entry.payload?.user === user).count();
         if (waiting) return;
       }
 

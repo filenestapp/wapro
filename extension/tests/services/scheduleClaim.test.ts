@@ -1193,8 +1193,8 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       await syncQueue.clearQueue();
       const queued = { operationType: 'delete', entityType: 'todo', timestamp: 1, retryCount: 0 };
       await dbA.syncQueue.bulkAdd([
-        { ...queued, id: 'q1', entityId: 'mine', payload: { id: 'mine', account: '10:1' } },
-        { ...queued, id: 'q2', entityId: 'theirs', payload: { id: 'theirs', account: '20:1' } },
+        { ...queued, id: 'q1', entityId: 'mine', payload: { id: 'mine', user: '1' } },
+        { ...queued, id: 'q2', entityId: 'theirs', payload: { id: 'theirs', user: '2' } },
       ] as any);
       let online = false;
       const sent: string[] = [];
@@ -1207,7 +1207,7 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
 
       await (appStartupManager as any).rebuildSyncQueue();
       for (let retry = 0; retry < 4; retry++) await syncQueue.processQueue();
-      expect(await dbA.syncQueue.count()).toBe(2);
+      expect((await dbA.syncQueue.toArray()).map(item => [item.id, item.retryCount])).toEqual([['q1', 5], ['q2', 0]]);
       online = true;
       await syncQueue.processQueue();
 

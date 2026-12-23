@@ -16,8 +16,8 @@ vi.mock('../../src/services/dataProviders/localProvider', () => ({
   },
 }));
 vi.mock('../../src/services/sync/todoSyncManager', () => ({
-  currentAccount: () => '7:3',
-  todoSyncManager: { upload: vi.fn(async () => undefined), sendDeletion: vi.fn(async () => undefined), syncSoon: vi.fn(), retryNow: vi.fn() },
+  currentUser: () => '3',
+  todoSyncManager: { upload: vi.fn(async () => undefined), sendDeletion: vi.fn(async () => undefined), syncSoon: vi.fn(), retryNow: vi.fn(), cancelRetry: vi.fn() },
 }));
 vi.mock('../../src/services/dataProviders/remoteProvider', () => ({
   remoteDataProvider: {

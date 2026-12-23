@@ -1274,7 +1274,7 @@ class AppStartupManager {
         if (entityType === 'todo') {
           // Created and changed to-dos are not queued, the sync finds them.
           if (operationType === 'delete' && payload?.id) {
-            return () => todoSyncManager.sendDeletion(payload.id, payload.account);
+            return () => todoSyncManager.sendDeletion(payload.id, payload.user);
           }
         }
 
