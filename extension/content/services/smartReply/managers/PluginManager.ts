@@ -95,7 +95,7 @@ export class PluginManager extends Singleton<PluginManager> {
   private syncToPlugin(pluginId: string, chatId: string, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       const mainUI = MainUI.getInstance();
-      const panelWasReady = mainUI.getAppReady();
+      let panelWasReady = mainUI.getAppReady();
       const finish = (error?: Error) => {
         clearTimeout(timeout);
         window.removeEventListener('message', handleMessage);
@@ -110,8 +110,9 @@ export class PluginManager extends Singleton<PluginManager> {
         if (!panel || event.source !== panel) return;
         const { type, payload } = event.data || {};
         // Only a panel that has just started sends its settings along with APP_READY.
-        if (type === 'APP_READY' && payload?.btnConfig && panelWasReady) {
-          finish(new Error('WA Pro restarted. Please try again.'));
+        if (type === 'APP_READY' && payload?.btnConfig) {
+          if (panelWasReady) finish(new Error('WA Pro restarted. Please try again.'));
+          panelWasReady = true;
         } else if (type === 'SYNC_TO_PLUGIN_RESPONSE' && event.data.requestId === requestId) {
           finish(payload?.success ? undefined : new Error(payload?.error || ''));
         }
@@ -350,7 +351,7 @@ export class PluginManager extends Singleton<PluginManager> {
         setTimeout(() => {
           const tooltip = document.getElementById(tooltipId);
           if (tooltip && !tooltip.matches(':hover')) {
-            tooltip.remove();
+            this.closeTooltip(plugin.id);
           }
         }, 50);
       });
@@ -362,20 +363,6 @@ export class PluginManager extends Singleton<PluginManager> {
         debugLogger.log(`[Plugins] ===== Click event detected on badge =====`, e);
         e.stopPropagation();
         e.preventDefault();
-      });
-
-      badge.addEventListener('mouseleave', () => {
-        badge.style.background = 'rgba(91, 59, 234, 0.15)';
-        badge.style.transform = 'scale(1)';
-        badge.style.transition = 'all 0.2s';
-
-        // Small delay before hiding to allow mouse to move to tooltip
-        setTimeout(() => {
-          const tooltip = document.getElementById(tooltipId);
-          if (tooltip && !tooltip.matches(':hover')) {
-            tooltip.remove();
-          }
-        }, 50);
       });
 
       // Add mouseover event for more aggressive detection
@@ -527,12 +514,6 @@ export class PluginManager extends Singleton<PluginManager> {
         white-space: pre-wrap;
         word-wrap: break-word;
       `;
-
-      // Determine display name: content.name takes priority over plugin name
-      const pluginName = badge.getAttribute('data-plugin-name') || pluginId;
-      const displayName = content?.name && content.name.trim() !== ''
-        ? content.name
-        : pluginName;
 
       // Handle content display
       if (content && content.content) {
@@ -832,7 +813,7 @@ export class PluginManager extends Singleton<PluginManager> {
 
         tooltip.appendChild(linkContainer);
 
-        debugLogger.log(`[Plugins] Added "View More" link:`, content.link);
+        debugLogger.log(`[Plugins] Added "View More" link`);
       }
 
       // Append tooltip to document body
@@ -850,7 +831,6 @@ export class PluginManager extends Singleton<PluginManager> {
         clientWidth: tooltip.clientWidth,
         clientHeight: tooltip.clientHeight
       });
-      debugLogger.log(`[Plugins] Display name: ${displayName}`);
       debugLogger.log(`[Plugins] Has content div: ${!!contentDiv}`);
       debugLogger.log(`[Plugins] Has link: ${!!(content && content.link)}`);
 

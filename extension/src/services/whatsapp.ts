@@ -379,7 +379,7 @@ class WhatsAppService {
         // Content script is requesting enabled plugins for a chat
         try {
           const { chatId } = message.payload || {};
-          debugLogger.log('[PLUGINS_REQUEST] Received request for plugins, chatId:', chatId);
+          debugLogger.log('[PLUGINS_REQUEST] Received request for plugins');
 
           // Get all enabled plugins
           const allPlugins = await pluginService.getPlugins();

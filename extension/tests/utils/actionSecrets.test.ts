@@ -36,6 +36,7 @@ describe('flow tokens', () => {
       for (const restore of [restoreFlowTokens, importedFlowAction]) expect(restore(remote, local)).toBe(remote);
     };
     same({ method: 'POST' }, { token: 'top-secret' });
+    for (const webhookUrl of ['', '  ', true]) same({ webhookUrl }, { webhookUrl, token: 'top-secret' });
     same(node(undefined, { webhookUrl: 'https://a.example/hook' }), flow());
     same(node(undefined, { webhookUrl: 'https://a.example/hook' }), node(undefined, { webhookUrl: 'https://a.example/hook', token: 'x' }));
     same(node('call', []), flow());

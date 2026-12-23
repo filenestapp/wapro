@@ -158,7 +158,7 @@ class WebhookService {
       let credentialAuth: any = null;
       if (credentialId) {
         try {
-          debugLogger.log('WebhookService: Getting credential auth for proxy', credentialId);
+          debugLogger.log('WebhookService: Getting credential auth for proxy');
           credentialAuth = await credentialService.getCredentialAuth(credentialId);
 
           // Apply authentication to proxy request headers

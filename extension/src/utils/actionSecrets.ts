@@ -24,7 +24,7 @@ const graphNodes = (config: JsonObject): JsonObject[] =>
   Array.isArray(config.workflowGraph?.nodes) ? config.workflowGraph.nodes : [];
 
 const sameTarget = (a: JsonObject, b: JsonObject): boolean =>
-  Boolean(a.webhookUrl) && a.webhookUrl === b.webhookUrl;
+  typeof a.webhookUrl === 'string' && a.webhookUrl.trim() !== '' && a.webhookUrl === b.webhookUrl;
 
 /**
  * The config with each of its request settings (its own and its graph nodes') passed through

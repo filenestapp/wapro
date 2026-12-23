@@ -146,6 +146,39 @@ it('stops waiting when the tooltip closes, is replaced, or the chat changes', ()
   }
 });
 
+it('stops waiting when the mouse leaves the badge', async () => {
+  document.body.insertAdjacentHTML('beforeend', '<div id="main"><header></header></div>');
+  vi.spyOn(manager, 'getEnabledPluginsFromIframe').mockResolvedValue({
+    enabledPlugins: [{ id: 'crm', name: 'CRM', position: 'below-name', content: { content: 'Text', link: 'https://crm.example', sync: true } }],
+  });
+  await manager.displayPluginsInChat();
+  vi.useFakeTimers();
+  const listeners = countListeners();
+  const badge = document.querySelector('.wa-plugin-badge')!;
+  badge.dispatchEvent(new MouseEvent('mouseenter'));
+  const tooltip = document.getElementById('wa-plugin-tooltip-crm')!;
+  [...tooltip.querySelectorAll('button')].find((item) => item.textContent?.includes('Sync'))!.click();
+  expect(listeners()).toBe(1);
+  badge.dispatchEvent(new MouseEvent('mouseleave'));
+  document.body.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); // where jsdom's :hover is now
+  vi.advanceTimersByTime(50);
+  expect(tooltip.isConnected).toBe(false);
+  expect(listeners()).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('notices a restart also when the panel was still starting at the click', async () => {
+  MainUI.getInstance().setAppReady(false);
+  const { button, alert } = openTooltip();
+  button.click();
+  const ready = { type: 'APP_READY', payload: { btnConfig: {} } };
+  fromWindow(panel, ready);
+  await Promise.resolve();
+  expect(button.textContent).toBe('Syncing…');
+  fromWindow(panel, ready);
+  await vi.waitFor(() => expect(alert()).toBe('Sync failed. WA Pro restarted. Please try again.'));
+});
+
 it('keeps two plugins apart, and the chat the tooltip was opened for', async () => {
   const first = openTooltip('one');
   const second = openTooltip('two');
