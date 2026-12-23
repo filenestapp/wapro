@@ -969,3 +969,44 @@ describe('reads of the chat history', () => {
     expect(most).toBe(4);
   });
 });
+
+describe('pages with much text', () => {
+  const long = '长'.repeat(65_536); // about 200 KB
+  const limit = 8 * 1024 * 1024; // of the server, for one WebSocket message
+  const sizes: number[] = [];
+
+  beforeEach(() => {
+    sizes.length = 0;
+    const readHistory = mocks.waRequest.getMockImplementation()!;
+    mocks.waRequest.mockImplementation(async (type: string, payload: any) =>
+      (await readHistory(type, payload)).map((item: any) => (item.timestamp > 200 && item.timestamp <= 260 ? { ...item, body: long } : item)));
+    mocks.apiRequest.mockImplementation(async (path: string, options: any) => {
+      sizes.push(new TextEncoder().encode(JSON.stringify(options.body)).length);
+      if (sizes[sizes.length - 1] > limit) throw new Error('request too large');
+      return storeAll(path, options);
+    });
+  });
+
+  it('are uploaded in parts, and the older history follows', async () => {
+    addChat('a@c.us', 500);
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(new Set(takeUploaded()).size).toBe(500);
+    expect((await cloud('a@c.us')).backfill).toBeUndefined();
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(limit / 2);
+    expect(sizes.length).toBeLessThan(10);
+  });
+
+  it('are uploaded again as a whole when one part fails', async () => {
+    addChat('a@c.us', 260);
+    const store = mocks.apiRequest.getMockImplementation()!;
+    let calls = 0;
+    mocks.apiRequest.mockImplementation(async (...args: any[]) => {
+      if (++calls === 2) throw new Error('503');
+      return store(...args);
+    });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'failed' });
+    expect((await cloud('a@c.us')).cursorId).toBeUndefined();
+    await chatListSyncManager.syncAll();
+    expect(new Set(uploaded).size).toBe(260);
+  });
+});
