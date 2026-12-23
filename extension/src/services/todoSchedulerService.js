@@ -4,6 +4,7 @@ import { todoService } from './todoService';
 import { messageService } from './messageService';
 import { workflowService } from './workflowService';
 import whatsappService from './whatsapp';
+import { todoSyncManager } from './sync/todoSyncManager';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
 import { captureWorkflowSession } from './bulkDispatchSession';
@@ -16,6 +17,11 @@ import {
 } from './scheduleClaim';
 
 const TODO_INTERRUPTED_ERROR = 'Execution did not complete';
+
+// One answer of the cloud counts for the to-dos that are due together.
+const CLOUD_ANSWER_MS = 30_000;
+// A to-do can be deleted or changed on another device. Without an answer of the cloud it waits this long and is then sent.
+const CLOUD_WAIT_MS = 10 * 60_000;
 
 // Auto-execute to-dos currently running in this panel, keyed by workspace DB + to-do ID,
 // so overlapping checks never start the same to-do a second time.
@@ -41,6 +47,11 @@ class TodoSchedulerService {
     this.cacheSession = null;
     this.cacheDb = null;
     this.cacheDuration = 5 * 60 * 1000; // 5 minutes
+
+    // The last answer of the cloud, see hasLatestTodos
+    this.cloudDb = null;
+    this.cloudAnsweredAt = 0;
+    this.cloudMissingSince = 0;
   }
 
   /**
@@ -221,6 +232,10 @@ class TodoSchedulerService {
             continue;
           }
         }
+        const canSend = await this.hasLatestTodos(originalDb);
+        if (!canSend || !isClaimContextActive(session, originalDb)) {
+          break;
+        }
         const outcome = await this.executeTodo(todo, session);
         if (!outcome) {
           break;
@@ -232,6 +247,27 @@ class TodoSchedulerService {
     } catch (error) {
       debugLogger.error('[TodoScheduler] Error checking todos:', error);
     }
+  }
+
+  /**
+   * Ask the cloud for changes from other devices before a to-do is sent. Without an answer the to-do stays due
+   * for the next check, until the cloud was out of reach for CLOUD_WAIT_MS.
+   */
+  async hasLatestTodos(originalDb) {
+    const now = Date.now();
+    if (this.cloudDb !== originalDb) {
+      this.cloudDb = originalDb;
+      this.cloudAnsweredAt = 0;
+      this.cloudMissingSince = 0;
+    }
+    if (now - this.cloudAnsweredAt < CLOUD_ANSWER_MS) return true;
+    if (await todoSyncManager.isUpToDate()) {
+      this.cloudAnsweredAt = Date.now();
+      this.cloudMissingSince = 0;
+      return true;
+    }
+    this.cloudMissingSince ||= now;
+    return now - this.cloudMissingSince >= CLOUD_WAIT_MS;
   }
 
   /**

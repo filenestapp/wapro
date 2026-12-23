@@ -27,6 +27,9 @@ func (s *todoStore) FindByTodoID(context.Context, uint, string) (*models.CloudTo
 func (s *todoStore) FindByUserIDAndTodoID(ctx context.Context, _ uint, id string) (*models.CloudTodo, error) {
 	return s.FindByTodoID(ctx, 0, id)
 }
+func (s *todoStore) ListByUserIDAndSince(context.Context, uint, time.Time) ([]models.CloudTodo, error) {
+	return []models.CloudTodo{*s.row}, nil
+}
 func (s *todoStore) Create(_ context.Context, row *models.CloudTodo) error { s.row = row; return nil }
 func (s *todoStore) Update(_ context.Context, row *models.CloudTodo) error { s.row = row; return nil }
 
@@ -106,5 +109,41 @@ func TestTodoEditNeverUndoesAnExecution(t *testing.T) {
 	edited, err := NewCloudTodoService(store).UpsertTodoByUser(context.Background(), &models.User{}, TodoInput{ID: "a", Title: "Edited elsewhere", AutoExecute: true})
 	if err != nil || edited.Title != "Edited elsewhere" || !edited.Completed || !edited.Executed || edited.ExecutedAt == nil || edited.ExecutionError != "offline" {
 		t.Fatalf("%v %+v", err, edited)
+	}
+}
+
+func TestDeletedTodoReachesOtherDevicesAndStaysDeleted(t *testing.T) {
+	ctx, user, store := context.Background(), &models.User{}, plannedTodo()
+	service := NewCloudTodoService(store)
+	if err := service.DeleteTodoByUser(ctx, user, "a"); err != nil || !store.row.IsDeleted || store.row.Version != 2 {
+		t.Fatalf("%v %+v", err, store.row)
+	}
+	deletedAt := store.row.DataUpdatedAt
+	list, err := service.ListTodosByUserAndSince(ctx, user, time.Time{})
+	if err != nil || len(list) != 1 || !list[0].Deleted {
+		t.Fatalf("%v %+v", err, list)
+	}
+
+	// A second deletion and a late request of another device change nothing.
+	if err := service.DeleteTodoByUser(ctx, user, "a"); err != nil || store.row.Version != 2 {
+		t.Fatalf("%v %+v", err, store.row)
+	}
+	edited, err := service.UpsertTodoByUser(ctx, user, TodoInput{ID: "a", Title: "Late", Version: 9})
+	if err != nil || !edited.Deleted || !store.row.IsDeleted || store.row.Title != "Send quote" {
+		t.Fatalf("%v %+v", err, store.row)
+	}
+
+	push := func(at time.Time) CloudTodoSyncResult {
+		result, err := service.Push(ctx, &models.Tenant{}, user, []CloudTodoUpsert{{ID: "a", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "Edited"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if result := push(deletedAt.Add(-time.Minute)); len(result.Conflicts) != 1 || !result.Conflicts[0].Deleted || !store.row.IsDeleted {
+		t.Fatalf("%+v %+v", result, store.row)
+	}
+	if result := push(deletedAt.Add(time.Minute)); len(result.Synced) != 1 || store.row.IsDeleted || store.row.Title != "Edited" {
+		t.Fatalf("%+v %+v", result, store.row)
 	}
 }

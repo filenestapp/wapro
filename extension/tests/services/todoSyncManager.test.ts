@@ -114,16 +114,54 @@ describe('to-do sync', () => {
     expect(await todo()).toMatchObject({ title: 'Edited elsewhere', version: 2, updatedAt: late })
   })
 
-  it('ignores an older version, and deletes only what is not newer here', async () => {
+  it('ignores an older version', async () => {
     await given({ ...planned, version: 5 })
     pulled = [remote({ title: 'Older' })]
     await todoSyncManager.performSync()
-    pulled = [remote({ deleted: true })]
-    await todoSyncManager.performSync()
     expect(await todo()).toEqual({ ...planned, version: 5 })
-    pulled = [remote({ deleted: true, version: 5 })]
+  })
+
+  describe('a to-do deleted on another device (#243)', () => {
+    it('is removed, also when edits here gave it a higher version', async () => {
+      await given({ ...planned, version: 5 })
+      pulled = [remote({ deleted: true })]
+      expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
+      expect(await todo()).toBeUndefined()
+      await todoSyncManager.performSync()
+      expect(await todo()).toBeUndefined()
+    })
+
+    it('stays with an edit made here after the deletion, and is pushed above it', async () => {
+      await given({ ...planned, title: 'Edited here', updatedAt: latest })
+      pulled = [remote({ deleted: true })]
+      await todoSyncManager.performSync()
+      expect(await todo()).toMatchObject({ title: 'Edited here', version: 3, updatedAt: latest })
+      expect(pushes()[1][0]).toMatchObject({ id: 'a', version: 3, deleted: false, payload: { title: 'Edited here' } })
+    })
+
+    it('is removed when the edit here was synced before, even if the clock of this device is ahead', async () => {
+      await given({ ...planned, updatedAt: latest })
+      await db.settings.put({ key: 'cloudTodosLastSync', value: new Date(latest.getTime() + 1).toISOString() } as any)
+      pulled = [remote({ deleted: true })]
+      await todoSyncManager.performSync()
+      expect(await todo()).toBeUndefined()
+    })
+
+    it('does not come back while the deletion made here waits in the queue', async () => {
+      await db.syncQueue.clear()
+      await db.syncQueue.add({ id: 'q', operationType: 'delete', entityType: 'todo', entityId: 'a', timestamp: 1, retryCount: 0, payload: { id: 'a' } } as any)
+      pulled = [remote(), remote({ id: 'b' })]
+      await todoSyncManager.performSync()
+      await db.syncQueue.clear()
+      expect((await db.todos.toArray()).map(row => row.id)).toEqual(['b'])
+    })
+  })
+
+  it('asks for changes from a little before the last sync, because clocks differ', async () => {
+    await db.settings.put({ key: 'cloudTodosLastSync', value: latest.toISOString() } as any)
     await todoSyncManager.performSync()
-    expect(await todo()).toBeUndefined()
+    const path = request.mock.calls.map(([path]) => path).find(path => path.includes('since='))!
+    expect(new URL(path, 'http://x').searchParams.get('since')).toBe(new Date(latest.getTime() - 600_000).toISOString())
   })
 
   describe('automatic execution runs on one device', () => {

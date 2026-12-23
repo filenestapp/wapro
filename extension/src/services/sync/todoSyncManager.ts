@@ -2,10 +2,14 @@ import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
+import { authService } from '../authService';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import { plannedHere, plannedInCloud } from '../todoDevice';
 import type { ModuleSyncResult } from '../appStartupManager';
+
+const UP_TO_DATE_WAIT_MS = 15_000;
+const CLOCK_DIFFERENCE_MS = 10 * 60_000;
 
 type SyncPushPayload = {
   todos: Array<{
@@ -49,6 +53,7 @@ class TodoSyncManager {
   private syncing = false;
   /** A newer edit of this device got a version above the cloud copy and must be pushed again. */
   private rebased = false;
+  private lastSync?: Date;
   /** The workspace this sync started in. */
   private syncDb: ReturnType<typeof getCurrentDatabase> | null = null;
 
@@ -99,6 +104,20 @@ class TodoSyncManager {
     return this.performSync();
   }
 
+  /** Whether this device has the latest to-dos, so it can send one. It waits a limited time for the answer. */
+  async isUpToDate(): Promise<boolean> {
+    if (!authService.isAuthenticated() || !(await isCloudSyncEnabled())) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<ModuleSyncResult>(resolve => {
+      timer = setTimeout(() => resolve({ status: 'failed' }), UP_TO_DATE_WAIT_MS);
+    });
+    try {
+      return (await Promise.race([this.performSync(), late])).status === 'succeeded';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async performSync(): Promise<ModuleSyncResult> {
     if (this.syncing) return { status: 'skipped' };
     this.syncing = true;
@@ -106,6 +125,7 @@ class TodoSyncManager {
       this.syncDb = getCurrentDatabase();
       const lastSyncIso = await this.getLastSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
+      this.lastSync = lastSync;
       // Taken before the push, so a change made during the sync belongs to the next one.
       const started = new Date();
 
@@ -195,9 +215,15 @@ class TodoSyncManager {
 
   private async pullChanges(lastSync?: Date) {
     try {
-      const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      // The clocks of this device and the server can differ. A to-do that comes again changes nothing.
+      const since = lastSync && new Date(lastSync.getTime() - CLOCK_DIFFERENCE_MS);
+      const sinceParam = since ? `?since=${encodeURIComponent(since.toISOString())}` : '';
       const response = await apiClient.request<{ todos: SyncTodoItem[] }>(`/user/sync/todos${sinceParam}`);
-      const items = response.data?.todos ?? [];
+      // A deletion that still waits in the queue must not be undone by the cloud copy.
+      const deletedHere = new Set((await this.db.syncQueue.toArray())
+        .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete')
+        .map(entry => entry.entityId));
+      const items = (response.data?.todos ?? []).filter(item => !deletedHere.has(item.id));
       for (const item of items) {
         await this.applyRemoteTodo(item);
       }
@@ -213,15 +239,23 @@ class TodoSyncManager {
       const { id, version } = item;
       const existing = await this.db.todos.get(id);
       const localVersion = existing?.version ?? 0;
+      const updatedAt = new Date(item.updatedAt);
+      const localTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
 
       if (item.deleted) {
-        if (existing && localVersion <= version) await this.db.todos.delete(id);
+        if (!existing) return;
+        const notSynced = !this.lastSync || localTime > this.lastSync.getTime();
+        if (notSynced && localTime > updatedAt.getTime()) {
+          // Edited here after the deletion. The next push brings it back.
+          this.rebased = true;
+          await this.store({ ...existing, id, version: Math.max(localVersion, version + 1) });
+        } else {
+          await this.db.todos.delete(id);
+        }
         return;
       }
 
       const fields = item.payload ?? item;
-      const updatedAt = new Date(item.updatedAt);
-      const localTime = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
       if (existing && localVersion === version && localTime === updatedAt.getTime()) return;
 
       // An execution on either side counts, or an executed to-do would become due again.

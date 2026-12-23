@@ -175,6 +175,12 @@ func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user
 			continue
 		}
 
+		// Only an edit after the deletion brings a to-do back.
+		if existing.IsDeleted && !input.Deleted && !input.UpdatedAt.After(existing.DataUpdatedAt) {
+			result.Conflicts = append(result.Conflicts, makeTodoSyncDTO(existing))
+			continue
+		}
+
 		applyTodoPayload(existing, input.Payload, payload)
 		existing.DataUpdatedAt = input.UpdatedAt
 		existing.Version = maxUint(input.Version, existing.Version)
@@ -714,9 +720,7 @@ func (s *cloudTodoService) ListTodosByUserAndSince(ctx context.Context, user *mo
 
 	dtos := make([]TodoDTO, 0, len(records))
 	for i := range records {
-		if !records[i].IsDeleted {
-			dtos = append(dtos, makeTodoDTO(&records[i]))
-		}
+		dtos = append(dtos, makeTodoDTO(&records[i]))
 	}
 	return dtos, nil
 }
@@ -788,6 +792,11 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 		return makeTodoDTO(record), nil
 	}
 
+	// The request has no time of the edit, and it can be older than the deletion. The next sync of the device decides.
+	if existing.IsDeleted {
+		return makeTodoDTO(existing), nil
+	}
+
 	existing.Title = payload.Title
 	// As in applyTodoPayload: an edit from a device that has not seen the execution undoes neither it nor its completion.
 	unseen := existing.Executed && !payload.Executed
@@ -797,7 +806,6 @@ func (s *cloudTodoService) UpsertTodoByUser(ctx context.Context, user *models.Us
 	existing.DataUpdatedAt = now
 	existing.Version = maxUint(existing.Version+1, input.Version)
 	existing.Source = "extension"
-	existing.IsDeleted = false
 	// Update auto-execution fields
 	existing.AutoExecute = payload.AutoExecute
 	existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
@@ -828,6 +836,9 @@ func (s *cloudTodoService) DeleteTodoByUser(ctx context.Context, user *models.Us
 			return nil
 		}
 		return err
+	}
+	if existing.IsDeleted {
+		return nil
 	}
 
 	existing.IsDeleted = true

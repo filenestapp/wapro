@@ -1014,6 +1014,55 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       expect(sentTo).toEqual([]);
     });
 
+    describe('asks the cloud before a to-do is sent (#243)', () => {
+      const cloudAnswers = async (answer: () => Promise<any[]>) => {
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        const dbA = getDatabaseForUser(wsA);
+        await dbA.settings.put({ key: 'cloudSyncEnabled', value: true, updatedAt: new Date() });
+        vi.spyOn(apiClient, 'request').mockImplementation(async (path: string, options?: any) => ({
+          code: 0, message: 'ok',
+          data: path.startsWith('/user/sync/todos') && options?.method !== 'POST' ? { todos: await answer() } : { synced: [], conflicts: [] },
+        }) as any);
+        return dbA;
+      };
+      const later = () => new Date(Date.now() + 60_000).toISOString();
+
+      it('does not send a to-do that was deleted or completed on another device', async () => {
+        await seedMessageTodo(wsA, 'todo-deleted', ['111@c.us'], 'Deleted');
+        await seedMessageTodo(wsA, 'todo-done', ['222@c.us'], 'Done');
+        const dbA = await cloudAnswers(async () => [
+          { id: 'todo-deleted', title: 'x', deleted: true, version: 9, updatedAt: later() },
+          { id: 'todo-done', title: 'x', completed: true, deleted: false, version: 9, updatedAt: later() },
+        ]);
+        await todoSchedulerService.checkAndExecuteTodos();
+        expect(sentTo).toEqual([]);
+        expect(await dbA.todos.get('todo-deleted')).toBeUndefined();
+        expect((await dbA.todos.get('todo-done'))?.completed).toBe(true);
+      });
+
+      it.each(['fails', 'never comes'])('waits when the answer %s, and sends once after ten minutes', async kind => {
+        await seedMessageTodo(wsA, 'todo-wait', ['111@c.us'], 'Wait');
+        await cloudAnswers(async () => { throw new Error('unreachable'); });
+        if (kind === 'never comes') vi.spyOn(todoSyncManager, 'performSync').mockReturnValue(new Promise(() => {}));
+        const start = Date.now();
+        const clock = vi.spyOn(Date, 'now');
+        const realSetTimeout = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: any, ms?: number, ...args: any[]) =>
+          realSetTimeout(run, ms === 15_000 ? 0 : ms, ...args)) as any);
+        const checkAt = async (minutes: number) => {
+          clock.mockImplementation(() => start + minutes * 60_000);
+          await todoSchedulerService.checkAndExecuteTodos();
+        };
+        await checkAt(0);
+        await checkAt(9);
+        expect(sentTo).toEqual([]);
+        await checkAt(10);
+        expect(sentTo).toEqual(['111@c.us']);
+        await checkAt(11);
+        expect(sentTo).toEqual(['111@c.us']);
+      });
+    });
+
     it('after a restart, sends queued to-dos as they are now and nothing for a deleted one', async () => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       const dbA = getDatabaseForUser(wsA);
