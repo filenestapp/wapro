@@ -370,7 +370,7 @@ Failed analyses are free and have no daily limit.
 
 ### 4.4 Integrations (`/api/integrations/*`)
 
-Extension JWT. Every route needs the `plugins_webhooks` feature and otherwise answers `402 UPGRADE_REQUIRED`. While verification is enforced, a workspace without a verified account email gets `403 EMAIL_VERIFICATION_REQUIRED` (§4.1 item 10). A plan downgrade keeps stored connections and actions, but they cannot be read, changed or run until the plan includes the feature again.
+Extension JWT. Every route needs the `plugins_webhooks` feature and otherwise answers `402 UPGRADE_REQUIRED`. While verification is enforced, a workspace without a verified account email gets `403 EMAIL_VERIFICATION_REQUIRED` (§4.1 item 10). The checks run in this order: `401`, `403 EMAIL_VERIFICATION_REQUIRED`, `402`, `503 INTEGRATION_UNAVAILABLE`. A plan downgrade keeps stored connections and actions, but they cannot be read, changed or run until the plan includes the feature again.
 
 A **connection** is one external system: address and sign-in data. An **action** is one request to that system: what is sent and which fields are read from the answer.
 
@@ -409,7 +409,7 @@ Request:
 
 - `auth.type` is `none`, `api_key` (`in`: `header` or `query`, with `name`), `bearer` or `basic` (with `username`). `secret.value` is the key, token or password.
 - `secret` is write-only. Responses carry `hasSecret` instead. It is `false` when the value has to be entered again. `PUT` without `secret` keeps the stored one. A changed host or `auth` needs `secret` again, otherwise `400`. `none` takes no `secret`.
-- `baseUrl` is a public HTTPS address without user info, query or fragment, with at most 500 characters after special ones are escaped. `localhost` and names ending in `.localhost`, `.local` or `.internal` are refused. So are addresses that are private, local, reserved, for documentation or multicast, and IPv6 addresses outside `2000::/3` or that carry an IPv4 address. A name that resolves to such an address fails the run with `blocked_address`.
+- `baseUrl` is a public HTTPS address without user info, query or fragment, with at most 500 characters after special ones are escaped. `localhost` and names ending in `.localhost`, `.local` or `.internal` are refused. So are addresses that are private, local, reserved, for documentation or multicast, and IPv6 addresses outside `2000::/3` or that carry an IPv4 address. An IPv4 address written as IPv6 (`::ffff:`) counts as that IPv4 address. A name that resolves to such an address fails the run with `blocked_address`.
 - `auth.name` has at most 100 characters and cannot be a header that the HTTP connection uses, such as `Host`, or `Idempotency-Key`. `auth.username` has at most 255 bytes and no colon. `secret.value` has 1 to 4096 bytes, without control characters or spaces around it.
 - `version` is required on `PUT`. An outdated one answers `409 INTEGRATION_CHANGED`.
 - `name` has 1 to 80 characters. A workspace has at most 50 connections and 200 actions, otherwise `409 INTEGRATION_LIMIT_REACHED`.
@@ -457,7 +457,7 @@ Request:
 
 #### Run and test
 
-Request for a run. `POST /actions/test` takes the same `input` beside `action`, an action as above, and needs the right to change its connection.
+Request for a run. `POST /actions/test` takes the same `input` beside `action`, an action as above whose `name` can be left out, and needs the right to change its connection.
 
 ```json
 { "input": { "contact": { "phone": "6580001111" } } }
@@ -472,7 +472,7 @@ Response `data`:
 - Clients send only the values listed in `inputs`. The server ignores others. A body is always needed: `{}` when there is nothing to send. A request body has at most 256 KB, an answer of the external system at most 5 MB.
 - Only a `2xx` answer is a success. Redirects are followed within the same host only, at most three, and never when they would turn another method into `GET` or when the key is sent in the query. `304` counts as a redirect.
 - A `GET` is tried once more after a connection error, `502`, `503` or `504`, within the same time limit. So a `GET` that changes data in the external system can do it twice. The server never repeats another method, also not a `POST` of kind `read`, and clients do not repeat it after an unknown outcome.
-- Limits, counted per server process: 60 runs per minute per user and 120 per connection, and at the same time 5 runs per user and 50 in all. Beyond them, numeric `429` with `Retry-After` and `retryAfterSeconds`. A refused run is not recorded.
+- Limits, counted per server process: 60 runs per minute per user and 120 per connection, and at the same time 5 runs per user, 15 per workspace and 50 in all. Beyond them, numeric `429` with `Retry-After` and `retryAfterSeconds`. A refused run is not recorded.
 - A client that disconnects does not stop a run. The run is still recorded.
 - Clients run and test actions over HTTP only. After a timeout or a lost connection the extension sends a WebSocket request again over HTTP, which could write twice.
 - For the other routes, over the WebSocket bridge an error arrives as the text of the same JSON body, without the HTTP status. `code` is `0` only for a success, so clients check it. Whole numbers above 2^53 lose digits over the bridge.
@@ -500,7 +500,7 @@ Response `data`:
 }
 ```
 
-`type` is `auth_failed` (401, 403), `not_found` (404), `rate_limited` (429), `rejected` (other 4xx), `upstream_error` (5xx), `unreachable`, `timeout`, `blocked_address`, `redirect_refused`, `invalid_answer` or `sign_in_missing` (nothing was sent, because the sign-in data has to be entered again). `upstreamStatus` is `null` without an answer. The external system's own text is never returned, so it cannot reach a customer. `retryable` says whether another try can help without the risk of writing twice: `true` for `rate_limited`, and for `upstream_error`, `unreachable` and `timeout` of a `GET`, otherwise `false`. `data` is `null` in the other errors. A Flow stops at a failed action and sends nothing from it.
+`type` is `auth_failed` (401, 403), `not_found` (404), `rate_limited` (429), `rejected` (other 4xx), `upstream_error` (5xx), `unreachable`, `timeout`, `blocked_address`, `redirect_refused`, `invalid_answer` or `sign_in_missing` (nothing was sent, because the sign-in data has to be entered again). `upstreamStatus` is `null` without an answer. The external system's own text is never returned, so it cannot reach a customer. `retryable` says whether another try can help without the risk of writing twice: `true` for `rate_limited`, and for `upstream_error`, `unreachable` and `timeout` of a `GET`, otherwise `false`. `data` is `null` in the other errors of the table. A Flow stops at a failed action and sends nothing from it.
 
 ---
 

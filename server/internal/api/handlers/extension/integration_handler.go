@@ -3,6 +3,7 @@ package extension
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -73,7 +74,13 @@ func (h *IntegrationHandler) caller(c *gin.Context) (integrations.Caller, bool) 
 func readIntegrationBody(c *gin.Context, into any) bool {
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.UseNumber()
-	if err := decoder.Decode(into); err != nil {
+	err := decoder.Decode(into)
+	if err == nil {
+		if _, more := decoder.Token(); more != io.EOF {
+			err = errors.New("more than one JSON value")
+		}
+	}
+	if err != nil {
 		response.BadRequestError(c, "The request body is not valid or too large")
 		return false
 	}

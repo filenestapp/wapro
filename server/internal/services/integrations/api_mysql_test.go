@@ -361,6 +361,8 @@ func TestIntegrationsMySQL(t *testing.T) {
 			t.Errorf("got %d %s", got.status, got.text)
 		}
 		owner.want(400, 400, "POST", run, `{"input":{"contact":{"phone":5}}}`)
+		owner.want(400, 400, "POST", run, input+` {}`)
+		owner.want(400, 400, "POST", run, "")
 		owner.want(400, 400, "POST", run, `{"input":{"contact":{"phone":"`+strings.Repeat("1", 256<<10)+`"}}}`)
 	})
 

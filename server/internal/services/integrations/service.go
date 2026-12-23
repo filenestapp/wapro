@@ -678,7 +678,8 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	if err != nil {
 		return nil, err
 	}
-	wait, done := s.limiter.take(time.Now(), fmt.Sprintf("user:%d", caller.UserID), "connection:"+connection.ID)
+	wait, done := s.limiter.take(time.Now(), fmt.Sprintf("workspace:%d", caller.TenantID),
+		fmt.Sprintf("user:%d", caller.UserID), "connection:"+connection.ID)
 	if wait > 0 {
 		return nil, &RateError{Wait: wait}
 	}

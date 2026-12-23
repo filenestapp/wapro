@@ -2,9 +2,11 @@ package integrations
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -114,10 +116,13 @@ func checkPath(path string) ([]string, error) {
 	return placeholders(path, inPath)
 }
 
+// escaped finds each escaped byte by itself, so that a plain % elsewhere does not end the check.
+var escaped = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+
 // leavesPath reports whether a path has a part that means "this" or "the one above", also in
 // escaped form or with something after it that some servers cut off, as in "..;x".
 func leavesPath(path string) bool {
-	for range 3 {
+	for range 5 {
 		for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
 			part, _, _ = strings.Cut(part, ";")
 			part = strings.TrimFunc(part, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
@@ -125,8 +130,11 @@ func leavesPath(path string) bool {
 				return true
 			}
 		}
-		decoded, err := url.PathUnescape(path)
-		if err != nil || decoded == path {
+		decoded := escaped.ReplaceAllStringFunc(path, func(code string) string {
+			char, _ := hex.DecodeString(code[1:])
+			return string(char)
+		})
+		if decoded == path {
 			break
 		}
 		path = decoded

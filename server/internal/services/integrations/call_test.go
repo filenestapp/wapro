@@ -107,25 +107,47 @@ func TestOnlyGetIsTriedAgain(t *testing.T) {
 	}
 }
 
-// The HTTP client sends some requests again by itself when a connection it had kept breaks.
+// The HTTP client sends some requests again by itself when a connection it had kept breaks. The
+// header that a request cannot have shows that this happens here.
 func TestWritesAreSentOnceOverAKeptConnection(t *testing.T) {
-	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
-		var calls, connections atomic.Int32
+	for _, test := range []struct {
+		method, body, header string
+		calls                int32
+	}{{"POST", `{"a":1}`, "", 2}, {"POST", "", "", 2}, {"PUT", `{"a":1}`, "", 2}, {"PATCH", `{"a":1}`, "", 2}, {"DELETE", "", "", 2},
+		{"POST", `{"a":1}`, "Idempotency-Key", 3}, {"DELETE", "", "X-Idempotency-Key", 3}} {
+		var calls atomic.Int32
+		var broken atomic.Value // the connection that broke
 		transport := externalSystem(t, func(_ http.ResponseWriter, r *http.Request) {
-			if calls.Add(1) == 2 {
+			if body, _ := io.ReadAll(r.Body); string(body) != test.body {
+				t.Errorf("%s: received %q", test.method, body)
+			}
+			switch calls.Add(1) {
+			case 1:
+				broken.Store(r.RemoteAddr)
+			case 2:
+				if broken.Load() != r.RemoteAddr {
+					t.Errorf("%s: the connection was not kept", test.method)
+				}
 				panic(http.ErrAbortHandler)
 			}
 		})
-		dial := transport.DialContext
-		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			connections.Add(1)
-			return dial(ctx, network, address)
+		request := func() result {
+			out := testRequest(test.method)
+			if test.body != "" {
+				out.body = []byte(test.body)
+			}
+			if test.header != "" {
+				out.header.Set(test.header, "x")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return call(ctx, newClient(transport), out, credentials{})
 		}
-		if res := callWith(t, transport, method, credentials{}); res.failure != "" {
-			t.Fatalf("first %s: %+v", method, res)
+		if res := request(); res.failure != "" {
+			t.Fatalf("first %s: %+v", test.method, res)
 		}
-		if res := callWith(t, transport, method, credentials{}); res.failure != FailUnreachable || calls.Load() != 2 || connections.Load() != 1 {
-			t.Errorf("%s: %+v after %d calls on %d connections", method, res, calls.Load(), connections.Load())
+		if res := request(); (res.failure == FailUnreachable) != (test.calls == 2) || calls.Load() != test.calls {
+			t.Errorf("%s with %q: %+v after %d calls", test.method, test.header, res, calls.Load())
 		}
 	}
 }

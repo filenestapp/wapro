@@ -114,6 +114,7 @@ func TestRequestCheck(t *testing.T) {
 		"idempotency header":   {Request{Method: "POST", Headers: map[string]string{"idempotency-key": "x"}}, KindWrite},
 		"idempotency header 2": {Request{Method: "POST", Headers: map[string]string{"X-Idempotency-Key": "x"}}, KindWrite},
 		"parent with suffix":   {Request{Method: "GET", Path: "/a/..;x/b"}, KindRead},
+		"percent and parent":   {Request{Method: "GET", Path: "/100%25/%252e%252e/b"}, KindRead},
 		"escaped suffix":       {Request{Method: "GET", Path: "/a/%2e.%3bx/b"}, KindRead},
 		"header line break":    {Request{Method: "GET", Headers: map[string]string{"A": "x\r\nB: y"}}, KindRead},
 		"header placeholder":   {Request{Method: "GET", Headers: map[string]string{"A": "{{contact.name}}"}}, KindRead},
@@ -168,9 +169,14 @@ func TestBuildFillsAndEscapes(t *testing.T) {
 		t.Error("the content type was not kept")
 	}
 
-	for _, name := range []string{"", "..", ".", "../../admin", `..\admin`, "%2e%2e", "..;x", "a/..;x/b", "..%3Bx", ".;", "..\t", ".. "} {
+	for _, name := range []string{"", "..", ".", "../../admin", `..\admin`, "%2e%2e", "100%/%2e%2e/b", "%zz/%2e%2e", "%2e%2e/100%", "..;x", "a/..;x/b", "..%3Bx", ".;", "..\t", ".. "} {
 		if _, err := request.build("https://api.example.com/v1", map[string]any{"contact.name": name}); name != "" && err == nil {
 			t.Errorf("accepted %q in the path", name)
+		}
+	}
+	for _, name := range []string{"100%", "50% off", "a..b", "...", "%41"} {
+		if _, err := request.build("https://api.example.com/v1", map[string]any{"contact.name": name}); err != nil {
+			t.Errorf("refused %q in the path: %v", name, err)
 		}
 	}
 	if _, err := request.build("https://api.example.com/v1", nil); err == nil {
@@ -235,7 +241,7 @@ func TestLimiter(t *testing.T) {
 	l, now := newLimiter(), time.Now()
 	// take starts a run that ends at once, so only the runs per minute count.
 	take := func(at time.Time, user, connection string) time.Duration {
-		wait, done := l.take(at, user, connection)
+		wait, done := l.take(at, "workspace:1", user, connection)
 		if (wait == 0) != (done != nil) {
 			t.Fatal("a refused run can be ended, or a started one cannot")
 		}
@@ -272,22 +278,28 @@ func TestLimiterOfRunsAtTheSameTime(t *testing.T) {
 	l, now := newLimiter(), time.Now()
 	var ends []func()
 	for i := range runningInAll {
-		wait, done := l.take(now, fmt.Sprintf("user:%d", i/runningPerUser), "connection:a")
+		wait, done := l.take(now, fmt.Sprintf("workspace:%d", i/runningPerWorkspace), fmt.Sprintf("user:%d", i/runningPerUser), "connection:a")
 		if wait != 0 {
 			t.Fatalf("stopped at %d", i)
 		}
 		ends = append(ends, done)
 		if i == runningPerUser-1 {
-			if wait, _ := l.take(now, "user:0", "connection:b"); wait != runningWait {
+			if wait, _ := l.take(now, "workspace:0", "user:0", "connection:b"); wait != runningWait {
 				t.Fatalf("one user can start more: %v", wait)
 			}
 		}
+		if i == runningPerWorkspace-1 {
+			if wait, _ := l.take(now, "workspace:0", "user:new", "connection:b"); wait != runningWait {
+				t.Fatalf("one workspace can start more: %v", wait)
+			}
+		}
 	}
-	if wait, _ := l.take(now, "user:new", "connection:b"); wait != runningWait {
+	if wait, _ := l.take(now, "workspace:new", "user:new", "connection:b"); wait != runningWait {
 		t.Fatalf("the server can start more: %v", wait)
 	}
 	ends[0]()
-	if wait, done := l.take(now, "user:new", "connection:b"); wait != 0 {
+	ends[0]() // counts once
+	if wait, done := l.take(now, "workspace:new", "user:new", "connection:b"); wait != 0 {
 		t.Fatalf("a run that ended still counts: %v", wait)
 	} else {
 		done()

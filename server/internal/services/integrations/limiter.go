@@ -12,9 +12,10 @@ const (
 	runsPerConnection = 120
 
 	// Runs at the same time. An answer is held in memory, so these also limit how much is used.
-	runningPerUser = 5
-	runningInAll   = 50
-	runningWait    = 5 * time.Second // when to try again, as nobody knows when a run ends
+	runningPerUser      = 5
+	runningPerWorkspace = 15 // so that one workspace cannot take all
+	runningInAll        = 50
+	runningWait         = 5 * time.Second // when to try again, as nobody knows when a run ends
 )
 
 type window struct {
@@ -27,18 +28,18 @@ type limiter struct {
 	mu      sync.Mutex
 	windows map[string]*window
 	cleanAt time.Time
-	running map[string]int // by user
+	running map[string]int // by user and by workspace
 	inAll   int
 }
 
 func newLimiter() *limiter { return &limiter{windows: map[string]*window{}, running: map[string]int{}} }
 
-// take counts one run for the user and the connection, or returns how long to wait and counts
-// nothing. A counted run must call done once when it ends.
-func (l *limiter) take(now time.Time, user, connection string) (wait time.Duration, done func()) {
+// take counts one run for the workspace, the user and the connection, or returns how long to wait and counts
+// nothing. A counted run must call done when it ends.
+func (l *limiter) take(now time.Time, workspace, user, connection string) (wait time.Duration, done func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.inAll >= runningInAll || l.running[user] >= runningPerUser {
+	if l.inAll >= runningInAll || l.running[workspace] >= runningPerWorkspace || l.running[user] >= runningPerUser {
 		return runningWait, nil
 	}
 	if now.After(l.cleanAt) {
@@ -71,13 +72,21 @@ func (l *limiter) take(now time.Time, user, connection string) (wait time.Durati
 		l.windows[key].count++
 	}
 	l.inAll++
+	l.running[workspace]++
 	l.running[user]++
+	ended := false
 	return 0, func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		if ended {
+			return
+		}
+		ended = true
 		l.inAll--
-		if l.running[user]--; l.running[user] == 0 {
-			delete(l.running, user)
+		for _, key := range []string{workspace, user} {
+			if l.running[key]--; l.running[key] == 0 {
+				delete(l.running, key)
+			}
 		}
 	}
 }
