@@ -13,6 +13,10 @@ export interface PlanCatalogEntry {
   highlights: string[];
 }
 
+export const BUSINESS_SEATS = 3;
+export const MAX_BUSINESS_SEATS = 100;
+export const EXTRA_SEAT_PRICE: Record<BillingInterval, number> = { month: 20, year: 192 };
+
 export const planCatalog: PlanCatalogEntry[] = [
   {
     code: 'free',
@@ -42,7 +46,7 @@ export const planCatalog: PlanCatalogEntry[] = [
     tagline: 'Every feature, plus integrations and extra seats.',
     priceMonthly: 49,
     priceYearly: 470,
-    seatsLabel: '3 WhatsApp seats (add more anytime)',
+    seatsLabel: `${BUSINESS_SEATS} WhatsApp seats, each extra seat $${EXTRA_SEAT_PRICE.month}/mo or $${EXTRA_SEAT_PRICE.year}/yr`,
     aiCreditsMonthly: 10000,
     storageLabel: '10 GB storage',
     highlights: ['Everything in Pro', 'Plugins, webhooks and workflows', 'Credentials and message forwarding'],
@@ -61,4 +65,11 @@ export const findPlan = (code: string | null | undefined) =>
 export const formatPlanPrice = (plan: PlanCatalogEntry, interval: BillingInterval) => {
   const amount = interval === 'year' ? plan.priceYearly : plan.priceMonthly;
   return { amount: `$${amount}`, suffix: interval === 'year' ? '/yr' : '/mo' };
+};
+
+export const formatBusinessPrice = (seats: number, interval: BillingInterval) => {
+  const business = findPlan('business')!;
+  const base = interval === 'year' ? business.priceYearly : business.priceMonthly;
+  const total = base + Math.max(0, seats - BUSINESS_SEATS) * EXTRA_SEAT_PRICE[interval];
+  return `$${total.toLocaleString('en-US')}${interval === 'year' ? '/yr' : '/mo'}`;
 };

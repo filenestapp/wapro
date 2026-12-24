@@ -123,7 +123,7 @@ func (h *AdminBillingHandler) CreateCheckoutSession(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrStripeNotConfigured):
 			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
-		case errors.Is(err, services.ErrPlanNotFound):
+		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount):
 			response.BadRequestError(c, err.Error())
 		default:
 			response.InternalServerError(c, "Failed to create checkout session", err)
@@ -157,6 +157,47 @@ func (h *AdminBillingHandler) CreatePortalSession(c *gin.Context) {
 			response.BadRequestError(c, err.Error())
 		default:
 			response.InternalServerError(c, "Failed to create billing portal session", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{"portalUrl": portalURL})
+}
+
+// ChangeSeats answers with the Stripe page that confirms a new total of Business seats.
+func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
+	if h.billingService == nil {
+		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
+		return
+	}
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+
+	var req struct {
+		Seats     int    `json:"seats" binding:"required"`
+		ReturnURL string `json:"returnUrl"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+
+	portalURL, err := h.billingService.CreateSeatChangeSession(c.Request.Context(), tenantID, req.Seats, req.ReturnURL)
+	if err != nil {
+		switch {
+		case errors.Is(err, services.ErrStripeNotConfigured):
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrInvalidSeatCount):
+			response.BadRequestError(c, err.Error())
+		case errors.Is(err, services.ErrUpgradeRequired):
+			c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{"code": "UPGRADE_REQUIRED", "feature": "extra_seats",
+				"message": "Extra seats need a paid Business plan."})
+		case errors.Is(err, services.ErrSeatChangeScheduled):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
+				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		default:
+			response.InternalServerError(c, "Failed to open the seat confirmation page", err)
 		}
 		return
 	}

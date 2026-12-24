@@ -202,7 +202,7 @@ func adminOpenAPISchemas() gin.H {
 			"properties": gin.H{
 				"planCode": gin.H{"type": "string", "description": "Target plan code (pro or business).", "example": "pro"},
 				"interval": gin.H{"type": "string", "description": "Billing interval (month or year).", "example": "month"},
-				"quantity": gin.H{"type": "integer", "description": "Seat quantity.", "example": 1},
+				"quantity": gin.H{"type": "integer", "description": "Total number of seats for business (3 to 100). Always 1 for pro.", "example": 1},
 			},
 		},
 		"BillingPortalRequest": gin.H{
@@ -210,6 +210,15 @@ func adminOpenAPISchemas() gin.H {
 			"description": "Payload for creating a Stripe Billing Portal session.",
 			"properties": gin.H{
 				"returnUrl": gin.H{"type": "string", "description": "URL to redirect back to after leaving the portal.", "example": "https://admin-portal.wapro.ai/billing"},
+			},
+		},
+		"BillingSeatsRequest": gin.H{
+			"type":        "object",
+			"required":    []string{"seats"},
+			"description": "Payload for changing the number of seats of a Business plan.",
+			"properties": gin.H{
+				"seats":     gin.H{"type": "integer", "description": "New total number of seats, 3 to 100.", "example": 5},
+				"returnUrl": gin.H{"type": "string", "description": "URL to return to after the confirmation.", "example": "https://admin-portal.wapro.ai/billing"},
 			},
 		},
 		"BillingSessionResponse": gin.H{
@@ -1494,6 +1503,8 @@ func requestSchemaName(method, path string) string {
 		return "BillingCheckoutRequest"
 	case path == "/admin/billing/portal-session":
 		return "BillingPortalRequest"
+	case path == "/admin/billing/seats":
+		return "BillingSeatsRequest"
 	case path == "/admin/mcp":
 		return "AdminMCPRequest"
 	case path == "/admin/change-password":
@@ -1989,6 +2000,8 @@ func requestExample(method, path string) gin.H {
 		return gin.H{"planCode": "pro", "interval": "month", "quantity": 1}
 	case "BillingPortalRequest":
 		return gin.H{"returnUrl": "https://admin-portal.wapro.ai/billing"}
+	case "BillingSeatsRequest":
+		return gin.H{"seats": 5, "returnUrl": "https://admin-portal.wapro.ai/billing"}
 	case "AdminMCPRequest":
 		return gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": gin.H{}}
 	case "ChangePasswordRequest":
@@ -2264,6 +2277,7 @@ func routeSummaries() map[string]string {
 		"GET /admin/billing/subscription":                   "Get workspace subscription and usage",
 		"POST /admin/billing/checkout-session":              "Create Stripe Checkout session",
 		"POST /admin/billing/portal-session":                "Create Stripe Billing Portal session",
+		"POST /admin/billing/seats":                         "Change the number of Business seats",
 		"POST /admin/logout":                                "Admin logout",
 		"GET /admin/me":                                     "Get current admin profile",
 		"POST /admin/change-password":                       "Change current admin password",
@@ -2441,6 +2455,7 @@ func adminRoutePermission(method, path string) string {
 		"PUT /admin/tenant-public-configs/:tenantId":        "tenant_public_configs:update",
 		"POST /admin/billing/checkout-session":              "billing:manage",
 		"POST /admin/billing/portal-session":                "billing:manage",
+		"POST /admin/billing/seats":                         "billing:manage",
 	}
 	return permissions[method+" "+path]
 }

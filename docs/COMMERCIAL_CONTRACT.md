@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `free` | Free | `$0` | `$0` | `1` | `50` | `100 MB` | Local productivity (`dashboard`, `contacts`, `message-templates`, `settings`), basic AI (`50` credits/mo). `cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`. |
 | `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the integration connections and actions under `/api/integrations` (§4.4), also as steps inside Flows, stay Business-only and answer `402 UPGRADE_REQUIRED`. |
-| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, integration connections and actions (§4.4), and the plugins and Flow steps that run them). |
+| `business` | Business | `$49` | `$470` (`~20% off`) | `3`, each extra seat `$20` per month or `$192` per year | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, integration connections and actions (§4.4), and the plugins and Flow steps that run them). |
 
 Plan entitlements (`features`, `pages`, `operations` and the entitlement lease) are computed from the effective plan code on every snapshot, so a plan rule change applies to stored subscriptions without a data change. Leases issued before such a change keep their old claims until they are refreshed (at most 24 hours). The plan catalog (`GET /api/billing/plans`) reads the stored plan rows, which the server rewrites from the code defaults at startup.
 
@@ -41,7 +41,7 @@ Standard success responses wrap data as:
 | HTTP Status | `code` Field | Trigger Condition | Required Client Action |
 | --- | --- | --- | --- |
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
-| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, or a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 7) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
+| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, or a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2) | Ask the person to contact the workspace owner or administrator |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
@@ -295,6 +295,8 @@ The auth errors in the table below use a string `code`. Other errors named in §
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
+   - `quantity` is the total number of seats. Business has at least `3`: a lower or missing value counts as `3`. More than `100` answers `400`. Pro is always `1`.
+   - Only a Pro checkout can start with the `14`-day trial. Business is charged at once.
    - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 4. **`POST /api/billing/portal-session`** (Bearer JWT required)
    - Request: `{ "returnUrl": "..." }`
@@ -547,21 +549,26 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 3. **`POST /admin/billing/checkout-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "..." }`
+   - `quantity` as in `POST /api/billing/checkout-session`.
 4. **`POST /admin/billing/portal-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "..." }`
-5. **`GET /admin/integrations/actions?tenantId=<id>`** (Bearer Admin Token, permission `tenant_public_configs:get`)
+5. **`POST /admin/billing/seats`** (Bearer Admin Token, permission `billing:manage`)
+   - Request: `{ "seats": 5, "returnUrl": "..." }`, where `seats` is the new total number of seats of a paid Business plan.
+   - Response `data`: `{ "portalUrl": "..." }`, the Stripe page that shows the price difference and asks for confirmation. Nothing changes before the customer confirms. More seats are available at once and charged for the rest of the period. Fewer seats apply from the next billing period. If more seats are in use then, no seat can be added or activated until enough are free. No user or data is deleted.
+   - Errors: `400` for fewer than 3 seats, more than 100 or the current number, `402 UPGRADE_REQUIRED` (`"feature": "extra_seats"`) without a paid Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period. The customer can remove that one in the Stripe billing portal.
+6. **`GET /admin/integrations/actions?tenantId=<id>`** (Bearer Admin Token, permission `tenant_public_configs:get`)
    - Lists the team actions of the workspace (§4.4). Only super admins may name another workspace, and they have to name one.
    - Response `data`: `[{ "id": "act_...", "name": "Find order", "kind": "read", "connectionName": "Order system", "inputs": ["contact.phone"] }]`
    - Like the routes of §4.4 it answers `402 UPGRADE_REQUIRED` when the plan of the workspace does not include `plugins_webhooks`, and `503 INTEGRATION_UNAVAILABLE`.
-6. **`PUT /admin/tenant-public-configs/:tenantId`** (Bearer Admin Token, permission `tenant_public_configs:update`)
+7. **`PUT /admin/tenant-public-configs/:tenantId`** (Bearer Admin Token, permission `tenant_public_configs:update`)
    - Accepts shared Flows and plugins only with team `actionId`s of that workspace. Anything else answers `400` with a message that names the Flow or plugin: another or unknown action, a missing `actionId`, or one of the fields that `actionId` replaced (§4.4).
    - The global settings (`tenantId` 0) have no team actions, so a Flow or plugin with an action is refused there. Flows that only send messages can be shared.
-7. **`POST /admin/users`** and **`PUT /admin/users/:id`** (Bearer Admin Token, permissions `users:create` and `users:update`)
+8. **`POST /admin/users`** and **`PUT /admin/users/:id`** (Bearer Admin Token, permissions `users:create` and `users:update`)
    - `externalId` is a phone number with country code or a WhatsApp ID that contains it (`@c.us`, `@s.whatsapp.net`). It is stored as the ID that clients send to `POST /api/auth/bind-whatsapp`, `<number>@c.us`. Anything else answers `400`.
    - `whatsappRoleId` is a WhatsApp role of the same workspace, or `null` or `0` for none. Without the field a new user, or a user moved to another workspace, gets the default role of that workspace, and an update keeps the role. A role of another workspace answers `400`. The response contains `whatsappRoleId`. A changed role invalidates the tokens of the user. The workspace owner has no role: giving the owner one answers `409`.
    - `status` is `active`, `inactive` or `pending`. Creating, activating or moving an active user takes a seat under the same limit as binding (§4.1 item 10) and answers `402 SEAT_LIMIT_REACHED` when none is free, or `409` when that workspace is disabled.
-8. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
+9. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
    - The users with this role get the default role of the workspace, and their tokens become invalid. The owner gets no role.
    - Answers `409` and changes nothing for the default role, or when users still have the role and the workspace has no default role.
 

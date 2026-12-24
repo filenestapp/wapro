@@ -1,0 +1,235 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/config"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+)
+
+func seatBilling(t *testing.T, stripe *fakeStripeClient) (*billingService, *fakeBillingRepo) {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Billing.StripePriceProMonthly = "price_pro"
+	cfg.Billing.StripePriceBusinessMonthly = "price_business"
+	cfg.Billing.StripePortalReturnURL = "https://portal.example.test/billing"
+	repo := newFakeBillingRepo()
+	tenants := &fakeTenantRepo{tenants: map[uint]*models.Tenant{7: {BaseModel: models.BaseModel{ID: 7}, StripeCustomerID: "cus_7", IsActive: true}}}
+	s := NewBillingService(repo, tenants, &fakeUserRepo{}, stripe, cfg).(*billingService)
+	if err := s.SeedDefaultPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s, repo
+}
+
+func remoteSeats(price string, quantity int) *StripeSubscriptionObject {
+	remote := &StripeSubscriptionObject{ID: "sub_7", Customer: "cus_7", Status: "active"}
+	item := StripeSubscriptionItem{ID: "si_7", Quantity: quantity}
+	item.Price.ID = price
+	remote.Items.Data = []StripeSubscriptionItem{item}
+	return remote
+}
+
+func TestQuantityIsTheTotalNumberOfSeats(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct {
+		plan, price     string
+		quantity, seats int
+	}{
+		{"business", "price_business", 0, 3},
+		{"business", "price_business", 1, 3},
+		{"business", "price_business", 3, 3},
+		{"business", "price_business", 4, 4},
+		{"business", "price_business", 10, 10},
+		{"pro", "price_pro", 0, 1},
+		{"pro", "price_pro", 5, 1},
+	} {
+		stripe := &fakeStripeClient{}
+		s, repo := seatBilling(t, stripe)
+		if _, err := s.CreateCheckoutSession(ctx, 7, CheckoutSessionRequest{PlanCode: test.plan, Quantity: test.quantity}); err != nil {
+			t.Fatal(err)
+		}
+		if stripe.checkout.Quantity != test.seats || stripe.checkout.PriceID != test.price {
+			t.Errorf("%s x %d: checkout of %d seats at %s", test.plan, test.quantity, stripe.checkout.Quantity, stripe.checkout.PriceID)
+		}
+		if err := s.applyStripeSubscriptionObject(ctx, 7, remoteSeats(test.price, test.quantity), false); err != nil {
+			t.Fatal(err)
+		}
+		if sub := repo.subsByTenant[7]; sub.SeatLimit != test.seats || sub.PlanCode != test.plan {
+			t.Errorf("%s x %d: stored %d seats of %s", test.plan, test.quantity, sub.SeatLimit, sub.PlanCode)
+		}
+	}
+}
+
+func TestChangingTheSeatsOfABusinessPlan(t *testing.T) {
+	ctx := context.Background()
+	stripe := &fakeStripeClient{portalURL: "https://confirm.example.test", remoteSub: remoteSeats("price_business", 4)}
+	s, repo := seatBilling(t, stripe)
+	change := func(seats int) error {
+		stripe.seatUpdate = StripeSeatUpdateRequest{}
+		link, err := s.CreateSeatChangeSession(ctx, 7, seats, "")
+		if (err == nil) != (link == stripe.portalURL) || (err != nil && stripe.seatUpdate.Quantity != 0) {
+			t.Fatalf("%d seats: %q %v %+v", seats, link, err, stripe.seatUpdate)
+		}
+		return err
+	}
+	if err := change(5); !errors.Is(err, ErrUpgradeRequired) {
+		t.Fatalf("without a subscription: %v", err)
+	}
+	if err := s.applyStripeSubscriptionObject(ctx, 7, stripe.remoteSub, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, seats := range []int{MaxBusinessSeats, 10, 3} {
+		want := StripeSeatUpdateRequest{CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", Quantity: seats, ReturnURL: "https://portal.example.test/billing"}
+		if err := change(seats); err != nil || stripe.seatUpdate != want {
+			t.Fatalf("%v %+v", err, stripe.seatUpdate)
+		}
+	}
+	if repo.subsByTenant[7].SeatLimit != 4 {
+		t.Fatal("the seats changed before the customer confirmed")
+	}
+	for _, seats := range []int{-1, 2, 4, MaxBusinessSeats + 1} {
+		if err := change(seats); !errors.Is(err, ErrInvalidSeatCount) {
+			t.Fatalf("%d seats: %v", seats, err)
+		}
+	}
+	stripe.remoteSub.Schedule = "sub_sched_7"
+	if err := change(6); !errors.Is(err, ErrSeatChangeScheduled) {
+		t.Fatalf("with a scheduled change: %v", err)
+	}
+	stripe.remoteSub.Schedule = ""
+	stripe.remoteSub.Items.Data[0].Price.ID = "price_pro"
+	if err := change(6); !errors.Is(err, ErrUpgradeRequired) {
+		t.Fatalf("after a change to Pro that is not stored yet: %v", err)
+	}
+	stripe.remoteSub.Items.Data[0].Price.ID = "price_unknown"
+	if err := change(6); err == nil || errors.Is(err, ErrUpgradeRequired) {
+		t.Fatalf("with an unknown price: %v", err)
+	}
+	stripe.remoteSub.Items.Data[0].Price.ID = "price_business"
+	if _, err := s.CreateCheckoutSession(ctx, 7, CheckoutSessionRequest{PlanCode: "business", Quantity: MaxBusinessSeats + 1}); !errors.Is(err, ErrInvalidSeatCount) {
+		t.Fatalf("checkout above the limit: %v", err)
+	}
+
+	past := time.Now().Add(-time.Hour)
+	for name, sub := range map[string]models.Subscription{
+		"pro":             {PlanCode: PlanCodePro, Status: "active", StripeSubscriptionID: "sub_7"},
+		"ended":           {PlanCode: PlanCodeBusiness, Status: "canceled", StripeSubscriptionID: "sub_7", CurrentPeriodEnd: &past},
+		"not from stripe": {PlanCode: PlanCodeBusiness, Status: "active"},
+	} {
+		sub.TenantID = 7
+		repo.subsByTenant[7] = &sub
+		if err := change(6); !errors.Is(err, ErrUpgradeRequired) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestStripeSeatRequests(t *testing.T) {
+	var form url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"id":"sub_7","schedule":null,"items":{"data":[{"id":"si_7","quantity":4,"price":{"id":"price_business"}}]}}`))
+			return
+		}
+		if err := r.ParseForm(); err != nil || r.URL.Path != "/v1/billing_portal/sessions" {
+			t.Errorf("%s %v", r.URL.Path, err)
+		}
+		form = r.PostForm
+		_, _ = w.Write([]byte(`{"id":"bps_7","url":"https://confirm.example.test"}`))
+	}))
+	defer server.Close()
+	client := NewHTTPStripeClient("sk_test_local", server.URL)
+	sub, err := client.GetSubscription(context.Background(), "sub_7")
+	if err != nil || sub.Schedule != "" || len(sub.Items.Data) != 1 || sub.Items.Data[0].ID != "si_7" {
+		t.Fatalf("%v %+v", err, sub)
+	}
+	session, err := client.CreateSeatUpdateSession(context.Background(), StripeSeatUpdateRequest{
+		CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", Quantity: 5, ReturnURL: "https://portal.example.test"})
+	if err != nil || session.URL != "https://confirm.example.test" {
+		t.Fatalf("%v %+v", err, session)
+	}
+	for key, want := range map[string]string{
+		"customer": "cus_7", "return_url": "https://portal.example.test", "flow_data[type]": "subscription_update_confirm",
+		"flow_data[subscription_update_confirm][subscription]":       "sub_7",
+		"flow_data[subscription_update_confirm][items][0][id]":       "si_7",
+		"flow_data[subscription_update_confirm][items][0][quantity]": "5",
+	} {
+		if form.Get(key) != want {
+			t.Errorf("%s = %q, want %q", key, form.Get(key), want)
+		}
+	}
+	if len(form) != 6 {
+		t.Errorf("unexpected fields: %v", form)
+	}
+}
+
+// Stripe sends events in the API version of the account, where the period is on the item.
+func TestSubscriptionEventWithThePeriodOnTheItem(t *testing.T) {
+	s, repo := seatBilling(t, &fakeStripeClient{})
+	var event StripeSubscriptionObject
+	if err := json.Unmarshal([]byte(`{"id":"sub_7","customer":"cus_7","status":"active","metadata":{"tenant_id":"7"},"items":{"data":[{"id":"si_7","quantity":5,"current_period_start":1798088400,"current_period_end":1800766800,"price":{"id":"price_business","recurring":{"interval":"month"}}}]}}`), &event); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.handleSubscriptionUpdated(context.Background(), &event, false); err != nil {
+		t.Fatal(err)
+	}
+	sub := repo.subsByTenant[7]
+	if sub.SeatLimit != 5 || sub.CurrentPeriodStart == nil || sub.CurrentPeriodStart.Unix() != 1798088400 || sub.CurrentPeriodEnd == nil || sub.CurrentPeriodEnd.Unix() != 1800766800 {
+		t.Errorf("stored %d seats from %v to %v", sub.SeatLimit, sub.CurrentPeriodStart, sub.CurrentPeriodEnd)
+	}
+}
+
+// Stripe does not keep the order of its events, so the stored seats follow the current subscription.
+func TestLateSubscriptionEventKeepsTheCurrentSeats(t *testing.T) {
+	ctx := context.Background()
+	stripe := &fakeStripeClient{remoteSub: remoteSeats("price_business", 3)}
+	s, repo := seatBilling(t, stripe)
+	s.cfg.Billing.StripeWebhookSecret = "whsec_test"
+	send := func(id, kind string) error {
+		payload := []byte(`{"id":"` + id + `","type":"customer.subscription.` + kind + `","data":{"object":{"id":"sub_7","customer":"cus_7","status":"active","metadata":{"tenant_id":"7"},"items":{"data":[{"id":"si_7","quantity":5,"price":{"id":"price_business"}}]}}}}`)
+		return s.HandleStripeWebhook(ctx, payload, signStripePayloadForTest(payload, "whsec_test", time.Now().Unix()))
+	}
+	stripe.remoteSub.Metadata = map[string]string{"tenant_id": "7"}
+	if err := send("evt_late", "updated"); err != nil || repo.subsByTenant[7].SeatLimit != 3 {
+		t.Fatalf("a late event: %v %+v", err, repo.subsByTenant[7])
+	}
+
+	// Stripe sends the event again when its subscription could not be read.
+	stripe.readErr = errors.New("stripe is not reachable")
+	if err := send("evt_retry", "updated"); err == nil {
+		t.Fatal("the event counts as handled although the subscription could not be read")
+	}
+	stripe.readErr = nil
+	stripe.remoteSub.Items.Data[0].Quantity = 6
+	if err := send("evt_retry", "updated"); err != nil || repo.subsByTenant[7].SeatLimit != 6 {
+		t.Fatalf("the same event again: %v %+v", err, repo.subsByTenant[7])
+	}
+
+	stripe.remoteSub.Status = "canceled"
+	if err := send("evt_after_the_end", "updated"); err != nil || repo.subsByTenant[7].Status != "canceled" {
+		t.Fatalf("a late event after the end: %v %+v", err, repo.subsByTenant[7])
+	}
+}
+
+func TestOnlyProStartsWithATrial(t *testing.T) {
+	stripe := &fakeStripeClient{}
+	s, repo := seatBilling(t, stripe)
+	s.cfg.Billing.DefaultTrialDays = 14
+	for plan, days := range map[string]int{PlanCodePro: 14, PlanCodeBusiness: 0} {
+		repo.subsByTenant[7] = &models.Subscription{TenantID: 7, PlanCode: PlanCodeFree, Status: "free", StripeCustomerID: "cus_7"}
+		if _, err := s.CreateCheckoutSession(context.Background(), 7, CheckoutSessionRequest{PlanCode: plan}); err != nil {
+			t.Fatal(err)
+		}
+		if stripe.checkout.TrialPeriodDays != days {
+			t.Errorf("%s: a trial of %d days, want %d", plan, stripe.checkout.TrialPeriodDays, days)
+		}
+	}
+}

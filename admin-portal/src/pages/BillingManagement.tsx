@@ -6,12 +6,11 @@ import apiService, { type BillingInterval, type PaidPlanCode, type SubscriptionS
 import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
 import EmptyState from '../components/portal/EmptyState';
-import { findPlan, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog } from '../config/billingPlans';
+import { BUSINESS_SEATS, MAX_BUSINESS_SEATS, findPlan, formatBusinessPrice, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog } from '../config/billingPlans';
 
 const { Text, Title } = Typography;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const BUSINESS_BASE_SEATS = 3;
 
 const statusPresentation: Record<string, { color: string; label: string }> = {
   active: { color: 'green', label: 'Active' },
@@ -59,6 +58,7 @@ const BillingManagement: React.FC = () => {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>(() => parseBillingInterval(searchParams.get('interval')));
   const [businessExtraSeats, setBusinessExtraSeats] = useState<number>(0);
+  const [newSeats, setNewSeats] = useState<number | null>(null);
   const [tenants, setTenants] = useState<{ id: number; name: string }[]>([]);
   const [tenantId, setTenantId] = useState<number | undefined>(undefined);
 
@@ -110,7 +110,7 @@ const BillingManagement: React.FC = () => {
   const startCheckout = async (planCode: PaidPlanCode) => {
     setActionError(null);
     setPendingAction(`checkout:${planCode}`);
-    const quantity = planCode === 'business' ? 1 + Math.max(0, businessExtraSeats) : 1;
+    const quantity = planCode === 'business' ? BUSINESS_SEATS + businessExtraSeats : 1;
     try {
       const { checkoutUrl } = await apiService.createBillingCheckoutSession({
         planCode,
@@ -138,6 +138,18 @@ const BillingManagement: React.FC = () => {
     }
   };
 
+  const changeSeats = async (seats: number) => {
+    setActionError(null);
+    setPendingAction('seats');
+    try {
+      const { portalUrl } = await apiService.createBillingSeatChange(seats, billingUrl());
+      window.location.assign(portalUrl);
+    } catch (err: any) {
+      setActionError(err?.message || 'Could not change the seats. Please try again.');
+      setPendingAction(null);
+    }
+  };
+
   const currentPlanCode = subscription?.effectivePlanCode || subscription?.planCode || 'free';
   // Once a Stripe subscription exists, plan changes go through the Stripe portal to avoid duplicate subscriptions.
   const manageViaPortal = !!subscription?.hasStripeCustomer && subscription.planCode !== 'free';
@@ -157,10 +169,57 @@ const BillingManagement: React.FC = () => {
     return user?.tenantName || user?.tenantCode;
   }, [isSuperAdmin, tenantId, tenants, user]);
 
+  const renderSeatChange = (current: SubscriptionSnapshot) => {
+    const seats = newSeats ?? current.seatLimit;
+    const interval = parseBillingInterval(current.billingInterval);
+    const overBooked = current.seatsUsed - seats;
+    return (
+      <Space direction="vertical" size="small" style={{ width: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div>
+            <Text strong style={{ fontSize: 13 }}>Total seats</Text>
+            <div className="portal-tabular-nums" style={{ fontSize: 12, color: 'var(--portal-muted)' }}>
+              {formatBusinessPrice(seats, interval)}
+            </div>
+          </div>
+          <InputNumber
+            min={BUSINESS_SEATS}
+            max={MAX_BUSINESS_SEATS}
+            precision={0}
+            size="small"
+            aria-label="Total Business seats"
+            value={seats}
+            onChange={(value) => setNewSeats(value === null ? null : Number(value))}
+          />
+        </div>
+        {overBooked > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${current.seatsUsed} seats are in use. Deactivate ${overBooked} WhatsApp user${overBooked === 1 ? '' : 's'} before the next billing period. Until enough seats are free, you cannot add or activate users. No user or data is deleted.`}
+          />
+        )}
+        <Button
+          block
+          onClick={() => changeSeats(seats)}
+          loading={pendingAction === 'seats'}
+          disabled={!!pendingAction || seats === current.seatLimit}
+        >
+          {seats < current.seatLimit ? 'Reduce seats from the next period' : 'Add seats'}
+        </Button>
+      </Space>
+    );
+  };
+
   const renderPlanAction = (planCode: string) => {
     if (readOnly) return null;
     if (planCode === currentPlanCode) {
-      return <Button block disabled icon={<CheckOutlined />}>Current plan</Button>;
+      return (
+        <Space direction="vertical" size="small" style={{ width: '100%' }}>
+          {planCode === 'business' && manageViaPortal && subscription && renderSeatChange(subscription)}
+          <Button block disabled icon={<CheckOutlined />}>Current plan</Button>
+        </Space>
+      );
     }
     if (planCode === 'free') {
       return manageViaPortal ? (
@@ -194,12 +253,12 @@ const BillingManagement: React.FC = () => {
             <div>
               <Text strong style={{ fontSize: 13 }}>Extra seats</Text>
               <div className="portal-tabular-nums" style={{ fontSize: 12, color: 'var(--portal-muted)' }}>
-                Total: {BUSINESS_BASE_SEATS + businessExtraSeats} seats
+                {BUSINESS_SEATS + businessExtraSeats} seats, {formatBusinessPrice(BUSINESS_SEATS + businessExtraSeats, billingInterval)}
               </div>
             </div>
             <InputNumber
               min={0}
-              max={50}
+              max={MAX_BUSINESS_SEATS - BUSINESS_SEATS}
               precision={0}
               size="small"
               aria-label="Business extra seats"

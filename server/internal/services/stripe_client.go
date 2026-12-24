@@ -24,7 +24,17 @@ type StripeClient interface {
 	CreateCustomer(ctx context.Context, email, name string, tenantID uint) (string, error)
 	CreateCheckoutSession(ctx context.Context, req StripeCheckoutSessionRequest) (*StripeCheckoutSessionResponse, error)
 	CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error)
+	// CreateSeatUpdateSession opens the Stripe page where the customer confirms a new quantity.
+	CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error)
 	GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error)
+}
+
+type StripeSeatUpdateRequest struct {
+	CustomerID     string
+	SubscriptionID string
+	ItemID         string
+	Quantity       int
+	ReturnURL      string
 }
 
 type StripeCheckoutSessionRequest struct {
@@ -57,17 +67,25 @@ type StripeSubscriptionObject struct {
 	TrialEnd          *int64            `json:"trial_end"`
 	CancelAtPeriodEnd bool              `json:"cancel_at_period_end"`
 	Metadata          map[string]string `json:"metadata"`
-	Items             struct {
-		Data []struct {
-			Quantity int `json:"quantity"`
-			Price    struct {
-				ID        string `json:"id"`
-				Recurring struct {
-					Interval string `json:"interval"`
-				} `json:"recurring"`
-			} `json:"price"`
-		} `json:"data"`
+	// Schedule is the ID of the schedule that holds a change for the end of the billing period.
+	Schedule string `json:"schedule"`
+	Items    struct {
+		Data []StripeSubscriptionItem `json:"data"`
 	} `json:"items"`
+}
+
+type StripeSubscriptionItem struct {
+	ID       string `json:"id"`
+	Quantity int    `json:"quantity"`
+	// Webhook events in newer Stripe API versions hold the billing period here only.
+	CurrentPeriodStart int64 `json:"current_period_start"`
+	CurrentPeriodEnd   int64 `json:"current_period_end"`
+	Price              struct {
+		ID        string `json:"id"`
+		Recurring struct {
+			Interval string `json:"interval"`
+		} `json:"recurring"`
+	} `json:"price"`
 }
 
 type HTTPStripeClient struct {
@@ -163,6 +181,28 @@ func (c *HTTPStripeClient) CreateBillingPortalSession(ctx context.Context, custo
 	if returnURL != "" {
 		form.Set("return_url", returnURL)
 	}
+
+	var resp StripePortalSessionResponse
+	if err := c.doFormRequest(ctx, http.MethodPost, "/v1/billing_portal/sessions", form, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+func (c *HTTPStripeClient) CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error) {
+	if !c.IsConfigured() {
+		return nil, ErrStripeNotConfigured
+	}
+	const flow = "flow_data[subscription_update_confirm]"
+	form := url.Values{}
+	form.Set("customer", req.CustomerID)
+	if req.ReturnURL != "" {
+		form.Set("return_url", req.ReturnURL)
+	}
+	form.Set("flow_data[type]", "subscription_update_confirm")
+	form.Set(flow+"[subscription]", req.SubscriptionID)
+	form.Set(flow+"[items][0][id]", req.ItemID)
+	form.Set(flow+"[items][0][quantity]", strconv.Itoa(req.Quantity))
 
 	var resp StripePortalSessionResponse
 	if err := c.doFormRequest(ctx, http.MethodPost, "/v1/billing_portal/sessions", form, &resp); err != nil {

@@ -44,6 +44,9 @@ func (s *stubBillingService) CreateCheckoutSession(ctx context.Context, tenantID
 func (s *stubBillingService) CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error) {
 	return "", nil
 }
+func (s *stubBillingService) CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error) {
+	return "", nil
+}
 func (s *stubBillingService) HandleStripeWebhook(ctx context.Context, rawBody []byte, sigHeader string) error {
 	return nil
 }

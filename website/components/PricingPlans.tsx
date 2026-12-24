@@ -5,7 +5,7 @@ import {useLocale, useTranslations} from 'next-intl';
 import {useState} from 'react';
 import {Check, HardDrive, Minus, Sparkles, Users} from 'lucide-react';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
-import {PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
+import {EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
 
 export default function PricingPlans() {
   const t = useTranslations('pricing');
@@ -69,8 +69,11 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
   const limits = [
     {
       icon: Users,
-      text: plan.extraSeats
-        ? t('limits.extraSeats', {count: plan.seats})
+      text: plan.extraSeat
+        ? t(yearly ? 'limits.extraSeatsYearly' : 'limits.extraSeatsMonthly', {
+            count: plan.seats,
+            price: `$${yearly ? plan.extraSeat.priceYearly : plan.extraSeat.priceMonthly}`,
+          })
         : t('limits.seats', {count: plan.seats}),
     },
     {icon: Sparkles, text: t('limits.aiCredits', {count: plan.aiCreditsMonthly})},
@@ -188,7 +191,7 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
       label: tComp('rows.seats'),
       free: {kind: 'text', text: '1'},
       pro: {kind: 'text', text: '1'},
-      business: {kind: 'text', text: tComp('values.businessSeats')},
+      business: {kind: 'text', text: tComp('values.businessSeats', EXTRA_SEAT_PRICES)},
     },
     {
       label: tComp('rows.aiCredits'),
