@@ -20,6 +20,7 @@ import {
   SettingOutlined,
   TagOutlined,
   TeamOutlined,
+  UsergroupAddOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import type { PortalNavSection, PortalRouteKey } from '../types/portal';
@@ -76,6 +77,7 @@ export const adminNavigation: PortalNavSection[] = [
     key: 'access',
     mode: 'both',
     children: [
+      { key: 'seats', icon: <UsergroupAddOutlined />, permission: 'seats:list' },
       { key: 'admin', icon: <TeamOutlined />, permission: 'admin_users:list' },
       { key: 'user-list', icon: <UserOutlined />, permission: 'users:list' },
       { key: 'whatsapp-roles', icon: <SafetyCertificateOutlined />, permission: 'whatsapp_roles:list' },

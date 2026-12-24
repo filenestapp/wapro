@@ -13,6 +13,7 @@ export type PortalRouteKey =
   | 'swagger'
   | 'admin'
   | 'user-list'
+  | 'seats'
   | 'whatsapp-roles'
   | 'user-contacts'
   | 'user-knowledge'

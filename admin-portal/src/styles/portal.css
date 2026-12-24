@@ -795,6 +795,33 @@ button.portal-record__title:hover {
   color: var(--portal-primary-text);
 }
 
+/* Seats */
+.portal-seat-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 20px;
+}
+
+.portal-seat-usage__text {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 4px;
+  max-width: 480px;
+}
+
+.portal-card-row--wrap {
+  flex-wrap: wrap;
+}
+
+/* A long email address must not push the rest out of the card. */
+.portal-card-row .portal-record__text {
+  overflow-wrap: anywhere;
+}
+
 /* Dashboard */
 .portal-metric-grid {
   display: grid;

@@ -166,6 +166,49 @@ export interface TeamAction {
   inputs: string[];
 }
 
+/** A member of a workspace (contract §5 item 11). */
+export interface Seat {
+  id: number;
+  displayName: string;
+  email: string;
+  /** Empty until the account has a WhatsApp number. */
+  externalId: string;
+  phone: string;
+  whatsappRoleId: number | null;
+  status: 'active' | 'inactive';
+  isOwner: boolean;
+  usesSeat: boolean;
+  /** Only the Free functions, because too many seats are in use. */
+  overLimit?: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface SeatInvitation {
+  id: number;
+  email: string;
+  whatsappRoleId: number | null;
+  /** The seat that the invited person takes over. */
+  seatId: number | null;
+  sentAt: string;
+  expiresAt: string;
+  expired: boolean;
+}
+
+export interface SeatList {
+  seatLimit: number;
+  seatsUsed: number;
+  seats: Seat[];
+  invitations: SeatInvitation[];
+}
+
+export interface SeatInvite {
+  email: string;
+  /** Left out: the default role, or for a handover the role of the seat. */
+  whatsappRoleId?: number | null;
+  locale: string;
+}
+
 // Client-side code for a success status whose body is not the expected API response.
 export const UNEXPECTED_RESPONSE = 'UNEXPECTED_RESPONSE';
 
@@ -1270,6 +1313,31 @@ class ApiService {
       method: 'GET',
       url: '/admin/openapi.json',
     });
+  }
+
+  // Seats. A workspace admin leaves tenantId out.
+  async getSeats(tenantId?: number) {
+    return this.request<SeatList>({ method: 'GET', url: '/admin/seats', params: { tenantId } });
+  }
+
+  async updateSeat(id: number, data: { whatsappRoleId?: number | null; status?: Seat['status'] }) {
+    return this.request<Seat>({ method: 'PATCH', url: `/admin/seats/${id}`, data });
+  }
+
+  async inviteToSeat(data: SeatInvite, tenantId?: number) {
+    return this.request<SeatInvitation>({ method: 'POST', url: '/admin/seats/invitations', data, params: { tenantId } });
+  }
+
+  async handOverSeat(id: number, data: SeatInvite) {
+    return this.request<SeatInvitation>({ method: 'POST', url: `/admin/seats/${id}/handover`, data });
+  }
+
+  async resendSeatInvitation(id: number, locale: string, tenantId?: number) {
+    return this.request<SeatInvitation>({ method: 'POST', url: `/admin/seats/invitations/${id}/resend`, data: { locale }, params: { tenantId } });
+  }
+
+  async withdrawSeatInvitation(id: number, tenantId?: number) {
+    return this.request<unknown>({ method: 'DELETE', url: `/admin/seats/invitations/${id}`, params: { tenantId } });
   }
 
   // WhatsApp Role 管理 - Admin API
