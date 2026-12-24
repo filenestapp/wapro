@@ -3,6 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { localDataProvider } from './localProvider';
 import { remoteDataProvider } from './remoteProvider';
 import { errorText, isRefused, isSettled, syncQueue } from './syncQueue';
+import { onlyRefused } from './ownRequests';
 import { queuedOperation } from './queuedOperation';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
@@ -102,8 +103,8 @@ export class HybridDataProvider implements DataProvider {
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
     const change = { ...owner, operationType, entityType, entityId };
-    const wait = (lastError: string, refused = false) => {
-      const queued = queuedOperation({ operationType, entityType, payload });
+    const wait = (lastError: string, refused = false, rest = payload) => {
+      const queued = queuedOperation({ operationType, entityType, payload: rest });
       if (!queued) {
         debugLogger.warn('Not queued:', operationType, entityType);
         return;
@@ -115,17 +116,18 @@ export class HybridDataProvider implements DataProvider {
         timestamp: Date.now(),
         lastError,
         refused
-      }, payload);
+      }, rest);
     };
 
+    // An older change of the same record must arrive first, or it would replace this one later.
+    const behindOlder = await syncQueue.mustWait(change);
     const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
     if (changed || !this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
       await wait(changed ? 'The account changed' : 'Offline or sync disabled');
       return;
     }
-    // An older change of the same record must arrive first, or it would replace this one later.
-    if (await syncQueue.mustWait(change)) {
+    if (behindOlder) {
       await wait('An older change is waiting');
       void syncQueue.processQueue(true);
       return;
@@ -138,7 +140,7 @@ export class HybridDataProvider implements DataProvider {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
       if (await isCloudSyncRefusal(error) || isSettled(operationType, error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
-      await wait(errorText(error), isRefused(error));
+      await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
     }
   }
 

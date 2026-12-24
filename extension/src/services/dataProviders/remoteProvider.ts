@@ -2,9 +2,9 @@ import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCamp
 import { debugLogger } from '../../utils/debug';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
-import { dbUtils, getCurrentDatabase } from '../../utils/database';
-import { currentAccount } from '../currentAccount';
+import { dbUtils } from '../../utils/database';
 import { localDataProvider } from './localProvider';
+import { sameAccount, sendEach } from './ownRequests';
 import type {
   ContactDataProvider,
   ContactFilter,
@@ -71,15 +71,14 @@ const cloud = {
  * twice. While it waited, the user can have changed or deleted the record, so it is read last.
  */
 async function createIfMissing<T>(path: string, read: () => Promise<T | null | undefined>, create: (record: T) => Promise<unknown>): Promise<void> {
-  const account = currentAccount();
-  const database = getCurrentDatabase();
+  const still = sameAccount();
   const missing = await cloud.request(path).then(() => false, error => {
     if (error instanceof APIError && error.status === 404) return true;
     throw error;
   });
   const record = missing ? await read() : null;
   // Otherwise the answer can be about another account.
-  if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+  still();
   if (record) await create(record);
 }
 
@@ -470,6 +469,7 @@ class RemoteContactProvider implements ContactDataProvider {
 
     options.onProgress?.({ current: 0, total, phase: 'preparing' });
 
+    const still = sameAccount();
     const prepared: SyncContactPayload[] = [];
     for (let i = 0; i < contacts.length; i++) {
       const contact = contacts[i];
@@ -496,6 +496,7 @@ class RemoteContactProvider implements ContactDataProvider {
 
     for (let i = 0; i < prepared.length; i += batchSize) {
       const batch = prepared.slice(i, i + batchSize);
+      still();
       const response = await cloud.request<SyncPushResponse, { contacts: SyncContactPayload[] }>(
         '/user/sync/contacts',
         {
@@ -580,13 +581,13 @@ class RemoteKnowledgeProvider implements KnowledgeDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const entry of entries) {
+    await sendEach(entries, async (entry, still) => {
       if (entry.isUpdate && entry.id) {
         try {
           const result = await this.update(entry.id, entry);
           if (result) {
             updatedIds.push(entry.id);
-            continue;
+            return;
           }
         } catch (error) {
           const maybeApiError = error as APIError;
@@ -596,9 +597,10 @@ class RemoteKnowledgeProvider implements KnowledgeDataProvider {
         }
       }
 
+      still();
       const result = await this.create(entry);
       addedIds.push(result.id!);
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -654,20 +656,21 @@ class RemoteMessageProvider implements MessageDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const message of messages) {
+    await sendEach(messages, async (message, still) => {
       if (message.id !== undefined) {
         const result = await this.update(message.id, message);
         if (result) {
           updatedIds.push(message.id);
-          continue;
+          return;
         }
       }
 
+      still();
       const result = await this.create(message);
       if(result.id) {
         addedIds.push(result.id);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -916,23 +919,24 @@ class RemoteCampaignProvider implements CampaignDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const campaign of campaigns) {
+    await sendEach(campaigns, async (campaign, still) => {
       if (!campaign.id) {
-        continue;
+        return;
       }
       if (campaign.isUpdate && campaign.id !== undefined) {
         const result = await this.update(campaign.id, campaign);
         if (result) {
           updatedIds.push(campaign.id);
-          continue;
+          return;
         }
       }
       const dbCampaign = await localDataProvider.campaigns.get(campaign.id);
+      still();
       const result = await this.create(dbCampaign!);
       if (result.id) {
         addedIds.push(result.id);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -1016,8 +1020,9 @@ class RemoteSettingsProvider implements SettingsDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const setting of settings) {
+    await sendEach(settings, async (setting, still) => {
       const existing = await this.get(setting.key);
+      still();
       if (existing) {
         await this.set(setting.key, setting.value);
         updatedIds.push(setting.key);
@@ -1025,7 +1030,7 @@ class RemoteSettingsProvider implements SettingsDataProvider {
         await this.set(setting.key, setting.value);
         addedIds.push(setting.key);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -1185,20 +1190,21 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const reply of replies) {
+    await sendEach(replies, async (reply, still) => {
       if (reply.isUpdate && reply.id !== undefined) {
         const result = await this.update(reply.id, reply);
         if (result) {
           updatedIds.push(reply.id);
-          continue;
+          return;
         }
       }
 
+      still();
       const result = await this.create(reply);
       if (result.id) {
         addedIds.push(result.id);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -1389,20 +1395,21 @@ class RemoteActionProvider implements ActionDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
-    for (const action of actions) {
+    await sendEach(actions, async (action, still) => {
       if (action.id !== undefined) {
         const result = await this.update(action.id, action);
         if (result) {
           updatedIds.push(action.id);
-          continue;
+          return;
         }
       }
 
+      still();
       const result = await this.create(action);
       if (result.id) {
         addedIds.push(result.id);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }
@@ -1538,19 +1545,22 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
     let updatedIds: string[] = [];
 
     // The server cannot update a tag that it does not have.
+    const same = sameAccount();
     const known = new Set((await this.list()).map(tag => tag.id));
-    for (const tag of tags) {
+    same();
+    await sendEach(tags, async (tag, still) => {
       if (tag.id !== undefined && known.has(tag.id)) {
         await this.update(tag.id, tag);
         updatedIds.push(tag.id);
-        continue;
+        return;
       }
 
+      still();
       const result = await this.create(tag);
       if (result.id) {
         addedIds.push(result.id);
       }
-    }
+    });
 
     return { addedIds, updatedIds };
   }

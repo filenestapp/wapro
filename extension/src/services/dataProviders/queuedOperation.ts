@@ -1,8 +1,8 @@
 import { getCurrentDatabase } from '../../utils/database';
 import { APIError } from '../apiClient';
-import { currentAccount } from '../currentAccount';
 import { todoSyncManager } from '../sync/todoSyncManager';
 import { localDataProvider } from './localProvider';
+import { sameAccount } from './ownRequests';
 import { remoteDataProvider as cloud } from './remoteProvider';
 
 type Send = (payload: any) => Promise<unknown>;
@@ -32,10 +32,9 @@ export const moduleOf = (entityType: string): string =>
  * is sent is the record as it is now on this device, not as it was.
  */
 async function stored(table: string, ids: string[]): Promise<any[]> {
-  const account = currentAccount();
-  const database = getCurrentDatabase();
-  const rows = await database.table(table).bulkGet(ids);
-  if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+  const still = sameAccount();
+  const rows = await getCurrentDatabase().table(table).bulkGet(ids);
+  still();
   return rows;
 }
 const notThere = () => new APIError('The record does not exist any more', 404, 404, null, false);
@@ -59,14 +58,18 @@ const records = (
       if (row) await provider.create(row);
     },
     update: async ({ id, payload }) => {
+      const still = sameAccount();
       await lookUp(id);
+      still();
       const [row] = await stored(table, [id]);
       // Its deletion is sent by itself.
       if (!row) throw notThere();
       return provider.update(id, latest(payload, row));
     },
     delete: async ({ id }) => {
+      const still = sameAccount();
       await lookUp(id);
+      still();
       return provider.delete(id);
     },
   };
@@ -134,8 +137,10 @@ const allOperations = (): Record<string, Record<string, Send>> => {
     customTag: {
       ...records('customTags', cloud.customTags as any, customTagInCloud),
       create: async ({ id }) => {
+        const still = sameAccount();
         const missing = !(await customTagInCloud(id));
         const tag = missing && await localDataProvider.customTags.get(id);
+        still();
         if (tag) await cloud.customTags.create(tag);
       },
       bulkUpsert: bulk('customTags', 'tags', tags => cloud.customTags.bulkUpsert(tags)),

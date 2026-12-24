@@ -13,6 +13,8 @@ let written: Array<{ request: string; body: any }>
 /** Every write that was tried. */
 let tried: string[]
 let failure: (() => never) | null
+/** Two workspaces of one user with the same WhatsApp number, so with the same database. */
+let tenant: number
 
 const fail = {
   network: () => { throw new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false) },
@@ -27,7 +29,7 @@ const restart = async () => {
 const settle = () => vi.waitFor(() => expect((syncQueue as any).processing).toBeFalsy())
 
 beforeEach(async () => {
-  rows = new Map(); written = []; tried = []; failure = null;
+  rows = new Map(); written = []; tried = []; failure = null; tenant = 10
   await initializeDatabase('15550000007@c.us', { skipDefaults: true })
   await Promise.all(db.tables.map(table => table.clear()))
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
@@ -35,7 +37,7 @@ beforeEach(async () => {
   data.setOnlineStatus(true)
   data.setSyncEnabled(true)
   const state = authService.getState()
-  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: 1, isOnline: true, userAuth: { tenant: { id: 10 } } }) as any)
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: 1, isOnline: true, userAuth: { tenant: { id: tenant } } }) as any)
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true)
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
   vi.spyOn(apiClient, 'request').mockImplementation((async (path: string, { method = 'GET', body }: any = {}) => {
@@ -389,6 +391,116 @@ describe('a change of many records that arrives late', () => {
     await settle()
     expect(rows.get('x1').content).toBe('Edited')
     restore()
+  })
+})
+
+describe('a change of the workspace while a change is being sent', () => {
+  /** The workspace changes with the answer to this request. Returns the workspaces that sent a write. */
+  const leaveDuring = (count: number) => {
+    const senders: number[] = []
+    let requests = 0
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    request.mockImplementation((async (path: string, options: any = {}) => {
+      if ((options.method ?? 'GET') !== 'GET') senders.push(tenant)
+      requests++
+      try { return await answer(path, options) } finally { if (requests === count) tenant = 20 }
+    }) as any)
+    return { senders, reached: () => requests >= count, end: () => { request.mockImplementation(answer) } }
+  }
+
+  it.each(writes)('sends nothing of %s %s to the other workspace, and the rest after the return', async (type, operation, write) => {
+    for (let count = 1; count < 5; count++) {
+      tenant = 10
+      rows.clear()
+      if (type === 'settings') await db.settings.delete('theme')
+      else await db.table(type === 'knowledge' ? 'knowledgeEntries' : type).clear()
+      if (record[type] && !isNew(operation)) await create(type)
+      failure = fail.network
+      await write()
+      failure = null
+      const change = leaveDuring(count)
+      await syncQueue.processQueue()
+      await syncQueue.processQueue()
+      expect(change.senders.filter(sender => sender !== 10)).toEqual([])
+      const reached = change.reached()
+      change.end()
+      tenant = 10
+      await syncQueue.processQueue()
+      expect(await db.syncQueue.count()).toBe(0)
+      if (operation === 'delete' && type !== 'settings') expect(rows.has('x1')).toBe(false)
+      if (!reached) return
+    }
+  })
+
+  const many = ['knowledge', 'messages', 'campaigns', 'timeBasedReplies', 'actions', 'customTags']
+  const three = async (type: string) => {
+    const list = ['a', 'b', 'c'].map(id => ({ id, ...structuredClone(record[type]) }))
+    if (type === 'customTags') await db.customTags.bulkPut(structuredClone(list))
+    return provider(type).bulkUpsert(list)
+  }
+
+  it.each(many.flatMap(type => [[type, 'at once'], [type, 'from the queue']]))('stops an import of %s that is sent %s, and goes on after the return', async (type, when) => {
+    if (when === 'from the queue') {
+      failure = fail.network
+      await three(type)
+      failure = null
+    }
+    const change = leaveDuring(2)
+    await (when === 'at once' ? three(type) : syncQueue.processQueue())
+    await settle()
+    expect(tenant).toBe(20)
+    expect(change.senders.filter(sender => sender !== 10)).toEqual([])
+    expect(rows.size).toBeLessThan(3)
+    change.end()
+    expect(await db.syncQueue.count()).toBe(1)
+    tenant = 10
+    await syncQueue.processQueue()
+    expect([...rows.keys()].sort()).toEqual(['a', 'b', 'c'])
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each(many.flatMap(type => [[type, 'at once'], [type, 'from the queue']]))('an import of %s that is sent %s goes on after a refused record and counts only that one', async (type, when) => {
+    if (when === 'from the queue') {
+      failure = fail.network
+      await three(type)
+      failure = null
+    }
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    request.mockImplementation((async (path: string, options: any = {}) => {
+      if (options.method === 'POST' && options.body.id === 'b') fail.refusal()
+      return answer(path, options)
+    }) as any)
+    await (when === 'at once' ? three(type) : syncQueue.processQueue())
+    expect([...rows.keys()].sort()).toEqual(['a', 'c'])
+    const left = { waiting: 0, refused: [{ module: type, count: 1 }] }
+    expect(await syncQueue.getUnsynced()).toEqual(left)
+    await restart()
+    expect(await syncQueue.getUnsynced()).toEqual(left)
+    request.mockImplementation(answer)
+    written = []
+    await syncQueue.retryRefused()
+    expect(rows.has('b')).toBe(true)
+    expect(written).toHaveLength(1)
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it('does not send a change when the workspace changes while the queue is read', async () => {
+    await create('plugins')
+    failure = fail.network
+    await data.plugins.delete('x1')
+    failure = null
+    tried = []
+    const read = db.syncQueue.get.bind(db.syncQueue)
+    vi.spyOn(db.syncQueue, 'get').mockImplementationOnce((async (id: any) => {
+      const row = await read(id)
+      tenant = 20
+      return row
+    }) as any)
+    await syncQueue.processQueue()
+    expect(tried).toEqual([])
+    expect(await db.syncQueue.count()).toBe(1)
   })
 })
 

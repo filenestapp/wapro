@@ -7,6 +7,7 @@ import { authService } from '../authService';
 import { currentAccount, currentUser, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { isCloudSyncTurnedOn } from '../syncTimeManager';
+import { onlyRefused, sizeOf } from './ownRequests';
 import { moduleOf, queuedOperation, recordType } from './queuedOperation';
 
 const RETRY_MS = 30_000;
@@ -236,6 +237,7 @@ class SyncQueueManager {
           this.queue = this.queue.filter(other => other !== item);
           continue;
         }
+        if (!mayBeSentNow(item)) continue;
         await item.operation();
         await this.remove(item);
         debugLogger.log(`Successfully synced ${item.operationType} ${item.entityType}`);
@@ -249,6 +251,8 @@ class SyncQueueManager {
         item.lastError = errorText(error);
         item.retryCount++;
         item.refused = isRefused(error);
+        item.payload = onlyRefused(item.payload, error);
+        item.operation = queuedOperation(item) ?? item.operation;
         item.nextTry = Date.now() + Math.min(RETRY_MS * 2 ** (item.retryCount - 1), MAX_RETRY_MS);
         await this.saveState(item);
         if (!item.refused) holdUpLater();
@@ -283,7 +287,7 @@ class SyncQueueManager {
     const refused = new Map<string, number>();
     for (const item of mine.filter(({ refused }) => refused)) {
       const module = moduleOf(recordType(item.entityType));
-      refused.set(module, (refused.get(module) ?? 0) + 1);
+      refused.set(module, (refused.get(module) ?? 0) + sizeOf(item.operationType, item.payload));
     }
     return {
       waiting: mine.filter(item => !item.refused && item.retryCount >= TELL_AFTER).length,
@@ -402,9 +406,9 @@ class SyncQueueManager {
     return id as string;
   }
 
-  private async saveState({ database, id, retryCount, lastError, refused }: QueueItem): Promise<void> {
+  private async saveState({ database, id, retryCount, lastError, refused, payload }: QueueItem): Promise<void> {
     try {
-      await database.syncQueue.update(id, { retryCount, lastError, refused });
+      await database.syncQueue.update(id, { retryCount, lastError, refused, payload });
     } catch (error) {
       debugLogger.error('Failed to update a queue item in the database:', error);
     }
