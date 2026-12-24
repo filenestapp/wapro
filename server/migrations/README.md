@@ -269,6 +269,15 @@ ALTER TABLE cloud_plugins
 
 Their former contents are gone. Then delete the row of this file from `schema_migrations`.
 
+### Open invoice of a subscription
+
+`20261224_003_subscription_open_invoice_mysql.sql` adds `subscriptions.has_open_invoice`. It can be run
+again. Run it before the first start of the server that comes with it, because that server cannot store a
+subscription, and so no new workspace, without the column. An older server works with the column too.
+
+To go back, run the older server, drop the column and delete the row of this file from
+`schema_migrations`.
+
 ### Keys of synced records
 
 `20261224_004_sync_record_user_keys_mysql.sql` makes the IDs in `cloud_messages`, `cloud_knowledge_entries`,

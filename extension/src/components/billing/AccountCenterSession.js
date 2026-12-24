@@ -131,7 +131,7 @@ export function useAccountCenter() {
     const lease = belongsTo(billing.getCachedSubscriptionSnapshot(), tenantId) && getValidOfflineEntitlementLease();
     effectivePlan = lease?.planCode || 'free';
   }
-  const managePlan = snapshot?.hasStripeCustomer ||
+  const managePlan = snapshot?.hasStripeSubscription ||
     (snapshot?.status !== 'trialing' && effectivePlan && effectivePlan !== 'free');
 
   return {

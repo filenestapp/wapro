@@ -71,6 +71,7 @@ describe('AuthModal email code, reset and Google', () => {
   });
 
   it.each(['chosen in the form', 'chosen before'])('continues to the payment after a Business sign-up (%s)', async (origin) => {
+    cacheSubscriptionSnapshot({ planCode: 'pro', status: 'trialing' });
     vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
     vi.spyOn(authService, 'register').mockResolvedValue({});
     vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
@@ -320,6 +321,7 @@ describe('AuthModal email code, reset and Google', () => {
   });
 
   it.each(['success', 'seat refusal', 'retry'])('protects an installed session through seat binding (%s)', async (outcome) => {
+    cacheSubscriptionSnapshot({ planCode: 'pro', status: 'trialing' });
     const login = vi.spyOn(authService, 'login').mockResolvedValue({});
     vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '1@c.us' });

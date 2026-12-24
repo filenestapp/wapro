@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,10 +25,15 @@ var (
 	ErrSeatLimitReached    = errors.New("whatsapp seat limit reached")
 	ErrInvalidSeatCount    = fmt.Errorf("choose a new total of at least 3 and at most %d seats", MaxBusinessSeats)
 	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
+	ErrPlanUnchanged       = errors.New("the workspace already has this plan, interval and number of seats")
+	ErrYearlyPlanOnly      = errors.New("a yearly Pro plan can only change to a yearly Business plan")
+	ErrPaymentDue          = errors.New("the subscription has an unpaid invoice")
 	ErrStripeNotConfigured = errors.New("stripe billing is not configured")
 	ErrPlanNotFound        = errors.New("billing plan not found")
 	ErrNoStripeCustomer    = errors.New("no billing account exists for this workspace yet")
 )
+
+const closePagesTimeout = 10 * time.Second
 
 const (
 	PlanCodeFree     = "free"
@@ -78,6 +85,11 @@ type SubscriptionSnapshot struct {
 	CurrentPeriodEnd     *time.Time      `json:"currentPeriodEnd,omitempty"`
 	CancelAtPeriodEnd    bool            `json:"cancelAtPeriodEnd"`
 	HasStripeCustomer    bool            `json:"hasStripeCustomer"`
+	// HasStripeSubscription: Stripe has a subscription that has not ended. A customer who opened a
+	// checkout without paying has none.
+	HasStripeSubscription bool            `json:"hasStripeSubscription"`
+	// HasOpenInvoice: the customer still has to pay for the period or for a change.
+	HasOpenInvoice       bool            `json:"hasOpenInvoice"`
 	Features             map[string]bool `json:"features"`
 	Pages                map[string]bool `json:"pages"`
 	Operations           map[string]bool `json:"operations"`
@@ -122,6 +134,8 @@ type BillingService interface {
 	GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error)
 	CheckUserFeature(ctx context.Context, user *models.User, featureKey string) error
 	ConsumeAICredits(ctx context.Context, tenantID, userID uint, feature string, credits int) (remaining int, limit int, err error)
+	// CreateCheckoutSession returns the Stripe page that starts a subscription or, when the
+	// workspace has one, the page that confirms its change.
 	CreateCheckoutSession(ctx context.Context, tenantID uint, req CheckoutSessionRequest) (string, error)
 	CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error)
 	// CreateSeatChangeSession returns the Stripe page that confirms a new total of Business seats.
@@ -368,6 +382,8 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 		CurrentPeriodEnd:     sub.CurrentPeriodEnd,
 		CancelAtPeriodEnd:    sub.CancelAtPeriodEnd,
 		HasStripeCustomer:    strings.TrimSpace(sub.StripeCustomerID) != "",
+		HasOpenInvoice:       sub.HasOpenInvoice,
+		HasStripeSubscription: sub.StripeSubscriptionID != "" && slices.Contains([]string{"active", "trialing", "past_due", "unpaid", "paused"}, sub.Status),
 		Features:             ent.Features,
 		Pages:                ent.Pages,
 		Operations:           ent.Operations,
@@ -464,6 +480,16 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		return "", err
 	}
 
+	successURL := strings.TrimSpace(req.SuccessURL)
+	if successURL == "" && s.cfg != nil {
+		successURL = s.cfg.Billing.StripeSuccessURL
+	}
+	cancelURL := strings.TrimSpace(req.CancelURL)
+	if cancelURL == "" && s.cfg != nil {
+		cancelURL = s.cfg.Billing.StripeCancelURL
+	}
+	quantity := seatsForQuantity(*plan, req.Quantity)
+
 	customerID := strings.TrimSpace(sub.StripeCustomerID)
 	if customerID == "" {
 		customerID = strings.TrimSpace(tenant.StripeCustomerID)
@@ -478,13 +504,25 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		_ = s.repo.UpsertSubscription(ctx, sub)
 	}
 
-	successURL := strings.TrimSpace(req.SuccessURL)
-	if successURL == "" && s.cfg != nil {
-		successURL = s.cfg.Billing.StripeSuccessURL
+	// A second subscription would charge the customer twice, so an existing one is changed. Stripe
+	// knows it before its event arrives here.
+	changeExisting := func(existing *StripeSubscriptionObject) (string, error) {
+		if existing.paymentDue() || existing.stillUnpaid(sub) {
+			return "", ErrPaymentDue
+		}
+		return s.confirmPlanChange(ctx, existing, *plan, StripeSubscriptionUpdateRequest{
+			PriceID:      priceID,
+			Quantity:     quantity,
+			ReturnURL:    cancelURL,
+			CompletedURL: successURL,
+		})
 	}
-	cancelURL := strings.TrimSpace(req.CancelURL)
-	if cancelURL == "" && s.cfg != nil {
-		cancelURL = s.cfg.Billing.StripeCancelURL
+	existing, err := s.existingSubscription(ctx, customerID, sub.StripeSubscriptionID)
+	if err != nil {
+		return "", err
+	}
+	if existing != nil {
+		return changeExisting(existing)
 	}
 
 	trialDays := 0
@@ -496,7 +534,7 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		CustomerID:        customerID,
 		ClientReferenceID: strconv.FormatUint(uint64(tenantID), 10),
 		PriceID:           priceID,
-		Quantity:          seatsForQuantity(*plan, req.Quantity),
+		Quantity:          quantity,
 		SuccessURL:        successURL,
 		CancelURL:         cancelURL,
 		TrialPeriodDays:   trialDays,
@@ -509,7 +547,133 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 	if err != nil {
 		return "", err
 	}
+
+	// The customer may have paid on an earlier page before it was closed.
+	session, err = s.keepNewestCheckout(ctx, customerID, session)
+	if err != nil {
+		return "", err
+	}
+	existing, err = s.existingSubscription(ctx, customerID, sub.StripeSubscriptionID)
+	if err != nil && !errors.Is(err, ErrPaymentDue) {
+		return "", err
+	}
+	if existing != nil || err != nil {
+		if closeErr := s.closeCheckouts(ctx, customerID, nil); closeErr != nil {
+			return "", closeErr
+		}
+		if err != nil {
+			return "", err
+		}
+		return changeExisting(existing)
+	}
 	return session.URL, nil
+}
+
+// keepNewestCheckout closes every other open checkout page of the customer, because paying on two
+// of them would start two subscriptions. Requests at the same time agree on the page that stays.
+func (s *billingService) keepNewestCheckout(ctx context.Context, customerID string, created *StripeCheckoutSessionResponse) (*StripeCheckoutSessionResponse, error) {
+	open, err := s.stripeClient.ListOpenCheckoutSessions(ctx, customerID)
+	if err != nil {
+		return nil, err
+	}
+	newest := created
+	for i := range open {
+		if olderCheckout(*newest, open[i]) {
+			newest = &open[i]
+		}
+	}
+	return newest, s.closeCheckouts(ctx, customerID, newest)
+}
+
+func olderCheckout(a, b StripeCheckoutSessionResponse) bool {
+	return a.Created < b.Created || a.Created == b.Created && a.ID < b.ID
+}
+
+// closeCheckouts closes the open checkout pages of the customer that are older than newest, or all
+// of them without it. A newer page belongs to another request, which closes this one.
+func (s *billingService) closeCheckouts(ctx context.Context, customerID string, newest *StripeCheckoutSessionResponse) error {
+	var failed error
+	for range 2 {
+		open, err := s.stripeClient.ListOpenCheckoutSessions(ctx, customerID)
+		if err != nil {
+			return err
+		}
+		failed = nil
+		for _, session := range open {
+			if newest == nil || olderCheckout(session, *newest) {
+				if err := s.stripeClient.ExpireCheckoutSession(ctx, session.ID); err != nil {
+					failed = fmt.Errorf("close an earlier checkout: %w", err)
+				}
+			}
+		}
+		if failed == nil {
+			return nil
+		}
+		// A page that was just paid or closed cannot expire. It is not in the list the next time.
+	}
+	return failed
+}
+
+// existingSubscription returns the running subscription of the customer, or nil. With several, the
+// stored one comes first, then the oldest. The error is ErrPaymentDue when there is none, but the
+// first payment of one is still being processed.
+func (s *billingService) existingSubscription(ctx context.Context, customerID, storedID string) (*StripeSubscriptionObject, error) {
+	subs, err := s.stripeClient.ListSubscriptions(ctx, customerID)
+	if err != nil {
+		return nil, err
+	}
+	// One that waits for its first payment is no plan of the customer yet.
+	started := slices.DeleteFunc(slices.Clone(subs), func(sub StripeSubscriptionObject) bool { return sub.neverPaid() })
+	if len(started) == 0 && len(subs) > 0 {
+		return nil, ErrPaymentDue
+	}
+	if len(started) == 0 {
+		return nil, nil
+	}
+	subs = started
+	found := &subs[0]
+	for i := range subs {
+		if found.ID != storedID && (subs[i].ID == storedID || subs[i].Created < found.Created) {
+			found = &subs[i]
+		}
+	}
+	if len(subs) > 1 {
+		log.Printf("ERROR billing: stripe customer %s pays for %d subscriptions, the workspace uses %s; cancel and refund the others in Stripe", customerID, len(subs), found.ID)
+	}
+	return found, nil
+}
+
+// confirmPlanChange returns the Stripe page that confirms a change of an existing subscription.
+func (s *billingService) confirmPlanChange(ctx context.Context, remote *StripeSubscriptionObject, plan models.Plan, change StripeSubscriptionUpdateRequest) (string, error) {
+	item, err := changeableItem(remote)
+	if err != nil {
+		return "", err
+	}
+	if item.Price.ID == change.PriceID && seatsForQuantity(plan, item.Quantity) == change.Quantity {
+		return "", ErrPlanUnchanged
+	}
+	// Stripe would apply it at the end of the paid year, so the upgrade would seem to do nothing.
+	if plan.Code == PlanCodeBusiness && change.PriceID == plan.StripePriceIDMonthly &&
+		item.Price.Recurring.Interval == "year" && item.Price.ID != plan.StripePriceIDYearly {
+		return "", ErrYearlyPlanOnly
+	}
+	change.CustomerID, change.SubscriptionID, change.ItemID = remote.Customer, remote.ID, item.ID
+	session, err := s.stripeClient.CreateSubscriptionUpdateSession(ctx, change)
+	if err != nil {
+		return "", err
+	}
+	return session.URL, nil
+}
+
+// changeableItem returns the item of a subscription that Stripe lets the customer change.
+func changeableItem(remote *StripeSubscriptionObject) (*StripeSubscriptionItem, error) {
+	if remote.Schedule != "" {
+		return nil, ErrSeatChangeScheduled
+	}
+	if len(remote.Items.Data) != 1 {
+		return nil, fmt.Errorf("expected one item in the stripe subscription, got %d", len(remote.Items.Data))
+	}
+	return &remote.Items.Data[0], nil
 }
 
 func (s *billingService) CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error) {
@@ -567,13 +731,13 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 	if err != nil {
 		return "", err
 	}
-	if remote.Schedule != "" {
-		return "", ErrSeatChangeScheduled
+	if remote.paymentDue() || remote.stillUnpaid(sub) {
+		return "", ErrPaymentDue
 	}
-	if len(remote.Items.Data) != 1 {
-		return "", fmt.Errorf("expected one item in the stripe subscription, got %d", len(remote.Items.Data))
+	item, err := changeableItem(remote)
+	if err != nil {
+		return "", err
 	}
-	item := remote.Items.Data[0]
 	// The plan can have changed in Stripe before its event arrives here.
 	plan, err := s.repo.FindPlanByStripePriceID(ctx, item.Price.ID)
 	if err != nil {
@@ -590,7 +754,7 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 	if returnURL == "" && s.cfg != nil {
 		returnURL = s.cfg.Billing.StripePortalReturnURL
 	}
-	session, err := s.stripeClient.CreateSeatUpdateSession(ctx, StripeSeatUpdateRequest{
+	session, err := s.stripeClient.CreateSubscriptionUpdateSession(ctx, StripeSubscriptionUpdateRequest{
 		CustomerID:     remote.Customer,
 		SubscriptionID: remote.ID,
 		ItemID:         item.ID,
@@ -637,9 +801,11 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 
 	// Read before the event is recorded, so that Stripe sends it again when this fails.
 	var subscription *StripeSubscriptionObject
-	if strings.HasPrefix(event.Type, "customer.subscription.") {
+	if strings.HasPrefix(event.Type, "customer.subscription.") || event.Type == "checkout.session.completed" ||
+		event.Type == "invoice.paid" || event.Type == "invoice.payment_failed" || event.Type == "invoice.voided" ||
+		event.Type == "invoice.marked_uncollectible" {
 		var err error
-		if subscription, err = s.latestSubscription(ctx, event.Data.Object); err != nil {
+		if subscription, err = s.subscriptionOfEvent(ctx, event.Type, event.Data.Object); err != nil {
 			return err
 		}
 	}
@@ -654,31 +820,98 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 
 	switch event.Type {
 	case "checkout.session.completed":
-		return s.handleCheckoutCompleted(ctx, event.Data.Object)
-	case "customer.subscription.created", "customer.subscription.updated":
+		return s.handleCheckoutCompleted(ctx, event.Data.Object, subscription)
+	// Stripe drops a change that stays unpaid, and then voids its invoice.
+	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.pending_update_applied",
+		"customer.subscription.pending_update_expired", "invoice.paid", "invoice.payment_failed", "invoice.voided",
+		"invoice.marked_uncollectible":
 		return s.handleSubscriptionUpdated(ctx, subscription, false)
 	case "customer.subscription.deleted":
-		return s.handleSubscriptionUpdated(ctx, subscription, true)
-	case "invoice.paid":
-		return s.handleInvoiceEvent(ctx, event.Data.Object, "active")
-	case "invoice.payment_failed":
-		return s.handleInvoiceEvent(ctx, event.Data.Object, "past_due")
+		// The customer can have another subscription, which then takes over.
+		return s.handleSubscriptionUpdated(ctx, subscription, subscription.ID == eventObjectID(event.Data.Object))
 	default:
 		return nil
 	}
 }
 
-func (s *billingService) handleCheckoutCompleted(ctx context.Context, rawObj json.RawMessage) error {
+// subscriptionOfEvent returns the subscription that the workspace uses after the event. That is not
+// always the one in the event, because a customer can have a second or an ended one.
+func (s *billingService) subscriptionOfEvent(ctx context.Context, eventType string, rawObj json.RawMessage) (*StripeSubscriptionObject, error) {
+	var sent StripeSubscriptionObject
+	if strings.HasPrefix(eventType, "customer.subscription.") {
+		if err := json.Unmarshal(rawObj, &sent); err != nil {
+			return nil, err
+		}
+	} else {
+		var object struct {
+			Customer     string `json:"customer"`
+			Subscription string `json:"subscription"`
+			// Invoices of newer Stripe API versions name the subscription here only.
+			Parent struct {
+				SubscriptionDetails struct {
+					Subscription string `json:"subscription"`
+				} `json:"subscription_details"`
+			} `json:"parent"`
+		}
+		if err := json.Unmarshal(rawObj, &object); err != nil {
+			return nil, err
+		}
+		sent.ID, sent.Customer = object.Subscription, object.Customer
+		if sent.ID == "" {
+			sent.ID = object.Parent.SubscriptionDetails.Subscription
+		}
+		// Only Stripe can tell what was paid.
+		if sent.ID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+			return nil, nil
+		}
+	}
+	if sent.ID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+		return &sent, nil
+	}
+	if sent.Customer != "" {
+		storedID := ""
+		if stored, err := s.repo.FindSubscriptionByStripeCustomerID(ctx, sent.Customer); err == nil {
+			storedID = stored.StripeSubscriptionID
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		existing, err := s.existingSubscription(ctx, sent.Customer, storedID)
+		if err != nil && !errors.Is(err, ErrPaymentDue) {
+			return nil, fmt.Errorf("read the subscriptions of the customer: %w", err)
+		}
+		if existing != nil {
+			return existing, nil
+		}
+	}
+	// Events can arrive late or in another order, so the copy in the event may be older than what
+	// is stored.
+	latest, err := s.stripeClient.GetSubscription(ctx, sent.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the subscription of the event: %w", err)
+	}
+	return latest, nil
+}
+
+func eventObjectID(rawObj json.RawMessage) string {
+	var object struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rawObj, &object)
+	return object.ID
+}
+
+func (s *billingService) handleCheckoutCompleted(ctx context.Context, rawObj json.RawMessage, subscription *StripeSubscriptionObject) error {
 	var session struct {
 		Customer          string            `json:"customer"`
-		Subscription      string            `json:"subscription"`
 		ClientReferenceID string            `json:"client_reference_id"`
 		Metadata          map[string]string `json:"metadata"`
 	}
 	if err := json.Unmarshal(rawObj, &session); err != nil {
 		return err
 	}
-
+	if subscription == nil {
+		return nil
+	}
 	tenantID := parseTenantIDFromMetadata(session.Metadata, session.ClientReferenceID)
 	if tenantID == 0 && session.Customer != "" {
 		if existing, err := s.repo.FindSubscriptionByStripeCustomerID(ctx, session.Customer); err == nil {
@@ -688,62 +921,13 @@ func (s *billingService) handleCheckoutCompleted(ctx context.Context, rawObj jso
 	if tenantID == 0 {
 		return nil
 	}
-
-	if session.Customer != "" {
-		_ = s.repo.UpdateTenantStripeCustomerID(ctx, tenantID, session.Customer)
-	}
-	sub, err := s.EnsureTenantSubscription(ctx, tenantID, false)
-	if err != nil {
-		return err
-	}
-	if session.Customer != "" {
-		sub.StripeCustomerID = session.Customer
-	}
-	if session.Subscription != "" {
-		sub.StripeSubscriptionID = session.Subscription
-	}
-	if planCode := strings.ToLower(strings.TrimSpace(session.Metadata["plan_code"])); planCode == PlanCodePro || planCode == PlanCodeBusiness {
-		plan := s.findPlanOrDefault(ctx, planCode)
-		sub.PlanID = plan.ID
-		sub.PlanCode = plan.Code
-		sub.SeatLimit = plan.SeatLimit
-		sub.AICreditsLimit = plan.AICreditsMonthly
-		sub.StorageLimitMB = plan.StorageLimitMB
-		sub.Status = "active"
-	}
-	if interval := strings.ToLower(strings.TrimSpace(session.Metadata["interval"])); interval == "month" || interval == "year" {
-		sub.BillingInterval = interval
-	}
-	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {
-		return err
-	}
-
-	if session.Subscription != "" && s.stripeClient != nil && s.stripeClient.IsConfigured() {
-		if remoteSub, err := s.stripeClient.GetSubscription(ctx, session.Subscription); err == nil && remoteSub != nil {
-			return s.applyStripeSubscriptionObject(ctx, tenantID, remoteSub, false)
-		}
-	}
-	return nil
-}
-
-// latestSubscription reads the subscription of an event from Stripe. Events can arrive late or
-// in another order, so the copy in the event may be older than what is stored.
-func (s *billingService) latestSubscription(ctx context.Context, rawObj json.RawMessage) (*StripeSubscriptionObject, error) {
-	var sent StripeSubscriptionObject
-	if err := json.Unmarshal(rawObj, &sent); err != nil {
-		return nil, err
-	}
-	if sent.ID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
-		return &sent, nil
-	}
-	latest, err := s.stripeClient.GetSubscription(ctx, sent.ID)
-	if err != nil {
-		return nil, fmt.Errorf("read the subscription of the event: %w", err)
-	}
-	return latest, nil
+	return s.applyStripeSubscriptionObject(ctx, tenantID, subscription, false)
 }
 
 func (s *billingService) handleSubscriptionUpdated(ctx context.Context, subObj *StripeSubscriptionObject, deleted bool) error {
+	if subObj == nil {
+		return nil
+	}
 	tenantID := parseTenantIDFromMetadata(subObj.Metadata, "")
 	if tenantID == 0 && subObj.ID != "" {
 		if existing, err := s.repo.FindSubscriptionByStripeSubscriptionID(ctx, subObj.ID); err == nil {
@@ -761,16 +945,24 @@ func (s *billingService) handleSubscriptionUpdated(ctx context.Context, subObj *
 	return s.applyStripeSubscriptionObject(ctx, tenantID, subObj, deleted)
 }
 
+// applyStripeSubscriptionObject stores the plan, limits and period that the customer has paid for.
+// Until a payment succeeds the workspace keeps what it had.
 func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tenantID uint, obj *StripeSubscriptionObject, deleted bool) error {
 	sub, err := s.EnsureTenantSubscription(ctx, tenantID, false)
 	if err != nil {
 		return err
 	}
+	paid := obj.paid() && !deleted
+	if !paid && (obj.ID == "" || obj.ID != sub.StripeSubscriptionID) {
+		return nil
+	}
 	if obj.Customer != "" {
 		sub.StripeCustomerID = obj.Customer
 		_ = s.repo.UpdateTenantStripeCustomerID(ctx, tenantID, obj.Customer)
 	}
-	if obj.ID != "" {
+	stillUnpaid := obj.stillUnpaid(sub)
+	started := obj.ID != "" && obj.ID != sub.StripeSubscriptionID
+	if started {
 		sub.StripeSubscriptionID = obj.ID
 	}
 
@@ -781,8 +973,15 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 	if status == "" {
 		status = "active"
 	}
+	if !deleted && stillUnpaid {
+		status = "unpaid"
+	}
 	sub.Status = status
 	sub.CancelAtPeriodEnd = obj.CancelAtPeriodEnd
+	sub.HasOpenInvoice = status != "canceled" && obj.LatestInvoice != nil && obj.LatestInvoice.Status == "open"
+	if !paid {
+		return s.repo.UpsertSubscription(ctx, sub)
+	}
 
 	periodStart, periodEnd := obj.CurrentPeriodStart, obj.CurrentPeriodEnd
 	if len(obj.Items.Data) > 0 {
@@ -834,29 +1033,33 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		sub.StorageLimitMB = resolvedPlan.StorageLimitMB
 	}
 
-	return s.repo.UpsertSubscription(ctx, sub)
-}
-
-func (s *billingService) handleInvoiceEvent(ctx context.Context, rawObj json.RawMessage, targetStatus string) error {
-	var invoice struct {
-		Customer     string `json:"customer"`
-		Subscription string `json:"subscription"`
-	}
-	if err := json.Unmarshal(rawObj, &invoice); err != nil {
+	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {
 		return err
 	}
-	var sub *models.Subscription
-	if invoice.Subscription != "" {
-		sub, _ = s.repo.FindSubscriptionByStripeSubscriptionID(ctx, invoice.Subscription)
+	if started {
+		s.closePagesAfterPayment(ctx, obj.Customer)
 	}
-	if sub == nil && invoice.Customer != "" {
-		sub, _ = s.repo.FindSubscriptionByStripeCustomerID(ctx, invoice.Customer)
+	return nil
+}
+
+// stillUnpaid tells that Stripe calls the subscription active, although the customer has not paid
+// since an invoice was given up. The invoice of the next period changes nothing until it is paid.
+func (s *StripeSubscriptionObject) stillUnpaid(stored *models.Subscription) bool {
+	return s.givenUp() || s.Status == "active" && !s.paid() && stored.StripeSubscriptionID == s.ID && stored.Status == "unpaid"
+}
+
+// closePagesAfterPayment closes the checkout pages that are still open when a subscription starts,
+// because the customer can have paid an earlier invoice meanwhile. The subscription is stored
+// already, so a failure only leaves a page open.
+func (s *billingService) closePagesAfterPayment(ctx context.Context, customerID string) {
+	if customerID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+		return
 	}
-	if sub == nil {
-		return nil
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closePagesTimeout)
+	defer cancel()
+	if err := s.closeCheckouts(ctx, customerID, nil); err != nil {
+		log.Printf("ERROR billing: open checkout pages of stripe customer %s: %v", customerID, err)
 	}
-	sub.Status = targetStatus
-	return s.repo.UpsertSubscription(ctx, sub)
 }
 
 func (s *billingService) resolveEffectivePlanCode(sub *models.Subscription, now time.Time) string {
@@ -875,13 +1078,8 @@ func (s *billingService) resolveEffectivePlanCode(sub *models.Subscription, now 
 			return PlanCodeFree
 		}
 		return code
-	case "past_due":
-		// Grace period until current period ends
-		if sub.CurrentPeriodEnd != nil && sub.CurrentPeriodEnd.After(now) {
-			return code
-		}
-		return PlanCodeFree
-	case "canceled", "unpaid", "incomplete", "incomplete_expired":
+	case "past_due", "unpaid", "canceled":
+		// The stored period is the last one that was paid.
 		if sub.CurrentPeriodEnd != nil && sub.CurrentPeriodEnd.After(now) {
 			return code
 		}

@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,6 +46,40 @@ func TestOnlyTheOwnerOpensPaymentPages(t *testing.T) {
 			if w.Code != status || (status == http.StatusForbidden) != strings.Contains(w.Body.String(), `"code":"OWNER_REQUIRED"`) {
 				t.Errorf("%s as %q: got %d %s", path, role, w.Code, w.Body.String())
 			}
+		}
+	}
+}
+
+type refusedCheckout struct {
+	services.BillingService
+	err error
+}
+
+func (s refusedCheckout) CreateCheckoutSession(context.Context, uint, services.CheckoutSessionRequest) (string, error) {
+	return "", s.err
+}
+
+func TestCheckoutErrors(t *testing.T) {
+	for _, test := range []struct {
+		err      error
+		status   int
+		contains string
+	}{
+		{services.ErrPlanUnchanged, http.StatusBadRequest, "already has this plan"},
+		{services.ErrYearlyPlanOnly, http.StatusBadRequest, "yearly"},
+		{services.ErrSeatChangeScheduled, http.StatusConflict, `"code":"SEAT_CHANGE_SCHEDULED"`},
+		{services.ErrPaymentDue, http.StatusConflict, `"code":"SUBSCRIPTION_PAYMENT_DUE"`},
+		{errors.New("private detail"), http.StatusInternalServerError, ""},
+	} {
+		engine := gin.New()
+		engine.Use(func(c *gin.Context) {
+			c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 2, Role: "owner", Email: "a@example.test"})
+		})
+		engine.POST("/", NewBillingHandler(refusedCheckout{err: test.err}, i18n.NewManager("en")).CreateCheckoutSession)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"planCode":"business"}`)))
+		if w.Code != test.status || !strings.Contains(w.Body.String(), test.contains) || strings.Contains(w.Body.String(), "private detail") {
+			t.Errorf("%v: got %d %s", test.err, w.Code, w.Body.String())
 		}
 	}
 }

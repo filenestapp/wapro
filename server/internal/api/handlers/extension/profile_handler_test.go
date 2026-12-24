@@ -17,7 +17,9 @@ import (
 
 func TestUpdateProfileErrors(t *testing.T) {
 	auth := services.NewAuthService(nil, nil, nil, t.Name(), time.Hour, time.Hour, time.Minute)
-	auth.SetIdentityRepository(struct{ repositories.AuthIdentityRepository }{})
+	auth.SetIdentityRepository(struct {
+		repositories.AuthIdentityRepository
+	}{})
 	h := NewAuthHandler(auth, nil)
 	for _, tc := range []struct {
 		role, body string

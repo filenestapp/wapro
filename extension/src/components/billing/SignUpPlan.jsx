@@ -2,9 +2,9 @@ import React from 'react';
 import { LABEL_CLASS } from './emailCode';
 
 // Business prices in dollars (contract §1.1). Stripe shows the amount again before the payment.
-const PRICES = { month: ['$49', 'billingPerMonth'], year: ['$470', 'billingPerYear'] };
+export const BUSINESS_PRICES = { month: ['$49', 'billingPerMonth'], year: ['$470', 'billingPerYear'] };
 
-const RadioRow = ({ label, options, value, onChange, className, optionClass }) => (
+export const RadioRow = ({ label, options, value, onChange, className, optionClass }) => (
   <div role="radiogroup" aria-label={label} className={className}>
     {options.map(({ id, content }, index) => {
       const selected = value === id;
@@ -35,7 +35,7 @@ const RadioRow = ({ label, options, value, onChange, className, optionClass }) =
 
 /** The plan choice in the sign-up form: { planCode: 'pro' | 'business', interval: 'month' | 'year' }. */
 export default function SignUpPlan({ value, onChange, t }) {
-  const [price, period] = PRICES[value.interval];
+  const [price, period] = BUSINESS_PRICES[value.interval];
   const card = (name, ...lines) => (
     <>
       <span className="block text-sm font-semibold text-[#16132B] dark:text-gray-100">{name}</span>

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Col, InputNumber, Progress, Row, Segmented, Select, Skeleton, Space, Tag, Typography } from 'antd';
 import { CheckOutlined, CreditCardOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useIntl } from 'react-intl';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import apiService, { type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
+import apiService, { ApiError, type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
 import EmptyState from '../components/portal/EmptyState';
-import { BUSINESS_SEATS, MAX_BUSINESS_SEATS, findPlan, formatBusinessPrice, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog } from '../config/billingPlans';
+import { BUSINESS_SEATS, MAX_BUSINESS_SEATS, findPlan, formatBusinessPrice, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog, planChange } from '../config/billingPlans';
 
 const { Text, Title } = Typography;
 
@@ -20,6 +21,12 @@ const statusPresentation: Record<string, { color: string; label: string }> = {
   canceled: { color: 'default', label: 'Canceled' },
   incomplete: { color: 'orange', label: 'Incomplete' },
   incomplete_expired: { color: 'default', label: 'Expired' },
+};
+
+// Refusals that name what the customer has to do first (contract §3.2).
+const actionErrorIds: Record<string, string> = {
+  SEAT_CHANGE_SCHEDULED: 'billing.error.changeScheduled',
+  SUBSCRIPTION_PAYMENT_DUE: 'billing.error.paymentDue',
 };
 
 const planTagColor: Record<string, string> = { free: 'default', pro: 'purple', business: 'geekblue' };
@@ -54,6 +61,7 @@ interface BillingManagementProps {
 }
 
 const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription }) => {
+  const intl = useIntl();
   const { isSuperAdmin, user, hasPermission } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
@@ -63,7 +71,11 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [billingInterval, setBillingInterval] = useState<BillingInterval>(() => parseBillingInterval(searchParams.get('interval')));
+  // Until the customer picks one, the prices show the interval of the link or of the current plan.
+  const [pickedInterval, setPickedInterval] = useState<BillingInterval | null>(() => {
+    const requested = searchParams.get('interval');
+    return requested ? parseBillingInterval(requested) : null;
+  });
   const [businessExtraSeats, setBusinessExtraSeats] = useState<number>(0);
   const [newSeats, setNewSeats] = useState<number | null>(null);
   const [tenants, setTenants] = useState<{ id: number; name: string }[]>([]);
@@ -126,6 +138,19 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const billingUrl = (query = '') => `${window.location.origin}/billing${query}`;
 
+  const showActionError = (err: any, fallback: string) => {
+    const id = err instanceof ApiError ? actionErrorIds[String(err.code)] : undefined;
+    setActionError(id ? intl.formatMessage({ id }) : err?.message || fallback);
+    setPendingAction(null);
+  };
+
+  const { portal: manageViaPortal, upgrade: canUpgrade } = planChange(subscription);
+  // Stripe shows a paid Pro customer the price difference and changes the same subscription.
+  const paidPro = canUpgrade && subscription?.status === 'active';
+  const yearlyPro = paidPro && subscription.billingInterval === 'year';
+  // Stripe keeps a yearly Pro plan on yearly billing.
+  const billingInterval = yearlyPro ? 'year' : pickedInterval ?? parseBillingInterval(subscription?.billingInterval);
+
   const startCheckout = async (planCode: PaidPlanCode, interval: BillingInterval = billingInterval) => {
     setActionError(null);
     setPendingAction(`checkout:${planCode}`);
@@ -140,8 +165,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
       });
       window.location.assign(checkoutUrl);
     } catch (err: any) {
-      setActionError(err?.message || 'Could not start checkout. Please try again.');
-      setPendingAction(null);
+      showActionError(err, 'Could not start checkout. Please try again.');
     }
   };
 
@@ -152,8 +176,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
       const { portalUrl } = await apiService.createBillingPortalSession(billingUrl());
       window.location.assign(portalUrl);
     } catch (err: any) {
-      setActionError(err?.message || 'Could not open the billing portal. Please try again.');
-      setPendingAction(null);
+      showActionError(err, 'Could not open the billing portal. Please try again.');
     }
   };
 
@@ -164,14 +187,11 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
       const { portalUrl } = await apiService.createBillingSeatChange(seats, billingUrl());
       window.location.assign(portalUrl);
     } catch (err: any) {
-      setActionError(err?.message || 'Could not change the seats. Please try again.');
-      setPendingAction(null);
+      showActionError(err, 'Could not change the seats. Please try again.');
     }
   };
 
   const currentPlanCode = subscription?.effectivePlanCode || subscription?.planCode || 'free';
-  // Once a Stripe subscription exists, plan changes go through the Stripe portal to avoid duplicate subscriptions.
-  const manageViaPortal = !!subscription?.hasStripeCustomer && subscription.planCode !== 'free';
   const daysLeft = subscription?.status === 'trialing' ? trialDaysLeft(subscription.trialEndsAt) : null;
   const status = subscription ? statusPresentation[subscription.status] || { color: 'default', label: subscription.status } : null;
   const requestedPlanEntry = requestedPlan ? findPlan(requestedPlan) : undefined;
@@ -258,7 +278,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
         </Button>
       ) : null;
     }
-    if (manageViaPortal) {
+    if (manageViaPortal && !(canUpgrade && planCode === 'business')) {
       return (
         <Button block onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
           Change plan in billing portal
@@ -296,6 +316,11 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
               onChange={(value) => setBusinessExtraSeats(Math.max(0, Math.floor(Number(value) || 0)))}
             />
           </div>
+        )}
+        {paidPro && (
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {intl.formatMessage({ id: yearlyPro ? 'billing.upgrade.yearly' : billingInterval === 'year' ? 'billing.upgrade.newYear' : 'billing.upgrade.difference' })}
+          </Text>
         )}
         <Button
           block
@@ -349,8 +374,8 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
             showIcon
             closable
             onClose={() => clearParams('checkout')}
-            message="Payment received. Thank you!"
-            description="Your plan updates as soon as Stripe confirms the payment, which usually takes a few seconds. Use Refresh if the new plan does not show yet."
+            message={intl.formatMessage({ id: 'billing.submitted' })}
+            description={intl.formatMessage({ id: 'billing.submitted.text' })}
           />
         )}
         {checkoutState === 'canceled' && (
@@ -361,6 +386,18 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
             onClose={() => clearParams('checkout')}
             message="Checkout canceled"
             description="No payment was taken and your plan has not changed."
+          />
+        )}
+        {(subscription?.hasOpenInvoice || subscription?.status === 'unpaid') && (
+          <Alert
+            type="warning"
+            showIcon
+            message={intl.formatMessage({ id: 'billing.openInvoice' })}
+            action={!readOnly && (
+              <Button size="small" onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
+                {intl.formatMessage({ id: 'billing.openInvoice.pay' })}
+              </Button>
+            )}
           />
         )}
         {offerRequestedPlan && requestedPlanEntry && (
@@ -423,7 +460,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
                   {subscription.billingInterval && subscription.planCode !== 'free' && (
                     <Text type="secondary">Billed {subscription.billingInterval === 'year' ? 'yearly' : 'monthly'}</Text>
                   )}
-                  {formatDate(subscription.currentPeriodEnd) && (
+                  {!['unpaid', 'canceled'].includes(subscription.status) && Date.parse(subscription.currentPeriodEnd || '') > Date.now() && (
                     <Text type="secondary" className="portal-tabular-nums">
                       {subscription.cancelAtPeriodEnd ? 'Cancels on ' : 'Renews on '}
                       {formatDate(subscription.currentPeriodEnd)}
@@ -491,9 +528,9 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
           <Title level={4} style={{ margin: 0 }}>Plans</Title>
           <Segmented<BillingInterval>
             value={billingInterval}
-            onChange={setBillingInterval}
+            onChange={setPickedInterval}
             options={[
-              { label: 'Monthly', value: 'month' },
+              { label: 'Monthly', value: 'month', disabled: yearlyPro },
               { label: 'Yearly (save ~20%)', value: 'year' },
             ]}
           />

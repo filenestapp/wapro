@@ -73,3 +73,12 @@ export const formatBusinessPrice = (seats: number, interval: BillingInterval) =>
   const total = base + Math.max(0, seats - BUSINESS_SEATS) * EXTRA_SEAT_PRICE[interval];
   return `$${total.toLocaleString('en-US')}${interval === 'year' ? '/yr' : '/mo'}`;
 };
+
+/**
+ * How the workspace changes its plan. `portal`: a Stripe subscription exists, so Stripe changes it.
+ * `upgrade`: that subscription is a Pro plan that can move to Business now.
+ */
+export const planChange = (subscription?: { planCode: string; status: string; hasStripeSubscription: boolean } | null) => {
+  const portal = !!subscription?.hasStripeSubscription;
+  return { portal, upgrade: portal && subscription!.planCode === 'pro' && ['active', 'trialing'].includes(subscription!.status) };
+};

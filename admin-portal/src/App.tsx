@@ -25,6 +25,7 @@ import LoginPage from './pages/Login';
 import MessageManagement from './pages/MessageManagement';
 import PermissionManagement from './pages/PermissionManagement';
 import RegisterPage from './pages/Register';
+import CheckoutResult from './pages/CheckoutResult';
 import ForgotPasswordPage from './pages/ForgotPassword';
 import RoleManagement from './pages/RoleManagement';
 import SeatManagement from './pages/SeatManagement';
@@ -226,6 +227,8 @@ const App: React.FC = () => {
   if (!isAuthenticated) {
     const authPath = location.pathname.replace(/\/+$/, '');
     if (authPath === '/register') return <RegisterPage />;
+    const checkout = authPath === '/billing' && new URLSearchParams(location.search).get('checkout');
+    if (checkout === 'success' || checkout === 'canceled') return <CheckoutResult canceled={checkout === 'canceled'} />;
     if (authPath === '/forgot-password') return <ForgotPasswordPage />;
     return <LoginPage />;
   }

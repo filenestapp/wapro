@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -102,6 +103,9 @@ func (r *fakeBillingRepo) FindSubscriptionByStripeSubscriptionID(ctx context.Con
 }
 
 func (r *fakeBillingRepo) UpsertSubscription(ctx context.Context, sub *models.Subscription) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	cp := *sub
 	if cp.ID == 0 {
 		cp.ID = uint(len(r.subsByTenant) + 1)
@@ -208,13 +212,20 @@ func (r *fakeUserRepo) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tena
 }
 
 type fakeStripeClient struct {
-	createdCustomerID string
-	checkoutURL       string
-	portalURL         string
-	remoteSub         *StripeSubscriptionObject
-	checkout          StripeCheckoutSessionRequest
-	seatUpdate        StripeSeatUpdateRequest
-	readErr           error
+	createdCustomerID  string
+	checkoutURL        string
+	portalURL          string
+	remoteSub          *StripeSubscriptionObject
+	checkout           StripeCheckoutSessionRequest
+	subscriptionUpdate StripeSubscriptionUpdateRequest
+	readErr            error
+	// subs are the subscriptions of the customer that have not ended.
+	subs []StripeSubscriptionObject
+	// open are the checkout pages that can still be paid. onExpire runs before one is closed.
+	open     []StripeCheckoutSessionResponse
+	expired  []string
+	onExpire func(id string) error
+	onList   func()
 }
 
 func (f *fakeStripeClient) IsConfigured() bool { return true }
@@ -223,10 +234,34 @@ func (f *fakeStripeClient) CreateCustomer(ctx context.Context, email, name strin
 }
 func (f *fakeStripeClient) CreateCheckoutSession(ctx context.Context, req StripeCheckoutSessionRequest) (*StripeCheckoutSessionResponse, error) {
 	f.checkout = req
-	return &StripeCheckoutSessionResponse{ID: "cs_test_1", URL: f.checkoutURL}, nil
+	session := StripeCheckoutSessionResponse{ID: "cs_test_1", URL: f.checkoutURL, Created: 100}
+	f.open = append(f.open, session)
+	return &session, nil
 }
-func (f *fakeStripeClient) CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error) {
-	f.seatUpdate = req
+func (f *fakeStripeClient) ListSubscriptions(ctx context.Context, customerID string) ([]StripeSubscriptionObject, error) {
+	return slices.Clone(f.subs), f.readErr
+}
+func (f *fakeStripeClient) ListOpenCheckoutSessions(ctx context.Context, customerID string) ([]StripeCheckoutSessionResponse, error) {
+	if f.onList != nil {
+		f.onList()
+	}
+	return slices.Clone(f.open), nil
+}
+func (f *fakeStripeClient) ExpireCheckoutSession(ctx context.Context, sessionID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.onExpire != nil {
+		if err := f.onExpire(sessionID); err != nil {
+			return err
+		}
+	}
+	f.expired = append(f.expired, sessionID)
+	f.open = slices.DeleteFunc(f.open, func(s StripeCheckoutSessionResponse) bool { return s.ID == sessionID })
+	return nil
+}
+func (f *fakeStripeClient) CreateSubscriptionUpdateSession(ctx context.Context, req StripeSubscriptionUpdateRequest) (*StripePortalSessionResponse, error) {
+	f.subscriptionUpdate = req
 	return &StripePortalSessionResponse{ID: "bps_test_2", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error) {
@@ -258,11 +293,11 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 		checkoutURL:       "https://checkout.stripe.com/c/pay/cs_test_1",
 		portalURL:         "https://billing.stripe.com/p/session/bps_test_1",
 		remoteSub: &StripeSubscriptionObject{
-			ID:                "sub_test_7",
-			Customer:          "cus_test_7",
-			Status:            "active",
-			CurrentPeriodEnd:  time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(),
-			Metadata:          map[string]string{"tenant_id": "7", "plan_code": "business"},
+			ID:               "sub_test_7",
+			Customer:         "cus_test_7",
+			Status:           "active",
+			CurrentPeriodEnd: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(),
+			Metadata:         map[string]string{"tenant_id": "7", "plan_code": "business"},
 		},
 	}
 	stripeClient.remoteSub.Items.Data = []StripeSubscriptionItem{{Quantity: 4}}
@@ -352,12 +387,12 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 
 	// 6. Subscription deletion cancels after period end -> falls back to Free
 	stripeClient.remoteSub.Status = "canceled"
-	stripeClient.remoteSub.CurrentPeriodEnd = 1700000000
-	delPayload := []byte(`{"id":"evt_sub_del_1","type":"customer.subscription.deleted","data":{"object":{"id":"sub_test_7","customer":"cus_test_7","status":"canceled","current_period_end":1700000000,"metadata":{"tenant_id":"7"}}}}`)
+	delPayload := []byte(`{"id":"evt_sub_del_1","type":"customer.subscription.deleted","data":{"object":{"id":"sub_test_7","customer":"cus_test_7","status":"canceled","metadata":{"tenant_id":"7"}}}}`)
 	delSig := signStripePayloadForTest(delPayload, cfg.Billing.StripeWebhookSecret, now.Unix())
 	if err := svc.HandleStripeWebhook(ctx, delPayload, delSig); err != nil {
 		t.Fatalf("HandleStripeWebhook deletion failed: %v", err)
 	}
+	svc.nowFn = func() time.Time { return time.Date(2027, 2, 2, 0, 0, 0, 0, time.UTC) }
 	canceledSnap, err := svc.GetSubscriptionSnapshot(ctx, 7)
 	if err != nil {
 		t.Fatalf("GetSubscriptionSnapshot after delete failed: %v", err)
@@ -561,6 +596,11 @@ func TestProSubscriptionsGrantFlowsAndAutoForward(t *testing.T) {
 		{"active trial", &models.Subscription{PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &future}, PlanCodePro, true},
 		{"paid pro", &models.Subscription{PlanCode: PlanCodePro, Status: "active", CurrentPeriodEnd: &future}, PlanCodePro, true},
 		{"paid pro past_due grace", &models.Subscription{PlanCode: PlanCodePro, Status: "past_due", CurrentPeriodEnd: &future}, PlanCodePro, true},
+		{"paid pro past_due after the period", &models.Subscription{PlanCode: PlanCodePro, Status: "past_due", CurrentPeriodEnd: &past}, PlanCodeFree, false},
+		{"paid pro unpaid", &models.Subscription{PlanCode: PlanCodePro, Status: "unpaid", CurrentPeriodEnd: &future}, PlanCodePro, true},
+		{"past_due that was never paid", &models.Subscription{PlanCode: PlanCodePro, Status: "past_due"}, PlanCodeFree, false},
+		{"incomplete", &models.Subscription{PlanCode: PlanCodePro, Status: "incomplete", CurrentPeriodEnd: &future}, PlanCodeFree, false},
+		{"incomplete_expired", &models.Subscription{PlanCode: PlanCodePro, Status: "incomplete_expired", CurrentPeriodEnd: &future}, PlanCodeFree, false},
 		{"expired trial", &models.Subscription{PlanCode: PlanCodePro, Status: "trialing", TrialEndsAt: &past}, PlanCodeFree, false},
 		{"canceled after period", &models.Subscription{PlanCode: PlanCodePro, Status: "canceled", CurrentPeriodEnd: &past}, PlanCodeFree, false},
 		{"free", &models.Subscription{PlanCode: PlanCodeFree, Status: "free"}, PlanCodeFree, false},

@@ -115,7 +115,7 @@ try {
           await upgrade(id);
           await dialog.getByText(copy.accessBusiness, { exact: true }).waitFor();
           assert.equal(await dialog.getByText(copy.billingSelectPro, { exact: true }).count(), 0);
-          await dialog.getByText(copy.billingSelectBusiness, { exact: true }).waitFor();
+          await dialog.getByRole('button', { name: copy.upgradePay }).waitFor();
           await capture(id);
           await page.keyboard.press('Escape');
           await dialog.waitFor({ state: 'hidden' });

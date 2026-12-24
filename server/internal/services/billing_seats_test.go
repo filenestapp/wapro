@@ -18,7 +18,9 @@ func seatBilling(t *testing.T, stripe *fakeStripeClient) (*billingService, *fake
 	t.Helper()
 	cfg := &config.Config{}
 	cfg.Billing.StripePriceProMonthly = "price_pro"
+	cfg.Billing.StripePriceProYearly = "price_pro_year"
 	cfg.Billing.StripePriceBusinessMonthly = "price_business"
+	cfg.Billing.StripePriceBusinessYearly = "price_business_year"
 	cfg.Billing.StripePortalReturnURL = "https://portal.example.test/billing"
 	repo := newFakeBillingRepo()
 	tenants := &fakeTenantRepo{tenants: map[uint]*models.Tenant{7: {BaseModel: models.BaseModel{ID: 7}, StripeCustomerID: "cus_7", IsActive: true}}}
@@ -73,10 +75,10 @@ func TestChangingTheSeatsOfABusinessPlan(t *testing.T) {
 	stripe := &fakeStripeClient{portalURL: "https://confirm.example.test", remoteSub: remoteSeats("price_business", 4)}
 	s, repo := seatBilling(t, stripe)
 	change := func(seats int) error {
-		stripe.seatUpdate = StripeSeatUpdateRequest{}
+		stripe.subscriptionUpdate = StripeSubscriptionUpdateRequest{}
 		link, err := s.CreateSeatChangeSession(ctx, 7, seats, "")
-		if (err == nil) != (link == stripe.portalURL) || (err != nil && stripe.seatUpdate.Quantity != 0) {
-			t.Fatalf("%d seats: %q %v %+v", seats, link, err, stripe.seatUpdate)
+		if (err == nil) != (link == stripe.portalURL) || (err != nil && stripe.subscriptionUpdate.Quantity != 0) {
+			t.Fatalf("%d seats: %q %v %+v", seats, link, err, stripe.subscriptionUpdate)
 		}
 		return err
 	}
@@ -87,9 +89,9 @@ func TestChangingTheSeatsOfABusinessPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, seats := range []int{MaxBusinessSeats, 10, 3} {
-		want := StripeSeatUpdateRequest{CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", Quantity: seats, ReturnURL: "https://portal.example.test/billing"}
-		if err := change(seats); err != nil || stripe.seatUpdate != want {
-			t.Fatalf("%v %+v", err, stripe.seatUpdate)
+		want := StripeSubscriptionUpdateRequest{CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", Quantity: seats, ReturnURL: "https://portal.example.test/billing"}
+		if err := change(seats); err != nil || stripe.subscriptionUpdate != want {
+			t.Fatalf("%v %+v", err, stripe.subscriptionUpdate)
 		}
 	}
 	if repo.subsByTenant[7].SeatLimit != 4 {
@@ -100,6 +102,16 @@ func TestChangingTheSeatsOfABusinessPlan(t *testing.T) {
 			t.Fatalf("%d seats: %v", seats, err)
 		}
 	}
+	stripe.remoteSub.Status = "past_due"
+	if err := change(6); !errors.Is(err, ErrPaymentDue) {
+		t.Fatalf("with an unpaid invoice: %v", err)
+	}
+	stripe.remoteSub.Status = "active"
+	stripe.remoteSub.LatestInvoice = &StripeInvoice{Status: "open"}
+	if err := change(6); !errors.Is(err, ErrPaymentDue) {
+		t.Fatalf("after a declined change: %v", err)
+	}
+	stripe.remoteSub.LatestInvoice = nil
 	stripe.remoteSub.Schedule = "sub_sched_7"
 	if err := change(6); !errors.Is(err, ErrSeatChangeScheduled) {
 		t.Fatalf("with a scheduled change: %v", err)
@@ -136,7 +148,10 @@ func TestStripeSeatRequests(t *testing.T) {
 	var form url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"id":"sub_7","schedule":null,"items":{"data":[{"id":"si_7","quantity":4,"price":{"id":"price_business"}}]}}`))
+			if r.URL.Query().Get("expand[]") != "latest_invoice" {
+				t.Errorf("read without the invoice: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"id":"sub_7","status":"active","latest_invoice":{"id":"in_7","status":"open"},"schedule":null,"items":{"data":[{"id":"si_7","quantity":4,"price":{"id":"price_business"}}]}}`))
 			return
 		}
 		if err := r.ParseForm(); err != nil || r.URL.Path != "/v1/billing_portal/sessions" {
@@ -148,10 +163,10 @@ func TestStripeSeatRequests(t *testing.T) {
 	defer server.Close()
 	client := NewHTTPStripeClient("sk_test_local", server.URL)
 	sub, err := client.GetSubscription(context.Background(), "sub_7")
-	if err != nil || sub.Schedule != "" || len(sub.Items.Data) != 1 || sub.Items.Data[0].ID != "si_7" {
+	if err != nil || sub.Schedule != "" || len(sub.Items.Data) != 1 || sub.Items.Data[0].ID != "si_7" || sub.paid() {
 		t.Fatalf("%v %+v", err, sub)
 	}
-	session, err := client.CreateSeatUpdateSession(context.Background(), StripeSeatUpdateRequest{
+	session, err := client.CreateSubscriptionUpdateSession(context.Background(), StripeSubscriptionUpdateRequest{
 		CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", Quantity: 5, ReturnURL: "https://portal.example.test"})
 	if err != nil || session.URL != "https://confirm.example.test" {
 		t.Fatalf("%v %+v", err, session)
@@ -168,6 +183,16 @@ func TestStripeSeatRequests(t *testing.T) {
 	}
 	if len(form) != 6 {
 		t.Errorf("unexpected fields: %v", form)
+	}
+
+	if _, err := client.CreateSubscriptionUpdateSession(context.Background(), StripeSubscriptionUpdateRequest{
+		CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", PriceID: "price_business", Quantity: 3, CompletedURL: "https://done.example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if form.Get("flow_data[subscription_update_confirm][items][0][price]") != "price_business" ||
+		form.Get("flow_data[after_completion][type]") != "redirect" ||
+		form.Get("flow_data[after_completion][redirect][return_url]") != "https://done.example.test" {
+		t.Errorf("plan change: %v", form)
 	}
 }
 

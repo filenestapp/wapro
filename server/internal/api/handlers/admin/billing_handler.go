@@ -102,12 +102,27 @@ func (h *AdminBillingHandler) GetSubscription(c *gin.Context) {
 	response.Success(c, snapshot)
 }
 
+// payingTenantID returns the workspace whose plan the administrator may change. The Stripe pages can
+// charge the saved card of the workspace, so nobody opens them for another one.
+func payingTenantID(c *gin.Context) (uint, bool) {
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return 0, false
+	}
+	admin, _ := middleware.GetAdminUser(c)
+	if middleware.IsAdminSuperAdmin(admin) && (admin.TenantID == nil || *admin.TenantID != tenantID) {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Only an administrator of the workspace can change its plan")
+		return 0, false
+	}
+	return tenantID, true
+}
+
 func (h *AdminBillingHandler) CreateCheckoutSession(c *gin.Context) {
 	if h.billingService == nil {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
 		return
 	}
-	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	tenantID, ok := payingTenantID(c)
 	if !ok {
 		return
 	}
@@ -123,8 +138,15 @@ func (h *AdminBillingHandler) CreateCheckoutSession(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrStripeNotConfigured):
 			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
-		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount):
+		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount),
+			errors.Is(err, services.ErrPlanUnchanged), errors.Is(err, services.ErrYearlyPlanOnly):
 			response.BadRequestError(c, err.Error())
+		case errors.Is(err, services.ErrSeatChangeScheduled):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
+				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		case errors.Is(err, services.ErrPaymentDue):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
+				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})
 		default:
 			response.InternalServerError(c, "Failed to create checkout session", err)
 		}
@@ -138,7 +160,7 @@ func (h *AdminBillingHandler) CreatePortalSession(c *gin.Context) {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
 		return
 	}
-	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	tenantID, ok := payingTenantID(c)
 	if !ok {
 		return
 	}
@@ -169,7 +191,7 @@ func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
 		return
 	}
-	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	tenantID, ok := payingTenantID(c)
 	if !ok {
 		return
 	}
@@ -196,6 +218,9 @@ func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
 		case errors.Is(err, services.ErrSeatChangeScheduled):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
 				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		case errors.Is(err, services.ErrPaymentDue):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
+				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})
 		default:
 			response.InternalServerError(c, "Failed to open the seat confirmation page", err)
 		}

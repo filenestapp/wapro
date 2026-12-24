@@ -80,6 +80,9 @@ export interface SubscriptionSnapshot {
   currentPeriodEnd?: string | null;
   cancelAtPeriodEnd: boolean;
   hasStripeCustomer: boolean;
+  /** False for a customer who opened a checkout without paying, or whose subscription ended. */
+  hasStripeSubscription: boolean;
+  hasOpenInvoice: boolean;
   features: Record<string, boolean>;
 }
 

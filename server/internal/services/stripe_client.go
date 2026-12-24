@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,23 +19,38 @@ import (
 
 const stripeAPIVersion = "2024-06-20"
 
+// Since this version a declined payment on a checkout page leaves no incomplete subscription:
+// https://docs.stripe.com/changelog/basil/2025-03-31/checkout-legacy-subscription-upgrade
+const stripeCheckoutAPIVersion = "2025-03-31.basil"
+
 // StripeClient abstracts Stripe HTTP Billing operations for testability.
 type StripeClient interface {
 	IsConfigured() bool
 	CreateCustomer(ctx context.Context, email, name string, tenantID uint) (string, error)
 	CreateCheckoutSession(ctx context.Context, req StripeCheckoutSessionRequest) (*StripeCheckoutSessionResponse, error)
 	CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error)
-	// CreateSeatUpdateSession opens the Stripe page where the customer confirms a new quantity.
-	CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error)
+	// CreateSubscriptionUpdateSession opens the Stripe page where the customer confirms a new
+	// price or quantity.
+	CreateSubscriptionUpdateSession(ctx context.Context, req StripeSubscriptionUpdateRequest) (*StripePortalSessionResponse, error)
 	GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error)
+	// ListSubscriptions returns the subscriptions of a customer that started and have not ended.
+	ListSubscriptions(ctx context.Context, customerID string) ([]StripeSubscriptionObject, error)
+	// ListOpenCheckoutSessions returns the subscription checkouts that the customer can still pay.
+	ListOpenCheckoutSessions(ctx context.Context, customerID string) ([]StripeCheckoutSessionResponse, error)
+	// ExpireCheckoutSession fails when the checkout is not open any more.
+	ExpireCheckoutSession(ctx context.Context, sessionID string) error
 }
 
-type StripeSeatUpdateRequest struct {
+type StripeSubscriptionUpdateRequest struct {
 	CustomerID     string
 	SubscriptionID string
 	ItemID         string
-	Quantity       int
-	ReturnURL      string
+	// PriceID is empty when only the quantity changes.
+	PriceID   string
+	Quantity  int
+	ReturnURL string
+	// CompletedURL opens after the confirmation. Without it Stripe shows its own page.
+	CompletedURL string
 }
 
 type StripeCheckoutSessionRequest struct {
@@ -49,8 +65,10 @@ type StripeCheckoutSessionRequest struct {
 }
 
 type StripeCheckoutSessionResponse struct {
-	ID  string `json:"id"`
-	URL string `json:"url"`
+	ID      string `json:"id"`
+	URL     string `json:"url"`
+	Mode    string `json:"mode"`
+	Created int64  `json:"created"`
 }
 
 type StripePortalSessionResponse struct {
@@ -59,19 +77,82 @@ type StripePortalSessionResponse struct {
 }
 
 type StripeSubscriptionObject struct {
-	ID                string            `json:"id"`
-	Customer          string            `json:"customer"`
-	Status            string            `json:"status"`
-	CurrentPeriodStart int64            `json:"current_period_start"`
-	CurrentPeriodEnd  int64             `json:"current_period_end"`
-	TrialEnd          *int64            `json:"trial_end"`
-	CancelAtPeriodEnd bool              `json:"cancel_at_period_end"`
-	Metadata          map[string]string `json:"metadata"`
+	ID                 string            `json:"id"`
+	Customer           string            `json:"customer"`
+	Status             string            `json:"status"`
+	CurrentPeriodStart int64             `json:"current_period_start"`
+	CurrentPeriodEnd   int64             `json:"current_period_end"`
+	TrialEnd           *int64            `json:"trial_end"`
+	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
+	Created            int64             `json:"created"`
+	Metadata           map[string]string `json:"metadata"`
 	// Schedule is the ID of the schedule that holds a change for the end of the billing period.
 	Schedule string `json:"schedule"`
-	Items    struct {
+	// LatestInvoice is nil for a subscription that was never charged.
+	LatestInvoice *StripeInvoice `json:"latest_invoice"`
+	Items         struct {
 		Data []StripeSubscriptionItem `json:"data"`
 	} `json:"items"`
+}
+
+// StripeInvoice has no status when Stripe sent only the ID of the invoice, as events do.
+type StripeInvoice struct {
+	Status        string              `json:"status"`
+	PaymentIntent StripePaymentIntent `json:"payment_intent"`
+}
+
+// StripePaymentIntent has no status unless the request expands it.
+type StripePaymentIntent struct {
+	Status string `json:"status"`
+}
+
+func (p *StripePaymentIntent) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		*p = StripePaymentIntent{}
+		return nil
+	}
+	type plain StripePaymentIntent
+	return json.Unmarshal(data, (*plain)(p))
+}
+
+func (i *StripeInvoice) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		*i = StripeInvoice{}
+		return nil
+	}
+	type plain StripeInvoice
+	return json.Unmarshal(data, (*plain)(i))
+}
+
+// paid tells that the customer has paid for the items and the period of the subscription. Stripe
+// changes both before the payment, and keeps the change when the payment fails:
+// https://docs.stripe.com/billing/subscriptions/pending-updates
+func (s *StripeSubscriptionObject) paid() bool {
+	return (s.Status == "active" || s.Status == "trialing") &&
+		(s.LatestInvoice == nil || s.LatestInvoice.Status == "paid")
+}
+
+// neverPaid tells that the first payment of the subscription did not succeed.
+func (s *StripeSubscriptionObject) neverPaid() bool {
+	return s.Status == "incomplete" || s.Status == "incomplete_expired"
+}
+
+// givenUp tells that the latest invoice will not be collected. Stripe then calls the subscription
+// active again, although nobody paid.
+func (s *StripeSubscriptionObject) givenUp() bool {
+	return s.Status == "active" && s.LatestInvoice != nil && s.LatestInvoice.Status == "uncollectible"
+}
+
+// firstPaymentRunning tells that the first payment of the subscription can still succeed without the
+// customer. After a declined card it is not running, so the customer can start again.
+func (s *StripeSubscriptionObject) firstPaymentRunning() bool {
+	return s.Status == "incomplete" && s.LatestInvoice != nil && s.LatestInvoice.Status == "open" &&
+		s.LatestInvoice.PaymentIntent.Status == "processing"
+}
+
+// paymentDue tells that the customer has to pay an invoice before the subscription can change.
+func (s *StripeSubscriptionObject) paymentDue() bool {
+	return s.Status != "active" && s.Status != "trialing" || s.givenUp() || s.LatestInvoice != nil && s.LatestInvoice.Status == "open"
 }
 
 type StripeSubscriptionItem struct {
@@ -86,6 +167,16 @@ type StripeSubscriptionItem struct {
 			Interval string `json:"interval"`
 		} `json:"recurring"`
 	} `json:"price"`
+}
+
+// StripeError is an error that Stripe answered.
+type StripeError struct {
+	Status        int
+	Code, Message string
+}
+
+func (e *StripeError) Error() string {
+	return fmt.Sprintf("stripe error (%d): %s", e.Status, e.Message)
 }
 
 type HTTPStripeClient struct {
@@ -128,8 +219,32 @@ func (c *HTTPStripeClient) CreateCustomer(ctx context.Context, email, name strin
 	var resp struct {
 		ID string `json:"id"`
 	}
-	if err := c.doFormRequest(ctx, http.MethodPost, "/v1/customers", form, &resp); err != nil {
-		return "", err
+	// Two first checkouts at the same time must get the same customer, so both use the same keys.
+	sum := sha256.Sum256([]byte(form.Encode()))
+	key := "customer-" + hex.EncodeToString(sum[:])
+	for attempt, failures := 0, 0; ; attempt++ {
+		err := c.do(ctx, http.MethodPost, "/v1/customers", form, map[string]string{"Idempotency-Key": fmt.Sprintf("%s-%d", key, failures)}, &resp)
+		if err == nil {
+			break
+		}
+		var stripeErr *StripeError
+		if attempt == 5 || !errors.As(err, &stripeErr) {
+			return "", err
+		}
+		switch {
+		case stripeErr.Status >= 500:
+			// Stripe repeats a stored server error for this key.
+			failures++
+		case stripeErr.Code == "idempotency_key_in_use":
+			// The other request is still running. Its answer comes back once it is done.
+		default:
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 	if resp.ID == "" {
 		return "", errors.New("stripe returned empty customer id")
@@ -166,7 +281,7 @@ func (c *HTTPStripeClient) CreateCheckoutSession(ctx context.Context, req Stripe
 	}
 
 	var resp StripeCheckoutSessionResponse
-	if err := c.doFormRequest(ctx, http.MethodPost, "/v1/checkout/sessions", form, &resp); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/checkout/sessions", form, map[string]string{"Stripe-Version": stripeCheckoutAPIVersion}, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -189,7 +304,7 @@ func (c *HTTPStripeClient) CreateBillingPortalSession(ctx context.Context, custo
 	return &resp, nil
 }
 
-func (c *HTTPStripeClient) CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error) {
+func (c *HTTPStripeClient) CreateSubscriptionUpdateSession(ctx context.Context, req StripeSubscriptionUpdateRequest) (*StripePortalSessionResponse, error) {
 	if !c.IsConfigured() {
 		return nil, ErrStripeNotConfigured
 	}
@@ -203,6 +318,13 @@ func (c *HTTPStripeClient) CreateSeatUpdateSession(ctx context.Context, req Stri
 	form.Set(flow+"[subscription]", req.SubscriptionID)
 	form.Set(flow+"[items][0][id]", req.ItemID)
 	form.Set(flow+"[items][0][quantity]", strconv.Itoa(req.Quantity))
+	if req.PriceID != "" {
+		form.Set(flow+"[items][0][price]", req.PriceID)
+	}
+	if req.CompletedURL != "" {
+		form.Set("flow_data[after_completion][type]", "redirect")
+		form.Set("flow_data[after_completion][redirect][return_url]", req.CompletedURL)
+	}
 
 	var resp StripePortalSessionResponse
 	if err := c.doFormRequest(ctx, http.MethodPost, "/v1/billing_portal/sessions", form, &resp); err != nil {
@@ -216,13 +338,56 @@ func (c *HTTPStripeClient) GetSubscription(ctx context.Context, subscriptionID s
 		return nil, ErrStripeNotConfigured
 	}
 	var resp StripeSubscriptionObject
-	if err := c.doFormRequest(ctx, http.MethodGet, "/v1/subscriptions/"+url.PathEscape(subscriptionID), nil, &resp); err != nil {
+	if err := c.doFormRequest(ctx, http.MethodGet, "/v1/subscriptions/"+url.PathEscape(subscriptionID)+"?"+url.Values{"expand[]": {"latest_invoice"}}.Encode(), nil, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
+func (c *HTTPStripeClient) ListSubscriptions(ctx context.Context, customerID string) ([]StripeSubscriptionObject, error) {
+	if !c.IsConfigured() {
+		return nil, ErrStripeNotConfigured
+	}
+	var resp struct {
+		Data []StripeSubscriptionObject `json:"data"`
+	}
+	query := url.Values{"customer": {customerID}, "limit": {"100"}, "expand[]": {"data.latest_invoice.payment_intent"}}
+	if err := c.doFormRequest(ctx, http.MethodGet, "/v1/subscriptions?"+query.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(resp.Data, func(sub StripeSubscriptionObject) bool {
+		return sub.Status == "canceled" || sub.neverPaid() && !sub.firstPaymentRunning()
+	}), nil
+}
+
+func (c *HTTPStripeClient) ListOpenCheckoutSessions(ctx context.Context, customerID string) ([]StripeCheckoutSessionResponse, error) {
+	if !c.IsConfigured() {
+		return nil, ErrStripeNotConfigured
+	}
+	var resp struct {
+		Data []StripeCheckoutSessionResponse `json:"data"`
+	}
+	query := url.Values{"customer": {customerID}, "status": {"open"}, "limit": {"100"}}
+	if err := c.doFormRequest(ctx, http.MethodGet, "/v1/checkout/sessions?"+query.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(resp.Data, func(session StripeCheckoutSessionResponse) bool {
+		return session.Mode != "subscription"
+	}), nil
+}
+
+func (c *HTTPStripeClient) ExpireCheckoutSession(ctx context.Context, sessionID string) error {
+	if !c.IsConfigured() {
+		return ErrStripeNotConfigured
+	}
+	return c.doFormRequest(ctx, http.MethodPost, "/v1/checkout/sessions/"+url.PathEscape(sessionID)+"/expire", url.Values{}, nil)
+}
+
 func (c *HTTPStripeClient) doFormRequest(ctx context.Context, method, path string, form url.Values, out interface{}) error {
+	return c.do(ctx, method, path, form, nil, out)
+}
+
+func (c *HTTPStripeClient) do(ctx context.Context, method, path string, form url.Values, headers map[string]string, out interface{}) error {
 	var bodyReader io.Reader
 	if form != nil && method != http.MethodGet {
 		bodyReader = strings.NewReader(form.Encode())
@@ -236,6 +401,10 @@ func (c *HTTPStripeClient) doFormRequest(ctx context.Context, method, path strin
 	req.Header.Set("Stripe-Version", stripeAPIVersion)
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -258,9 +427,9 @@ func (c *HTTPStripeClient) doFormRequest(ctx context.Context, method, path strin
 			} `json:"error"`
 		}
 		if json.Unmarshal(raw, &stripeErr) == nil && stripeErr.Error.Message != "" {
-			return fmt.Errorf("stripe error (%d): %s", resp.StatusCode, stripeErr.Error.Message)
+			return &StripeError{Status: resp.StatusCode, Code: stripeErr.Error.Code, Message: stripeErr.Error.Message}
 		}
-		return fmt.Errorf("stripe HTTP %d: %s", resp.StatusCode, string(raw))
+		return &StripeError{Status: resp.StatusCode, Message: string(raw)}
 	}
 
 	if out != nil {

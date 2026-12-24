@@ -37,6 +37,8 @@ type Subscription struct {
 	CurrentPeriodEnd     *time.Time `json:"currentPeriodEnd,omitempty"`
 	TrialEndsAt          *time.Time `json:"trialEndsAt,omitempty"`
 	CancelAtPeriodEnd    bool       `gorm:"not null;default:false" json:"cancelAtPeriodEnd"`
+	// HasOpenInvoice: the newest Stripe invoice waits for its payment, for example for more seats.
+	HasOpenInvoice bool `gorm:"not null;default:false" json:"hasOpenInvoice"`
 
 	Plan *Plan `gorm:"foreignKey:PlanID" json:"plan,omitempty"`
 }
