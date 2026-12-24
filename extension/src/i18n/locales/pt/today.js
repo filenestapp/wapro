@@ -132,6 +132,7 @@ export default {
   sf_aiSummary: "A IA analisou {count} de {total} conversas. Ela pode errar: confira a mensagem original antes de adicionar uma tarefa.",
   sf_aiMissed: "Não analisadas pela IA:",
   sf_aiNone: "A IA não encontrou nada pendente nas conversas analisadas.",
+  sf_existing: "Este cliente já tem tarefas pendentes ({count}). Confira antes de adicionar outra:",
   sf_aiLocal: "Encontrado pela verificação básica",
   sf_aiLocalHelp: "Também aparecem em Hoje, onde você pode resolvê-los.",
   sf_aiSignIn: "Entre para analisar conversas com IA.",

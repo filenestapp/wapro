@@ -132,6 +132,7 @@ export default {
   sf_aiSummary: "AI 已分析 {count} / {total} 个聊天。AI 可能出错，请核对原话后再加入待办。",
   sf_aiMissed: "AI 未分析：",
   sf_aiNone: "AI 在已分析的聊天中没有发现未处理的事项。",
+  sf_existing: "这位客户已有 {count} 条待办，添加前请先核对：",
   sf_aiLocal: "基础检查发现",
   sf_aiLocalHelp: "这些也会显示在「今天」页面，可在那里处理。",
   sf_aiSignIn: "登录后可以用 AI 分析聊天。",

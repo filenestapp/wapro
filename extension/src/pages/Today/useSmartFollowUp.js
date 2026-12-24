@@ -122,6 +122,12 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
 
   const suggestionTask = (chat, suggestion) => linkedTask(todos, { chatId: chat.chatId, id: suggestion.source.id })
 
+  /** Open to-dos of this customer, without the ones added from the suggestions on screen. */
+  function existingTodos(chat) {
+    const shown = new Set(chat.suggestions.map(s => s.source.id))
+    return todos.filter(todo => !todo.completed && todo.contactIds?.includes(chat.chatId) && !shown.has(todo.messageId))
+  }
+
   function close() {
     // After an account change no result will arrive, so the dialog closes at once.
     if (progress?.ai && account().session === scope.session) return stop()
@@ -321,7 +327,7 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
     showOldDrafts() { setNote(''); setPanel({mode:'oldDrafts'}) },
     ...queues, canContact,
     ignored, busy, progress, panel, note, close, choose, scan, edit, save,
-    analyze, addSuggestion, suggestionTask,
+    analyze, addSuggestion, suggestionTask, existingTodos,
     access: aiAccess(), batches: panel?.chats ? batchCount(panel.chats.length) : 0, batchCredits: BATCH_CREDITS,
     maxCredits: chats => batchCount(chats) * BATCH_CREDITS,
     skipAnalysis() { setPanel(({ chats: _chats, balance: _balance, ...local }) => ({ ...local, mode: 'results' })) },
