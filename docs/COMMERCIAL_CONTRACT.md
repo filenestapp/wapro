@@ -245,7 +245,7 @@ The auth errors in the table below use a string `code`. Other errors named in §
 
 #### 4.1.3 Sync Records
 
-A synced record belongs to the seat that uploads it. Call logs, AI prompts, AI reports, media and media tags of two seats of a workspace with the same ID are two records, for example both sides of a call. A campaign ID is unique in the database, so an upload from a second seat with an ID that is already used is refused. The Admin Portal lists the calls of both seats, so `DELETE /admin/call-logs/:id` needs the `userId` of the seat and answers `400` without it.
+A synced record belongs to the seat that uploads it. Templates, knowledge base entries, to-dos, custom tags, call logs, AI prompts, AI reports, media and media tags of two seats of a workspace with the same ID are two records, for example both sides of a call. A campaign ID is unique in the database, so an upload from a second seat with an ID that is already used is refused: `POST /api/user/campaigns` answers `409`, and the sync upload reports `conflict` for that campaign and stores the others. The Admin Portal lists the calls of both seats, so `DELETE /admin/call-logs/:id` needs the `userId` of the seat and answers `400` without it.
 
 ### 4.2 Billing & Stripe (`/api/billing/*`, `/api/webhooks/stripe`)
 
