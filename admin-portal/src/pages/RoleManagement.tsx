@@ -72,6 +72,7 @@ const resourceLabels: Record<string, string> = {
   call_logs: 'Call Logs',
   tenants: 'Tenants',
   tenant_public_configs: 'Tenant Public Configs',
+  billing: 'Billing',
   contacts: 'Contacts',
   knowledge: 'Knowledge',
   messages: 'Message Templates',

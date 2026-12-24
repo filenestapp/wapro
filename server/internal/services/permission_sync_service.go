@@ -282,6 +282,7 @@ func generateDisplayName(resource, action string) string {
 		"get_actions":                 "View Actions",
 		"update_actions":              "Update Actions",
 		"error_statistics":            "View Error Statistics",
+		"manage":                      "Manage",
 	}
 
 	actionTitle := actionMap[action]
@@ -332,6 +333,7 @@ func generateDescription(resource, action string) string {
 		"get_actions":                 "View %s actions",
 		"update_actions":              "Update %s actions",
 		"error_statistics":            "View %s error statistics",
+		"manage":                      "Manage %s",
 	}
 
 	template := actionMap[action]
@@ -383,6 +385,7 @@ func (s *permissionSyncService) getHardcodedPermissions() []models.AdminPermissi
 		"whatsapp_roles:list", "whatsapp_roles:get", "whatsapp_roles:create", "whatsapp_roles:update", "whatsapp_roles:delete", "whatsapp_roles:get_permissions", "whatsapp_roles:update_permissions", "whatsapp_roles:get_actions", "whatsapp_roles:update_actions",
 		"logs:list", "logs:get", "logs:error_statistics", "logs:cleanup",
 		"tenant_public_configs:get", "tenant_public_configs:update",
+		"billing:manage",
 		"desktop_updates:prepare", "desktop_updates:publish",
 	}
 

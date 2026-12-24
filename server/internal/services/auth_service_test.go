@@ -103,10 +103,6 @@ func (r *authTestRoleRepo) UpsertRoleActions(ctx context.Context, roleID uint, a
 	return nil
 }
 
-func (r *authTestRoleRepo) DeleteRoleActions(ctx context.Context, roleID uint) error {
-	return nil
-}
-
 func TestPermissionsForUserWithoutWhatsAppRoleIgnoresLegacyPermissions(t *testing.T) {
 	auth := NewAuthService(
 		&authTestUserRepo{

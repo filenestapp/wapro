@@ -57,6 +57,9 @@ interface Tenant {
   isActive: boolean;
 }
 
+// The owner's own account has no WhatsApp role and keeps all rights of the plan.
+const isAccountOwner = (user: WhatsAppUser | null) => user?.role === 'owner' && Boolean(user.email);
+
 const WhatsAppUserManagement: React.FC = () => {
   const { user: adminUser, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
   const canListTenants = isSuperAdmin && hasPermission('tenants:list');
@@ -173,6 +176,9 @@ const WhatsAppUserManagement: React.FC = () => {
   const handleCreateUser = async (values: any) => {
     try {
       const payload = { ...values, tenantId: isSuperAdmin ? values.tenantId : tenantScopeId };
+      // JSON drops undefined: say that the role was cleared. Before the roles have loaded nobody
+      // could choose one, so the server picks the default.
+      if (payload.whatsappRoleId === undefined && rolesByTenant[payload.tenantId]) payload.whatsappRoleId = null;
       await apiService.createUser(payload);
       message.success('WhatsApp user created successfully');
       setCreateModalVisible(false);
@@ -188,6 +194,12 @@ const WhatsAppUserManagement: React.FC = () => {
 
     const payload = { ...values };
     if (!payload.password) delete payload.password;
+    // JSON drops undefined: say that the role was cleared. After a move the server picks the
+    // default role of the new tenant instead.
+    if (values.whatsappRoleId === undefined && (!isSuperAdmin || values.tenantId === selectedUser.tenantId)) {
+      payload.whatsappRoleId = null;
+    }
+    if (isAccountOwner(selectedUser)) delete payload.whatsappRoleId;
     if (!isSuperAdmin) delete payload.tenantId;
 
     try {
@@ -273,7 +285,7 @@ const WhatsAppUserManagement: React.FC = () => {
       }]
       : []),
     {
-      title: 'External ID',
+      title: 'WhatsApp ID',
       dataIndex: 'externalId',
       key: 'externalId',
     },
@@ -474,10 +486,10 @@ const WhatsAppUserManagement: React.FC = () => {
           </Form.Item>
           <Form.Item
             name="externalId"
-            label="External ID"
-            rules={[{ required: true, message: 'Please enter external ID' }]}
+            label="WhatsApp number"
+            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
           >
-            <Input placeholder="Enter external ID (WhatsApp phone number)" />
+            <Input placeholder="With country code, for example +65 8000 1111" />
           </Form.Item>
           <Form.Item
             name="email"
@@ -597,10 +609,10 @@ const WhatsAppUserManagement: React.FC = () => {
           </Form.Item>
           <Form.Item
             name="externalId"
-            label="External ID"
-            rules={[{ required: true, message: 'Please enter external ID' }]}
+            label="WhatsApp number"
+            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
           >
-            <Input placeholder="Enter external ID (WhatsApp phone number)" />
+            <Input placeholder="With country code, for example +65 8000 1111" />
           </Form.Item>
           <Form.Item
             name="email"
@@ -636,6 +648,7 @@ const WhatsAppUserManagement: React.FC = () => {
           <Form.Item
             name="whatsappRoleId"
             label="WhatsApp Role"
+            hidden={isAccountOwner(selectedUser)}
             tooltip="Assign a WhatsApp role to control permissions and actions"
           >
             <Select placeholder="Select WhatsApp role" allowClear>

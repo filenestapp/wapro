@@ -7,11 +7,13 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -157,7 +159,14 @@ func (h *WhatsAppRoleHandler) DeleteRole(c *gin.Context) {
 	}
 
 	if err := h.roleService.DeleteRole(c.Request.Context(), tenant.ID, uint(roleID)); err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			response.NotFoundError(c, h.t(c, "error.notFound"))
+		case errors.Is(err, repositories.ErrDefaultRoleKept), errors.Is(err, repositories.ErrRoleInUse):
+			response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
+		default:
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
+		}
 		return
 	}
 

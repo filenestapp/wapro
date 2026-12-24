@@ -395,7 +395,8 @@ const WhatsAppRoleManagement: React.FC = () => {
             />
           </Tooltip>
           <Popconfirm
-            title="Are you sure you want to delete this WhatsApp role?"
+            title="Delete this WhatsApp role?"
+            description="Its users get the default role and sign in again."
             onConfirm={() => handleDeleteRole(record.id)}
             okText="Yes"
             cancelText="No"

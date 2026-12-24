@@ -17,6 +17,7 @@ export const permissionModules: PortalPermissionModule[] = [
   { key: 'custom_tags', label: 'Tags', description: 'Manage tenant custom tags.', actions: ['list', 'get', 'create', 'update', 'delete'] },
   { key: 'tenants', label: 'Tenants', description: 'Manage tenant workspaces.', actions: ['list', 'get', 'create', 'update', 'delete'] },
   { key: 'tenant_public_configs', label: 'Public Config', description: 'Manage tenant public configuration.', actions: ['get', 'update'] },
+  { key: 'billing', label: 'Billing', description: 'Buy a plan and open the billing portal.', actions: ['manage'] },
   { key: 'admin_users', label: 'Admin Users', description: 'Manage admin portal users.', actions: ['list', 'get', 'create', 'update', 'delete'] },
   { key: 'users', label: 'WhatsApp Users', description: 'Manage WhatsApp users.', actions: ['list', 'get', 'create', 'update', 'delete'] },
   { key: 'whatsapp_roles', label: 'WhatsApp Roles', description: 'Manage WhatsApp user role definitions.', actions: ['list', 'get', 'create', 'update', 'delete'] },

@@ -54,7 +54,7 @@ func TestAdminUserWriteGuardMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminUser{}, &models.AdminSession{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminUser{}, &models.AdminSession{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}, &models.WhatsAppRole{}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(v any) {
@@ -94,7 +94,7 @@ func TestAdminUserWriteGuardMySQL(t *testing.T) {
 		}
 	}
 	first := uuid.NewString()
-	request("POST", "/admin/users", fmt.Sprintf(`{"tenantId":%d,"externalId":"member","email":"member@example.test","password":"%s"}`, tenant.ID, first), http.StatusOK)
+	request("POST", "/admin/users", fmt.Sprintf(`{"tenantId":%d,"externalId":"6580001111","email":"member@example.test","password":"%s"}`, tenant.ID, first), http.StatusOK)
 	read := func() models.User {
 		var u models.User
 		if err := db.Where("tenant_id = ?", tenant.ID).Take(&u).Error; err != nil {
@@ -117,7 +117,7 @@ func TestAdminUserWriteGuardMySQL(t *testing.T) {
 	if updated.CredentialVersion != u.CredentialVersion+1 || updated.Email != "updated@example.test" || bcrypt.CompareHashAndPassword([]byte(updated.Password), []byte(next)) != nil {
 		t.Fatal("credential update was not atomic")
 	}
-	for _, body := range []string{`{"phone":"1000"}`, `{"externalId":"changed"}`, `{"permissions":"[]"}`} {
+	for _, body := range []string{`{"phone":"1000"}`, `{"externalId":"6580002222"}`, `{"permissions":"[]"}`} {
 		request("PUT", url, body, 200)
 		got := read()
 		if got.CredentialVersion != updated.CredentialVersion+1 {

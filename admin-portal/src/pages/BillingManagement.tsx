@@ -66,7 +66,7 @@ const BillingManagement: React.FC = () => {
   const requestedPlanCode = searchParams.get('plan');
   const requestedPlan = isPaidPlanCode(requestedPlanCode) ? requestedPlanCode : null;
   // Super admins can inspect any tenant's subscription but cannot purchase on its behalf.
-  const readOnly = isSuperAdmin;
+  const readOnly = isSuperAdmin || !hasPermission('billing:manage');
 
   const loadSubscription = useCallback(async () => {
     if (isSuperAdmin && !tenantId) {
@@ -295,7 +295,9 @@ const BillingManagement: React.FC = () => {
           />
         )}
         {readOnly && (
-          <Alert type="info" showIcon message="Read-only view. Plans are purchased by each workspace's own admins." />
+          <Alert type="info" showIcon message={isSuperAdmin
+            ? "Read-only view. Plans are purchased by each workspace's own admins."
+            : 'Your role cannot change the plan. Please contact your administrator.'} />
         )}
         {loadError && (
           <Alert

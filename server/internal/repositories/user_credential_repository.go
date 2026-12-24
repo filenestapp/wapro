@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"gorm.io/gorm"
@@ -97,9 +98,14 @@ func (r *userRepository) MoveAuthenticatedUser(ctx context.Context, expected *mo
 						return ErrDestinationFull
 					}
 				}
+				roleID, err := DefaultWhatsAppRoleID(tx, destination)
+				if err != nil {
+					return err
+				}
 				current.TenantID = destination
+				current.WhatsAppRoleID = roleID
 				current.CredentialVersion++
-				if err := tx.Model(current).Select("tenant_id", "credential_version", "updated_at").Updates(current).Error; err != nil {
+				if err := tx.Model(current).Select("tenant_id", "whats_app_role_id", "credential_version", "updated_at").Updates(current).Error; err != nil {
 					return err
 				}
 			}
@@ -111,6 +117,49 @@ func (r *userRepository) MoveAuthenticatedUser(ctx context.Context, expected *mo
 		return nil, err
 	}
 	return result, nil
+}
+
+// LockSeatWorkspaces locks the users and then the workspaces of a seat change, in the order that
+// binding uses. Call it before any other read of the transaction. user has no ID for a new seat.
+func LockSeatWorkspaces(tx *gorm.DB, user *models.User, destination uint) error {
+	return lockCredentialWorkspace(tx, user, destination)
+}
+
+// CheckSeatAvailable counts the seats under LockSeatWorkspaces and before the new seat is
+// written. limit gets the verification state of the workspace owner.
+func CheckSeatAvailable(tx *gorm.DB, tenantID uint, limit func(ownerVerified bool) (int, bool)) error {
+	owner, err := findAccountOwner(tx, tenantID)
+	if err != nil {
+		return err
+	}
+	allowed, limited := limit(owner != nil && owner.EmailVerified)
+	if !limited {
+		return nil
+	}
+	used, err := (&userRepository{db: tx}).CountBoundWhatsAppSeatsByTenant(tx.Statement.Context, tenantID)
+	if err != nil {
+		return err
+	}
+	if used >= int64(allowed) {
+		return ErrDestinationFull
+	}
+	return nil
+}
+
+// TakesWhatsAppSeat is boundSeatCondition for a user in memory.
+func TakesWhatsAppSeat(u *models.User) bool {
+	return strings.EqualFold(u.Status, "active") && u.ExternalID != "" &&
+		!strings.HasPrefix(strings.ToLower(u.ExternalID), "acct:")
+}
+
+// DefaultWhatsAppRoleID returns the default WhatsApp role of a workspace, or nil without one.
+func DefaultWhatsAppRoleID(tx *gorm.DB, tenantID uint) (*uint, error) {
+	var ids []uint
+	if err := tx.Model(&models.WhatsAppRole{}).Where("tenant_id = ? AND is_default = ?", tenantID, true).
+		Order("id").Limit(1).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return &ids[0], nil
 }
 
 // RetryCredentialWrite retries a deadlock victim once with a fresh transaction.

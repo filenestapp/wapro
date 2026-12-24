@@ -2,10 +2,20 @@ package repositories
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+)
+
+var (
+	// ErrDefaultRoleKept refuses to delete the default role: new seats would get no role, which
+	// means no restrictions.
+	ErrDefaultRoleKept = errors.New("The default WhatsApp role cannot be deleted. Make another role the default first")
+	// ErrRoleInUse refuses to delete a role whose users have no default role to fall back to.
+	ErrRoleInUse = errors.New("WhatsApp users still have this role and the workspace has no default role. Give them another role first")
 )
 
 type WhatsAppRoleRepository interface {
@@ -15,6 +25,7 @@ type WhatsAppRoleRepository interface {
 	FindDefault(ctx context.Context, tenantID uint) (*models.WhatsAppRole, error)
 	Create(ctx context.Context, role *models.WhatsAppRole) error
 	Update(ctx context.Context, role *models.WhatsAppRole) error
+	// Delete removes the role and gives its users the default role of the workspace.
 	Delete(ctx context.Context, tenantID, roleID uint) error
 
 	// Permission methods
@@ -24,7 +35,6 @@ type WhatsAppRoleRepository interface {
 	// Action methods
 	GetRoleActions(ctx context.Context, roleID uint) ([]models.WhatsAppRoleAction, error)
 	UpsertRoleActions(ctx context.Context, roleID uint, actionIDs []uint, checked []int) error
-	DeleteRoleActions(ctx context.Context, roleID uint) error
 }
 
 type whatsAppRoleRepository struct {
@@ -68,7 +78,54 @@ func (r *whatsAppRoleRepository) Update(ctx context.Context, role *models.WhatsA
 }
 
 func (r *whatsAppRoleRepository) Delete(ctx context.Context, tenantID, roleID uint) error {
-	return r.db.WithContext(ctx).Where("id = ? AND tenant_id = ?", roleID, tenantID).Delete(&models.WhatsAppRole{}).Error
+	return retryOnDeadlock(func() error {
+		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			lock := clause.Locking{Strength: "UPDATE"}
+			var roles []models.WhatsAppRole
+			if err := tx.Clauses(lock).Where("tenant_id = ?", tenantID).Order("id").Find(&roles).Error; err != nil {
+				return err
+			}
+			var role, fallback *models.WhatsAppRole
+			for i := range roles {
+				if roles[i].ID == roleID {
+					role = &roles[i]
+				} else if roles[i].IsDefault && fallback == nil {
+					fallback = &roles[i]
+				}
+			}
+			if role == nil {
+				return gorm.ErrRecordNotFound
+			}
+			if role.IsDefault {
+				return ErrDefaultRoleKept
+			}
+			var users []models.User
+			if err := tx.Clauses(lock).Where("whats_app_role_id = ?", roleID).Order("id").Find(&users).Error; err != nil {
+				return err
+			}
+			for i := range users {
+				// The owner has no role. Nobody else may lose the restrictions of a role unnoticed.
+				var next *uint
+				if !models.IsAccountOwner(&users[i]) {
+					if fallback == nil {
+						return ErrRoleInUse
+					}
+					next = &fallback.ID
+				}
+				if err := tx.Model(&models.User{}).Where("id = ?", users[i].ID).Updates(map[string]any{
+					"whats_app_role_id": next, "credential_version": gorm.Expr("credential_version + 1"),
+				}).Error; err != nil {
+					return err
+				}
+			}
+			for _, detail := range []any{&models.WhatsAppRoleAction{}, &models.WhatsAppRolePermission{}} {
+				if err := tx.Where("role_id = ?", roleID).Delete(detail).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Delete(role).Error
+		})
+	})
 }
 
 func (r *whatsAppRoleRepository) GetRolePermission(ctx context.Context, roleID uint) (*models.WhatsAppRolePermission, error) {
@@ -112,8 +169,4 @@ func (r *whatsAppRoleRepository) UpsertRoleActions(ctx context.Context, roleID u
 
 		return nil
 	})
-}
-
-func (r *whatsAppRoleRepository) DeleteRoleActions(ctx context.Context, roleID uint) error {
-	return r.db.WithContext(ctx).Where("role_id = ?", roleID).Delete(&models.WhatsAppRoleAction{}).Error
 }

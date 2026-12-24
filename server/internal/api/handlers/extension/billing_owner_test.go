@@ -1,0 +1,50 @@
+package extension
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
+
+type paymentPages struct{ services.BillingService }
+
+func (paymentPages) CreateCheckoutSession(context.Context, uint, services.CheckoutSessionRequest) (string, error) {
+	return "https://pay.example.test", nil
+}
+
+func (paymentPages) CreatePortalSession(context.Context, uint, string) (string, error) {
+	return "https://pay.example.test", nil
+}
+
+func TestOnlyTheOwnerOpensPaymentPages(t *testing.T) {
+	h := NewBillingHandler(paymentPages{}, i18n.NewManager("en"))
+	for role, status := range map[string]int{"owner": http.StatusOK, "owner without email": http.StatusForbidden, "user": http.StatusForbidden, "admin": http.StatusForbidden, "": http.StatusForbidden} {
+		email := "a@example.test"
+		userRole, noEmail := strings.CutSuffix(role, " without email")
+		if noEmail {
+			email = ""
+		}
+		engine := gin.New()
+		engine.Use(func(c *gin.Context) {
+			c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 2, Role: userRole, Email: email})
+		})
+		engine.POST("/checkout-session", h.CreateCheckoutSession)
+		engine.POST("/portal-session", h.CreatePortalSession)
+		for _, path := range []string{"/checkout-session", "/portal-session"} {
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"planCode":"pro","interval":"month"}`)))
+			if w.Code != status || (status == http.StatusForbidden) != strings.Contains(w.Body.String(), `"code":"OWNER_REQUIRED"`) {
+				t.Errorf("%s as %q: got %d %s", path, role, w.Code, w.Body.String())
+			}
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -230,6 +231,9 @@ func TestUserEditorScopedWrites(t *testing.T) {
 			expectLockedUser(mock, tc.row(), locks)
 			if tc.column == "tenant_id" {
 				expectDestinationTenant(mock)
+				// The role of the old workspace is replaced by the default role of the new one.
+				mock.ExpectQuery(regexp.QuoteMeta("SELECT `id` FROM `whatsapp_roles` WHERE tenant_id = ? AND is_default = ?")).
+					WithArgs(8, true, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(21))
 			}
 			method := http.MethodPut
 			if tc.body == "" {
@@ -241,8 +245,14 @@ func TestUserEditorScopedWrites(t *testing.T) {
 				if tc.column != "display_name" {
 					columns = "`credential_version`=credential_version + 1,"
 				}
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET "+columns+"`"+tc.column+"`=?,`updated_at`=?"+scopedUserWhere)).
-					WithArgs(tc.value, sqlmock.AnyArg(), 7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
+				args := []driver.Value{tc.value, sqlmock.AnyArg(), 7, 3}
+				role := ""
+				if tc.column == "tenant_id" {
+					role = ",`whats_app_role_id`=?"
+					args = []driver.Value{tc.value, 21, sqlmock.AnyArg(), 7, 3}
+				}
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET "+columns+"`"+tc.column+"`=?"+role+",`updated_at`=?"+scopedUserWhere)).
+					WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			mock.ExpectCommit()
 			if w := send(r, method, tc.body); w.Code != http.StatusOK {
@@ -288,7 +298,7 @@ func TestUserUpdateValidationUnderLock(t *testing.T) {
 			"SELECT * FROM `tenants` WHERE id = ?", sqlmock.NewRows([]string{"id"}), http.StatusBadRequest},
 		{"duplicate email", `{"email":"new@wapro.test"}`, workspace,
 			"SELECT * FROM `users` WHERE email = ? AND tenant_id = ? AND id != ?", sqlmock.NewRows([]string{"id"}).AddRow(8), http.StatusConflict},
-		{"duplicate external ID", `{"externalId":"acct:other"}`, workspace,
+		{"duplicate external ID", `{"externalId":"6580001111"}`, workspace,
 			"SELECT * FROM `users` WHERE external_id = ? AND tenant_id = ? AND id != ?", sqlmock.NewRows([]string{"id"}).AddRow(8), http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
