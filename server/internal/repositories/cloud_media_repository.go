@@ -238,9 +238,13 @@ func (r *cloudMediaRepository) Delete(ctx context.Context, media *models.CloudMe
 			return err
 		}
 		// Nothing to release if the file was not uploaded by this workspace.
-		return tx.Model(&models.FileUpload{}).
-			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url).
-			Update("released_at", time.Now()).Error
+		file := tx.Model(&models.FileUpload{}).
+			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url)
+		if since != nil {
+			// A colleague can have uploaded it after the deletion and not saved the entry yet.
+			file = file.Where("NOT EXISTS (SELECT 1 FROM file_upload_users WHERE file_upload_id = file_uploads.id AND uploaded_at > ?)", *since)
+		}
+		return file.Update("released_at", time.Now()).Error
 	})
 }
 

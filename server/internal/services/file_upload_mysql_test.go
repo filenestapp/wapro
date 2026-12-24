@@ -904,6 +904,39 @@ func TestAnEntryComesBackAfterAColleagueDeletedTheFileMySQL(t *testing.T) {
 	f.clean(1)
 }
 
+// Another device deletes an entry that is deleted already.
+func TestARepeatedDeletionTakesBackTheUploadBeforeItMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	device, colleague := m[0], m[1]
+	patch := func(want int) {
+		t.Helper()
+		if status, _ := device.send("PATCH", "/user/media/a", "application/json", strings.NewReader(`{"name":"late"}`)); status != want {
+			t.Errorf("got %d, want %d", status, want)
+		}
+	}
+	device.json("POST", "/user/media", mediaEntry("a", device.url("same"))+"}")
+	device.json("DELETE", "/user/media/a?deletedAgoMs=0", "")
+	device.url("same") // and the entry is not saved yet
+	device.json("DELETE", "/user/media/a?deletedAgoMs=0", "")
+	device.wantUsed(0)
+	patch(404)
+
+	// A deletion that was made before the upload does not.
+	device.url("same")
+	device.json("DELETE", "/user/media/a?deletedAgoMs=60000", "")
+	device.wantUsed(4)
+	patch(200)
+
+	device.json("DELETE", "/user/media/a?deletedAgoMs=0", "")
+	if err := f.db.Exec("UPDATE file_upload_users SET uploaded_at = ?", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	colleague.url("same")
+	device.json("DELETE", "/user/media/a?deletedAgoMs=60000", "") // sent again, because the answer was lost
+	device.wantUsed(4)
+}
+
 // An upload before the last deletion of the file does not count for any entry of the user.
 func TestAnUploadBeforeTheLastDeletionBringsNothingBackMySQL(t *testing.T) {
 	f := newStorageFixture(t)
@@ -970,7 +1003,12 @@ func TestAnUploadThatEndsAfterADeletionKeepsTheFileMySQL(t *testing.T) {
 	}
 	m[0].json("DELETE", "/user/media/a", "")
 	m[0].wantUsed(0)
-	if err := repo.MarkStored(ctx, &file, m[1].id); err != nil {
+	var full *repositories.StorageLimitError
+	if err := repo.MarkStored(ctx, &file, m[1].id, 3); !errors.As(err, &full) {
+		t.Errorf("without room: %v", err)
+	}
+	m[0].wantUsed(0)
+	if err := repo.MarkStored(ctx, &file, m[1].id, 4); err != nil {
 		t.Fatal(err)
 	}
 	m[1].wantUsed(4)

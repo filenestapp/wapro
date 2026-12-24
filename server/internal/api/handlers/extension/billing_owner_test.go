@@ -75,7 +75,7 @@ func TestCheckoutErrors(t *testing.T) {
 		engine.Use(func(c *gin.Context) {
 			c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 2, Role: "owner", Email: "a@example.test"})
 		})
-		engine.POST("/", NewBillingHandler(refusedCheckout{err: test.err}, i18n.NewManager("en")).CreateCheckoutSession)
+		engine.POST("/", NewBillingHandler(refusedCheckout{err: test.err}, nil, i18n.NewManager("en")).CreateCheckoutSession)
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"planCode":"business"}`)))
 		if w.Code != test.status || !strings.Contains(w.Body.String(), test.contains) || strings.Contains(w.Body.String(), "private detail") {

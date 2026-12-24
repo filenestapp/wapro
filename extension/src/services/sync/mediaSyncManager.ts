@@ -212,7 +212,7 @@ class MediaSyncManager {
       const changed = media.filter(item => {
         if (!item.updatedAt) return true;
         if (!lastSync) return true;
-        return item.updatedAt > lastSync;
+        return item.updatedAt >= lastSync;
       });
       // The queue sends only what changed here. The whole entry could replace what another device changed meanwhile.
       const waits = await Promise.all(changed.map(({ id }) => changeWaits('media', String(id))));

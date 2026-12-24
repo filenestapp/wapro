@@ -70,6 +70,10 @@ const sameOwner = (a: Change, b: Change) => recordType(a.entityType) === recordT
 const sameRecord = (a: Change, b: Change) => sameOwner(a, b) && !isWide(a) && !isWide(b) && a.entityId === b.entityId;
 const mustKeepOrder = (a: Change, b: Change) => sameRecord(a, b) || (sameOwner(a, b) && (isWide(a) || isWide(b)));
 
+/** What the user can change of a file in the media library. */
+const MEDIA_FIELDS = ['name', 'tags', 'description', 'thumbnailUrl'] as const;
+type MediaField = typeof MEDIA_FIELDS[number];
+
 /** The later one of these replaces the one before it. */
 const REPLACED = ['set', 'toggle', 'incrementUsageCount', 'incrementUsage', 'sync'];
 function joined(older: QueueItem, newer: Change, payload: any): any {
@@ -172,26 +176,34 @@ class SyncQueueManager {
   /** After a deletion the older changes of the record are not needed any more. */
   async dropOlder(deletion: Change & { id?: string }): Promise<void> {
     const older = this.queue.filter(item => item.id !== deletion.id && item !== this.sending && sameRecord(item, deletion));
+    const waiting = this.queue.find(item => item.id === deletion.id);
+    if (waiting?.entityType === 'media' && older.length) {
+      // Needed if the file is added again before the deletion is sent.
+      const changed = older.filter(({ operationType }) => operationType === 'update').flatMap(({ payload }) =>
+        MEDIA_FIELDS.filter(field => payload?.payload?.[field] !== undefined));
+      waiting.payload = { ...waiting.payload, unsent: [...new Set(changed)] };
+      await this.saveState(waiting);
+    }
     for (const item of older) await this.remove(item);
     if (older.length) this.announce();
   }
 
   /**
    * The user added a deleted file again. Its waiting deletion would delete the new entry too, as both list the same
-   * file. Returns the deleted entry, which is on this device again.
+   * file. Returns the deleted entry, which is on this device again, and which of its changes were never sent.
    */
-  async takeBackMediaDeletion({ url, checksum }: Partial<DbMedia>): Promise<DbMedia | undefined> {
+  async takeBackMediaDeletion({ url, checksum }: Partial<DbMedia>): Promise<{ entry: DbMedia; unsent: MediaField[] } | undefined> {
     await this.load();
     const isSameFile = (entry?: DbMedia) => !!entry && ((!!url && entry.url === url) || (!!checksum && entry.checksum === checksum));
     const deletions = this.queue.filter(item => item !== this.sending && item.operationType === 'delete' &&
       item.entityType === 'media' && isSameFile(item.payload?.entry) && mayBeSentNow(item));
     if (!deletions.length) return undefined;
-    const { entry } = deletions[0].payload;
+    const { entry, unsent = [] } = deletions[0].payload;
     // First here, so that it is not lost if the browser closes in between.
     await deletions[0].database.media.put(entry);
     for (const item of deletions) await this.remove(item);
     this.announce();
-    return entry;
+    return { entry, unsent };
   }
 
   private async resume(items: QueueItem[]): Promise<void> {

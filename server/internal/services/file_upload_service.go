@@ -119,7 +119,7 @@ func (s *fileUploadService) UploadFile(ctx context.Context, user *models.User, f
 		log.Printf("Failed to store a file: %s", s3ErrorText(err))
 		return nil, fmt.Errorf("failed to upload file to storage: %w", err)
 	}
-	if err := s.repo.MarkStored(ctx, upload, user.ID); err != nil {
+	if err := s.repo.MarkStored(ctx, upload, user.ID, limitBytes); err != nil {
 		return nil, fmt.Errorf("failed to update file upload record: %w", err)
 	}
 	return upload, nil

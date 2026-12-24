@@ -55,9 +55,9 @@ const answer = (path: string, method: string, body: any) => {
   if (method === 'POST') { save(body.id, body); return { data: body }; }
   if (!entries.has(id)) throw new APIError('Not found', 404, 404, null, false);
   if (method === 'PATCH') {
-    // As the server: null, and empty text except in the description, mean unchanged. A change without a time is made now.
-    const given = Object.fromEntries(Object.entries(body).filter(([field, value]) => value !== null && (value !== '' || field === 'description')));
-    save(id, { updatedAt: new Date(), ...(body.version && { usedCount: 0 }), ...given });
+    // As the server: null means unchanged, and so does empty text, except in these two. A change without a time is made now.
+    const given = Object.fromEntries(Object.entries(body).filter(([field, value]) => value !== null && (value !== '' || ['description', 'thumbnailUrl'].includes(field))));
+    save(id, { updatedAt: new Date(serverTime), ...(body.version && { usedCount: 0 }), ...given });
     return { data: body };
   }
   if (method === 'DELETE') { if (!entries.get(id).deleted) remove(id, new URLSearchParams(query).get('deletedAgoMs')); return {}; }
@@ -69,15 +69,17 @@ const on = async (device: 'A' | 'B') => {
   await vi.waitFor(() => expect((syncQueue as any).processing).toBeFalsy());
   await initializeDatabase(device === 'A' ? '15550000101@c.us' : '15550000102@c.us', { skipDefaults: true });
 };
+/** For the server and the devices. */
+const pass = (ms: number) => { serverTime += ms; vi.setSystemTime(Date.now() + ms); };
 const sync = async () => {
-  serverTime += 10 * 60_000;
+  pass(10 * 60_000);
   expect((await mediaSyncManager.performSync()).status).toBe('succeeded');
 };
 const names = async () => (await db.media.toArray()).map(({ name }) => name).sort();
 /** Uploads a file, as the media library or the sync of a chat does. */
 const upload = (content: string, id: string, name = content) => {
   files.set(`https://files/${content}`, serverTime);
-  serverTime += 1000;
+  pass(1000);
   return storeMediaInLibrary({
     id, name, originalName: name, type: 'image', size: 4, url: `https://files/${content}`, mimeType: 'image/png', localPath: '',
     tags: [], description: '', usedCount: 0, createdAt: new Date(), updatedAt: new Date(), version: 1, checksum: content,
@@ -87,6 +89,7 @@ const upload = (content: string, id: string, name = content) => {
 beforeEach(async () => {
   entries = new Map(); files = new Map(); userId = 1; requests = []; offline = false;
   serverTime = Date.parse('2026-06-01T00:00:00Z');
+  vi.useFakeTimers({ toFake: ['Date'], now: serverTime });
   const state = authService.getState();
   vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId, isOnline: true, userAuth: { tenant: { id: 10 } } }) as any);
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
@@ -185,14 +188,40 @@ it('a new name is kept when the file is deleted and added again before anything 
   await mediaService.update('m1', { name: 'renamed', tags: ['t'], description: 'text' });
   await mediaService.delete('m1');
   offline = false;
+  Object.assign(syncQueue as any, { queue: [], loaded: new WeakSet() }); // the browser was closed in between
   await upload('photo', 'again');
   await syncQueue.processQueue();
   expect(entries.get('m1')).toMatchObject({ name: 'renamed', tags: ['t'], description: 'text' });
   expect(await names()).toEqual(['renamed']);
 });
 
+it('a file that is added again before its deletion was sent keeps what the other device changed', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await on('A');
+  offline = true;
+  await mediaService.update('m1', { description: 'mine' });
+  await mediaService.delete('m1');
+  await on('B');
+  offline = false;
+  pass(60_000);
+  await mediaService.update('m1', { name: 'better name', tags: ['t'], description: 'theirs' });
+  await on('A');
+  pass(60_000);
+  await upload('photo', 'again');
+  await syncQueue.processQueue();
+  await sync();
+  const both = { name: 'better name', tags: ['t'], description: 'mine' };
+  expect(entries.get('m1')).toMatchObject(both);
+  expect(await db.media.get('m1')).toMatchObject(both);
+  await on('B');
+  await sync();
+  expect(await db.media.get('m1')).toMatchObject(both);
+});
+
 it('a late deletion does not remove what the other device uploaded after it', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
   await upload('photo', 'm1');
   await sync();
   await on('B');
@@ -202,12 +231,10 @@ it('a late deletion does not remove what the other device uploaded after it', as
   await mediaService.delete('m1');
   offline = false;
   await on('B');
-  vi.setSystemTime(Date.now() + 5 * 60_000);
-  serverTime += 5 * 60_000;
+  pass(5 * 60_000);
   await upload('photo', 'again');
   await on('A');
-  vi.setSystemTime(Date.now() + 5 * 60_000);
-  serverTime += 5 * 60_000;
+  pass(5 * 60_000);
   await syncQueue.processQueue();
   expect(requests.filter(request => request.startsWith('DELETE'))).toHaveLength(1);
   await sync();
@@ -229,7 +256,8 @@ it('a change that waits does not replace what the other device changed meanwhile
   await mediaService.update('m1', { tags: ['t'] });
   await mediaService.update('m1', { description: 'text' });
   await on('A');
-  await sync(); // before the queue
+  pass(1000);
+  await mediaSyncManager.performSync(); // before the queue
   expect(entries.get('m1')).toMatchObject({ name: 'photo', tags: ['t'] });
   expect(await names()).toEqual(['renamed']);
   await syncQueue.processQueue();
@@ -246,6 +274,7 @@ it('both devices show the changes of both, also when they counted to the same ve
   await mediaService.update('m1', { tags: ['t'] }); // version 2
   await on('A');
   await db.media.update('m1', { localPath: '/tmp/photo' }); // only here, but it counts
+  pass(60_000);
   await mediaService.update('m1', { name: 'final' }); // version 3 here and in the cloud
   await sync();
   expect(await db.media.get('m1')).toMatchObject({ version: 3, name: 'final', tags: ['t'] });
@@ -292,7 +321,6 @@ it('a new upload does not replace the name that another device gave the file', a
 });
 
 it('entries arrive whatever the clocks of the devices say', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
   await on('B');
   vi.setSystemTime('2026-06-03T00:00:00Z'); // two days fast
   await sync();

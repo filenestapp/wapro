@@ -64,7 +64,8 @@ type FileUploadRepository interface {
 	// Reserve takes the storage for a file. If the workspace has the same content already, it returns that file, which
 	// needs no upload when StoredAt is set. Otherwise the caller stores the object under the returned FileKey.
 	Reserve(ctx context.Context, file models.FileUpload, limitBytes int64) (*models.FileUpload, error)
-	MarkStored(ctx context.Context, file *models.FileUpload, userID uint) error
+	// MarkStored returns a *StorageLimitError if the file was deleted meanwhile and there is no room to keep it.
+	MarkStored(ctx context.Context, file *models.FileUpload, userID uint, limitBytes int64) error
 	// StorageUsed is what the files of a workspace take, with the uploads that are running.
 	StorageUsed(ctx context.Context, tenantID uint) (int64, error)
 	// AddMissingEntries lists files in the media library of their user whose app never did, or in the one of the
@@ -170,14 +171,27 @@ func (r *fileUploadRepository) Reserve(ctx context.Context, file models.FileUplo
 	return &file, nil
 }
 
-func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.FileUpload, userID uint) error {
+func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.FileUpload, userID uint, limitBytes int64) error {
 	now := time.Now()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockTenantFiles(tx, file.TenantID); err != nil {
 			return err
 		}
 		// Another device can have stored the same file and deleted it before this upload ended.
-		if err := tx.Model(&models.FileUpload{}).Where("id = ? AND released_at IS NOT NULL", file.ID).
+		released, err := isReleased(tx, file.ID)
+		if err != nil {
+			return err
+		}
+		if released {
+			used, err := storageUsed(tx, file.TenantID, now)
+			if err != nil {
+				return err
+			}
+			if used+file.FileSize > limitBytes {
+				return &StorageLimitError{UsedBytes: used, LimitBytes: limitBytes}
+			}
+		}
+		if err := tx.Model(&models.FileUpload{}).Where("id = ? AND released_at IS NOT NULL AND deleting_at IS NULL", file.ID).
 			Updates(map[string]any{"released_at": nil, "user_id": userID}).Error; err != nil {
 			return err
 		}

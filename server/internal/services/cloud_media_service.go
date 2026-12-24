@@ -274,10 +274,7 @@ func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User,
 	if existingMedia == nil {
 		return ErrMediaNotFound
 	}
-	if existingMedia.IsDeleted {
-		return nil
-	}
-
+	// Also if it is deleted already: the user can have uploaded the file again and not saved the entry.
 	return s.repo.Delete(ctx, existingMedia, since)
 }
 

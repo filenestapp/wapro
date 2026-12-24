@@ -1133,16 +1133,14 @@ export class HybridDataProvider implements DataProvider {
       // Added again before its deletion was sent: the cloud and the other devices still have the entry.
       const former = await syncQueue.takeBackMediaDeletion(payload);
       if (former) {
-        // A change that waited before the deletion was not sent.
-        return this.media.update(former.id, {
-          name: former.name,
-          tags: former.tags,
-          description: former.description,
-          thumbnailUrl: former.thumbnailUrl,
+        const { entry, unsent } = former;
+        return this.media.update(entry.id, {
+          // What another device changed meanwhile stays.
+          ...Object.fromEntries(unsent.map(field => [field, entry[field]])),
           url: payload.url,
           updatedAt: new Date(),
-          chatId: payload.chatId ?? former.chatId,
-          messageId: payload.messageId ?? former.messageId
+          chatId: payload.chatId ?? entry.chatId,
+          messageId: payload.messageId ?? entry.messageId
         });
       }
       const result = await localDataProvider.media.create(payload);
