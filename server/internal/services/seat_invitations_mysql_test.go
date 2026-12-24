@@ -359,3 +359,20 @@ func TestInvitationEmailKeepsTheNameInOneLine(t *testing.T) {
 		t.Fatalf("got %q", msg.Text)
 	}
 }
+
+func TestInvitationEmailLeavesOutAWebAddress(t *testing.T) {
+	for name, want := range map[string]string{
+		"Acme Pte. Ltd.": "Acme Pte. Ltd.", "Tan & Co": "Tan & Co", "阿明贸易": "阿明贸易", "Ac\u202eme\u200b": "Acme", " \t": "",
+		"Pay at https://bad.example": "", "WWW.bad": "", "bad.example/pay": "", "bad.exa\u200bmple": "",
+	} {
+		if got := invitationWorkspaceName(name); got != want {
+			t.Errorf("%q becomes %q, want %q", name, got, want)
+		}
+		for _, locale := range []string{"en", "zh"} {
+			text := buildInvitationEmail("a@example.test", name, "LINK", locale, false).Text
+			if strings.Contains(text, "bad") || strings.Contains(text, "“”") || strings.Contains(text, `""`) || strings.Contains(text, "%!") || !strings.Contains(text, "LINK") {
+				t.Errorf("%q: %q", name, text)
+			}
+		}
+	}
+}

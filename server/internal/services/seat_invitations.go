@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -173,27 +174,55 @@ func (s *EmailCodeService) sendInvitation(ctx context.Context, store func(contex
 	return nil
 }
 
-func buildInvitationEmail(email, workspace, link, locale string, handover bool) MailMessage {
-	// The name comes from a customer: one line, and not long enough for another message.
-	workspace = strings.Join(strings.FieldsFunc(workspace, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-	if name := []rune(workspace); len(name) > 80 {
-		workspace = string(name[:80]) + "…"
+// webAddress finds what a mail program can turn into a link.
+var webAddress = regexp.MustCompile(`(?i)://|www\.|[\p{L}\p{N}]\.\p{L}{2}`)
+
+// invitationWorkspaceName is the workspace name for an email, which a customer chose: one line of
+// visible characters, not long enough for another message, or empty when it contains a web address.
+func invitationWorkspaceName(name string) string {
+	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r) || unicode.IsControl(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, name)), " ")
+	if webAddress.MatchString(name) {
+		return ""
 	}
+	if runes := []rune(name); len(runes) > 80 {
+		return string(runes[:80]) + "…"
+	}
+	return name
+}
+
+func buildInvitationEmail(email, workspace, link, locale string, handover bool) MailMessage {
+	workspace = invitationWorkspaceName(workspace)
 	days := int(seatInvitationTTL / (24 * time.Hour))
 	if strings.HasPrefix(strings.ToLower(locale), "zh") {
+		intro := "有人邀请你加入 WAPro 的一个工作区。"
+		if workspace != "" {
+			intro = "“" + workspace + "”邀请你加入它在 WAPro 的工作区。"
+		}
 		extra := ""
 		if handover {
 			extra = "你将接手一个已有的 WhatsApp 号码和它的数据。\n\n"
 		}
 		return MailMessage{To: email, Subject: "邀请你加入 WAPro 工作区", Text: fmt.Sprintf(
-			"“%s”邀请你加入它在 WAPro 的工作区。\n\n%s打开以下链接，设置名字和密码：\n%s\n\n链接 %d 天内有效。工作区的管理员可以看到你同步的聊天。如果你不认识对方，请忽略这封邮件。\n\nWAPro", workspace, extra, link, days)}
+			"%s\n\n%s打开以下链接，设置名字和密码：\n%s\n\n链接 %d 天内有效。工作区的管理员可以看到你同步的聊天。如果你不认识对方，请忽略这封邮件。\n\nWAPro", intro, extra, link, days)}
+	}
+	intro := "You are invited to a WAPro workspace."
+	if workspace != "" {
+		intro = "\"" + workspace + "\" invites you to its WAPro workspace."
 	}
 	extra := ""
 	if handover {
 		extra = "You take over an existing WhatsApp number and its data.\n\n"
 	}
 	return MailMessage{To: email, Subject: "You are invited to a WAPro workspace", Text: fmt.Sprintf(
-		"\"%s\" invites you to its WAPro workspace.\n\n%sOpen this link to set your name and password:\n%s\n\nThe link works for %d days. Administrators of the workspace can see the chats you sync. If you do not know the sender, you can ignore this email.\n\nWAPro", workspace, extra, link, days)}
+		"%s\n\n%sOpen this link to set your name and password:\n%s\n\nThe link works for %d days. Administrators of the workspace can see the chats you sync. If you do not know the sender, you can ignore this email.\n\nWAPro", intro, extra, link, days)}
 }
 
 // InspectSeatInvitation shows the holder of a link what it is for.
