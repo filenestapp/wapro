@@ -186,7 +186,7 @@ func (s *adminMediaService) DeleteMedia(ctx context.Context, id uint) error {
 		return errors.New("media not found")
 	}
 
-	return s.repo.Delete(ctx, existingMedia)
+	return s.repo.Delete(ctx, existingMedia, nil)
 }
 
 func (s *adminMediaService) GetMediaStats(ctx context.Context, tenantID string) (map[string]interface{}, error) {

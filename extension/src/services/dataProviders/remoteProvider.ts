@@ -1826,9 +1826,11 @@ class RemoteMediaProvider implements MediaDataProvider {
     }
   }
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, deletedAt?: number): Promise<void> {
     try {
-      await cloud.request<{ data: DbMedia }>(`/user/media/${id}`, {
+      // How long ago, so that the clock of this device does not matter.
+      const ago = deletedAt === undefined ? '' : `?deletedAgoMs=${Math.max(0, Date.now() - deletedAt)}`;
+      await cloud.request<{ data: DbMedia }>(`/user/media/${id}${ago}`, {
         method: 'DELETE',
       });
     } catch (error) {

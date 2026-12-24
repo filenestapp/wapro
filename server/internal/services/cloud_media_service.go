@@ -18,7 +18,8 @@ type CloudMediaService interface {
 	// *repositories.StorageLimitError if there is no room to keep it.
 	UpdateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error
 	// DeleteByUser accepts an entry that is deleted already.
-	DeleteByUser(ctx context.Context, user *models.User, mediaID string) error
+	// DeleteByUser takes when the user deleted the entry, if that was earlier. A later upload of the file wins.
+	DeleteByUser(ctx context.Context, user *models.User, mediaID string, since *time.Time) error
 
 	// Push stores what is newer than the stored entries. It does not bring a deleted one back, unless its file was
 	// uploaded again since.
@@ -263,7 +264,7 @@ func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User,
 	return s.save(ctx, existingMedia)
 }
 
-func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User, mediaID string) error {
+func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User, mediaID string, since *time.Time) error {
 	existingMedia, err := s.repo.FindByMediaID(ctx, user.TenantID, user.ID, mediaID)
 	if err != nil {
 		return err
@@ -275,7 +276,7 @@ func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User,
 		return nil
 	}
 
-	return s.repo.Delete(ctx, existingMedia)
+	return s.repo.Delete(ctx, existingMedia, since)
 }
 
 func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaUpsert) (*CloudMediaSyncResult, error) {
@@ -290,7 +291,7 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 
 		if existingMedia != nil && upsert.Deleted {
 			if !existingMedia.IsDeleted {
-				if err := s.repo.Delete(ctx, existingMedia); err != nil {
+				if err := s.repo.Delete(ctx, existingMedia, nil); err != nil {
 					result.Errors++
 					continue
 				}

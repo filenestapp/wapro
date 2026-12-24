@@ -88,3 +88,19 @@ SET @ddl := IF(EXISTS (
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- Who uploaded a file and when an entry was deleted: a deleted entry comes back only after a later upload by its user.
+CREATE TABLE IF NOT EXISTS file_upload_users (
+  file_upload_id bigint unsigned NOT NULL,
+  user_id bigint unsigned NOT NULL,
+  uploaded_at datetime(6) NOT NULL,
+  PRIMARY KEY (file_upload_id, user_id)
+);
+
+SET @ddl := IF(EXISTS (
+  SELECT 1 FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cloud_media' AND COLUMN_NAME = 'removed_at'
+), 'SELECT 1', 'ALTER TABLE cloud_media ADD COLUMN removed_at datetime(6) NULL DEFAULT NULL COMMENT ''When the entry was deleted'' AFTER is_deleted');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

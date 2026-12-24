@@ -33,6 +33,7 @@ type CloudMedia struct {
 	DataUpdatedAt time.Time      `gorm:"index" json:"dataUpdatedAt"`
 	Source        string         `gorm:"size:32" json:"source"`
 	IsDeleted     bool           `gorm:"index" json:"isDeleted"`
+	RemovedAt     *time.Time     `gorm:"type:datetime(6)" json:"-"` // when it was deleted
 }
 
 func (CloudMedia) TableName() string {

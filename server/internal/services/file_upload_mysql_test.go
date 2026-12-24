@@ -433,6 +433,10 @@ func TestDeletedMediaFreesItsStorageMySQL(t *testing.T) {
 	f.clean(1) // too early
 	f.later()
 	f.clean(0)
+	var uploads int64
+	if f.db.Model(&models.FileUploadUser{}).Where("file_upload_id NOT IN (SELECT id FROM file_uploads)").Count(&uploads); uploads != 0 {
+		t.Errorf("%d uploads of deleted files are left", uploads)
+	}
 
 	// The same content can be uploaded again. The deletion can also come with a sync.
 	url = first[0].url("same")
@@ -660,6 +664,16 @@ func TestEntriesStayInTheWorkspaceOfTheirFileMySQL(t *testing.T) {
 	if changes, _ := disabled.changes(""); changes["both"] != "deleted" {
 		t.Errorf("got %v", changes)
 	}
+	// What a device had not sent before does not take it back.
+	disabled.json("POST", "/user/sync/media", `{"media":[`+strings.Replace(mediaEntry("both", both), `"version":1`, `"version":9`, 1)+`}]}`)
+	if status, _ := disabled.send("PATCH", "/user/media/both", "application/json", strings.NewReader(`{"name":"late","version":9}`)); status != 404 {
+		t.Errorf("a late change: %d", status)
+	}
+	want(disabled, outside)
+	want(owner, left...)
+	disabled.url("both") // only a new upload does
+	disabled.json("PATCH", "/user/media/both", `{"name":"new","version":1}`)
+	want(disabled, both, outside)
 
 	media := services.NewCloudMediaService(repositories.NewCloudMediaRepository(f.db), noLimit)
 	user := models.User{TenantID: next.TenantID}
@@ -667,7 +681,7 @@ func TestEntriesStayInTheWorkspaceOfTheirFileMySQL(t *testing.T) {
 	if items, err := media.ListMediaByUserAndSince(ctx, &user, time.Time{}); err != nil || len(items) != 0 {
 		t.Errorf("got %v %v from the former workspace", items, err)
 	}
-	if media.DeleteByUser(ctx, &user, "a") == nil || media.UpdateByUser(ctx, &user, services.CloudMediaDTO{ID: "a", Name: "x"}) == nil {
+	if media.DeleteByUser(ctx, &user, "a", nil) == nil || media.UpdateByUser(ctx, &user, services.CloudMediaDTO{ID: "a", Name: "x"}) == nil {
 		t.Error("an entry of the former workspace was changed")
 	}
 }
@@ -683,6 +697,7 @@ func TestASeatThatIsHandedOverKeepsItsFilesMySQL(t *testing.T) {
 	f.db.Model(&models.User{}).Where("id = ?", former.id).Update("status", "inactive")
 	var seat models.User
 	f.db.Take(&seat, former.id)
+	f.db.Where("tenant_id = ?", seat.TenantID).Delete(&models.Subscription{}) // the plan does not matter
 	invitation := models.SeatInvitation{TenantID: seat.TenantID, Email: "next@example.test", TokenDigest: "digest", SentAt: time.Now(), HandoverUserID: &seat.ID, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := f.db.Create(&invitation).Error; err != nil {
 		t.Fatal(err)
@@ -784,6 +799,14 @@ func TestDeletionReachesTheOtherDevicesMySQL(t *testing.T) {
 	want("", map[string]string{"a": "deleted"})
 	device.wantUsed(4) // of the colleague
 
+	// An upload by a colleague does not bring it back.
+	colleague.url("same")
+	push(9, "stale")
+	if status, _ := device.send("PATCH", "/user/media/a", "application/json", strings.NewReader(`{"name":"stale","version":9}`)); status != 404 {
+		t.Errorf("a change after the upload of a colleague: %d", status)
+	}
+	want("", map[string]string{"a": "deleted"})
+
 	// The other device uploads the same file again under the entry that it still lists.
 	f.minutesLater(5)
 	device.url("same")
@@ -812,6 +835,44 @@ func TestDeletionReachesTheOtherDevicesMySQL(t *testing.T) {
 	device.json("POST", "/user/media", mediaEntry("a", url)+"}")
 	if got := version(); got <= deleted {
 		t.Errorf("version %d after the deletion %d", got, deleted)
+	}
+}
+
+// A device deleted the file while it was offline, and another one uploaded it again before the deletion arrived.
+func TestLateDeletionKeepsALaterUploadMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	device, colleague := m[0], m[1]
+	url := device.url("same")
+	device.json("POST", "/user/media", mediaEntry("a", url)+"}")
+	deletedAgo := func(ago time.Duration) string {
+		return fmt.Sprintf("/user/media/a?deletedAgoMs=%d", ago.Milliseconds())
+	}
+	uploadedAgo := func(minutes int) {
+		t.Helper()
+		if err := f.db.Exec("UPDATE file_upload_users SET uploaded_at = ? WHERE user_id = ?", time.Now().Add(-time.Duration(minutes)*time.Minute), device.id).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	uploadedAgo(5)
+	f.minutesLater(5)
+	_, cursor := device.changes("")
+	if changes, _ := device.changes(cursor); len(changes) != 0 {
+		t.Fatalf("got %v", changes)
+	}
+	device.json("DELETE", deletedAgo(10*time.Minute), "")
+	if changes, _ := device.changes(cursor); changes["a"] != "n" { // for the device that deleted it
+		t.Errorf("got %v", changes)
+	}
+	device.wantUsed(4)
+	if status, _ := device.send("DELETE", "/user/media/a?deletedAgoMs=-1", "", nil); status != 400 {
+		t.Errorf("got %d", status)
+	}
+
+	colleague.url("same") // the upload of a colleague does not count
+	device.json("DELETE", deletedAgo(2*time.Minute), "")
+	if changes, _ := device.changes(cursor); changes["a"] != "deleted" {
+		t.Errorf("got %v", changes)
 	}
 }
 

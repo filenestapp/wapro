@@ -31,3 +31,15 @@ type FileUpload struct {
 func (FileUpload) TableName() string {
 	return "file_uploads"
 }
+
+// FileUploadUser is when a user of the workspace last uploaded a file. An entry that the user deleted comes back only
+// after a later upload by the same user, also when others use the file.
+type FileUploadUser struct {
+	FileUploadID uint      `gorm:"primaryKey;autoIncrement:false"`
+	UserID       uint      `gorm:"primaryKey;autoIncrement:false"`
+	UploadedAt   time.Time `gorm:"type:datetime(6);not null"`
+}
+
+func (FileUploadUser) TableName() string {
+	return "file_upload_users"
+}

@@ -11,30 +11,34 @@ import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/datab
 
 /** The part of the server that these tests need, with its own clock. */
 let entries: Map<string, any>;
-let files: Set<string>;
+/** When the user uploaded each file last. */
+let files: Map<string, number>;
 let serverTime: number;
 let requests: string[];
 let offline: boolean;
+let userId: number;
 
 const save = (id: string, change: any) => {
   const stored = entries.get(id);
-  if (stored?.deleted && !files.has(change.url ?? stored.url)) throw new APIError('Not found', 404, 404, null, false);
+  if (stored?.deleted && !(files.get(change.url ?? stored.url)! >= stored.removedAt)) throw new APIError('Not found', 404, 404, null, false);
   const given = Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined));
   entries.set(id, { ...stored, ...given, id, deleted: false, version: Math.max((stored?.version ?? 0) + 1, change.version ?? 1), savedAt: serverTime });
 };
-const remove = (id: string) => {
+const remove = (id: string, ago: string | null) => {
   const { url } = entries.get(id);
+  if (ago !== null && files.get(url)! > serverTime - Number(ago)) { entries.get(id).savedAt = serverTime; return; }
   files.delete(url);
   for (const entry of entries.values()) {
-    if (entry.url === url && !entry.deleted) Object.assign(entry, { deleted: true, version: entry.version + 1, savedAt: serverTime });
+    if (entry.url === url && !entry.deleted) Object.assign(entry, { deleted: true, removedAt: serverTime, version: entry.version + 1, savedAt: serverTime });
   }
 };
 const answer = (path: string, method: string, body: any) => {
-  const id = decodeURIComponent(path.split('/')[3] ?? '');
+  const [route, query] = path.split('?');
+  const id = decodeURIComponent(route.split('/')[3] ?? '');
   if (path.startsWith('/user/sync/media-tags')) return { tags: [] };
   if (path.startsWith('/user/sync/media')) {
     if (method === 'GET') {
-      const since = new URLSearchParams(path.split('?')[1]).get('since');
+      const since = new URLSearchParams(query).get('since');
       return structuredClone({
         media: [...entries.values()].filter(({ savedAt }) => !since || savedAt >= Date.parse(since)),
         syncedAt: new Date(serverTime - 60_000).toISOString(),
@@ -50,8 +54,8 @@ const answer = (path: string, method: string, body: any) => {
   }
   if (method === 'POST') { save(body.id, body); return { data: body }; }
   if (!entries.has(id)) throw new APIError('Not found', 404, 404, null, false);
-  if (method === 'PATCH') { save(id, body); return { data: body }; }
-  if (method === 'DELETE') { if (!entries.get(id).deleted) remove(id); return {}; }
+  if (method === 'PATCH') { save(id, { updatedAt: new Date(), ...body }); return { data: body }; }
+  if (method === 'DELETE') { if (!entries.get(id).deleted) remove(id, new URLSearchParams(query).get('deletedAgoMs')); return {}; }
   return { data: entries.get(id) };
 };
 
@@ -67,7 +71,8 @@ const sync = async () => {
 const names = async () => (await db.media.toArray()).map(({ name }) => name).sort();
 /** Uploads a file, as the media library or the sync of a chat does. */
 const upload = (content: string, id: string, name = content) => {
-  files.add(`https://files/${content}`);
+  files.set(`https://files/${content}`, serverTime);
+  serverTime += 1000;
   return storeMediaInLibrary({
     id, name, originalName: name, type: 'image', size: 4, url: `https://files/${content}`, mimeType: 'image/png', localPath: '',
     tags: [], description: '', usedCount: 0, createdAt: new Date(), updatedAt: new Date(), version: 1, checksum: content,
@@ -75,10 +80,10 @@ const upload = (content: string, id: string, name = content) => {
 };
 
 beforeEach(async () => {
-  entries = new Map(); files = new Set(); requests = []; offline = false;
+  entries = new Map(); files = new Map(); userId = 1; requests = []; offline = false;
   serverTime = Date.parse('2026-06-01T00:00:00Z');
   const state = authService.getState();
-  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: 1, isOnline: true, userAuth: { tenant: { id: 10 } } }) as any);
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId, isOnline: true, userAuth: { tenant: { id: 10 } } }) as any);
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any);
   vi.spyOn(apiClient, 'request').mockImplementation((async (path: string, { method = 'GET', body }: any = {}) => {
@@ -154,18 +159,105 @@ describe('a file that is deleted on one device', () => {
     offline = true;
     await mediaService.delete('m1');
     offline = false;
-    await upload('photo', 'm2');
+    expect((await upload('photo', 'm2')).id).toBe('m1'); // the other device has it under this ID
     await syncQueue.processQueue();
     await sync();
     expect(requests.filter(request => request.startsWith('DELETE'))).toEqual([]);
     expect(await names()).toEqual(['photo']);
     expect(files.has('https://files/photo')).toBe(true);
-    // Both devices still delete it together with its other entry.
-    await mediaService.delete('m2');
+    expect([...entries.keys()]).toEqual(['m1']);
+    await mediaService.delete('m1');
     await on('B');
     await sync();
     expect(await names()).toEqual([]);
   });
+});
+
+it('a late deletion does not remove what the other device uploaded after it', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await on('A');
+  offline = true;
+  await mediaService.delete('m1');
+  offline = false;
+  await on('B');
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  serverTime += 5 * 60_000;
+  await upload('photo', 'again');
+  await on('A');
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  serverTime += 5 * 60_000;
+  await syncQueue.processQueue();
+  expect(requests.filter(request => request.startsWith('DELETE'))).toHaveLength(1);
+  await sync();
+  expect(await names()).toEqual(['photo']);
+  expect(entries.get('m1').deleted).toBe(false);
+});
+
+it('a change that waits does not replace what the other device changed meanwhile', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await on('A');
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  await mediaService.update('m1', { usedCount: 3 });
+  await on('B');
+  offline = false;
+  await mediaService.update('m1', { tags: ['t'] });
+  await mediaService.update('m1', { description: 'text' });
+  await on('A');
+  await sync(); // before the queue
+  expect(entries.get('m1')).toMatchObject({ name: 'photo', tags: ['t'] });
+  expect(await names()).toEqual(['renamed']);
+  await syncQueue.processQueue();
+  await sync();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', tags: ['t'], description: 'text' });
+  expect(await db.media.get('m1')).toMatchObject({ name: 'renamed', tags: ['t'], description: 'text' });
+});
+
+it('both devices show the changes of both, also when they counted to the same version', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await mediaService.update('m1', { tags: ['t'] }); // version 2
+  await on('A');
+  await db.media.update('m1', { localPath: '/tmp/photo' }); // only here, but it counts
+  await mediaService.update('m1', { name: 'final' }); // version 3 here and in the cloud
+  await sync();
+  expect(await db.media.get('m1')).toMatchObject({ version: 3, name: 'final', tags: ['t'] });
+});
+
+it('the sync still sends a change that left the queue without arriving', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  entries.clear();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  offline = false;
+  await sync();
+  await syncQueue.processQueue(); // the cloud has no such entry
+  expect(entries.size).toBe(0);
+  await sync();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed' });
+});
+
+it('another account with the same number gets its earlier files', async () => {
+  await upload('photo', 'm1');
+  await on('B');
+  userId = 2;
+  await sync();
+  await db.media.clear();
+  await sync();
+  expect(await names()).toEqual([]);
+  userId = 1;
+  await sync();
+  expect(await names()).toEqual(['photo']);
 });
 
 it('a new upload does not replace the name that another device gave the file', async () => {

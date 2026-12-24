@@ -1130,8 +1130,17 @@ export class HybridDataProvider implements DataProvider {
     },
 
     create: async (payload: any) => {
+      // Added again before its deletion was sent: the cloud and the other devices still have the entry.
+      const former = await syncQueue.takeBackMediaDeletion(payload);
+      if (former) {
+        return this.media.update(former.id, {
+          url: payload.url,
+          updatedAt: new Date(),
+          chatId: payload.chatId ?? former.chatId,
+          messageId: payload.messageId ?? former.messageId
+        });
+      }
       const result = await localDataProvider.media.create(payload);
-      await syncQueue.dropMediaDeletions(result.url);
 
       // 异步同步到远程
       await this.syncToRemote(
@@ -1173,16 +1182,17 @@ export class HybridDataProvider implements DataProvider {
     },
 
     delete: async (id: string) => {
-      const url = (await localDataProvider.media.get(id))?.url;
+      const entry = await localDataProvider.media.get(id);
+      const deletedAt = Date.now();
       await localDataProvider.media.delete(id);
 
       // 异步同步到远程
       await this.syncToRemote(
-        () => remoteDataProvider.media.delete(id),
+        () => remoteDataProvider.media.delete(id, deletedAt),
         'delete',
         'media',
         id,
-        { id, url }
+        { id, deletedAt, entry }
       );
     },
 

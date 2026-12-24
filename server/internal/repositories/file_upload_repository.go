@@ -64,7 +64,7 @@ type FileUploadRepository interface {
 	// Reserve takes the storage for a file. If the workspace has the same content already, it returns that file, which
 	// needs no upload when StoredAt is set. Otherwise the caller stores the object under the returned FileKey.
 	Reserve(ctx context.Context, file models.FileUpload, limitBytes int64) (*models.FileUpload, error)
-	MarkStored(ctx context.Context, file *models.FileUpload) error
+	MarkStored(ctx context.Context, file *models.FileUpload, userID uint) error
 	// StorageUsed is what the files of a workspace take, with the uploads that are running.
 	StorageUsed(ctx context.Context, tenantID uint) (int64, error)
 	// AddMissingEntries lists files in the media library of their user whose app never did, or in the one of the
@@ -115,7 +115,7 @@ func (r *fileUploadRepository) Reserve(ctx context.Context, file models.FileUplo
 		if err := lockTenantFiles(tx, file.TenantID); err != nil {
 			return err
 		}
-		now := time.Now()
+		now, uploader := time.Now(), file.UserID
 		var existing models.FileUpload
 		err := tx.Where("tenant_id = ? AND checksum = ?", file.TenantID, file.Checksum).Take(&existing).Error
 		found := err == nil
@@ -141,7 +141,10 @@ func (r *fileUploadRepository) Reserve(ctx context.Context, file models.FileUplo
 			existing.LastUploadAt = now
 			existing.ReleasedAt = nil
 			file = existing
-			return tx.Model(&existing).Select("user_id", "upload_count", "last_upload_at", "released_at").Updates(&existing).Error
+			if err := tx.Model(&existing).Select("user_id", "upload_count", "last_upload_at", "released_at").Updates(&existing).Error; err != nil {
+				return err
+			}
+			return noteUpload(tx, existing.ID, uploader)
 		}
 
 		needed := file.FileSize
@@ -167,18 +170,27 @@ func (r *fileUploadRepository) Reserve(ctx context.Context, file models.FileUplo
 	return &file, nil
 }
 
-func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.FileUpload) error {
+func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.FileUpload, userID uint) error {
 	now := time.Now()
-	result := r.db.WithContext(ctx).Model(&models.FileUpload{}).Where("id = ?", file.ID).Update("stored_at", now)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		// Another upload stored it at the same second, or the file was deleted meanwhile.
-		return r.db.WithContext(ctx).Where("id = ? AND stored_at IS NOT NULL", file.ID).Take(file).Error
-	}
-	file.StoredAt = &now
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.FileUpload{}).Where("id = ?", file.ID).Update("stored_at", now)
+		if result.Error != nil {
+			return result.Error
+		}
+		file.StoredAt = &now
+		if result.RowsAffected == 0 {
+			// Another upload stored it at the same second, or the file was deleted meanwhile.
+			if err := tx.Where("id = ? AND stored_at IS NOT NULL", file.ID).Take(file).Error; err != nil {
+				return err
+			}
+		}
+		return noteUpload(tx, file.ID, userID)
+	})
+}
+
+func noteUpload(tx *gorm.DB, fileID, userID uint) error {
+	return tx.Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&models.FileUploadUser{FileUploadID: fileID, UserID: userID, UploadedAt: time.Now()}).Error
 }
 
 func (r *fileUploadRepository) StorageUsed(ctx context.Context, tenantID uint) (int64, error) {
@@ -340,5 +352,11 @@ func (r *fileUploadRepository) ClaimReleased(ctx context.Context) ([]models.File
 }
 
 func (r *fileUploadRepository) DeleteClaimed(ctx context.Context, file models.FileUpload) error {
-	return r.db.WithContext(ctx).Where("deleting_at IS NOT NULL").Delete(&file).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deleted := tx.Where("deleting_at IS NOT NULL").Delete(&file)
+		if deleted.Error != nil || deleted.RowsAffected == 0 {
+			return deleted.Error
+		}
+		return tx.Where("file_upload_id = ?", file.ID).Delete(&models.FileUploadUser{}).Error
+	})
 }

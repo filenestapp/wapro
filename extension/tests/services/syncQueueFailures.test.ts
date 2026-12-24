@@ -139,7 +139,8 @@ writes.push(
   ['settings', 'bulkUpsert', () => data.settings.bulkUpsert([{ key: 'theme', value: 'dark' }])],
 )
 const isNew = (operation: string) => ['create', 'bulkUpsert', 'upsert of a new tag'].includes(operation)
-const timeless = (requests: typeof written) => JSON.parse(JSON.stringify(requests, (key, value) => /At$|^version$/.test(key) ? undefined : value))
+const timeless = (requests: typeof written) => JSON.parse(JSON.stringify(requests, (key, value) => /At$|^version$/.test(key) ? undefined
+  : key === 'request' ? value.replace(/deletedAgoMs=\d+/, 'deletedAgoMs') : value))
 
 describe.each(writes)('%s %s', (type, operation, write) => {
   /** A record that is in the cloud already, and the write that is under test. */
@@ -758,7 +759,7 @@ it('a file deleted while cloud sync is turned off frees its storage once it is o
   expect((await syncQueue.getUnsynced()).waiting).toBe(0)
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
   await syncQueue.processQueue()
-  expect(written.map(({ request }) => request)).toEqual(['DELETE /user/media/x1'])
+  expect(written.map(({ request }) => request)).toEqual([expect.stringMatching(/^DELETE \/user\/media\/x1\?deletedAgoMs=\d+$/)])
   expect(syncQueue.getQueueSize()).toBe(0)
 })
 

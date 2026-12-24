@@ -119,7 +119,7 @@ func (s *fileUploadService) UploadFile(ctx context.Context, user *models.User, f
 		log.Printf("Failed to store a file: %s", s3ErrorText(err))
 		return nil, fmt.Errorf("failed to upload file to storage: %w", err)
 	}
-	if err := s.repo.MarkStored(ctx, upload); err != nil {
+	if err := s.repo.MarkStored(ctx, upload, user.ID); err != nil {
 		return nil, fmt.Errorf("failed to update file upload record: %w", err)
 	}
 	return upload, nil
@@ -134,13 +134,7 @@ func (s *fileUploadService) DeleteReleasedFiles(ctx context.Context) {
 	defer ticker.Stop()
 	var entriesAdded time.Time
 	for {
-		if time.Since(entriesAdded) >= entriesInterval {
-			if err := errors.Join(s.repo.AddMissingEntries(ctx), s.repo.MoveEntriesOfFormerUsers(ctx)); err == nil {
-				entriesAdded = time.Now()
-			} else if ctx.Err() == nil {
-				log.Printf("Warning: Media library entries could not be added or moved: %s", logger.SafeErrorText(err))
-			}
-		}
+		entriesAdded = s.tidyEntries(ctx, entriesAdded)
 		if err := s.DeleteReleasedFilesOnce(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("Warning: Deleted media files could not be removed: %s", s3ErrorText(err))
 		}
@@ -150,6 +144,17 @@ func (s *fileUploadService) DeleteReleasedFiles(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// tidyEntries runs once a day, also when something failed: that can fail each time. It returns when it ran last.
+func (s *fileUploadService) tidyEntries(ctx context.Context, last time.Time) time.Time {
+	if time.Since(last) < entriesInterval {
+		return last
+	}
+	if err := errors.Join(s.repo.AddMissingEntries(ctx), s.repo.MoveEntriesOfFormerUsers(ctx)); err != nil && ctx.Err() == nil {
+		log.Printf("Warning: Media library entries could not be added or moved: %s", logger.SafeErrorText(err))
+	}
+	return time.Now()
 }
 
 func (s *fileUploadService) DeleteReleasedFilesOnce(ctx context.Context) error {

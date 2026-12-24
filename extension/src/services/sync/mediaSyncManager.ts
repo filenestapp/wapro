@@ -5,7 +5,8 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
-import { watchDeletions, type DeletedHere } from './deletedHere';
+import { currentAccount } from '../currentAccount';
+import { changeWaits, watchDeletions, type DeletedHere } from './deletedHere';
 
 // export const LAST_MEDIA_SYNC_KEY = 'cloudMediaLastSync';
 // export const LAST_MEDIA_TAGS_SYNC_KEY = 'cloudMediaTagsLastSync';
@@ -90,8 +91,14 @@ interface SyncPushResponse {
   conflicts?: any[];
 }
 
+/** Of what the user can change. */
+const contentOf = ({ name, tags, description, thumbnailUrl, url, usedCount }: Partial<DbMedia> | SyncMediaItem) =>
+  JSON.stringify([name || '', tags ?? [], description || '', thumbnailUrl || '', url || '', usedCount || 0]);
+const isSameContent = (entry: DbMedia, item: SyncMediaItem) => contentOf(entry) === contentOf(item);
+
 class MediaSyncManager {
   private syncing = false;
+  private startedAt = new Date(0);
   private intervalId: number | null = null;
 
   private get mediaModule(): SyncModule {
@@ -171,12 +178,12 @@ class MediaSyncManager {
       const lastSyncIso = await this.getLastMediaSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
       // A change during the sync goes with the next one.
-      const startedAt = new Date().toISOString();
+      this.startedAt = new Date();
 
-      await this.pushMediaChanges(lastSync);
+      const allSent = await this.pushMediaChanges(lastSync);
       await this.pullMediaChanges();
 
-      await this.setLastMediaSync(startedAt);
+      if (allSent) await this.setLastMediaSync(this.startedAt.toISOString());
     } catch (error) {
       debugLogger.warn('Media sync failed:', error);
       throw error;
@@ -198,16 +205,21 @@ class MediaSyncManager {
     }
   }
 
-  private async pushMediaChanges(lastSync?: Date) {
+  /** Returns false if a change was left out. */
+  private async pushMediaChanges(lastSync?: Date): Promise<boolean> {
     try {
       const media = await db.media.toArray();
-      const dirty = media.filter(item => {
+      const changed = media.filter(item => {
         if (!item.updatedAt) return true;
         if (!lastSync) return true;
         return item.updatedAt > lastSync;
       });
+      // The queue sends only what changed here. The whole entry could replace what another device changed meanwhile.
+      const waits = await Promise.all(changed.map(({ id }) => changeWaits('media', String(id))));
+      const dirty = changed.filter((_, index) => !waits[index]);
+      const allSent = dirty.length === changed.length;
 
-      if (dirty.length === 0) return;
+      if (dirty.length === 0) return allSent;
 
       const payload: SyncMediaPushPayload = {
         media: dirty.map(item => ({
@@ -252,23 +264,29 @@ class MediaSyncManager {
         debugLogger.warn('Media sync conflicts detected:', conflicts.length);
         await this.applyRemoteMediaList(conflicts, deletedHere);
       }
+      return allSent;
     } catch (error) {
       debugLogger.warn('Failed to push media changes:', error);
       throw error;
     }
   }
 
-  /** The server says from when on the next pull asks, so the clocks of the devices do not matter. */
+  /**
+   * The server says from when on the next pull asks, so the clocks of the devices do not matter. Another account with
+   * the same WhatsApp number has other files, so it starts from the beginning.
+   */
   private async pullMediaChanges() {
     try {
-      const since = (await db.settings.get(MEDIA_CURSOR_KEY))?.value;
+      const account = currentAccount();
+      const cursor = (await db.settings.get(MEDIA_CURSOR_KEY))?.value;
+      const since = cursor?.account === account ? cursor.since : undefined;
       const sinceParam = since ? `?since=${encodeURIComponent(since)}` : '';
       const deletedHere = watchDeletions('media');
       const response = await apiClient.request<{ media: SyncMediaItem[]; syncedAt?: string }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.media ?? [];
       await this.applyRemoteMediaList(items, deletedHere);
       if (response.data?.syncedAt) {
-        await db.settings.put({ key: MEDIA_CURSOR_KEY, value: response.data.syncedAt, updatedAt: new Date() });
+        await db.settings.put({ key: MEDIA_CURSOR_KEY, value: { account, since: response.data.syncedAt }, updatedAt: new Date() });
       }
     } catch (error) {
       debugLogger.warn('Failed to pull media changes:', error);
@@ -314,7 +332,10 @@ class MediaSyncManager {
 
     if (!existing && await deletedHere(id)) return;
 
-    if (existing && localVersion === remoteVersion) return;
+    // Two devices can count to the same version. What was changed here is in the cloud by now, unless it waits or is
+    // newer than this sync, so the cloud has the changes of both.
+    if (existing && localVersion === remoteVersion &&
+      (isSameContent(existing, item) || !(existing.updatedAt <= this.startedAt) || await changeWaits('media', id))) return;
 
     const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
     const record: DbMedia = {
@@ -341,7 +362,13 @@ class MediaSyncManager {
       version: remoteVersion,
     };
 
-    if (existing) {
+    if (existing && localVersion === remoteVersion) {
+      // An update without a new version would count as a change of this device.
+      await db.transaction('rw', db.media, async () => {
+        await db.media.delete(id);
+        await db.media.add(record);
+      });
+    } else if (existing) {
       await dbUtils.updateMedia(id, record);
     } else {
       await dbUtils.createMedia(record);

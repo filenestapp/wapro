@@ -339,8 +339,8 @@ row of this file from `schema_migrations`. Open invitations are gone, and their 
 ### Storage of uploaded files
 
 `20261224_001_file_upload_storage_mysql.sql` adds `stored_at`, `released_at` and `deleting_at` to `file_uploads`,
-stores the same content once per workspace instead of once per user, and adds an index to `cloud_media`. It can be
-run again: each step looks for itself whether it is still needed.
+stores the same content once per workspace instead of once per user, creates `file_upload_users`, and adds
+`removed_at` and an index to `cloud_media`. It can be run again: each step looks for itself whether it is still needed.
 
 Run it before the first start of the server that enforces the storage of a plan. Without the columns that server
 answers `500` to every upload, to every deletion in the media library and to the subscription request. Run it on
@@ -382,7 +382,8 @@ To go back:
      DROP COLUMN stored_at,
      DROP COLUMN released_at,
      DROP COLUMN deleting_at;
-   ALTER TABLE cloud_media DROP INDEX idx_cloud_media_tenant_url;
+   ALTER TABLE cloud_media DROP INDEX idx_cloud_media_tenant_url, DROP COLUMN removed_at;
+   DROP TABLE file_upload_users;
    ```
 
 3. Delete the row of this file from `schema_migrations` and start the older server.

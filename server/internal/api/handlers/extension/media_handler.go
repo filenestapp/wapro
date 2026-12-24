@@ -3,6 +3,7 @@ package extension
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -233,6 +234,8 @@ func (h *MediaHandler) UpdateByUser(c *gin.Context) {
 	response.Success(c, gin.H{"data": dto})
 }
 
+const maxDeletedAgoMs = 10 * 365 * 24 * 60 * 60 * 1000
+
 func (h *MediaHandler) DeleteByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -245,7 +248,19 @@ func (h *MediaHandler) DeleteByUser(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.DeleteByUser(c.Request.Context(), user, id); err != nil {
+	// How long ago, so that the clock of the device does not matter.
+	var since *time.Time
+	if ago := c.Query("deletedAgoMs"); ago != "" {
+		ms, err := strconv.ParseInt(ago, 10, 64)
+		if err != nil || ms < 0 {
+			response.BadRequestError(c, h.t(c, "error.validation"))
+			return
+		}
+		deleted := time.Now().Add(-time.Duration(min(ms, maxDeletedAgoMs)) * time.Millisecond)
+		since = &deleted
+	}
+
+	if err := h.service.DeleteByUser(c.Request.Context(), user, id, since); err != nil {
 		h.fail(c, err)
 		return
 	}

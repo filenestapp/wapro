@@ -1,4 +1,4 @@
-import { DbSyncQueue } from '../../types/whatsapp';
+import { DbMedia, DbSyncQueue } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { getCurrentDatabase } from '../../utils/database';
 import type { WAProDatabase } from '../../utils/database/schema';
@@ -176,14 +176,22 @@ class SyncQueueManager {
     if (older.length) this.announce();
   }
 
-  /** The user added a deleted file again. Its waiting deletion would delete the new entry too, as both list the same file. */
-  async dropMediaDeletions(url?: string): Promise<void> {
-    if (!url) return;
+  /**
+   * The user added a deleted file again. Its waiting deletion would delete the new entry too, as both list the same
+   * file. Returns the deleted entry, which is on this device again.
+   */
+  async takeBackMediaDeletion({ url, checksum }: Partial<DbMedia>): Promise<DbMedia | undefined> {
     await this.load();
+    const isSameFile = (entry?: DbMedia) => !!entry && ((!!url && entry.url === url) || (!!checksum && entry.checksum === checksum));
     const deletions = this.queue.filter(item => item !== this.sending && item.operationType === 'delete' &&
-      item.entityType === 'media' && item.payload?.url === url && mayBeSentNow(item));
+      item.entityType === 'media' && isSameFile(item.payload?.entry) && mayBeSentNow(item));
+    if (!deletions.length) return undefined;
+    const { entry } = deletions[0].payload;
+    // First here, so that it is not lost if the browser closes in between.
+    await deletions[0].database.media.put(entry);
     for (const item of deletions) await this.remove(item);
-    if (deletions.length) this.announce();
+    this.announce();
+    return entry;
   }
 
   private async resume(items: QueueItem[]): Promise<void> {

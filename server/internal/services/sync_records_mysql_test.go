@@ -58,7 +58,10 @@ func applyMigration(t *testing.T, db *gorm.DB, name string) error {
 func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 	db := newSeatDatabase(t)
 	createBaselineTables(t, db, "cloud_call_logs", "cloud_ai_prompts", "cloud_ai_analysis_reports", "cloud_media", "cloud_media_tags", "cloud_campaigns")
-	if err := db.AutoMigrate(&models.FileUpload{}); err != nil { // a deleted media entry releases its file
+	if err := db.AutoMigrate(&models.FileUpload{}, &models.FileUploadUser{}); err != nil { // a deleted media entry releases its file
+		t.Fatal(err)
+	}
+	if err := db.Migrator().AddColumn(&models.CloudMedia{}, "RemovedAt"); err != nil {
 		t.Fatal(err)
 	}
 	home := models.Tenant{Code: "home", ExternalID: "home", IsActive: true}
