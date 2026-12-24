@@ -1,4 +1,5 @@
 import type { CampaignContactRecord, DbCampaign } from "../types/whatsapp";
+import { lacksFiles } from './campaignMedia';
 import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { checkpointCsvAttempt, type DispatchSession } from './bulkDispatchSession';
 import { t } from '../utils/translation';
@@ -574,6 +575,8 @@ class SendCampaignMessage {
             }
             const rows = this.csvRows();
             if (rows) return await this.resumeCsv(rows);
+            // Not only the text, without the file.
+            if (lacksFiles(this.campaign)) throw new Error(t('campaignFilesElsewhere'));
             if (this.messageCount <= 0) {
                 throw new Error('Campaign has no sendable content');
             }

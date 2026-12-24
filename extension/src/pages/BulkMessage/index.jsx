@@ -14,6 +14,7 @@ import { captureBulkSession } from '../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
 import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
+import { lacksFiles } from '../../services/campaignMedia';
 import { GUEST_LIMIT_REASON, admitBulkDispatch, allowBulkRecipients } from '../../services/guestBulkGate';
 import { currentBulkTier, uploadsBulkMedia } from '../../services/bulkTier';
 import { GUEST_BULK_CAMPAIGN_PAUSED } from '../../services/guestBulkLimit';
@@ -773,6 +774,10 @@ const BulkMessage = () => {
           showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
           return;
         }
+        if (lacksFiles(existingCampaign)) {
+          showToast({ type: 'warning', message: t('campaignFilesElsewhere') });
+          return;
+        }
         campaignId = resumeCampaignId;
 
         // Update campaign status to running
@@ -1274,6 +1279,10 @@ const BulkMessage = () => {
     }
     if (cannotResumeCsv(current)) {
       showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
+      return;
+    }
+    if (lacksFiles(current)) {
+      showToast({ type: 'warning', message: t('campaignFilesElsewhere') });
       return;
     }
     // A campaign already charged today may be resumed; any other campaign (paused while there was

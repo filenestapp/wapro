@@ -3,6 +3,7 @@ import { STORAGE_CHANGED_EVENT } from '../../src/config/uploadLimits';
 import { apiClient } from '../../src/services/apiClient';
 import { billingService, cacheSubscriptionSnapshot, getCachedSubscriptionSnapshot } from '../../src/services/billingService';
 import { mediaService } from '../../src/services/mediaService';
+import { takeRefusedSize } from '../../src/services/storageQuota';
 import { whatsappService } from '../../src/services/whatsapp';
 
 const MB = 1024 * 1024;
@@ -58,12 +59,12 @@ describe('the upload of a file of a chat', () => {
     vi.useRealTimers();
   });
 
-  const upload = async (mb = 1) => {
+  const upload = async (mb = 1, messageId?: string) => {
     const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
     Object.defineProperty(file, 'size', { value: mb * MB });
     const body = new FormData();
     body.append('file', file);
-    vi.spyOn(body, 'get').mockImplementation(key => (key === 'file' ? file : null));
+    vi.spyOn(body, 'get').mockImplementation(key => (key === 'file' ? file : messageId ? JSON.stringify({ messageId }) : null));
     await (whatsappService as any).handleApiRequest({ requestId: 'r', payload: { endpoint: '/upload', method: 'POST', body } });
     return send.mock.lastCall[1].code;
   };
@@ -82,6 +83,19 @@ describe('the upload of a file of a chat', () => {
     expect(reminders).toEqual([expect.objectContaining({
       code: 'STORAGE_LIMIT_REACHED', data: { usedBytes: 95 * MB, limitBytes: 100 * MB },
     })]);
+  });
+
+  it('tells the size of the refused file once, because WhatsApp may not know it', async () => {
+    store(95);
+    await upload(21, 'large');
+    await upload(6, 'waits');
+    server.mockImplementation(async () => full(99));
+    await upload(2, 'refused');
+    server.mockImplementation(async () => answer(500, {}));
+    store(10);
+    await upload(3, 'failed');
+    expect(['large', 'waits', 'refused', 'failed', 'large'].map(takeRefusedSize))
+      .toEqual([21 * MB, 6 * MB, 2 * MB, undefined, undefined]);
   });
 
   it('is left to the server when the library has it, because the same content takes no more room', async () => {

@@ -176,6 +176,16 @@ class SyncQueueManager {
     if (older.length) this.announce();
   }
 
+  /** The user added a deleted file again. Its waiting deletion would delete the new entry too, as both list the same file. */
+  async dropMediaDeletions(url?: string): Promise<void> {
+    if (!url) return;
+    await this.load();
+    const deletions = this.queue.filter(item => item !== this.sending && item.operationType === 'delete' &&
+      item.entityType === 'media' && item.payload?.url === url && mayBeSentNow(item));
+    for (const item of deletions) await this.remove(item);
+    if (deletions.length) this.announce();
+  }
+
   private async resume(items: QueueItem[]): Promise<void> {
     for (const item of items) {
       item.refused = false;

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +77,8 @@ type storageFixture struct {
 	handler http.Handler
 }
 
+func noLimit(context.Context, uint) (int64, error) { return 1 << 40, nil }
+
 func fileTables(t *testing.T) *gorm.DB {
 	t.Helper()
 	socket := os.Getenv("WAPRO_TEST_MYSQL_SOCKET")
@@ -131,7 +136,7 @@ func newStorageFixture(t *testing.T) *storageFixture {
 	db := fileTables(t)
 	migrateFiles(t, db)
 	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.Plan{},
-		&models.Subscription{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
+		&models.Subscription{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}, &models.SeatInvitation{}); err != nil {
 		t.Fatal(err)
 	}
 	f := &storageFixture{t: t, db: db, store: &objectStore{objects: map[string]string{}}}
@@ -156,7 +161,7 @@ func newStorageFixture(t *testing.T) *storageFixture {
 	gin.SetMode(gin.TestMode)
 	f.handler = api.NewRouter(api.Dependencies{Database: db, AuthService: f.auth, BillingService: billing, Config: cfg,
 		FileUploadService: f.files,
-		CloudMedia:        services.NewCloudMediaService(repositories.NewCloudMediaRepository(db)),
+		CloudMedia:        services.NewCloudMediaService(repositories.NewCloudMediaRepository(db), services.NewStorageLimit(billing)),
 		Translator:        i18n.NewManager("en"), Logger: applog.Initialize(applog.Config{Level: "FATAL"})})
 	return f
 }
@@ -265,10 +270,18 @@ func (m *member) url(content string, fields ...string) string {
 	return reply["data"].(map[string]any)["fileUrl"].(string)
 }
 
+func (f *storageFixture) used(m *member) any {
+	f.t.Helper()
+	status, reply := m.send("GET", "/billing/subscription", "", nil)
+	if status != 200 {
+		f.t.Fatalf("got %d %v", status, reply)
+	}
+	return reply["data"].(map[string]any)["storageUsedBytes"]
+}
+
 func (m *member) wantUsed(want int) {
 	m.f.t.Helper()
-	status, reply := m.send("GET", "/billing/subscription", "", nil)
-	if used := reply["data"].(map[string]any)["storageUsedBytes"]; status != 200 || used != float64(want) {
+	if used := m.f.used(m); used != float64(want) {
 		m.f.t.Fatalf("used %v, want %d", used, want)
 	}
 }
@@ -470,7 +483,9 @@ func TestFailedDeletionIsTriedAgainMySQL(t *testing.T) {
 	f.store.fail(false)
 
 	// The object is still there, but it is not handed out or counted any more.
-	first.json("POST", "/user/media", mediaEntry("late", url)+"}")
+	if status, _ := first.send("POST", "/user/media", "application/json", strings.NewReader(mediaEntry("late", url)+"}")); status != 404 {
+		t.Errorf("an entry for a file that is being deleted: %d", status)
+	}
 	first.wantUsed(0)
 	if again := first.url("same"); again == url {
 		t.Error("an upload got a file that is being deleted")
@@ -529,11 +544,11 @@ func TestAFileWithoutAnEntryIsListedAndKeptMySQL(t *testing.T) {
 	m := f.workspace("one", 1, 2)
 	library := func(m *member) (entries []any) {
 		t.Helper()
-		status, reply := m.send("GET", "/user/sync/media", "", nil)
+		status, reply := m.send("GET", "/user/media", "", nil)
 		if status != 200 {
 			t.Fatalf("got %d %v", status, reply)
 		}
-		entries, _ = reply["data"].(map[string]any)["media"].([]any)
+		entries, _ = reply["data"].(map[string]any)["data"].([]any)
 		return entries
 	}
 	// Two servers at once.
@@ -592,26 +607,61 @@ func TestAFileWithoutAnEntryIsListedAndKeptMySQL(t *testing.T) {
 
 func TestEntriesStayInTheWorkspaceOfTheirFileMySQL(t *testing.T) {
 	f := newStorageFixture(t)
-	m, other := f.workspace("one", 1, 3), f.workspace("two", 1, 1)
-	owner, moved, removed := m[0], m[1], m[2]
+	m, other := f.workspace("one", 1, 5), f.workspace("two", 1, 1)
+	owner, moved, removed, disabled, active := m[0], m[1], m[2], m[3], m[4]
 	f.db.Model(&models.User{}).Where("id = ?", owner.id).Updates(map[string]any{"role": "owner", "email": "owner@example.test"})
-	moved.json("POST", "/user/media", mediaEntry("a", moved.url("listed"))+"}")
-	want := map[string]bool{moved.url("moved"): true, removed.url("removed"): true}
+	entries := func(user *member) (urls []string) {
+		t.Helper()
+		if err := f.db.Model(&models.CloudMedia{}).Where("user_id = ? AND is_deleted = false", user.id).Order("url").Pluck("url", &urls).Error; err != nil {
+			t.Fatal(err)
+		}
+		return urls
+	}
+	want := func(user *member, urls ...string) {
+		t.Helper()
+		slices.Sort(urls)
+		if got := entries(user); !slices.Equal(got, urls) {
+			t.Fatalf("got %v, want %v", got, urls)
+		}
+	}
+	both := owner.url("both")
+	owner.json("POST", "/user/media", mediaEntry("o", both)+"}")
+	disabled.json("POST", "/user/media", mediaEntry("both", both)+"}")
+	listed := moved.url("listed")
+	moved.json("POST", "/user/media", mediaEntry("a", listed)+"}")
+	outside := "https://elsewhere.example.test/x" // takes no storage
+	disabled.json("POST", "/user/media", mediaEntry("x", outside)+"}")
+	left := []string{both, listed, moved.url("moved"), removed.url("removed"), disabled.url("disabled")}
+	own := active.url("active")
+	used := f.used(owner)
+
 	var next models.User
 	f.db.Take(&next, other[0].id)
 	f.db.Model(&models.User{}).Where("id = ?", moved.id).Update("tenant_id", next.TenantID)
 	f.db.Delete(&models.User{}, removed.id)
+	f.db.Model(&models.User{}).Where("id = ?", disabled.id).Update("status", "inactive")
 	f.db.Exec("UPDATE file_uploads SET last_upload_at = last_upload_at - INTERVAL 8 DAY")
-	files := repositories.NewFileUploadRepository(f.db)
-	if err := files.AddMissingEntries(context.Background()); err != nil {
-		t.Fatal(err)
+	files, ctx := repositories.NewFileUploadRepository(f.db), context.Background()
+	for range 2 {
+		if err := errors.Join(files.AddMissingEntries(ctx), files.MoveEntriesOfFormerUsers(ctx)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var entries []models.CloudMedia
-	if f.db.Find(&entries, "user_id = ?", owner.id); len(entries) != 2 || !want[entries[0].Url] || !want[entries[1].Url] {
-		t.Fatalf("got %v", entries)
+	want(active, own) // not the owner's while the user is there
+	want(owner, left...)
+	want(disabled, outside)
+	want(moved)
+	if f.used(owner) != used {
+		t.Error("the storage changed")
 	}
 
-	media, ctx := services.NewCloudMediaService(repositories.NewCloudMediaRepository(f.db)), context.Background()
+	// A user who comes back gets the deletion, so that the file is not listed twice.
+	f.db.Model(&models.User{}).Where("id = ?", disabled.id).Update("status", "active")
+	if changes, _ := disabled.changes(""); changes["both"] != "deleted" {
+		t.Errorf("got %v", changes)
+	}
+
+	media := services.NewCloudMediaService(repositories.NewCloudMediaRepository(f.db), noLimit)
 	user := models.User{TenantID: next.TenantID}
 	user.ID = moved.id
 	if items, err := media.ListMediaByUserAndSince(ctx, &user, time.Time{}); err != nil || len(items) != 0 {
@@ -619,6 +669,196 @@ func TestEntriesStayInTheWorkspaceOfTheirFileMySQL(t *testing.T) {
 	}
 	if media.DeleteByUser(ctx, &user, "a") == nil || media.UpdateByUser(ctx, &user, services.CloudMediaDTO{ID: "a", Name: "x"}) == nil {
 		t.Error("an entry of the former workspace was changed")
+	}
+}
+
+// The next member of a seat gets its data, also when the invitation is accepted days later.
+func TestASeatThatIsHandedOverKeepsItsFilesMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	owner, former := m[0], m[1]
+	f.db.Model(&models.User{}).Where("id = ?", owner.id).Updates(map[string]any{"role": "owner", "email": "owner@example.test"})
+	former.json("POST", "/user/media", mediaEntry("a", former.url("listed"))+"}")
+	former.url("not listed")
+	f.db.Model(&models.User{}).Where("id = ?", former.id).Update("status", "inactive")
+	var seat models.User
+	f.db.Take(&seat, former.id)
+	invitation := models.SeatInvitation{TenantID: seat.TenantID, Email: "next@example.test", TokenDigest: "digest", SentAt: time.Now(), HandoverUserID: &seat.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := f.db.Create(&invitation).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.db.Exec("UPDATE file_uploads SET last_upload_at = last_upload_at - INTERVAL 8 DAY")
+	files, ctx := repositories.NewFileUploadRepository(f.db), context.Background()
+	want := func(user *member, want int64) {
+		t.Helper()
+		if err := errors.Join(files.AddMissingEntries(ctx), files.MoveEntriesOfFormerUsers(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		var got int64
+		if f.db.Model(&models.CloudMedia{}).Where("user_id = ? AND is_deleted = false", user.id).Count(&got); got != want {
+			t.Errorf("%d entries, want %d", got, want)
+		}
+	}
+	want(former, 2)
+	// Nobody accepted it.
+	f.db.Model(&invitation).Update("expires_at", time.Now().Add(-time.Hour))
+	want(owner, 2)
+}
+
+func TestOneFileWithoutAnEntryDoesNotHoldUpOthersMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 1)[0]
+	bad, good := m.url("bad"), m.url("good")
+	f.db.Exec("UPDATE file_uploads SET file_name = 'bad' WHERE file_url = ?", bad)
+	f.db.Exec("UPDATE file_uploads SET last_upload_at = last_upload_at - INTERVAL 8 DAY")
+	if err := f.db.Exec("CREATE TRIGGER refuse BEFORE INSERT ON cloud_media FOR EACH ROW IF NEW.name = 'bad' THEN SIGNAL SQLSTATE '45000'; END IF").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.NewFileUploadRepository(f.db).AddMissingEntries(context.Background()); err == nil {
+		t.Error("the failure was not reported")
+	}
+	var urls []string
+	if f.db.Model(&models.CloudMedia{}).Pluck("url", &urls); !slices.Equal(urls, []string{good}) {
+		t.Errorf("got %v", urls)
+	}
+}
+
+// changes returns the names of what a device gets from a pull, and its next cursor.
+func (m *member) changes(since string) (map[string]string, string) {
+	m.f.t.Helper()
+	status, reply := m.send("GET", "/user/sync/media?since="+since, "", nil)
+	if status != 200 {
+		m.f.t.Fatalf("got %d %v", status, reply)
+	}
+	data, got := reply["data"].(map[string]any), map[string]string{}
+	entries, _ := data["media"].([]any)
+	for _, entry := range entries {
+		entry := entry.(map[string]any)
+		got[entry["id"].(string)] = entry["name"].(string)
+		if entry["deleted"] == true {
+			got[entry["id"].(string)] = "deleted"
+		}
+	}
+	return got, data["syncedAt"].(string)
+}
+
+// minutesLater lets the time pass since the last changes of the entries.
+func (f *storageFixture) minutesLater(minutes int) {
+	f.t.Helper()
+	if err := f.db.Exec("UPDATE cloud_media SET updated_at = updated_at - INTERVAL ? MINUTE", minutes).Error; err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestDeletionReachesTheOtherDevicesMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	device, colleague := m[0], m[1] // both devices of the first member use the same account
+	url := device.url("same")
+	colleague.json("POST", "/user/media", mediaEntry("c", colleague.url("same"))+"}")
+	device.json("POST", "/user/media", mediaEntry("a", url)+"}")
+	push := func(version int, name string) {
+		t.Helper()
+		body := strings.Replace(mediaEntry("a", url), `"name":"n"`, fmt.Sprintf(`"name":%q`, name), 1)
+		device.json("POST", "/user/sync/media", `{"media":[`+strings.Replace(body, `"version":1`, fmt.Sprintf(`"version":%d`, version), 1)+`}]}`)
+	}
+	want := func(since string, want map[string]string) (cursor string) {
+		t.Helper()
+		got, cursor := device.changes(since)
+		if !maps.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		return cursor
+	}
+	cursor := want("", map[string]string{"a": "n"})
+	f.minutesLater(5)
+	want(cursor, map[string]string{})
+
+	device.json("DELETE", "/user/media/a", "")
+	want(cursor, map[string]string{"a": "deleted"})
+	device.json("DELETE", "/user/media/a", "") // sent again, because the answer was lost
+	push(9, "stale")
+	if status, _ := device.send("PATCH", "/user/media/a", "application/json", strings.NewReader(`{"name":"stale","version":9}`)); status != 404 {
+		t.Errorf("a change of a deleted entry: %d", status)
+	}
+	want("", map[string]string{"a": "deleted"})
+	device.wantUsed(4) // of the colleague
+
+	// The other device uploads the same file again under the entry that it still lists.
+	f.minutesLater(5)
+	device.url("same")
+	device.json("PATCH", "/user/media/a", fmt.Sprintf(`{"url":%q,"version":1}`, url))
+	cursor = want(cursor, map[string]string{"a": "n"})
+	colleague.json("DELETE", "/user/media/c", "")
+	device.wantUsed(4)
+
+	// A device with an older version does not replace a newer one.
+	device.json("PATCH", "/user/media/a", `{"name":"new"}`)
+	push(1, "old")
+	want("", map[string]string{"a": "new"})
+	push(20, "newest")
+	f.minutesLater(5)
+	want("", map[string]string{"a": "newest"})
+	want(cursor, map[string]string{})
+
+	// An entry that is created again after its deletion is newer than the deletion, which other devices may have.
+	version := func() (got uint) {
+		f.db.Model(&models.CloudMedia{}).Where("media_id = 'a'").Pluck("version", &got)
+		return got
+	}
+	device.json("DELETE", "/user/media/a", "")
+	deleted := version()
+	device.url("same")
+	device.json("POST", "/user/media", mediaEntry("a", url)+"}")
+	if got := version(); got <= deleted {
+		t.Errorf("version %d after the deletion %d", got, deleted)
+	}
+}
+
+// The clocks of the devices do not matter.
+func TestPullUsesTheClockOfTheServerMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 1)[0]
+	_, cursor := m.changes("")
+	for _, clock := range []time.Duration{-48 * time.Hour, 48 * time.Hour} {
+		id := clock.String()
+		m.json("POST", "/user/media", strings.Replace(mediaEntry(id, "https://elsewhere.example.test/"+id), time.Now().Format("2006-01-02"), time.Now().Add(clock).Format("2006-01-02"), 1)+"}")
+	}
+	if got, _ := m.changes(cursor); len(got) != 2 {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestEntryOfADeletedFileNeedsRoomMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 1)[0]
+	content, other := strings.Repeat("a", 700*1024), strings.Repeat("b", 600*1024)
+	url := m.deletedFile(content)
+	m.json("POST", "/user/media", mediaEntry("other", m.url(other))+"}")
+	entry := func(id string) (int, map[string]any) {
+		t.Helper()
+		return m.send("POST", "/user/media", "application/json", strings.NewReader(mediaEntry(id, url)+"}"))
+	}
+	if status, reply := entry("a"); status != 402 || reply["code"] != "STORAGE_LIMIT_REACHED" || reply["usedBytes"] != float64(len(other)) {
+		t.Errorf("got %d %v", status, reply)
+	}
+	m.json("POST", "/user/sync/media", `{"media":[`+mediaEntry("a", url)+`}]}`)
+	m.json("PATCH", "/user/media/other", `{"name":"new"}`) // a change of a listed file needs none
+	m.wantUsed(len(other))
+
+	m.json("DELETE", "/user/media/other", "")
+	if status, reply := entry("a"); status != 200 {
+		t.Errorf("got %d %v", status, reply)
+	}
+	if status, _ := entry("a"); status != 200 { // sent again
+		t.Errorf("got %d", status)
+	}
+	m.wantUsed(len(content))
+	f.later()
+	f.clean(1)
+	var rows int64
+	if f.db.Model(&models.CloudMedia{}).Where("media_id = 'a'").Count(&rows); rows != 1 {
+		t.Errorf("%d rows", rows)
 	}
 }
 

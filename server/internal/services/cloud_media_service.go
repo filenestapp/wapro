@@ -14,19 +14,26 @@ type CloudMediaService interface {
 	Sync(ctx context.Context, user *models.User, media []CloudMediaDTO) ([]CloudMediaDTO, error)
 	ListByUser(ctx context.Context, user *models.User) ([]CloudMediaDTO, error)
 	CreateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error
+	// CreateByUser and UpdateByUser fail with ErrMediaNotFound for an entry whose file is deleted, and with a
+	// *repositories.StorageLimitError if there is no room to keep it.
 	UpdateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error
+	// DeleteByUser accepts an entry that is deleted already.
 	DeleteByUser(ctx context.Context, user *models.User, mediaID string) error
 
+	// Push stores what is newer than the stored entries. It does not bring a deleted one back, unless its file was
+	// uploaded again since.
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaUpsert) (*CloudMediaSyncResult, error)
+	// ListMediaByUserAndSince returns what the server stored since then, by its own clock, with the deleted entries.
 	ListMediaByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudMediaDTO, error)
 }
 
 type cloudMediaService struct {
-	repo repositories.CloudMediaRepository
+	repo  repositories.CloudMediaRepository
+	limit StorageLimit
 }
 
-func NewCloudMediaService(repo repositories.CloudMediaRepository) CloudMediaService {
-	return &cloudMediaService{repo: repo}
+func NewCloudMediaService(repo repositories.CloudMediaRepository, limit StorageLimit) CloudMediaService {
+	return &cloudMediaService{repo: repo, limit: limit}
 }
 
 type CloudMediaDTO struct {
@@ -85,208 +92,45 @@ type CloudMediaSyncResult struct {
 }
 
 func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaItems []CloudMediaDTO) ([]CloudMediaDTO, error) {
-	// Fetch changes from server
-	serverMedia, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
-	if err != nil {
+	upserts := make([]CloudMediaUpsert, len(mediaItems))
+	for i, media := range mediaItems {
+		upserts[i] = CloudMediaUpsert{
+			ID: media.ID, Name: media.Name, OriginalName: media.OriginalName, Type: media.Type, Size: media.Size, Url: media.Url,
+			LocalPath: media.LocalPath, MimeType: media.MimeType, ChatId: media.ChatId, MessageId: media.MessageId,
+			Width: media.Width, Height: media.Height, Duration: media.Duration, Tags: media.Tags, Description: media.Description,
+			UsedCount: media.UsedCount, ThumbnailUrl: media.ThumbnailUrl, Checksum: media.Checksum, UpdatedAt: media.UpdatedAt,
+			Version: media.Version, Deleted: media.IsDeleted,
+		}
+	}
+	tenant := &models.Tenant{BaseModel: models.BaseModel{ID: user.TenantID}}
+	if _, err := s.Push(ctx, tenant, user, upserts); err != nil {
 		return nil, err
 	}
-
-	// Create a map of server media by mediaID for quick lookup
-	serverMediaMap := make(map[string]*models.CloudMedia)
-	for i := range serverMedia {
-		serverMediaMap[serverMedia[i].MediaID] = &serverMedia[i]
-	}
-
-	// Process incoming media from extension
-	for _, incomingMedia := range mediaItems {
-		serverMediaItem, exists := serverMediaMap[incomingMedia.ID]
-
-		if !exists {
-			// Media doesn't exist on server, create it
-			tagsJSON, _ := json.Marshal(incomingMedia.Tags)
-			newMedia := &models.CloudMedia{
-				TenantID:      user.TenantID,
-				UserID:        user.ID,
-				MediaID:       incomingMedia.ID,
-				Name:          incomingMedia.Name,
-				OriginalName:  incomingMedia.OriginalName,
-				Type:          incomingMedia.Type,
-				Size:          incomingMedia.Size,
-				Url:           incomingMedia.Url,
-				MimeType:      incomingMedia.MimeType,
-				Tags:          tagsJSON,
-				Description:   "",
-				UsedCount:     incomingMedia.UsedCount,
-				Version:       incomingMedia.Version,
-				DataUpdatedAt: incomingMedia.UpdatedAt,
-				Source:        "extension",
-				IsDeleted:     incomingMedia.IsDeleted,
-			}
-
-			// Set optional fields
-			if incomingMedia.LocalPath != nil {
-				newMedia.LocalPath = *incomingMedia.LocalPath
-			}
-			if incomingMedia.ChatId != nil {
-				newMedia.ChatID = *incomingMedia.ChatId
-			}
-			if incomingMedia.MessageId != nil {
-				newMedia.MessageID = *incomingMedia.MessageId
-			}
-			if incomingMedia.Width != nil {
-				newMedia.Width = *incomingMedia.Width
-			}
-			if incomingMedia.Height != nil {
-				newMedia.Height = *incomingMedia.Height
-			}
-			if incomingMedia.Duration != nil {
-				newMedia.Duration = *incomingMedia.Duration
-			}
-			if incomingMedia.Description != nil {
-				newMedia.Description = *incomingMedia.Description
-			}
-			if incomingMedia.ThumbnailUrl != nil {
-				newMedia.ThumbnailUrl = *incomingMedia.ThumbnailUrl
-			}
-			if incomingMedia.Checksum != nil {
-				newMedia.Checksum = *incomingMedia.Checksum
-			}
-
-			if err := s.repo.Create(ctx, newMedia); err != nil {
-				return nil, err
-			}
-		} else {
-			// Media exists on server, check versions for conflict resolution
-			if incomingMedia.UpdatedAt.After(serverMediaItem.DataUpdatedAt) {
-				if incomingMedia.IsDeleted {
-					if err := s.repo.Delete(ctx, serverMediaItem); err != nil {
-						return nil, err
-					}
-				}
-				// Extension has newer version, update server
-				serverMediaItem.Name = incomingMedia.Name
-				serverMediaItem.OriginalName = incomingMedia.OriginalName
-				serverMediaItem.Type = incomingMedia.Type
-				serverMediaItem.Size = incomingMedia.Size
-				serverMediaItem.Url = incomingMedia.Url
-				serverMediaItem.MimeType = incomingMedia.MimeType
-				serverMediaItem.UsedCount = incomingMedia.UsedCount
-				serverMediaItem.Version = incomingMedia.Version
-				serverMediaItem.DataUpdatedAt = incomingMedia.UpdatedAt
-				serverMediaItem.IsDeleted = incomingMedia.IsDeleted
-
-				// Update optional fields
-				tagsJSON, _ := json.Marshal(incomingMedia.Tags)
-				serverMediaItem.Tags = tagsJSON
-
-				if incomingMedia.LocalPath != nil {
-					serverMediaItem.LocalPath = *incomingMedia.LocalPath
-				}
-				if incomingMedia.ChatId != nil {
-					serverMediaItem.ChatID = *incomingMedia.ChatId
-				}
-				if incomingMedia.MessageId != nil {
-					serverMediaItem.MessageID = *incomingMedia.MessageId
-				}
-				if incomingMedia.Width != nil {
-					serverMediaItem.Width = *incomingMedia.Width
-				}
-				if incomingMedia.Height != nil {
-					serverMediaItem.Height = *incomingMedia.Height
-				}
-				if incomingMedia.Duration != nil {
-					serverMediaItem.Duration = *incomingMedia.Duration
-				}
-				if incomingMedia.Description != nil {
-					serverMediaItem.Description = *incomingMedia.Description
-				}
-				if incomingMedia.ThumbnailUrl != nil {
-					serverMediaItem.ThumbnailUrl = *incomingMedia.ThumbnailUrl
-				}
-				if incomingMedia.Checksum != nil {
-					serverMediaItem.Checksum = *incomingMedia.Checksum
-				}
-
-				if err := s.repo.Update(ctx, serverMediaItem); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-
-	// Fetch all current server media to return
-	allServerMedia, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-
-	// Convert to DTOs
-	var result []CloudMediaDTO
-	for _, media := range allServerMedia {
-		dto := CloudMediaDTO{
-			ID:           media.MediaID,
-			Name:         media.Name,
-			OriginalName: media.OriginalName,
-			Type:         media.Type,
-			Size:         media.Size,
-			Url:          media.Url,
-			MimeType:     media.MimeType,
-			UsedCount:    media.UsedCount,
-			Version:      media.Version,
-			UpdatedAt:    media.DataUpdatedAt,
-			IsDeleted:    media.IsDeleted,
-		}
-
-		// Set optional fields
-		if media.LocalPath != "" {
-			dto.LocalPath = &media.LocalPath
-		}
-		if media.ChatID != "" {
-			dto.ChatId = &media.ChatID
-		}
-		if media.MessageID != "" {
-			dto.MessageId = &media.MessageID
-		}
-		if media.Width > 0 {
-			dto.Width = &media.Width
-		}
-		if media.Height > 0 {
-			dto.Height = &media.Height
-		}
-		if media.Duration > 0 {
-			dto.Duration = &media.Duration
-		}
-		if media.Description != "" {
-			dto.Description = &media.Description
-		}
-		if media.ThumbnailUrl != "" {
-			dto.ThumbnailUrl = &media.ThumbnailUrl
-		}
-		if media.Checksum != "" {
-			dto.Checksum = &media.Checksum
-		}
-
-		// Parse tags JSON
-		if len(media.Tags) > 0 {
-			var tags []string
-			if err := json.Unmarshal(media.Tags, &tags); err == nil {
-				dto.Tags = tags
-			}
-		}
-
-		result = append(result, dto)
-	}
-
-	return result, nil
+	return s.ListByUser(ctx, user)
 }
 
 func (s *cloudMediaService) ListByUser(ctx context.Context, user *models.User) ([]CloudMediaDTO, error) {
-	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
+	mediaItems, err := s.repo.ListByUserID(ctx, user.TenantID, user.ID)
 	if err != nil {
 		return nil, err
 	}
 
 	return s.convertModelsToDTOs(mediaItems)
+}
+
+func (s *cloudMediaService) save(ctx context.Context, media *models.CloudMedia) error {
+	return saveMedia(ctx, s.repo, s.limit, media)
+}
+
+func saveMedia(ctx context.Context, repo repositories.CloudMediaRepository, limit StorageLimit, media *models.CloudMedia) error {
+	limitBytes, err := limit(ctx, media.TenantID)
+	if err != nil {
+		return err
+	}
+	if err = repo.Save(ctx, media, limitBytes); errors.Is(err, repositories.ErrMediaDeleted) {
+		return ErrMediaNotFound
+	}
+	return err
 }
 
 func (s *cloudMediaService) CreateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error {
@@ -308,7 +152,6 @@ func (s *cloudMediaService) CreateByUser(ctx context.Context, user *models.User,
 		Version:       media.Version,
 		DataUpdatedAt: media.UpdatedAt,
 		Source:        "user",
-		IsDeleted:     media.IsDeleted,
 	}
 
 	// Set optional fields
@@ -340,16 +183,16 @@ func (s *cloudMediaService) CreateByUser(ctx context.Context, user *models.User,
 		newMedia.Checksum = *media.Checksum
 	}
 
-	return s.repo.Create(ctx, newMedia)
+	return s.save(ctx, newMedia)
 }
 
 func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error {
-	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.TenantID, user.ID, media.ID)
+	existingMedia, err := s.repo.FindByMediaID(ctx, user.TenantID, user.ID, media.ID)
 	if err != nil {
 		return err
 	}
 	if existingMedia == nil {
-		return errors.New("media not found")
+		return ErrMediaNotFound
 	}
 
 	// PATCH语义：只更新提供的非零值字段
@@ -375,7 +218,7 @@ func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User,
 	// UsedCount可以是0，所以我们通过版本字段来判断是否是 intentional update
 	if media.Version > 0 {
 		existingMedia.UsedCount = media.UsedCount
-		existingMedia.Version = media.Version
+		existingMedia.Version = max(existingMedia.Version+1, media.Version)
 	}
 
 	if !media.UpdatedAt.IsZero() {
@@ -417,16 +260,19 @@ func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User,
 		existingMedia.Checksum = *media.Checksum
 	}
 
-	return s.repo.Update(ctx, existingMedia)
+	return s.save(ctx, existingMedia)
 }
 
 func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User, mediaID string) error {
-	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.TenantID, user.ID, mediaID)
+	existingMedia, err := s.repo.FindByMediaID(ctx, user.TenantID, user.ID, mediaID)
 	if err != nil {
 		return err
 	}
 	if existingMedia == nil {
-		return errors.New("media not found")
+		return ErrMediaNotFound
+	}
+	if existingMedia.IsDeleted {
+		return nil
 	}
 
 	return s.repo.Delete(ctx, existingMedia)
@@ -442,7 +288,21 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 			continue
 		}
 
+		if existingMedia != nil && upsert.Deleted {
+			if !existingMedia.IsDeleted {
+				if err := s.repo.Delete(ctx, existingMedia); err != nil {
+					result.Errors++
+					continue
+				}
+				result.Deleted++
+			}
+			continue
+		}
+
 		if existingMedia == nil {
+			if upsert.Deleted {
+				continue
+			}
 			// Create new media
 			tagsJSON, _ := json.Marshal(upsert.Tags)
 			newMedia := &models.CloudMedia{
@@ -461,7 +321,6 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 				Version:       upsert.Version,
 				DataUpdatedAt: upsert.UpdatedAt,
 				Source:        "extension",
-				IsDeleted:     upsert.Deleted,
 			}
 
 			// Set optional fields
@@ -493,17 +352,17 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 				newMedia.Checksum = *upsert.Checksum
 			}
 
-			if err := s.repo.Create(ctx, newMedia); err != nil {
+			if err := s.save(ctx, newMedia); err != nil {
 				result.Errors++
 				continue
 			}
 			result.Created++
 		} else {
-			if upsert.Deleted {
-				if err := s.repo.Delete(ctx, existingMedia); err != nil {
-					result.Errors++
-					continue
-				}
+			// The device has not seen the stored version yet, and gets it with the next pull.
+			// Of two changes with the same version the later one stays. The database stores the time in seconds.
+			if !existingMedia.IsDeleted && (upsert.Version < existingMedia.Version ||
+				upsert.Version == existingMedia.Version && upsert.UpdatedAt.Sub(existingMedia.DataUpdatedAt) < time.Second) {
+				continue
 			}
 			// Update existing media
 			existingMedia.Name = upsert.Name
@@ -515,7 +374,6 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 			existingMedia.UsedCount = upsert.UsedCount
 			existingMedia.Version = upsert.Version
 			existingMedia.DataUpdatedAt = upsert.UpdatedAt
-			existingMedia.IsDeleted = upsert.Deleted
 
 			// Update optional fields
 			tagsJSON, _ := json.Marshal(upsert.Tags)
@@ -549,7 +407,9 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 				existingMedia.Checksum = *upsert.Checksum
 			}
 
-			if err := s.repo.Update(ctx, existingMedia); err != nil {
+			if err := s.save(ctx, existingMedia); errors.Is(err, ErrMediaNotFound) {
+				continue // The device deletes it with the next pull.
+			} else if err != nil {
 				result.Errors++
 				continue
 			}
@@ -561,7 +421,7 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 }
 
 func (s *cloudMediaService) ListMediaByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudMediaDTO, error) {
-	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, since)
+	mediaItems, err := s.repo.ListChanges(ctx, user.TenantID, user.ID, since)
 	if err != nil {
 		return nil, err
 	}

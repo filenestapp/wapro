@@ -299,10 +299,11 @@ async function persistMedia(
   const existing = await mediaService.findByChecksum(file.checksum);
   assertSession(session);
   if (existing) {
-    // Another device may have deleted the file or its entry since. The change brings both up to date on the server.
-    // A saved name, description and tags stay.
+    // Another device may have deleted the file or its entry since. The change brings both back on the server, now or
+    // with the next sync. For that it has to count as one, also with the same link. A saved name, description and tags stay.
     const updated = await mediaService.update(existing.id, {
       url: file.url,
+      updatedAt: new Date(),
       chatId: metadata?.chatId ?? existing.chatId,
       messageId: metadata?.messageId ?? existing.messageId
     });

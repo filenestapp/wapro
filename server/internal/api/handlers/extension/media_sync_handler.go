@@ -74,13 +74,15 @@ func (h *MediaSyncHandler) PullByUser(c *gin.Context) {
 		return
 	}
 
+	// Before the reading, with some time for changes that are still being stored and for the clocks of other servers.
+	syncedAt := time.Now().UTC().Add(-time.Minute)
 	items, err := h.service.ListMediaByUserAndSince(c.Request.Context(), user, since)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 
-	response.Success(c, gin.H{"media": items})
+	response.Success(c, gin.H{"media": items, "syncedAt": syncedAt})
 }
 
 // PushByUser is optimized for user-based operations

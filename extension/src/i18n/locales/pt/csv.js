@@ -1,5 +1,6 @@
 export default {
     csvBlockedRecipient: 'Remova do CSV os contatos bloqueados ou marcados como spam antes de enviar.',
+    campaignFilesElsewhere: 'Um arquivo desta campanha não foi enviado para a nuvem. Envie a campanha pelo dispositivo em que você a criou.',
     csvRecoveryBlocked: 'Não foi possível verificar as linhas originais do CSV. Confira as conversas e importe apenas as linhas não enviadas.',
     csvUnconfirmed: 'Não foi possível confirmar a entrega. Confira a conversa antes de reenviar a mensagem.',
     campaignDeletedStopped: 'O envio parou porque a campanha foi excluída.',

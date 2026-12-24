@@ -11,6 +11,8 @@ import { watchDeletions, type DeletedHere } from './deletedHere';
 // export const LAST_MEDIA_TAGS_SYNC_KEY = 'cloudMediaTagsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
 
+const MEDIA_CURSOR_KEY = 'cloudMediaPullCursor';
+
 interface SyncMediaItem {
   id: string;
   name?: string;
@@ -168,11 +170,13 @@ class MediaSyncManager {
     try {
       const lastSyncIso = await this.getLastMediaSync();
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
+      // A change during the sync goes with the next one.
+      const startedAt = new Date().toISOString();
 
       await this.pushMediaChanges(lastSync);
-      await this.pullMediaChanges(lastSync);
+      await this.pullMediaChanges();
 
-      await this.setLastMediaSync(new Date().toISOString());
+      await this.setLastMediaSync(startedAt);
     } catch (error) {
       debugLogger.warn('Media sync failed:', error);
       throw error;
@@ -254,13 +258,18 @@ class MediaSyncManager {
     }
   }
 
-  private async pullMediaChanges(lastSync?: Date) {
+  /** The server says from when on the next pull asks, so the clocks of the devices do not matter. */
+  private async pullMediaChanges() {
     try {
-      const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const since = (await db.settings.get(MEDIA_CURSOR_KEY))?.value;
+      const sinceParam = since ? `?since=${encodeURIComponent(since)}` : '';
       const deletedHere = watchDeletions('media');
-      const response = await apiClient.request<{ media: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
+      const response = await apiClient.request<{ media: SyncMediaItem[]; syncedAt?: string }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.media ?? [];
       await this.applyRemoteMediaList(items, deletedHere);
+      if (response.data?.syncedAt) {
+        await db.settings.put({ key: MEDIA_CURSOR_KEY, value: response.data.syncedAt, updatedAt: new Date() });
+      }
     } catch (error) {
       debugLogger.warn('Failed to pull media changes:', error);
       throw error;
@@ -272,16 +281,19 @@ class MediaSyncManager {
    * and the server deletes both entries together.
    */
   private async applyRemoteMediaList(items: SyncMediaItem[], deletedHere: DeletedHere) {
+    // Whatever changed here. The file is gone, and only a new upload lists it again.
+    await db.media.bulkDelete(items.filter(({ deleted }) => deleted).map(({ id }) => id));
     const localUrls = new Map((await db.media.toArray()).map(({ id, url }) => [url, id]));
     const deletedUrls = new Set<string>();
     for (const item of items) {
       if (item.url && await deletedHere(item.id)) deletedUrls.add(item.url);
     }
     for (const item of items) {
+      if (item.deleted) continue;
       const listedAs = item.url ? localUrls.get(item.url) : undefined;
       if (item.url && !(await db.media.get(item.id)) && (listedAs || deletedUrls.has(item.url))) continue;
       await this.applyRemoteMedia(item, deletedHere);
-      if (item.url && !item.deleted) localUrls.set(item.url, item.id);
+      if (item.url) localUrls.set(item.url, item.id);
     }
   }
 
@@ -297,13 +309,6 @@ class MediaSyncManager {
     if (localVersion > remoteVersion) {
       // 本地版本更新，不覆盖
       debugLogger.log('Local version is newer, skipping remote media:', item.id, `(local: ${localVersion}, remote: ${remoteVersion})`);
-      return;
-    }
-
-    if (item.deleted) {
-      if (existing?.id != null) {
-        await db.media.delete(existing.id);
-      }
       return;
     }
 

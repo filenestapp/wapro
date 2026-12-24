@@ -60,14 +60,19 @@ export function assertUploadable(bytes: number, known = false): void {
   throw storageFull(used, limit);
 }
 
-let refusals = 0;
-/** How many files of chats were refused because the storage was full. */
-export const storageRefusals = (): number => refusals;
+const refusedSizes = new Map<string, number>();
+/** The size of a chat's file that was too large or had no room. WhatsApp does not always know it before the download. */
+export function takeRefusedSize(messageId: string): number | undefined {
+  const bytes = refusedSizes.get(messageId);
+  refusedSizes.delete(messageId);
+  return bytes;
+}
 
-/** Takes the storage use from the server's refusal of a chat's file. */
-export function noteStorageRefusal(error: unknown): void {
-  if (!(error instanceof APIError) || error.code !== 'STORAGE_LIMIT_REACHED') return;
-  refusals++;
+/** Notes the size of a chat's file that was refused, and takes the storage use from the answer of the server. */
+export function noteStorageRefusal(error: unknown, messageId?: string, bytes?: number): void {
+  if (!(error instanceof APIError) || !['STORAGE_LIMIT_REACHED', 'FILE_TOO_LARGE'].includes(String(error.code))) return;
+  if (messageId && bytes) refusedSizes.set(messageId, bytes);
+  if (error.code !== 'STORAGE_LIMIT_REACHED') return;
   const { usedBytes, limitBytes } = error.data ?? {};
   const snapshot = getCachedSubscriptionSnapshot();
   if (!snapshot || !('tenantId' in snapshot) || typeof usedBytes !== 'number' || typeof limitBytes !== 'number' ||

@@ -39,7 +39,7 @@ type FileUploadService interface {
 	// StorageUsed is how many bytes the files of a workspace take.
 	StorageUsed(ctx context.Context, tenantID uint) (int64, error)
 	// DeleteReleasedFiles calls DeleteReleasedFilesOnce now and then every few minutes until ctx ends. Once a day it
-	// also adds missing entries to the media libraries.
+	// also adds missing entries to the media libraries and moves those of users who have left.
 	DeleteReleasedFiles(ctx context.Context)
 	// DeleteReleasedFilesOnce deletes the files that are not in a media library any more, once their time is over. It
 	// may run in several processes. What fails is tried again by a later call.
@@ -47,19 +47,32 @@ type FileUploadService interface {
 }
 
 type fileUploadService struct {
-	repo    repositories.FileUploadRepository
-	files   FileStorage
-	billing BillingService
+	repo  repositories.FileUploadRepository
+	files FileStorage
+	limit StorageLimit
+}
+
+// StorageLimit returns how many bytes the files of a workspace may take.
+type StorageLimit func(ctx context.Context, tenantID uint) (int64, error)
+
+func NewStorageLimit(billing BillingService) StorageLimit {
+	return func(ctx context.Context, tenantID uint) (int64, error) {
+		plan, err := billing.GetSubscriptionSnapshot(ctx, tenantID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to read the storage limit: %w", err)
+		}
+		return int64(plan.StorageLimitMB) * 1024 * 1024, nil
+	}
 }
 
 func NewFileUploadService(repo repositories.FileUploadRepository, files FileStorage, billing BillingService) FileUploadService {
-	return &fileUploadService{repo: repo, files: files, billing: billing}
+	return &fileUploadService{repo: repo, files: files, limit: NewStorageLimit(billing)}
 }
 
 func (s *fileUploadService) UploadFile(ctx context.Context, user *models.User, file *multipart.FileHeader, folder string) (*models.FileUpload, error) {
-	plan, err := s.billing.GetSubscriptionSnapshot(ctx, user.TenantID)
+	limitBytes, err := s.limit(ctx, user.TenantID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the storage limit: %w", err)
+		return nil, err
 	}
 	src, err := file.Open()
 	if err != nil {
@@ -94,7 +107,7 @@ func (s *fileUploadService) UploadFile(ctx context.Context, user *models.User, f
 		Checksum:    hex.EncodeToString(hasher.Sum(nil)),
 		ContentType: contentType,
 		Folder:      folder,
-	}, int64(plan.StorageLimitMB)*1024*1024)
+	}, limitBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to reserve storage: %w", err)
 	}
@@ -122,10 +135,10 @@ func (s *fileUploadService) DeleteReleasedFiles(ctx context.Context) {
 	var entriesAdded time.Time
 	for {
 		if time.Since(entriesAdded) >= entriesInterval {
-			if err := s.repo.AddMissingEntries(ctx); err == nil {
+			if err := errors.Join(s.repo.AddMissingEntries(ctx), s.repo.MoveEntriesOfFormerUsers(ctx)); err == nil {
 				entriesAdded = time.Now()
 			} else if ctx.Err() == nil {
-				log.Printf("Warning: Missing media library entries could not be added: %s", logger.SafeErrorText(err))
+				log.Printf("Warning: Media library entries could not be added or moved: %s", logger.SafeErrorText(err))
 			}
 		}
 		if err := s.DeleteReleasedFilesOnce(ctx); err != nil && ctx.Err() == nil {

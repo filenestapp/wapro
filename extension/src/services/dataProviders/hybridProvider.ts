@@ -1131,6 +1131,7 @@ export class HybridDataProvider implements DataProvider {
 
     create: async (payload: any) => {
       const result = await localDataProvider.media.create(payload);
+      await syncQueue.dropMediaDeletions(result.url);
 
       // 异步同步到远程
       await this.syncToRemote(
@@ -1150,11 +1151,12 @@ export class HybridDataProvider implements DataProvider {
       if (!result) return result;
 
       // 异步同步到远程
+      // Only what changed: another device may have changed the rest.
       const body = {
-        name: result?.name,
-        tags: result?.tags,
-        description: result?.description,
-        thumbnailUrl: result?.thumbnailUrl,
+        name: payload?.name === undefined ? undefined : result.name,
+        tags: payload?.tags === undefined ? undefined : result.tags,
+        description: payload?.description === undefined ? undefined : result.description,
+        thumbnailUrl: payload?.thumbnailUrl === undefined ? undefined : result.thumbnailUrl,
         ...(payload?.url ? { url: result.url } : {}),
         usedCount: result?.usedCount,
         version: result?.version
@@ -1171,6 +1173,7 @@ export class HybridDataProvider implements DataProvider {
     },
 
     delete: async (id: string) => {
+      const url = (await localDataProvider.media.get(id))?.url;
       await localDataProvider.media.delete(id);
 
       // 异步同步到远程
@@ -1179,7 +1182,7 @@ export class HybridDataProvider implements DataProvider {
         'delete',
         'media',
         id,
-        { id }
+        { id, url }
       );
     },
 

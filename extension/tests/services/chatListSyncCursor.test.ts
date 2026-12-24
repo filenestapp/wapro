@@ -1071,6 +1071,41 @@ describe('media files', () => {
       now.mockRestore();
     });
 
+    it('the size of a file that WhatsApp does not know is learned from the refusal', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = 1_900_050_000_000;
+      now.mockImplementation(() => time);
+      addChat('a@c.us', 2);
+      store(50);
+      const sizes: Record<string, number> = { 'a@c.us#1': 21, 'a@c.us#2': 19 };
+      const asked: string[] = [];
+      photos((id => {
+        asked.push(id);
+        noteStorageRefusal(id === 'a@c.us#1'
+          ? new APIError('large', 413, 'FILE_TOO_LARGE', {}, false)
+          : new APIError('full', 402, 'STORAGE_LIMIT_REACHED', { usedBytes: 50 * MB, limitBytes: 60 * MB }, false), id, sizes[id] * MB);
+        return { id };
+      }) as any);
+      await run();
+      expect(asked.splice(0).sort()).toEqual(['a@c.us#1', 'a@c.us#2']);
+
+      // More room than now, but not enough. Later there is enough, and only the smaller one follows.
+      const readPlan = vi.mocked(billingService.getSubscription);
+      time += 20 * 60_000;
+      readPlan.mockImplementation(async () => { store(85); return null; });
+      await run();
+      expect(asked).toEqual([]);
+      time += 20 * 60_000;
+      readPlan.mockImplementation(async () => { store(10); return null; });
+      photos((id => { asked.push(id); return photo(id); }) as any);
+      await run();
+      expect(asked).toEqual(['a@c.us#2']);
+      time += 400 * 24 * 3_600_000;
+      await run();
+      expect(asked).toEqual(['a@c.us#2']);
+      now.mockRestore();
+    });
+
     it('a file of unknown size that is refused waits uncounted for more room', async () => {
       const now = vi.spyOn(Date, 'now');
       let time = 1_900_100_000_000;
@@ -1078,7 +1113,7 @@ describe('media files', () => {
       addChat('a@c.us', 1);
       store(95);
       const fetched = vi.fn(() => {
-        noteStorageRefusal(new APIError('full', 402, 'STORAGE_LIMIT_REACHED', { usedBytes: 95 * MB, limitBytes: 100 * MB }, false));
+        noteStorageRefusal(new APIError('full', 402, 'STORAGE_LIMIT_REACHED', { usedBytes: 95 * MB, limitBytes: 100 * MB }, false), 'a@c.us#1', 6 * MB);
         return { id: 'a@c.us#1', filesize: 0 };
       });
       photos(fetched as any);

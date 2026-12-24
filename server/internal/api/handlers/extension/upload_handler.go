@@ -14,7 +14,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
-	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -83,14 +82,7 @@ func (h *UploadHandler) UploadFile(c *gin.Context) {
 	}
 
 	result, err := h.fileUploadService.UploadFile(c.Request.Context(), user, file, folder)
-	var full *repositories.StorageLimitError
-	if errors.As(err, &full) {
-		c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{
-			"code":       "STORAGE_LIMIT_REACHED",
-			"usedBytes":  full.UsedBytes,
-			"limitBytes": full.LimitBytes,
-			"message":    "The cloud storage of your plan has no room for this file.",
-		})
+	if response.StorageLimitReached(c, err) {
 		return
 	}
 	if err != nil {

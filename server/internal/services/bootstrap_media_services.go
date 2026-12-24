@@ -7,16 +7,16 @@ import (
 )
 
 // BootstrapMediaServices initializes all media-related services
-func BootstrapMediaServices(db *gorm.DB) (CloudMediaTagService, CloudMediaService, AdminMediaTagService, AdminMediaService, error) {
+func BootstrapMediaServices(db *gorm.DB, limit StorageLimit) (CloudMediaTagService, CloudMediaService, AdminMediaTagService, AdminMediaService, error) {
 	// Initialize repositories
 	mediaTagRepo := repositories.NewCloudMediaTagRepository(db)
 	mediaRepo := repositories.NewCloudMediaRepository(db)
 
 	// Initialize services
 	cloudMediaTagService := NewCloudMediaTagService(mediaTagRepo)
-	cloudMediaService := NewCloudMediaService(mediaRepo)
+	cloudMediaService := NewCloudMediaService(mediaRepo, limit)
 	adminMediaTagService := NewAdminMediaTagService(mediaTagRepo)
-	adminMediaService := NewAdminMediaService(mediaRepo)
+	adminMediaService := NewAdminMediaService(mediaRepo, limit)
 
 	return cloudMediaTagService, cloudMediaService, adminMediaTagService, adminMediaService, nil
 }
@@ -27,7 +27,7 @@ func BootstrapMediaServices(db *gorm.DB) (CloudMediaTagService, CloudMediaServic
 // func setupDependencies(config *config.Config, db *gorm.DB) (api.Dependencies, error) {
 //     // ... other service initializations
 //
-//     cloudMediaTags, cloudMedia, adminMediaTags, adminMedia, err := services.BootstrapMediaServices(db)
+//     cloudMediaTags, cloudMedia, adminMediaTags, adminMedia, err := services.BootstrapMediaServices(db, services.NewStorageLimit(billing))
 //     if err != nil {
 //         return api.Dependencies{}, err
 //     }

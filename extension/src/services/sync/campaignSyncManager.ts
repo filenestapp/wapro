@@ -1,3 +1,4 @@
+import { withoutLocalFiles } from '../campaignMedia';
 import type { DbCampaign } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { t } from '../../utils/translation';
@@ -517,7 +518,7 @@ class CampaignSyncManager {
    * 准备上传的campaign数据
    */
   private prepareCampaignForUpload(campaign: DbCampaign): any {
-    return {
+    return withoutLocalFiles({
       id: campaign.id?.toString(),
       name: campaign.name,
       messageId: campaign.messageId?.toString(),
@@ -538,7 +539,7 @@ class CampaignSyncManager {
       updatedAt: new Date().toISOString(),
       version: (campaign.version || 1),
       createdAt: campaign.createdAt?.toISOString(),
-    };
+    });
   }
 
   /**

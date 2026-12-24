@@ -72,7 +72,7 @@ func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 	calls := NewCloudCallLogService(repositories.NewCloudCallLogRepository(db))
 	prompts := NewCloudAIPromptService(repositories.NewCloudAIPromptRepository(db))
 	reports := NewCloudAIAnalysisReportService(repositories.NewCloudAIAnalysisReportRepository(db))
-	media := NewCloudMediaService(repositories.NewCloudMediaRepository(db))
+	media := NewCloudMediaService(repositories.NewCloudMediaRepository(db), func(context.Context, uint) (int64, error) { return 1 << 40, nil })
 	tags := NewCloudMediaTagService(repositories.NewCloudMediaTagRepository(db))
 
 	type upload struct {
@@ -118,7 +118,7 @@ func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 				return err
 			},
 			func(user *models.User) (int, error) {
-				items, err := media.ListMediaByUserAndSince(ctx, user, time.Time{})
+				items, err := media.ListByUser(ctx, user)
 				return len(items), err
 			}},
 		{"media tags", "cloud_media_tags", "name", "tag_id",
@@ -163,13 +163,17 @@ func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 			want(&home, &second, "second changed", 1, 1)
 
 			// A deletion hides only the own record. Sent twice, it adds no second row.
-			push(&home, &second, upload{text: "second deleted", version: 3, deleted: true})
-			push(&home, &second, upload{text: "second deleted", version: 3, deleted: true})
+			push(&home, &second, upload{text: "second changed", version: 3, deleted: true})
+			push(&home, &second, upload{text: "second changed", version: 3, deleted: true})
 			want(&home, &first, "first", 1, 1)
-			want(&home, &second, "second deleted", 1, 0)
+			want(&home, &second, "second changed", 1, 0)
 
 			push(&home, &second, upload{text: "second again", version: 4})
-			want(&home, &second, "second again", 1, 1)
+			if kind.name == "media" { // only comes back after its file was uploaded again
+				want(&home, &second, "second changed", 1, 0)
+			} else {
+				want(&home, &second, "second again", 1, 1)
+			}
 
 			// After a move the seat starts a new record in the new workspace. The old one stays,
 			// but the media library shows only the current workspace.

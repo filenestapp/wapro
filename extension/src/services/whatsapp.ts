@@ -1710,6 +1710,7 @@ class WhatsAppService {
       return;
     }
 
+    let chatFile: { messageId?: string; bytes?: number } = {};
     try {
       let { endpoint, method = 'GET', body, headers } = payload;
 
@@ -1729,6 +1730,7 @@ class WhatsAppService {
       if (endpoint === '/upload' && body instanceof FormData) {
         const file = body.get('file');
         if (file instanceof File) {
+          chatFile = { messageId: metadata.messageId, bytes: file.size };
           const checksum = await calculateFileChecksum(file);
           uploadChecksum = checksum || undefined;
           // The server may still have the file of an entry. Then it takes no more room.
@@ -1802,7 +1804,7 @@ class WhatsAppService {
       // Send successful response back to content script
       this.sendToContent('API_RESPONSE', response, requestId);
     } catch (error: any) {
-      if (payload?.endpoint === '/upload') noteStorageRefusal(error);
+      if (payload?.endpoint === '/upload') noteStorageRefusal(error, chatFile.messageId, chatFile.bytes);
       if (payload?.endpoint === '/user/ai/translator' && error instanceof APIError &&
           this.promptForTranslation(error, requestId)) return;
       if (error instanceof APIError) {

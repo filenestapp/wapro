@@ -233,7 +233,7 @@ func (app *App) initialize() {
 	logService := services.NewLogService(logRepo)
 
 	// Media services
-	cloudMediaTagsService, cloudMediaService, adminMediaTagsService, adminMediaService, err := services.BootstrapMediaServices(app.database)
+	cloudMediaTagsService, cloudMediaService, adminMediaTagsService, adminMediaService, err := services.BootstrapMediaServices(app.database, services.NewStorageLimit(billingService))
 	if err != nil {
 		log.Fatalf("Failed to initialize media services: %v", err)
 	}

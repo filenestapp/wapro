@@ -2,6 +2,7 @@ package extension
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -113,6 +114,16 @@ type mediaCreatePayload struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+func (h *MediaHandler) fail(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrMediaNotFound):
+		response.NotFoundError(c, h.t(c, "error.media.notFound"))
+	case response.StorageLimitReached(c, err):
+	default:
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	}
+}
+
 func (h *MediaHandler) ListByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -165,7 +176,7 @@ func (h *MediaHandler) CreateByUser(c *gin.Context) {
 	}
 
 	if err := h.service.CreateByUser(c.Request.Context(), user, dto); err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.fail(c, err)
 		return
 	}
 
@@ -215,7 +226,7 @@ func (h *MediaHandler) UpdateByUser(c *gin.Context) {
 	}
 
 	if err := h.service.UpdateByUser(c.Request.Context(), user, dto); err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.fail(c, err)
 		return
 	}
 
@@ -235,7 +246,7 @@ func (h *MediaHandler) DeleteByUser(c *gin.Context) {
 	}
 
 	if err := h.service.DeleteByUser(c.Request.Context(), user, id); err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.fail(c, err)
 		return
 	}
 
@@ -309,14 +320,11 @@ func (h *MediaHandler) UpsertByUser(c *gin.Context) {
 
 	// Try to update first, if not found, create
 	err := h.service.UpdateByUser(c.Request.Context(), user, dto)
-	if err != nil && err.Error() == "media not found" {
-		// Media doesn't exist, create it
-		if err := h.service.CreateByUser(c.Request.Context(), user, dto); err != nil {
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-			return
-		}
-	} else if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	if errors.Is(err, services.ErrMediaNotFound) {
+		err = h.service.CreateByUser(c.Request.Context(), user, dto)
+	}
+	if err != nil {
+		h.fail(c, err)
 		return
 	}
 

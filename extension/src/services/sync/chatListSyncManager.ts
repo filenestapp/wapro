@@ -5,7 +5,7 @@ import type { DbChatUpload, WAProDatabase } from '../../utils/database/schema';
 import { apiClient, APIError } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
-import { hasStorageRoom, remindStorageFull, rereadStorage, storageRefusals, storageRoom } from '../storageQuota';
+import { hasStorageRoom, remindStorageFull, rereadStorage, storageRoom, takeRefusedSize } from '../storageQuota';
 import { MAX_FILE_BYTES } from '../../config/uploadLimits';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
@@ -341,16 +341,13 @@ class ChatListSyncManager {
           if (await withoutRoom() > 0) remindStorageFull();
           return;
         }
-        const refusals = storageRefusals();
         const messages = await Promise.all(pending.map(({ messageId }) => this.fetchMediaMessage(messageId)));
         const linked = messages.filter(message => message !== null && mediaLink(message)) as ChatMessage[];
         if (linked.length > 0 && !(await this.syncChatMessages(linked, sameAccount))) return;
         if (!sameAccount()) return;
         for (const [index, row] of pending.entries()) {
           const link = mediaLink(messages[index]);
-          let bytes = messages[index]?.filesize || row.bytes;
-          // A file of unknown size that the full storage refused waits until there is more room than now.
-          if (!bytes && storageRefusals() > refusals) bytes = storageRoom() + 1;
+          const bytes = takeRefusedSize(row.messageId) || messages[index]?.filesize || row.bytes;
           if (link) await chatMedia.put({ account, messageId: row.messageId, link });
           // Without retryAt it is never due again.
           else if (bytes && bytes > MAX_FILE_BYTES) await chatMedia.put({ account, messageId: row.messageId, bytes });

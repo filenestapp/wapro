@@ -20,11 +20,12 @@ type AdminMediaService interface {
 }
 
 type adminMediaService struct {
-	repo repositories.CloudMediaRepository
+	repo  repositories.CloudMediaRepository
+	limit StorageLimit
 }
 
-func NewAdminMediaService(repo repositories.CloudMediaRepository) AdminMediaService {
-	return &adminMediaService{repo: repo}
+func NewAdminMediaService(repo repositories.CloudMediaRepository, limit StorageLimit) AdminMediaService {
+	return &adminMediaService{repo: repo, limit: limit}
 }
 
 type AdminMediaCreate struct {
@@ -131,7 +132,7 @@ func (s *adminMediaService) CreateMedia(ctx context.Context, create AdminMediaCr
 		newMedia.Checksum = *create.Checksum
 	}
 
-	if err := s.repo.Create(ctx, newMedia); err != nil {
+	if err := s.save(ctx, newMedia); err != nil {
 		return nil, err
 	}
 
@@ -165,11 +166,15 @@ func (s *adminMediaService) UpdateMedia(ctx context.Context, id uint, update Adm
 		existingMedia.ThumbnailUrl = *update.ThumbnailUrl
 	}
 
-	if err := s.repo.Update(ctx, existingMedia); err != nil {
+	if err := s.save(ctx, existingMedia); err != nil {
 		return nil, err
 	}
 
 	return existingMedia, nil
+}
+
+func (s *adminMediaService) save(ctx context.Context, media *models.CloudMedia) error {
+	return saveMedia(ctx, s.repo, s.limit, media)
 }
 
 func (s *adminMediaService) DeleteMedia(ctx context.Context, id uint) error {

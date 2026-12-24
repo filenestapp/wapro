@@ -1,5 +1,6 @@
 export default {
     csvBlockedRecipient: 'Remove blocked or spam recipients from the CSV before sending.',
+    campaignFilesElsewhere: 'A file of this campaign was not uploaded. Send the campaign from the device where you created it.',
     csvRecoveryBlocked: 'The original CSV rows could not be verified. Check your chats, then import only the unsent rows.',
     csvUnconfirmed: 'Delivery could not be confirmed. Check the chat before sending this message again.',
     campaignDeletedStopped: 'Sending stopped because the campaign was deleted.',

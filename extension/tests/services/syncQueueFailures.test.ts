@@ -234,6 +234,7 @@ describe('the order of changes of one record', () => {
     for (const type of ['plugins', 'customTags', 'media', 'mediaTags']) {
       await create(type)
       await update(type)
+      await settle() // a change that is being sent at the moment is not removed
       await provider(type).delete('x1')
     }
     await settle()

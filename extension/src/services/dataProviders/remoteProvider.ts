@@ -1,4 +1,5 @@
 import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin, RequestOptions } from '../../types/whatsapp';
+import { withoutLocalFiles } from '../campaignMedia';
 import { debugLogger } from '../../utils/debug';
 import { withoutBlockedText } from '../../utils/blockedContact';
 import { DefaultCustomData} from '../../utils/functions';
@@ -828,7 +829,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
       '/user/campaigns',
       {
         method: 'POST',
-        body: payload,
+        body: withoutLocalFiles(payload),
       }
     );
 
@@ -863,7 +864,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
         `/user/campaigns/${encodeURIComponent(id)}`,
         {
           method: 'PATCH',
-          body: payload,
+          body: withoutLocalFiles(payload),
         }
       );
 

@@ -79,7 +79,7 @@ func TestAdminWorkspaceScopeMySQL(t *testing.T) {
 	messages := NewAdminChatMessageHandler(services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db)),
 		services.NewCloudContactService(contacts), nil, users, translator)
 	calls := NewAdminCallLogHandler(services.NewAdminCallLogService(repositories.NewAdminCallLogRepository(db)), translator)
-	media := NewAdminMediaHandler(services.NewAdminMediaService(repositories.NewCloudMediaRepository(db)), users, translator)
+	media := NewAdminMediaHandler(services.NewAdminMediaService(repositories.NewCloudMediaRepository(db), func(context.Context, uint) (int64, error) { return 1 << 40, nil }), users, translator)
 	tags := NewAdminMediaTagHandler(services.NewAdminMediaTagService(repositories.NewCloudMediaTagRepository(db)), users, translator)
 
 	send := func(admin *models.AdminUser, method, path, body string) *httptest.ResponseRecorder {

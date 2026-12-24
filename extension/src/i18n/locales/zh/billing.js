@@ -47,7 +47,7 @@ export default {
   billingModalSubtitleUpgradeRequired: "请查看各套餐包含的功能。",
   billingModalSubtitleSeatLimit: '当前工作空间已达可绑定的 WhatsApp 账号上限，请升级方案或增加席位。',
   billingModalSubtitleQuotaExceeded: '本月 AI 额度剩余 {remaining} / {limit}，升级方案可获得更高月度额度。',
-  billingModalSubtitleStorageFull: "当前工作区已使用 {used} / {limit}。在有空间之前，新的图片和文件不会上传，文字消息照常同步。你可以升级方案，或在媒体库中删除文件。",
+  billingModalSubtitleStorageFull: "当前工作空间已使用 {used} / {limit}。在有空间之前，新的图片和文件不会上传，文字消息照常同步。你可以升级方案，或在媒体库中删除文件。",
   billingModalSubtitleDefault: '云端同步联系人、批量群发、AI 智能回复与自动化工作流。',
   billingMonthly: '按月付费',
   billingYearly: '按年付费',
