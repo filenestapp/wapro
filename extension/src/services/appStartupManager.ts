@@ -1,5 +1,6 @@
 import { StaleSignInError, authService } from './authService';
 import { rereadPlan } from './billingService';
+import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
 import { apiClient } from './apiClient';
@@ -23,8 +24,9 @@ import { chatListSyncManager } from './sync/chatListSyncManager';
 import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
 import workflowSchedulerService from './workflowSchedulerService';
-import { mergeKnowledgeConfigByTitle } from './sync/knowledgeConfigMerge';
-import { watchAccount } from './currentAccount';
+import { currentAccount, watchAccount } from './currentAccount';
+import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
+import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
@@ -456,15 +458,15 @@ class AppStartupManager {
   }
 
   private async applyPublicConfig(config: PublicConfigSyncPayload): Promise<void> {
-    const messageTemplates = this.normalizeMessageTemplates(this.toArray(config.messageTemplates));
+    const messageTemplates = withOwnIds(this.normalizeMessageTemplates(this.toArray(config.messageTemplates)), item => item.template);
     const knowledgeBase = this.normalizeKnowledgeBase(this.toArray(config.knowledgeBase));
-    const tasks = this.normalizeTasks(this.toArray(config.tasks));
-    const flows = this.normalizeFlows(this.toArray(config.flows));
-    const plugins = this.normalizePlugins(this.toArray(config.plugins));
+    const tasks = withOwnIds(this.normalizeTasks(this.toArray(config.tasks)), item => item.title);
+    const flows = withOwnIds(this.normalizeFlows(this.toArray(config.flows)), item => item.name);
+    const plugins = withOwnIds(this.normalizePlugins(this.toArray(config.plugins)), item => item.name);
 
     await this.upsertMessageTemplates(messageTemplates);
     await this.upsertKnowledgeBase(knowledgeBase);
-    await this.upsertTasks(tasks);
+    await this.upsertTasks(tasks, config.updatedAt);
     await this.upsertFlows(flows);
     await this.upsertPlugins(plugins);
 
@@ -607,114 +609,50 @@ class AppStartupManager {
   }
 
   private async upsertMessageTemplates(items: any[]): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
-
-    const existingIds = new Set((await localDataProvider.messages.list()).map(item => String(item.id)));
-    for (const item of items) {
-      if (item.id && existingIds.has(String(item.id))) {
-        await localDataProvider.messages.update(String(item.id), item);
-        continue;
-      }
-
-      const created = await localDataProvider.messages.create(item);
-      if (created?.id) {
-        existingIds.add(String(created.id));
-      }
-    }
+    await applyShared(sharedTemplates, items, item => localDataProvider.messages.create(item), () => messageSyncManager.syncAll());
   }
 
   private async upsertKnowledgeBase(items: any[]): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
+    const result = await applySharedKnowledge(items, () => knowledgeSyncManager.syncAll());
+    debugLogger.log('AppStartupManager: Public knowledge configuration applied by title', result);
+  }
 
-    const localKnowledge = await localDataProvider.knowledge.list();
-    const mergedKnowledge = mergeKnowledgeConfigByTitle(items, localKnowledge);
-    const existingIds = new Set(localKnowledge.map(item => String(item.id)));
+  private async upsertTasks(items: any[], sharedAt = ''): Promise<void> {
+    const database = getCurrentDatabase();
+    const account = currentAccount();
+    const { given } = await readGiven('todos');
+    // What the user deleted stays deleted, until it is removed from the shared configuration and shared again.
+    const isDeleted = async (item: any) => given[item.id] === 'given' && !(await database.todos.get(item.id));
+    const isNew = async (item: any) => {
+      const existing = await database.todos.get(item.id);
+      return existing ? !!newContent(item, existing) : given[item.id] !== 'given';
+    };
 
-    for (const item of mergedKnowledge.entries) {
-      if (item.id && existingIds.has(String(item.id))) {
-        await localDataProvider.knowledge.update(String(item.id), item);
-        continue;
+    const isCurrent = watchAccount();
+    if ((await Promise.all(items.map(isNew))).some(Boolean)) {
+      // First take over what the user did on other devices. This waits a few seconds at most, and without an
+      // answer the next sync keeps the state of the cloud (see publicTodos.ts).
+      await todoSyncManager.isUpToDate();
+      const sharedAgainAt = Date.parse(sharedAt) || Date.now();
+      for (const item of items) {
+        if (!isCurrent()) throw new Error('The workspace or account changed while the shared to-dos were applied');
+        if (!(await isDeleted(item))) await applyPublicTodo(item, given[item.id] === 'removed' ? sharedAgainAt : undefined);
       }
-
-      const created = await localDataProvider.knowledge.create(item);
-      if (created?.id) {
-        existingIds.add(String(created.id));
-      }
     }
-
-    for (const duplicateId of mergedKnowledge.duplicateLocalIds) {
-      await localDataProvider.knowledge.delete(duplicateId);
-    }
-
-    debugLogger.log('AppStartupManager: Public knowledge configuration applied by title', {
-      updatedOrAdded: mergedKnowledge.entries.length,
-      removedDuplicateLocalEntries: mergedKnowledge.duplicateLocalIds.length,
-      skippedDuplicatePublicEntries: mergedKnowledge.skippedDuplicateTitles,
+    await writeGiven(database, account, 'todos', {
+      ...Object.fromEntries(Object.keys(given).map(id => [id, 'removed'])),
+      ...Object.fromEntries(items.map(item => [item.id, 'given'])),
     });
   }
 
-  private async upsertTasks(items: any[]): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
-
-    const todos = new Map((await localDataProvider.todos.list()).map(todo => [String(todo.id), todo]));
-    const isNew = (item: any) => {
-      const existing = item.id ? todos.get(String(item.id)) : undefined;
-      return !existing || !!newContent(item, existing);
-    };
-    if (!items.some(isNew)) return;
-
-    // First take over what the user did on other devices. This waits a few seconds at most, and without an
-    // answer the next sync keeps the state of the cloud (see publicTodos.ts).
-    const isCurrent = watchAccount();
-    await todoSyncManager.isUpToDate();
-    for (const item of items) {
-      if (!isCurrent()) throw new Error('The workspace or account changed while the shared to-dos were applied');
-      await applyPublicTodo(item);
-    }
-  }
-
   private async upsertFlows(items: any[]): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
-
-    const existingIds = new Set((await localDataProvider.actions.list()).map(item => String(item.id)));
-    for (const item of items) {
-      if (item.id && existingIds.has(String(item.id))) {
-        await localDataProvider.actions.update(String(item.id), item);
-        continue;
-      }
-
-      const created = await localDataProvider.actions.create(item);
-      if (created?.id) {
-        existingIds.add(String(created.id));
-      }
-    }
+    // Adds the built-in Flows first when there are none.
+    if (items.length > 0) await localDataProvider.actions.list();
+    await applyShared(sharedFlows, items, item => localDataProvider.actions.create(item), () => actionSyncManager.syncAll());
   }
 
   private async upsertPlugins(items: any[]): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
-
-    const existingIds = new Set((await localDataProvider.plugins.list()).map(item => String(item.id)));
-    for (const item of items) {
-      if (item.id && existingIds.has(String(item.id))) {
-        await localDataProvider.plugins.update(String(item.id), item);
-        continue;
-      }
-
-      const created = await localDataProvider.plugins.create(item);
-      if (created?.id) {
-        existingIds.add(String(created.id));
-      }
-    }
+    await applyShared(sharedPlugins, items, item => localDataProvider.plugins.create(item), () => pluginSyncManager.syncAll());
   }
 
   private buildSyncResult(

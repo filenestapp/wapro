@@ -37,6 +37,7 @@ const LOCAL_ONLY_SETTING_KEYS = new Set([
   'cloudTimeBasedRepliesLastSync',
   'chatListLastSync',
   'chatSyncTracking',
+  'sharedContent',
 ]);
 
 // Database initialization creates these records before the first cloud pull.
