@@ -915,7 +915,7 @@ class ApiService {
 
   // 时间回复管理 - Admin API
   async getTimeBasedReplies(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
-    const params: any = { page, pageSize };
+    const params: any = { page, pageSize, limit: pageSize };
     if (search) params.search = search;
     if (tenantId) params.tenantId = tenantId;
     if (userId) params.userId = userId;
@@ -997,7 +997,7 @@ class ApiService {
 
   // 待办事项管理 - Admin API
   async getTodos(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
-    const params: any = { page, pageSize };
+    const params: any = { page, pageSize, limit: pageSize };
     if (search) params.search = search;
     if (tenantId) params.tenantId = tenantId;
     if (userId) params.userId = userId;
@@ -1418,7 +1418,7 @@ class ApiService {
 
   // 自定义标签管理 - Admin API
   async getCustomTags(page = 1, pageSize = 10, search?: string, tenantId?: string, userId?: string) {
-    const params: any = { page, pageSize };
+    const params: any = { page, pageSize, limit: pageSize };
     if (search) params.search = search;
     if (tenantId) params.tenantId = tenantId;
     if (userId) params.userId = userId;

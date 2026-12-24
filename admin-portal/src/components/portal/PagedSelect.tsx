@@ -93,7 +93,9 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
 
   const choices = known && !options.some(option => option.value === known.value) ? [known, ...options] : options;
   const search = query.trim().toLowerCase();
-  const found = !search || choices.some(option => matches(option, search));
+  // A match with the saved choice alone does not end the search: others may have the same name.
+  const listed = choices.some(option => matches(option, search));
+  const found = !search || options.some(option => matches(option, search));
   useEffect(() => {
     if (!found && hasMore && !loading && !failed && page < searchLimit) load(page + 1);
   }, [found, hasMore, loading, failed, page, searchLimit, load]);
@@ -132,7 +134,7 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
         if (hasMore && !failed && list.scrollTop + list.clientHeight >= list.scrollHeight - 40) load(page + 1);
       }}
       onInputKeyDown={(event) => {
-        if (event.key !== 'Enter' || found || !(failed || canContinue)) return;
+        if (event.key !== 'Enter' || listed || !(failed || canContinue)) return;
         // Enter without a match would close the list.
         event.stopPropagation();
         loadMore();
@@ -142,8 +144,9 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
         <>
           {menu}
           {(failed || canContinue) && (
-            <div className="portal-select-more">
-              {failed && choices.length > 0 && found && <span role="status">{t('select.loadFailed')}</span>}
+            // The search field keeps the focus, so typing and Enter go on working.
+            <div className="portal-select-more" onMouseDown={event => event.preventDefault()}>
+              {failed && listed && <span role="status">{t('select.loadFailed')}</span>}
               <Button type="link" size="small" onClick={loadMore}>
                 {t(failed ? 'common.retry' : 'select.continue')}
               </Button>
