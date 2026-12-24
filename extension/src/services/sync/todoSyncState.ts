@@ -13,6 +13,21 @@ async function storeExactly(database: WAProDatabase, todo: DbTodo): Promise<void
   await database.todos.put(todo);
 }
 
+/** Note before a to-do is sent that the cloud of this account can have it from now on. A synced one has its account already. */
+export const noteSending = (database: WAProDatabase, todos: DbTodo[], account: string): Promise<void> =>
+  database.transaction('rw', database.todos, async () => {
+    for (const { id } of todos) {
+      // As it is now: the user can have changed or deleted it.
+      const todo = await database.todos.get(id!);
+      if (todo && !isNoted(todo, account)) await storeExactly(database, { ...todo, sentBy: account });
+    }
+  });
+
+export const isNoted = (todo: DbTodo, account: string): boolean => !!todo.syncedBy || todo.sentBy === account;
+
+/** The account whose cloud data can have this to-do. */
+export const ownerOf = (todo?: DbTodo): string | undefined => todo?.syncedBy ?? todo?.sentBy;
+
 /** Write a row that the cloud does not have in this form. */
 export const storeUnsynced = (database: WAProDatabase, todo: DbTodo, account: string): Promise<void> =>
   storeExactly(database, { ...todo, syncedTime: undefined, syncedVersion: undefined, syncedBy: account });

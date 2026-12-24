@@ -29,13 +29,16 @@ export const createTodoOps = ({ db, log }: Deps) => ({
 
   async updateTodo(id: string, updates: TodoUpsertInput): Promise<boolean> {
     try {
-      const existing = await db.todos.get(id);
-      if (!existing) {
-        return false;
-      }
-      const record = normalizeTodoForUpdate(existing, { ...updates, id });
-      debugLogger.warn('[update todo]', updates, record);
-      await db.todos.put({ ...record, id });
+      // One transaction, so a change by the sync cannot fall between the read and the write.
+      const found = await db.transaction('rw', db.todos, async () => {
+        const existing = await db.todos.get(id);
+        if (!existing) return false;
+        const record = normalizeTodoForUpdate(existing, { ...updates, id });
+        debugLogger.warn('[update todo]', updates, record);
+        await db.todos.put({ ...record, id });
+        return true;
+      });
+      if (!found) return false;
       await log('info', `Todo updated: ${id}`, { updates });
       return true;
     } catch (error: any) {
