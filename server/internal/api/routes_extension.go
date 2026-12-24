@@ -405,6 +405,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	upload.POST("/checksum", uploadHandler.GetFileByChecksum)
 
 	// Proxy route - for external URL requests (forced POST, gated by plugins_webhooks)
+	extension.NewIntegrationHandler(deps.Integrations, deps.AuthService).Register(secured.Group("/integrations", pluginsGate))
 	secured.POST("/proxy", pluginsGate, proxyHandler.ProxyRequest)
 
 	// Call Log routes
