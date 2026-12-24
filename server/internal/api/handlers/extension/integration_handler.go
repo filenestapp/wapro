@@ -131,7 +131,7 @@ func integrationFailure(c *gin.Context, err error) {
 	case errors.Is(err, integrations.ErrLimit):
 		coded(http.StatusConflict, "INTEGRATION_LIMIT_REACHED", "The workspace has the most connections or actions it can have")
 	case errors.Is(err, integrations.ErrStopping):
-		coded(http.StatusServiceUnavailable, "INTEGRATION_UNAVAILABLE", "The server is stopping. Nothing was sent")
+		coded(http.StatusServiceUnavailable, "INTEGRATION_STOPPING", "The server is stopping. Nothing was sent")
 	case errors.Is(err, integrations.ErrUnavailable):
 		coded(http.StatusServiceUnavailable, "INTEGRATION_UNAVAILABLE", "Integrations are not set up on this server")
 	default:

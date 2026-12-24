@@ -261,6 +261,21 @@ describe('Connections page', () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith('act-1'));
   });
 
+  it('does not show a run without a known result as failed', async () => {
+    const run = { actionId: 'act-1', userId: 1, startedAt: '2026-12-24T00:00:00Z', upstreamStatus: null, test: false };
+    vi.spyOn(integrationService, 'listRuns').mockResolvedValue([
+      { ...run, runId: 'r2', durationMs: 0, result: 'unknown' }, { ...run, runId: 'r1', durationMs: 7, result: 'timeout' },
+    ]);
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Latest runs of “Find order”' }));
+    const unknown = await screen.findByText(en.cnRunUnknown);
+    const failed = screen.getByText(en.cnRun_timeout);
+    expect(unknown.className).not.toBe(failed.className);
+    expect(unknown.closest('li')).not.toHaveTextContent(' ms');
+    expect(failed.closest('li')).toHaveTextContent('7 ms');
+    expect(screen.queryByText(en.cnRunFailed)).toBeNull();
+  });
+
   it('asks before it drops what was typed, and Esc answers only the question', async () => {
     await open();
     const esc = () => fireEvent.keyDown(document, { key: 'Escape' });

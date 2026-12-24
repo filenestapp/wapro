@@ -88,6 +88,7 @@ export interface IntegrationRun {
   userId: number;
   startedAt: string;
   durationMs: number;
+  /** `ok`, a failure type, or `unknown` while it runs and when its end was not recorded. */
   result: string;
   upstreamStatus: number | null;
   test: boolean;

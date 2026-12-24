@@ -4,6 +4,11 @@ import { Drawer, hintText, problemText, secondaryButton } from './fields';
 
 const PAGE = 20;
 
+const resultText = (result, t) => {
+  if (result === 'ok') return t('cnRunOk');
+  return result === 'unknown' ? t('cnRunUnknown') : runFailureText(result, t);
+};
+
 /** The latest runs, of one action or of all. The server keeps no content, only times and results. */
 const RunsDrawer = ({ action, actionName, userId, onClose, t }) => {
   const [runs, setRuns] = useState([]);
@@ -37,14 +42,14 @@ const RunsDrawer = ({ action, actionName, userId, onClose, t }) => {
       <ul className="divide-y divide-gray-100 dark:divide-gray-700">
         {runs.map((run) => (
           <li key={run.runId} className="py-3">
-            <p className={run.result === 'ok' ? 'text-sm text-[#16132B] dark:text-gray-100' : problemText}>
-              {run.result === 'ok' ? t('cnRunOk') : runFailureText(run.result, t)}
+            <p className={['ok', 'unknown'].includes(run.result) ? 'text-sm text-[#16132B] dark:text-gray-100' : problemText}>
+              {resultText(run.result, t)}
             </p>
             <p className={`mt-0.5 ${hintText}`}>
               {[
                 run.test ? t('cnRunTest') : actionName(run.actionId) || t('fpUnknownAction'),
                 new Date(run.startedAt).toLocaleString(),
-                `${run.durationMs} ms`,
+                run.result === 'unknown' ? '' : `${run.durationMs} ms`,
                 run.upstreamStatus ? `HTTP ${run.upstreamStatus}` : '',
                 userId && run.userId !== userId ? t('cnRunByMember', { id: run.userId }) : '',
               ].filter(Boolean).join(' · ')}

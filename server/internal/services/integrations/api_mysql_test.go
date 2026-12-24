@@ -516,7 +516,8 @@ func TestIntegrationsMySQL(t *testing.T) {
 			t.Error("the running one was not waited for")
 		}
 		before := len(owner.list("/runs"))
-		owner.want(503, "INTEGRATION_UNAVAILABLE", "POST", run, input)
+		owner.want(503, "INTEGRATION_STOPPING", "POST", run, input)
+		owner.want(503, "INTEGRATION_STOPPING", "POST", "/actions/test", `{"action":`+actionBody(team["id"], "")+`,"input":{"contact":{"phone":"7"}}}`)
 		if now := owner.list("/runs"); len(now) != before || len(arrived) != 0 || now[0]["runId"] != first["runId"] || now[0]["result"] != "unknown" {
 			t.Errorf("%d runs before, now %v", before, now)
 		}

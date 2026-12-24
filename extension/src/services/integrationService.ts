@@ -26,6 +26,7 @@ const TEXT_BY_CODE: Record<string, string> = {
   INTEGRATION_CHANGED: 'cnErrChanged',
   INTEGRATION_LIMIT_REACHED: 'cnErrLimit',
   INTEGRATION_UNAVAILABLE: 'cnErrUnavailable',
+  INTEGRATION_STOPPING: 'cnErrStopping',
   CARD_ACTION_WRITES: 'cnErrCardWrites',
   CARD_TIMEOUT: 'cnErrCardSlow',
   UPGRADE_REQUIRED: 'cnErrPlan',

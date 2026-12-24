@@ -52,7 +52,7 @@ Standard success responses wrap data as:
 | `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
-Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED` and `INTEGRATION_UNAVAILABLE`.
+Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED`, `INTEGRATION_UNAVAILABLE` and `INTEGRATION_STOPPING`.
 
 Response headers returned on successful metered `/api/user/ai/*` requests:
 - `X-AI-Credits-Remaining`: integer string
@@ -543,7 +543,7 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 
 #### Runs
 
-`GET /runs?actionId=&before=&limit=` lists runs, newest first, at most 100. `before` is the `runId` of the last run of the page before; one that is unknown or not visible answers `404 INTEGRATION_NOT_FOUND`. A `limit` of 0 or less or above 100 counts as 100. Users see their own runs. The owner also sees all runs of team actions. An entry holds `runId`, `actionId`, `userId`, `startedAt`, `durationMs`, `result`, `upstreamStatus` and `test`. `result` is `ok`, one of the failure types below or `unknown`. A run is listed as `unknown`, with a `durationMs` of 0, until it ends. It stays `unknown` when the server stopped during the run, and the external system may then have acted. `actionId` is `null` for a test. An entry never holds input, output or addresses. Entries are deleted after 30 days.
+`GET /runs?actionId=&before=&limit=` lists runs, newest first, at most 100. `before` is the `runId` of the last run of the page before; one that is unknown or not visible answers `404 INTEGRATION_NOT_FOUND`. A `limit` of 0 or less or above 100 counts as 100. Users see their own runs. The owner also sees all runs of team actions. An entry holds `runId`, `actionId`, `userId`, `startedAt`, `durationMs`, `result`, `upstreamStatus` and `test`. `result` is `ok`, one of the failure types below or `unknown`. A run is listed as `unknown`, with a `durationMs` of 0, until it ends. It stays `unknown` when the server stopped during the run or the end could not be recorded. The external system may then have done what was asked, so clients do not show `unknown` as a failure. `actionId` is `null` for a test. An entry never holds input, output or addresses. Entries are deleted after 30 days.
 
 #### Errors
 
@@ -554,7 +554,8 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 | `409` | `INTEGRATION_CHANGED` | Edited elsewhere | Reload before saving |
 | `409` | `INTEGRATION_LIMIT_REACHED` | Too many connections or actions | Show the limit |
 | `502` | `INTEGRATION_RUN_FAILED` | The external request failed | Show the text for `data.type` |
-| `503` | `INTEGRATION_UNAVAILABLE` | Integrations are not set up on this server, or the server is stopping. Nothing was sent | Show that they are unavailable |
+| `503` | `INTEGRATION_UNAVAILABLE` | Integrations are not set up on this server | Show that they are unavailable |
+| `503` | `INTEGRATION_STOPPING` | The server is stopping and starts no new run. Only `POST /actions/test` and `POST /actions/:id/run` answer it, and nothing was sent | Say that nothing was sent and to try again soon |
 
 ```json
 {
