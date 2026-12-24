@@ -226,6 +226,13 @@ type fakeStripeClient struct {
 	expired  []string
 	onExpire func(id string) error
 	onList   func()
+	// unpaid are the invoices of each subscription that can still be paid. onVoid runs before one
+	// is voided.
+	unpaid map[string][]StripeInvoice
+	voided []string
+	onVoid func(id string) error
+	// remote are subscriptions that GetSubscription returns instead of remoteSub.
+	remote map[string]*StripeSubscriptionObject
 }
 
 func (f *fakeStripeClient) IsConfigured() bool { return true }
@@ -268,7 +275,33 @@ func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, custo
 	return &StripePortalSessionResponse{ID: "bps_test_1", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error) {
+	if sub, ok := f.remote[subscriptionID]; ok {
+		return sub, f.readErr
+	}
 	return f.remoteSub, f.readErr
+}
+func (f *fakeStripeClient) ListUnpaidInvoices(ctx context.Context, subscriptionID string) ([]StripeInvoice, error) {
+	return slices.Clone(f.unpaid[subscriptionID]), f.readErr
+}
+func (f *fakeStripeClient) VoidInvoice(ctx context.Context, invoiceID string) error {
+	if f.onVoid != nil {
+		if err := f.onVoid(invoiceID); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.voided = append(f.voided, invoiceID)
+	f.settle(invoiceID)
+	return nil
+}
+
+// settle takes an invoice that was paid or voided out of the unpaid ones.
+func (f *fakeStripeClient) settle(invoiceID string) {
+	for id, invoices := range f.unpaid {
+		f.unpaid[id] = slices.DeleteFunc(invoices, func(i StripeInvoice) bool { return i.ID == invoiceID })
+	}
 }
 
 func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {

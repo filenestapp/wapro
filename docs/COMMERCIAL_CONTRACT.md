@@ -336,6 +336,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
    - Response: `200 OK` `{ "received": true }` (idempotent via `billing_events.stripe_event_id`).
    - Plan, seats, credits, storage and period change only when the Stripe invoice is paid. Until then the workspace keeps what it had. After a failed payment (`past_due`, `unpaid`) or a cancellation, the plan stays until the end of the last paid period.
    - A second paid subscription does not replace the stored one. The server logs an error, and a person cancels and refunds it.
+   - When a subscription ends, the server voids its unpaid invoices, so they can no longer be paid. To continue, the customer starts a new subscription. If a payment for such an invoice still goes through, the server logs an error, and a person refunds it.
 
 ### 4.3 Smart Follow-up Analysis (`POST /api/user/ai/follow-up/analyze`)
 
