@@ -24,6 +24,7 @@ import {
   CodeInput, EMAIL_PATTERN, INPUT_CLASS, LABEL_CLASS, SignUpCodeStep, forgetSignUpCode, requestSignUpCode,
 } from './emailCode';
 import SignUpPlan from './SignUpPlan';
+import { isSeatRefusalKey, seatRefusalKey } from '../../services/auth/seatRefusal';
 
 const CODE_PATTERN = /^\d{6}$/;
 
@@ -145,8 +146,11 @@ const AuthModal = () => {
     setCodeError('');
   };
 
+  const dropSeatNotice = () => setNotice((previous) => (isSeatRefusalKey(previous?.key) ? null : previous));
+
   const switchMode = (next) => {
     attemptRef.current += 1;
+    dropSeatNotice();
     setMode(next);
     resetFields();
   };
@@ -311,6 +315,13 @@ const AuthModal = () => {
           if (!sessionCurrent(installedGeneration)) return;
           if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
             close();
+          } else if (seatRefusalKey(bindErr)) {
+            // As at the next start: this account cannot be used with the open number.
+            authService.logout();
+            setMode('login');
+            resetFields();
+            setNotice(null);
+            setErrorMsg(t(seatRefusalKey(bindErr)));
           } else {
             setBindingRetry(installedGeneration);
             resetCredentials();
@@ -402,6 +413,7 @@ const AuthModal = () => {
   };
 
   const beginAttempt = () => {
+    dropSeatNotice();
     attemptRef.current += 1;
     const attempt = attemptRef.current;
     return () => attempt === attemptRef.current;

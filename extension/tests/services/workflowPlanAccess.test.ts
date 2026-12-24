@@ -21,6 +21,8 @@ import {
 import { invalidateContactCache } from '../../src/utils/database/contactCache';
 import { WORKFLOW_NODE_TYPES } from '../../src/pages/Workflows/utils/workflowGraph';
 import {
+  flowPlanDeniedMessage,
+  getFlowPlanDecision,
   isWorkflowPlanUnknownResult,
   resetFlowAccessPrompts,
   WORKFLOW_PLAN_UNKNOWN,
@@ -1146,6 +1148,14 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
   });
 
   describe('i18n notices across en, zh, es, pt', () => {
+    it('sends a seat over the plan to the owner instead of a plan', () => {
+      const session = makeSession(1, 10, 'free');
+      session.subscription.seatOverLimit = true;
+      authService._applyAuthenticatedSession(session);
+      expect(getFlowPlanDecision()).toEqual({ status: 'denied', reason: 'upgrade' });
+      expect(flowPlanDeniedMessage('upgrade')).toBe(translations.en.accessSeatOverLimit);
+    });
+
     it('provides WAPro-branded copy in all four locales with no legacy branding or raw codes', () => {
       for (const locale of ['en', 'zh', 'es', 'pt'] as const) {
         const map = translations[locale] as Record<string, string>;

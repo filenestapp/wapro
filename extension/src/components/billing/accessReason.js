@@ -21,6 +21,8 @@ export function accessReason(feature, subscription, signedIn, state, online = na
   const keys = group ? group.pages.map(page => permissionKey(page.id)) : [permissionKey(feature)];
   const included = key => key === 'plugins_webhooks' ? subscription.features?.[key] : subscription.pages?.[key];
   if (keys.some(key => included(key) === true)) return 'permissions';
+  // The workspace has a paid plan. This person cannot buy anything to get the page back.
+  if (subscription.seatOverLimit) return 'seat';
   if (!keys.every(key => included(key) === false)) return 'retry';
   if (keys.every(key => businessOnly.has(key))) return plan === 'business' ? 'retry' : 'business';
   if (plan === 'free' && keys.every(key => defaultExtensionPages[key] === false && !businessOnly.has(key))) {
@@ -36,6 +38,7 @@ export const reasonCopy = {
   verify: ['accessVerify', 'accountEmailVerifyCta'],
   permissions: ['accessPermissions', 'accessRefresh'],
   retry: ['accessUnknown', 'accessRefresh'],
+  seat: ['accessSeatOverLimit', 'accessRefresh'],
   compare: ['accessAutomation', 'accessCompare'],
   pro: ['accessPro', 'accessCompare'],
   business: ['accessBusiness', 'accessViewBusiness'],

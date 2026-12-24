@@ -30,6 +30,8 @@ export interface SubscriptionSnapshot {
   billingInterval: BillingInterval | string;
   seatLimit: number;
   seatsUsed: number;
+  /** This seat is over the number of seats in the plan and has the functions of Free (contract §4.2). */
+  seatOverLimit?: boolean;
   aiCreditsLimit: number;
   aiCreditsUsed: number;
   aiCreditsRemaining: number;
@@ -220,6 +222,12 @@ export async function rereadPlan(): Promise<void> {
 /** The plan is unknown until the account email is verified, so its waiting changes are kept. */
 export function isAccountEmailUnverified(): boolean {
   return getCachedSubscriptionSnapshot()?.emailVerificationRequired === true;
+}
+
+/** More seats are in use than the plan includes, and this user is not among those it covers (contract §4.2). */
+export function isSeatOverLimit(): boolean {
+  const snapshot = getCachedSubscriptionSnapshot();
+  return Boolean(snapshot && 'seatOverLimit' in snapshot && snapshot.seatOverLimit);
 }
 
 /**

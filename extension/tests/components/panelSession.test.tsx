@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
-import { apiClient } from '../../src/services/apiClient';
+import { APIError, apiClient } from '../../src/services/apiClient';
+import { seatRefusalKey } from '../../src/services/auth/seatRefusal';
 import { whatsappService } from '../../src/services/whatsapp';
 import { websocketService } from '../../src/services/websocketService';
 import { settingService } from '../../src/services/settingService';
@@ -164,4 +165,23 @@ it('cancels an offline retry on real panel unmount', async () => {
   await advance(31_000);
   expect(bindCount()).toBe(1);
   expect(websocketService.connect).not.toHaveBeenCalled();
+});
+
+it.each(['SEAT_DISABLED', 'WHATSAPP_MISMATCH'])('signs out and opens the sign-in form when a later bind answers %s', async code => {
+  apiReady = true;
+  const view = render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  expect(authService.isAuthenticated()).toBe(true);
+  vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('refused', 409, code, null, false));
+  const opened = vi.fn();
+  window.addEventListener('billing:open-auth', opened);
+  let recovered;
+  await act(async () => { recovered = await (apiClient as any).unauthorizedHandler(); });
+  window.removeEventListener('billing:open-auth', opened);
+  expect(recovered).toBe(false);
+  expect(authService.isAuthenticated()).toBe(false);
+  expect(opened).toHaveBeenCalledOnce();
+  expect(opened.mock.calls[0][0].detail).toEqual({ mode: 'login', noticeKey: seatRefusalKey({ code }) });
+  view.unmount();
 });

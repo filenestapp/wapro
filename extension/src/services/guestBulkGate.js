@@ -1,4 +1,5 @@
 import { openSignInPrompt } from './auth/signInPrompt';
+import { isSeatOverLimit } from './billingService';
 import { localDayKey, FREE_MAX_RECIPIENTS, freeBulkLimit, guestBulkLimit } from './guestBulkLimit';
 
 // Gate for BulkMessage (contract §4.1.2). `tier` comes from currentBulkTier(): `guest` without a
@@ -14,11 +15,14 @@ export const GUEST_LIMIT_REASON = 'GUEST_BULK_LIMIT';
 
 export const bulkLimitFor = (tier) => (tier === 'guest' ? guestBulkLimit : freeBulkLimit);
 
+// The start of the text keys. A seat over the plan has the Free limits, but cannot buy more.
+export const bulkTextPrefix = (tier) => (tier === 'free' && isSeatOverLimit() ? 'seat' : tier);
+
 // Explains the limit and offers the way past it: signing in for guests, a paid plan for Free.
 export const openBulkLimitPrompt = (tier, reason, recipientCount) => {
   const limit = bulkLimitFor(tier);
   const recipients = reason === 'recipients';
-  const noticeKey = `${tier}BulkLimit${recipients ? 'Recipients' : 'Daily'}`;
+  const noticeKey = `${bulkTextPrefix(tier)}BulkLimit${recipients ? 'Recipients' : 'Daily'}`;
   const noticeParams = recipients
     ? { limit: limit.maxRecipients, count: recipientCount, freeLimit: FREE_MAX_RECIPIENTS }
     : { limit: limit.maxSendsPerDay };

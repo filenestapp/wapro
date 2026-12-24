@@ -276,6 +276,8 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   };
 
   const { effectivePlan, managePlan } = account;
+  // Only the owner can pay (contract §4.2). Without a known role the server decides.
+  const ownsPlan = (!account.session?.role || account.session.role === 'owner') && !subscription?.seatOverLimit;
   const planBadgeLabel = planLabel(t, effectivePlan);
   const trialDaysLeft = (() => {
     if (subscription?.status !== 'trialing' || !subscription?.trialEndsAt) return null;
@@ -416,13 +418,15 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                   )}
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openUpgradeModal()}
-                      className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
-                    >
-                      {managePlan ? t('billingManageCta') : t('billingUpgradeCta')}
-                    </button>
+                    {ownsPlan ? (
+                      <button
+                        type="button"
+                        onClick={() => openUpgradeModal()}
+                        className="flex-1 rounded-lg bg-[#5B3BEA] hover:bg-[#4A2BC9] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors"
+                      >
+                        {managePlan ? t('billingManageCta') : t('billingUpgradeCta')}
+                      </button>
+                    ) : <span className="flex-1" />}
                     <button
                       type="button"
                       onClick={() => authService.logout()}

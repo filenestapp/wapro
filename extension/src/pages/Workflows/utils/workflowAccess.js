@@ -9,6 +9,7 @@ import { authService } from '../../../services/authService';
 import {
   getCachedSubscriptionSnapshot,
   getValidOfflineEntitlementLease,
+  isSeatOverLimit,
   rereadPlan,
 } from '../../../services/billingService';
 import { openSignInPrompt } from '../../../services/auth/signInPrompt';
@@ -132,7 +133,7 @@ export const resetFlowAccessPrompts = () => {
 export const flowPlanDeniedMessage = (reason) => {
   if (reason === 'signIn') return t('authRequiredFlows');
   if (reason === 'verify') return t('accessVerify');
-  return t('flowPlanUpgradeRequired');
+  return t(isSeatOverLimit() ? 'accessSeatOverLimit' : 'flowPlanUpgradeRequired');
 };
 
 /**

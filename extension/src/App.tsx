@@ -14,6 +14,7 @@ import { timeBasedReplyService } from './services/timeBasedReplyService';
 import whatsappService from './services/whatsapp';
 import { authService } from './services/authService';
 import { apiClient } from './services/apiClient';
+import { seatRefusalKey } from './services/auth/seatRefusal';
 import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvider';
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
@@ -238,10 +239,17 @@ function AppContent(): JSX.Element {
           return false;
         }
         if (authService.isAuthenticated()) {
+          const generation = authService.getSessionGeneration();
           try {
             const boundResult = await authService.bindWhatsApp(latestUser, currentLanguage);
             return Boolean(boundResult?.token);
-          } catch {
+          } catch (error) {
+            const noticeKey = seatRefusalKey(error);
+            if (noticeKey && generation === authService.getSessionGeneration()) {
+              // As at the start: this account cannot be used with the open number.
+              authService.logout();
+              window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
+            }
             return false;
           }
         }
