@@ -32,6 +32,8 @@ type IntegrationRepository interface {
 	DeleteAction(ctx context.Context, tenantID uint, id string) error
 
 	CreateRun(ctx context.Context, run *models.IntegrationRun) error
+	// SaveRun writes the end of a run, also when CreateRun failed before.
+	SaveRun(ctx context.Context, run *models.IntegrationRun) error
 	ListRuns(ctx context.Context, query IntegrationRunQuery) ([]models.IntegrationRun, error)
 	DeleteRunsBefore(ctx context.Context, before time.Time) error
 }
@@ -180,6 +182,10 @@ func (r *integrationRepository) DeleteAction(ctx context.Context, tenantID uint,
 
 func (r *integrationRepository) CreateRun(ctx context.Context, run *models.IntegrationRun) error {
 	return r.db.WithContext(ctx).Create(run).Error
+}
+
+func (r *integrationRepository) SaveRun(ctx context.Context, run *models.IntegrationRun) error {
+	return r.db.WithContext(ctx).Save(run).Error
 }
 
 func (r *integrationRepository) ListRuns(ctx context.Context, q IntegrationRunQuery) ([]models.IntegrationRun, error) {

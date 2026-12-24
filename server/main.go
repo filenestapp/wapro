@@ -36,6 +36,7 @@ type App struct {
 	wsPubSubCancel       context.CancelFunc
 	whatsAppWorkerCancel context.CancelFunc
 	emailCodes           *services.EmailCodeService
+	integrations         *integrations.Service
 	mu                   sync.RWMutex
 }
 
@@ -303,6 +304,7 @@ func (app *App) initialize() {
 		log.Printf("Warning: INTEGRATION_SECRET_KEYS is empty; integration connections are disabled")
 	}
 	integrationService := integrations.NewService(repositories.NewIntegrationRepository(app.database), integrationKeys)
+	app.integrations = integrationService
 
 	// Prompt executor for registered server-side prompts
 	promptExecutorService := services.NewPromptExecutorService(aiPromptService)
@@ -436,9 +438,12 @@ func (app *App) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// An accepted message ends within 28 seconds, so stopping both at once fits into the timeout.
+	// All three wait at the same time and share the timeout. An accepted message ends within 28 seconds. An
+	// integration run can take longer, and one that came over the WebSocket is not part of srv.Shutdown.
 	mailDone := make(chan bool, 1)
 	go func() { mailDone <- app.emailCodes == nil || app.emailCodes.Drain(ctx) }()
+	runsDone := make(chan bool, 1)
+	go func() { runsDone <- app.integrations == nil || app.integrations.Drain(ctx) }()
 
 	log.Println("Shutting down HTTP server...")
 	if err := app.srv.Shutdown(ctx); err != nil {
@@ -447,6 +452,9 @@ func (app *App) shutdown() {
 
 	if !<-mailDone {
 		log.Println("Some verification emails were not sent before shutdown")
+	}
+	if !<-runsDone {
+		log.Println("Some integration runs did not end before shutdown. Their result stays unknown")
 	}
 
 	// Stop background workers
