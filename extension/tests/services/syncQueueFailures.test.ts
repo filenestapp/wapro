@@ -99,7 +99,7 @@ const record: Record<string, any> = {
   aiPrompts: { name: 'One', content: 'A', type: 'custom', isActive: true },
   media: { name: 'One', originalName: 'One', type: 'image', size: 1, mimeType: 'image/png', url: 'https://example.com/a.png', tags: [] },
   mediaTags: { name: 'One', color: '#111111' },
-  plugins: { name: 'One', webhookUrl: 'https://example.com/hook', scope: 'all', position: 'below-name' },
+  plugins: { name: 'One', actionId: 'a1', scope: 'all', position: 'below-name' },
 }
 const change: Record<string, any> = {
   contacts: { notes: 'Edited' }, messages: { content: 'Edited' }, knowledge: { title: 'Edited' }, aiAnalysisReports: { title: 'Edited' },
@@ -636,6 +636,25 @@ describe('a sync while the cloud still has a record that was deleted here', () =
       expect(await db.syncQueue.count()).toBe(0)
       expect(await here(type)).toBeUndefined()
     }
+  })
+
+  it('a plugin keeps its actions, also when they were changed while the cloud could not be reached', async () => {
+    failure = fail.network
+    await data.plugins.create({ id: 'x1', ...record.plugins, syncActionId: 's1' })
+    failure = null
+    await syncQueue.processQueue()
+    expect(rows.get('x1')).toMatchObject({ actionId: 'a1', syncActionId: 's1' })
+    failure = fail.network
+    await data.plugins.update('x1', { actionId: 'a2', syncActionId: '' })
+    failure = null
+    await restart()
+    expect(rows.get('x1')).toMatchObject({ actionId: 'a2', syncActionId: '' })
+    failure = fail.refusal
+    await remove('plugins')
+    failure = null
+    await syncQueue.dismissRefused()
+    await sync('plugins')
+    expect(await here('plugins')).toMatchObject({ actionId: 'a2', syncActionId: '' })
   })
 
   it('a deletion that waits in one workspace does not hide the record of another one', async () => {
