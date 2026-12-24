@@ -819,10 +819,11 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 		DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
 		Locale: profileValue(req.Locale), ProfileImage: profileValue(req.ProfileImage),
 	}
-	// The billing service uses a separate connection.
-	var snapshot *SubscriptionSnapshot
-	if s.billingService != nil {
-		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID)
+	// Billing and roles use a separate connection.
+	policy := s.SeatPolicy(ctx, user.TenantID)
+	roleID, err := s.defaultSeatRoleID(ctx, user.TenantID)
+	if err != nil {
+		return nil, err
 	}
 	var seat *models.User
 	err = s.userRepo.WithWhatsAppSeatLock(ctx, user, func(repo repositories.UserRepository, current *models.User, verified bool) error {
@@ -836,17 +837,7 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 			return err
 		}
 
-		limit := 0
-		limited := s.RequireVerifiedEmail() || snapshot != nil
-		if s.RequireVerifiedEmail() {
-			limit = 1
-			if verified {
-				limit = verifiedSeatLimit(snapshot)
-			}
-		} else if snapshot != nil {
-			limit = snapshot.SeatLimit
-		}
-		if limited {
+		if limit, limited := policy.Limit(verified); limited {
 			used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, current.TenantID)
 			if err != nil {
 				return err
@@ -862,7 +853,7 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 			seat, err = repo.UpdateWhatsAppProfile(ctx, current, first)
 			return err
 		}
-		seat = &models.User{TenantID: current.TenantID, ExternalID: extID, Role: "user", Status: "active"}
+		seat = &models.User{TenantID: current.TenantID, ExternalID: extID, Role: "user", WhatsAppRoleID: roleID, Status: "active"}
 		patch.ApplyTo(seat)
 		return repo.Create(ctx, seat)
 	})

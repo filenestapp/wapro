@@ -15,6 +15,9 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	adminAuth := admin.NewAdminAuthHandler(deps.AdminAuthService, deps.Translator)
 	adminAdminUser := admin.NewAdminAdminUsersHandler(deps.Database, deps.Translator)
 	adminUser := admin.NewAdminUsersHandler(deps.Database, deps.Translator, deps.WebSocketHandler)
+	if deps.AuthService != nil {
+		adminUser.SetSeatPolicy(deps.AuthService.SeatPolicy)
+	}
 	adminAnalytics := admin.NewAdminAnalyticsHandler(deps.AnalyticsService, deps.Translator)
 	adminTenant := admin.NewAdminTenantHandler(deps.Database, deps.Translator)
 	adminContact := admin.NewAdminContactHandler(deps.AdminContactService, deps.Translator)
@@ -411,8 +414,8 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			billing := protected.Group("/billing")
 			{
 				billing.GET("/subscription", adminBilling.GetSubscription)
-				billing.POST("/checkout-session", adminBilling.CreateCheckoutSession)
-				billing.POST("/portal-session", adminBilling.CreatePortalSession)
+				billing.POST("/checkout-session", middleware.AdminPermissionRequired(deps.AdminAuthService, "billing:manage"), adminBilling.CreateCheckoutSession)
+				billing.POST("/portal-session", middleware.AdminPermissionRequired(deps.AdminAuthService, "billing:manage"), adminBilling.CreatePortalSession)
 			}
 		}
 	}

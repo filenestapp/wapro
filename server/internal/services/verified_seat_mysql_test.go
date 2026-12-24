@@ -59,7 +59,7 @@ func newSeatDatabaseWithDefault(t *testing.T, readCommitted bool) *gorm.DB {
 		}
 	})
 	db := connect(schema)
-	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}); err != nil {
+	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}, &models.WhatsAppRole{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -283,4 +283,48 @@ func testDestinationSeat(t *testing.T, db *gorm.DB) {
 		t.Fatal("gate off", err)
 	}
 	check(free, 2)
+}
+
+func TestNewSeatGetsTheDefaultRoleMySQL(t *testing.T) {
+	db := newSeatDatabase(t)
+	insert := func(v any) {
+		t.Helper()
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	tenant := models.Tenant{Code: "roles", ExternalID: "roles", IsActive: true}
+	insert(&tenant)
+	role := models.WhatsAppRole{TenantID: tenant.ID, Name: "Sales", IsDefault: true}
+	insert(&role)
+	owner := models.User{TenantID: tenant.ID, Role: "owner", Status: "active", Email: "roles@example.test", ExternalID: "acct:roles"}
+	insert(&owner)
+	guest := models.User{Role: "user", Status: "active", ExternalID: "9000@c.us"}
+	insert(&guest)
+	auth := NewAuthService(repositories.NewUserRepository(db), repositories.NewTenantRepository(db), repositories.NewWhatsAppRoleRepository(db), uuid.NewString(), 0, 0, 0)
+	roleOf := func(id uint) uint {
+		t.Helper()
+		var u models.User
+		if err := db.First(&u, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if u.WhatsAppRoleID == nil {
+			return 0
+		}
+		return *u.WhatsAppRoleID
+	}
+	for i, id := range []string{"8000@c.us", "8001@c.us"} {
+		res, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The first number belongs to the owner's own account, which keeps all rights.
+		if got, want := roleOf(res.User.ID), []uint{0, role.ID}[i]; got != want {
+			t.Fatalf("%s: got role %d, want %d", id, got, want)
+		}
+	}
+	if _, err := auth.BindToTenant(ctx, guest.ID, tenant.Code); err != nil || roleOf(guest.ID) != role.ID {
+		t.Fatalf("joined user: role %d, %v", roleOf(guest.ID), err)
+	}
 }

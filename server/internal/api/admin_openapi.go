@@ -2439,6 +2439,8 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/tenant-public-configs/:tenantId":        "tenant_public_configs:get",
 		"GET /admin/integrations/actions":                   "tenant_public_configs:get",
 		"PUT /admin/tenant-public-configs/:tenantId":        "tenant_public_configs:update",
+		"POST /admin/billing/checkout-session":              "billing:manage",
+		"POST /admin/billing/portal-session":                "billing:manage",
 	}
 	return permissions[method+" "+path]
 }

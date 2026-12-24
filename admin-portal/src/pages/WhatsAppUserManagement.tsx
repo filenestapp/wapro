@@ -188,6 +188,11 @@ const WhatsAppUserManagement: React.FC = () => {
 
     const payload = { ...values };
     if (!payload.password) delete payload.password;
+    // JSON drops undefined: say that the role was cleared. After a move the server picks the
+    // default role of the new tenant instead.
+    if (values.whatsappRoleId === undefined && (!isSuperAdmin || values.tenantId === selectedUser.tenantId)) {
+      payload.whatsappRoleId = null;
+    }
     if (!isSuperAdmin) delete payload.tenantId;
 
     try {
@@ -273,7 +278,7 @@ const WhatsAppUserManagement: React.FC = () => {
       }]
       : []),
     {
-      title: 'External ID',
+      title: 'WhatsApp ID',
       dataIndex: 'externalId',
       key: 'externalId',
     },
@@ -474,10 +479,10 @@ const WhatsAppUserManagement: React.FC = () => {
           </Form.Item>
           <Form.Item
             name="externalId"
-            label="External ID"
-            rules={[{ required: true, message: 'Please enter external ID' }]}
+            label="WhatsApp number"
+            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
           >
-            <Input placeholder="Enter external ID (WhatsApp phone number)" />
+            <Input placeholder="With country code, for example +65 8000 1111" />
           </Form.Item>
           <Form.Item
             name="email"
@@ -597,10 +602,10 @@ const WhatsAppUserManagement: React.FC = () => {
           </Form.Item>
           <Form.Item
             name="externalId"
-            label="External ID"
-            rules={[{ required: true, message: 'Please enter external ID' }]}
+            label="WhatsApp number"
+            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
           >
-            <Input placeholder="Enter external ID (WhatsApp phone number)" />
+            <Input placeholder="With country code, for example +65 8000 1111" />
           </Form.Item>
           <Form.Item
             name="email"

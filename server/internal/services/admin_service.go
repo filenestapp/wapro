@@ -793,6 +793,7 @@ func (s *AdminAuthService) getDefaultPermissions(role string) []string {
 			"users:list", "users:get", "users:create", "users:update", "users:delete",
 			"tenants:list", "tenants:get", "tenants:update",
 			"tenant_public_configs:get", "tenant_public_configs:update",
+			"billing:manage",
 			"contacts:list", "contacts:get", "contacts:list_by_whatsapp_user_phone", "contacts:get_by_chat_user", "contacts:get_by_chat_id", "contacts:create", "contacts:update", "contacts:delete",
 			"knowledge:list", "knowledge:get", "knowledge:create", "knowledge:update", "knowledge:delete",
 			"messages:list", "messages:get", "messages:delete",

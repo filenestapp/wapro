@@ -9,6 +9,7 @@ import (
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -56,6 +57,18 @@ func (h *BillingHandler) GetSubscription(c *gin.Context) {
 	response.Success(c, snapshot)
 }
 
+// ownerOnly refuses everyone except the workspace owner, who pays for the plan.
+func (h *BillingHandler) ownerOnly(c *gin.Context, user *models.User) bool {
+	if user.Role == "owner" {
+		return true
+	}
+	c.JSON(http.StatusForbidden, gin.H{
+		"code":    "OWNER_REQUIRED",
+		"message": "Only the workspace owner can manage billing. Please contact your administrator.",
+	})
+	return false
+}
+
 func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -67,6 +80,9 @@ func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
 	}
 	if user.TenantID == 0 {
 		response.Error(c, http.StatusBadRequest, http.StatusBadRequest, "Please sign in to a workspace before subscribing")
+		return
+	}
+	if !h.ownerOnly(c, user) {
 		return
 	}
 
@@ -105,6 +121,9 @@ func (h *BillingHandler) CreatePortalSession(c *gin.Context) {
 	}
 	if user.TenantID == 0 {
 		response.BadRequestError(c, "Workspace account is required")
+		return
+	}
+	if !h.ownerOnly(c, user) {
 		return
 	}
 

@@ -1,0 +1,54 @@
+package services
+
+import (
+	"context"
+	"errors"
+
+	"gorm.io/gorm"
+)
+
+// SeatPolicy says how many WhatsApp seats a workspace may use. Read it before a transaction,
+// because billing uses its own connection, and apply it under the seat locks.
+type SeatPolicy struct {
+	enforced             bool
+	verified, unverified int
+}
+
+// Limit returns the seat limit for the verification state of the workspace owner. The second
+// value is false when no limit applies.
+func (p SeatPolicy) Limit(ownerVerified bool) (int, bool) {
+	if ownerVerified {
+		return p.verified, p.enforced
+	}
+	return p.unverified, p.enforced
+}
+
+// SeatPolicy is the one rule for every way to take a seat: binding and the admin portal.
+func (s *AuthService) SeatPolicy(ctx context.Context, tenantID uint) SeatPolicy {
+	var snapshot *SubscriptionSnapshot
+	if s.billingService != nil {
+		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, tenantID)
+	}
+	if s.RequireVerifiedEmail() {
+		return SeatPolicy{enforced: true, verified: verifiedSeatLimit(snapshot), unverified: 1}
+	}
+	if snapshot == nil {
+		return SeatPolicy{}
+	}
+	return SeatPolicy{enforced: true, verified: snapshot.SeatLimit, unverified: snapshot.SeatLimit}
+}
+
+// defaultSeatRoleID returns the default WhatsApp role of the workspace, or nil without one.
+func (s *AuthService) defaultSeatRoleID(ctx context.Context, tenantID uint) (*uint, error) {
+	if s.roleRepo == nil {
+		return nil, nil
+	}
+	role, err := s.roleRepo.FindDefault(ctx, tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && role == nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &role.ID, nil
+}

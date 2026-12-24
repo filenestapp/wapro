@@ -83,6 +83,7 @@ const PermissionManagement: React.FC = () => {
     { label: 'Settings', value: 'settings' },
     { label: 'Swagger', value: 'swagger' },
     { label: 'Tenant Public Configs', value: 'tenant_public_configs' },
+    { label: 'Billing', value: 'billing' },
     { label: 'Tenants', value: 'tenants' },
     { label: 'Time Rules', value: 'time_based_replies' },
     { label: 'Todos', value: 'todos' },
