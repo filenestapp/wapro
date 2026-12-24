@@ -1,58 +1,44 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Col, InputNumber, Progress, Row, Segmented, Select, Skeleton, Space, Tag, Typography } from 'antd';
-import { CheckOutlined, CreditCardOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useIntl } from 'react-intl';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Button, InputNumber, Progress, Segmented, Skeleton } from 'antd';
+import { CheckOutlined, CreditCardOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import apiService, { ApiError, type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
+import apiService, { type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useErrorText } from '../i18n/errorText';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
+import FilterToolbar from '../components/portal/FilterToolbar';
 import EmptyState from '../components/portal/EmptyState';
-import { BUSINESS_SEATS, MAX_BUSINESS_SEATS, findPlan, formatBusinessPrice, formatPlanPrice, isPaidPlanCode, parseBillingInterval, planCatalog, planChange } from '../config/billingPlans';
-
-const { Text, Title } = Typography;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-const statusPresentation: Record<string, { color: string; label: string }> = {
-  active: { color: 'green', label: 'Active' },
-  trialing: { color: 'purple', label: 'Trial' },
-  past_due: { color: 'orange', label: 'Past due' },
-  unpaid: { color: 'red', label: 'Unpaid' },
-  canceled: { color: 'default', label: 'Canceled' },
-  incomplete: { color: 'orange', label: 'Incomplete' },
-  incomplete_expired: { color: 'default', label: 'Expired' },
-};
-
-// Refusals that name what the customer has to do first (contract §3.2).
-const actionErrorIds: Record<string, string> = {
-  SEAT_CHANGE_SCHEDULED: 'billing.error.changeScheduled',
-  SUBSCRIPTION_PAYMENT_DUE: 'billing.error.paymentDue',
-};
-
-const planTagColor: Record<string, string> = { free: 'default', pro: 'purple', business: 'geekblue' };
-
-const formatDate = (value?: string | null) => {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString();
-};
-
-const trialDaysLeft = (trialEndsAt?: string | null) => {
-  if (!trialEndsAt) return null;
-  const end = new Date(trialEndsAt).getTime();
-  if (Number.isNaN(end)) return null;
-  return Math.max(0, Math.ceil((end - Date.now()) / DAY_MS));
-};
+import RefreshButton from '../components/portal/RefreshButton';
+import StatusBadge from '../components/portal/StatusBadge';
+import TenantSelect from '../components/portal/TenantSelect';
+import {
+  BUSINESS_SEATS,
+  EXTRA_SEAT_PRICE,
+  MAX_BUSINESS_SEATS,
+  businessPrice,
+  canCheckout,
+  findPlan,
+  isPaidPlanCode,
+  parseBillingInterval,
+  paymentNotice,
+  planCatalog,
+  planChange,
+  planFacts,
+  planPrice,
+  refusalText,
+  seatChange,
+  seatsToBuy,
+  statusBadge,
+  type BillingText,
+  type PlanCatalogEntry,
+} from '../config/billingPlans';
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
-const formatStorageMb = (mb: number) => {
-  if (!Number.isFinite(mb) || mb <= 0) return '0 MB';
-  if (mb >= 1024) {
-    const gb = mb / 1024;
-    return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
-  }
-  return `${Math.round(mb)} MB`;
+const storageUsedOf = ({ storageUsedMb, storageUsedBytes }: SubscriptionSnapshot) => {
+  if (typeof storageUsedMb === 'number') return storageUsedMb;
+  return typeof storageUsedBytes === 'number' ? storageUsedBytes / (1024 * 1024) : null;
 };
 
 interface BillingManagementProps {
@@ -61,65 +47,63 @@ interface BillingManagementProps {
 }
 
 const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription }) => {
-  const intl = useIntl();
-  const { isSuperAdmin, user, hasPermission } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { isSuperAdmin, hasPermission } = useAuth();
+  const t = useT();
+  const format = useFormat();
+  const errorText = useErrorText();
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ cause: unknown } | null>(null);
+  const [actionError, setActionError] = useState<{ cause: unknown } | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   // Until the customer picks one, the prices show the interval of the link or of the current plan.
   const [pickedInterval, setPickedInterval] = useState<BillingInterval | null>(() => {
     const requested = searchParams.get('interval');
     return requested ? parseBillingInterval(requested) : null;
   });
-  const [businessExtraSeats, setBusinessExtraSeats] = useState<number>(0);
-  const [newSeats, setNewSeats] = useState<number | null>(null);
-  const [tenants, setTenants] = useState<{ id: number; name: string }[]>([]);
-  const [tenantId, setTenantId] = useState<number | undefined>(undefined);
+  // Null: the customer has emptied the input to type another number.
+  const [checkoutSeats, setCheckoutSeats] = useState<number | null>(BUSINESS_SEATS);
+  const [newSeats, setNewSeats] = useState<number | null>();
+  const [tenantId, setTenantId] = useState<string | null>(null);
+  const latestLoad = useRef(0);
 
   const checkoutState = searchParams.get('checkout');
   const requestedPlanCode = searchParams.get('plan');
   const requestedInterval = parseBillingInterval(searchParams.get('interval'));
-  const requestedPlan = isPaidPlanCode(requestedPlanCode) ? requestedPlanCode : null;
-  // Super admins can inspect any tenant's subscription but cannot purchase on its behalf.
+  const requestedPlan = isPaidPlanCode(requestedPlanCode) ? findPlan(requestedPlanCode) : undefined;
+  // Platform admins can look at the plan of any workspace but cannot buy for it.
   const readOnly = isSuperAdmin || !hasPermission('billing:manage');
 
   const loadSubscription = useCallback(async () => {
+    const current = ++latestLoad.current;
+    setLoadError(null);
     if (isSuperAdmin && !tenantId) {
       setSubscription(null);
       setLoading(false);
       return;
     }
     setLoading(true);
-    setLoadError(null);
     try {
-      const next = await apiService.getBillingSubscription(isSuperAdmin ? tenantId : undefined);
-      setSubscription(next);
-      onSubscription?.(next);
-    } catch (err: any) {
+      const snapshot = await apiService.getBillingSubscription(isSuperAdmin ? Number(tenantId) : undefined);
+      if (current !== latestLoad.current) return;
+      setSubscription(snapshot);
+      onSubscription?.(snapshot);
+    } catch (error) {
+      if (current !== latestLoad.current) return;
       setSubscription(null);
-      setLoadError(err?.message || 'Failed to load subscription');
+      setLoadError({ cause: error });
     } finally {
-      setLoading(false);
+      if (current === latestLoad.current) setLoading(false);
     }
   }, [isSuperAdmin, onSubscription, tenantId]);
 
   useEffect(() => {
     loadSubscription();
+    return () => { latestLoad.current += 1; };
   }, [loadSubscription]);
-
-  const canListTenants = isSuperAdmin && hasPermission('tenants:list');
-  useEffect(() => {
-    if (!canListTenants) return;
-    apiService
-      .getTenants(1, 100)
-      .then(response => setTenants((response.data || []).map((tenant: any) => ({ id: tenant.id, name: tenant.name }))))
-      .catch((err: any) => setLoadError(err?.message || 'Failed to load tenants'));
-  }, [canListTenants]);
 
   // Back from the Stripe page: the browser may restore this page with its button still loading.
   useEffect(() => {
@@ -138,10 +122,16 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const billingUrl = (query = '') => `${window.location.origin}/billing${query}`;
 
-  const showActionError = (err: any, fallback: string) => {
-    const id = err instanceof ApiError ? actionErrorIds[String(err.code)] : undefined;
-    setActionError(id ? intl.formatMessage({ id }) : err?.message || fallback);
-    setPendingAction(null);
+  // Every payment step continues on a page of Stripe.
+  const goToStripe = async (action: string, request: () => Promise<string>) => {
+    setActionError(null);
+    setPendingAction(action);
+    try {
+      window.location.assign(await request());
+    } catch (error) {
+      setActionError({ cause: error });
+      setPendingAction(null);
+    }
   };
 
   const { portal: manageViaPortal, upgrade: canUpgrade } = planChange(subscription);
@@ -149,54 +139,193 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const paidPro = canUpgrade && subscription?.status === 'active';
   const yearlyPro = paidPro && subscription.billingInterval === 'year';
   // Stripe keeps a yearly Pro plan on yearly billing.
-  const billingInterval = yearlyPro ? 'year' : pickedInterval ?? parseBillingInterval(subscription?.billingInterval);
+  const interval = yearlyPro ? 'year' : pickedInterval ?? parseBillingInterval(subscription?.billingInterval);
 
-  const startCheckout = async (planCode: PaidPlanCode, interval: BillingInterval = billingInterval) => {
-    setActionError(null);
-    setPendingAction(`checkout:${planCode}`);
-    const quantity = planCode === 'business' ? BUSINESS_SEATS + businessExtraSeats : 1;
-    try {
-      const { checkoutUrl } = await apiService.createBillingCheckoutSession({
-        planCode,
-        interval,
-        quantity,
-        successUrl: billingUrl('?checkout=success'),
-        cancelUrl: billingUrl('?checkout=canceled'),
-      });
-      window.location.assign(checkoutUrl);
-    } catch (err: any) {
-      showActionError(err, 'Could not start checkout. Please try again.');
-    }
-  };
+  const startCheckout = (planCode: PaidPlanCode, per: BillingInterval = interval) => goToStripe(`checkout:${planCode}`, async () => (
+    await apiService.createBillingCheckoutSession({
+      planCode,
+      interval: per,
+      quantity: planCode === 'business' ? seatsToBuy(checkoutSeats) : 1,
+      successUrl: billingUrl('?checkout=success'),
+      cancelUrl: billingUrl('?checkout=canceled'),
+    })
+  ).checkoutUrl);
 
-  const openPortal = async () => {
-    setActionError(null);
-    setPendingAction('portal');
-    try {
-      const { portalUrl } = await apiService.createBillingPortalSession(billingUrl());
-      window.location.assign(portalUrl);
-    } catch (err: any) {
-      showActionError(err, 'Could not open the billing portal. Please try again.');
-    }
-  };
+  const openPortal = () => goToStripe('portal', async () => (await apiService.createBillingPortalSession(billingUrl())).portalUrl);
 
-  const changeSeats = async (seats: number) => {
-    setActionError(null);
-    setPendingAction('seats');
-    try {
-      const { portalUrl } = await apiService.createBillingSeatChange(seats, billingUrl());
-      window.location.assign(portalUrl);
-    } catch (err: any) {
-      showActionError(err, 'Could not change the seats. Please try again.');
-    }
-  };
+  const changeSeats = (seats: number) => goToStripe('seats', async () => (
+    await apiService.createBillingSeatChange(seats, billingUrl())
+  ).portalUrl);
 
   const currentPlanCode = subscription?.effectivePlanCode || subscription?.planCode || 'free';
-  const daysLeft = subscription?.status === 'trialing' ? trialDaysLeft(subscription.trialEndsAt) : null;
-  const status = subscription ? statusPresentation[subscription.status] || { color: 'default', label: subscription.status } : null;
-  const requestedPlanEntry = requestedPlan ? findPlan(requestedPlan) : undefined;
+  const canChangeSeats = !readOnly && manageViaPortal && currentPlanCode === 'business';
 
-  const offerRequestedPlan = !readOnly && !!requestedPlanEntry && !checkoutState && currentPlanCode !== requestedPlanEntry.code && !manageViaPortal;
+  const price = (amount: number, per: BillingInterval) =>
+    t(per === 'year' ? 'billing.price.year' : 'billing.price.month', { price: `$${format.number(amount)}` });
+  const storage = (mb: number) => (mb >= 1024
+    ? `${format.number(Math.round((mb / 1024) * 10) / 10)} GB`
+    : `${format.number(Math.round(mb))} MB`);
+
+  const factText = ({ id, date, days }: BillingText) => t(id, { days: days ?? 0, date: date ? format.date(date) : '' });
+
+  const renderSubscription = (current: SubscriptionSnapshot) => {
+    const badge = statusBadge(current.status);
+    const storageUsed = storageUsedOf(current);
+    const usage = [
+      {
+        key: 'seats',
+        label: t('dashboard.usage.seats'),
+        text: `${format.number(current.seatsUsed)} / ${format.number(current.seatLimit)}`,
+        percent: percent(current.seatsUsed, current.seatLimit),
+        full: current.seatsUsed > current.seatLimit,
+      },
+      {
+        key: 'ai',
+        label: t('dashboard.usage.ai'),
+        text: `${format.number(current.aiCreditsUsed)} / ${format.number(current.aiCreditsLimit)}`,
+        percent: percent(current.aiCreditsUsed, current.aiCreditsLimit),
+        full: current.aiCreditsRemaining <= 0,
+      },
+      {
+        key: 'storage',
+        label: t('billing.storage'),
+        text: storageUsed === null ? storage(current.storageLimitMb) : `${storage(storageUsed)} / ${storage(current.storageLimitMb)}`,
+        percent: percent(storageUsed ?? 0, current.storageLimitMb),
+        full: storageUsed !== null && current.storageLimitMb > 0 && storageUsed >= current.storageLimitMb,
+      },
+    ];
+    return (
+      <section className="portal-card portal-dashboard-panel portal-billing-summary">
+        <div className="portal-billing-summary__plan">
+          <h2>{t('billing.currentPlan')}</h2>
+          <span className="portal-billing-summary__name">
+            {findPlan(currentPlanCode)?.name || current.planName || currentPlanCode}
+            {badge && <StatusBadge label={badge.id ? t(badge.id) : current.status} tone={badge.tone} />}
+          </span>
+          {planFacts(current).map(fact => <span key={fact.id} className="portal-record__meta">{factText(fact)}</span>)}
+        </div>
+        <div className="portal-usage">
+          {usage.map(item => (
+            <div key={item.key}>
+              <div className="portal-usage__line"><span>{item.label}</span><span>{item.text}</span></div>
+              <Progress
+                percent={item.percent}
+                showInfo={false}
+                status={item.full ? 'exception' : 'normal'}
+                aria-label={item.label}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  };
+
+  const renderSeatChange = (current: SubscriptionSnapshot) => {
+    const { shown, seats, changed } = seatChange(newSeats, current.seatLimit);
+    const extra = current.seatsUsed - seats;
+    return (
+      <section className="portal-card portal-dashboard-panel">
+        <h2>{t('billing.seats.title')}</h2>
+        <div className="portal-billing-seats">
+          <InputNumber
+            min={BUSINESS_SEATS}
+            max={MAX_BUSINESS_SEATS}
+            precision={0}
+            aria-label={t('billing.seats.total')}
+            value={shown}
+            onChange={setNewSeats}
+          />
+          <strong>{price(businessPrice(seats, parseBillingInterval(current.billingInterval)), parseBillingInterval(current.billingInterval))}</strong>
+          <Button
+            type="primary"
+            onClick={() => changeSeats(seats)}
+            loading={pendingAction === 'seats'}
+            disabled={!!pendingAction || !changed}
+          >
+            {t(seats < current.seatLimit ? 'billing.seats.reduce' : 'billing.seats.add')}
+          </Button>
+        </div>
+        <p className="portal-record__meta">{t('billing.seats.help')}</p>
+        {extra > 0 && (
+          <Alert type="warning" showIcon message={t('billing.seats.over', { used: current.seatsUsed, extra })} />
+        )}
+      </section>
+    );
+  };
+
+  const renderPlanAction = (plan: PlanCatalogEntry) => {
+    if (!subscription || readOnly) return null;
+    if (plan.code === currentPlanCode) {
+      return <Button block disabled icon={<CheckOutlined />}>{t('billing.currentPlan')}</Button>;
+    }
+    if (manageViaPortal && !(canUpgrade && plan.code === 'business')) {
+      return (
+        <Button block onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
+          {t(plan.code === 'free' ? 'billing.downgrade' : 'billing.changePlan')}
+        </Button>
+      );
+    }
+    const { code } = plan;
+    if (!isPaidPlanCode(code)) return null;
+    return (
+      <>
+        {code === 'business' && (
+          <div className="portal-billing-seats">
+            <span>{t('billing.seats.total')}</span>
+            <InputNumber
+              min={BUSINESS_SEATS}
+              max={MAX_BUSINESS_SEATS}
+              precision={0}
+              aria-label={t('billing.seats.total')}
+              value={checkoutSeats}
+              onChange={setCheckoutSeats}
+            />
+            <strong>{price(businessPrice(seatsToBuy(checkoutSeats), interval), interval)}</strong>
+          </div>
+        )}
+        {paidPro && (
+          <p className="portal-record__meta">
+            {t(yearlyPro ? 'billing.upgrade.yearly' : interval === 'year' ? 'billing.upgrade.newYear' : 'billing.upgrade.difference')}
+          </p>
+        )}
+        <Button
+          block
+          type="primary"
+          onClick={() => startCheckout(code)}
+          loading={pendingAction === `checkout:${code}`}
+          disabled={!!pendingAction || !canCheckout(code, checkoutSeats)}
+        >
+          {t('billing.upgrade', { plan: plan.name })}
+        </Button>
+      </>
+    );
+  };
+
+  const renderPlan = (plan: PlanCatalogEntry) => {
+    const isCurrent = !!subscription && plan.code === currentPlanCode;
+    return (
+      <section
+        key={plan.code}
+        className={`portal-card portal-billing-plan${isCurrent || plan === requestedPlan ? ' portal-billing-plan--chosen' : ''}`}
+      >
+        <h3>{plan.name} {isCurrent && <StatusBadge label={t('billing.current')} tone="info" />}</h3>
+        <p className="portal-record__meta">{t(`billing.plan.${plan.code}`)}</p>
+        <p className="portal-billing-plan__price">{price(planPrice(plan, interval), interval)}</p>
+        <ul>
+          <li>{t('billing.plan.seats', { count: plan.seats })}</li>
+          {plan.code === 'business' && <li>{t('billing.plan.extraSeat', { price: price(EXTRA_SEAT_PRICE[interval], interval) })}</li>}
+          <li>{t('billing.plan.credits', { count: format.number(plan.aiCreditsMonthly) })}</li>
+          <li>{t('billing.plan.storage', { size: storage(plan.storageMb) })}</li>
+          {plan.highlights.map(item => <li key={item}>{t(item)}</li>)}
+        </ul>
+        {renderPlanAction(plan)}
+      </section>
+    );
+  };
+
+  const showRequested = !readOnly && !!subscription && !!requestedPlan && !checkoutState
+    && currentPlanCode !== requestedPlan.code && !manageViaPortal;
 
   // Sign-up with Business goes straight on to the payment. The request is router state, not part
   // of the URL, and is dropped at once, so a link or a return from Stripe cannot repeat it.
@@ -204,178 +333,48 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   useEffect(() => {
     if (!subscription || !checkoutRequested) return;
     navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
-    if (offerRequestedPlan && requestedPlanEntry) startCheckout(requestedPlanEntry.code as PaidPlanCode, requestedInterval);
+    if (showRequested) startCheckout(requestedPlan.code as PaidPlanCode, requestedInterval);
   }, [subscription, checkoutRequested]);
 
-  const storageLimitMb = subscription?.storageLimitMb ?? 0;
-  const storageUsedMb = typeof subscription?.storageUsedMb === 'number'
-    ? subscription.storageUsedMb
-    : typeof subscription?.storageUsedBytes === 'number'
-      ? Math.round((subscription.storageUsedBytes / (1024 * 1024)) * 10) / 10
-      : null;
-
-  const scopeLabel = useMemo(() => {
-    if (isSuperAdmin) return tenantId ? tenants.find(t => t.id === tenantId)?.name || `Tenant #${tenantId}` : undefined;
-    return user?.tenantName || user?.tenantCode;
-  }, [isSuperAdmin, tenantId, tenants, user]);
-
-  const renderSeatChange = (current: SubscriptionSnapshot) => {
-    const seats = newSeats ?? current.seatLimit;
-    const interval = parseBillingInterval(current.billingInterval);
-    const overBooked = current.seatsUsed - seats;
-    return (
-      <Space direction="vertical" size="small" style={{ width: '100%' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div>
-            <Text strong style={{ fontSize: 13 }}>Total seats</Text>
-            <div className="portal-tabular-nums" style={{ fontSize: 12, color: 'var(--portal-muted)' }}>
-              {formatBusinessPrice(seats, interval)}
-            </div>
-          </div>
-          <InputNumber
-            min={BUSINESS_SEATS}
-            max={MAX_BUSINESS_SEATS}
-            precision={0}
-            size="small"
-            aria-label="Total Business seats"
-            value={seats}
-            onChange={(value) => setNewSeats(value === null ? null : Number(value))}
-          />
-        </div>
-        {overBooked > 0 && (
-          <Alert
-            type="warning"
-            showIcon
-            message={`${current.seatsUsed} seats are in use. Deactivate ${overBooked} WhatsApp user${overBooked === 1 ? '' : 's'} before the next billing period. Until enough seats are free, you cannot add or activate users. No user or data is deleted.`}
-          />
-        )}
-        <Button
-          block
-          onClick={() => changeSeats(seats)}
-          loading={pendingAction === 'seats'}
-          disabled={!!pendingAction || seats === current.seatLimit}
-        >
-          {seats < current.seatLimit ? 'Reduce seats from the next period' : 'Add seats'}
-        </Button>
-      </Space>
-    );
-  };
-
-  const renderPlanAction = (planCode: string) => {
-    if (readOnly) return null;
-    if (planCode === currentPlanCode) {
-      return (
-        <Space direction="vertical" size="small" style={{ width: '100%' }}>
-          {planCode === 'business' && manageViaPortal && subscription && renderSeatChange(subscription)}
-          <Button block disabled icon={<CheckOutlined />}>Current plan</Button>
-        </Space>
-      );
-    }
-    if (planCode === 'free') {
-      return manageViaPortal ? (
-        <Button block onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
-          Downgrade in billing portal
-        </Button>
-      ) : null;
-    }
-    if (manageViaPortal && !(canUpgrade && planCode === 'business')) {
-      return (
-        <Button block onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
-          Change plan in billing portal
-        </Button>
-      );
-    }
-    return (
-      <Space direction="vertical" size="small" style={{ width: '100%' }}>
-        {planCode === 'business' && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              padding: '8px 10px',
-              borderRadius: 'var(--portal-radius-sm)',
-              background: 'var(--portal-canvas-soft)',
-              border: '1px solid var(--portal-border)',
-            }}
-          >
-            <div>
-              <Text strong style={{ fontSize: 13 }}>Extra seats</Text>
-              <div className="portal-tabular-nums" style={{ fontSize: 12, color: 'var(--portal-muted)' }}>
-                {BUSINESS_SEATS + businessExtraSeats} seats, {formatBusinessPrice(BUSINESS_SEATS + businessExtraSeats, billingInterval)}
-              </div>
-            </div>
-            <InputNumber
-              min={0}
-              max={MAX_BUSINESS_SEATS - BUSINESS_SEATS}
-              precision={0}
-              size="small"
-              aria-label="Business extra seats"
-              value={businessExtraSeats}
-              onChange={(value) => setBusinessExtraSeats(Math.max(0, Math.floor(Number(value) || 0)))}
-            />
-          </div>
-        )}
-        {paidPro && (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {intl.formatMessage({ id: yearlyPro ? 'billing.upgrade.yearly' : billingInterval === 'year' ? 'billing.upgrade.newYear' : 'billing.upgrade.difference' })}
-          </Text>
-        )}
-        <Button
-          block
-          type="primary"
-          onClick={() => startCheckout(planCode as PaidPlanCode)}
-          loading={pendingAction === `checkout:${planCode}`}
-          disabled={!!pendingAction}
-        >
-          Upgrade to {findPlan(planCode)?.name}
-        </Button>
-      </Space>
-    );
-  };
+  const notice = subscription && paymentNotice(subscription, !readOnly);
+  const loadErrorText = loadError && errorText(loadError.cause, 'billing.loadFailed');
+  const refusal = actionError && refusalText(actionError.cause);
+  const actionErrorText = actionError && (refusal ? t(refusal) : errorText(actionError.cause, 'billing.actionFailed'));
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow={isSuperAdmin ? 'Platform Control' : 'Workspace'}
-        title="Billing"
-        description={isSuperAdmin ? 'Inspect tenant plans, seat quotas, AI credits, and storage limits.' : 'Your plan, usage, and invoices.'}
-        scopeLabel={scopeLabel}
-        actions={
+        title={t('nav.billing')}
+        description={t(isSuperAdmin ? 'billing.help.platform' : 'billing.help')}
+        actions={!isSuperAdmin && (
           <>
-            {isSuperAdmin && (
-              <Select
-                placeholder="Select tenant"
-                style={{ width: 220 }}
-                value={tenantId}
-                onChange={setTenantId}
-                options={tenants.map(tenant => ({ value: tenant.id, label: tenant.name }))}
-                showSearch
-                optionFilterProp="label"
-              />
-            )}
             {!readOnly && subscription?.hasStripeCustomer && (
               <Button icon={<CreditCardOutlined />} onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
-                Manage billing &amp; invoices
+                {t('billing.manage')}
               </Button>
             )}
-            <Button icon={<ReloadOutlined />} onClick={loadSubscription} loading={loading}>
-              Refresh
-            </Button>
+            <RefreshButton onClick={loadSubscription} loading={loading} />
           </>
-        }
+        )}
       />
+      {isSuperAdmin && (
+        <FilterToolbar
+          controls={hasPermission('tenants:list') && (
+            <TenantSelect value={tenantId} onChange={value => setTenantId(value)} placeholder={t('common.chooseWorkspace')} />
+          )}
+          actions={<RefreshButton onClick={loadSubscription} loading={loading} />}
+        />
+      )}
 
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <div className="portal-stack">
         {checkoutState === 'success' && (
           <Alert
             type="success"
             showIcon
             closable
             onClose={() => clearParams('checkout')}
-            message={intl.formatMessage({ id: 'billing.submitted' })}
-            description={intl.formatMessage({ id: 'billing.submitted.text' })}
+            message={t('billing.submitted')}
+            description={t('billing.submitted.text')}
           />
         )}
         {checkoutState === 'canceled' && (
@@ -384,192 +383,78 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
             showIcon
             closable
             onClose={() => clearParams('checkout')}
-            message="Checkout canceled"
-            description="No payment was taken and your plan has not changed."
+            message={t('billing.checkout.canceled')}
+            description={t('billing.checkout.canceled.help')}
           />
         )}
-        {(subscription?.hasOpenInvoice || subscription?.status === 'unpaid') && (
+        {notice && (
           <Alert
             type="warning"
             showIcon
-            message={intl.formatMessage({ id: 'billing.openInvoice' })}
-            action={!readOnly && (
+            message={factText(notice.title)}
+            description={notice.details.length > 0 && notice.details.map(text => <div key={text.id}>{factText(text)}</div>)}
+            action={notice.action && (
               <Button size="small" onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
-                {intl.formatMessage({ id: 'billing.openInvoice.pay' })}
+                {t(notice.action)}
               </Button>
             )}
           />
         )}
-        {offerRequestedPlan && requestedPlanEntry && (
+        {showRequested && (
           <Alert
             type="info"
             showIcon
             closable
             onClose={() => clearParams('plan', 'interval')}
-            message={`You picked ${requestedPlanEntry.name} (${requestedInterval === 'year' ? 'yearly' : 'monthly'})`}
-            description="Your workspace is ready. Continue to secure checkout to activate the plan."
-            action={
+            message={t(requestedInterval === 'year' ? 'billing.requested.year' : 'billing.requested.month', { plan: requestedPlan.name })}
+            description={t('billing.requested.help')}
+            action={(
               <Button
                 type="primary"
-                onClick={() => startCheckout(requestedPlanEntry.code as PaidPlanCode, requestedInterval)}
-                loading={pendingAction === `checkout:${requestedPlanEntry.code}`}
-                disabled={!!pendingAction}
+                onClick={() => startCheckout(requestedPlan.code as PaidPlanCode, requestedInterval)}
+                loading={pendingAction === `checkout:${requestedPlan.code}`}
+                disabled={!!pendingAction || !canCheckout(requestedPlan.code, checkoutSeats)}
               >
-                Continue to checkout
+                {t('billing.requested.continue')}
               </Button>
-            }
+            )}
           />
         )}
-        {readOnly && (
-          <Alert type="info" showIcon message={isSuperAdmin
-            ? "Read-only view. Plans are purchased by each workspace's own admins."
-            : 'Your role cannot change the plan. Please contact your administrator.'} />
-        )}
-        {loadError && (
+        {readOnly && <Alert type="info" showIcon message={t(isSuperAdmin ? 'billing.readOnly.platform' : 'billing.readOnly.role')} />}
+        {loadErrorText && (
           <Alert
             type="error"
             showIcon
-            message="Could not load billing details"
-            description={loadError}
-            action={<Button size="small" onClick={loadSubscription}>Retry</Button>}
+            message={t('billing.loadFailed')}
+            description={loadErrorText === t('billing.loadFailed') ? undefined : loadErrorText}
+            action={<Button size="small" onClick={loadSubscription}>{t('common.retry')}</Button>}
           />
         )}
-        {actionError && (
-          <Alert type="error" showIcon closable onClose={() => setActionError(null)} message={actionError} />
-        )}
+        {actionErrorText && <Alert type="error" showIcon closable onClose={() => setActionError(null)} message={actionErrorText} />}
 
-        {loading ? (
-          <Card className="portal-card"><Skeleton active paragraph={{ rows: 4 }} /></Card>
-        ) : subscription ? (
-          <Card className="portal-card">
-            <Row gutter={[24, 24]}>
-              <Col xs={24} sm={12} lg={6}>
-                <Text type="secondary">Current plan</Text>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  <Title level={3} style={{ margin: 0 }}>{subscription.planName || findPlan(currentPlanCode)?.name}</Title>
-                  <Tag color={planTagColor[currentPlanCode]}>{findPlan(currentPlanCode)?.name || currentPlanCode}</Tag>
-                  {status && <Tag color={status.color}>{status.label}</Tag>}
-                </div>
-                <Space direction="vertical" size={2} style={{ marginTop: 8 }}>
-                  {daysLeft !== null && (
-                    <Text strong className="portal-tabular-nums">
-                      {daysLeft === 0 ? 'Trial ends today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left in trial`}
-                      {formatDate(subscription.trialEndsAt) && ` (ends ${formatDate(subscription.trialEndsAt)})`}
-                    </Text>
-                  )}
-                  {subscription.billingInterval && subscription.planCode !== 'free' && (
-                    <Text type="secondary">Billed {subscription.billingInterval === 'year' ? 'yearly' : 'monthly'}</Text>
-                  )}
-                  {!['unpaid', 'canceled'].includes(subscription.status) && Date.parse(subscription.currentPeriodEnd || '') > Date.now() && (
-                    <Text type="secondary" className="portal-tabular-nums">
-                      {subscription.cancelAtPeriodEnd ? 'Cancels on ' : 'Renews on '}
-                      {formatDate(subscription.currentPeriodEnd)}
-                    </Text>
-                  )}
-                </Space>
-              </Col>
-              <Col xs={24} sm={12} lg={6}>
-                <Text type="secondary">WhatsApp seats</Text>
-                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
-                  {subscription.seatsUsed} / {subscription.seatLimit}
-                </Title>
-                <Progress
-                  percent={percent(subscription.seatsUsed, subscription.seatLimit)}
-                  status={subscription.seatsUsed > subscription.seatLimit ? 'exception' : 'normal'}
-                  showInfo={false}
-                />
-              </Col>
-              <Col xs={24} sm={12} lg={6}>
-                <Text type="secondary">AI credits this month</Text>
-                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
-                  {subscription.aiCreditsUsed.toLocaleString()} / {subscription.aiCreditsLimit.toLocaleString()}
-                </Title>
-                <Progress
-                  percent={percent(subscription.aiCreditsUsed, subscription.aiCreditsLimit)}
-                  status={subscription.aiCreditsRemaining <= 0 ? 'exception' : 'normal'}
-                  showInfo={false}
-                />
-                <Text type="secondary" className="portal-tabular-nums">
-                  {subscription.aiCreditsRemaining.toLocaleString()} credits remaining
-                </Text>
-              </Col>
-              <Col xs={24} sm={12} lg={6}>
-                <Text type="secondary">Cloud storage</Text>
-                <Title level={3} className="portal-tabular-nums" style={{ margin: '8px 0 4px' }}>
-                  {storageUsedMb !== null
-                    ? `${formatStorageMb(storageUsedMb)} / ${formatStorageMb(storageLimitMb)}`
-                    : formatStorageMb(storageLimitMb)}
-                </Title>
-                <Progress
-                  percent={storageUsedMb !== null ? percent(storageUsedMb, storageLimitMb) : 0}
-                  status={storageUsedMb !== null && storageLimitMb > 0 && storageUsedMb >= storageLimitMb ? 'exception' : 'normal'}
-                  showInfo={false}
-                />
-                <Text type="secondary" className="portal-tabular-nums">
-                  {storageUsedMb !== null
-                    ? `${percent(storageUsedMb, storageLimitMb)}% of ${formatStorageMb(storageLimitMb)} used`
-                    : `Quota limit: ${formatStorageMb(storageLimitMb)}`}
-                </Text>
-              </Col>
-            </Row>
-          </Card>
-        ) : !loadError ? (
+        {loading && <div className="portal-card portal-dashboard-panel"><Skeleton active paragraph={{ rows: 4 }} /></div>}
+        {!loading && subscription && renderSubscription(subscription)}
+        {!loading && subscription && canChangeSeats && renderSeatChange(subscription)}
+        {!loading && !subscription && loadError === null && (
           <EmptyState
-            title={isSuperAdmin ? 'Select a tenant to inspect billing' : 'No subscription details available'}
-            description={isSuperAdmin
-              ? 'Choose a tenant from the selector above to inspect its plan, seat quota, AI credits, and storage limit.'
-              : 'We could not find an active subscription snapshot for this workspace.'}
-            actionLabel={!isSuperAdmin ? 'Refresh' : undefined}
-            onAction={!isSuperAdmin ? loadSubscription : undefined}
+            title={t(isSuperAdmin ? 'common.chooseWorkspace' : 'billing.none')}
+            description={t(isSuperAdmin ? 'billing.choose.help' : 'billing.none.help')}
           />
-        ) : null}
+        )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-          <Title level={4} style={{ margin: 0 }}>Plans</Title>
+        <div className="portal-billing-plans__header">
+          <h2>{t('billing.plans')}</h2>
           <Segmented<BillingInterval>
-            value={billingInterval}
+            value={interval}
             onChange={setPickedInterval}
             options={[
-              { label: 'Monthly', value: 'month', disabled: yearlyPro },
-              { label: 'Yearly (save ~20%)', value: 'year' },
+              { label: t('billing.monthly'), value: 'month', disabled: yearlyPro },
+              { label: t('billing.yearly'), value: 'year' },
             ]}
           />
         </div>
-
-        <Row gutter={[16, 16]}>
-          {planCatalog.map(plan => {
-            const price = formatPlanPrice(plan, billingInterval);
-            const isCurrent = !!subscription && plan.code === currentPlanCode;
-            const isRequested = plan.code === requestedPlan;
-            return (
-              <Col xs={24} md={8} key={plan.code}>
-                <Card
-                  className="portal-card"
-                  style={{ height: '100%', borderColor: isCurrent || isRequested ? 'var(--portal-primary)' : undefined }}
-                  styles={{ body: { display: 'flex', flexDirection: 'column', gap: 12, height: '100%' } }}
-                >
-                  <Space align="center" wrap>
-                    <Title level={4} style={{ margin: 0 }}>{plan.name}</Title>
-                    {isCurrent && <Tag color="purple">Current</Tag>}
-                  </Space>
-                  <Text type="secondary">{plan.tagline}</Text>
-                  <div>
-                    <span className="portal-tabular-nums" style={{ fontSize: 32, fontWeight: 600 }}>{price.amount}</span>
-                    <Text type="secondary">{price.suffix}</Text>
-                  </div>
-                  <ul style={{ paddingInlineStart: 18, margin: 0, flex: 1 }}>
-                    <li>{plan.seatsLabel}</li>
-                    <li>{plan.aiCreditsMonthly.toLocaleString()} AI credits / month</li>
-                    <li>{plan.storageLabel}</li>
-                    {plan.highlights.map(item => <li key={item}>{item}</li>)}
-                  </ul>
-                  {subscription && renderPlanAction(plan.code)}
-                </Card>
-              </Col>
-            );
-          })}
-        </Row>
-      </Space>
+        <div className="portal-billing-plans">{planCatalog.map(renderPlan)}</div>
+      </div>
     </div>
   );
 };

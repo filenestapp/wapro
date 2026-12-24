@@ -1108,3 +1108,118 @@ button.portal-record__title:hover {
     font-weight: 600;
   }
 }
+
+.portal-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.portal-stack .ant-alert-action {
+  margin-inline-start: 16px;
+}
+
+.portal-billing-summary {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+  gap: 24px 40px;
+}
+
+.portal-billing-summary__plan {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+
+.portal-billing-summary__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+}
+
+.portal-billing-seats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-billing-seats ~ .portal-record__meta {
+  margin: 12px 0 0;
+}
+
+.portal-billing-seats ~ .ant-alert,
+.portal-billing-seats ~ .portal-record__meta + .ant-btn {
+  margin-top: 12px;
+}
+
+.portal-billing-plans__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.portal-billing-plans__header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.portal-billing-plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.portal-billing-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+
+.portal-billing-plan--chosen {
+  border-color: var(--portal-primary);
+}
+
+.portal-billing-plan h3,
+.portal-billing-plan p {
+  margin: 0;
+}
+
+.portal-billing-plan h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.portal-billing-plan .portal-billing-plan__price {
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-billing-plan ul {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+@media (max-width: 767px) {
+  .portal-billing-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
