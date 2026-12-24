@@ -164,3 +164,18 @@ func TestUncountedSeatsAreNotGivenThePlan(t *testing.T) {
 		t.Fatal(snapshot, err)
 	}
 }
+
+func TestUnverifiedWorkspaceHasNoSeatOverTheLimit(t *testing.T) {
+	ctx := context.Background()
+	first := seatUser(1, "6580000001@c.us", "owner", "", "active")
+	last := seatUser(2, "6580000002@c.us", "user", "", "active")
+	auth, billing, _ := seatFixture(t, 1, first, last)
+	billing = WithVerifiedEmailEntitlements(billing, auth)
+	for _, required := range []bool{false, true} {
+		auth.SetRequireVerifiedEmail(required)
+		got, err := billing.GetUserSubscriptionSnapshot(ctx, last)
+		if err != nil || got.EffectivePlanCode != PlanCodeFree || got.SeatOverLimit == required || got.EmailVerificationRequired != required {
+			t.Fatalf("verification required %t: %+v %v", required, got, err)
+		}
+	}
+}

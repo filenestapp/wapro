@@ -128,6 +128,9 @@ const SeatManagement: React.FC = () => {
     loadRoles();
   };
 
+  const loadRolesRef = useRef(loadRoles);
+  loadRolesRef.current = loadRoles;
+
   const errorText = (error: unknown): string => {
     if (!(error instanceof ApiError)) return t('seats.failed');
     if (error.code === 'RESEND_COOLDOWN') {
@@ -149,6 +152,8 @@ const SeatManagement: React.FC = () => {
       return true;
     } catch (error) {
       message.error(errorText(error));
+      // The role may have been deleted meanwhile.
+      loadRolesRef.current();
       return false;
     } finally {
       busyRef.current = false;
@@ -219,7 +224,12 @@ const SeatManagement: React.FC = () => {
   };
 
   const renderRole = ({ seat, invitation }: Row) => {
-    if (invitation) return roleName(invitation.whatsappRoleId);
+    if (invitation) {
+      const { whatsappRoleId } = invitation;
+      // A deleted role is replaced by the default one when the person joins.
+      const deleted = whatsappRoleId && roles && !roles.some(role => role.id === whatsappRoleId);
+      return roleName(deleted ? defaultRole : whatsappRoleId);
+    }
     if (seat.isOwner) return t('seats.role.owner');
     // The role of an invitation, also an expired one that can be sent again, replaces the one here.
     const invited = list?.invitations.some(item => item.seatId === seat.id);

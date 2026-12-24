@@ -119,7 +119,11 @@ func (s *AuthService) sendSeatInvitation(ctx context.Context, issue repositories
 		return nil, err
 	}
 	issue.ValidFor = seatInvitationTTL
-	issue.Limit = s.SeatPolicy(ctx, issue.TenantID).Limit
+	policy, err := s.readSeatPolicy(ctx, issue.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	issue.Limit = policy.Limit
 	var stored *models.SeatInvitation
 	err = s.emailCodes.sendInvitation(ctx, func(ctx context.Context, digest string) (time.Time, error) {
 		issue.TokenDigest = digest
@@ -175,21 +179,22 @@ func (s *EmailCodeService) sendInvitation(ctx context.Context, store func(contex
 }
 
 // webAddress finds what a mail program can turn into a link.
-var webAddress = regexp.MustCompile(`(?i)://|www\.|[\p{L}\p{N}]\.\p{L}{2}`)
+var webAddress = regexp.MustCompile(`(?i)://|www\.|[\p{L}\p{M}\p{N}][.。．｡][\p{L}\p{M}]{2}`)
 
 // invitationWorkspaceName is the workspace name for an email, which a customer chose: one line of
-// visible characters, not long enough for another message, or empty when it contains a web address.
+// visible characters, not long enough for another message, or empty when it contains a web address
+// or no letter or digit.
 func invitationWorkspaceName(name string) string {
 	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r) || unicode.IsControl(r):
 			return ' '
-		case unicode.Is(unicode.Cf, r):
+		case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1
 		}
 		return r
 	}, name)), " ")
-	if webAddress.MatchString(name) {
+	if webAddress.MatchString(name) || !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 		return ""
 	}
 	if runes := []rune(name); len(runes) > 80 {
@@ -274,12 +279,16 @@ func (s *AuthService) AcceptSeatInvitation(ctx context.Context, req AcceptSeatIn
 	if err != nil {
 		return nil, err
 	}
+	policy, err := s.readSeatPolicy(ctx, invitation.TenantID)
+	if err != nil {
+		return nil, err
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
 	return info, s.identityRepo.AcceptSeatInvitation(ctx, repositories.SeatInvitationAccept{
 		TokenDigest: digest, DisplayName: name, PasswordHash: string(hash), Locale: locale,
-		ExternalID: "acct:" + uuid.NewString(), Limit: s.SeatPolicy(ctx, invitation.TenantID).Limit,
+		ExternalID: "acct:" + uuid.NewString(), Limit: policy.Limit,
 	})
 }
