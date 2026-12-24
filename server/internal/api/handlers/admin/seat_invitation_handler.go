@@ -42,10 +42,32 @@ func newSeatInvitationResponse(row *models.SeatInvitation) seatInvitationRespons
 	}
 }
 
+func newSeatInvitationResponses(rows []models.SeatInvitation) []seatInvitationResponse {
+	list := make([]seatInvitationResponse, 0, len(rows))
+	for i := range rows {
+		list = append(list, newSeatInvitationResponse(&rows[i]))
+	}
+	return list
+}
+
 type seatInviteRequest struct {
 	Email          string         `json:"email" binding:"required"`
 	WhatsAppRoleID optionalRoleID `json:"whatsappRoleId"`
 	Locale         string         `json:"locale"`
+}
+
+// ListSeatInvitations lists only the invitations, which every plan can view and withdraw.
+func (h *AdminUsersHandler) ListSeatInvitations(c *gin.Context) {
+	tenantID, ok := requireScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	invitations, err := h.invitations.SeatInvitations(c.Request.Context(), tenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	response.Success(c, newSeatInvitationResponses(invitations))
 }
 
 // InviteToSeat sends an invitation to a new seat.

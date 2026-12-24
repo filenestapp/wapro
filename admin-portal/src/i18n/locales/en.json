@@ -383,6 +383,8 @@
   "seats.withdraw.help": "The link in the email stops working.",
   "seats.withdraw.handover": "The link in the email stops working. The seat stays inactive until you activate it.",
   "seats.withdrawn": "Invitation withdrawn",
+  "seats.open": "Open invitations",
+  "seats.open.loadFailed": "Could not load the open invitations.",
   "seats.empty": "No members yet",
   "seats.loadFailed": "Could not load the seats.",
   "seats.rolesFailed": "Could not load the roles, so only their numbers are shown.",

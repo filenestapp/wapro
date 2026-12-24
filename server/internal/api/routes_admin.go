@@ -117,6 +117,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			seats := protected.Group("/seats")
 			{
 				seats.GET("", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:list"), adminUser.ListSeats)
+				seats.GET("/invitations", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:list"), adminUser.ListSeatInvitations)
 				seats.POST("/invitations", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.InviteToSeat)
 				seats.POST("/invitations/:id/resend", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.ResendSeatInvitation)
 				seats.DELETE("/invitations/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.WithdrawSeatInvitation)

@@ -9,6 +9,7 @@ import { useFormat, useT } from '../i18n/useT';
 import { useErrorText } from '../i18n/errorText';
 import { localeName, localeOptions } from '../config/locales';
 import PageHeader from '../components/portal/PageHeader';
+import OpenInvitations from '../components/OpenInvitations';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import InspectorDrawer from '../components/portal/InspectorDrawer';
@@ -19,6 +20,7 @@ import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
 import TenantSelect from '../components/portal/TenantSelect';
 import { useRecordList } from '../components/portal/useRecordList';
+import { showsOpenInvitations } from '../config/planAccess';
 import { roleField } from '../utils/roleField';
 
 interface WhatsAppRole {
@@ -82,7 +84,7 @@ const isPermissionJson = (value: string) => {
 };
 
 const WhatsAppUserManagement: React.FC = () => {
-  const { user: admin, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
+  const { user: admin, isSuperAdmin, tenantScopeId, hasPermission, roleAllows, teamPortal } = useAuth();
   const t = useT();
   const errorText = useErrorText();
   const format = useFormat();
@@ -133,8 +135,7 @@ const WhatsAppUserManagement: React.FC = () => {
   const edited = editing !== null && editing !== 'new' ? editing : null;
   const editingOwner = isAccountOwner(edited);
   const formTenant = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
-  // Without the right to see roles the form has no role field.
-  const formRoles = canListRoles && formTenant ? rolesByTenant[formTenant] : undefined;
+  const formRoles = formTenant ? rolesByTenant[formTenant] : undefined;
   const moved = edited !== null && isSuperAdmin && formTenant !== edited.tenantId;
 
   useEffect(() => {
@@ -203,7 +204,7 @@ const WhatsAppUserManagement: React.FC = () => {
       permissions: values.permissions?.trim() || '',
       profileImage: values.profileImage || '',
     };
-    const role = roleField(formRoles, values.whatsappRoleId);
+    const role = roleField(canListRoles, formRoles, values.whatsappRoleId);
     const number = values.number?.trim() || '';
     try {
       if (editing === 'new') {
@@ -317,6 +318,9 @@ const WhatsAppUserManagement: React.FC = () => {
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('users.create')}</Button>
         )}
       />
+      {showsOpenInvitations(teamPortal, roleAllows('seats:list')) && (
+        <OpenInvitations canWithdraw={roleAllows('seats:manage')} users={list.rows} nameOf={nameOf} />
+      )}
       <FilterToolbar
         controls={(
           <>

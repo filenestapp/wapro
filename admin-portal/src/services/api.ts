@@ -1326,6 +1326,11 @@ class ApiService {
     return this.request<SeatList>({ method: 'GET', url: '/admin/seats', params: { tenantId } });
   }
 
+  /** Every plan can read and withdraw invitations. */
+  async getSeatInvitations() {
+    return this.request<SeatInvitation[]>({ method: 'GET', url: '/admin/seats/invitations' });
+  }
+
   async updateSeat(id: number, data: { whatsappRoleId?: number | null; status?: Seat['status'] }) {
     return this.request<Seat>({ method: 'PATCH', url: `/admin/seats/${id}`, data });
   }

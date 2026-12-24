@@ -41,6 +41,8 @@ interface AuthContextType {
   tenantScopeId?: number;
   // The role of the user and the plan of the workspace both have to allow it.
   hasPermission: (permission: string) => boolean;
+  // Only the role, for the few parts of a gated page that every plan can use.
+  roleAllows: (permission: string) => boolean;
   // null until the plan of the workspace is known.
   teamPortal: boolean | null;
   planReadFailed: boolean;
@@ -182,12 +184,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const { teamPortal, planReadFailed, updatePlan } = useTeamPortal(user?.id, Boolean(user?.isSuperAdmin));
 
-  const hasPermission = (permission: string) => {
+  const roleAllows = (permission: string) => {
     if (!user) return false;
-    if (user.isSuperAdmin) return true;
-    if (!planAllows(permission, teamPortal === true)) return false;
-    return permissions.some((granted) => permissionMatches(granted, permission));
+    return user.isSuperAdmin || permissions.some((granted) => permissionMatches(granted, permission));
   };
+
+  const hasPermission = (permission: string) =>
+    roleAllows(permission) && (Boolean(user?.isSuperAdmin) || planAllows(permission, teamPortal === true));
 
   const value: AuthContextType = {
     user,
@@ -203,6 +206,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     isSuperAdmin: !!user?.isSuperAdmin,
     tenantScopeId: user?.tenantId,
     hasPermission,
+    roleAllows,
     teamPortal,
     planReadFailed,
     updatePlan,

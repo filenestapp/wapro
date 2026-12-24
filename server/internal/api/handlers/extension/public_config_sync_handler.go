@@ -1,7 +1,9 @@
 package extension
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"strings"
 	"time"
@@ -13,16 +15,19 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
 type PublicConfigSyncHandler struct {
-	db *gorm.DB
+	db      *gorm.DB
+	billing services.BillingService
 	AbstractHandler
 }
 
-func NewPublicConfigSyncHandler(db *gorm.DB, translator *i18n.Manager) *PublicConfigSyncHandler {
+func NewPublicConfigSyncHandler(db *gorm.DB, billing services.BillingService, translator *i18n.Manager) *PublicConfigSyncHandler {
 	return &PublicConfigSyncHandler{
 		db:              db,
+		billing:         billing,
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
 }
@@ -43,9 +48,15 @@ func (h *PublicConfigSyncHandler) PullByUser(c *gin.Context) {
 		return
 	}
 
+	tenantIDs, err := h.sharedConfigTenantIDs(c.Request.Context(), user)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+
 	var config models.TenantPublicConfig
-	err := h.db.WithContext(c.Request.Context()).
-		Where("tenant_id IN ? AND enabled = ?", tenantPublicConfigLookupTenantIDs(user.TenantID), true).
+	err = h.db.WithContext(c.Request.Context()).
+		Where("tenant_id IN ? AND enabled = ?", tenantIDs, true).
 		Order("CASE WHEN tenant_id = 0 THEN 1 ELSE 0 END ASC").
 		First(&config).Error
 	if err != nil {
@@ -72,6 +83,22 @@ func (h *PublicConfigSyncHandler) PullByUser(c *gin.Context) {
 		Plugins:          rawOrEmptyArray(config.Plugins),
 		UpdatedAt:        &updatedAt,
 	})
+}
+
+// sharedConfigTenantIDs leaves out the workspace's own shared content while its plan does not
+// include team_portal, also for a seat over the limit (contract §4.2 and §5). The global settings
+// are for everyone.
+func (h *PublicConfigSyncHandler) sharedConfigTenantIDs(ctx context.Context, user *models.User) ([]uint, error) {
+	if h.billing != nil && user.TenantID != 0 {
+		err := h.billing.CheckUserFeature(ctx, user, "team_portal")
+		if errors.Is(err, services.ErrUpgradeRequired) {
+			return tenantPublicConfigLookupTenantIDs(0), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return tenantPublicConfigLookupTenantIDs(user.TenantID), nil
 }
 
 func tenantPublicConfigLookupTenantIDs(tenantID uint) []uint {

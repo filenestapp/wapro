@@ -20,10 +20,11 @@ func adminVerifiedEmailExempt(base string) []string {
 }
 
 // adminTeamPortalExempt lists what every plan can use in the portal: the account, billing, the
-// existing WhatsApp users, and removing administrators, sessions and API keys. Creating any of
-// them stays gated.
+// existing WhatsApp users, and removing administrators, sessions, API keys and seat invitations.
+// Creating any of them stays gated.
 func adminTeamPortalExempt(base string) []string {
-	routes := append(adminVerifiedEmailExempt(base), base+"/billing/*", "PUT "+base+"/users/:id")
+	routes := append(adminVerifiedEmailExempt(base), base+"/billing/*", "PUT "+base+"/users/:id",
+		"GET "+base+"/seats/invitations", "DELETE "+base+"/seats/invitations/:id")
 	for _, list := range []string{"/users", "/admin-users", "/sessions", "/api-keys"} {
 		routes = append(routes, "GET "+base+list, "GET "+base+list+"/:id", "DELETE "+base+list+"/:id")
 	}
