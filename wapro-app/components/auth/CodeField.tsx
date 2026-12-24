@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { apiClient } from '@/lib/api';
-import { authErrorMsg, waitMsg, type Msg } from '@/lib/authErrors';
+import { authErrorCode, authErrorMsg, waitMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
 import { TextField, isValidEmail, linkButtonClass, apiLocale } from './ui';
 
@@ -11,10 +11,43 @@ import { TextField, isValidEmail, linkButtonClass, apiLocale } from './ui';
 // per address across both purposes).
 const cooldownUntil = new Map<string, number>();
 const addressKey = (email: string) => email.trim().toLowerCase();
+type Purpose = 'register' | 'reset_password';
+// When the latest code of an address stops working, per purpose.
+const sentCodes = new Map<string, number>();
+const codeKey = (email: string, purpose: Purpose) => `${purpose}:${addressKey(email)}`;
+
+/** Emails a code and remembers how long it works and when the next one can be requested. */
+async function sendCode(email: string, purpose: Purpose, locale: string): Promise<number> {
+  try {
+    const result = await apiClient.sendEmailCode(email.trim(), purpose, locale);
+    cooldownUntil.set(addressKey(email), Date.now() + (result.resendAfterSeconds || 60) * 1000);
+    const lifetime = (result.expiresInSeconds || 600) * 1000;
+    sentCodes.set(codeKey(email, purpose), Date.now() + lifetime);
+    return lifetime;
+  } catch (err) {
+    const retry = (err as { retryAfterSeconds?: number })?.retryAfterSeconds;
+    if (retry) cooldownUntil.set(addressKey(email), Date.now() + retry * 1000);
+    throw err;
+  }
+}
+
+/**
+ * Makes sure that the address has a sign-up code. While the next code has to wait, a code sent
+ * from this page still works, so going back and forth sends no second email.
+ */
+export async function requestSignUpCode(email: string, locale: string): Promise<void> {
+  const works = () => (sentCodes.get(codeKey(email, 'register')) || 0) > Date.now();
+  if (works() && (cooldownUntil.get(addressKey(email)) || 0) > Date.now()) return;
+  try {
+    await sendCode(email, 'register', locale);
+  } catch (err) {
+    if (authErrorCode(err) !== 'RESEND_COOLDOWN' || !works()) throw err;
+  }
+}
 
 interface CodeFieldProps {
   email: string;
-  purpose: 'register' | 'reset_password';
+  purpose: Purpose;
   value: string;
   onChange: (value: string) => void;
   error?: string;
@@ -32,7 +65,6 @@ interface CodeFieldProps {
 export default function CodeField({ email, purpose, value, onChange, error, disabled, onError, onInvalidEmail, onSent, onSendingChange }: CodeFieldProps) {
   const { t, i18n } = useI18n();
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<{ address: string; expiresAt: number } | null>(null);
   const [announcement, setAnnouncement] = useState<{ address: string; msg: Msg } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // The address in the field now; a reply for another address is not shown.
@@ -49,7 +81,8 @@ export default function CodeField({ email, purpose, value, onChange, error, disa
 
   const until = cooldownUntil.get(addressKey(email)) || 0;
   const remaining = Math.max(0, Math.ceil((until - now) / 1000));
-  const sentHere = sent !== null && sent.address === addressKey(email) && sent.expiresAt > now;
+  const expiresAt = sentCodes.get(codeKey(email, purpose)) || 0;
+  const sentHere = expiresAt > now;
 
   // Tick while a cooldown or a sent code is running.
   useEffect(() => {
@@ -82,17 +115,12 @@ export default function CodeField({ email, purpose, value, onChange, error, disa
     onSendingChange?.(true);
     onError(null);
     try {
-      const result = await apiClient.sendEmailCode(address, purpose, apiLocale(i18n.language));
-      cooldownUntil.set(addressKey(address), Date.now() + (result.resendAfterSeconds || 60) * 1000);
+      const lifetime = await sendCode(address, purpose, apiLocale(i18n.language));
       if (!isCurrent()) return;
-      const lifetime = (result.expiresInSeconds || 600) * 1000;
-      setSent({ address: addressKey(address), expiresAt: Date.now() + lifetime });
       onChange('');
       onSent?.();
       setAnnouncement({ address: addressKey(address), msg: { key: 'auth.codeSentTo', vars: { email: address, minutes: Math.round(lifetime / 60000) } } });
     } catch (err) {
-      const retry = (err as { retryAfterSeconds?: number })?.retryAfterSeconds;
-      if (retry) cooldownUntil.set(addressKey(address), Date.now() + retry * 1000);
       if (isCurrent()) onError(authErrorMsg(err, 'code'));
     } finally {
       if (mounted.current) {
@@ -126,8 +154,8 @@ export default function CodeField({ email, purpose, value, onChange, error, disa
         onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
         error={error}
         disabled={disabled}
-        hint={sentHere && sent
-          ? t('auth.codeSentTo', { email: email.trim(), minutes: Math.max(1, Math.ceil((sent.expiresAt - now) / 60000)) })
+        hint={sentHere
+          ? t('auth.codeSentTo', { email: email.trim(), minutes: Math.max(1, Math.ceil((expiresAt - now) / 60000)) })
           : t('auth.codeHint')}
       />
       <div className="mt-2 flex justify-end">

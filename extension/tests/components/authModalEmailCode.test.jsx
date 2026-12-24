@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import { authService } from '../../src/services/authService';
-import { billingService } from '../../src/services/billingService';
+import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { APIError } from '../../src/services/apiClient';
 import * as googleSignIn from '../../src/services/auth/googleSignIn';
@@ -34,48 +34,208 @@ describe('AuthModal email code, reset and Google', () => {
     localStorage.clear();
   });
 
-  it('registers with a code sent to the email', async () => {
-    const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue({ sent: true, expiresInSeconds: 600, resendAfterSeconds: 60 });
+  const sent = { sent: true, expiresInSeconds: 600, resendAfterSeconds: 60 };
+  const codeInput = () => screen.findByLabelText(/Enter the 6-digit code we sent to/);
+  // Fills in the first step of sign-up.
+  const signUp = async (email, detail = {}) => {
+    renderModal();
+    open({ mode: 'register', ...detail });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: email } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+  };
+  const submit = (name = 'Sign up and start the trial') => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('signs up with email and password, then with the emailed code', async () => {
+    const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
     const register = vi.spyOn(authService, 'register').mockResolvedValue({});
-    renderModal();
-    open({ mode: 'register' });
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    // A guest who came from "Upgrade to Pro" gets the trial, not a payment page.
+    await signUp(' ana@example.com ', { pendingUpgrade: { planCode: 'pro', interval: 'year' } });
+    expect(screen.queryByLabelText(/name/i)).not.toBeInTheDocument();
+    submit();
 
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: ' ana@example.com ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith({ email: 'ana@example.com', purpose: 'register', locale: 'en' }));
-    expect(await screen.findByRole('button', { name: /Resend in \d+s/ })).toBeDisabled();
-
-    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '123 456' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Workspace & Start Trial' }));
-    await waitFor(() => expect(register).toHaveBeenCalledWith(
-      expect.objectContaining({ email: 'ana@example.com', code: '123456', locale: 'en' }),
-      expect.objectContaining({ isCurrent: expect.any(Function) }),
-    ));
-  });
-
-  it('shows a wrong code on the code field', async () => {
-    vi.spyOn(authService, 'register').mockRejectedValue(new APIError('bad', 400, 'INVALID_CODE', null, false));
-    renderModal();
-    open({ mode: 'register' });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
-    fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '000000' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create Workspace & Start Trial' }));
-    const input = screen.getByLabelText('Verification code');
-    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
-    expect(document.getElementById(input.getAttribute('aria-describedby')).textContent).toBe('The verification code is incorrect.');
+    const input = await codeInput();
+    expect(send).toHaveBeenCalledWith({ email: 'ana@example.com', purpose: 'register', locale: 'en' });
     expect(input).toHaveFocus();
-    fireEvent.change(input, { target: { value: '111222' } });
-    expect(input).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByText(/sent to ana@example\.com/)).toBeInTheDocument();
+    expect(screen.getByText(/Resend in \d+s/)).toBeInTheDocument();
+    expect(register).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '123 456' } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledWith(
+      { email: 'ana@example.com', password: 'longpassword', code: '123456', locale: 'en' },
+      expect.objectContaining({ isCurrent: expect.any(Function) }),
+    );
+    expect(checkout).not.toHaveBeenCalled();
   });
 
-  it('focuses the email field when sending a code requires an address', () => {
+  it.each(['chosen in the form', 'chosen before'])('continues to the payment after a Business sign-up (%s)', async (origin) => {
+    vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
+    vi.spyOn(authService, 'register').mockResolvedValue({});
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    const external = vi.spyOn(billingService, 'openExternalUrl').mockImplementation(() => {});
+    const before = origin === 'chosen before';
+    await signUp(before ? 'biz1@example.com' : 'biz2@example.com', before ? { pendingUpgrade: { planCode: 'business', interval: 'year' } } : {});
+    if (!before) {
+      expect(screen.queryByRole('radiogroup', { name: 'Billing period' })).not.toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole('radio', { name: /^Pro/ }), { key: 'ArrowRight' });
+      expect(screen.getByRole('radio', { name: /^Business/ })).toHaveFocus();
+      fireEvent.click(screen.getByRole('radio', { name: /Yearly/ }));
+    }
+    expect(screen.getByText('$470/yr')).toBeInTheDocument();
+    submit('Sign up and pay');
+    fireEvent.change(await codeInput(), { target: { value: '123456' } });
+    await waitFor(() => expect(external).toHaveBeenCalledWith('https://example.test/checkout'));
+    expect(checkout).toHaveBeenCalledWith({ planCode: 'business', interval: 'year' });
+  });
+
+  it('does not open a payment page when a returning user signs in instead', async () => {
+    vi.spyOn(authService, 'login').mockResolvedValue({});
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    renderModal();
+    open({ mode: 'register' });
+    fireEvent.click(await screen.findByRole('radio', { name: /^Business/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Sign In' }));
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(checkout).not.toHaveBeenCalled();
+  });
+
+  const past = new Date(Date.now() - 86400000).toISOString();
+  const accounts = {
+    trial: { planCode: 'pro', status: 'trialing', trialEndsAt: new Date(Date.now() + 86400000).toISOString() },
+    'ended trial': { planCode: 'pro', status: 'trialing', trialEndsAt: past },
+    'expired trial': { planCode: 'pro', status: 'expired', trialEndsAt: past },
+    'canceled Pro': { planCode: 'pro', status: 'canceled', currentPeriodEnd: past },
+    'paid Pro': { planCode: 'pro', status: 'active' },
+    'late Pro': { planCode: 'pro', status: 'past_due' },
+    'unpaid Pro': { planCode: 'pro', status: 'unpaid' },
+    'incomplete Pro': { planCode: 'pro', status: 'incomplete' },
+    'paused Pro': { planCode: 'pro', status: 'paused' },
+    'paid Business': { planCode: 'business', status: 'active' },
+  };
+  it.each([
+    ['trial', 'pro', 'trial notice'], ['trial', 'business', 'payment'],
+    ['ended trial', 'pro', 'payment'], ['ended trial', 'business', 'payment'],
+    ['expired trial', 'pro', 'payment'], ['expired trial', 'business', 'payment'],
+    ['canceled Pro', 'pro', 'payment'], ['canceled Pro', 'business', 'payment'],
+    ['paid Pro', 'pro', 'notice'], ['paid Pro', 'business', 'notice'],
+    ['late Pro', 'pro', 'notice'], ['late Pro', 'business', 'notice'],
+    ['unpaid Pro', 'pro', 'notice'], ['unpaid Pro', 'business', 'notice'],
+    ['incomplete Pro', 'pro', 'payment'], ['incomplete Pro', 'business', 'payment'],
+    ['paused Pro', 'pro', 'payment'], ['paused Pro', 'business', 'payment'],
+    ['paid Business', 'pro', 'notice'], ['paid Business', 'business', 'notice'],
+  ])('Google from the sign-up form finds an account with a %s: choosing %s leads to %s', async (account, planCode, outcome) => {
+    vi.spyOn(googleSignIn, 'isGoogleSignInAvailable').mockReturnValue(true);
+    vi.spyOn(googleSignIn, 'requestGoogleCredential').mockResolvedValue({ kind: 'idToken', idToken: 'token' });
+    vi.spyOn(authService, 'googleSignIn').mockImplementation(async () => { cacheSubscriptionSnapshot(accounts[account]); return {}; });
+    vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://example.test/checkout');
+    vi.spyOn(billingService, 'openExternalUrl').mockImplementation(() => {});
+    const signedIn = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn);
+    renderModal();
+    open({ mode: 'register', pendingUpgrade: { planCode, interval: 'year' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    if (outcome === 'payment') {
+      await waitFor(() => expect(signedIn).toHaveBeenCalledTimes(1));
+      expect(checkout).toHaveBeenCalledWith({ planCode, interval: 'year' });
+    } else {
+      const text = outcome === 'trial notice' ? 'The Pro trial is still running, so'
+        : 'It is on ' + (account === 'paid Business' ? 'Business' : 'Pro') + ', so';
+      expect(await screen.findByText(new RegExp(text + ' no payment page was opened. The workspace owner'))).toBeVisible();
+      const [, done] = screen.getAllByRole('button', { name: 'Close' });
+      expect(done).toHaveFocus();
+      expect(checkout).not.toHaveBeenCalled();
+      expect(signedIn).not.toHaveBeenCalled();
+      if (planCode === 'pro') fireEvent.keyDown(window, { key: 'Escape' });
+      else fireEvent.click(done);
+      expect(signedIn).toHaveBeenCalledTimes(1);
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    window.removeEventListener('auth:dialog-signed-in', signedIn);
+  });
+
+  it('shows a wrong code on the code field and tries again with the next one', async () => {
+    vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
+    const register = vi.spyOn(authService, 'register').mockRejectedValue(new APIError('bad', 400, 'INVALID_CODE', null, false));
+    await signUp('wrong@example.com');
+    submit();
+    const input = await codeInput();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and finish sign-up' }));
+    expect(register).not.toHaveBeenCalled();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(input, { target: { value: '000000' } });
+    await waitFor(() => expect(document.getElementById(input.getAttribute('aria-describedby')).textContent).toBe('The verification code is incorrect.'));
+    await waitFor(() => expect(input).toHaveFocus());
+    fireEvent.change(input, { target: { value: '00000' } });
+    expect(input).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(input, { target: { value: '000001' } });
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(2));
+  });
+
+  it('changes the email without losing the password, and sends no second code to the same address', async () => {
+    const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
+    await signUp('first@example.com');
+    submit();
+    fireEvent.change(await codeInput(), { target: { value: '123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change email' }));
+    expect(screen.getByLabelText('Email')).toHaveValue('first@example.com');
+    expect(screen.getByLabelText('Password')).toHaveValue('longpassword');
+    submit();
+    expect(await codeInput()).toHaveValue('');
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Change email' }));
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'second@example.com' } });
+    submit();
+    await codeInput();
+    expect(send).toHaveBeenLastCalledWith({ email: 'second@example.com', purpose: 'register', locale: 'en' });
+    // The hint offers signing in. It never says whether the address has an account.
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(screen.getByLabelText('Email')).toHaveValue('second@example.com');
+    expect(screen.getByLabelText('Password')).toHaveValue('');
+  });
+
+  it('stays on the first step while no code can be sent', async () => {
+    const send = vi.spyOn(authService, 'sendEmailCode')
+      .mockRejectedValueOnce(new APIError('wait', 429, 'RESEND_COOLDOWN', { retryAfterSeconds: 1800 }, false))
+      .mockRejectedValueOnce(new APIError('down', 503, 'EMAIL_CODE_UNAVAILABLE', null, false));
+    await signUp('busy@example.com');
+    submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Please wait before requesting another code\. Resend in \d+:\d\d/);
+    submit();
+    expect(await screen.findByText(/Email verification is temporarily unavailable/)).toBeInTheDocument();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Password')).toHaveValue('longpassword');
+  });
+
+  it('checks the email and the password before sending a code', async () => {
+    const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue(sent);
+    renderModal();
+    open({ mode: 'register' });
+    submit();
+    const email = screen.getByLabelText('Email');
+    expect(email).toHaveFocus();
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(email, { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } });
+    submit();
+    expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('focuses the email field when a reset code requires an address', () => {
     const send = vi.spyOn(authService, 'sendEmailCode').mockResolvedValue({});
     renderModal();
-    open({ mode: 'register' });
+    open({ mode: 'login' });
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
-    const email = screen.getByLabelText('Work Email');
+    const email = screen.getByLabelText('Email');
     expect(email).toHaveFocus();
     expect(email).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Verification code')).not.toHaveAttribute('aria-invalid');
@@ -87,7 +247,7 @@ describe('AuthModal email code, reset and Google', () => {
     renderModal();
     open({ mode: 'login' });
     fireEvent.click(await screen.findByRole('button', { name: 'Forgot password?' }));
-    fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '654321' } });
     fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'newpassword1' } });
     fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'newpassword2' } });
@@ -148,7 +308,7 @@ describe('AuthModal email code, reset and Google', () => {
     vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
     renderModal();
     open({ mode: 'login' });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
     await waitFor(() => expect(options).toBeDefined());
@@ -183,7 +343,7 @@ describe('AuthModal email code, reset and Google', () => {
     try {
       renderModal();
       open({ mode: 'login', pendingUpgrade: { planCode: 'pro' } });
-      fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
       await waitFor(() => expect(finish).toBeDefined());
@@ -225,7 +385,7 @@ describe('AuthModal email code, reset and Google', () => {
     try {
       renderModal();
       open({ mode: 'login', pendingUpgrade: { planCode: 'pro' } });
-      fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
       await waitFor(() => expect(resolvePlan).toBeDefined());
@@ -236,9 +396,9 @@ describe('AuthModal email code, reset and Google', () => {
       if (action === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
       if (action !== 'reopen') expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       open({ mode: 'register' });
-      expect(await screen.findByLabelText('Verification code')).toBeInTheDocument();
+      expect(await screen.findByRole('radiogroup', { name: 'Plan' })).toBeInTheDocument();
       await act(async () => resolvePlan(null));
-      expect(screen.getByLabelText('Verification code')).toBeInTheDocument();
+      expect(screen.getByRole('radiogroup', { name: 'Plan' })).toBeInTheDocument();
       expect(checkout).not.toHaveBeenCalled();
       expect(signedIn).not.toHaveBeenCalled();
     } finally {
@@ -250,7 +410,7 @@ describe('AuthModal email code, reset and Google', () => {
     const login = vi.spyOn(authService, 'login').mockResolvedValue({});
     renderModal();
     open({ mode: 'login' });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
     expect(screen.getByLabelText('Password')).toHaveFocus();
     expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
@@ -259,11 +419,12 @@ describe('AuthModal email code, reset and Google', () => {
 
   it('clears the code when the email changes and the password on close', async () => {
     renderModal();
-    open({ mode: 'register' });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    open({ mode: 'login' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Forgot password?' }));
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '123456' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
-    fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'bob@example.com' } });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'longpassword' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'bob@example.com' } });
     expect(screen.getByLabelText('Verification code')).toHaveValue('');
     fireEvent.keyDown(window, { key: 'Escape' });
     open({ mode: 'register' });
@@ -315,7 +476,7 @@ describe('AuthModal email code, reset and Google', () => {
     window.addEventListener('auth:dialog-signed-in', completed);
     renderModal();
     open({ mode: 'login' });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), { timeout: 4000 });

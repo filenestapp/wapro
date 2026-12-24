@@ -59,7 +59,7 @@ describe('AuthModal Google entry (desktop availability & Chrome single-flight)',
 
     // Before host replies: Google button is hidden, email sign-in is already usable.
     expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument();
-    const emailInput = screen.getByLabelText('Work Email');
+    const emailInput = screen.getByLabelText('Email');
     expect(emailInput).toBeEnabled();
     fireEvent.change(emailInput, { target: { value: 'ana@example.com' } });
     expect(emailInput).toHaveValue('ana@example.com');
@@ -93,7 +93,7 @@ describe('AuthModal Google entry (desktop availability & Chrome single-flight)',
     open({ mode: 'login' });
 
     expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
     await waitFor(() => expect(login).toHaveBeenCalledTimes(1));
@@ -114,7 +114,7 @@ describe('AuthModal Google entry (desktop availability & Chrome single-flight)',
     open({ mode: 'login' });
 
     expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Work Email')).toBeEnabled();
+    expect(screen.getByLabelText('Email')).toBeEnabled();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(googleSignIn.DESKTOP_AVAILABILITY_TIMEOUT_MS);

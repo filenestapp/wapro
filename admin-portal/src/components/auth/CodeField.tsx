@@ -11,9 +11,11 @@ interface CodeFieldProps {
   email: string | undefined;
   validateEmail: () => Promise<string | undefined>;
   onError: (message: string | null) => void;
+  /** Shown under the field. */
+  hint?: React.ReactNode;
 }
 
-type CodeInputProps = Omit<CodeFieldProps, 'onError'> & {
+type CodeInputProps = Omit<CodeFieldProps, 'onError' | 'hint'> & {
   onSendError: (message: string | null) => void;
   // Injected by Form.Item: value, onChange, id and the aria-* attributes for its help text.
   value?: string;
@@ -42,10 +44,10 @@ const CodeInput: React.FC<CodeInputProps> = ({ purpose, locale, email, validateE
 // The 6-digit code input with its "Send code" button. The Form.Item owns the field, so the label,
 // the input and the error text are linked (htmlFor, id, aria-describedby). The input's id is
 // "<form name>_code".
-const CodeField: React.FC<CodeFieldProps> = ({ onError, ...props }) => {
+const CodeField: React.FC<CodeFieldProps> = ({ onError, hint, ...props }) => {
   const intl = useIntl();
   return (
-    <Form.Item name="code" label={intl.formatMessage({ id: 'auth.code.label', defaultMessage: 'Verification code' })} rules={codeRules(intl)}>
+    <Form.Item name="code" label={intl.formatMessage({ id: 'auth.code.label', defaultMessage: 'Verification code' })} rules={codeRules(intl)} extra={hint}>
       <CodeInput {...props} onSendError={onError} />
     </Form.Item>
   );

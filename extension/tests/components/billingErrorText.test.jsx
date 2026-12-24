@@ -90,7 +90,7 @@ describe('UpgradeModal checkout and billing portal errors', () => {
   const signInThroughAuthModal = async () => {
     const authDialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
     fireEvent.click(within(authDialog).getByRole('radio', { name: 'Sign In' }));
-    fireEvent.change(within(authDialog).getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(within(authDialog).getByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(within(authDialog).getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
   };

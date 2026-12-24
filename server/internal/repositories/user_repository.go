@@ -125,7 +125,8 @@ type WhatsAppProfileUpdate struct {
 // fields from an earlier read into the current account.
 func (p WhatsAppProfileUpdate) ApplyTo(u *models.User) []string {
 	var columns []string
-	if p.DisplayName != nil {
+	// An account owner has a chosen name. A WhatsApp profile only fills in a missing one.
+	if p.DisplayName != nil && (u.DisplayName == "" || !models.IsAccountOwner(u)) {
 		u.DisplayName = *p.DisplayName
 		columns = append(columns, "display_name")
 	}

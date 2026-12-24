@@ -174,10 +174,10 @@ func adminOpenAPISchemas() gin.H {
 			"properties": gin.H{
 				"email":         gin.H{"type": "string", "format": "email", "description": "Owner email address.", "example": "owner@example.com"},
 				"password":      gin.H{"type": "string", "format": "password", "description": "Account password (at least 8 characters).", "example": "StrongPassword123!"},
-				"displayName":   gin.H{"type": "string", "description": "Display name for the owner account.", "example": "Alex Chen"},
-				"workspaceName": gin.H{"type": "string", "description": "Workspace name.", "example": "Acme Sales"},
+				"displayName":   gin.H{"type": "string", "description": "Display name for the owner account. Defaults to the part of the email address before the @.", "example": "Alex Chen"},
+				"workspaceName": gin.H{"type": "string", "description": "Workspace name. Defaults to a name in the language of `locale`, such as \"Alex Chen's Workspace\".", "example": "Acme Sales"},
 				"locale":        gin.H{"type": "string", "description": "Preferred UI locale.", "example": "en"},
-				"code":          gin.H{"type": "string", "description": "6-digit `register` code from POST /api/auth/email/send-code. Required when the server runs with AUTH_EMAIL_CODE_REQUIRED=true; code errors use a string `code` such as INVALID_CODE.", "example": "123456"},
+				"code":          gin.H{"type": "string", "description": "6-digit `register` code from POST /api/auth/email/send-code. Required unless the server runs with AUTH_EMAIL_CODE_REQUIRED=false; code errors use a string `code` such as INVALID_CODE.", "example": "123456"},
 			},
 		},
 		"BillingSubscription": gin.H{

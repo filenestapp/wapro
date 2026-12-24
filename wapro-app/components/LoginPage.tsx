@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import BrandMark from '@/components/BrandMark';
-import { apiClient, WhatsAppNotConnectedError, type AccountAuthResult } from '@/lib/api';
+import { apiClient, hasPaidPlan, WhatsAppNotConnectedError, type AccountAuthResult } from '@/lib/api';
 import { authErrorCode, authErrorMsg, type Msg } from '@/lib/authErrors';
 import { useI18n } from '@/components/I18nProvider';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import GoogleButton, { emailFromIdToken } from '@/components/auth/GoogleButton';
-import { EmailSignInForm, GoogleEmailCodeForm, RegisterForm, ResetPasswordForm, type Attempts } from '@/components/auth/AccountForms';
+import { EmailSignInForm, GoogleEmailCodeForm, RegisterForm, ResetPasswordForm, type Attempts, type SignUpPlan } from '@/components/auth/AccountForms';
 import PhoneOtpSignIn from '@/components/auth/PhoneOtpSignIn';
-import { ErrorBox, apiLocale, linkButtonClass } from '@/components/auth/ui';
+import { ErrorBox, NoticeBox, PrimaryButton, apiLocale, linkButtonClass } from '@/components/auth/ui';
 
 type Mode = 'login' | 'register' | 'reset' | 'googleCode' | 'phone';
 
@@ -25,10 +25,19 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [notice, setNotice] = useState<Msg | null>(null);
   const [error, setError] = useState<Msg | null>(null);
+  // Why no payment page opened although Business was chosen.
+  const [unpaid, setUnpaid] = useState<{ message: Msg; failed: boolean } | null>(null);
+  // Signed in: the user reads `unpaid` before the chats open.
+  const [signedIn, setSignedIn] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
   const [pendingGoogle, setPendingGoogle] = useState<{ idToken: string; email: string } | null>(null);
+  const [plan, setPlan] = useState<SignUpPlan>({ code: 'pro', interval: 'month' });
+  // The second step of sign-up is shown.
+  const [verifying, setVerifying] = useState(false);
+  // The running sign-in came from the sign-up form, so its plan applies.
+  const signingUp = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const switched = useRef(false);
   // One sign-in at a time across Google, the email forms and the WhatsApp code: each start (and
@@ -55,7 +64,7 @@ export default function LoginPage() {
     if (!switched.current) return;
     switched.current = false;
     headingRef.current?.focus();
-  }, [mode]);
+  }, [mode, signedIn]);
 
   const switchMode = (next: Mode, nextEmail?: string) => {
     attempt.current += 1;
@@ -64,18 +73,56 @@ export default function LoginPage() {
     setFormBusy(false);
     setError(null);
     setNotice(null);
+    setUnpaid(null);
     if (nextEmail !== undefined) setEmail(nextEmail);
-    if (next !== 'googleCode') setPendingGoogle(null);
+    if (next !== 'googleCode') {
+      setPendingGoogle(null);
+      signingUp.current = next === 'register';
+    }
+    setVerifying(false);
     setMode(next);
   };
+
+  // Back from the Stripe page: the browser may restore this page as it was, with sign-in finished.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
 
   // Ends every attempt when the page goes away (a late result must not sign in).
   useEffect(() => () => {
     attempt.current += 1;
   }, []);
 
-  const handleSignedIn = (result: AccountAuthResult) => {
+  const handleSignedIn = async (result: AccountAuthResult) => {
     if (committed.current) return;
+    let why: typeof unpaid = null;
+    const wantsBusiness = signingUp.current && plan.code === 'business';
+    if (wantsBusiness && hasPaidPlan(result.subscription)) {
+      // Google signed in to an account that already pays.
+      const name = result.subscription!.planCode === 'business' ? 'Business' : 'Pro';
+      why = { message: { key: 'auth.existingPlan', vars: { plan: name } }, failed: false };
+    } else if (wantsBusiness && !result.subscription) {
+      // The server could not read the plan, so the account may already pay.
+      why = { message: { key: 'auth.error.checkoutFailed' }, failed: true };
+    } else if (wantsBusiness) {
+      const mine = attempts.start();
+      setGoogleBusy(true);
+      try {
+        const url = await apiClient.createCheckout(result.token, plan);
+        if (!attempts.isCurrent(mine)) return;
+        committed.current = true;
+        window.location.assign(url);
+        return;
+      } catch {
+        if (!attempts.isCurrent(mine)) return;
+        why = { message: { key: 'auth.error.checkoutFailed' }, failed: true };
+        setGoogleBusy(false);
+      }
+    }
     try {
       apiClient.startAccountSession(result);
     } catch (err) {
@@ -83,6 +130,14 @@ export default function LoginPage() {
       switchMode('login', result?.user?.email || email);
       if (err instanceof WhatsAppNotConnectedError) setNotice({ key: 'auth.error.whatsappNotConnected' });
       else setError(authErrorMsg(err, 'login'));
+      setUnpaid(why);
+      return;
+    }
+    if (why) {
+      committed.current = true;
+      switched.current = true;
+      setUnpaid(why);
+      setSignedIn(true);
       return;
     }
     commit();
@@ -110,7 +165,7 @@ export default function LoginPage() {
     try {
       const result = await apiClient.loginWithGoogle({ idToken, locale });
       if (mine !== attempt.current) return;
-      handleSignedIn(result);
+      await handleSignedIn(result);
     } catch (err) {
       if (mine !== attempt.current) return;
       if (authErrorCode(err) === 'GOOGLE_EMAIL_CODE_REQUIRED') {
@@ -129,12 +184,21 @@ export default function LoginPage() {
 
   const titles: Record<Mode, { title: string; subtitle: string }> = {
     login: { title: t('login.welcome'), subtitle: t(googleAvailable ? 'auth.signInSubtitle' : 'auth.signInSubtitleEmail') },
-    register: { title: t('auth.registerTitle'), subtitle: t('auth.registerSubtitle') },
+    register: verifying
+      ? { title: t('auth.googleVerifyTitle'), subtitle: '' }
+      : { title: t('auth.registerTitle'), subtitle: t('auth.registerSubtitle') },
     reset: { title: t('auth.resetTitle'), subtitle: t('auth.resetSubtitle') },
     googleCode: { title: t('auth.googleVerifyTitle'), subtitle: '' },
     phone: { title: '', subtitle: '' },
   };
-  const showGoogle = mode === 'login' || mode === 'register';
+  const unpaidBox = unpaid && (
+    <div className="mb-4">
+      {unpaid.failed
+        ? <ErrorBox>{t(unpaid.message.key, unpaid.message.vars)}</ErrorBox>
+        : <NoticeBox>{t(unpaid.message.key, unpaid.message.vars)}</NoticeBox>}
+    </div>
+  );
+  const showGoogle = mode === 'login' || (mode === 'register' && !verifying);
 
   return (
     <div className="min-h-screen flex flex-col bg-gradient-to-b from-[#F3F0FF] via-[#FAF9FF] to-[#FAF9FF] text-[#16132B]">
@@ -151,11 +215,17 @@ export default function LoginPage() {
 
         <div className="w-full max-w-md">
           <div className="bg-white rounded-2xl shadow-lg border border-[#E8E6F2] p-6 sm:p-8">
-            {mode === 'phone' ? (
+            {signedIn ? (
+              <>
+                <h2 ref={headingRef} tabIndex={-1} className="mb-4 text-xl font-semibold text-[#16132B] focus:outline-none">{t('auth.signedInTitle')}</h2>
+                {unpaidBox}
+                <PrimaryButton type="button" onClick={commit}>{t('auth.continue')}</PrimaryButton>
+              </>
+            ) : mode === 'phone' ? (
               <PhoneOtpSignIn attempts={attempts} onCommit={commitPhoneToken} onBack={() => switchMode('login')} />
             ) : (
               <>
-                <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-[#16132B] mb-1.5 focus:outline-none">{titles[mode].title}</h2>
+                <h2 ref={headingRef} tabIndex={-1} className={`text-xl font-semibold text-[#16132B] focus:outline-none ${titles[mode].subtitle ? 'mb-1.5' : 'mb-4'}`}>{titles[mode].title}</h2>
                 {titles[mode].subtitle && <p className="text-[#46435C] text-sm mb-6">{titles[mode].subtitle}</p>}
 
                 {showGoogle && (
@@ -178,6 +248,7 @@ export default function LoginPage() {
                     {googleBusy && <p className="text-sm text-center text-[#46435C]" role="status">{t('auth.signingIn')}</p>}
                   </div>
                 )}
+                {unpaidBox}
                 {error && <div className="mb-4"><ErrorBox>{t(error.key, error.vars)}</ErrorBox></div>}
 
                 {mode === 'login' && (
@@ -190,7 +261,15 @@ export default function LoginPage() {
                   />
                 )}
                 {mode === 'register' && (
-                  <RegisterForm attempts={attempts} initialEmail={email} onSignedIn={handleSignedIn} onSwitch={switchMode} />
+                  <RegisterForm
+                    attempts={attempts}
+                    initialEmail={email}
+                    plan={plan}
+                    onPlanChange={setPlan}
+                    onStep={setVerifying}
+                    onSignedIn={handleSignedIn}
+                    onSwitch={switchMode}
+                  />
                 )}
                 {mode === 'reset' && (
                   <ResetPasswordForm

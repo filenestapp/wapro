@@ -30,6 +30,7 @@ function readSession() {
     scope,
     tenantId: tenant?.id,
     workspace: tenant?.name,
+    name: user?.displayName,
     role: user?.role,
     // A bound seat may have its own email. Only fall back to an email-login
     // principal when the status endpoint cannot supply the workspace hint.
@@ -135,6 +136,8 @@ export function useAccountCenter() {
 
   return {
     session, effectivePlan, managePlan, open, offline, offlineAccess, reload, refresh,
+    rename: names => setSession(prev => (prev?.generation === session?.generation
+      ? { ...prev, workspace: names.workspaceName, name: names.displayName } : prev)),
     show: () => { setOpen(true); refresh(); },
     close: () => setOpen(false),
   };

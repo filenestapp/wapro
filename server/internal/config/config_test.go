@@ -11,6 +11,7 @@ func TestLoadLoggingBooleansAndValidateProduction(t *testing.T) {
 	t.Setenv("LOG_ENABLE_SQL", "false")
 	t.Setenv("ENVIRONMENT", "production")
 	t.Setenv("JWT_SECRET", "change-me")
+	t.Setenv("RESEND_API_KEY", "re_test_placeholder")
 
 	cfg := Load()
 	if !cfg.Logging.EnableDB {
@@ -32,10 +33,17 @@ func TestLoadLoggingBooleansAndValidateProduction(t *testing.T) {
 func TestValidateProductionRequiresResendWhenEmailCodeRequired(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "production")
 	t.Setenv("JWT_SECRET", "a-very-strong-production-jwt-secret-key")
-	t.Setenv("AUTH_EMAIL_CODE_REQUIRED", "true")
 	t.Setenv("RESEND_API_KEY", "")
+	t.Setenv("AUTH_EMAIL_CODE_REQUIRED", "false")
+	if cfg := Load(); cfg.Auth.EmailCodeRequired || cfg.ValidateProduction() != nil {
+		t.Fatal("expected false to switch the email code off")
+	}
+	t.Setenv("AUTH_EMAIL_CODE_REQUIRED", "")
 
 	cfg := Load()
+	if !cfg.Auth.EmailCodeRequired {
+		t.Fatal("expected the email code to be required by default")
+	}
 	if err := cfg.ValidateProduction(); err == nil {
 		t.Fatalf("expected ValidateProduction to fail without RESEND_API_KEY")
 	}
@@ -119,6 +127,7 @@ func TestResendKeyIsTrimmed(t *testing.T) {
 func TestValidateProductionRejectsWeakEmailCodeSecret(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "production")
 	t.Setenv("JWT_SECRET", "a-very-strong-production-jwt-secret-key")
+	t.Setenv("RESEND_API_KEY", "re_test_placeholder")
 	t.Setenv("AUTH_EMAIL_CODE_SECRET", "short")
 	if err := Load().ValidateProduction(); err == nil {
 		t.Fatal("expected a weak AUTH_EMAIL_CODE_SECRET to be rejected in production")

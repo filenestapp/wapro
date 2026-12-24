@@ -195,7 +195,7 @@ func Load() *Config {
 	cfg.Integrations.SecretKeys = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("INTEGRATION_SECRET_KEYS", "")), `"'`))
 
 	cfg.Auth.RecoveryPortalOrigin = strings.TrimSpace(getEnv("ADMIN_PORTAL_ORIGIN", ""))
-	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "false") == "true"
+	cfg.Auth.EmailCodeRequired = getEnv("AUTH_EMAIL_CODE_REQUIRED", "true") != "false"
 	cfg.Auth.RequireVerifiedEmail = getEnv("AUTH_REQUIRE_VERIFIED_EMAIL", "false") == "true"
 	cfg.Auth.EmailCodeSecret = strings.TrimSpace(strings.Trim(strings.TrimSpace(getEnv("AUTH_EMAIL_CODE_SECRET", "")), `"'`))
 	cfg.Auth.emailCodeSecretSet = cfg.Auth.EmailCodeSecret != ""
@@ -299,7 +299,7 @@ func (c *Config) ValidateProduction() error {
 		return fmt.Errorf("AUTH_EMAIL_CODE_SECRET must be a strong secret (>= 16 chars) in production, or unset to use JWT_SECRET")
 	}
 	if c.Auth.EmailCodeRequired && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
-		return fmt.Errorf("RESEND_API_KEY must be set in production when AUTH_EMAIL_CODE_REQUIRED=true")
+		return fmt.Errorf("RESEND_API_KEY must be set in production unless AUTH_EMAIL_CODE_REQUIRED=false")
 	}
 	if c.Auth.RequireVerifiedEmail && strings.TrimSpace(c.Mail.ResendAPIKey) == "" {
 		// Without mail, unverified workspaces would be locked out with no way to verify.

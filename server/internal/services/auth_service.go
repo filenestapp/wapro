@@ -78,6 +78,12 @@ type SelfServeRegisterRequest struct {
 	Code          string `json:"code"`
 }
 
+// UpdateProfileRequest leaves an omitted name unchanged.
+type UpdateProfileRequest struct {
+	DisplayName   *string `json:"displayName"`
+	WorkspaceName *string `json:"workspaceName"`
+}
+
 type SelfServeLoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
@@ -585,22 +591,45 @@ type newOwnerParams struct {
 	ProfileImage  string
 }
 
+// workspaceNameFormats has the name of a new workspace in each language of the clients.
+var workspaceNameFormats = map[string]string{
+	"en": "%s's Workspace",
+	"zh": "%s 的工作空间",
+	"es": "Espacio de trabajo de %s",
+	"pt": "Espaço de trabalho de %s",
+}
+
+// generatedWorkspaceName names a workspace after its owner in the language of the sign-up.
+// Regional locales such as zh-CN use their language. Other languages use English.
+func generatedWorkspaceName(owner, locale string) string {
+	language, _, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(locale), "_", "-"), "-")
+	format, ok := workspaceNameFormats[language]
+	if !ok {
+		format = workspaceNameFormats["en"]
+	}
+	room := maxNameLength - utf8.RuneCountInString(fmt.Sprintf(format, ""))
+	if name := []rune(owner); len(name) > room {
+		owner = string(name[:room])
+	}
+	return fmt.Sprintf(format, owner)
+}
+
 // createWorkspaceOwner creates a tenant, its admin user (when admin repositories are wired),
 // the owner user, and the trial subscription. With an identity repository they are stored together.
 func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams) (*SelfServeAuthResult, error) {
 	email := p.Email
 	passwordHash := p.PasswordHash
+	locale := strings.TrimSpace(p.Locale)
+	if locale == "" {
+		locale = "en"
+	}
 	displayName := strings.TrimSpace(p.DisplayName)
 	if displayName == "" {
 		displayName = strings.Split(email, "@")[0]
 	}
 	workspaceName := strings.TrimSpace(p.WorkspaceName)
 	if workspaceName == "" {
-		workspaceName = displayName + "'s Workspace"
-	}
-	locale := strings.TrimSpace(p.Locale)
-	if locale == "" {
-		locale = "en"
+		workspaceName = generatedWorkspaceName(displayName, locale)
 	}
 
 	tenantCode, err := s.generateUniqueTenantCode(ctx)
@@ -886,6 +915,36 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 // number. A seat without an email belongs to the owner, who can add more numbers.
 func isMember(u *models.User) bool {
 	return u.Email != "" && !models.IsAccountOwner(u)
+}
+
+// UpdateOwnerProfile changes the names of the signed-in owner and of the workspace.
+func (s *AuthService) UpdateOwnerProfile(ctx context.Context, user *models.User, req UpdateProfileRequest) (*models.User, *models.Tenant, error) {
+	if !models.IsAccountOwner(user) {
+		return nil, nil, ErrOwnerRequired
+	}
+	if s.identityRepo == nil {
+		return nil, nil, errors.New("identity repository is not configured")
+	}
+	if req.DisplayName == nil && req.WorkspaceName == nil {
+		return nil, nil, ErrNameRequired
+	}
+	for _, name := range []*string{req.DisplayName, req.WorkspaceName} {
+		if name == nil {
+			continue
+		}
+		*name = strings.TrimSpace(*name)
+		if *name == "" {
+			return nil, nil, ErrNameRequired
+		}
+		if utf8.RuneCountInString(*name) > maxNameLength {
+			return nil, nil, ErrNameTooLong
+		}
+	}
+	owner, tenant, err := s.identityRepo.UpdateOwnerNames(ctx, user, req.DisplayName, req.WorkspaceName)
+	if errors.Is(err, repositories.ErrLinkIdentityChanged) {
+		return nil, nil, ErrOwnerRequired
+	}
+	return owner, tenant, err
 }
 
 // Binding leaves unspecified or blank profile values intact.

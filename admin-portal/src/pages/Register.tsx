@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
-import { Alert, Button, Form, Input, Tag } from 'antd';
-import { ApartmentOutlined, LockOutlined, MailOutlined, UserOutlined } from '@ant-design/icons';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Form, Input } from 'antd';
+import { LockOutlined, MailOutlined } from '@ant-design/icons';
 import { useIntl } from 'react-intl';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import PasswordInput from '../components/auth/PasswordInput';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocale } from '../contexts/LocaleContext';
-import { findPlan, isPaidPlanCode, parseBillingInterval } from '../config/billingPlans';
+import { parseBillingInterval } from '../config/billingPlans';
 import GoogleSignIn from '../components/auth/GoogleSignIn';
 import CodeField, { CODE_FIELD_ERRORS } from '../components/auth/CodeField';
+import PlanChoice, { type SignUpPlan } from '../components/auth/PlanChoice';
+import { requestSignUpCode } from '../components/auth/SendCodeButton';
 import { useAuthPage } from '../components/auth/useAuthPage';
 import AuthPage from '../components/auth/AuthPage';
 import { newPasswordRules } from '../components/auth/codeRules';
@@ -17,103 +19,117 @@ import type { LoginNotice } from './Login';
 import { authErrorCode, authErrorMessage } from '../utils/authErrors';
 
 interface RegisterFormValues {
-  workspaceName: string;
-  displayName: string;
   email: string;
-  code: string;
   password: string;
-  confirmPassword: string;
+  code: string;
 }
 
+/**
+ * Sign-up in two steps (contract §4.1 items 2 and 6): email and password, then the emailed code.
+ * The account is created with the code. The password stays in this form until then.
+ */
 const RegisterPage: React.FC = () => {
   const intl = useIntl();
   const [form] = Form.useForm<RegisterFormValues>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The address of the second step, or null in the first one.
+  const [verifying, setVerifying] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { registerWorkspace } = useAuth();
   const { locale } = useLocale();
-  const email = Form.useWatch('email', form);
   const isMounted = useAuthPage(() => setError(null));
+  // The website's plan buttons link here with the plan.
+  const [plan, setPlan] = useState<SignUpPlan>(() => ({
+    code: searchParams.get('plan') === 'business' ? 'business' : 'pro',
+    interval: parseBillingInterval(searchParams.get('interval')),
+  }));
+  const apiLocale = locale.startsWith('zh') ? 'zh' : 'en';
 
-  const requestedPlan = searchParams.get('plan');
-  const selectedPlan = isPaidPlanCode(requestedPlan) ? findPlan(requestedPlan) : undefined;
-  const interval = parseBillingInterval(searchParams.get('interval'));
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    document.getElementById(verifying ? 'register_code' : 'register_email')?.focus();
+  }, [verifying]);
+
+  // The sixth digit submits. Not in onValuesChange: the field's own validation, which follows it,
+  // would cancel the one of the submission.
+  const code = Form.useWatch('code', form);
+  useEffect(() => {
+    if (code?.length === 6) form.submit();
+  }, [code]);
 
   const goToApp = () => {
-    if (selectedPlan) {
-      navigate(`/billing?plan=${selectedPlan.code}&interval=${interval}`, { replace: true });
+    if (plan.code === 'business') {
+      // The billing page opens the payment. Without it the account keeps the Pro trial.
+      navigate(`/billing?plan=business&interval=${plan.interval}`, { replace: true, state: { startCheckout: true } });
     } else {
       navigate('/dashboard', { replace: true });
     }
   };
 
-  const getEmail = async () => {
+  const sendFirstCode = async (email: string) => {
     try {
-      const { email } = await form.validateFields(['email']);
-      return email.trim();
-    } catch {
-      return undefined;
+      await requestSignUpCode(email, apiLocale);
+      if (!isMounted()) return;
+      form.resetFields(['code']);
+      setVerifying(email);
+    } catch (err) {
+      if (!isMounted()) return;
+      setError(authErrorMessage(intl, err, intl.formatMessage({ id: 'auth.code.sendFailed', defaultMessage: 'Could not send the code. Please try again.' })));
     }
   };
 
-  const handleSubmit = async (values: RegisterFormValues) => {
-    setLoading(true);
-    setError(null);
+  const createAccount = async (email: string) => {
     try {
       const signedIn = await registerWorkspace({
-        email: values.email.trim(),
-        password: values.password,
-        displayName: values.displayName.trim(),
-        workspaceName: values.workspaceName.trim(),
-        locale: locale.startsWith('zh') ? 'zh' : 'en',
-        code: values.code.trim(),
+        email,
+        password: form.getFieldValue('password'),
+        locale: apiLocale,
+        code: form.getFieldValue('code'),
       });
       // false: the user started another sign-in meanwhile, which owns the session and navigation.
       if (signedIn && isMounted()) goToApp();
     } catch (err) {
       if (!isMounted()) return;
       if (authErrorCode(err) === 'SIGN_IN_REQUIRED') {
-        // The workspace exists: sign in by email (no stale tenant code), then continue to the plan.
+        // The account exists: sign in by email (no stale tenant code), then continue to the plan.
         const notice: LoginNotice = {
           notice: 'created',
-          email: values.email.trim(),
-          plan: selectedPlan && isPaidPlanCode(requestedPlan) ? { code: requestedPlan, interval } : undefined,
+          email,
+          plan: plan.code === 'business' ? plan : undefined,
         };
         navigate('/login', { replace: true, state: notice });
         return;
       }
-      const message = authErrorMessage(intl, err, intl.formatMessage({ id: 'register.failed', defaultMessage: 'Could not create your workspace. Please try again.' }));
+      const message = authErrorMessage(intl, err, intl.formatMessage({ id: 'register.failed' }));
       if (CODE_FIELD_ERRORS.has(String(authErrorCode(err)))) {
         form.setFields([{ name: 'code', errors: [message] }]);
       } else {
         setError(message);
       }
-    } finally {
-      if (isMounted()) setLoading(false);
     }
+  };
+
+  const handleSubmit = async () => {
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    await (verifying ? createAccount(verifying) : sendFirstCode(form.getFieldValue('email').trim()));
+    if (isMounted()) setLoading(false);
   };
 
   return (
     <AuthPage
-      title={intl.formatMessage({ id: 'register.title' })}
-      subtitle={(
-        <>
-          {intl.formatMessage({ id: 'register.subtitle' })}
-          {selectedPlan && (
-          <Tag color="purple">
-            {intl.formatMessage({ id: 'register.selectedPlan' }, {
-              plan: intl.formatMessage({ id: `plan.name.${selectedPlan.code}`, defaultMessage: selectedPlan.name }),
-              interval: intl.formatMessage({ id: `register.interval.${interval}` }),
-            })}
-          </Tag>
-          )}
-        </>
-      )}
+      title={intl.formatMessage({ id: verifying ? 'auth.google.verifyTitle' : 'register.title' })}
+      subtitle={verifying ? undefined : intl.formatMessage({ id: 'register.subtitle' })}
       footer={(
         <>
-          {intl.formatMessage({ id: 'register.haveWorkspace', defaultMessage: 'Already have a workspace?' })}{' '}
+          {intl.formatMessage({ id: 'register.haveWorkspace' })}{' '}
           <Link to="/login">{intl.formatMessage({ id: 'register.signIn', defaultMessage: 'Sign in' })}</Link>
         </>
       )}
@@ -122,83 +138,61 @@ const RegisterPage: React.FC = () => {
         <Alert message={error} type="error" showIcon closable={{ 'aria-label': intl.formatMessage({ id: 'auth.close', defaultMessage: 'Close' }) }} onClose={() => setError(null)} />
       )}
 
-      <GoogleSignIn
-        locale={locale}
-        getWorkspaceName={() => form.getFieldValue('workspaceName')}
-        onSignedIn={goToApp}
-        onError={setError}
-      />
+      {!verifying && <GoogleSignIn locale={locale} onSignedIn={goToApp} onError={setError} />}
 
-      <Form<RegisterFormValues> form={form} name="register" layout="vertical" onFinish={handleSubmit} requiredMark={false}>
-        <Form.Item
-          name="workspaceName"
-          label={intl.formatMessage({ id: 'register.workspaceName', defaultMessage: 'Workspace name' })}
-          rules={[
-            { required: true, whitespace: true, message: intl.formatMessage({ id: 'register.workspaceName.required', defaultMessage: 'Please enter a workspace name' }) },
-            { max: 255, message: intl.formatMessage({ id: 'auth.error.NAME_TOO_LONG', defaultMessage: 'The name is too long (255 characters at most).' }) },
-          ]}
-        >
-          <Input prefix={<ApartmentOutlined />} placeholder={intl.formatMessage({ id: 'register.workspaceName.placeholder', defaultMessage: 'e.g. Acme Sales' })} size="large" autoComplete="organization" />
-        </Form.Item>
+      <Form<RegisterFormValues>
+        form={form}
+        name="register"
+        layout="vertical"
+        onFinish={handleSubmit}
+        requiredMark={false}
+      >
+        {verifying ? (
+          <CodeField
+            purpose="register"
+            locale={locale}
+            email={verifying}
+            validateEmail={async () => verifying}
+            onError={setError}
+            hint={intl.formatMessage({ id: 'register.codeSentTo' }, { email: verifying })}
+          />
+        ) : (
+          <>
+            <Form.Item
+              name="email"
+              label={intl.formatMessage({ id: 'auth.email', defaultMessage: 'Email' })}
+              normalize={trimEmail}
+              rules={[
+                { required: true, message: intl.formatMessage({ id: 'auth.email.required', defaultMessage: 'Please enter your email' }) },
+                { type: 'email', message: intl.formatMessage({ id: 'auth.email.invalid', defaultMessage: 'Please enter a valid email address' }) },
+                { max: 191, message: intl.formatMessage({ id: 'auth.error.EMAIL_TOO_LONG', defaultMessage: 'The email address is too long.' }) },
+              ]}
+            >
+              <Input prefix={<MailOutlined />} placeholder="you@company.com" size="large" autoComplete="email" disabled={loading} />
+            </Form.Item>
 
-        <Form.Item
-          name="displayName"
-          label={intl.formatMessage({ id: 'register.displayName', defaultMessage: 'Your name' })}
-          rules={[
-            { required: true, whitespace: true, message: intl.formatMessage({ id: 'register.displayName.required', defaultMessage: 'Please enter your name' }) },
-            { max: 255, message: intl.formatMessage({ id: 'auth.error.NAME_TOO_LONG', defaultMessage: 'The name is too long (255 characters at most).' }) },
-          ]}
-        >
-          <Input prefix={<UserOutlined />} placeholder={intl.formatMessage({ id: 'register.displayName.placeholder', defaultMessage: 'Your full name' })} size="large" autoComplete="name" />
-        </Form.Item>
+            <Form.Item
+              name="password"
+              label={intl.formatMessage({ id: 'auth.password', defaultMessage: 'Password' })}
+              rules={newPasswordRules(intl)}
+            >
+              <PasswordInput prefix={<LockOutlined />} placeholder={intl.formatMessage({ id: 'auth.password.placeholder', defaultMessage: 'At least 8 characters' })} size="large" autoComplete="new-password" disabled={loading} />
+            </Form.Item>
 
-        <Form.Item
-          name="email"
-          label={intl.formatMessage({ id: 'register.email', defaultMessage: 'Work email' })}
-          normalize={trimEmail}
-          rules={[
-            { required: true, message: intl.formatMessage({ id: 'auth.email.required', defaultMessage: 'Please enter your email' }) },
-            { type: 'email', message: intl.formatMessage({ id: 'auth.email.invalid', defaultMessage: 'Please enter a valid email address' }) },
-            { max: 191, message: intl.formatMessage({ id: 'auth.error.EMAIL_TOO_LONG', defaultMessage: 'The email address is too long.' }) },
-          ]}
-        >
-          <Input prefix={<MailOutlined />} placeholder="you@company.com" size="large" autoComplete="email" />
-        </Form.Item>
+            <PlanChoice value={plan} onChange={setPlan} disabled={loading} />
+          </>
+        )}
 
-        <CodeField purpose="register" locale={locale} email={email} validateEmail={getEmail} onError={setError} />
-
-        <Form.Item
-          name="password"
-          label={intl.formatMessage({ id: 'auth.password', defaultMessage: 'Password' })}
-          rules={newPasswordRules(intl)}
-          hasFeedback
-        >
-          <PasswordInput prefix={<LockOutlined />} placeholder={intl.formatMessage({ id: 'auth.password.placeholder', defaultMessage: 'At least 8 characters' })} size="large" autoComplete="new-password" />
-        </Form.Item>
-
-        <Form.Item
-          name="confirmPassword"
-          label={intl.formatMessage({ id: 'auth.password.confirm', defaultMessage: 'Confirm password' })}
-          dependencies={['password']}
-          hasFeedback
-          rules={[
-            { required: true, message: intl.formatMessage({ id: 'auth.password.confirmRequired', defaultMessage: 'Please confirm your password' }) },
-            ({ getFieldValue }) => ({
-              validator(_, value) {
-                if (!value || getFieldValue('password') === value) return Promise.resolve();
-                return Promise.reject(new Error(intl.formatMessage({ id: 'auth.password.mismatch', defaultMessage: 'Passwords do not match' })));
-              },
-            }),
-          ]}
-        >
-          <PasswordInput prefix={<LockOutlined />} placeholder={intl.formatMessage({ id: 'auth.password.repeat', defaultMessage: 'Repeat your password' })} size="large" autoComplete="new-password" />
-        </Form.Item>
-
-        <Form.Item>
-          <Button type="primary" htmlType="submit" loading={loading} size="large" block>
-            {intl.formatMessage({ id: 'register.submit', defaultMessage: 'Create workspace' })}
+        <Button type="primary" htmlType="submit" loading={loading} size="large" block>
+          {intl.formatMessage({ id: verifying ? 'register.finish' : plan.code === 'business' ? 'register.submitPay' : 'register.submitTrial' })}
+        </Button>
+        {verifying ? (
+          <Button type="link" block disabled={loading} onClick={() => { setError(null); setVerifying(null); }}>
+            {intl.formatMessage({ id: 'register.changeEmail' })}
           </Button>
-        </Form.Item>
+        ) : plan.code === 'business' && (
+          <div className="auth-plan__hint">{intl.formatMessage({ id: 'register.payHint' })}</div>
+        )}
       </Form>
     </AuthPage>
   );

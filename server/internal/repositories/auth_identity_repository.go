@@ -135,6 +135,10 @@ type AuthIdentityRepository interface {
 	// FindAccountOwner returns the workspace's account: its owner user with an email (the
 	// lowest id if there are several), or nil when the workspace has none.
 	FindAccountOwner(ctx context.Context, tenantID uint) (*models.User, error)
+	// UpdateOwnerNames changes the display name of the account owner, together with the owner's
+	// Admin Portal login, and the workspace name. A nil name stays as it is. It returns the stored
+	// rows, or ErrLinkIdentityChanged when user no longer owns the workspace.
+	UpdateOwnerNames(ctx context.Context, user *models.User, displayName, workspaceName *string) (*models.User, *models.Tenant, error)
 	// MarkAccountEmailVerified consumes a verify_email code and marks the account verified in one
 	// transaction. ErrCodeNotConsumable and ErrCodeExpired identify stale proofs;
 	// ErrLinkIdentityChanged: the account no longer has that email in that workspace.
@@ -1040,4 +1044,46 @@ func (r *authIdentityRepository) MarkAccountEmailVerified(ctx context.Context, r
 		}
 		return tx.Model(&models.User{}).Where("id = ?", owner.ID).UpdateColumn("email_verified", true).Error
 	})
+}
+
+func (r *authIdentityRepository) UpdateOwnerNames(ctx context.Context, user *models.User, displayName, workspaceName *string) (*models.User, *models.Tenant, error) {
+	var owner models.User
+	var tenant models.Tenant
+	err := r.mailboxTransaction(ctx, nil, func(tx *gorm.DB) error {
+		owner, tenant = models.User{}, models.Tenant{}
+		lock := clause.Locking{Strength: "UPDATE"}
+		err := tx.Clauses(lock).Where("id = ? AND tenant_id = ? AND status = ? AND credential_version = ?",
+			user.ID, user.TenantID, "active", user.CredentialVersion).Take(&owner).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !models.IsAccountOwner(&owner)) {
+			return ErrLinkIdentityChanged
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.Clauses(lock).Where("id = ? AND is_active = ?", owner.TenantID, true).Take(&tenant).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrLinkIdentityChanged
+		}
+		if err != nil {
+			return err
+		}
+		if displayName != nil {
+			if err := tx.Model(&owner).Update("display_name", *displayName).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&models.AdminUser{}).
+				Where("tenant_id = ? AND email = ? AND is_super_admin = ?", owner.TenantID, owner.Email, false).
+				Update("display_name", *displayName).Error; err != nil {
+				return err
+			}
+		}
+		if workspaceName != nil {
+			return tx.Model(&tenant).Update("name", *workspaceName).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &owner, &tenant, nil
 }

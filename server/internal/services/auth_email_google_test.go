@@ -279,6 +279,20 @@ func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repos
 	return false, nil
 }
 
+func (r *memIdentityRepo) UpdateOwnerNames(ctx context.Context, user *models.User, displayName, workspaceName *string) (*models.User, *models.Tenant, error) {
+	owner, tenant := r.users.users[user.ID], r.tenants.tenants[user.TenantID]
+	if owner == nil || tenant == nil || !models.IsAccountOwner(owner) {
+		return nil, nil, repositories.ErrLinkIdentityChanged
+	}
+	if displayName != nil {
+		owner.DisplayName = *displayName
+	}
+	if workspaceName != nil {
+		tenant.Name = *workspaceName
+	}
+	return owner, tenant, nil
+}
+
 func (r *memIdentityRepo) CreateWorkspace(ctx context.Context, w repositories.NewWorkspace) error {
 	if w.Proof != nil {
 		if ok, err := r.ConsumeCode(ctx, *w.Proof); err != nil || !ok {

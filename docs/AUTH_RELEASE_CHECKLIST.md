@@ -1,8 +1,11 @@
 # Release checklist for sign-up and verification email
 
 For #180, under #64 and #72. This document authorizes nothing. Each deployment, migration,
-configuration change and activation needs its own approval from the owner. Both
-`AUTH_EMAIL_CODE_REQUIRED` and `AUTH_REQUIRE_VERIFIED_EMAIL` stay `false` until step 5.
+configuration change and activation needs its own approval from the owner.
+
+Sign-up asks for an email code by default (`AUTH_EMAIL_CODE_REQUIRED`, #320), so the code is part of the first
+deployment and has no activation of its own. `RESEND_API_KEY` must be set before that: a production server
+does not start without it. `AUTH_REQUIRE_VERIFIED_EMAIL` stays `false` until step 5.
 
 ## 1. Before the migration
 
@@ -69,7 +72,9 @@ The migrations are not reversed when the server is rolled back.
       `DATABASE_DSN`. Expiry, waiting times and the cleanup depend on it.
 - [ ] `TRUSTED_PROXIES` lists every proxy, load balancer or CDN in front of the server. Otherwise visitors
       behind the same unlisted proxy share one limit.
-- [ ] `RESEND_API_KEY` and `MAIL_FROM` are set, and `MAIL_LOG_ONLY` is not `true`.
+- [ ] `RESEND_API_KEY` and `MAIL_FROM` are set, and `MAIL_LOG_ONLY` is not `true`. Without the key a production
+      server refuses to start, because sign-up needs the email code.
+- [ ] `AUTH_EMAIL_CODE_REQUIRED` is not set, or is `true`.
 - [ ] The system gives a process more than 30 seconds to stop. A shorter time can lose accepted messages.
 - [ ] `/health` answers on every process. It shows only that the process runs. Also sign in with a test
       account, which uses the database.
@@ -93,10 +98,11 @@ person asks for a new code after 60 seconds, or later when an hourly or daily li
 Every process deletes codes that expired more than 24 hours ago and delivery histories unchanged for
 48 hours, at startup and then every hour. Processes may do this at the same time.
 
-## 4. After the deployment, with both flags still off
+## 4. After the deployment, with `AUTH_REQUIRE_VERIFIED_EMAIL` still off
 
 - [ ] Restart is complete on every process, and each one runs the new version.
-- [ ] Create a workspace with a test account. It has an owner and an administrator. It also has a trial if
+- [ ] On every process, registration without a code is refused.
+- [ ] Create a workspace with a test account and the code it receives. It has an owner and an administrator. It also has a trial if
       `BILLING_DEFAULT_TRIAL_DAYS` is greater than 0.
 - [ ] Test real delivery: ask for a password reset code for the test account, receive it and use it. With several
       processes, use a code on another process than the one that sent it.
@@ -105,16 +111,13 @@ Every process deletes codes that expired more than 24 hours ago and delivery his
       check failed` and `Failed to delete expired email codes`.
 - [ ] The query in step 1 finds no workspace with `created_at` after the deployment.
 
-## 5. Activation, in this order
+## 5. Activation of the verified email requirement, in this order
 
 1. [ ] Extension, desktop app, Admin Portal and website versions that ask for codes are released, and users
        have had time to update.
 2. [ ] The open items in #72 are complete, including the check on supported devices.
-3. [ ] The delivery test in step 4 passed.
-4. [ ] Owner approval, then `AUTH_EMAIL_CODE_REQUIRED=true` and a restart of every process.
-5. [ ] On every process, registration without a code is refused and registration with a received code
-       works. Delivery errors stay rare for an agreed time.
-6. [ ] Owner approval, then `AUTH_REQUIRE_VERIFIED_EMAIL=true` and a restart of every process.
-7. [ ] On every process, an unverified test workspace is limited to Free and a verified one is not.
+3. [ ] The delivery test in step 4 passed, and delivery errors stay rare for an agreed time.
+4. [ ] Owner approval, then `AUTH_REQUIRE_VERIFIED_EMAIL=true` and a restart of every process.
+5. [ ] On every process, an unverified test workspace is limited to Free and a verified one is not.
 
-To undo an activation, set the flags back to `false` in the opposite order and restart every process.
+To undo the activation, set the flag back to `false` and restart every process.

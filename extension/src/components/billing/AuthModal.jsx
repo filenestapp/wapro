@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { GoogleAccountMismatchError, authService } from '../../services/authService';
-import { billingService, rereadPlan } from '../../services/billingService';
+import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
 import {
   EMAIL_VERIFICATION_REQUIRED,
   EMAIL_VERIFICATION_REQUIRED_EVENT,
@@ -18,17 +18,13 @@ import {
 } from '../../services/auth/googleSignIn';
 import { isDesktopPanelRuntime } from '../../utils/desktopPanelBridge';
 import { emailFromIdToken } from '../../services/auth/googleOAuth';
-import { CODE_FIELD_ERRORS, authErrorCode, authErrorMessage, resendWaitLabel, retryAfterSeconds } from './authErrors';
+import { CODE_FIELD_ERRORS, authErrorCode, authErrorMessage, resendWaitLabel } from './authErrors';
+import {
+  CodeInput, EMAIL_PATTERN, INPUT_CLASS, LABEL_CLASS, SignUpCodeStep, forgetSignUpCode, requestSignUpCode,
+} from './emailCode';
+import SignUpPlan from './SignUpPlan';
 
-const INPUT_CLASS =
-  'w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:border-[#5B3BEA] focus:outline-none focus:ring-2 focus:ring-[#5B3BEA]/20';
-const LABEL_CLASS = 'block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1';
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_PATTERN = /^\d{6}$/;
-
-// Resend deadlines per address (the server's cooldown is per email across purposes).
-const resendDeadlines = new Map();
-const emailKey = (value) => value.trim().toLowerCase();
 
 // The panel language goes to the server as is (en, zh, es, pt); emails fall back to English there.
 const apiLocale = (language) => String(language || 'en');
@@ -55,114 +51,10 @@ const isCheckoutHandledByAnotherDialog = (error) =>
   error?.code === EMAIL_VERIFICATION_REQUIRED ||
   ((error?.status === 402 || error?.status === 429) && isPaywallErrorCode(error?.code));
 
-// Email field + "Send code" with the resend countdown (contract §4.1 item 6).
-const CodeInput = ({ id, email, purpose, value, onChange, error, onError, onEmailError, t, locale, emailReadOnly, onSendingChange }) => {
-  const [sending, setSendingState] = useState(false);
-  const setSending = (next) => {
-    setSendingState(next);
-    onSendingChange?.(next);
-  };
-  const [now, setNow] = useState(() => Date.now());
-  const [sentTo, setSentTo] = useState(() => new Set());
-  const mounted = useRef(true);
-  const currentKey = useRef('');
-  const key = email ? emailKey(email) : '';
-  currentKey.current = key;
-  const remaining = key ? Math.max(0, Math.ceil(((resendDeadlines.get(key) || 0) - now) / 1000)) : 0;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      onSendingChange?.(false);
-    };
-  }, []);
-  useEffect(() => setNow(Date.now()), [key]);
-  useEffect(() => {
-    if (remaining <= 0) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), 500);
-    return () => clearTimeout(timer);
-  }, [remaining, now]);
-
-  const send = async () => {
-    const target = (email || '').trim();
-    if (!EMAIL_PATTERN.test(target)) {
-      if (emailReadOnly) onError(t('authGoogleEmailRequired'));
-      else onEmailError(t('authErrorEmailInvalid'));
-      return;
-    }
-    const targetKey = emailKey(target);
-    setSending(true);
-    onError('');
-    try {
-      const result = await authService.sendEmailCode({ email: target, purpose, locale });
-      resendDeadlines.set(targetKey, Date.now() + Math.ceil(result.resendAfterSeconds) * 1000);
-      if (mounted.current) setSentTo((previous) => new Set(previous).add(targetKey));
-    } catch (error) {
-      const wait = authErrorCode(error) === 'RESEND_COOLDOWN' ? retryAfterSeconds(error) : undefined;
-      if (wait) resendDeadlines.set(targetKey, Date.now() + wait * 1000);
-      if (mounted.current && currentKey.current === targetKey) {
-        const message = authErrorMessage(t, error, 'sendCode');
-        if (!emailReadOnly && authErrorCode(error) === 'EMAIL_TOO_LONG') onEmailError(message);
-        else onError(message);
-      }
-    } finally {
-      if (mounted.current) {
-        setNow(Date.now());
-        setSending(false);
-      }
-    }
-  };
-
-  const helpId = `${id}-help`;
-  return (
-    <div>
-      <label htmlFor={id} className={LABEL_CLASS}>
-        {t('authCodeLabel')}
-      </label>
-      <div className="flex gap-2">
-        <input
-          id={id}
-          type="text"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          required
-          value={value}
-          onChange={(event) => onChange(event.target.value.replace(/\s+/g, '').slice(0, 6))}
-          placeholder="123456"
-          aria-invalid={error ? 'true' : undefined}
-          aria-describedby={helpId}
-          className={INPUT_CLASS}
-        />
-        <button
-          type="button"
-          onClick={send}
-          disabled={sending || remaining > 0}
-          aria-label={sending ? t('authCodeSend') : undefined}
-          className="flex-shrink-0 rounded-lg border border-[#5B3BEA] px-3 py-2 text-xs font-semibold text-[#5B3BEA] hover:bg-[#F3F0FF] disabled:opacity-60 dark:text-[#B9A8FF] dark:hover:bg-gray-700"
-        >
-          {sending ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : remaining > 0 ? (
-            resendWaitLabel(t, remaining)
-          ) : sentTo.has(key) ? (
-            t('authCodeResend')
-          ) : (
-            t('authCodeSend')
-          )}
-        </button>
-      </div>
-      <p id={helpId} aria-live="polite" className={`mt-1 text-[11px] ${error ? 'text-[#B42318] dark:text-red-300' : 'text-gray-500 dark:text-gray-400'}`}>
-        {error || (sentTo.has(key) ? t('authCodeSentHint') : t('authCodeHint'))}
-      </p>
-    </div>
-  );
-};
-
 const AuthModal = () => {
   const { t, currentLanguage } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
-  // 'login' | 'register' | 'reset' | 'googleVerify'
+  // 'login' | 'register' | 'registerCode' (second step of sign-up) | 'reset' | 'googleVerify'
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -170,9 +62,12 @@ const AuthModal = () => {
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
   const [fieldError, setFieldError] = useState(null);
-  const [displayName, setDisplayName] = useState('');
-  const [workspaceName, setWorkspaceName] = useState('');
+  // What to pay for after signing in, chosen before this dialog opened.
   const [pendingUpgrade, setPendingUpgrade] = useState(null);
+  // The plan chosen in the sign-up form. Pro starts the trial, Business continues to the payment.
+  const [signUpPlan, setSignUpPlan] = useState({ planCode: 'pro', interval: 'month' });
+  // How the running sign-in signs up, 'code' or 'google', or null.
+  const signingUpRef = useRef(null);
   // Message from the opener: { text } or { key, params } (translated when shown).
   const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -181,6 +76,8 @@ const AuthModal = () => {
   const finishing = finishStep !== null;
   const [bindingRetry, setBindingRetry] = useState(null);
   const bindingRef = useRef(false);
+  // Signed in, but the chosen payment page is not needed: { key, params } tells why.
+  const [noPayment, setNoPayment] = useState(null);
   const errorFocusRef = useRef(null);
   // A verification code is being (re)sent; submitting waits for it. Owned by CodeInput, which
   // clears it when the send finishes or the field unmounts.
@@ -232,6 +129,7 @@ const AuthModal = () => {
     setCodeError('');
     setFieldError(null);
     setBindingRetry(null);
+    setNoPayment(null);
     setFinishStep(null);
     errorFocusRef.current = null;
     setErrorMsg('');
@@ -261,6 +159,10 @@ const AuthModal = () => {
       attemptRef.current += 1;
       setMode(detail.mode === 'register' ? 'register' : 'login');
       setPendingUpgrade(detail.pendingUpgrade || null);
+      setSignUpPlan({
+        planCode: detail.pendingUpgrade?.planCode === 'business' ? 'business' : 'pro',
+        interval: detail.pendingUpgrade?.interval === 'year' ? 'year' : 'month',
+      });
       if (typeof detail.noticeKey === 'string') {
         setNotice({ key: detail.noticeKey, params: detail.noticeParams || {} });
       } else {
@@ -290,7 +192,8 @@ const AuthModal = () => {
     setGoogleBusy(false);
     resetFields();
     setIsOpen(false);
-    window.dispatchEvent(new Event('auth:dialog-dismissed'));
+    const signedIn = noPayment && authService.isAuthenticated();
+    window.dispatchEvent(new Event(signedIn ? 'auth:dialog-signed-in' : 'auth:dialog-dismissed'));
   };
 
   // Escape closes; Tab stays inside the dialog.
@@ -320,7 +223,7 @@ const AuthModal = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen]);
+  }, [isOpen, noPayment]);
 
   // Focus the first field when the dialog opens or its form changes (not when the mode changed
   // with the arrow keys: focus stays on the radio); give focus back on close.
@@ -429,10 +332,29 @@ const AuthModal = () => {
       if (isCurrent()) setFinishStep(null);
     }
     if (!sessionCurrent(generation)) return;
-    const upgrade = pendingUpgrade;
+    const subscription = getCachedSubscriptionSnapshot();
+    let upgrade = pendingUpgrade;
+    let why = null;
+    if (signingUpRef.current) {
+      // A new account has the Pro trial. Google may also sign in to an account whose trial or plan ended.
+      const wantsPro = pendingUpgrade?.planCode === 'pro' && subscription?.status && !isOnTrial(subscription);
+      upgrade = signUpPlan.planCode === 'business' ? signUpPlan : wantsPro ? pendingUpgrade : null;
+      // Google does not tell whether the account is new, and the user asked for the payment.
+      if (!upgrade && signingUpRef.current === 'google' && pendingUpgrade?.planCode === 'pro' && isOnTrial(subscription)) {
+        why = { key: 'authTrialRunning' };
+      }
+    }
     setPendingUpgrade(null);
-    setIsOpen(false);
     resetFields();
+    if (upgrade?.planCode && hasPaidPlan(subscription)) {
+      why = { key: 'authExistingPlan', params: { plan: t(subscription.planCode === 'business' ? 'billingBusinessPlan' : 'billingProPlan') } };
+    }
+    if (why) {
+      // Closing the notice reports the sign-in.
+      setNoPayment(why);
+      return;
+    }
+    setIsOpen(false);
 
     const checkoutCurrent = () => sessionCurrent(generation) && authService.isAuthenticated();
     let reopenUpgrade = null;
@@ -496,7 +418,7 @@ const AuthModal = () => {
     }
   };
 
-  const fieldId = (field) => `wapro-auth-${mode === 'googleVerify' ? 'google-' : ''}${field}`;
+  const fieldId = (field) => `wapro-auth-${{ googleVerify: 'google-', registerCode: 'sign-up-' }[mode] || ''}${field}`;
   const showFieldError = (field, message) => {
     errorFocusRef.current = fieldId(field);
     if (field === 'code') setCodeError(message);
@@ -522,7 +444,7 @@ const AuthModal = () => {
     if (mode === 'login') {
       if (!password) return ['password', 'authPasswordRequired'];
     } else {
-      if (!CODE_PATTERN.test(code)) return ['code', 'authCodeInvalidFormat'];
+      if (mode === 'reset' && !CODE_PATTERN.test(code)) return ['code', 'authCodeInvalidFormat'];
       if ([...password].length < 8) return ['password', 'billingAuthPasswordHint'];
       if (new TextEncoder().encode(password).length > 72) return ['password', 'authErrorPasswordTooLong'];
     }
@@ -557,26 +479,58 @@ const AuthModal = () => {
         return;
       }
       if (mode === 'register') {
-        await authService.register({
-          email: email.trim(),
-          password,
-          displayName: displayName.trim() || undefined,
-          workspaceName: workspaceName.trim() || undefined,
-          locale,
-          code,
-        }, { isCurrent });
-      } else {
-        await authService.login({
-          email: email.trim(),
-          password,
-        }, { isCurrent });
+        const wait = await requestSignUpCode(email, locale);
+        if (!isCurrent()) return;
+        if (wait) {
+          setErrorMsg(`${t('authErrorResendCooldown')} ${resendWaitLabel(t, wait)}`);
+          return;
+        }
+        setCode('');
+        setMode('registerCode');
+        return;
       }
+      signingUpRef.current = null;
+      await authService.login({
+        email: email.trim(),
+        password,
+      }, { isCurrent });
       await completeSignIn(isCurrent);
     } catch (err) {
-      if (isCurrent()) showError(err, mode === 'register' ? 'register' : mode === 'reset' ? 'reset' : 'login');
+      if (isCurrent()) showError(err, { register: 'sendCode', reset: 'reset' }[mode] || 'login');
     } finally {
       if (isCurrent()) setSubmitting(false);
     }
+  };
+
+  // Second step of sign-up: the account is created with the code.
+  const submitSignUpCode = async (value) => {
+    if (busy || codeSending) return;
+    setErrorMsg('');
+    setCodeError('');
+    if (!CODE_PATTERN.test(value)) {
+      showFieldError('code', t('authCodeInvalidFormat'));
+      return;
+    }
+    const isCurrent = beginAttempt();
+    setSubmitting(true);
+    try {
+      signingUpRef.current = 'code';
+      await authService.register({ email: email.trim(), password, locale, code: value }, { isCurrent });
+      forgetSignUpCode(email);
+      await completeSignIn(isCurrent);
+    } catch (err) {
+      if (isCurrent()) showError(err, 'register');
+    } finally {
+      if (isCurrent()) setSubmitting(false);
+    }
+  };
+
+  const changeSignUpEmail = () => {
+    attemptRef.current += 1;
+    setErrorMsg('');
+    setCode('');
+    setCodeError('');
+    setMode('register');
   };
 
   // Google: get a credential (ID token or desktop code), then sign in. When the server asks for an
@@ -585,7 +539,6 @@ const AuthModal = () => {
   const signInWithGoogle = async (credential, emailCode, isCurrent, expectEmail) => {
     const extras = {
       emailCode: emailCode || undefined,
-      workspaceName: workspaceName.trim() || undefined,
       locale,
     };
     if (credential.kind === 'idToken') {
@@ -650,6 +603,7 @@ const AuthModal = () => {
     setSuccessMsg('');
     googleBusyRef.current = true;
     setGoogleBusy(true);
+    signingUpRef.current = mode === 'register' ? 'google' : null;
     let credential;
     try {
       credential = await requestGoogleCredential();
@@ -722,9 +676,10 @@ const AuthModal = () => {
             </div>
             <div>
               <h2 id="wapro-auth-modal-title" className="text-base font-semibold text-[#16132B] dark:text-gray-100">
-                {mode === 'reset' ? t('authResetTitle') : mode === 'googleVerify' ? t('authGoogleVerifyTitle') : t('authModalTitle')}
+                {noPayment ? t('authModalTitle') : mode === 'reset' ? t('authResetTitle') : ['googleVerify', 'registerCode'].includes(mode) ? t('authGoogleVerifyTitle') : t('authModalTitle')}
               </h2>
-              {(mode === 'login' || mode === 'register') && (
+              {/* Business has no trial. */}
+              {mode === 'login' && !noPayment && pendingUpgrade?.planCode !== 'business' && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   {t('billingAuthSubtitle')}
                 </p>
@@ -758,7 +713,15 @@ const AuthModal = () => {
               </button>
           </div>
         )}
-        {!finishing && bindingRetry === null && (
+        {noPayment && (
+          <div className="p-6">
+            <p role="status" className="mb-3 text-sm text-gray-700 dark:text-gray-200">
+              {t(noPayment.key, noPayment.params)}
+            </p>
+            <button type="button" autoFocus onClick={close} className="btn-primary w-full">{t('close')}</button>
+          </div>
+        )}
+        {!finishing && bindingRetry === null && !noPayment && (
         <div className="p-6">
           {(mode === 'login' || mode === 'register') && (
             <div
@@ -799,7 +762,7 @@ const AuthModal = () => {
             </div>
           )}
 
-          {notice && mode !== 'googleVerify' && (
+          {notice && mode !== 'googleVerify' && mode !== 'registerCode' && (
             <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#D9D0FF] bg-[#F7F5FF] px-3 py-2.5 text-xs text-[#4A2BC9] dark:border-gray-600 dark:bg-gray-900 dark:text-[#B9A8FF]">
               <Info size={15} className="mt-0.5 flex-shrink-0" />
               <span>{notice.key ? t(notice.key, notice.params) : notice.text}</span>
@@ -819,7 +782,23 @@ const AuthModal = () => {
             </div>
           )}
 
-          {mode === 'googleVerify' ? (
+          {mode === 'registerCode' ? (
+            <SignUpCodeStep
+              id={fieldId('code')}
+              email={email.trim()}
+              value={code}
+              onChange={changeCode}
+              onSubmit={submitSignUpCode}
+              onChangeEmail={changeSignUpEmail}
+              onSignIn={() => switchMode('login')}
+              onSendingChange={setCodeSending}
+              error={codeError}
+              onError={setCodeError}
+              busy={busy}
+              locale={locale}
+              t={t}
+            />
+          ) : mode === 'googleVerify' ? (
             <form onSubmit={submitGoogleVerify} noValidate>
               <fieldset disabled={busy} className="space-y-3.5">
               <p className="text-xs text-gray-600 dark:text-gray-300">
@@ -894,39 +873,6 @@ const AuthModal = () => {
 
               <form onSubmit={handleSubmit} noValidate>
                 <fieldset disabled={busy} className="space-y-3.5">
-                {mode === 'register' && (
-                  <>
-                    <div>
-                      <label htmlFor="wapro-auth-name" className={LABEL_CLASS}>
-                        {t('billingAuthDisplayNameLabel')}
-                      </label>
-                      <input
-                        id="wapro-auth-name"
-                        type="text"
-                        autoComplete="name"
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Alex Rivera"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="wapro-auth-workspace" className={LABEL_CLASS}>
-                        {t('billingAuthWorkspaceNameLabel')}
-                      </label>
-                      <input
-                        id="wapro-auth-workspace"
-                        type="text"
-                        autoComplete="organization"
-                        value={workspaceName}
-                        onChange={(e) => setWorkspaceName(e.target.value)}
-                        placeholder="Acme Sales"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </>
-                )}
-
                 <div>
                   <label htmlFor="wapro-auth-email" className={LABEL_CLASS}>
                     {t('billingAuthEmailLabel')}
@@ -945,11 +891,11 @@ const AuthModal = () => {
                   {fieldErrorText('email')}
                 </div>
 
-                {(mode === 'register' || mode === 'reset') && (
+                {mode === 'reset' && (
                   <CodeInput
                     id="wapro-auth-code"
                     email={email}
-                    purpose={mode === 'reset' ? 'reset_password' : 'register'}
+                    purpose="reset_password"
                     value={code}
                     onChange={changeCode}
                     error={codeError}
@@ -1004,6 +950,8 @@ const AuthModal = () => {
                   </div>
                 )}
 
+                {mode === 'register' && <SignUpPlan value={signUpPlan} onChange={setSignUpPlan} t={t} />}
+
                 {mode === 'login' && (
                   <div className="text-right">
                     <button type="button" disabled={busy} onClick={() => switchMode('reset')} className="text-xs text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">
@@ -1022,12 +970,16 @@ const AuthModal = () => {
                     {submitting
                       ? t('billingAuthSubmitting')
                       : mode === 'register'
-                        ? t('billingAuthRegisterSubmit')
+                        ? t(signUpPlan.planCode === 'business' ? 'authSignUpPay' : 'billingAuthRegisterSubmit')
                         : mode === 'reset'
                           ? t('authResetSubmit')
                           : t('billingAuthSignInSubmit')}
                   </span>
                 </button>
+
+                {mode === 'register' && signUpPlan.planCode === 'business' && (
+                  <p className="text-center text-[11px] text-gray-500 dark:text-gray-400">{t('authSignUpPayHint')}</p>
+                )}
 
                 {mode === 'reset' && (
                   <button type="button" disabled={busy} onClick={() => switchMode('login')} className="w-full text-xs text-[#4A2BC9] hover:underline dark:text-[#B9A8FF]">

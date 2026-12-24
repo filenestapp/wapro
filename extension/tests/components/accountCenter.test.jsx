@@ -85,6 +85,39 @@ describe('shared account center', () => {
     expect(view.getByText('Free')).toBeVisible();
   });
 
+  it('lets only the workspace owner change the workspace name and their own name', async () => {
+    panel();
+    let view = open();
+    expect(await view.findByText('Studio')).toBeVisible();
+    expect(view.queryByRole('button', { name: /Change/ })).toBeNull();
+
+    change({ tenant: { id: 1, name: 'Studio' }, user: { id: 7, role: 'owner', displayName: 'ana' }, subscription: trial });
+    const update = vi.spyOn(authService, 'updateProfile')
+      .mockRejectedValueOnce({ code: 'NAME_TOO_LONG' })
+      .mockResolvedValueOnce({ displayName: 'ana', workspaceName: 'Studio North' });
+    view = open();
+    fireEvent.click(view.getByRole('button', { name: 'Change workspace name' }));
+    const input = view.getByRole('textbox', { name: 'Workspace' });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: '  ' } });
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    expect(view.getByRole('alert')).toHaveTextContent('Enter a name.');
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: ' Studio North ' } });
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    expect(await view.findByRole('alert')).toHaveTextContent('The name is too long');
+    expect(input).toHaveFocus();
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    expect(await view.findByText('Studio North')).toBeVisible();
+    expect(update).toHaveBeenLastCalledWith({ workspaceName: 'Studio North' });
+    expect(view.getByRole('button', { name: 'Change workspace name' })).toHaveFocus();
+
+    fireEvent.click(view.getByRole('button', { name: 'Change name' }));
+    fireEvent.keyDown(view.getByRole('textbox', { name: 'Name' }), { key: 'Escape' });
+    expect(view.getByText('ana')).toBeVisible();
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
   it('clears guest and switched sessions, ignoring old replies and unscoped credit values', async () => {
     session = null;
     cacheSubscriptionSnapshot(trial);
@@ -176,7 +209,7 @@ describe('shared account center', () => {
     panel();
     const view = open();
     fireEvent.click(await view.findByRole('button', { name: 'Add an account email' }));
-    expect(await screen.findByLabelText('Work Email')).toBeVisible();
+    expect(await screen.findByLabelText('Email')).toBeVisible();
   });
 
   it('rejects a different tenant cache and only uses an email owner as an offline fallback', async () => {

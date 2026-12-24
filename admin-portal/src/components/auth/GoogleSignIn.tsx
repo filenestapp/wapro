@@ -74,14 +74,12 @@ const emailFromIdToken = (idToken: string): string => {
 
 interface GoogleSignInProps {
   locale: string;
-  // Used when Google sign-in creates a new workspace.
-  getWorkspaceName?: () => string | undefined;
   onSignedIn: () => void;
   onError: (message: string | null) => void;
 }
 
 // "Continue with Google" (contract §4.1 item 8). Hidden when no Google client ID is configured.
-const GoogleSignIn: React.FC<GoogleSignInProps> = ({ locale, getWorkspaceName, onSignedIn, onError }) => {
+const GoogleSignIn: React.FC<GoogleSignInProps> = ({ locale, onSignedIn, onError }) => {
   const intl = useIntl();
   const { loginWithGoogle, cancelPendingSignIn, currentAttempt } = useAuth();
   // The sign-in marker when this button was clicked; a credential that arrives after another
@@ -103,7 +101,6 @@ const GoogleSignIn: React.FC<GoogleSignInProps> = ({ locale, getWorkspaceName, o
     loginWithGoogle({
       idToken,
       emailCode,
-      workspaceName: getWorkspaceName?.()?.trim() || undefined,
       locale: apiLocale,
     });
 

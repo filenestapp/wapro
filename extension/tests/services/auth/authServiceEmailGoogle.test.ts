@@ -46,6 +46,28 @@ describe('authService email codes and Google', () => {
     expect(apiClient.getAuthToken()).toBe('jwt-1');
   });
 
+  it('keeps the new names of an owner in the stored session', async () => {
+    vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
+    const answer = session(3, 'ana@example.com');
+    const request = vi.spyOn(apiClient, 'request')
+      .mockResolvedValueOnce({ ...answer, data: { ...answer.data, tenant: { id: 1, code: 'acme', name: 'Acme' } } } as any);
+    await authService.login({ email: 'ana@example.com', password: 'longpassword' });
+    const signedIn = authService.getState().userAuth;
+    request.mockResolvedValueOnce({ code: 0, data: { user: { displayName: 'Ana' }, tenant: { name: 'Studio' } } } as any);
+    await expect(authService.updateProfile({ workspaceName: 'Studio' })).resolves.toEqual({ displayName: 'Ana', workspaceName: 'Studio' });
+    expect(request).toHaveBeenLastCalledWith('/auth/profile', expect.objectContaining({ method: 'PUT', body: { workspaceName: 'Studio' } }));
+    expect(authService.getState().userAuth).toBe(signedIn);
+    expect(signedIn).toMatchObject({ token: 'jwt-3', user: { id: 3, displayName: 'Ana' }, tenant: { name: 'Studio' } });
+
+    // Signed out meanwhile: the answer belongs to the old session.
+    request.mockImplementationOnce(async () => {
+      authService.logout();
+      return { code: 0, data: { user: { displayName: 'Late' }, tenant: { name: 'Late' } } } as any;
+    });
+    await expect(authService.updateProfile({ displayName: 'Late' })).rejects.toBeInstanceOf(StaleSignInError);
+    expect(authService.getState().userAuth).toBeNull();
+  });
+
   it('desktop exchange posts the code, verifier and redirect URI', async () => {
     const request = vi.spyOn(apiClient, 'request').mockResolvedValueOnce({ code: 0, data: {} } as any);
     await expect(authService.googleExchange({ code: 'c', codeVerifier: 'v', redirectUri: 'http://127.0.0.1:5000/oauth2/callback' })).rejects.toThrow('Unexpected sign-in response');

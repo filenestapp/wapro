@@ -34,7 +34,13 @@ export interface AccountAuthResult {
   user: { id: number; externalId?: string; email?: string; displayName?: string; emailVerified?: boolean };
   token: string;
   expiresAt?: number;
+  subscription?: { planCode: string; status: string };
 }
+
+/** A plan that is running and paid for, also while its last payment is late. A trial is not. */
+export const hasPaidPlan = (subscription?: AccountAuthResult['subscription']): boolean =>
+  !!subscription && ['pro', 'business'].includes(subscription.planCode)
+  && ['active', 'past_due', 'unpaid'].includes(subscription.status);
 
 // A WhatsApp id as the extension binds it (e.g. 6580001111@c.us, or an @lid / @s.whatsapp.net id).
 const WHATSAPP_ID = /^[0-9A-Za-z._:-]{3,64}@(c\.us|s\.whatsapp\.net|lid)$/;
@@ -381,12 +387,12 @@ export class ApiClient {
    * Public account endpoints (§4.1). They never carry or refresh the current token, and an error
    * keeps the server's code (a string such as INVALID_CODE, or the HTTP status).
    */
-  private async publicAuthRequest<T>(endpoint: string, body: Record<string, unknown>): Promise<T> {
+  private async publicAuthRequest<T>(endpoint: string, body: Record<string, unknown>, token?: string): Promise<T> {
     let response: Response;
     try {
       response = await fetch(this.buildUrl(endpoint), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(body),
         // Passwords, codes and Google credentials go to the configured API origin only.
         redirect: 'error',
@@ -467,8 +473,17 @@ export class ApiClient {
     return result;
   }
 
-  registerWithEmail(body: { email: string; password: string; displayName?: string; workspaceName?: string; locale: string; code: string }) {
+  registerWithEmail(body: { email: string; password: string; locale: string; code: string }) {
     return this.publicAuthRequest<AccountAuthResult>('/api/auth/register', body);
+  }
+
+  /** The Stripe page that pays for the plan of an account that just signed up (contract §4.2). */
+  async createCheckout(token: string, plan: { code: string; interval: string }): Promise<string> {
+    const result = await this.publicAuthRequest<{ checkoutUrl: string }>(
+      '/api/billing/checkout-session', { planCode: plan.code, interval: plan.interval }, token,
+    );
+    if (!/^https:\/\//.test(result?.checkoutUrl || '')) throw new ApiError('Unexpected response', { status: 200, code: 'INVALID_RESPONSE' });
+    return result.checkoutUrl;
   }
 
   loginWithEmail(email: string, password: string) {
