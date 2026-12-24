@@ -90,8 +90,6 @@ func NewCloudActionService(repo repositories.CloudActionRepository) CloudActionS
 	return &cloudActionService{actions: repo}
 }
 
-// Tenant-based CRUD operations
-
 // User-based methods implementation
 
 func (s *cloudActionService) ListActionsByUser(ctx context.Context, user *models.User) ([]models.CloudAction, error) {

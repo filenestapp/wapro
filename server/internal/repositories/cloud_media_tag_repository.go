@@ -10,7 +10,6 @@ import (
 )
 
 type CloudMediaTagRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudMediaTag, error)
 	FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudMediaTag, error)
 	Create(ctx context.Context, tag *models.CloudMediaTag) error
 	Update(ctx context.Context, tag *models.CloudMediaTag) error
@@ -32,18 +31,6 @@ type cloudMediaTagRepository struct {
 
 func NewCloudMediaTagRepository(db *gorm.DB) CloudMediaTagRepository {
 	return &cloudMediaTagRepository{db: db}
-}
-
-func (r *cloudMediaTagRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudMediaTag, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ? AND is_deleted = ?", tenantID, since, false).
-		Order("data_updated_at ASC")
-
-	var tags []models.CloudMediaTag
-	if err := query.Find(&tags).Error; err != nil {
-		return nil, err
-	}
-	return tags, nil
 }
 
 func (r *cloudMediaTagRepository) FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudMediaTag, error) {

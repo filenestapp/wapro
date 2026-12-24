@@ -314,8 +314,6 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	userCallLogs := cloudData.Group("/user/call-logs")
 	userCallLogs.GET("", callLogHandler.ListByUser)
 	userCallLogs.GET("/:callId", callLogHandler.GetByUser)
-	userCallLogs.POST("", callLogHandler.CreateByUser)
-	userCallLogs.PATCH("/:callId", callLogHandler.UpdateByUser)
 	userCallLogs.DELETE("/:callId", callLogHandler.DeleteByUser)
 
 	// WebSocket endpoint - pass gin.Engine to reuse existing HTTP routes.

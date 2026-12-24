@@ -65,23 +65,10 @@ type CallLogDTO struct {
 	UpdatedAt         time.Time      `json:"updatedAt"`
 }
 
-type CallLogInput struct {
-	ID          string `json:"id"`
-	PhoneNumber string `json:"phoneNumber"`
-	Name        string `json:"name"`
-	Duration    int    `json:"duration"`
-	Type        string `json:"type"`    // incoming, outgoing, missed
-	Outcome     string `json:"outcome"` // answered, missed, rejected
-	Timestamp   string `json:"timestamp"`
-	Notes       string `json:"notes"`
-	ContactName string `json:"contactName"`
-}
-
 type CloudCallLogService interface {
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudCallLogUpsert) (CloudCallLogSyncResult, error)
 	ListByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudCallLogDTO, error)
 
-	UpsertCallLog(ctx context.Context, user *models.User, input CallLogInput) (*CallLogDTO, error)
 	DeleteCallLog(ctx context.Context, user *models.User, callID string) error
 
 	// CRUD methods for user-scoped operations
@@ -496,41 +483,6 @@ func encodeAnyJSON(v any) datatypes.JSON {
 	return datatypes.JSON(b)
 }
 
-func (s *cloudCallLogService) UpsertCallLog(ctx context.Context, user *models.User, input CallLogInput) (*CallLogDTO, error) {
-	// Convert CallLogInput to CloudCallLog model
-	payload := s.callLogInputToPayload(input)
-
-	existing, err := s.logs.FindByUserIDAndCallID(ctx, user.ID, input.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-
-	if existing == nil || errors.Is(err, gorm.ErrRecordNotFound) {
-		// Create new record
-		record := s.createRecordFromInput(user, input.ID, payload)
-		applyCallLogSearchFields(record, user)
-		if err := s.logs.Create(ctx, record); err != nil {
-			return nil, err
-		}
-		dto := makeCallLogDTO(record)
-		return &dto, nil
-	}
-
-	// Update existing record
-	applyCallLogPayload(existing, payload)
-	applyCallLogSearchFields(existing, user)
-	existing.DataUpdatedAt = time.Now()
-	existing.Version++
-	existing.Source = "client"
-
-	if err := s.logs.Update(ctx, existing); err != nil {
-		return nil, err
-	}
-
-	dto := makeCallLogDTO(existing)
-	return &dto, nil
-}
-
 func (s *cloudCallLogService) DeleteCallLog(ctx context.Context, user *models.User, callID string) error {
 	existing, err := s.logs.FindByUserIDAndCallID(ctx, user.ID, callID)
 	if err != nil {
@@ -577,34 +529,4 @@ func (s *cloudCallLogService) GetCallLogByUser(ctx context.Context, user *models
 
 	dto := makeCallLogDTO(record)
 	return &dto, nil
-}
-
-// Helper methods
-
-func (s *cloudCallLogService) callLogInputToPayload(input CallLogInput) models.CloudCallLog {
-	timestamp, _ := time.Parse(time.RFC3339Nano, input.Timestamp)
-	if timestamp.IsZero() {
-		timestamp = time.Now()
-	}
-
-	return models.CloudCallLog{
-		Remote:       input.PhoneNumber,
-		From:         input.PhoneNumber,
-		CallOutcome:  input.Outcome,
-		CallDuration: input.Duration,
-		Type:         input.Type,
-		Timestamp:    timestamp,
-	}
-}
-
-func (s *cloudCallLogService) createRecordFromInput(user *models.User, callID string, payload models.CloudCallLog) *models.CloudCallLog {
-	record := payload
-	record.TenantID = user.TenantID
-	record.UserID = user.ID
-	record.CallID = callID
-	record.DataUpdatedAt = time.Now()
-	record.Version = 1
-	record.Source = "client"
-	record.IsDeleted = false
-	return &record
 }

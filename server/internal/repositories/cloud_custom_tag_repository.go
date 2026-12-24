@@ -10,7 +10,6 @@ import (
 )
 
 type CloudCustomTagRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCustomTag, error)
 	FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudCustomTag, error)
 	Create(ctx context.Context, tag *models.CloudCustomTag) error
 	Update(ctx context.Context, tag *models.CloudCustomTag) error
@@ -31,18 +30,6 @@ type cloudCustomTagRepository struct {
 
 func NewCloudCustomTagRepository(db *gorm.DB) CloudCustomTagRepository {
 	return &cloudCustomTagRepository{db: db}
-}
-
-func (r *cloudCustomTagRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCustomTag, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var tags []models.CloudCustomTag
-	if err := query.Find(&tags).Error; err != nil {
-		return nil, err
-	}
-	return tags, nil
 }
 
 func (r *cloudCustomTagRepository) FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudCustomTag, error) {

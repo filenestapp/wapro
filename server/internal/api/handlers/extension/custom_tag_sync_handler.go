@@ -39,7 +39,7 @@ func (h *CustomTagSyncHandler) SyncByUser(c *gin.Context) {
 	}
 
 	// Sync tags with server (user-based, no tenant)
-	result, err := h.service.Sync(c.Request.Context(), nil, user, payload.Tags)
+	result, err := h.service.Sync(c.Request.Context(), user, payload.Tags)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

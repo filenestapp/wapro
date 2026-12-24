@@ -10,7 +10,6 @@ import (
 )
 
 type CloudMediaRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudMedia, error)
 	FindByMediaID(ctx context.Context, tenantID uint, mediaID string) (*models.CloudMedia, error)
 	Create(ctx context.Context, media *models.CloudMedia) error
 	Update(ctx context.Context, media *models.CloudMedia) error
@@ -34,18 +33,6 @@ type cloudMediaRepository struct {
 
 func NewCloudMediaRepository(db *gorm.DB) CloudMediaRepository {
 	return &cloudMediaRepository{db: db}
-}
-
-func (r *cloudMediaRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudMedia, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ? AND is_deleted = ?", tenantID, since, false).
-		Order("data_updated_at ASC")
-
-	var media []models.CloudMedia
-	if err := query.Find(&media).Error; err != nil {
-		return nil, err
-	}
-	return media, nil
 }
 
 func (r *cloudMediaRepository) FindByMediaID(ctx context.Context, tenantID uint, mediaID string) (*models.CloudMedia, error) {

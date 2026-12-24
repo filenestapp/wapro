@@ -127,7 +127,7 @@ func (h *MediaTagSyncHandler) SyncByUser(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.Sync(c.Request.Context(), nil, user, payload.Tags)
+	result, err := h.service.Sync(c.Request.Context(), user, payload.Tags)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

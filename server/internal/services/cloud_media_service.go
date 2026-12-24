@@ -11,7 +11,7 @@ import (
 )
 
 type CloudMediaService interface {
-	Sync(ctx context.Context, tenant *models.Tenant, user *models.User, media []CloudMediaDTO) ([]CloudMediaDTO, error)
+	Sync(ctx context.Context, user *models.User, media []CloudMediaDTO) ([]CloudMediaDTO, error)
 	ListByUser(ctx context.Context, user *models.User) ([]CloudMediaDTO, error)
 	CreateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error
 	UpdateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error
@@ -84,17 +84,9 @@ type CloudMediaSyncResult struct {
 	Errors  int `json:"errors"`
 }
 
-func (s *cloudMediaService) Sync(ctx context.Context, tenant *models.Tenant, user *models.User, mediaItems []CloudMediaDTO) ([]CloudMediaDTO, error) {
+func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaItems []CloudMediaDTO) ([]CloudMediaDTO, error) {
 	// Fetch changes from server
-	var serverMedia []models.CloudMedia
-	var err error
-
-	if tenant != nil {
-		serverMedia, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		serverMedia, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	serverMedia, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -218,13 +210,7 @@ func (s *cloudMediaService) Sync(ctx context.Context, tenant *models.Tenant, use
 	}
 
 	// Fetch all current server media to return
-	var allServerMedia []models.CloudMedia
-	if tenant != nil {
-		allServerMedia, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		allServerMedia, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	allServerMedia, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}

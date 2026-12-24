@@ -45,8 +45,6 @@ type actionUpdatePayload struct {
 	Version     *uint   `json:"version"`
 }
 
-// Tenant-based methods
-
 // User-based methods (optimized for extension use)
 
 func (h *ActionHandler) ListByUser(c *gin.Context) {

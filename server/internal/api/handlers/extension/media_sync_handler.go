@@ -155,7 +155,7 @@ func (h *MediaSyncHandler) SyncByUser(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.Sync(c.Request.Context(), nil, user, payload.Media)
+	result, err := h.service.Sync(c.Request.Context(), user, payload.Media)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

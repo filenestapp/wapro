@@ -12,19 +12,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
-// CallLogRequest represents a call log request body
-type CallLogRequest struct {
-	ID          string    `json:"id"`
-	PhoneNumber string    `json:"phoneNumber"`
-	Name        string    `json:"name"`
-	Duration    int       `json:"duration"`
-	Type        string    `json:"type"`        // incoming, outgoing, missed
-	Outcome     string    `json:"outcome"`     // answered, missed, rejected
-	Timestamp   string    `json:"timestamp"`
-	Notes       string    `json:"notes"`
-	ContactName string    `json:"contactName"`
-}
-
 type CallLogHandler struct {
 	callLogs   services.CloudCallLogService
 	translator *i18n.Manager
@@ -103,65 +90,6 @@ func (h *CallLogHandler) GetByUser(c *gin.Context) {
 	response.Success(c, callLog)
 }
 
-func (h *CallLogHandler) CreateByUser(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	if strings.TrimSpace(req.ID) == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = strings.TrimSpace(req.ID)
-
-	created, err := h.callLogs.UpsertCallLog(c.Request.Context(), user, dto)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, created)
-}
-
-func (h *CallLogHandler) UpdateByUser(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	callID := strings.TrimSpace(c.Param("callId"))
-	if callID == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = callID
-
-	updated, err := h.callLogs.UpsertCallLog(c.Request.Context(), user, dto)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, updated)
-}
-
 func (h *CallLogHandler) DeleteByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -185,18 +113,4 @@ func (h *CallLogHandler) DeleteByUser(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"message": "Call log deleted successfully"})
-}
-
-func (h *CallLogHandler) requestToDTO(req CallLogRequest) services.CallLogInput {
-	return services.CallLogInput{
-		ID:          req.ID,
-		PhoneNumber: req.PhoneNumber,
-		Name:        req.Name,
-		Duration:    req.Duration,
-		Type:        req.Type,
-		Outcome:     req.Outcome,
-		Timestamp:   req.Timestamp,
-		Notes:       req.Notes,
-		ContactName: req.ContactName,
-	}
 }
