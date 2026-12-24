@@ -17,8 +17,8 @@ type AdminCallLogRepository interface {
 	ListByParticipants(ctx context.Context, page, limit int, from, to, tenantID, userID string, startTimestamp, endTimestamp int64) ([]models.CloudCallLog, int64, error)
 	FindContactsForLogs(ctx context.Context, logs []models.CloudCallLog) (map[string]models.CloudContact, error)
 	FindUsersForLogs(ctx context.Context, logs []models.CloudCallLog) (map[uint]models.User, error)
-	Get(ctx context.Context, id string) (*models.CloudCallLog, error)
-	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string, tenantID *uint) (*models.CloudCallLog, error)
+	Delete(ctx context.Context, id string, tenantID uint) error
 }
 
 type adminCallLogRepository struct {
@@ -588,14 +588,18 @@ func (r *adminCallLogRepository) FindUsersForLogs(ctx context.Context, logs []mo
 	return result, nil
 }
 
-func (r *adminCallLogRepository) Get(ctx context.Context, id string) (*models.CloudCallLog, error) {
+func (r *adminCallLogRepository) Get(ctx context.Context, id string, tenantID *uint) (*models.CloudCallLog, error) {
 	var record models.CloudCallLog
-	if err := r.db.WithContext(ctx).Where("call_id = ?", id).First(&record).Error; err != nil {
+	query := r.db.WithContext(ctx).Where("call_id = ?", id)
+	if tenantID != nil {
+		query = query.Where("tenant_id = ?", *tenantID)
+	}
+	if err := query.First(&record).Error; err != nil {
 		return nil, err
 	}
 	return &record, nil
 }
 
-func (r *adminCallLogRepository) Delete(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Where("call_id = ?", id).Delete(&models.CloudCallLog{}).Error
+func (r *adminCallLogRepository) Delete(ctx context.Context, id string, tenantID uint) error {
+	return r.db.WithContext(ctx).Where("call_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CloudCallLog{}).Error
 }

@@ -142,6 +142,9 @@ const versionPatches: Record<number, StoreSchema> = {
   36: {
     chatUploads: '[account+chatId], account, chatId',
   },
+  37: {
+    chatMedia: '[account+messageId], [account+retryAt]',
+  },
 };
 
 /**
@@ -168,6 +171,18 @@ export interface DbChatUpload {
   missedCount?: number;
   /** IDs of messages that the server can never store. */
   refused?: string[];
+}
+
+/** The file of one media message in the cloud, for one account. Like DbChatUpload, not part of any sync. */
+export interface DbChatMedia {
+  account: string;
+  messageId: string;
+  /** The uploaded file. */
+  link?: string;
+  /** How often fetching the file failed. */
+  failures?: number;
+  /** When to fetch the file. Only set while there is no link. */
+  retryAt?: number;
 }
 
 const applyDatabaseSchema = (db: WAProDatabase) => {
@@ -247,6 +262,7 @@ export class WAProDatabase extends Dexie {
   messageIndex!: Table<DbMessageIndexEntry>;
   messageForwardRules!: Table<DbMessageForwardRule>;
   chatUploads!: Table<DbChatUpload>;
+  chatMedia!: Table<DbChatMedia>;
 
   constructor(databaseName: string) {
     super(databaseName);

@@ -18,8 +18,8 @@
 | Plan Code | Name | Monthly Price | Yearly Price | Base WhatsApp Seats | Monthly AI Credits | Cloud Storage | Key Features |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `free` | Free | `$0` | `$0` | `1` | `50` | `100 MB` | Local productivity (`dashboard`, `contacts`, `message-templates`, `settings`), basic AI (`50` credits/mo). `cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`. |
-| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the Business integration actions inside Flows (plugin and webhook calls, Zoho, the external HTTP proxy `POST /api/proxy`) stay Business-only and answer `402 UPGRADE_REQUIRED`. |
-| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, Zoho/HTTP proxy and the integration actions inside Flows that use them). |
+| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the Business integration actions inside Flows (plugin and webhook calls, Zoho, the external HTTP proxy `POST /api/proxy`) and the integration connections and actions under `/api/integrations` (§4.4) stay Business-only and answer `402 UPGRADE_REQUIRED`. |
+| `business` | Business | `$49` | `$470` (`~20% off`) | `3` (+ extra seats via `quantity`) | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, integration connections and actions (§4.4), Zoho/HTTP proxy and the integration actions inside Flows that use them). Flows and plugins cannot use the actions of §4.4 yet (#271). |
 
 Plan entitlements (`features`, `pages`, `operations` and the entitlement lease) are computed from the effective plan code on every snapshot, so a plan rule change applies to stored subscriptions without a data change. Leases issued before such a change keep their old claims until they are refreshed (at most 24 hours). The plan catalog (`GET /api/billing/plans`) reads the stored plan rows, which the server rewrites from the code defaults at startup.
 
@@ -43,6 +43,8 @@ Standard success responses wrap data as:
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
 | `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding or a move into another workspace exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
+
+Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED` and `INTEGRATION_UNAVAILABLE`.
 
 Response headers returned on successful metered `/api/user/ai/*` requests:
 - `X-AI-Credits-Remaining`: integer string
@@ -365,6 +367,140 @@ Failed analyses are free and have no daily limit.
 - The AI call contains the instructions, `locale`, `timeZone` and, per message, ref, direction, time and text. It carries no account, chat or phone identifier and no name as a field. The text itself can contain such data, and the consent text says that it is sent.
 - Request and answer stay in memory for the request only. Logs hold counts, sizes, durations, outcome and the safe error text. They never hold `text`, `action`, the raw answer or a provider error. Decoder errors are not echoed.
 - Chat text is treated as data: the instructions say so, the AI has no tools, and its answer can only become suggestions that the user confirms. The hidden-instruction test uses ten similar synthetic chats with one distinct marker each (order number, amount or name). It passes when every suggestion cites a message of its own chat, no `action` contains another chat's marker and no other server behaviour changes.
+
+### 4.4 Integrations (`/api/integrations/*`)
+
+Extension JWT. Every route needs the `plugins_webhooks` feature and otherwise answers `402 UPGRADE_REQUIRED`. While verification is enforced, a workspace without a verified account email gets `403 EMAIL_VERIFICATION_REQUIRED` (§4.1 item 10). The checks run in this order: `401`, `403 EMAIL_VERIFICATION_REQUIRED`, `402`, `503 INTEGRATION_UNAVAILABLE`. A plan downgrade keeps stored connections and actions, but they cannot be read, changed or run until the plan includes the feature again.
+
+A **connection** is one external system: address and sign-in data. An **action** is one request to that system: what is sent and which fields are read from the answer.
+
+#### Access
+
+| Scope | Create, change, delete, test | Run | Visible to |
+| --- | --- | --- | --- |
+| `personal` | The user who created it, with `credentials:update` | The same user | The same user |
+| `team` | The workspace owner (user role `owner`), with `credentials:update` | Every member of the workspace | Every member, without its settings |
+
+An id of another workspace, or of another user's personal connection, answers `404 INTEGRATION_NOT_FOUND`. The scope cannot be changed after creation. An action has the scope of its connection. A change by someone who may only see the item answers numeric `403`.
+
+Each item in a response has `editable`. Users who cannot edit it get `id`, `name`, `scope` and, for an action, `connectionId`, `kind` and `inputs`. Everything else is left out.
+
+#### Connections
+
+| Route | Result |
+| --- | --- |
+| `GET /connections` | Connections visible to the user |
+| `POST /connections` | Creates one |
+| `PUT /connections/:id` | Replaces name, address and sign-in data |
+| `DELETE /connections/:id` | Deletes it with its actions |
+
+Request:
+
+```json
+{
+  "name": "Order system",
+  "scope": "team",
+  "baseUrl": "https://api.example.com/v1",
+  "auth": { "type": "api_key", "in": "header", "name": "X-Api-Key" },
+  "secret": { "value": "..." },
+  "version": 3
+}
+```
+
+- `auth.type` is `none`, `api_key` (`in`: `header` or `query`, with `name`), `bearer` or `basic` (with `username`). `secret.value` is the key, token or password.
+- `secret` is write-only. Responses carry `hasSecret` instead. It is `false` when the value has to be entered again. `PUT` without `secret` keeps the stored one. A changed host or `auth` needs `secret` again, otherwise `400`. `none` takes no `secret`.
+- `baseUrl` is a public HTTPS address without user info, query or fragment, with at most 500 characters after special ones are escaped. `localhost` and names ending in `.localhost`, `.local` or `.internal` are refused. So are addresses that are private, local, reserved, for documentation or multicast, and IPv6 addresses outside `2000::/3` or that carry an IPv4 address. An IPv4 address written as IPv6 (`::ffff:`) counts as that IPv4 address. A name that resolves to such an address fails the run with `blocked_address`.
+- `auth.name` has at most 100 characters and cannot be a header that the HTTP connection uses, such as `Host`, or `Idempotency-Key`. `auth.username` has at most 255 bytes and no colon. `secret.value` has 1 to 4096 bytes, without control characters or spaces around it.
+- `version` is required on `PUT`. An outdated one answers `409 INTEGRATION_CHANGED`.
+- `name` has 1 to 80 characters. A workspace has at most 50 connections and 200 actions, otherwise `409 INTEGRATION_LIMIT_REACHED`.
+- Clients state next to the save button that the key is stored encrypted on the WA Pro server. They send it only when the user saves, and keep no copy.
+
+#### Actions
+
+| Route | Result |
+| --- | --- |
+| `GET /actions` | Actions visible to the user |
+| `POST /actions` | Creates one |
+| `PUT /actions/:id` | Replaces it, with `version` as above |
+| `DELETE /actions/:id` | Deletes it |
+| `POST /actions/test` | Runs an unsaved action |
+| `POST /actions/:id/run` | Runs a saved action |
+
+Request:
+
+```json
+{
+  "connectionId": "con_...",
+  "name": "Find order",
+  "kind": "read",
+  "request": {
+    "method": "GET",
+    "path": "/orders",
+    "query": { "phone": "{{contact.phone}}" },
+    "headers": { "Accept": "application/json" },
+    "body": null
+  },
+  "output": { "orderNo": "$.items[0].number", "status": "$.items[0].status" },
+  "timeoutSeconds": 30
+}
+```
+
+- `method` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `kind` is `read` or `write`. `GET` is always `read`; `PUT`, `PATCH` and `DELETE` are always `write`. A `POST` that only searches can be `read`. Anything else answers `400`.
+- `path` is appended to `baseUrl`, has at most 1000 characters and cannot leave it. Parts such as `..`, also escaped or as `..;x`, are refused, in the text and in values. Header values are fixed texts. Sign-in headers, headers that the HTTP connection uses, such as `Host`, and `Idempotency-Key` and `X-Idempotency-Key` are refused.
+- An action has at most 50 query parameters, 50 headers and 50 output fields. Names of parameters and headers have at most 100 characters, header values 1000. The body is nested at most 20 levels deep, and the request has at most 64 KB as JSON. `name` has 1 to 80 characters. `connectionId` is required.
+- Placeholders are allowed in path segments, query values and JSON body values. They are escaped for their place. A body value that is only a placeholder keeps its JSON type. There are no expressions or scripts.
+- Allowed placeholders: `contact.id`, `contact.phone`, `contact.name`, `contact.email`, `contact.tags`, `contact.isGroup`, `message.id`, `message.text`, `message.at`, `message.fromMe`, `sender.id`, `sender.name`, `user.id`, `user.name`, `chat.messages`. Any other name answers `400`. `contact.tags` is a list of texts, joined with commas inside a text and not allowed in a path. An empty list stays `[]` as a whole body value and counts as empty elsewhere. `chat.messages` is a list of `{ "fromMe", "at", "text" }` and only allowed as a whole body value. `message.at` is a number, `isGroup` and `fromMe` are booleans, all others are texts.
+- A missing or empty value answers `400` in a path, leaves out a query parameter and becomes `null` as a whole body value or nothing inside a text.
+- `output` maps a field name to a path of object keys and list positions, such as `$.items[0].name` or `$['first name']`. A field name starts with a letter, followed by letters, digits or `_`, 64 characters at most. A path has at most 500 characters. A path that finds nothing gives `null`. An empty `output` returns the whole answer to everyone who can run the action, members included. That answer can hold sign-in data of the external system, so a client warns whoever saves an action without `output`.
+- `timeoutSeconds` is 5 to 270, default 30.
+- Responses add `id`, `scope`, `version`, `updatedAt` and `inputs`, the placeholders the action uses.
+
+#### Run and test
+
+Request for a run. `POST /actions/test` takes the same `input` beside `action`, an action as above whose `name` can be left out, and needs the right to change its connection.
+
+```json
+{ "input": { "contact": { "phone": "6580001111" } } }
+```
+
+Response `data`:
+
+```json
+{ "runId": "run_...", "output": { "orderNo": "A-102", "status": "shipped" }, "durationMs": 412 }
+```
+
+- Clients send only the values listed in `inputs`. The server ignores others. A body is always needed: `{}` when there is nothing to send. A request body has at most 256 KB, an answer of the external system at most 5 MB.
+- Only a `2xx` answer is a success. Redirects are followed within the same host only, at most three, and never when they would turn another method into `GET` or when the key is sent in the query. `304` counts as a redirect.
+- A `GET` is tried once more after a connection error, `502`, `503` or `504`, within the same time limit. So a `GET` that changes data in the external system can do it twice. The server never repeats another method, also not a `POST` of kind `read`, and clients do not repeat it after an unknown outcome.
+- Limits, counted per server process: 60 runs per minute per user and 120 per connection, and at the same time 5 runs per user, 15 per workspace and 50 in all. Beyond them, numeric `429` with `Retry-After` and `retryAfterSeconds`. A refused run is not recorded.
+- A client that disconnects does not stop a run. The run is still recorded.
+- Clients run and test actions over HTTP only. After a timeout or a lost connection the extension sends a WebSocket request again over HTTP, which could write twice.
+- For the other routes, over the WebSocket bridge an error arrives as the text of the same JSON body, without the HTTP status. `code` is `0` only for a success, so clients check it. Whole numbers above 2^53 lose digits over the bridge.
+
+#### Runs
+
+`GET /runs?actionId=&before=&limit=` lists runs, newest first, at most 100. `before` is the `runId` of the last run of the page before; one that is unknown or not visible answers `404 INTEGRATION_NOT_FOUND`. A `limit` of 0 or less or above 100 counts as 100. Users see their own runs. The owner also sees all runs of team actions. An entry holds `runId`, `actionId`, `userId`, `startedAt`, `durationMs`, `result`, `upstreamStatus` and `test`. `result` is `ok` or one of the failure types below. `actionId` is `null` for a test. An entry never holds input, output or addresses. Entries are deleted after 30 days.
+
+#### Errors
+
+| Status | `code` | Meaning | Client |
+| --- | --- | --- | --- |
+| `404` | `INTEGRATION_NOT_FOUND` | Connection, action or run deleted or not visible | Ask the user to choose another action |
+| `400`, `403`, `429` | numeric | Invalid request, not allowed, too many runs | Show the message or the wait |
+| `409` | `INTEGRATION_CHANGED` | Edited elsewhere | Reload before saving |
+| `409` | `INTEGRATION_LIMIT_REACHED` | Too many connections or actions | Show the limit |
+| `502` | `INTEGRATION_RUN_FAILED` | The external request failed | Show the text for `data.type` |
+| `503` | `INTEGRATION_UNAVAILABLE` | Integrations are not set up on this server | Show that they are unavailable |
+
+```json
+{
+  "code": "INTEGRATION_RUN_FAILED",
+  "message": "The external system refused the sign-in data",
+  "data": { "runId": "run_...", "type": "auth_failed", "upstreamStatus": 401, "retryable": false }
+}
+```
+
+`type` is `auth_failed` (401, 403), `not_found` (404), `rate_limited` (429), `rejected` (other 4xx), `upstream_error` (5xx), `unreachable`, `timeout`, `blocked_address`, `redirect_refused`, `invalid_answer` or `sign_in_missing` (nothing was sent, because the sign-in data has to be entered again). `upstreamStatus` is `null` without an answer. The external system's own text is never returned, so it cannot reach a customer. `retryable` says whether another try can help without the risk of writing twice: `true` for `rate_limited`, and for `upstream_error`, `unreachable` and `timeout` of a `GET`, otherwise `false`. `data` is `null` in the other errors of the table. A Flow stops at a failed action and sends nothing from it.
 
 ---
 

@@ -210,7 +210,7 @@ const CallLogManagement: React.FC<CallLogManagementProps> = ({ filterUserId }) =
     if (!deleteTarget) return;
 
     try {
-      await apiService.deleteCallLog(deleteTarget.callId);
+      await apiService.deleteCallLog(deleteTarget.callId, deleteTarget.tenantId);
       message.success('Call log deleted successfully');
       setDeleteTarget(null);
       fetchCallLogs();

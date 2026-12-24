@@ -16,6 +16,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services/integrations"
 	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 )
@@ -82,6 +83,7 @@ type Dependencies struct {
 	Database                        *gorm.DB
 	Redis                           *redis.Client
 	ZohoService                     *zohoService.Service
+	Integrations                    *integrations.Service
 }
 
 // configureTrustedProxies limits whose forwarding headers decide the client IP. Gin trusts every

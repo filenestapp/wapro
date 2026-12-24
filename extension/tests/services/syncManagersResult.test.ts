@@ -125,6 +125,7 @@ vi.mock('../../src/utils/database', async () => {
       get: async (id: string) => (await mocks.dbContactsToArray()).find((contact: any) => contact.id === id),
     },
     chatUploads: real.chatUploads,
+    chatMedia: real.chatMedia,
     transaction: real.transaction.bind(real),
     callLogs: { toArray: mocks.dbCallLogsToArray },
     media: { toArray: mocks.dbMediaToArray },
