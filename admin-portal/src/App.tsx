@@ -27,6 +27,7 @@ import PermissionManagement from './pages/PermissionManagement';
 import RegisterPage from './pages/Register';
 import ForgotPasswordPage from './pages/ForgotPassword';
 import RoleManagement from './pages/RoleManagement';
+import SeatManagement from './pages/SeatManagement';
 import SettingsManagement from './pages/SettingsManagement';
 import SessionManagement from './pages/SessionManagement';
 import SwaggerPage from './pages/SwaggerPage';
@@ -138,6 +139,8 @@ const App: React.FC = () => {
         return <TenantManagement />;
       case 'public-config':
         return <TenantPublicConfigManagement />;
+      case 'seats':
+        return <SeatManagement />;
       case 'user-list':
         return <WhatsAppUserManagement />;
       case 'whatsapp-roles':

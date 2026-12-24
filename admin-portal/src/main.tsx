@@ -7,6 +7,7 @@ import zhCN from 'antd/locale/zh_CN';
 import 'dayjs/locale/zh-cn';
 
 import App from './App';
+import AcceptInvitationPage from './pages/AcceptInvitation';
 import RecoveryPage from './pages/Recovery';
 import { IntlProvider } from './i18n';
 import { LocaleProvider, useLocale } from './contexts/LocaleContext';
@@ -17,9 +18,13 @@ import './styles.css';
 import './styles/portal.css';
 
 // Read the fragment once before routing, including under StrictMode.
-const recovering = window.location.pathname === '/recover-account';
-const token = recovering ? window.location.hash.slice(1) : '';
-if (recovering) window.history.replaceState(null, '', '/recover-account');
+const path = window.location.pathname.replace(/\/+$/, '');
+const recovering = path === '/recover-account';
+const joining = path === '/accept-invitation';
+const token = recovering
+  ? window.location.hash.slice(1)
+  : joining ? new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '' : '';
+if (recovering || joining) window.history.replaceState(null, '', path);
 
 const Root: React.FC = () => {
   const { locale } = useLocale();
@@ -79,7 +84,9 @@ const Root: React.FC = () => {
     >
       <IntlProvider locale={locale}>
         <AntdApp>
-          {recovering ? <RecoveryPage token={token} /> : <AuthProvider><App /></AuthProvider>}
+          {recovering ? <RecoveryPage token={token} />
+            : joining ? <AcceptInvitationPage token={token} />
+              : <AuthProvider><App /></AuthProvider>}
         </AntdApp>
       </IntlProvider>
     </ConfigProvider>
