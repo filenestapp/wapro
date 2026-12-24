@@ -31,6 +31,7 @@ const (
 	followUpRetryChats     = 5
 	followUpHorizon        = 370 * 24 * time.Hour
 	followUpDefaultHour    = 10
+	followUpTimeLayout     = "2006-01-02 Monday 15:04"
 )
 
 // The second call ends at the earlier of its own limit and the total.
@@ -50,12 +51,14 @@ var (
 	followUpRef = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,15}$`)
 )
 
-// FollowUpMessage is one text message under a neutral reference.
+// FollowUpMessage is one message under a neutral reference. It has a text, or the type of a
+// message whose content stays on the device.
 type FollowUpMessage struct {
 	Ref    string
 	FromMe bool
 	At     time.Time
 	Text   string
+	Media  string
 }
 
 type FollowUpChat struct {
@@ -64,6 +67,7 @@ type FollowUpChat struct {
 }
 
 type FollowUpRequest struct {
+	Now      time.Time
 	Location *time.Location
 	Locale   string
 	Chats    []FollowUpChat
@@ -111,10 +115,11 @@ func ParseFollowUpRequest(body []byte, now time.Time) (FollowUpRequest, error) {
 		Chats    []struct {
 			Ref      *string `json:"ref"`
 			Messages []struct {
-				Ref    *string `json:"ref"`
-				FromMe *bool   `json:"fromMe"`
-				At     *int64  `json:"at"`
-				Text   *string `json:"text"`
+				Ref    *string         `json:"ref"`
+				FromMe *bool           `json:"fromMe"`
+				At     *int64          `json:"at"`
+				Text   json.RawMessage `json:"text"`
+				Media  json.RawMessage `json:"media"`
 			} `json:"messages"`
 		} `json:"chats"`
 	}
@@ -131,7 +136,7 @@ func ParseFollowUpRequest(body []byte, now time.Time) (FollowUpRequest, error) {
 	if err != nil {
 		return fail()
 	}
-	req := FollowUpRequest{Location: location, Locale: "en"}
+	req := FollowUpRequest{Now: now, Location: location, Locale: "en"}
 	switch string(raw.Locale) {
 	case "":
 	case `"en"`, `"zh"`, `"es"`, `"pt"`:
@@ -152,23 +157,45 @@ func ParseFollowUpRequest(body []byte, now time.Time) (FollowUpRequest, error) {
 		messageRefs := map[string]bool{}
 		total := 0
 		for i, m := range c.Messages {
-			if m.Ref == nil || m.FromMe == nil || m.At == nil || m.Text == nil ||
-				!followUpRef.MatchString(*m.Ref) || messageRefs[*m.Ref] || strings.TrimSpace(*m.Text) == "" {
+			if m.Ref == nil || m.FromMe == nil || m.At == nil ||
+				!followUpRef.MatchString(*m.Ref) || messageRefs[*m.Ref] {
 				return fail()
 			}
 			messageRefs[*m.Ref] = true
-			length := utf8.RuneCountInString(*m.Text)
+			text, media, ok := followUpContent(m.Text, m.Media)
+			if !ok {
+				return fail()
+			}
+			length := utf8.RuneCountInString(text)
 			total += length
 			at := time.UnixMilli(*m.At)
 			if length > followUpMaxMessageText || total > followUpMaxChatText ||
 				at.Before(earliest) || at.After(latest) || (i > 0 && at.Before(chat.Messages[i-1].At)) {
 				return fail()
 			}
-			chat.Messages = append(chat.Messages, FollowUpMessage{Ref: *m.Ref, FromMe: *m.FromMe, At: at, Text: *m.Text})
+			chat.Messages = append(chat.Messages, FollowUpMessage{Ref: *m.Ref, FromMe: *m.FromMe, At: at, Text: text, Media: media})
+		}
+		if total == 0 {
+			// Without any text there is nothing to cite.
+			return fail()
 		}
 		req.Chats = append(req.Chats, chat)
 	}
 	return req, nil
+}
+
+// followUpContent accepts a text that is not blank or a known media type, never both.
+func followUpContent(rawText, rawMedia json.RawMessage) (text, media string, ok bool) {
+	if rawMedia == nil {
+		// null leaves the text empty.
+		err := json.Unmarshal(rawText, &text)
+		return text, "", err == nil && strings.TrimSpace(text) != ""
+	}
+	switch string(rawMedia) {
+	case `"image"`, `"audio"`, `"video"`, `"document"`:
+		return "", strings.Trim(string(rawMedia), `"`), rawText == nil
+	}
+	return "", "", false
 }
 
 // decodeStrict accepts one JSON value with known fields only.
@@ -252,7 +279,7 @@ func (s *followUpAnalysisService) ask(ctx context.Context, req FollowUpRequest, 
 	ctx, cancel := context.WithTimeout(ctx, followUpCallLimit)
 	defer cancel()
 
-	input, err := followUpInput(req.Location, chats)
+	input, err := followUpInput(req, chats)
 	if err != nil {
 		return nil, errFollowUpUnusable
 	}
@@ -286,12 +313,13 @@ func (s *followUpAnalysisService) ask(ctx context.Context, req FollowUpRequest, 
 }
 
 // followUpInput gives the AI local times, so it never has to calculate with epochs.
-func followUpInput(loc *time.Location, chats []FollowUpChat) (string, error) {
+func followUpInput(req FollowUpRequest, chats []FollowUpChat) (string, error) {
 	type message struct {
-		Ref  string `json:"ref"`
-		From string `json:"from"`
-		Time string `json:"time"`
-		Text string `json:"text"`
+		Ref   string `json:"ref"`
+		From  string `json:"from"`
+		Time  string `json:"time"`
+		Text  string `json:"text,omitempty"`
+		Media string `json:"media,omitempty"`
 	}
 	type chat struct {
 		Ref      string    `json:"ref"`
@@ -299,8 +327,9 @@ func followUpInput(loc *time.Location, chats []FollowUpChat) (string, error) {
 	}
 	input := struct {
 		TimeZone string `json:"timeZone"`
+		Now      string `json:"now"`
 		Chats    []chat `json:"chats"`
-	}{TimeZone: loc.String()}
+	}{TimeZone: req.Location.String(), Now: req.Now.In(req.Location).Format(followUpTimeLayout)}
 	for _, c := range chats {
 		item := chat{Ref: c.Ref}
 		for _, m := range c.Messages {
@@ -308,7 +337,7 @@ func followUpInput(loc *time.Location, chats []FollowUpChat) (string, error) {
 			if m.FromMe {
 				from = "seller"
 			}
-			item.Messages = append(item.Messages, message{m.Ref, from, m.At.In(loc).Format("2006-01-02 Monday 15:04"), m.Text})
+			item.Messages = append(item.Messages, message{m.Ref, from, m.At.In(req.Location).Format(followUpTimeLayout), m.Text, m.Media})
 		}
 		input.Chats = append(input.Chats, item)
 	}
@@ -376,7 +405,10 @@ func parseFollowUpAnswer(content string, loc *time.Location, chats []FollowUpCha
 func validFollowUps(items []followUpAnswerItem, chat FollowUpChat, loc *time.Location) []FollowUpSuggestion {
 	sources := map[string]FollowUpMessage{}
 	for _, m := range chat.Messages {
-		sources[m.Ref] = m
+		// The user checks a suggestion against the cited text, so media cannot be cited.
+		if m.Media == "" {
+			sources[m.Ref] = m
+		}
 	}
 	out := []FollowUpSuggestion{}
 	for _, item := range items {

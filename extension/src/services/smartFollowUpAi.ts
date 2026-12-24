@@ -35,18 +35,18 @@ export function aiAccess(): 'ready' | 'signIn' | 'none' {
   return authService.isAuthenticated() ? 'ready' : 'signIn'
 }
 
-/** The newest texts that fit the limits, oldest first. Empty when nothing can be sent. */
+/** The newest texts and media types that fit the limits, oldest first. Empty when there is no text to send. */
 export function textsToSend(lines: Line[], now = Date.now()): Line[] {
   const kept: Line[] = []
   let length = 0
-  const recent = lines.filter(line => line.text.trim() && line.at >= now - WEEK && line.at <= now + 3600000)
+  const recent = lines.filter(line => (line.text.trim() || line.media) && line.at >= now - WEEK && line.at <= now + 3600000)
   for (const line of recent.sort((a, b) => a.at - b.at).slice(-MESSAGES).reverse()) {
     const characters = Array.from(line.text.trim()).slice(0, MESSAGE_LENGTH)
     length += characters.length
     if (length > CHAT_LENGTH) break
     kept.unshift({ ...line, text: characters.join('') })
   }
-  return kept
+  return kept.some(line => line.text) ? kept : []
 }
 
 export const batchCount = (chats: number) => Math.ceil(chats / BATCH_SIZE)
@@ -72,7 +72,8 @@ async function analyzeBatch(chats: AiChat[], locale: string) {
       // Positions instead of names, numbers and message ids.
       chats: chats.map((chat, c) => ({
         ref: 'c' + (c + 1),
-        messages: chat.lines.map((line, m) => ({ ref: 'm' + (m + 1), fromMe: line.mine, at: line.at, text: line.text })),
+        messages: chat.lines.map((line, m) => ({ ref: 'm' + (m + 1), fromMe: line.mine, at: line.at,
+          ...(line.media ? { media: line.media } : { text: line.text }) })),
       })),
     },
   })
@@ -82,7 +83,7 @@ async function analyzeBatch(chats: AiChat[], locale: string) {
     if (answer?.status !== 'ok') return null
     return answer.suggestions.flatMap(({ sourceRef, ...suggestion }) => {
       const source = chat.lines[Number(sourceRef.slice(1)) - 1]
-      return source ? [{ ...suggestion, source }] : []
+      return source?.text ? [{ ...suggestion, source }] : []
     })
   })
 }
