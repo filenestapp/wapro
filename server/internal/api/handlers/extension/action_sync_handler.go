@@ -1,7 +1,7 @@
 package extension
 
 import (
-	"time"
+	"encoding/json"
 
 	"github.com/gin-gonic/gin"
 
@@ -25,20 +25,7 @@ type actionSyncPullQuery struct {
 }
 
 type actionSyncPushPayload struct {
-	Actions []struct {
-		ID          string `json:"id" binding:"required"`
-		Name        string `json:"name" binding:"required"`
-		Action      string `json:"action"`
-		Checked     int    `json:"checked"`
-		Icon        string `json:"icon" binding:"required"`
-		Label       string `json:"label" binding:"required"`
-		Description string `json:"description" binding:"required"`
-		Priority    int    `json:"priority"`
-		IsDefault   bool   `json:"isDefault"`
-		UpdatedAt   string `json:"updatedAt"`
-		Version     uint   `json:"version"`
-		Deleted     bool   `json:"deleted"`
-	} `json:"actions" binding:"required,dive"`
+	Actions []json.RawMessage `json:"actions" binding:"required"`
 }
 
 // PullByUser is optimized for user-based queries (no tenant required)
@@ -82,45 +69,13 @@ func (h *ActionSyncHandler) PushByUser(c *gin.Context) {
 		return
 	}
 
-	upserts := make([]services.CloudActionUpsert, 0, len(payload.Actions))
-	for _, item := range payload.Actions {
-		updatedAt, err := time.Parse(time.RFC3339Nano, item.UpdatedAt)
-		if err != nil {
-			response.BadRequestError(c, h.t(c, "error.sync.invalid_timestamp"))
-			return
-		}
-
-		// // Extract payload fields with default values
-		// name := item.Name
-		// action := item.Action
-		// checked := item.Checked
-		// icon := item.Icon
-		// label := item.Label
-		// description := item.Description
-		// isDefault := item.IsDefault
-		// priority := item.Priority
-
-		upserts = append(upserts, services.CloudActionUpsert{
-			ID:          item.ID,
-			Name:        item.Name,
-			Action:      item.Action,
-			Checked:     item.Checked,
-			Icon:        item.Icon,
-			Label:       item.Label,
-			Description: item.Description,
-			IsDefault:   item.IsDefault,
-			Priority:    item.Priority,
-			UpdatedAt:   updatedAt,
-			Version:     item.Version,
-			Deleted:     item.Deleted,
-		})
-	}
-
+	upserts, rejected := readSyncRecords[services.CloudActionUpsert](payload.Actions)
 	result, err := h.actions.PushByUser(c.Request.Context(), user, upserts)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
+	result.Rejected = append(result.Rejected, rejected...)
 
 	response.Success(c, result)
 }

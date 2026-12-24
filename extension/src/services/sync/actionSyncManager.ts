@@ -16,6 +16,8 @@ type SyncPushPayload = {
 interface SyncPushResponse {
   synced?: DbAction[];
   conflicts?: DbAction[];
+  /** IDs of the records that the server cannot store. */
+  rejected?: string[];
 }
 
 /**
@@ -84,8 +86,16 @@ class ActionSyncManager {
       const lastSyncIso = (await dbUtils.getSetting(this.storageKey, null)) as string | null;
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
 
-      await this.pushChanges(lastSync);
+      // A refused upload does not stop the download. The position stays, so everything that was
+      // not uploaded is sent again.
+      let pushError: unknown;
+      try {
+        await this.pushChanges(lastSync);
+      } catch (error) {
+        pushError = error;
+      }
       await this.pullChanges(lastSync);
+      if (pushError) throw pushError;
 
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
       return { status: 'succeeded' };
@@ -143,6 +153,10 @@ class ActionSyncManager {
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('Action sync conflicts detected:', conflicts.length);
+      }
+      const rejected = response.data?.rejected ?? [];
+      if (rejected.length > 0) {
+        throw new Error(`The server cannot store these Flows: ${rejected.join(', ')}`);
       }
     } catch (error) {
       debugLogger.warn('Failed to push action changes:', error);

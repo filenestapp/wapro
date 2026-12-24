@@ -247,6 +247,8 @@ The auth errors in the table below use a string `code`. Other errors named in §
 
 A synced record belongs to the seat that uploads it. Call logs, AI prompts, AI reports, media and media tags of two seats of a workspace with the same ID are two records, for example both sides of a call. A campaign ID is unique in the database, so an upload from a second seat with an ID that is already used is refused. The Admin Portal lists the calls of both seats, so `DELETE /admin/call-logs/:id` needs the `userId` of the seat and answers `400` without it.
 
+`POST /api/user/sync/actions` and `POST /api/user/sync/plugins` need the same fields as `POST /api/user/actions` and `POST /api/user/plugins`, and `id` and `updatedAt`. A record that the server cannot store does not stop the others: its ID is in `rejected` (`string[]`, `""` without a readable ID) next to `synced` and `conflicts`. Clients do not treat such a record as uploaded.
+
 ### 4.2 Billing & Stripe (`/api/billing/*`, `/api/webhooks/stripe`)
 
 1. **`GET /api/billing/plans`** (Public)

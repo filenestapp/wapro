@@ -1,7 +1,7 @@
 package extension
 
 import (
-	"time"
+	"encoding/json"
 
 	"github.com/gin-gonic/gin"
 
@@ -25,19 +25,7 @@ type pluginSyncPullQuery struct {
 }
 
 type pluginSyncPushPayload struct {
-	Plugins []struct {
-		ID           string `json:"id" binding:"required"`
-		Name         string `json:"name" binding:"required"`
-		Icon         string `json:"icon" binding:"required"`
-		ActionID     string `json:"actionId" binding:"required,max=40"`
-		SyncActionID string `json:"syncActionId" binding:"max=40"`
-		Scope        string `json:"scope" binding:"required"`
-		Position     string `json:"position" binding:"required"`
-		Enabled      bool   `json:"enabled"`
-		UpdatedAt    string `json:"updatedAt"`
-		Version      uint   `json:"version"`
-		Deleted      bool   `json:"deleted"`
-	} `json:"plugins" binding:"required,dive"`
+	Plugins []json.RawMessage `json:"plugins" binding:"required"`
 }
 
 // PullByUser is optimized for user-based queries (no tenant required)
@@ -81,34 +69,13 @@ func (h *PluginSyncHandler) PushByUser(c *gin.Context) {
 		return
 	}
 
-	upserts := make([]services.CloudPluginUpsert, 0, len(payload.Plugins))
-	for _, item := range payload.Plugins {
-		updatedAt, err := time.Parse(time.RFC3339Nano, item.UpdatedAt)
-		if err != nil {
-			response.BadRequestError(c, h.t(c, "error.sync.invalid_timestamp"))
-			return
-		}
-
-		upserts = append(upserts, services.CloudPluginUpsert{
-			ID:           item.ID,
-			Name:         item.Name,
-			Icon:         item.Icon,
-			ActionID:     item.ActionID,
-			SyncActionID: item.SyncActionID,
-			Scope:        item.Scope,
-			Position:     item.Position,
-			Enabled:      item.Enabled,
-			UpdatedAt:    updatedAt,
-			Version:      item.Version,
-			Deleted:      item.Deleted,
-		})
-	}
-
+	upserts, rejected := readSyncRecords[services.CloudPluginUpsert](payload.Plugins)
 	result, err := h.plugins.PushByUser(c.Request.Context(), user, upserts)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
+	result.Rejected = append(result.Rejected, rejected...)
 
 	response.Success(c, result)
 }
