@@ -1,155 +1,132 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Button,
-  Descriptions,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Popconfirm,
-  Select,
-  Space,
-  Tag,
-  Typography,
-  message,
-} from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { App, Button, Form, Input, InputNumber, Modal, Switch } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import DataTableFrame from '../components/portal/DataTableFrame';
-import FilterToolbar from '../components/portal/FilterToolbar';
 import EmptyState from '../components/portal/EmptyState';
+import FilterToolbar from '../components/portal/FilterToolbar';
 import PageHeader from '../components/portal/PageHeader';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
-
-const { TextArea } = Input;
 
 interface UserWorkflow {
   id: string;
-  tenantId: number;
-  userId: number;
   name: string;
   action: string;
   checked: number;
   icon?: string;
   label?: string;
   description?: string;
-  isDefault?: boolean;
   priority?: number;
   version?: number;
   dataUpdatedAt?: string;
-  source?: string;
-  createdAt?: string;
-  updatedAt?: string;
 }
 
-interface WorkflowManagementProps {
-  filterUserId?: string | null;
+interface WorkflowFormValues {
+  id: string;
+  name: string;
+  label?: string;
+  icon?: string;
+  description?: string;
+  enabled: boolean;
+  priority?: number;
+  action?: string;
 }
+
+const nameOf = (workflow: UserWorkflow) => workflow.label || workflow.name;
 
 const formatJSON = (value: string) => {
-  const trimmed = (value || '').trim();
-  if (!trimmed) return '';
   try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
+    return JSON.stringify(JSON.parse(value), null, 2);
   } catch {
     return value;
   }
 };
 
-const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId }) => {
+const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
+  const t = useT();
+  const format = useFormat();
+  const { message } = App.useApp();
   const { hasPermission } = useAuth();
-  const [form] = Form.useForm();
+  const [form] = Form.useForm<WorkflowFormValues>();
   const [workflows, setWorkflows] = useState<UserWorkflow[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingWorkflow, setEditingWorkflow] = useState<UserWorkflow | null>(null);
+  // null: closed, 'new': create, otherwise the workflow being edited.
+  const [editing, setEditing] = useState<UserWorkflow | 'new' | null>(null);
+  const latestLoad = useRef(0);
 
-  const canCreate = hasPermission('cloud_actions:create');
-  const canUpdate = hasPermission('cloud_actions:update');
-  const canDelete = hasPermission('cloud_actions:delete');
-
-  const loadWorkflows = async () => {
-    if (!filterUserId) {
-      setWorkflows([]);
-      return;
-    }
-
+  const loadWorkflows = useCallback(async () => {
+    const current = ++latestLoad.current;
+    if (!filterUserId) return;
     setLoading(true);
     try {
       const data = await apiService.getUserWorkflows(filterUserId);
-      setWorkflows(data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load workflows');
+      if (current === latestLoad.current) setWorkflows(data || []);
+    } catch (error) {
+      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('common.loadFailed'));
     } finally {
-      setLoading(false);
+      if (current === latestLoad.current) setLoading(false);
     }
-  };
+  }, [filterUserId, message, t]);
+
+  useEffect(() => {
+    // Do not show the workflows of the user before.
+    setWorkflows([]);
+    setEditing(null);
+  }, [filterUserId]);
 
   useEffect(() => {
     loadWorkflows();
-  }, [filterUserId]);
+    return () => { latestLoad.current += 1; };
+  }, [loadWorkflows]);
 
-  const openCreateModal = () => {
-    setEditingWorkflow(null);
+  // After a save or delete, read the user that is chosen then.
+  const reloadWorkflows = useRef(loadWorkflows);
+  reloadWorkflows.current = loadWorkflows;
+
+  const openEditor = (workflow: UserWorkflow | 'new') => {
     form.resetFields();
-    form.setFieldsValue({
-      checked: 1,
-      priority: 0,
-      action: '',
-    });
-    setModalOpen(true);
-  };
-
-  const openEditModal = (workflow: UserWorkflow) => {
-    setEditingWorkflow(workflow);
-    form.setFieldsValue({
-      id: workflow.id,
-      name: workflow.name,
-      label: workflow.label,
-      icon: workflow.icon,
-      description: workflow.description,
-      checked: workflow.checked,
-      priority: workflow.priority || 0,
-      action: formatJSON(workflow.action),
-    });
-    setModalOpen(true);
-  };
-
-  const handleSave = async () => {
-    if (!filterUserId) {
-      message.warning('Please select a WhatsApp user first');
-      return;
+    if (workflow !== 'new') {
+      form.setFieldsValue({
+        id: workflow.id,
+        name: workflow.name,
+        label: workflow.label,
+        icon: workflow.icon,
+        description: workflow.description,
+        enabled: Boolean(workflow.checked),
+        priority: workflow.priority || 0,
+        action: formatJSON(workflow.action || ''),
+      });
     }
+    setEditing(workflow);
+  };
 
+  const handleSave = async (values: WorkflowFormValues) => {
+    if (!filterUserId || !editing || saving) return;
+    setSaving(true);
+    const data = {
+      id: values.id,
+      name: values.name,
+      label: values.label || '',
+      icon: values.icon || '',
+      description: values.description || '',
+      checked: values.enabled ? 1 : 0,
+      priority: values.priority ?? 0,
+      action: values.action || '',
+    };
     try {
-      const values = await form.validateFields();
-      const payload = {
-        id: values.id,
-        name: values.name,
-        label: values.label || '',
-        icon: values.icon || '',
-        description: values.description || '',
-        checked: values.checked ?? 0,
-        priority: values.priority ?? 0,
-        action: values.action || '',
-        version: editingWorkflow?.version,
-      };
-
-      setSaving(true);
-      if (editingWorkflow) {
-        await apiService.updateUserWorkflow(filterUserId, editingWorkflow.id, payload);
-        message.success('Workflow updated');
-      } else {
-        await apiService.createUserWorkflow(filterUserId, payload);
-        message.success('Workflow created');
-      }
-      setModalOpen(false);
-      await loadWorkflows();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to save workflow');
+      if (editing === 'new') await apiService.createUserWorkflow(filterUserId, data);
+      else await apiService.updateUserWorkflow(filterUserId, editing.id, { ...data, version: editing.version });
+      message.success(t('common.saved'));
+      setEditing(null);
+      reloadWorkflows.current();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -159,180 +136,132 @@ const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId })
     if (!filterUserId) return;
     try {
       await apiService.deleteUserWorkflow(filterUserId, workflow.id);
-      message.success('Workflow deleted');
-      await loadWorkflows();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete workflow');
+      message.success(t('common.deleted'));
+      reloadWorkflows.current();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
+  const renderName = (workflow: UserWorkflow) => (
+    <span className="portal-record__text">
+      <span className="portal-record__title portal-clamp">{nameOf(workflow)}</span>
+      <span className="portal-record__meta portal-clamp">{workflow.description || workflow.id}</span>
+    </span>
+  );
+
+  const renderStatus = (workflow: UserWorkflow) => (
+    <StatusBadge label={t(workflow.checked ? 'common.active' : 'common.inactive')} tone={workflow.checked ? 'success' : 'default'} />
+  );
+
+  const renderActions = (workflow: UserWorkflow) => (
+    <RowActions
+      name={nameOf(workflow)}
+      actions={[
+        hasPermission('cloud_actions:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(workflow) },
+        hasPermission('cloud_actions:delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('common.deleteTitle', { name: nameOf(workflow) }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(workflow),
+        },
+      ]}
+    />
+  );
+
   const columns: ColumnsType<UserWorkflow> = [
+    { title: t('common.name'), key: 'name', render: (_, record) => renderName(record) },
+    { title: t('common.status'), key: 'status', render: (_, record) => renderStatus(record) },
     {
-      title: 'Workflow',
-      key: 'workflow',
-      render: (_, record) => (
-        <Space direction="vertical" size={2}>
-          <Typography.Text strong>{record.label || record.name}</Typography.Text>
-          <Typography.Text type="secondary" copyable={{ text: record.id }}>
-            {record.id}
-          </Typography.Text>
-        </Space>
-      ),
-    },
-    {
-      title: 'Status',
-      key: 'status',
-      width: 130,
-      render: (_, record) => (
-        <StatusBadge label={record.checked ? 'Enabled' : 'Disabled'} tone={record.checked ? 'success' : 'default'} />
-      ),
-    },
-    {
-      title: 'Source',
-      dataIndex: 'source',
-      key: 'source',
-      width: 120,
-      render: (source) => <Tag>{source || 'extension'}</Tag>,
-    },
-    {
-      title: 'Priority',
-      dataIndex: 'priority',
+      title: t('workflows.priority'),
       key: 'priority',
-      width: 100,
+      align: 'right',
       sorter: (a, b) => (a.priority || 0) - (b.priority || 0),
+      render: (_, record) => format.number(record.priority),
     },
-    {
-      title: 'Updated',
-      dataIndex: 'dataUpdatedAt',
-      key: 'dataUpdatedAt',
-      width: 190,
-      render: (value) => value ? new Date(value).toLocaleString() : '-',
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right',
-      width: 140,
-      render: (_, record) => (
-        <Space>
-          <Button
-            type="text"
-            icon={<EditOutlined />}
-            disabled={!canUpdate}
-            onClick={() => openEditModal(record)}
-          />
-          <Popconfirm
-            title="Delete workflow?"
-            description="This will mark the user workflow as deleted."
-            okText="Delete"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="text" danger icon={<DeleteOutlined />} disabled={!canDelete} />
-          </Popconfirm>
-        </Space>
-      ),
-    },
+    { title: t('common.updatedAt'), key: 'updatedAt', render: (_, record) => format.dateTime(record.dataUpdatedAt) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 120, render: (_, record) => renderActions(record) },
   ];
 
-  if (!filterUserId) {
-    return (
-      <>
-        <PageHeader title="Workflows" />
-        <FilterToolbar />
-        <EmptyState
-          title="No WhatsApp user selected"
-          description="Choose a WhatsApp user above to manage that user's workflows."
-        />
-      </>
-    );
-  }
-
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="WhatsApp Data"
-        title="Workflows"
-        description="Manage cloud action workflows for the selected WhatsApp user."
-        actions={(
-          <Space wrap>
-            <Button icon={<ReloadOutlined />} onClick={loadWorkflows}>
-              Refresh
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} disabled={!canCreate} onClick={openCreateModal}>
-              Add Workflow
-            </Button>
-          </Space>
+        title={t('nav.user-workflows')}
+        description={t('workflows.help')}
+        actions={filterUserId && hasPermission('cloud_actions:create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('workflows.create')}</Button>
         )}
       />
-      <FilterToolbar />
-
-      <Descriptions size="small" column={3} bordered>
-        <Descriptions.Item label="User ID">{filterUserId}</Descriptions.Item>
-        <Descriptions.Item label="Workflows">{workflows.length}</Descriptions.Item>
-        <Descriptions.Item label="Enabled">{workflows.filter(item => item.checked).length}</Descriptions.Item>
-      </Descriptions>
-
-      <DataTableFrame
-        columns={columns}
-        dataSource={workflows}
-        loading={loading}
-        rowKey="id"
-        pagination={false}
-      />
+      <FilterToolbar actions={filterUserId && <RefreshButton onClick={loadWorkflows} loading={loading} />} />
+      {filterUserId ? (
+        <DataTableFrame
+          columns={columns}
+          dataSource={workflows}
+          rowKey="id"
+          loading={loading}
+          pagination={false}
+          emptyDescription={t('workflows.empty')}
+          mobileCard={(record) => (
+            <>
+              <div className="portal-card-row">{renderName(record)}{renderStatus(record)}</div>
+              <div className="portal-card-row">
+                <span className="portal-record__meta">{format.dateTime(record.dataUpdatedAt)}</span>
+                {renderActions(record)}
+              </div>
+            </>
+          )}
+        />
+      ) : (
+        <EmptyState title={t('userFilter.choose')} description={t('workflows.chooseUser')} />
+      )}
 
       <Modal
-        title={editingWorkflow ? 'Edit Workflow' : 'Create Workflow'}
-        open={modalOpen}
-        onCancel={() => setModalOpen(false)}
-        onOk={handleSave}
+        title={t(editing === 'new' ? 'workflows.create' : 'workflows.edit')}
+        open={editing !== null}
+        onCancel={() => setEditing(null)}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
         confirmLoading={saving}
-        width={860}
-        destroyOnHidden
+        width={720}
+        forceRender
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ enabled: true, priority: 0 }}>
+          <Form.Item name="name" label={t('common.name')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input />
+          </Form.Item>
           <Form.Item
-            label="Workflow ID"
             name="id"
-            rules={[{ required: true, message: 'Workflow ID is required' }]}
+            label={t('workflows.id')}
+            extra={editing === 'new' ? t('workflows.id.help') : undefined}
+            rules={[{ required: true, message: t('common.required') }]}
           >
-            <Input disabled={Boolean(editingWorkflow)} placeholder="lead-followup-flow" />
+            <Input disabled={editing !== 'new'} placeholder="lead-follow-up" />
           </Form.Item>
-          <Form.Item
-            label="Name"
-            name="name"
-            rules={[{ required: true, message: 'Name is required' }]}
-          >
-            <Input placeholder="Lead Follow-up Flow" />
+          <Form.Item name="description" label={t('common.description')}>
+            <Input />
           </Form.Item>
-          <Space.Compact style={{ width: '100%' }}>
-            <Form.Item label="Label" name="label" style={{ width: '40%' }}>
-              <Input placeholder="Display label" />
+          <div className="portal-form-columns">
+            <Form.Item name="label" label={t('workflows.label')}>
+              <Input />
             </Form.Item>
-            <Form.Item label="Icon" name="icon" style={{ width: '30%' }}>
+            <Form.Item name="icon" label={t('workflows.icon')}>
               <Input placeholder="Zap" />
             </Form.Item>
-            <Form.Item label="Priority" name="priority" style={{ width: '30%' }}>
-              <InputNumber style={{ width: '100%' }} />
+            <Form.Item name="priority" label={t('workflows.priority')}>
+              <InputNumber />
             </Form.Item>
-          </Space.Compact>
-          <Form.Item label="Enabled" name="checked">
-            <Select
-              options={[
-                { value: 1, label: 'Enabled' },
-                { value: 0, label: 'Disabled' },
-              ]}
-            />
+          </div>
+          <Form.Item name="enabled" label={t('common.active')} valuePropName="checked">
+            <Switch />
           </Form.Item>
-          <Form.Item label="Description" name="description">
-            <Input placeholder="What this workflow does" />
-          </Form.Item>
-          <Form.Item label="Action Configuration" name="action">
-            <TextArea rows={12} placeholder="Workflow JSON or action payload" />
+          <Form.Item name="action" label={t('workflows.config')}>
+            <Input.TextArea className="portal-code" rows={10} spellCheck={false} />
           </Form.Item>
         </Form>
       </Modal>
-    </Space>
+    </div>
   );
 };
 

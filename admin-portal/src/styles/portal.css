@@ -373,7 +373,11 @@
   width: 200px;
 }
 
-.portal-filter-toolbar .portal-paged-select .ant-select-selection-placeholder {
+.portal-filter-toolbar__select.ant-select {
+  width: 140px;
+}
+
+.portal-filter-toolbar .ant-select-selection-placeholder {
   color: var(--portal-text);
 }
 
@@ -538,6 +542,34 @@ button.portal-record__title:hover {
   white-space: nowrap;
 }
 
+/* The same for text that may take a few lines. */
+.portal-clamp-lines {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.portal-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.portal-progress {
+  display: grid;
+  min-width: 160px;
+}
+
+.portal-form-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.portal-form-columns .ant-input-number {
+  width: 100%;
+}
+
 .portal-row-actions {
   display: inline-flex;
   align-items: center;
@@ -596,6 +628,141 @@ button.portal-record__title:hover {
 
 .portal-details .ant-descriptions-item-label {
   width: 120px;
+}
+
+.portal-details__list {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* Chat */
+.portal-chat {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 80px);
+  min-height: 420px;
+  overflow: hidden;
+}
+
+.portal-chat__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--portal-border);
+}
+
+.portal-chat__header .portal-record__text {
+  flex: 1;
+}
+
+.portal-chat__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal-chat__messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 16px 16px;
+  background: var(--portal-canvas);
+}
+
+.portal-chat__messages > div {
+  display: grid;
+  gap: 6px;
+}
+
+.portal-chat__loading,
+.portal-chat__day {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 4px;
+}
+
+.portal-chat__day {
+  color: var(--portal-muted);
+  font-size: 12px;
+}
+
+.portal-chat__message {
+  display: grid;
+  gap: 4px;
+  justify-self: start;
+  max-width: min(75%, 560px);
+  padding: 8px 12px;
+  border: 1px solid var(--portal-border);
+  border-radius: 4px 12px 12px 12px;
+  background: var(--portal-surface);
+  overflow-wrap: anywhere;
+}
+
+.portal-chat__message--mine {
+  justify-self: end;
+  border-color: transparent;
+  border-radius: 12px 4px 12px 12px;
+  background: var(--portal-primary-soft);
+}
+
+.portal-chat__author {
+  color: var(--portal-primary-text);
+  font-size: 12px;
+}
+
+.portal-chat__label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.portal-chat__quote {
+  display: grid;
+  padding: 4px 8px;
+  border-inline-start: 3px solid var(--portal-primary);
+  border-radius: 4px;
+  background: var(--portal-canvas-soft);
+  color: var(--portal-muted);
+  font-size: 12px;
+}
+
+.portal-chat__quote span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal-chat__media,
+.portal-chat__audio {
+  max-width: 100%;
+}
+
+.portal-chat__media,
+.portal-chat__media img {
+  max-height: 320px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.portal-chat__time {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+  color: var(--portal-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-chat__receipt .anticon + .anticon {
+  margin-inline-start: -7px;
+}
+
+.portal-chat__receipt--read {
+  color: var(--portal-primary-text);
 }
 
 /* Dashboard */
@@ -776,6 +943,23 @@ button.portal-record__title:hover {
   .portal-filter-toolbar__controls .portal-paged-select.ant-select,
   .portal-filter-toolbar__search.ant-input-affix-wrapper {
     width: 100% !important;
+  }
+
+  .portal-filter-toolbar__controls .portal-filter-toolbar__select.ant-select,
+  .portal-filter-toolbar__controls .ant-picker {
+    width: 100%;
+  }
+
+  .portal-form-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .portal-chat {
+    height: calc(100dvh - 180px);
+  }
+
+  .portal-chat__message {
+    max-width: 88%;
   }
 
   .portal-data-table-frame--has-mobile-cards {

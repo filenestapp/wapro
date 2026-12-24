@@ -120,7 +120,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       setContacts(response.data);
       setTotal(response.pagination.total);
     } catch (error) {
-      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('contacts.loadFailed'));
+      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('common.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -305,7 +305,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
           key: 'delete',
           label: t('common.delete'),
           danger: true,
-          confirm: { title: t('contacts.delete.title', { name: nameOf(contact) }), description: t('common.cannotUndo') },
+          confirm: { title: t('common.deleteTitle', { name: nameOf(contact) }), description: t('common.cannotUndo') },
           onClick: () => handleDelete(contact),
         },
       ]}
