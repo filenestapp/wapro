@@ -1,4 +1,6 @@
+import { getCurrentDatabase } from '../../utils/database';
 import { APIError } from '../apiClient';
+import { currentAccount } from '../currentAccount';
 import { todoSyncManager } from '../sync/todoSyncManager';
 import { localDataProvider } from './localProvider';
 import { remoteDataProvider as cloud } from './remoteProvider';
@@ -47,16 +49,26 @@ const lookedUp = (
 /** There is no route for one custom tag. */
 const customTagInCloud = async (id?: string) => (await cloud.customTags.list()).some(tag => tag.id === id);
 
+/** A new record is sent as it is now: the user can have corrected it since the server refused it. */
+const createLatest = (table: 'contacts' | 'knowledgeEntries' | 'messages' | 'timeBasedReplies' | 'aiAnalysisReports' | 'aiPrompts', create: Send): Send =>
+  async payload => {
+    const account = currentAccount();
+    const database = getCurrentDatabase();
+    const record = await database.table(table).get(payload.id);
+    if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+    return create(record ?? payload);
+  };
+
 /** Read at the first use: the providers import each other. */
 let operations: Record<string, Partial<Record<string, Send>>> | undefined;
 const allOperations = (): Record<string, Record<string, Send>> => ({
   contact: {
-    ...records(cloud.contacts as any),
+    ...records(cloud.contacts as any), create: createLatest('contacts', record => cloud.contacts.create(record)),
     update: ({ id, payload, contactInfo }) => cloud.contacts.update(id, payload, contactInfo),
     sync: ({ contacts, options }) => cloud.contacts.syncWhatsAppContacts(contacts, options),
   },
-  knowledge: { ...records(cloud.knowledge as any), bulkUpsert: ({ entries }) => cloud.knowledge.bulkUpsert(entries) },
-  message: { ...records(cloud.messages as any), bulkUpsert: ({ messages }) => cloud.messages.bulkUpsert(messages) },
+  knowledge: { ...records(cloud.knowledge as any), create: createLatest('knowledgeEntries', record => cloud.knowledge.create(record)), bulkUpsert: ({ entries }) => cloud.knowledge.bulkUpsert(entries) },
+  message: { ...records(cloud.messages as any), create: createLatest('messages', record => cloud.messages.create(record)), bulkUpsert: ({ messages }) => cloud.messages.bulkUpsert(messages) },
   // Created and changed to-dos are not queued, the sync finds them.
   todo: { delete: ({ id, user }) => todoSyncManager.sendDeletion(id, user) },
   campaign: {
@@ -73,7 +85,7 @@ const allOperations = (): Record<string, Record<string, Send>> => ({
     delete: ({ key }) => cloud.settings.delete(key),
     bulkUpsert: ({ settings }) => cloud.settings.bulkUpsert(settings),
   },
-  timeBasedReply: { ...records(cloud.timeBasedReplies as any), bulkUpsert: ({ replies }) => cloud.timeBasedReplies.bulkUpsert(replies) },
+  timeBasedReply: { ...records(cloud.timeBasedReplies as any), create: createLatest('timeBasedReplies', record => cloud.timeBasedReplies.create(record)), bulkUpsert: ({ replies }) => cloud.timeBasedReplies.bulkUpsert(replies) },
   action: {
     ...records(cloud.actions as any),
     create: ({ id }) => cloud.actions.createOnce(id),
@@ -100,8 +112,8 @@ const allOperations = (): Record<string, Record<string, Send>> => ({
     incrementUsage: ({ id, usageCount, version }) => cloud.mediaTags.update(id, { usageCount, version }),
     bulkUpsert: ({ tags }) => cloud.mediaTags.bulkUpsert(tags),
   },
-  aiAnalysisReport: { ...records(cloud.aiAnalysisReports as any), bulkUpsert: ({ reports }) => cloud.aiAnalysisReports.bulkUpsert(reports) },
-  aiPrompt: { ...records(cloud.aiPrompts as any), bulkUpsert: ({ prompts }) => cloud.aiPrompts.bulkUpsert(prompts) },
+  aiAnalysisReport: { ...records(cloud.aiAnalysisReports as any), create: createLatest('aiAnalysisReports', record => cloud.aiAnalysisReports.create(record)), bulkUpsert: ({ reports }) => cloud.aiAnalysisReports.bulkUpsert(reports) },
+  aiPrompt: { ...records(cloud.aiPrompts as any), create: createLatest('aiPrompts', record => cloud.aiPrompts.create(record)), bulkUpsert: ({ prompts }) => cloud.aiPrompts.bulkUpsert(prompts) },
   callLog: {
     bulkUpsert: ({ logs }) => cloud.callLogs.bulkUpsert(logs),
     delete: ({ id }) => cloud.callLogs.delete(id),

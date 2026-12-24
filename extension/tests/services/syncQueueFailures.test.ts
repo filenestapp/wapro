@@ -24,7 +24,7 @@ const restart = async () => {
   ;(syncQueue as any).loaded = new WeakSet()
   await (appStartupManager as any).rebuildSyncQueue()
 }
-const settle = async () => { while ((syncQueue as any).processing) await (syncQueue as any).processing }
+const settle = () => vi.waitFor(() => expect((syncQueue as any).processing).toBeFalsy())
 
 beforeEach(async () => {
   rows = new Map(); written = []; tried = []; failure = null;
@@ -226,6 +226,26 @@ describe('the order of changes of one record', () => {
     expect((await syncQueue.getUnsynced()).refused).toEqual([])
   })
 
+  it.each(Object.keys(record))('sends a refused new record of %s as the user corrected it', async type => {
+    failure = fail.refusal
+    await create(type)
+    await restart()
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    failure = null
+    // Only the corrected content is accepted.
+    request.mockImplementation((async (path: string, options: any) => {
+      if (options?.method === 'POST' && !JSON.stringify(options.body).includes('Edited')) fail.refusal()
+      return answer(path, options)
+    }) as any)
+    await update(type)
+    await settle()
+    await syncQueue.processQueue()
+    expect(JSON.stringify(rows.get('x1'))).toContain('Edited')
+    expect((await syncQueue.getUnsynced()).refused).toEqual([])
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
   it('a deletion that arrives removes the refused change', async () => {
     await create('plugins')
     failure = fail.refusal
@@ -266,7 +286,7 @@ describe('the pauses', () => {
     for (let i = 0; i < 6; i++) {
       lookups.mockClear()
       let waited = 0
-      while (!lookups.mock.calls.length) {
+      while (!lookups.mock.calls.length && waited < 900) {
         await syncQueue.processQueue(true)
         if (lookups.mock.calls.length) break
         now += 30_000; waited += 30
