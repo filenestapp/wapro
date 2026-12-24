@@ -203,41 +203,28 @@ func TestContactOwnerSyncMySQL(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	request(h.Get, "GET", "", 404)
+	request(h.GetByUser, "GET", "", 404)
 	request(h.CreateByUser, "POST", `{"id":"123@lid"}`, 404)
-	request(h.SyncByUser, "POST", `{"contacts":[{"id":"123@lid","contactInfo":{"isManual":true}}]}`, 200)
-	for _, push := range []gin.HandlerFunc{sh.Push, sh.PushByUser} {
-		body := request(push, "POST", `{"contacts":[{"id":"123@lid","updatedAt":"2030-01-01T00:00:00Z","version":9}]}`, 200)
-		if !strings.Contains(body, `"deleted":true`) {
-			t.Fatal("missing tombstone")
-		}
+	body := request(sh.PushByUser, "POST", `{"contacts":[{"id":"123@lid","updatedAt":"2030-01-01T00:00:00Z","version":9}]}`, 200)
+	if !strings.Contains(body, `"deleted":true`) {
+		t.Fatal("missing tombstone")
 	}
-	for _, pull := range []gin.HandlerFunc{sh.Pull, sh.PullByUser} {
-		body := request(pull, "GET", "", 200)
-		if strings.Count(body, key) != 1 || !strings.Contains(body, `"deleted":true`) {
-			t.Fatal("pull leaked or hid rows")
-		}
+	body = request(sh.PullByUser, "GET", "", 200)
+	if strings.Count(body, key) != 1 || !strings.Contains(body, `"deleted":true`) {
+		t.Fatal("pull leaked or hid rows")
 	}
-	request(h.Create, "POST", `{"id":"123@lid","contactInfo":{"isManual":true},"isActive":true}`, 200)
+	request(h.CreateByUser, "POST", `{"id":"123@lid","contactInfo":{"isManual":true},"isActive":true}`, 200)
 	request(h.GetByUser, "GET", "", 200)
 	restored, err := service.GetContactByUser(ctx, u, "456@c.us")
 	check(err)
 	if restored.ID != c.ID || restored.Version != 4 || !strings.Contains(string(restored.CustomData), "private") {
 		t.Fatal("incorrect manual restore")
 	}
-	for i := 0; i < 2; i++ {
-		request(h.SyncByUser, "POST", `{"contacts":[{"id":"123@lid","contactInfo":{"name":"restored"}}]}`, 200)
-	}
-	replay, err := service.GetContactByUser(ctx, u, key)
-	check(err)
-	if replay.Version != 5 {
-		t.Fatal("legacy retry advanced version")
-	}
-	request(h.Update, "PATCH", `{"contactInfo":{"duplicateIds":["789@c.us"]}}`, 200)
+	request(h.UpdateByUser, "PATCH", `{"contactInfo":{"duplicateIds":["789@c.us"]}}`, 200)
 	if _, err = service.GetContactByUser(ctx, u, "456@c.us"); !errors.Is(err, services.ErrCloudContactNotFound) {
 		t.Fatal("alias not removed")
 	}
-	request(h.Delete, "DELETE", "", 200)
+	request(h.DeleteByUser, "DELETE", "", 200)
 	other, err := service.GetContactByUser(ctx, owner(2, 1), key)
 	check(err)
 	if other.Version != 1 || other.IsDeleted || strings.Contains(string(other.CustomData), "private") {

@@ -13,8 +13,6 @@ import (
 
 // CloudAIPromptService interface defines operations for AI prompts
 type CloudAIPromptService interface {
-	// Sync operations
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudAIPromptDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudAIPromptUpsert) (CloudAIPromptSyncResult, error)
 
 	// Tenant-based CRUD operations
@@ -29,21 +27,6 @@ type CloudAIPromptService interface {
 	GetAIPromptByUser(ctx context.Context, user *models.User, promptID string) (AIPromptDTO, error)
 	UpsertAIPromptByUser(ctx context.Context, user *models.User, input AIPromptInput) (AIPromptDTO, error)
 	DeleteAIPromptByUser(ctx context.Context, user *models.User, promptID string) error
-}
-
-// DTOs for sync operations
-type CloudAIPromptDTO struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Content     string `json:"content"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-	IsBuiltIn   bool   `json:"isBuiltIn"`
-	IsActive    bool   `json:"isActive"`
-	UsageCount  int    `json:"usageCount"`
-	UpdatedAt   string `json:"updatedAt"`
-	Version     uint   `json:"version"`
-	Deleted     bool   `json:"deleted"`
 }
 
 type CloudAIPromptUpsert struct {
@@ -128,23 +111,6 @@ func modelToDTO(prompt *models.CloudAIPrompt) AIPromptDTO {
 	}
 }
 
-// modelToCloudDTO converts CloudAIPrompt model to CloudAIPromptDTO
-func modelToCloudDTO(prompt *models.CloudAIPrompt) CloudAIPromptDTO {
-	return CloudAIPromptDTO{
-		ID:          prompt.ExternalID,
-		Name:        prompt.Name,
-		Content:     prompt.Content,
-		Type:        prompt.Type,
-		Description: prompt.Description,
-		IsBuiltIn:   prompt.IsBuiltIn,
-		IsActive:    prompt.IsActive,
-		UsageCount:  prompt.UsageCount,
-		UpdatedAt:   prompt.UpdatedAt.Format(time.RFC3339Nano),
-		Version:     prompt.Version,
-		Deleted:     prompt.DeletedAt.Valid,
-	}
-}
-
 // inputToModel converts AIPromptInput to CloudAIPrompt model
 func inputToModel(input AIPromptInput, tenantID, userID uint) *models.CloudAIPrompt {
 	dataUpdatedAt := input.UpdatedAt
@@ -187,29 +153,6 @@ func upsertToModel(input CloudAIPromptUpsert, tenantID, userID uint) *models.Clo
 		Version:       input.Version,
 		DataUpdatedAt: dataUpdatedAt,
 	}
-}
-
-// Pull retrieves AI prompts modified since a given time
-func (s *cloudAIPromptService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudAIPromptDTO, error) {
-	var prompts []models.CloudAIPrompt
-	var err error
-
-	if !since.IsZero() {
-		prompts, err = s.repo.ListByTenantIDSince(ctx, tenant.ID, since)
-	} else {
-		prompts, err = s.repo.ListByTenantID(ctx, tenant.ID, 0) // 0 limit means no limit
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to pull AI prompts: %w", err)
-	}
-
-	result := make([]CloudAIPromptDTO, len(prompts))
-	for i, prompt := range prompts {
-		result[i] = modelToCloudDTO(&prompt)
-	}
-
-	return result, nil
 }
 
 // Push handles bulk upsert of AI prompts from client

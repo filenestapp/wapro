@@ -14,8 +14,6 @@ import (
 
 // CloudAIAnalysisReportService interface defines operations for AI analysis reports
 type CloudAIAnalysisReportService interface {
-	// Sync operations
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudAIAnalysisReportDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudAIAnalysisReportUpsert) (CloudAIAnalysisReportSyncResult, error)
 
 	// Tenant-based CRUD operations
@@ -30,26 +28,6 @@ type CloudAIAnalysisReportService interface {
 	GetAIAnalysisReportByUser(ctx context.Context, user *models.User, reportID string) (AIAnalysisReportDTO, error)
 	UpsertAIAnalysisReportByUser(ctx context.Context, user *models.User, input AIAnalysisReportInput) (AIAnalysisReportDTO, error)
 	DeleteAIAnalysisReportByUser(ctx context.Context, user *models.User, reportID string) error
-}
-
-// DTOs for sync operations
-type CloudAIAnalysisReportDTO struct {
-	ID              string                   `json:"id"`
-	Title           string                   `json:"title"`
-	Description     string                   `json:"description"`
-	PromptID        string                   `json:"promptId"`
-	PromptName      string                   `json:"promptName"`
-	PromptType      string                   `json:"promptType"`
-	Contacts        []map[string]interface{} `json:"contacts"`
-	MessageCount    int                      `json:"messageCount"`
-	Results         interface{}              `json:"results"`
-	ContactDetails  []interface{}            `json:"contactDetails"`
-	MarkdownContent string                   `json:"markdownContent"`
-	Status          string                   `json:"status"`
-	Error           string                   `json:"error"`
-	UpdatedAt       string                   `json:"updatedAt"`
-	Version         uint                     `json:"version"`
-	Deleted         bool                     `json:"deleted"`
 }
 
 type CloudAIAnalysisReportUpsert struct {
@@ -174,49 +152,6 @@ func analysisReportModelToDTO(report *models.CloudAIAnalysisReport) (AIAnalysisR
 	}, nil
 }
 
-// analysisReportModelToCloudDTO converts CloudAIAnalysisReport model to CloudAIAnalysisReportDTO
-func analysisReportModelToCloudDTO(report *models.CloudAIAnalysisReport) (CloudAIAnalysisReportDTO, error) {
-	var contacts []map[string]interface{}
-	var results interface{}
-	var contactDetails []interface{}
-
-	// Unmarshal JSONB fields
-	if report.Contacts != nil {
-		if err := json.Unmarshal(report.Contacts, &contacts); err != nil {
-			contacts = nil
-		}
-	}
-	if report.Results != nil {
-		if err := json.Unmarshal(report.Results, &results); err != nil {
-			results = nil
-		}
-	}
-	if report.ContactDetails != nil {
-		if err := json.Unmarshal(report.ContactDetails, &contactDetails); err != nil {
-			contactDetails = nil
-		}
-	}
-
-	return CloudAIAnalysisReportDTO{
-		ID:              report.ExternalID,
-		Title:           report.Title,
-		Description:     report.Description,
-		PromptID:        report.PromptID,
-		PromptName:      report.PromptName,
-		PromptType:      report.PromptType,
-		Contacts:        contacts,
-		MessageCount:    report.MessageCount,
-		Results:         results,
-		ContactDetails:  contactDetails,
-		MarkdownContent: report.MarkdownContent,
-		Status:          report.Status,
-		Error:           report.Error,
-		UpdatedAt:       report.UpdatedAt.Format(time.RFC3339Nano),
-		Version:         report.Version,
-		Deleted:         report.DeletedAt.Valid,
-	}, nil
-}
-
 // analysisReportInputToModel converts AIAnalysisReportInput to CloudAIAnalysisReport model
 func analysisReportInputToModel(input AIAnalysisReportInput, tenantID, userID uint) (*models.CloudAIAnalysisReport, error) {
 	// Marshal JSONB fields
@@ -269,33 +204,6 @@ func analysisReportUpsertToModel(input CloudAIAnalysisReportUpsert, tenantID, us
 		Error:           input.Error,
 		Version:         input.Version,
 	}, nil
-}
-
-// Pull retrieves AI analysis reports modified since a given time
-func (s *cloudAIAnalysisReportService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudAIAnalysisReportDTO, error) {
-	var reports []models.CloudAIAnalysisReport
-
-	var err error
-	if !since.IsZero() {
-		reports, err = s.repo.ListByTenantIDSince(ctx, tenant.ID, since)
-	} else {
-		reports, err = s.repo.ListByTenantID(ctx, tenant.ID, 0) // 0 = no limit
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to pull AI analysis reports: %w", err)
-	}
-
-	result := make([]CloudAIAnalysisReportDTO, len(reports))
-	for i, report := range reports {
-		dto, err := analysisReportModelToCloudDTO(&report)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert report to DTO: %w", err)
-		}
-		result[i] = dto
-	}
-
-	return result, nil
 }
 
 // Push handles bulk upsert of AI analysis reports from client

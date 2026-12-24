@@ -58,12 +58,6 @@ func (h *ContactHandler) List(c *gin.Context) {
 	response.Success(c, h.toResponses(contacts))
 }
 
-func (h *ContactHandler) Create(c *gin.Context) { h.CreateByUser(c) }
-func (h *ContactHandler) Get(c *gin.Context)    { h.GetByUser(c) }
-func (h *ContactHandler) Update(c *gin.Context) { h.UpdateByUser(c) }
-func (h *ContactHandler) Delete(c *gin.Context) { h.DeleteByUser(c) }
-func (h *ContactHandler) Sync(c *gin.Context)   { h.SyncByUser(c) }
-
 func (h *ContactHandler) CreateByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -194,45 +188,6 @@ func (h *ContactHandler) DeleteByUser(c *gin.Context) {
 	}
 
 	response.Ok(c)
-}
-
-func (h *ContactHandler) SyncByUser(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	var req struct {
-		Contacts []contactCreatePayload `json:"contacts"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	inputs := make([]services.CreateContactInput, 0, len(req.Contacts))
-	for _, payload := range req.Contacts {
-		if strings.TrimSpace(payload.ID) == "" {
-			response.BadRequestError(c, h.t(c, "error.contact.invalid"))
-			return
-		}
-		inputs = append(inputs, services.CreateContactInput{
-			ExternalID: payload.ID, ContactInfo: payload.ContactInfo, CustomData: payload.CustomData,
-			HasActive: payload.IsActive != nil, IsActive: payload.IsActive != nil && *payload.IsActive,
-		})
-	}
-	addedCount, updatedCount, err := h.contacts.ImportContactsByUser(c.Request.Context(), user, inputs)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-	synced := addedCount + updatedCount
-	response.Success(c, gin.H{
-		"syncedCount":  synced,
-		"addedCount":   addedCount,
-		"updatedCount": updatedCount,
-	})
 }
 
 type contactResponse struct {

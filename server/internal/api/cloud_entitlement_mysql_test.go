@@ -111,6 +111,8 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 	create(subscription)
 	expect(call("POST", "/api/user/knowledge", entry), http.StatusOK, "cloud title")
 	expect(call("GET", "/api/user/knowledge", ""), http.StatusOK, "cloud title")
+	expect(call("POST", "/api/user/call-logs", `{"id":"own","phoneNumber":"6591234567","type":"incoming"}`), http.StatusOK, `"id":"own"`)
+	expect(call("PATCH", "/api/user/call-logs/own", `{"phoneNumber":"6591234567","type":"missed"}`), http.StatusOK, `"type":"missed"`)
 
 	callLog := models.CloudCallLog{TenantID: tenant.ID, UserID: user.ID, CallID: "call", Version: 1, Timestamp: time.Now(), DataUpdatedAt: time.Now()}
 	create(&callLog)
@@ -129,6 +131,9 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 		if !strings.HasPrefix(route.Path, "/api/") || !slices.Contains(groups, group) ||
 			route.Path == "/api/user/sync/public-config" || (group == "actions" && rest == "defaults") {
 			continue
+		}
+		if !strings.HasPrefix(route.Path, "/api/user/") {
+			t.Errorf("%s %s is not a route of the signed-in user", route.Method, route.Path)
 		}
 		if route.Method == http.MethodDelete {
 			// Only the entitlement matters here: most of these services are not set up in this test.

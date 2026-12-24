@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,7 +45,6 @@ type CloudContactSyncResult struct {
 type CloudContactService interface {
 	// Tenant-wide lookup for the read-only admin chat check.
 	GetContact(ctx context.Context, tenant *models.Tenant, externalID string) (*models.CloudContact, error)
-	ImportContactsByUser(ctx context.Context, user *models.User, inputs []CreateContactInput) (added, updated int, err error)
 	ListContactsByUser(ctx context.Context, user *models.User, filter ContactFilter) ([]models.CloudContact, error)
 	GetContactByUser(ctx context.Context, user *models.User, externalID string) (*models.CloudContact, error)
 	CreateContactByUser(ctx context.Context, user *models.User, input CreateContactInput) (*models.CloudContact, error)
@@ -61,7 +59,6 @@ type CloudContactService interface {
 
 type CreateContactInput struct {
 	AllowRestore bool
-	HasActive    bool
 	ExternalID   string
 	ContactInfo  map[string]any
 	CustomData   map[string]any
@@ -337,69 +334,6 @@ func (s *cloudContactService) CreateContactByUser(ctx context.Context, user *mod
 		return nil, err
 	}
 	return c, nil
-}
-
-// The legacy importer has no version or explicit restore operation.
-func (s *cloudContactService) ImportContactsByUser(ctx context.Context, user *models.User, inputs []CreateContactInput) (int, int, error) {
-	added, updated := 0, 0
-	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
-		for _, input := range inputs {
-			c, err := tx.Find(input.ExternalID)
-			switch {
-			case errors.Is(err, gorm.ErrRecordNotFound):
-				if _, err = insertContact(tx, user, input); err != nil {
-					return err
-				}
-				added++
-			case err != nil:
-				return err
-			case c.IsDeleted:
-				continue
-			default:
-				patch := UpdateContactInput{ContactInfo: input.ContactInfo, CustomData: input.CustomData}
-				if input.HasActive {
-					patch.IsActive = &input.IsActive
-				}
-				// A retry carries no version. Compare the supplied fields before writing.
-				same, err := matchesContactPatch(c, patch)
-				if err != nil {
-					return err
-				}
-				if same {
-					updated++
-					continue
-				}
-				if err = updateContact(tx, c, patch); err != nil {
-					return err
-				}
-				updated++
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	return added, updated, nil
-}
-
-func matchesContactPatch(c *models.CloudContact, patch UpdateContactInput) (bool, error) {
-	if patch.IsActive != nil && c.IsActive != *patch.IsActive {
-		return false, nil
-	}
-	dto, err := makeContactDTO(c)
-	if err != nil {
-		return false, err
-	}
-	contains := func(current, fields map[string]any) bool {
-		for k, v := range fields {
-			if old, ok := current[k]; !ok || !reflect.DeepEqual(old, v) {
-				return false
-			}
-		}
-		return true
-	}
-	return contains(dto.ContactInfo, patch.ContactInfo) && contains(dto.CustomData, patch.CustomData), nil
 }
 
 func mergeContactFields(c *models.CloudContact, info, custom map[string]any) error {

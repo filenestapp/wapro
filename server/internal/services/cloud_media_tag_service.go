@@ -16,8 +16,6 @@ type CloudMediaTagService interface {
 	UpdateByUser(ctx context.Context, user *models.User, tag CloudMediaTagDTO) error
 	DeleteByUser(ctx context.Context, user *models.User, tagID string) error
 
-	// Sync methods for extension handlers
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudMediaTagDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaTagUpsert) (*CloudMediaTagSyncResult, error)
 	ListMediaTagsByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudMediaTagDTO, error)
 }
@@ -225,28 +223,6 @@ func (s *cloudMediaTagService) DeleteByUser(ctx context.Context, user *models.Us
 	}
 
 	return s.repo.Delete(ctx, existingTag.ID)
-}
-
-func (s *cloudMediaTagService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudMediaTagDTO, error) {
-	tags, err := s.repo.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, err
-	}
-
-	var result []CloudMediaTagDTO
-	for _, tag := range tags {
-		result = append(result, CloudMediaTagDTO{
-			ID:         tag.TagID,
-			Name:       tag.Name,
-			Color:      tag.Color,
-			UsageCount: tag.UsageCount,
-			Version:    tag.Version,
-			UpdatedAt:  tag.DataUpdatedAt,
-			IsDeleted:  tag.IsDeleted,
-		})
-	}
-
-	return result, nil
 }
 
 func (s *cloudMediaTagService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaTagUpsert) (*CloudMediaTagSyncResult, error) {

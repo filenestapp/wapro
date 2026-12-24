@@ -132,14 +132,11 @@ type PhoneChatContactDTO struct {
 }
 
 type CloudChatMessageService interface {
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudChatMessageDTO, error)
-	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudChatMessageUpsert) (map[string]string, error)
 	List(ctx context.Context, tenant *models.Tenant, page, pageSize int) ([]CloudChatMessageDTO, int64, error)
 	GetByChatID(ctx context.Context, tenantID uint, chatID string, page, pageSize int, ranges ...ChatTimestampRange) ([]CloudChatMessageDTO, int64, error)
 	GetGroupMessagesByChatIDAndDateRange(ctx context.Context, tenantID uint, chatID string, startTimestamp, endTimestamp int64, page, pageSize int) ([]CloudChatMessageDTO, int64, error)
 	SearchGroupMessagesByKeyword(ctx context.Context, tenantID uint, keyword string, startTimestamp, endTimestamp int64, page, pageSize int) ([]GroupMessageSearchItemDTO, int64, error)
 	GetChatList(ctx context.Context, tenantID uint, page, pageSize int) ([]ChatListDTO, int64, error)
-	BulkUpsert(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudChatMessageUpsert) (map[string]string, error)
 
 	// User-based methods
 	ListByUser(ctx context.Context, user *models.User, page, pageSize int) ([]CloudChatMessageDTO, int64, error)
@@ -169,24 +166,6 @@ func firstChatTimestampRange(ranges []ChatTimestampRange) ChatTimestampRange {
 		return ChatTimestampRange{}
 	}
 	return ranges[0]
-}
-
-func (s *cloudChatMessageService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudChatMessageDTO, error) {
-	records, err := s.repo.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list messages since %v: %w", since, err)
-	}
-
-	dtos := make([]CloudChatMessageDTO, 0, len(records))
-	for i := range records {
-		dto := s.modelToDTO(&records[i])
-		dtos = append(dtos, dto)
-	}
-	return dtos, nil
-}
-
-func (s *cloudChatMessageService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudChatMessageUpsert) (map[string]string, error) {
-	return s.BulkUpsert(ctx, tenant, user, inputs)
 }
 
 func (s *cloudChatMessageService) List(ctx context.Context, tenant *models.Tenant, page, pageSize int) ([]CloudChatMessageDTO, int64, error) {
@@ -381,10 +360,6 @@ func (s *cloudChatMessageService) GetChatList(ctx context.Context, tenantID uint
 		return nil, 0, fmt.Errorf("failed to get chat list: %w", err)
 	}
 	return chatListDTOs(items), total, nil
-}
-
-func (s *cloudChatMessageService) BulkUpsert(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudChatMessageUpsert) (map[string]string, error) {
-	return s.storeMessages(ctx, tenant.ID, user, upserts), nil
 }
 
 // Limits of one SQL statement. MySQL refuses a statement over max_allowed_packet, 4 MB on some servers.

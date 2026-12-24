@@ -80,12 +80,7 @@ var (
 )
 
 type CloudTodoService interface {
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudTodoDTO, error)
-	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
 	PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error)
-	ListTodos(ctx context.Context, tenant *models.Tenant) ([]TodoDTO, error)
-	UpsertTodo(ctx context.Context, tenant *models.Tenant, user *models.User, input TodoInput) (TodoDTO, error)
-	DeleteTodo(ctx context.Context, tenant *models.Tenant, user *models.User, todoID string) error
 
 	// User-based methods (optimized for userID queries)
 	ListTodosByUser(ctx context.Context, user *models.User) ([]TodoDTO, error)
@@ -102,34 +97,8 @@ func NewCloudTodoService(repo repositories.CloudTodoRepository) CloudTodoService
 	return &cloudTodoService{todos: repo}
 }
 
-func (s *cloudTodoService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudTodoDTO, error) {
-	records, err := s.todos.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, err
-	}
-
-	dtos := make([]CloudTodoDTO, 0, len(records))
-	for i := range records {
-		dto := makeTodoSyncDTO(&records[i])
-		dtos = append(dtos, dto)
-	}
-	return dtos, nil
-}
-
-func (s *cloudTodoService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
-	return s.push(ctx, tenant.ID, user, inputs, func(id string) (*models.CloudTodo, error) {
-		return s.todos.FindByTodoID(ctx, tenant.ID, id)
-	})
-}
-
 // PushByUser only reads and writes to-dos of this user, as the pull does.
 func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
-	return s.push(ctx, user.TenantID, user, inputs, func(id string) (*models.CloudTodo, error) {
-		return s.todos.FindByUserIDAndTodoID(ctx, user.ID, id)
-	})
-}
-
-func (s *cloudTodoService) push(ctx context.Context, tenantID uint, user *models.User, inputs []CloudTodoUpsert, find func(id string) (*models.CloudTodo, error)) (CloudTodoSyncResult, error) {
 	result := CloudTodoSyncResult{}
 
 	for _, input := range inputs {
@@ -143,7 +112,7 @@ func (s *cloudTodoService) push(ctx context.Context, tenantID uint, user *models
 		payload := todoPayloadFromMap(input.Payload)
 		payloadJSON := encodeTodoPayload(payload)
 
-		existing, err := find(input.ID)
+		existing, err := s.todos.FindByUserIDAndTodoID(ctx, user.ID, input.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return result, err
 		}
@@ -155,7 +124,7 @@ func (s *cloudTodoService) push(ctx context.Context, tenantID uint, user *models
 			}
 
 			record := &models.CloudTodo{
-				TenantID:      tenantID,
+				TenantID:      user.TenantID,
 				UserID:        user.ID,
 				TodoID:        input.ID,
 				Title:         payload.Title,
@@ -261,136 +230,6 @@ func applyTodoPayload(record *models.CloudTodo, sent map[string]any, payload tod
 		record.MessageID = payload.MessageID
 	}
 	record.LegacyPayload = encodeTodoPayload(todoPayloadFromRecord(record))
-}
-
-func (s *cloudTodoService) ListTodos(ctx context.Context, tenant *models.Tenant) ([]TodoDTO, error) {
-	records, err := s.todos.ListAll(ctx, tenant.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	todos := make([]TodoDTO, 0, len(records))
-	for i := range records {
-		dto := makeTodoDTO(&records[i])
-		if dto.Deleted {
-			continue
-		}
-		todos = append(todos, dto)
-	}
-	return todos, nil
-}
-
-func (s *cloudTodoService) UpsertTodo(ctx context.Context, tenant *models.Tenant, user *models.User, input TodoInput) (TodoDTO, error) {
-	title := strings.TrimSpace(input.Title)
-	if title == "" {
-		return TodoDTO{}, ErrTodoInvalidInput
-	}
-
-	todoID := strings.TrimSpace(input.ID)
-	if todoID == "" {
-		//todoID = fmt.Sprintf("todo_%d", time.Now().UnixNano())
-		//error
-		return TodoDTO{}, ErrTodoMissingID
-	}
-
-	contacts := normalizeIDs(input.ContactIDs)
-
-	payload := todoPayload{
-		Title:      title,
-		Completed:  input.Completed,
-		ContactIDs: contacts,
-		DueDate:    cloneTimePtr(input.DueDate),
-		// Auto-execution fields
-		AutoExecute:     input.AutoExecute,
-		ExecutionConfig: input.ExecutionConfig,
-		Executed:        input.Executed,
-		ExecutedAt:      cloneTimePtr(input.ExecutedAt),
-		ExecutionError:  input.ExecutionError,
-		// Message link field
-		MessageID: input.MessageID,
-	}
-	payloadJSON := encodeTodoPayload(payload)
-
-	existing, findErr := s.todos.FindByTodoID(ctx, tenant.ID, todoID)
-	if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
-		return TodoDTO{}, findErr
-	}
-
-	now := time.Now().UTC()
-
-	if existing == nil || errors.Is(findErr, gorm.ErrRecordNotFound) {
-		record := &models.CloudTodo{
-			TenantID:      tenant.ID,
-			UserID:        user.ID,
-			TodoID:        todoID,
-			Title:         payload.Title,
-			Completed:     payload.Completed,
-			ContactIDs:    encodeStringSlice(payload.ContactIDs),
-			DueDate:       cloneTimePtr(payload.DueDate),
-			DataUpdatedAt: now,
-			Version:       1,
-			Source:        "admin",
-			IsDeleted:     false,
-			LegacyPayload: payloadJSON,
-			// Auto-execution fields
-			AutoExecute:     payload.AutoExecute,
-			ExecutionConfig: encodeAnyToJSON(payload.ExecutionConfig),
-			Executed:        payload.Executed,
-			ExecutedAt:      cloneTimePtr(payload.ExecutedAt),
-			ExecutionError:  payload.ExecutionError,
-			// Message link field
-			MessageID: payload.MessageID,
-		}
-		if err := s.todos.Create(ctx, record); err != nil {
-			return TodoDTO{}, err
-		}
-		return makeTodoDTO(record), nil
-	}
-
-	existing.Title = payload.Title
-	existing.Completed = payload.Completed
-	existing.ContactIDs = encodeStringSlice(payload.ContactIDs)
-	existing.DueDate = cloneTimePtr(payload.DueDate)
-	existing.LegacyPayload = payloadJSON
-	existing.DataUpdatedAt = now
-	existing.Version = maxUint(existing.Version+1, 1)
-	existing.Source = "admin"
-	existing.IsDeleted = false
-	// Update auto-execution fields
-	existing.AutoExecute = payload.AutoExecute
-	existing.ExecutionConfig = encodeAnyToJSON(payload.ExecutionConfig)
-	existing.Executed = payload.Executed
-	existing.ExecutedAt = cloneTimePtr(payload.ExecutedAt)
-	existing.ExecutionError = payload.ExecutionError
-	// Update message link field
-	existing.MessageID = payload.MessageID
-
-	if err := s.todos.Update(ctx, existing); err != nil {
-		return TodoDTO{}, err
-	}
-
-	return makeTodoDTO(existing), nil
-}
-
-func (s *cloudTodoService) DeleteTodo(ctx context.Context, tenant *models.Tenant, user *models.User, todoID string) error {
-	if strings.TrimSpace(todoID) == "" {
-		return ErrTodoMissingID
-	}
-
-	existing, err := s.todos.FindByTodoID(ctx, tenant.ID, todoID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return err
-	}
-
-	existing.IsDeleted = true
-	existing.Source = "admin"
-	existing.DataUpdatedAt = time.Now().UTC()
-	existing.Version = maxUint(existing.Version+1, 1)
-
-	return s.todos.Update(ctx, existing)
 }
 
 func makeTodoSyncDTO(record *models.CloudTodo) CloudTodoDTO {

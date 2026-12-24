@@ -18,14 +18,11 @@ type todoStore struct {
 	row *models.CloudTodo
 }
 
-func (s *todoStore) FindByTodoID(context.Context, uint, string) (*models.CloudTodo, error) {
+func (s *todoStore) FindByUserIDAndTodoID(context.Context, uint, string) (*models.CloudTodo, error) {
 	if s.row == nil {
 		return nil, gorm.ErrRecordNotFound
 	}
 	return s.row, nil
-}
-func (s *todoStore) FindByUserIDAndTodoID(ctx context.Context, _ uint, id string) (*models.CloudTodo, error) {
-	return s.FindByTodoID(ctx, 0, id)
 }
 func (s *todoStore) ListByUserIDAndSince(context.Context, uint, time.Time) ([]models.CloudTodo, error) {
 	return []models.CloudTodo{*s.row}, nil
@@ -39,7 +36,7 @@ func pushTodo(t *testing.T, store *todoStore, version uint, payload string) Clou
 	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewCloudTodoService(store).Push(context.Background(), &models.Tenant{}, &models.User{},
+	result, err := NewCloudTodoService(store).PushByUser(context.Background(), &models.User{},
 		[]CloudTodoUpsert{{ID: "a", Version: version, UpdatedAt: time.Now(), Payload: fields}})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +131,7 @@ func TestDeletedTodoReachesOtherDevicesAndStaysDeleted(t *testing.T) {
 	}
 
 	push := func(at time.Time) CloudTodoSyncResult {
-		result, err := service.Push(ctx, &models.Tenant{}, user, []CloudTodoUpsert{{ID: "a", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "Edited"}}})
+		result, err := service.PushByUser(ctx, user, []CloudTodoUpsert{{ID: "a", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "Edited"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +162,7 @@ func TestTodoPushWithTheVersionOfTheCloud(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := plannedTodo()
 			store.row.Version, store.row.DataUpdatedAt, store.row.IsDeleted = 2, stored, test.storedDeleted
-			result, err := NewCloudTodoService(store).Push(context.Background(), &models.Tenant{}, &models.User{},
+			result, err := NewCloudTodoService(store).PushByUser(context.Background(), &models.User{},
 				[]CloudTodoUpsert{{ID: "a", Version: 2, UpdatedAt: test.at, Deleted: test.deleted, Payload: map[string]any{"title": "Pushed"}}})
 			if err != nil || (len(result.Conflicts) == 1) != test.conflict || len(result.Synced)+len(result.Conflicts) != 1 {
 				t.Fatalf("%v %+v", err, result)
@@ -193,7 +190,7 @@ func (s *usersTodos) Create(_ context.Context, row *models.CloudTodo) error {
 	return nil
 }
 
-// The store has no FindByTodoID, so a search that ignores the user would panic.
+// The store only finds a to-do by user and ID.
 func TestTodoPushByUserLeavesTodosOfOthersAloneAndGoesOn(t *testing.T) {
 	store := &usersTodos{}
 	fields := map[string]any{"title": "Mine"}

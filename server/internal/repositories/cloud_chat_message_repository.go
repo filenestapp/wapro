@@ -32,7 +32,6 @@ type CloudChatMessageRepository interface {
 	Upsert(ctx context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error)
 	UpsertBatch(ctx context.Context, tenantID, userID uint, messages []*models.CloudChatMessage) error
 	UpsertUserStates(ctx context.Context, states []*models.CloudChatMessageUserState) error
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudChatMessage, error)
 	GetChatList(ctx context.Context, tenantID uint, limit, offset int) ([]ChatListItem, int64, error)
 
 	// User-based methods
@@ -634,17 +633,6 @@ func isDuplicateEntryError(err error) bool {
 	}
 	message := err.Error()
 	return strings.Contains(message, "Error 1062") || strings.Contains(message, "Duplicate entry")
-}
-
-func (r *cloudChatMessageRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudChatMessage, error) {
-	var messages []models.CloudChatMessage
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC").
-		Find(&messages).Error; err != nil {
-		return nil, err
-	}
-	return messages, nil
 }
 
 func (r *cloudChatMessageRepository) GetChatList(ctx context.Context, tenantID uint, limit, offset int) ([]ChatListItem, int64, error) {

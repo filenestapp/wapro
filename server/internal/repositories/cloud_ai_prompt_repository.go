@@ -15,7 +15,6 @@ type CloudAIPromptRepository interface {
 	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIPrompt, error)
 	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudAIPrompt, error)
 	ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIPrompt, error)
-	ListByTenantIDSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAIPrompt, error)
 	ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIPrompt, error)
 	ListByUserIDSince(ctx context.Context, userID uint, since time.Time) ([]models.CloudAIPrompt, error)
 	Delete(ctx context.Context, id uint) error
@@ -92,15 +91,6 @@ func (r *cloudAIPromptRepository) ListByUserIDSince(ctx context.Context, userID 
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND is_deleted = ? AND data_updated_at >= ?", userID, false, since).
 		Order("data_updated_at DESC").
-		Find(&prompts).Error
-	return prompts, err
-}
-
-func (r *cloudAIPromptRepository) ListByTenantIDSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAIPrompt, error) {
-	var prompts []models.CloudAIPrompt
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ? AND data_updated_at >= ?", tenantID, false, since).
-		Order("data_updated_at ASC").
 		Find(&prompts).Error
 	return prompts, err
 }

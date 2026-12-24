@@ -10,8 +10,6 @@ import (
 )
 
 type CloudTimeBasedReplyRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudTimeBasedReply, error)
-	FindByReplyID(ctx context.Context, tenantID uint, replyID string) (*models.CloudTimeBasedReply, error)
 	Create(ctx context.Context, reply *models.CloudTimeBasedReply) error
 	Update(ctx context.Context, reply *models.CloudTimeBasedReply) error
 
@@ -31,28 +29,6 @@ type cloudTimeBasedReplyRepository struct {
 
 func NewCloudTimeBasedReplyRepository(db *gorm.DB) CloudTimeBasedReplyRepository {
 	return &cloudTimeBasedReplyRepository{db: db}
-}
-
-func (r *cloudTimeBasedReplyRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudTimeBasedReply, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var replies []models.CloudTimeBasedReply
-	if err := query.Find(&replies).Error; err != nil {
-		return nil, err
-	}
-	return replies, nil
-}
-
-func (r *cloudTimeBasedReplyRepository) FindByReplyID(ctx context.Context, tenantID uint, replyID string) (*models.CloudTimeBasedReply, error) {
-	var reply models.CloudTimeBasedReply
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND reply_id = ?", tenantID, replyID).
-		First(&reply).Error; err != nil {
-		return nil, err
-	}
-	return &reply, nil
 }
 
 func (r *cloudTimeBasedReplyRepository) Create(ctx context.Context, reply *models.CloudTimeBasedReply) error {

@@ -16,12 +16,6 @@ func NewSettingRepository(db *gorm.DB) *SettingRepository {
 	return &SettingRepository{db: db}
 }
 
-func (r *SettingRepository) FindAll(tenantID, userID uint) ([]models.Setting, error) {
-	var settings []models.Setting
-	err := r.db.Where("user_id = ?", userID).Find(&settings).Error
-	return settings, err
-}
-
 func (r *SettingRepository) FindAllByUser(userID uint) ([]models.Setting, error) {
 	var settings []models.Setting
 	err := r.db.Where("user_id = ?", userID).Find(&settings).Error

@@ -35,9 +35,6 @@ type contactSyncPushPayload struct {
 	} `json:"contacts" binding:"required,dive"`
 }
 
-func (h *ContactSyncHandler) Pull(c *gin.Context) { h.PullByUser(c) }
-func (h *ContactSyncHandler) Push(c *gin.Context) { h.PushByUser(c) }
-
 func (h *ContactSyncHandler) PullByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
