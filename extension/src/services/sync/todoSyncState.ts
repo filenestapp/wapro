@@ -8,7 +8,7 @@ export const isUnsynced = (todo: DbTodo): boolean =>
   || todo.syncedVersion !== todo.version;
 
 /** Write a row exactly as it is. The table hooks set the times of a new row and raise a version that does not change; the first write takes that. */
-async function storeExactly(database: WAProDatabase, todo: DbTodo): Promise<void> {
+export async function storeExactly(database: WAProDatabase, todo: DbTodo): Promise<void> {
   await database.todos.put({ ...todo, version: -1, updatedAt: new Date(0) });
   await database.todos.put(todo);
 }
