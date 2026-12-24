@@ -399,7 +399,7 @@ describe('AI analysis SSE session renewal and 401 recovery', () => {
     expect(apiErrors).toHaveLength(0);
   });
 
-  it('keeps normal request toast behaviour when a normal request already started the shared refresh', async () => {
+  it('shows only the error of the request itself when the refresh shared with a normal request fails', async () => {
     const token = makeServerJwt({ user_id: 7, tenant_id: 42 }, 'shared');
     setSignedInSession({
       token,
@@ -409,6 +409,7 @@ describe('AI analysis SSE session renewal and 401 recovery', () => {
 
     let finishRefresh!: () => void;
     let refreshCalls = 0;
+    let profile = () => jsonResponse({ code: 0, data: { ok: true } });
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -420,7 +421,7 @@ describe('AI analysis SSE session renewal and 401 recovery', () => {
           });
         }
         if (url.endsWith('/user/profile')) {
-          return Promise.resolve(jsonResponse({ code: 0, data: { ok: true } }));
+          return Promise.resolve(profile());
         }
         if (url.endsWith('/user/ai/analyze-conversations')) {
           return Promise.resolve(sseResponse([START, CHUNK, END]));
@@ -440,8 +441,18 @@ describe('AI analysis SSE session renewal and 401 recovery', () => {
     await Promise.all([normalReq, analysisReq]);
 
     expect(refreshCalls).toBe(1);
+    // Both requests succeeded, so there is nothing to report.
+    expect(apiErrors).toHaveLength(0);
+
+    profile = () => jsonResponse({ code: 500, message: 'profile failed' }, 500);
+    const failing = apiClient.request('/user/profile', { skipWebSocket: true });
+    await vi.waitFor(() => {
+      expect(refreshCalls).toBe(2);
+    });
+    finishRefresh();
+    await expect(failing).rejects.toMatchObject({ status: 500 });
     expect(apiErrors).toHaveLength(1);
-    expect(apiErrors[0]).toMatchObject({ status: 401 });
+    expect(apiErrors[0]).toMatchObject({ status: 500 });
   });
 
   it('sends the analysis when a session without a workspace is renewed before the request', async () => {

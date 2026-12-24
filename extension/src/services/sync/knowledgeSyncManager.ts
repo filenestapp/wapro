@@ -119,6 +119,7 @@ class KnowledgeSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -140,7 +141,7 @@ class KnowledgeSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ entries: SyncKnowledgeItem[] }>(`/user/sync/knowledge${sinceParam}`);
+      const response = await apiClient.request<{ entries: SyncKnowledgeItem[] }>(`/user/sync/knowledge${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.entries ?? [];
       for (const item of items) {
         await this.applyRemoteEntry(item);

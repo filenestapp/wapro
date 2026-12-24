@@ -231,7 +231,7 @@ class CampaignSyncManager {
         ? `/user/sync/campaigns?since=${since.toISOString()}`
         : '/user/sync/campaigns';
 
-      const response = await apiClient.request<{ campaigns: any[] }>(url);
+      const response = await apiClient.request<{ campaigns: any[] }>(url, { suppressErrorToast: true });
       return response.data?.campaigns || [];
     } catch (error) {
       debugLogger.error('Failed to fetch remote campaigns:', error);
@@ -325,13 +325,15 @@ class CampaignSyncManager {
             // 更新现有campaign
             await apiClient.request(`/user/sync/campaigns/${campaign.id}`, {
               method: 'PUT',
-              body: payload
+              body: payload,
+              suppressErrorToast: true,
             });
           } else {
             // 创建新campaign
             await apiClient.request('/user/sync/campaigns', {
               method: 'POST',
-              body: payload
+              body: payload,
+              suppressErrorToast: true,
             });
           }
         });
@@ -431,7 +433,8 @@ class CampaignSyncManager {
           const payload = this.prepareCampaignForUpload(conflict.localCampaign);
           await apiClient.request(`/user/sync/campaigns/${conflict.campaignId}`, {
             method: 'PUT',
-            body: payload
+            body: payload,
+            suppressErrorToast: true,
           });
         } else {
           // 远程版本更新，下载到本地，合并数据（只更新本地数据库）

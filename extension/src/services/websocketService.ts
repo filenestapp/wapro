@@ -39,6 +39,10 @@ interface EventConfig {
   enabled?: boolean;
 }
 
+/** The server has processed the request, unlike after a timeout or a lost connection. */
+const answeredWithError = (message: WebSocketMessage) =>
+  Object.assign(new Error(message.error || 'Request failed'), { answered: true });
+
 class WebSocketService {
   private ws: WebSocket | null = null;
   private url: string = '';
@@ -255,7 +259,7 @@ class WebSocketService {
     }
   ): Promise<T> {
     if (!this.isConnected()) {
-      throw new Error('WebSocket is not connected');
+      throw Object.assign(new Error('WebSocket is not connected'), { notSent: true });
     }
 
     const requestId = this.generateRequestId();
@@ -295,17 +299,22 @@ class WebSocketService {
         metadata
       };
 
-      this.send(message);
+      const failure = this.send(message);
+      if (failure) {
+        clearTimeout(timeoutId);
+        this.pendingRequests.delete(requestId);
+        reject(Object.assign(new Error(failure), { notSent: true }));
+      }
     });
   }
 
   /**
-   * Send a message without waiting for response
+   * Send a message without waiting for response. Returns why it was not sent, if so.
    */
-  send(message: WebSocketMessage): void {
+  send(message: WebSocketMessage): string | undefined {
     if (!this.isConnected()) {
       debugLogger.warn('[WebSocket] Cannot send message: not connected');
-      return;
+      return 'WebSocket is not connected';
     }
 
     try {
@@ -328,6 +337,7 @@ class WebSocketService {
       // Safe limit: 8MB (most servers)
       if (payloadSize > 8 * 1024 * 1024) {
         debugLogger.error('[WebSocket] Message too large, rejecting:', payloadSize, 'bytes');
+        if (message.type === 'request') return 'The request is too large for the WebSocket';
         // Send error response instead of crashing
         const errorMsg: WebSocketMessage = {
           id: message.id,
@@ -349,6 +359,7 @@ class WebSocketService {
       });
     } catch (error) {
       debugLogger.error('[WebSocket] Failed to send message:', error);
+      return 'The WebSocket message could not be sent';
     }
   }
 
@@ -542,7 +553,7 @@ class WebSocketService {
           durationMs: Math.max(0, Date.now() - startedAt),
           error: (message.error || 'Request failed').slice(0, 300),
         });
-        reject(new Error(message.error || 'Request failed'));
+        reject(answeredWithError(message));
       }
       return;
     }
@@ -674,7 +685,7 @@ class WebSocketService {
             if (message.success) {
               resolve(message);
             } else {
-              reject(new Error(message.error || 'Request failed'));
+              reject(answeredWithError(message));
             }
           } else if (message.type === 'event') {
             // Handle pending events

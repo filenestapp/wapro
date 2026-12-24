@@ -1260,6 +1260,8 @@ class WhatsAppService {
           // Call server API to update acknowledgment status
           const response = await apiClient.request('/events/msg-ack-change', {
             method: 'POST',
+            // Without Cloud Sync the server refuses every one of them.
+            suppressErrorToast: true,
             body: {
               ack: ack || 0,
               chat: chat || {},
@@ -1339,6 +1341,8 @@ class WhatsAppService {
           // Call server API to mark message as revoked
           const response = await apiClient.request('/events/msg-revoke', {
             method: 'POST',
+            // Without Cloud Sync the server refuses every one of them.
+            suppressErrorToast: true,
             body: {
               author: author || {},
               from: from || {},
@@ -1776,8 +1780,6 @@ class WhatsAppService {
         headers,
       });
 
-      if (translation && response.code !== 0 && this.promptForTranslation(response, requestId)) return;
-
       if (endpoint === '/upload') {
         const uploadReponse = response as UploadResponse;
         const fileUrl = uploadReponse.data.fileUrl;
@@ -1842,7 +1844,7 @@ class WhatsAppService {
     }
   }
 
-  private promptForTranslation(error: { code: number | string; status?: number; data?: any }, requestId: string): boolean {
+  private promptForTranslation(error: APIError, requestId: string): boolean {
     if (!showMessageAccess(type => this.sendToContent(type), error)) return false;
     this.sendToContent('API_RESPONSE', {
       code: error.status || error.code, accessPromptShown: true,

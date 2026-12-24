@@ -92,7 +92,7 @@ class TimeBasedReplySyncManager {
         message: t('loadingRemoteData')
       });
 
-      const remoteReplies = await remoteDataProvider.timeBasedReplies.list();
+      const remoteReplies = await remoteDataProvider.timeBasedReplies.list(false);
       debugLogger.log('timeBasedReplySyncManager remoteReplies', remoteReplies);
       // 3. 分析差异
       const {
@@ -258,14 +258,16 @@ class TimeBasedReplySyncManager {
 
           if (reply.id) {
             // 更新现有reply
-            await remoteDataProvider.timeBasedReplies.update(reply.id, payload);
+            const updated = await remoteDataProvider.timeBasedReplies.update(reply.id, payload, false);
+            // The cloud does not have it yet.
+            if (!updated) await remoteDataProvider.timeBasedReplies.create(payload, false);
             // await apiClient.request(`/user/sync/timebased-replies/${reply.id}`, {
             //   method: 'PUT',
             //   body: payload
             // });
           } else {
             // 创建新reply
-            await remoteDataProvider.timeBasedReplies.create(payload);
+            await remoteDataProvider.timeBasedReplies.create(payload, false);
             // await apiClient.request('/user/sync/timebased-replies', {
             //   method: 'POST',
             //   body: payload
@@ -378,7 +380,7 @@ class TimeBasedReplySyncManager {
           }
           // 本地更新，上传到云端
           const payload = this.prepareTimeBasedReplyForUpload(conflict.localReply);
-          await remoteDataProvider.timeBasedReplies.update(conflict.replyId, payload);
+          await remoteDataProvider.timeBasedReplies.update(conflict.replyId, payload, false);
           // await apiClient.request(`/user/sync/timebased-replies/${conflict.replyId}`, {
           //   method: 'PUT',
           //   body: payload

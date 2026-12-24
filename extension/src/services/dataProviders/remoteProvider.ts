@@ -1,8 +1,10 @@
-import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, ChatMessage, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
+import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, ChatMessage, DbMedia, DbMediaTag, DbCallLog, DbPlugin, RequestOptions } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
+import { dbUtils, getCurrentDatabase } from '../../utils/database';
+import { currentAccount } from '../currentAccount';
 import { localDataProvider } from './localProvider';
 import type {
   ContactDataProvider,
@@ -50,6 +52,37 @@ import type {
   PluginUpdatePayload,
   TodoExecutionConfig,
 } from './types';
+
+/**
+ * These requests run in the background after the change is saved on this device. A failed one goes
+ * to the sync queue, so it shows no error message.
+ */
+const quiet = <TBody>(options?: RequestOptions<TBody>): RequestOptions<TBody> =>
+  ({ suppressErrorToast: true, keepPaywallEvent: true, ...options });
+
+const cloud = {
+  request: <TResponse, TBody = unknown>(path: string, options?: RequestOptions<TBody>) =>
+    apiClient.request<TResponse, TBody>(path, quiet(options)),
+  requestWithPagination: <TResponse, TBody = unknown>(path: string, options?: RequestOptions<TBody>) =>
+    apiClient.requestWithPagination<TResponse, TBody>(path, quiet(options)),
+};
+
+/**
+ * For a creation whose first request may have been completed: the server would store the record
+ * twice. While it waited, the user can have changed or deleted the record, so it is read last.
+ */
+async function createIfMissing<T>(path: string, read: () => Promise<T | null | undefined>, create: (record: T) => Promise<unknown>): Promise<void> {
+  const account = currentAccount();
+  const database = getCurrentDatabase();
+  const missing = await cloud.request(path).then(() => false, error => {
+    if (error instanceof APIError && error.status === 404) return true;
+    throw error;
+  });
+  const record = missing ? await read() : null;
+  // Otherwise the answer can be about another account.
+  if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+  if (record) await create(record);
+}
 
 type RemoteContactResponse = Omit<DbContact, 'createdAt' | 'updatedAt'> & {
   createdAt?: string | null;
@@ -348,7 +381,7 @@ class RemoteContactProvider implements ContactDataProvider {
 
     const suffix = searchParams.toString();
     const path = suffix ? `/user/contacts?${suffix}` : '/user/contacts';
-    const response = await apiClient.request<RemoteContactResponse[]>(path);
+    const response = await cloud.request<RemoteContactResponse[]>(path);
     return response.data!.map(deserializeContact);
   }
 
@@ -358,7 +391,7 @@ class RemoteContactProvider implements ContactDataProvider {
     }
 
     try {
-      const response = await apiClient.request<RemoteContactResponse>(
+      const response = await cloud.request<RemoteContactResponse>(
         `/user/contacts/${encodeURIComponent(id)}`
       );
       if (!response.data) {
@@ -385,7 +418,7 @@ class RemoteContactProvider implements ContactDataProvider {
       isActive: contact.isActive ?? true,
     };
 
-    const response = await apiClient.request<RemoteContactResponse, typeof payload>(
+    const response = await cloud.request<RemoteContactResponse, typeof payload>(
       '/user/contacts',
       {
         method: 'POST',
@@ -410,7 +443,7 @@ class RemoteContactProvider implements ContactDataProvider {
         contactInfo: contactInfo,
       };
     }
-    await apiClient.request<RemoteContactResponse, Record<string, any>>(
+    await cloud.request<RemoteContactResponse, Record<string, any>>(
       `/user/contacts/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
@@ -420,7 +453,7 @@ class RemoteContactProvider implements ContactDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request<void, undefined>(`/user/contacts/${encodeURIComponent(id)}`, {
+    await cloud.request<void, undefined>(`/user/contacts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }
@@ -464,7 +497,7 @@ class RemoteContactProvider implements ContactDataProvider {
 
     for (let i = 0; i < prepared.length; i += batchSize) {
       const batch = prepared.slice(i, i + batchSize);
-      const response = await apiClient.request<SyncPushResponse, { contacts: SyncContactPayload[] }>(
+      const response = await cloud.request<SyncPushResponse, { contacts: SyncContactPayload[] }>(
         '/user/sync/contacts',
         {
           method: 'POST',
@@ -492,13 +525,13 @@ class RemoteContactProvider implements ContactDataProvider {
 
 class RemoteKnowledgeProvider implements KnowledgeDataProvider {
   async list(): Promise<DbKnowledgeEntry[]> {
-    const response = await apiClient.request<{ entries: KnowledgeDto[] }>('/user/knowledge');
+    const response = await cloud.request<{ entries: KnowledgeDto[] }>('/user/knowledge');
     const entries = response.data?.entries ?? [];
     return entries.map(toDbKnowledgeEntry);
   }
 
   async create(payload: KnowledgeEntryCreatePayload): Promise<DbKnowledgeEntry> {
-    const response = await apiClient.request<KnowledgeDto, KnowledgeEntryCreatePayload>(
+    const response = await cloud.request<KnowledgeDto, KnowledgeEntryCreatePayload>(
       '/user/knowledge',
       {
         method: 'POST',
@@ -512,7 +545,7 @@ class RemoteKnowledgeProvider implements KnowledgeDataProvider {
 
   async update(id: string, payload: KnowledgeEntryUpdatePayload): Promise<DbKnowledgeEntry | null> {
     try {
-      const response = await apiClient.request<KnowledgeDto, KnowledgeEntryUpdatePayload>(
+      const response = await cloud.request<KnowledgeDto, KnowledgeEntryUpdatePayload>(
         `/user/knowledge/${encodeURIComponent(id)}`,
         {
           method: 'PATCH',
@@ -539,7 +572,7 @@ class RemoteKnowledgeProvider implements KnowledgeDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request(`/user/knowledge/${encodeURIComponent(id)}`, {
+    await cloud.request(`/user/knowledge/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }
@@ -574,13 +607,13 @@ class RemoteKnowledgeProvider implements KnowledgeDataProvider {
 
 class RemoteMessageProvider implements MessageDataProvider {
   async list(): Promise<DbMessage[]> {
-    const response = await apiClient.request<{ messages: MessageDto[] }>('/user/messages');
+    const response = await cloud.request<{ messages: MessageDto[] }>('/user/messages');
     const messages = response.data?.messages ?? [];
     return messages.map(toDbMessage);
   }
 
   async create(payload: MessageTemplateCreatePayload): Promise<DbMessage> {
-    const response = await apiClient.request<MessageDto, MessageTemplateCreatePayload>(
+    const response = await cloud.request<MessageDto, MessageTemplateCreatePayload>(
       '/user/messages',
       {
         method: 'POST',
@@ -594,7 +627,7 @@ class RemoteMessageProvider implements MessageDataProvider {
 
   async update(id: string, payload: MessageTemplateUpdatePayload): Promise<DbMessage | null> {
     try {
-      const response = await apiClient.request<MessageDto, MessageTemplateUpdatePayload>(
+      const response = await cloud.request<MessageDto, MessageTemplateUpdatePayload>(
         `/user/messages/${encodeURIComponent(String(id))}`,
         {
           method: 'PATCH',
@@ -613,7 +646,7 @@ class RemoteMessageProvider implements MessageDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request(`/user/messages/${encodeURIComponent(String(id))}`, {
+    await cloud.request(`/user/messages/${encodeURIComponent(String(id))}`, {
       method: 'DELETE',
     });
   }
@@ -643,13 +676,13 @@ class RemoteMessageProvider implements MessageDataProvider {
 
 class RemoteTodoProvider implements TodoDataProvider {
   async list(): Promise<DbTodo[]> {
-    const response = await apiClient.request<{ todos: TodoDto[] }>('/user/todos');
+    const response = await cloud.request<{ todos: TodoDto[] }>('/user/todos');
     const todos = response.data?.todos ?? [];
     return todos.map(toDbTodo);
   }
 
   async create(payload: TodoCreatePayload): Promise<DbTodo> {
-    const response = await apiClient.request<TodoDto, TodoCreatePayload>(
+    const response = await cloud.request<TodoDto, TodoCreatePayload>(
       '/user/todos',
       {
         method: 'POST',
@@ -672,7 +705,7 @@ class RemoteTodoProvider implements TodoDataProvider {
         executionError: payload.executionError
       });
 
-      const response = await apiClient.request<TodoDto, TodoUpdatePayload>(
+      const response = await cloud.request<TodoDto, TodoUpdatePayload>(
         `/user/todos/${encodeURIComponent(String(id))}`,
         {
           method: 'PATCH',
@@ -718,7 +751,7 @@ class RemoteTodoProvider implements TodoDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request(`/user/todos/${encodeURIComponent(String(id))}`, {
+    await cloud.request(`/user/todos/${encodeURIComponent(String(id))}`, {
       method: 'DELETE',
     });
   }
@@ -748,14 +781,14 @@ class RemoteTodoProvider implements TodoDataProvider {
 
 class RemoteCampaignProvider implements CampaignDataProvider {
   async list(): Promise<DbCampaign[]> {
-    const response = await apiClient.request<{ campaigns: CampaignDto[] }>('/user/campaigns');
+    const response = await cloud.request<{ campaigns: CampaignDto[] }>('/user/campaigns');
     const campaigns = response.data?.campaigns ?? [];
     return campaigns.map(toDbCampaign);
   }
 
   async get(id: string): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto>(
+      const response = await cloud.request<CampaignDto>(
         `/user/campaigns/${encodeURIComponent(String(id))}`
       );
       return toDbCampaign(response.data!);
@@ -768,7 +801,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
   }
 
   async create(payload: DbCampaign): Promise<DbCampaign> {
-    const response = await apiClient.request<CampaignDto, DbCampaign>(
+    const response = await cloud.request<CampaignDto, DbCampaign>(
       '/user/campaigns',
       {
         method: 'POST',
@@ -782,7 +815,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
   async update(id: string, payload: CampaignUpdatePayload): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto, CampaignUpdatePayload>(
+      const response = await cloud.request<CampaignDto, CampaignUpdatePayload>(
         `/user/campaigns/${encodeURIComponent(id)}`,
         {
           method: 'PATCH',
@@ -801,14 +834,14 @@ class RemoteCampaignProvider implements CampaignDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request(`/user/campaigns/${encodeURIComponent(id)}`, {
+    await cloud.request(`/user/campaigns/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }
 
   async start(id: string): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto>(
+      const response = await cloud.request<CampaignDto>(
         `/user/campaigns/${encodeURIComponent(id)}/start`,
         {
           method: 'POST',
@@ -825,7 +858,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
   async pause(id: string): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto>(
+      const response = await cloud.request<CampaignDto>(
         `/user/campaigns/${encodeURIComponent(id)}/pause`,
         {
           method: 'POST',
@@ -842,7 +875,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
   async resume(id: string): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto>(
+      const response = await cloud.request<CampaignDto>(
         `/user/campaigns/${encodeURIComponent(id)}/resume`,
         {
           method: 'POST',
@@ -859,7 +892,7 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
   async cancel(id: string): Promise<DbCampaign | null> {
     try {
-      const response = await apiClient.request<CampaignDto>(
+      const response = await cloud.request<CampaignDto>(
         `/user/campaigns/${encodeURIComponent(id)}/cancel`,
         {
           method: 'POST',
@@ -900,10 +933,11 @@ class RemoteCampaignProvider implements CampaignDataProvider {
   }
 }
 
+/** The timed sync passes `keepPaywallEvent = false`: only an action of the user opens the upgrade window. */
 class RemoteSettingsProvider implements SettingsDataProvider {
-  async list(): Promise<DbSetting[]> {
+  async list(keepPaywallEvent = true): Promise<DbSetting[]> {
     try {
-      const response = await apiClient.request<{ settings: any[] }>('/user/settings');
+      const response = await cloud.request<{ settings: any[] }>('/user/settings', { keepPaywallEvent });
       return (response.data?.settings || []).map(setting => ({
         key: setting.key,
         value: setting.value,
@@ -917,7 +951,7 @@ class RemoteSettingsProvider implements SettingsDataProvider {
 
   async get(key: string): Promise<DbSetting | null> {
     try {
-      const response = await apiClient.request<{ setting: any }>(`/user/settings/${key}`);
+      const response = await cloud.request<{ setting: any }>(`/user/settings/${key}`);
       const setting = response.data?.setting;
       if (!setting) return null;
 
@@ -935,11 +969,12 @@ class RemoteSettingsProvider implements SettingsDataProvider {
     }
   }
 
-  async set(key: string, value: any): Promise<DbSetting> {
+  async set(key: string, value: any, keepPaywallEvent = true): Promise<DbSetting> {
     try {
-      const response = await apiClient.request<{ setting: any }>(`/user/settings/${key}`, {
+      const response = await cloud.request<{ setting: any }>(`/user/settings/${key}`, {
         method: 'PUT',
-        body: { value }
+        body: { value },
+        keepPaywallEvent
       });
 
       const setting = response.data?.setting;
@@ -960,7 +995,7 @@ class RemoteSettingsProvider implements SettingsDataProvider {
 
   async delete(key: string): Promise<void> {
     try {
-      await apiClient.request(`/user/settings/${key}`, {
+      await cloud.request(`/user/settings/${key}`, {
         method: 'DELETE'
       });
     } catch (error) {
@@ -991,10 +1026,11 @@ class RemoteSettingsProvider implements SettingsDataProvider {
   }
 }
 
+/** `keepPaywallEvent` as in RemoteSettingsProvider. */
 class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
-  async list(): Promise<DbTimeBasedReply[]> {
+  async list(keepPaywallEvent = true): Promise<DbTimeBasedReply[]> {
     try {
-      const response = await apiClient.request<{ replies: any[] }>('/user/timebased-replies');
+      const response = await cloud.request<{ replies: any[] }>('/user/timebased-replies', { keepPaywallEvent });
       return (response.data?.replies || []).map(reply => ({
         id: reply.id,
         name: reply.name,
@@ -1015,7 +1051,7 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
 
   async get(id: string): Promise<DbTimeBasedReply | null> {
     try {
-      const response = await apiClient.request<{ timeBasedReply: any }>(`/user/timebased-replies/${id}`);
+      const response = await cloud.request<{ timeBasedReply: any }>(`/user/timebased-replies/${id}`);
       const reply = response.data?.timeBasedReply;
       if (!reply) return null;
 
@@ -1040,11 +1076,12 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     }
   }
 
-  async create(payload: TimeBasedReplyCreatePayload): Promise<DbTimeBasedReply> {
+  async create(payload: TimeBasedReplyCreatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply> {
     try {
-      const response = await apiClient.request<DbTimeBasedReply>('/user/timebased-replies', {
+      const response = await cloud.request<DbTimeBasedReply>('/user/timebased-replies', {
         method: 'POST',
-        body: payload
+        body: payload,
+        keepPaywallEvent
       });
 
       const reply = response.data;
@@ -1070,11 +1107,12 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     }
   }
 
-  async update(id: string, payload: TimeBasedReplyUpdatePayload): Promise<DbTimeBasedReply | null> {
+  async update(id: string, payload: TimeBasedReplyUpdatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply | null> {
     try {
-      const response = await apiClient.request<DbTimeBasedReply>(`/user/timebased-replies/${id}`, {
+      const response = await cloud.request<DbTimeBasedReply>(`/user/timebased-replies/${id}`, {
         method: 'PATCH',
-        body: payload
+        body: payload,
+        keepPaywallEvent
       });
 
       const reply = response.data;
@@ -1105,7 +1143,7 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request(`/user/timebased-replies/${id}`, {
+      await cloud.request(`/user/timebased-replies/${id}`, {
         method: 'DELETE'
       });
     } catch (error) {
@@ -1119,7 +1157,7 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
 
   async getActive(): Promise<DbTimeBasedReply[]> {
     try {
-      const response = await apiClient.request<{ timeBasedReplies: any[] }>('/user/timebased-replies/active');
+      const response = await cloud.request<{ timeBasedReplies: any[] }>('/user/timebased-replies/active');
       return (response.data?.timeBasedReplies || []).map(reply => ({
         id: reply.id,
         name: reply.name,
@@ -1164,7 +1202,7 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
 class RemoteActionProvider implements ActionDataProvider {
   async list(): Promise<DbAction[]> {
     try {
-      const response = await apiClient.request<{ data: any[] }>('/user/actions');
+      const response = await cloud.request<{ data: any[] }>('/user/actions');
       return (response.data?.data || []).map(action => ({
         id: action.id,
         name: action.name,
@@ -1198,7 +1236,7 @@ class RemoteActionProvider implements ActionDataProvider {
 
   async get(id: string): Promise<DbAction | null> {
     try {
-      const response = await apiClient.request<{ data: any }>(`/user/actions/${id}`);
+      const response = await cloud.request<{ data: any }>(`/user/actions/${id}`);
       const action = response.data?.data;
       if (!action) return null;
 
@@ -1232,7 +1270,7 @@ class RemoteActionProvider implements ActionDataProvider {
         action: withoutFlowTokens(typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action))
       };
 
-      const response = await apiClient.request<any>('/user/actions', {
+      const response = await cloud.request<any>('/user/actions', {
         method: 'POST',
         body
       });
@@ -1257,6 +1295,12 @@ class RemoteActionProvider implements ActionDataProvider {
     }
   }
 
+  /** Send a new action that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/actions/${encodeURIComponent(id)}`, () => dbUtils.getAction(id),
+      action => this.create(action as ActionCreatePayload));
+  }
+
   async update(id: string, payload: ActionUpdatePayload): Promise<DbAction | null> {
     try {
       // Convert action object to JSON string if needed
@@ -1269,7 +1313,7 @@ class RemoteActionProvider implements ActionDataProvider {
             : undefined
       };
 
-      const response = await apiClient.request<any>(`/user/actions/${id}`, {
+      const response = await cloud.request<any>(`/user/actions/${id}`, {
         method: 'PATCH',
         body
       });
@@ -1301,7 +1345,7 @@ class RemoteActionProvider implements ActionDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request(`/user/actions/${id}`, {
+      await cloud.request(`/user/actions/${id}`, {
         method: 'DELETE'
       });
     } catch (error) {
@@ -1315,7 +1359,7 @@ class RemoteActionProvider implements ActionDataProvider {
 
   async getDefaults(): Promise<DbAction[]> {
     try {
-      const response = await apiClient.request<any[]>('/user/actions/defaults');
+      const response = await cloud.request<any[]>('/user/actions/defaults');
       return (response.data || []).map(action => ({
         id: action.id,
         name: action.name,
@@ -1362,7 +1406,7 @@ class RemoteActionProvider implements ActionDataProvider {
 class RemoteCustomTagProvider implements CustomTagDataProvider {
   async list(): Promise<DbCustomTag[]> {
     try {
-      const response = await apiClient.request<{ data: any[] }>('/user/custom-tags');
+      const response = await cloud.request<{ data: any[] }>('/user/custom-tags');
       return (response.data?.data || []).map(tag => ({
         id: tag.id,
         name: tag.name,
@@ -1379,7 +1423,7 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
 
   async get(id: string): Promise<DbCustomTag | null> {
     try {
-      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/${id}`);
+      const response = await cloud.request<{ data: any }>(`/user/custom-tags/${id}`);
       const tag = response.data?.data;
       if (!tag) return null;
 
@@ -1402,7 +1446,7 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
 
   async create(payload: CustomTagCreatePayload): Promise<DbCustomTag> {
     try {
-      const response = await apiClient.request<{ data: any }>('/user/custom-tags', {
+      const response = await cloud.request<{ data: any }>('/user/custom-tags', {
         method: 'POST',
         body: payload
       });
@@ -1423,7 +1467,7 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
 
   async update(id: string, payload: CustomTagUpdatePayload): Promise<DbCustomTag | null> {
     try {
-      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/${id}`, {
+      const response = await cloud.request<{ data: any }>(`/user/custom-tags/${id}`, {
         method: 'PATCH',
         body: payload
       });
@@ -1449,7 +1493,7 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request(`/user/custom-tags/${id}`, {
+      await cloud.request(`/user/custom-tags/${id}`, {
         method: 'DELETE'
       });
     } catch (error) {
@@ -1463,7 +1507,7 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
 
   async getByName(name: string): Promise<DbCustomTag | null> {
     try {
-      const response = await apiClient.request<{ data: any }>(`/user/custom-tags/by-name/${name}`);
+      const response = await cloud.request<{ data: any }>(`/user/custom-tags/by-name/${name}`);
       const tag = response.data?.data;
       if (!tag) return null;
 
@@ -1513,13 +1557,13 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
     if (limit) params.append('limit', String(limit));
     const queryString = params.toString() ? `?${params.toString()}` : '';
 
-    const response = await apiClient.request<AIAnalysisReportDto[]>(`/user/ai-reports${queryString}`);
+    const response = await cloud.request<AIAnalysisReportDto[]>(`/user/ai-reports${queryString}`);
     return response.data?.map(toDbAIAnalysisReport) || [];
   }
 
   async get(id: string): Promise<DbAIAnalysisReport | null> {
     try {
-      const response = await apiClient.request<AIAnalysisReportDto>(
+      const response = await cloud.request<AIAnalysisReportDto>(
         `/user/ai-reports/${encodeURIComponent(id)}`
       );
       if(response.data) {
@@ -1551,7 +1595,7 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
       error: payload.error,
     };
 
-    const response = await apiClient.request<AIAnalysisReportDto, typeof body>(
+    const response = await cloud.request<AIAnalysisReportDto, typeof body>(
       '/user/ai-reports',
       {
         method: 'POST',
@@ -1562,7 +1606,7 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
   }
 
   async update(id: string, payload: AIAnalysisReportUpdatePayload): Promise<void> {
-    await apiClient.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
+    await cloud.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: payload,
     });
@@ -1570,13 +1614,15 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
 
   async delete(id: string): Promise<boolean> {
     try {
-      await apiClient.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
+      await cloud.request(`/user/ai-reports/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       return true;
     } catch (error) {
+      // Never uploaded, or already deleted.
+      if (error instanceof APIError && error.status === 404) return false;
       debugLogger.error(`Failed to delete AI analysis report: ${id}`, error);
-      return false;
+      throw error;
     }
   }
 
@@ -1588,7 +1634,7 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
       isUpdate: report.id !== undefined,
     }));
 
-    const response = await apiClient.request<{ addedIds: string[]; updatedIds: string[] }>(
+    const response = await cloud.request<{ addedIds: string[]; updatedIds: string[] }>(
       '/user/ai-reports/bulk',
       {
         method: 'POST',
@@ -1601,13 +1647,13 @@ class RemoteAIAnalysisReportProvider implements AIAnalysisReportDataProvider {
 
 class RemoteAIPromptProvider implements AIPromptDataProvider {
   async list(): Promise<DbAIPrompt[]> {
-    const response = await apiClient.request<AIPromptDto[]>(`/user/ai-prompts`);
+    const response = await cloud.request<AIPromptDto[]>(`/user/ai-prompts`);
     return response.data?.map(toDbAIPrompt) || [];
   }
 
   async get(id: string): Promise<DbAIPrompt | null> {
     try {
-      const response = await apiClient.request<AIPromptDto>(
+      const response = await cloud.request<AIPromptDto>(
         `/user/ai-prompts/${encodeURIComponent(id)}`
       );
       return response.data ? toDbAIPrompt(response.data) : null;
@@ -1630,7 +1676,7 @@ class RemoteAIPromptProvider implements AIPromptDataProvider {
       isActive: payload.isActive,
     };
 
-    const response = await apiClient.request<AIPromptDto, typeof body>(
+    const response = await cloud.request<AIPromptDto, typeof body>(
       '/user/ai-prompts',
       {
         method: 'POST',
@@ -1641,7 +1687,7 @@ class RemoteAIPromptProvider implements AIPromptDataProvider {
   }
 
   async update(id: string, payload: AIPromptUpdatePayload): Promise<void> {
-    await apiClient.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
+    await cloud.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: payload,
     });
@@ -1649,13 +1695,15 @@ class RemoteAIPromptProvider implements AIPromptDataProvider {
 
   async delete(id: string): Promise<boolean> {
     try {
-      await apiClient.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
+      await cloud.request(`/user/ai-prompts/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       return true;
     } catch (error) {
+      // Never uploaded, or already deleted.
+      if (error instanceof APIError && error.status === 404) return false;
       debugLogger.error(`Failed to delete AI prompt: ${id}`, error);
-      return false;
+      throw error;
     }
   }
 
@@ -1667,7 +1715,7 @@ class RemoteAIPromptProvider implements AIPromptDataProvider {
       isUpdate: prompt.id !== undefined,
     }));
 
-    const response = await apiClient.request<{ addedIds: string[]; updatedIds: string[] }>(
+    const response = await cloud.request<{ addedIds: string[]; updatedIds: string[] }>(
       '/user/ai-prompts/bulk',
       {
         method: 'POST',
@@ -1688,7 +1736,7 @@ class RemoteChatMessageProvider {
         messages: Array.isArray(messages) ? messages : [messages]
       };
 
-      const response = await apiClient.request('/user/sync/chat-messages', {
+      const response = await cloud.request('/user/sync/chat-messages', {
         method: 'POST',
         body: payload
       });
@@ -1708,7 +1756,7 @@ class RemoteChatMessageProvider {
       if (since) params.append('since', since);
       const queryString = params.toString() ? `?${params.toString()}` : '';
 
-      const response = await apiClient.request(`/user/sync/chat-messages${queryString}`);
+      const response = await cloud.request(`/user/sync/chat-messages${queryString}`);
       return response.data;
     } catch (error) {
       debugLogger.error('Failed to pull chat messages from cloud:', error);
@@ -1730,7 +1778,7 @@ class RemoteMediaProvider implements MediaDataProvider {
       if (filter.sortBy) params.sortBy = filter.sortBy;
       if (filter.sortOrder) params.sortOrder = filter.sortOrder;
 
-      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media?` + new URLSearchParams(params).toString());
+      const response = await cloud.request<{ data: DbMedia[] }>(`/user/media?` + new URLSearchParams(params).toString());
       return response.data?.data || [];
     } catch (error) {
       debugLogger.error('Failed to fetch media list:', error);
@@ -1740,7 +1788,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async get(id: string): Promise<DbMedia | null> {
     try {
-      const response = await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`);
+      const response = await cloud.request<{ data: DbMedia }>(`/user/media/${id}`);
       return response.data?.data || null;
     } catch (error) {
       debugLogger.error('Failed to fetch media:', error);
@@ -1750,7 +1798,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async create(payload: MediaCreatePayload): Promise<DbMedia> {
     try {
-      const response = await apiClient.request<{ data: DbMedia }>(`/user/media`, {
+      const response = await cloud.request<{ data: DbMedia }>(`/user/media`, {
         method: 'POST',
         body: payload,
       });
@@ -1763,7 +1811,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {
     try {
-      const response = await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`, {
+      const response = await cloud.request<{ data: DbMedia }>(`/user/media/${id}`, {
         method: 'PATCH',
         body: payload,
       });
@@ -1776,7 +1824,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request<{ data: DbMedia }>(`/user/media/${id}`, {
+      await cloud.request<{ data: DbMedia }>(`/user/media/${id}`, {
         method: 'DELETE',
       });
     } catch (error) {
@@ -1800,7 +1848,7 @@ class RemoteMediaProvider implements MediaDataProvider {
   async bulkUpsert(media: Array<MediaCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
     try {
       const payload = { tags: media };
-      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/sync/media/sync`, {
+      const response = await cloud.request<{ data: DbMedia[] }>(`/user/sync/media/sync`, {
         method: 'POST',
         body: payload,
       });
@@ -1838,7 +1886,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async getByChatId(chatId: string): Promise<DbMedia[]> {
     try {
-      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media/chat/${chatId}`);
+      const response = await cloud.request<{ data: DbMedia[] }>(`/user/media/chat/${chatId}`);
       return response.data?.data || [];
     } catch (error) {
       debugLogger.error('Failed to fetch media by chat ID:', error);
@@ -1848,7 +1896,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 
   async search(query: string): Promise<DbMedia[]> {
     try {
-      const response = await apiClient.request<{ data: DbMedia[] }>(`/user/media/search?q=${query}`);
+      const response = await cloud.request<{ data: DbMedia[] }>(`/user/media/search?q=${query}`);
       return response.data?.data || [];
     } catch (error) {
       debugLogger.error('Failed to search media:', error);
@@ -1860,7 +1908,7 @@ class RemoteMediaProvider implements MediaDataProvider {
 class RemoteMediaTagProvider implements MediaTagDataProvider {
   async list(): Promise<DbMediaTag[]> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag[] }>(`/user/media-tags`);
+      const response = await cloud.request<{ data: DbMediaTag[] }>(`/user/media-tags`);
       return response.data?.data || [];
     } catch (error) {
       debugLogger.error('Failed to fetch media tags:', error);
@@ -1870,7 +1918,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async get(id: string): Promise<DbMediaTag | null> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`);
+      const response = await cloud.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`);
       return response.data?.data || null;
     } catch (error) {
       debugLogger.error('Failed to fetch media tag:', error);
@@ -1880,7 +1928,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async getByName(name: string): Promise<DbMediaTag | null> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags?name=${name}`);
+      const response = await cloud.request<{ data: DbMediaTag }>(`/user/media-tags?name=${name}`);
       return response.data?.data || null;
     } catch (error) {
       debugLogger.error('Failed to fetch media tag by name:', error);
@@ -1890,7 +1938,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async create(payload: MediaTagCreatePayload): Promise<DbMediaTag> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags`, {
+      const response = await cloud.request<{ data: DbMediaTag }>(`/user/media-tags`, {
         method: 'POST',
         body: payload,
       });
@@ -1903,7 +1951,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async update(id: string, payload: MediaTagUpdatePayload): Promise<DbMediaTag | null> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+      const response = await cloud.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
         method: 'PATCH',
         body: payload,
       });
@@ -1916,7 +1964,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async upsert(id: string, payload: DbMediaTag | MediaTagCreatePayload): Promise<DbMediaTag> {
     try {
-      const response = await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+      const response = await cloud.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
         method: 'PATCH',
         body: payload,
       });
@@ -1929,7 +1977,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
+      await cloud.request<{ data: DbMediaTag }>(`/user/media-tags/${id}`, {
         method: 'DELETE',
       });
     } catch (error) {
@@ -1953,7 +2001,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
   async bulkUpsert(tags: Array<MediaTagCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }> {
     try {
       const payload = { tags };
-      const response = await apiClient.request<{ tags: DbMediaTag[] }>(`/user/sync/media-tags/sync`, {
+      const response = await cloud.request<{ tags: DbMediaTag[] }>(`/user/sync/media-tags/sync`, {
         method: 'POST',
         body: payload,
       });
@@ -1974,7 +2022,7 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
       const params: any = {};
       if (limit) params.limit = limit;
 
-      const response = await apiClient.request<{ tags: DbMediaTag[] }>(`/user/media-tags/popular?` + new URLSearchParams(params).toString(), { method: 'GET' });
+      const response = await cloud.request<{ tags: DbMediaTag[] }>(`/user/media-tags/popular?` + new URLSearchParams(params).toString(), { method: 'GET' });
       return response.data?.tags || [];
     } catch (error) {
       debugLogger.error('Failed to fetch popular media tags:', error);
@@ -1991,7 +2039,7 @@ class RemoteCallLogProvider implements CallLogDataProvider {
     if (filter.search) params.search = filter.search;
     if (filter.fromMe !== undefined) params.fromMe = filter.fromMe;
     if (filter.since) params.since = filter.since;
-    const response = await apiClient.requestWithPagination<DbCallLog[]>('/user/call-logs?' + new URLSearchParams(params).toString(), { method: 'GET' });
+    const response = await cloud.requestWithPagination<DbCallLog[]>('/user/call-logs?' + new URLSearchParams(params).toString(), { method: 'GET' });
     return response.data ?? [];
   }
 
@@ -2005,7 +2053,7 @@ class RemoteCallLogProvider implements CallLogDataProvider {
         deleted: (log as any).deleted ?? false
       }))
     };
-    const response = await apiClient.request('/user/sync/call-logs', {
+    const response = await cloud.request('/user/sync/call-logs', {
       method: 'POST',
       body: payload
     });
@@ -2019,7 +2067,7 @@ class RemoteCallLogProvider implements CallLogDataProvider {
 
   async delete(id: string): Promise<void> {
     try {
-      await apiClient.request(`/user/call-logs/${encodeURIComponent(id)}`, { method: 'DELETE', suppressErrorToast: true });
+      await cloud.request(`/user/call-logs/${encodeURIComponent(id)}`, { method: 'DELETE', suppressErrorToast: true });
     } catch (error) {
       // A call log that was never uploaded needs no removal.
       if (!(error instanceof APIError && error.status === 404)) throw error;
@@ -2033,13 +2081,13 @@ class RemoteCallLogProvider implements CallLogDataProvider {
 
 class RemotePluginProvider implements PluginDataProvider {
   async list(): Promise<DbPlugin[]> {
-    const response = await apiClient.request<DbPlugin[]>('/user/plugins');
+    const response = await cloud.request<DbPlugin[]>('/user/plugins');
     return response.data ?? [];
   }
 
   async get(id: string): Promise<DbPlugin | null> {
     try {
-      const response = await apiClient.request<DbPlugin>(`/user/plugins/${id}`);
+      const response = await cloud.request<DbPlugin>(`/user/plugins/${id}`);
       return response.data ?? null;
     } catch (error) {
       if (error instanceof APIError && error.status === 404) {
@@ -2050,16 +2098,22 @@ class RemotePluginProvider implements PluginDataProvider {
   }
 
   async create(payload: PluginCreatePayload): Promise<DbPlugin> {
-    const response = await apiClient.request<DbPlugin>('/user/plugins', {
+    const response = await cloud.request<DbPlugin>('/user/plugins', {
       method: 'POST',
       body: payload
     });
     return response.data!;
   }
 
+  /** Send a new plugin that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/plugins/${encodeURIComponent(id)}`, () => dbUtils.getPlugin(id),
+      plugin => this.create(plugin));
+  }
+
   async update(id: string, payload: PluginUpdatePayload): Promise<DbPlugin | null> {
     try {
-      const response = await apiClient.request<DbPlugin>(`/user/plugins/${id}`, {
+      const response = await cloud.request<DbPlugin>(`/user/plugins/${id}`, {
         method: 'PATCH',
         body: payload
       });
@@ -2073,7 +2127,12 @@ class RemotePluginProvider implements PluginDataProvider {
   }
 
   async delete(id: string): Promise<void> {
-    await apiClient.request(`/user/plugins/${id}`, { method: 'DELETE' });
+    try {
+      await cloud.request(`/user/plugins/${id}`, { method: 'DELETE' });
+    } catch (error) {
+      // Never uploaded, or already deleted.
+      if (!(error instanceof APIError && error.status === 404)) throw error;
+    }
   }
 
   async toggle(id: string, enabled: boolean): Promise<DbPlugin> {
@@ -2089,7 +2148,7 @@ class RemotePluginProvider implements PluginDataProvider {
         deleted: false
       }))
     };
-    const response = await apiClient.request('/user/sync/plugins', {
+    const response = await cloud.request('/user/sync/plugins', {
       method: 'POST',
       body: payload
     });
@@ -2107,7 +2166,7 @@ class RemotePluginProvider implements PluginDataProvider {
       contactId
     };
 
-    const response = await apiClient.request<{ name: string; content: string; link?: string }>('/user/plugins/webhook', {
+    const response = await cloud.request<{ name: string; content: string; link?: string }>('/user/plugins/webhook', {
       method: 'POST',
       body: payload
     });

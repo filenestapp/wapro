@@ -142,6 +142,8 @@ export interface DbSyncQueue {
   retryCount: number;
   lastError?: string;
   payload?: any;
+  /** The workspace and user that it belongs to. */
+  account?: string;
 }
 
 export interface DbSetting {
