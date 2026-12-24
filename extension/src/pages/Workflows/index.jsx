@@ -386,7 +386,7 @@ const Workflows = () => {
             )}
           </header>
 
-          <SharedContentNotice onSynced={loadWorkflows} />
+          <SharedContentNotice onSynced={() => loadWorkflows({ quiet: true })} />
 
           <input ref={importRef} type="file" accept={importFormat === 'csv' ? '.csv,text/csv' : '.json,application/json'} className="hidden" onChange={handleImportChange} />
 

@@ -153,4 +153,6 @@ export default {
     sharedContentOffBody: 'La sincronización en la nube está desactivada, así que los flujos, plugins, plantillas y entradas de conocimiento que comparte tu equipo no llegan a este dispositivo. Al activarla también se suben tus propios datos, como contactos y chats, al espacio de trabajo. Sus administradores pueden ver los chats sincronizados.',
     sharedContentTurnOn: 'Activar la sincronización',
     sharedContentTurningOn: 'Activando y sincronizando…',
+    sharedContentFailed: 'El contenido compartido no ha llegado. Comprueba la conexión e inténtalo de nuevo.',
+    sharedContentDone: 'La sincronización está activada y el contenido compartido está al día.',
 };

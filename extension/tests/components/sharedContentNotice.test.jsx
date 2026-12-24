@@ -1,14 +1,16 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-const sync = vi.hoisted(() => ({ isCloudSyncTurnedOn: vi.fn(), setCloudSyncEnabled: vi.fn() }));
+const sync = vi.hoisted(() => ({ isCloudSyncTurnedOn: vi.fn() }));
+const dbUtils = vi.hoisted(() => ({ setSetting: vi.fn(), getSetting: vi.fn() }));
+vi.mock('../../src/utils/database', async (importOriginal) => ({ ...(await importOriginal()), dbUtils }));
 vi.mock('../../src/services/syncTimeManager', async (importOriginal) => ({ ...(await importOriginal()), ...sync }));
 
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import SharedContentNotice from '../../src/components/sync/SharedContentNotice';
-import { appStartupManager } from '../../src/services/appStartupManager';
+import { SHARED_CONTENT_EVENT, appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { settingService } from '../../src/services/settingService';
@@ -16,6 +18,8 @@ import { translations } from '../../src/i18n/translations';
 
 const en = translations.en;
 const BUSINESS = { tenantId: 7, effectivePlanCode: 'business', features: { cloud_sync: true } };
+const READ = { ran: true, outcome: 'succeeded', sharedContentRead: true };
+let trigger;
 let role;
 let signedIn;
 const onSynced = vi.fn();
@@ -33,10 +37,11 @@ describe('SharedContentNotice', () => {
     signedIn = true;
     onSynced.mockReset();
     sync.isCloudSyncTurnedOn.mockReset().mockResolvedValue(false);
-    sync.setCloudSyncEnabled.mockReset().mockResolvedValue(undefined);
     cacheSubscriptionSnapshot(BUSINESS);
     vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => signedIn);
     vi.spyOn(authService, 'getState').mockImplementation(() => ({ userAuth: { user: { id: 3, role }, tenant: { id: 7 } } }));
+    dbUtils.setSetting.mockReset().mockResolvedValue(undefined);
+    trigger = vi.spyOn(appStartupManager, 'triggerSyncWithResult').mockResolvedValue(READ);
     vi.spyOn(appStartupManager, 'needsRestartForSync').mockReturnValue(false);
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('en');
   });
@@ -51,7 +56,7 @@ describe('SharedContentNotice', () => {
     await show();
     expect(await screen.findByText(en.sharedContentOffBody)).toBeVisible();
     expect(button()).toBeEnabled();
-    expect(sync.setCloudSyncEnabled).not.toHaveBeenCalled();
+    expect(trigger).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -78,27 +83,66 @@ describe('SharedContentNotice', () => {
     expect(button()).toBeNull();
   });
 
-  it('turns Cloud Sync on, waits for the sync and then lets the page read its list again', async () => {
+  it('turns Cloud Sync on, keeps the focus, tells the result and lets the page read its list again', async () => {
     let finish;
-    sync.setCloudSyncEnabled.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    trigger.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     await show();
+    button().focus();
     fireEvent.click(button());
-    expect(await screen.findByRole('button', { name: en.sharedContentTurningOn })).toBeDisabled();
-    expect(onSynced).not.toHaveBeenCalled();
-    await act(async () => finish());
-    expect(sync.setCloudSyncEnabled.mock.calls).toEqual([[true]]);
+    expect(button()).toHaveAttribute('aria-disabled', 'true');
+    expect(button()).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentTurningOn);
+    fireEvent.click(button());
+    await act(async () => finish(READ));
+    expect(dbUtils.setSetting.mock.calls).toEqual([['cloudSyncEnabled', true]]);
+    expect(trigger).toHaveBeenCalledTimes(1);
     expect(onSynced).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(en.sharedContentOffTitle)).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentDone);
+    const close = screen.getByRole('button', { name: en.close });
+    expect(close).toHaveFocus();
+    fireEvent.click(close);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('shows a failure and can be tried again', async () => {
-    sync.setCloudSyncEnabled.mockRejectedValueOnce(new Error('no'));
+  it.each([
+    ['the shared content was not read', () => trigger.mockResolvedValueOnce({ ran: true, sharedContentRead: false })],
+    ['no sync ran', () => trigger.mockResolvedValueOnce({ ran: false })],
+    ['the setting was not saved', () => dbUtils.setSetting.mockRejectedValueOnce(new Error('no'))],
+  ])('stays, also on another page, and can be tried again when %s', async (_what, fail) => {
+    fail();
     await show();
-    fireEvent.click(button());
-    expect(await screen.findByRole('alert')).toHaveTextContent(en.syncToggleFailed);
+    await act(async () => { fireEvent.click(button()); });
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentFailed);
     expect(onSynced).not.toHaveBeenCalled();
-    fireEvent.click(button());
-    await waitFor(() => expect(onSynced).toHaveBeenCalledTimes(1));
+    cleanup();
+    sync.isCloudSyncTurnedOn.mockResolvedValue(true);
+    await show();
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentFailed);
+    await act(async () => { fireEvent.click(button()); });
+    expect(onSynced).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentDone);
+  });
+
+  it('is found again, and the list is read, when the page was left during the sync', async () => {
+    let finish;
+    trigger.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await show();
+    await act(async () => { fireEvent.click(button()); });
+    cleanup();
+    await show();
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentTurningOn);
+    await act(async () => finish(READ));
+    expect(onSynced).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentDone);
+  });
+
+  it('reads the list again when shared content arrives by itself', async () => {
+    trigger.mockResolvedValueOnce({ ran: true, sharedContentRead: false });
+    await show();
+    await act(async () => { fireEvent.click(button()); });
+    act(() => { window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT)); });
+    expect(onSynced).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent(en.sharedContentDone);
   });
 
   it('asks for a restart when this panel started as a guest', async () => {
@@ -111,7 +155,7 @@ describe('SharedContentNotice', () => {
 
   it('has its texts in every language', () => {
     for (const language of ['zh', 'es', 'pt']) {
-      for (const key of ['sharedContentOffTitle', 'sharedContentOffBody', 'sharedContentTurnOn', 'sharedContentTurningOn']) {
+      for (const key of ['sharedContentOffTitle', 'sharedContentOffBody', 'sharedContentTurnOn', 'sharedContentTurningOn', 'sharedContentFailed', 'sharedContentDone']) {
         expect(translations[language][key]).toBeTruthy();
         expect(translations[language][key]).not.toBe(en[key]);
       }

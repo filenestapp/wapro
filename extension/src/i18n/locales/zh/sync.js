@@ -140,4 +140,6 @@ export default {
     sharedContentOffBody: '云端同步已关闭，所以团队共享的流程、插件、消息模板和知识库不会出现在这台设备上。打开后，你自己的联系人、聊天等数据也会上传到团队，管理员可以看到已同步的聊天。',
     sharedContentTurnOn: '打开云端同步',
     sharedContentTurningOn: '正在打开并同步…',
+    sharedContentFailed: '没有收到共享内容。请检查网络后再试一次。',
+    sharedContentDone: '云端同步已打开，共享内容已是最新。',
 };

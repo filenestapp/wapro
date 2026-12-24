@@ -7,9 +7,10 @@ export const useWorkflows = (t, { success, error, warning }) => {
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const loadWorkflows = useCallback(async () => {
+  // quiet: the page stays as it is meanwhile, with everything typed in it.
+  const loadWorkflows = useCallback(async ({ quiet = false } = {}) => {
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       const allWorkflows = await hybridDataProvider.actions.list();
       setWorkflows(allWorkflows);
     } catch (err) {

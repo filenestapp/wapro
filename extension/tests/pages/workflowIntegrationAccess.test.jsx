@@ -17,6 +17,7 @@ import {
   getWorkflowAccess,
   resetFlowAccessPrompts,
 } from '../../src/pages/Workflows/utils/workflowAccess';
+import { SHARED_CONTENT_EVENT } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { websocketService } from '../../src/services/websocketService';
 import { translations } from '../../src/i18n/translations';
@@ -511,5 +512,27 @@ describe('Flows page boundary', () => {
     view.rerenderWith(PRO);
     expect(await screen.findByRole('note')).toHaveTextContent('needs WAPro Business');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});
+
+describe('shared content that arrives while the page is open', () => {
+  it('is listed without closing the designer or losing what is typed in it', async () => {
+    renderFlows(BUSINESS, []);
+    await settle();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Flow chart' }));
+    fireEvent.click(screen.getByRole('button', { name: translations.en.addWorkflow }));
+    fireEvent.change(screen.getByPlaceholderText(translations.en.workflowNamePlaceholder), { target: { value: 'Not saved yet' } });
+
+    let answer;
+    const calls = hybridDataProvider.actions.list.mock.calls.length;
+    hybridDataProvider.actions.list.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    act(() => { window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT)); });
+    expect(hybridDataProvider.actions.list.mock.calls.length).toBe(calls + 1);
+    expect(screen.getByDisplayValue('Not saved yet')).toBeInTheDocument();
+    await act(async () => answer([messageFlow]));
+    expect(screen.getByDisplayValue('Not saved yet')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'List' }));
+    expect(await screen.findByText('Synthetic birthday note')).toBeInTheDocument();
   });
 });

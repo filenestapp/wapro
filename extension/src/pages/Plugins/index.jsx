@@ -324,7 +324,7 @@ const Plugins = () => {
         t={t}
       />
 
-      <div className="mb-6 empty:hidden"><SharedContentNotice onSynced={fetchPlugins} /></div>
+      <div className="mb-6 empty:hidden"><SharedContentNotice onSynced={() => fetchPlugins({ quiet: true })} /></div>
 
       {/* Action Bar */}
       <div className="mb-6 flex items-center justify-between gap-4">

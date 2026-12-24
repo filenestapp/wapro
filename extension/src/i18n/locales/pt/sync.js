@@ -153,4 +153,6 @@ export default {
     sharedContentOffBody: 'A sincronização na nuvem está desativada, por isso os fluxos, plugins, modelos e itens de conhecimento que sua equipe compartilha não chegam a este dispositivo. Ao ativá-la, seus próprios dados, como contatos e conversas, também são enviados ao espaço de trabalho. Os administradores podem ver as conversas sincronizadas.',
     sharedContentTurnOn: 'Ativar a sincronização',
     sharedContentTurningOn: 'Ativando e sincronizando…',
+    sharedContentFailed: 'O conteúdo compartilhado não chegou. Verifique a conexão e tente novamente.',
+    sharedContentDone: 'A sincronização está ativada e o conteúdo compartilhado está atualizado.',
 };

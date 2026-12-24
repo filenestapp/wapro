@@ -86,7 +86,12 @@ export interface ManualSyncResult {
   failedModules: SyncModuleKey[];
   skippedModules: SyncModuleKey[];
   sessionChanged?: boolean;
+  /** Whether the content shared by the workspace was read. Only set after a sync that ran. */
+  sharedContentRead?: boolean;
 }
+
+/** Shared content was stored on this device. */
+export const SHARED_CONTENT_EVENT = 'sync:shared-content';
 
 interface AppStartupState {
   isInitialized: boolean;
@@ -126,7 +131,7 @@ class AppStartupManager {
   private pendingSeat?: PendingSeat;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
-  private publicConfigSyncInProgress = false;
+  private publicConfigSync: Promise<boolean> | null = null;
   private startupCleanupTasks: Array<() => void> = [];
   private lastSyncResult: ManualSyncResult | null = null;
 
@@ -404,8 +409,14 @@ class AppStartupManager {
     }
   }
 
-  private async syncPublicConfig(force = false): Promise<boolean> {
-    if (this.publicConfigSyncInProgress || this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
+  // Returns whether the shared content was read. A call during another one waits for that one.
+  private syncPublicConfig(force = false): Promise<boolean> {
+    this.publicConfigSync ??= this.readPublicConfig(force).finally(() => { this.publicConfigSync = null; });
+    return this.publicConfigSync;
+  }
+
+  private async readPublicConfig(force: boolean): Promise<boolean> {
+    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
       return false;
     }
 
@@ -420,18 +431,19 @@ class AppStartupManager {
       return false;
     }
 
-    this.publicConfigSyncInProgress = true;
-
+    const generation = authService.getSessionGeneration();
     try {
       const response = await apiClient.request<PublicConfigSyncPayload>(
         '/user/sync/public-config',
         { skipWebSocket: true, suppressErrorToast: true }
       );
 
+      if (!this.isCurrentSession(generation)) return false;
+
       const config = response.data;
       if (!config?.enabled) {
         debugLogger.log('AppStartupManager: Public config disabled or not applicable');
-        return false;
+        return true;
       }
 
       const storageKey = this.getPublicConfigStorageKey();
@@ -446,14 +458,13 @@ class AppStartupManager {
       if (updatedAt) {
         localStorage.setItem(storageKey, updatedAt);
       }
+      window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT));
 
       debugLogger.log('AppStartupManager: Public config synced successfully');
       return true;
     } catch (error) {
       debugLogger.warn('AppStartupManager: Public config sync failed:', error);
       return false;
-    } finally {
-      this.publicConfigSyncInProgress = false;
     }
   }
 
@@ -1079,9 +1090,12 @@ class AppStartupManager {
       chatListSyncManager.startInterval();
       callLogSyncManager.startInterval();
       // Cloud Sync may have been off at startup, then nothing has read the shared content yet.
-      await this.syncPublicConfig();
-      if (this.isCurrentSession(generation)) this.startPublicConfigSync();
-      return result;
+      const sharedContentRead = await this.syncPublicConfig();
+      if (!this.isCurrentSession(generation)) {
+        return this.buildSyncResult(false, result?.modules ?? [], true);
+      }
+      this.startPublicConfigSync();
+      return { ...result, sharedContentRead };
     }
     debugLogger.warn('AppStartupManager: Cannot sync in offline mode');
     return this.buildSyncResult(false, []);

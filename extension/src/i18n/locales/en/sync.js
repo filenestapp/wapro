@@ -157,4 +157,6 @@ export default {
     sharedContentOffBody: 'Cloud Sync is off, so flows, plugins, templates and knowledge entries that your team shares do not reach this device. Turning it on also uploads your own data, such as contacts and chats, to the workspace. Its admins can see synced chats.',
     sharedContentTurnOn: 'Turn on Cloud Sync',
     sharedContentTurningOn: 'Turning on and syncing…',
+    sharedContentFailed: 'Shared content did not arrive. Check your connection and try again.',
+    sharedContentDone: 'Cloud Sync is on and shared content is up to date.',
 };

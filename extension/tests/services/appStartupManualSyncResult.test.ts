@@ -23,7 +23,8 @@ vi.mock('../../src/services/sync/settingsSyncManager', async (importOriginal) =>
   };
 });
 
-import { appStartupManager, type SyncModuleKey } from '../../src/services/appStartupManager';
+import { apiClient } from '../../src/services/apiClient';
+import { SHARED_CONTENT_EVENT, appStartupManager, type SyncModuleKey } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { PLAN_READ_WAIT_MS, billingService } from '../../src/services/billingService';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
@@ -330,6 +331,53 @@ describe('appStartupManager manual and automatic sync results', () => {
     mocks.isCloudSyncEnabled.mockResolvedValue(false);
     await expect(appStartupManager.triggerSync()).resolves.toBe(false);
     expect(publicConfig).toHaveBeenCalledTimes(2);
+  });
+
+  describe('reading the shared content', () => {
+    const answer = { success: true, data: { enabled: true, updatedAt: '2026-12-24' } };
+    let request: any;
+    let apply: any;
+    const arrived = vi.fn();
+
+    beforeEach(() => {
+      localStorage.clear();
+      arrived.mockReset();
+      stubAllModuleSyncs('succeeded');
+      vi.spyOn(authService, 'getState').mockReturnValue({ userAuth: { token: 't', user: { id: 3 }, tenant: { id: 7 } } } as any);
+      vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
+      request = vi.spyOn(apiClient, 'request').mockResolvedValue(answer as any);
+      apply = vi.spyOn(manager, 'applyPublicConfig').mockResolvedValue(undefined);
+      window.addEventListener(SHARED_CONTENT_EVENT, arrived);
+    });
+    afterEach(() => window.removeEventListener(SHARED_CONTENT_EVENT, arrived));
+
+    it('is part of the result of a sync', async () => {
+      await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ ran: true, sharedContentRead: true });
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(arrived).toHaveBeenCalledTimes(1);
+
+      request.mockRejectedValueOnce(new Error('offline'));
+      await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ ran: true, sharedContentRead: false });
+      expect(arrived).toHaveBeenCalledTimes(1);
+
+      request.mockResolvedValueOnce({ success: true, data: { enabled: false } });
+      await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ sharedContentRead: true });
+    });
+
+    it('keeps to the current session', async () => {
+      request.mockImplementationOnce(async () => { sessionGeneration += 1; return answer; });
+      await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ ran: false, sessionChanged: true });
+      expect(apply).not.toHaveBeenCalled();
+      expect(arrived).not.toHaveBeenCalled();
+      expect(localStorage).toHaveLength(0);
+    });
+
+    it('asks once for two readers at the same time', async () => {
+      await expect(Promise.all([manager.syncPublicConfig(true), manager.syncPublicConfig()])).resolves.toEqual([true, true]);
+      expect(request).toHaveBeenCalledTimes(1);
+      await manager.syncPublicConfig(true);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('automatic online initialization finishes remaining modules after one fails', async () => {
