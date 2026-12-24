@@ -64,7 +64,8 @@ const DataTableFrame = <T extends object>({
         <Table<T>
           dataSource={dataSource}
           rowKey={rowKey}
-          scroll={scroll ?? { x: 'max-content' }}
+          // Texts wrap before the table gets wider than its frame and slides below the fixed column.
+          scroll={scroll ?? { x: true }}
           sticky={sticky ?? true}
           locale={locale ?? {
             emptyText: empty,

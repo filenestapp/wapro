@@ -225,6 +225,8 @@ class ApiService {
     // 请求拦截器 - 添加认证token
     this.instance.interceptors.request.use(
       (config) => {
+        // Error messages of the server come in the language of the page.
+        config.headers['Accept-Language'] = document.documentElement.lang || 'en';
         // A request may carry its own token (a sign-in checking a new session before keeping it).
         if (this.authToken && !config.headers.Authorization) {
           config.headers.Authorization = `Bearer ${this.authToken}`;

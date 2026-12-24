@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import apiService, { type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import MetricCard from '../components/portal/MetricCard';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -49,10 +50,11 @@ const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math
 const DashboardPage: React.FC = () => {
   const { hasPermission, isSuperAdmin, user } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [health, setHealth] = useState<Panel<SystemHealth>>('loading');
   const [topTenants, setTopTenants] = useState<Panel<TopTenant[]>>('loading');
@@ -93,7 +95,7 @@ const DashboardPage: React.FC = () => {
       setStats(statsData);
       setSubscription(subscriptionData);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '');
+      setError(err || new Error());
     } finally {
       setLoading(false);
     }
@@ -122,7 +124,7 @@ const DashboardPage: React.FC = () => {
           type="error"
           showIcon
           message={t('dashboard.loadFailed')}
-          description={error || undefined}
+          description={errorText(error, 'common.loadFailed')}
           action={<Button size="small" onClick={load}>{t('common.retry')}</Button>}
         />
       </>

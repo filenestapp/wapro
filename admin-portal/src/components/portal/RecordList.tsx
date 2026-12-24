@@ -5,6 +5,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined } from '@ant-design/icons';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFormat, useT } from '../../i18n/useT';
+import { useErrorText } from '../../i18n/errorText';
 import DataTableFrame from './DataTableFrame';
 import FilterToolbar from './FilterToolbar';
 import InspectorDrawer from './InspectorDrawer';
@@ -55,6 +56,7 @@ const RecordList = <T extends SyncedRecord>({
   columns, card, details, onEdit, onDelete,
 }: RecordListProps<T>) => {
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const { isSuperAdmin } = useAuth();
@@ -69,7 +71,7 @@ const RecordList = <T extends SyncedRecord>({
       message.success(t('common.deleted'));
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 

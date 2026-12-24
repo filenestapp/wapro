@@ -5,6 +5,7 @@ import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import DataTableFrame from '../components/portal/DataTableFrame';
 import EmptyState from '../components/portal/EmptyState';
 import FilterToolbar from '../components/portal/FilterToolbar';
@@ -57,6 +58,7 @@ const isJSONObject = (value: string) => {
 
 const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const { hasPermission } = useAuth();
@@ -81,11 +83,11 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
       const data = await apiService.getUserWorkflows(filterUserId);
       if (current === latestLoad.current) setWorkflows(data || []);
     } catch (error) {
-      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      if (current === latestLoad.current) message.error(errorText(error, 'common.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
-  }, [filterUserId, message, t]);
+  }, [errorText, filterUserId, message]);
 
   useEffect(() => {
     // Do not show the workflows of the user before.
@@ -144,7 +146,7 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
       if (run === editorRun.current) setEditing(null);
       reloadWorkflows.current();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       if (run === editorRun.current) setSaving(false);
     }
@@ -157,7 +159,7 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
       message.success(t('common.deleted'));
       reloadWorkflows.current();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 

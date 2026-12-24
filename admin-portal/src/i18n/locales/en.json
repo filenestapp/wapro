@@ -687,5 +687,15 @@
   "users.permissions": "Permissions of this user (JSON)",
   "users.permissions.help": "Usually empty. The extension role decides what the user can do.",
   "users.permissions.invalid": "Enter a JSON object with true or false values, for example {example}",
-  "users.seatLimit": "All seats of this workspace are in use. Deactivate a WhatsApp user or add seats under Plan and billing."
+  "users.seatLimit": "All seats of this workspace are in use. Deactivate a WhatsApp user or add seats under Plan and billing.",
+  "error.forbidden": "You do not have permission to do this.",
+  "error.notFound": "This record no longer exists. Refresh the page.",
+  "error.conflict": "The record was changed or already exists. Refresh and try again.",
+  "error.input": "Some values are missing or not valid. Check them and try again.",
+  "error.server": "The server had a problem. Please try again later.",
+  "error.roleInUse": "Administrators still have this role. Give them another role first.",
+  "error.timeout": "The server did not answer in time. Please try again.",
+  "campaigns.reason.guestLimit": "The limit for sending without an account was reached.",
+  "campaigns.reason.csv": "The recipients imported from a file are not on this device, so sending cannot go on.",
+  "campaigns.reason.failureRate": "Paused automatically: {percent}% of the first {count} messages could not be sent."
 }

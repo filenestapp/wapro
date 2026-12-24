@@ -4,6 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -45,6 +46,7 @@ const nameOf = (session: Session) =>
 const SessionManagement: React.FC = () => {
   const { hasPermission } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message, modal } = App.useApp();
   const [adminId, setAdminId] = useState<string | null>(null);
@@ -60,7 +62,7 @@ const SessionManagement: React.FC = () => {
       message.success(done);
       reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     }
   };
 

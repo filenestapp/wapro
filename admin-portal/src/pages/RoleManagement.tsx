@@ -5,6 +5,7 @@ import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -57,6 +58,7 @@ const nameOf = (role: Role) => role.displayName || role.name;
 const RoleManagement: React.FC = () => {
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const list = useRecordList<Role>(({ page, pageSize }) => apiService.getRoles(page, pageSize));
@@ -103,7 +105,7 @@ const RoleManagement: React.FC = () => {
       setEditing(null);
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -115,7 +117,7 @@ const RoleManagement: React.FC = () => {
       message.success(t('common.deleted'));
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 

@@ -4,6 +4,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import RecordList, { type SyncedRecord } from '../components/portal/RecordList';
 import PagedSelect from '../components/portal/PagedSelect';
 import { loadUserOptions } from '../components/UserSubPageLayout';
@@ -27,6 +28,7 @@ const nameOf = (record: KnowledgeEntry) => record.title || `#${record.id}`;
 
 const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const { hasPermission } = useAuth();
@@ -61,7 +63,7 @@ const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserI
       setEditing(null);
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       setSaving(false);
     }

@@ -6,6 +6,7 @@ import apiService from '../services/api';
 import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
 import { useT } from '../i18n/useT';
+import { useErrorText, useServerText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -97,6 +98,8 @@ const readActions = async (tenantId: number, roleId: number) => {
 const WhatsAppRoleManagement: React.FC = () => {
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
+  const serverText = useServerText();
   const { message } = App.useApp();
   const canSetPermissions = hasPermission('whatsapp_roles:get_permissions') && hasPermission('whatsapp_roles:update_permissions');
   // A save replaces the whole list of actions, so the admin must be able to read all of them.
@@ -116,8 +119,8 @@ const WhatsAppRoleManagement: React.FC = () => {
   const configRequest = useRef(0);
 
   const showError = useCallback((error: unknown, fallback: string) => {
-    message.error(error instanceof Error ? error.message : t(fallback));
-  }, [message, t]);
+    message.error(errorText(error, fallback));
+  }, [errorText, message]);
 
   // A platform admin starts with the first workspace, because roles belong to one workspace.
   useEffect(() => {
@@ -276,7 +279,7 @@ const WhatsAppRoleManagement: React.FC = () => {
   const renderName = (role: WhatsAppRole) => (
     <span className="portal-record__text">
       <span>{role.name} {role.isDefault && <StatusBadge label={t('roles.default')} tone="info" />}</span>
-      {role.description && <span className="portal-record__meta">{role.description}</span>}
+      {role.description && <span className="portal-record__meta">{serverText(role.description)}</span>}
     </span>
   );
 
@@ -426,8 +429,8 @@ const WhatsAppRoleManagement: React.FC = () => {
                       {config?.actions?.all.map(action => (
                         <Checkbox key={action.id} value={action.id}>
                           <span className="portal-record__text">
-                            <span>{action.name} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
-                            {action.description && <span className="portal-record__meta">{action.description}</span>}
+                            <span>{serverText(action.name)} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
+                            {action.description && <span className="portal-record__meta">{serverText(action.description)}</span>}
                           </span>
                         </Checkbox>
                       ))}

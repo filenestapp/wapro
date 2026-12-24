@@ -548,7 +548,7 @@ button.portal-record__title:hover {
 
 .portal-clamp {
   display: block;
-  max-width: 280px;
+  max-width: clamp(140px, 18vw, 280px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -605,6 +605,19 @@ button.portal-record__title:hover {
 
 .portal-data-table-frame .ant-table-thead > tr > th {
   font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 1199px) {
+  .portal-data-table-frame .ant-table-wrapper .ant-table-cell {
+    padding-inline: 8px;
+  }
+}
+
+/* Break between words and after punctuation, not inside a Chinese date or name. */
+.portal-data-table-frame .ant-table-tbody > tr > td {
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .portal-empty-state {

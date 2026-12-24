@@ -5,6 +5,7 @@ import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import { usePermissionTexts, type PortalPermission } from '../i18n/usePermissionTexts';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
@@ -19,6 +20,7 @@ type PermissionFormValues = Omit<PortalPermission, 'id'>;
 const PermissionManagement: React.FC = () => {
   const { isSuperAdmin, hasPermission } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const { moduleName, actionName, modules } = usePermissionTexts();
   const { message } = App.useApp();
   const [resource, setResource] = useState<string>();
@@ -48,7 +50,7 @@ const PermissionManagement: React.FC = () => {
       setEditing(null);
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -60,7 +62,7 @@ const PermissionManagement: React.FC = () => {
       message.success(t('common.deleted'));
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 

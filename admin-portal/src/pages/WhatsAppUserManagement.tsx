@@ -6,6 +6,7 @@ import apiService, { ApiError } from '../services/api';
 import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import { localeName, localeOptions } from '../config/locales';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
@@ -82,6 +83,7 @@ const isPermissionJson = (value: string) => {
 const WhatsAppUserManagement: React.FC = () => {
   const { user: admin, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const canListTenants = isSuperAdmin && hasPermission('tenants:list');
@@ -140,7 +142,8 @@ const WhatsAppUserManagement: React.FC = () => {
   // A new or moved user starts with the default role of the workspace.
   useEffect(() => {
     if ((!isNew && !moved) || !formRoles || form.isFieldTouched('whatsappRoleId')) return;
-    form.setFieldValue('whatsappRoleId', formRoles.find(role => role.isDefault)?.id);
+    // Not setFieldValue: it also replaces the errors, and rc-field-form then warns about circular references.
+    form.setFields([{ name: 'whatsappRoleId', value: formRoles.find(role => role.isDefault)?.id }]);
   }, [form, formRoles, isNew, moved]);
 
   const workspaceOf = (user: WhatsAppUser) => tenantNames[user.tenantId]
@@ -231,7 +234,7 @@ const WhatsAppUserManagement: React.FC = () => {
       list.reload();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'SEAT_LIMIT_REACHED') message.error(t('users.seatLimit'));
-      else message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      else message.error(errorText(error, 'common.saveFailed'));
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -244,7 +247,7 @@ const WhatsAppUserManagement: React.FC = () => {
       message.success(t('common.deleted'));
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 
