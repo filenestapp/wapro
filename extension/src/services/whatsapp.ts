@@ -657,6 +657,9 @@ class WhatsAppService {
             }
             : undefined;
 
+          // On this device only the preview is saved: the rest of existingContact may be out of date by now.
+          await dbUtils.saveContactPreview(contactId, preview)
+            .catch(saveError => debugLogger.error('Failed to save the chat preview:', saveError));
           // Update contact's last message data and contactInfo.preview together.
           await contactService.update(
             contactId,
@@ -675,19 +678,13 @@ class WhatsAppService {
 
           // Sync message to cloud
           try {
-            await chatListSyncManager.noteMessage(contactId, msg)
-              .catch(noteError => debugLogger.error('Failed to note a late message:', noteError));
-            await hybridDataProvider.chatMessages.syncToCloud(msg);
-            debugLogger.log('Message synced to cloud:', msg.id);
-
-            // Successfully synced to cloud, add to exclude list
-            if (msg.id && msg.timestamp) {
-              await dbUtils.excludeMessageIds.add(msg.id, msg.timestamp);
-              debugLogger.log('Message added to exclude list:', msg.id);
-            }
-            if (msg.id && msg.timestamp) {
-              // Not the cloud cursor: messages before this one may not be uploaded yet.
-              await dbUtils.chatLastMessages.upsert(contactId, msg.id, msg.timestamp);
+            if (await chatListSyncManager.uploadMessage(contactId, msg)) {
+              debugLogger.log('Message synced to cloud:', msg.id);
+              if (msg.timestamp) {
+                await dbUtils.excludeMessageIds.add(msg.id, msg.timestamp);
+                // Not the cloud cursor: messages before this one may not be uploaded yet.
+                await dbUtils.chatLastMessages.upsert(contactId, msg.id, msg.timestamp);
+              }
             }
           } catch (syncError) {
             debugLogger.error('Failed to sync message to cloud:', syncError);

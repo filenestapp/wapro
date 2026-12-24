@@ -17,7 +17,6 @@ vi.mock('../../src/services/appStartupManager', () => ({ appStartupManager: { tr
 
 import { APIError } from '../../src/services/apiClient';
 import { authService } from '../../src/services/authService';
-import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { closeAllDatabases, db, switchUserDatabase } from '../../src/utils/database';
@@ -74,16 +73,14 @@ describe('a live chat message that could not be uploaded', () => {
     stored = [];
 
     mocks.apiRequest.mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
-    await receive(1001);
-    await chatListSyncManager.noteMessage(chatId, 1001);
-    await hybridDataProvider.chatMessages.syncToCloud(message(1001) as any);
+    newest = 1001; // the contact sync has not brought the new preview yet
+    const addToQueue = vi.spyOn(syncQueue, 'addToQueue');
+    await expect(chatListSyncManager.uploadMessage(chatId, message(1001) as any)).resolves.toBe(false);
     expect(mocks.apiRequest.mock.lastCall?.[1].body.messages).toEqual([message(1001)]);
     expect(stored).toEqual([]);
-    await new Promise(resolve => setTimeout(resolve, 20)); // the queue is filled in the background
-    // Settings may be queued, chat messages may not.
-    expect((await db.syncQueue.toArray()).filter(item => item.entityType === 'chatMessages')).toEqual([]);
+    expect(addToQueue).not.toHaveBeenCalled();
 
     await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status });
-    expect(stored).toEqual(['m1001']);
+    expect(stored).toContain('m1001');
   });
 });

@@ -24,6 +24,8 @@ const HOUR_MS = 60 * 60_000;
 const MAX_WAIT_HOURS = 6;
 const MAX_MEDIA_WAIT_HOURS = 7 * 24; // a file that WhatsApp no longer has never comes back
 const MAX_REFUSED_NOTED = 1000;
+const RETRY_MS = 30_000;
+const MAX_RETRY_MS = 5 * 60_000;
 
 export interface UploadResult {
   success: boolean;
@@ -52,6 +54,12 @@ interface UploadOptions {
 export interface UploadInfo {
   hasUploads: boolean;
   refusedCount: number;
+}
+
+interface MissedChat {
+  sameAccount: () => boolean;
+  /** The time of a message that could not be noted in the upload state yet. */
+  unnoted?: number;
 }
 
 /** WhatsApp cannot read this chat. The connection and the server are not the problem. */
@@ -120,6 +128,17 @@ class ChatListSyncManager {
   private chatReads = 0;
   private waitingReads: Array<() => void> = [];
   private uploadingMedia = false;
+  /** Chats with a message whose live upload failed. */
+  private missedChats = new Map<string, MissedChat>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelay = RETRY_MS;
+  private isRetrying = false;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => { if (this.retryTimer !== null) this.retrySoon(0); });
+    }
+  }
 
   private get module(): SyncModule {
     return getModuleByKey('chatList') || {
@@ -491,7 +510,7 @@ class ChatListSyncManager {
   }
 
   private shouldSyncCloudIncrementally(contact: DbContact, state: DbChatUpload): boolean {
-    if (!this.extractPreviewTimestamp(contact.contactInfo.preview)) return false;
+    if (state.missedSince === undefined && !this.extractPreviewTimestamp(contact.contactInfo.preview)) return false;
     return (this.hasNews(contact, state) && isDue(state)) || (!!state.backfill && isDue(state.backfill));
   }
 
@@ -523,6 +542,88 @@ class ChatListSyncManager {
       state.missedCount = (state.missedCount ?? 0) + 1;
     });
     if (media) await chatMedia.put(media);
+  }
+
+  /**
+   * Uploads a message that has just arrived. Returns whether the server has it. After a failure the
+   * chat is noted, whatever its preview says, and uploaded soon.
+   */
+  async uploadMessage(contactId: string, message: ChatMessage): Promise<boolean> {
+    const database = getCurrentDatabase();
+    const account = currentAccount();
+    const sameAccount = this.watchAccount();
+    await this.noteMessage(contactId, message)
+      .catch(error => debugLogger.error('Failed to note a late message:', error));
+    try {
+      const refused = await this.syncChatMessages([message], sameAccount);
+      return !!message.id && refused?.length === 0;
+    } catch {
+      const time = message.timestamp || Math.floor(Date.now() / 1000);
+      const isNoted = await this.noteMissed(database, account, contactId, time).then(() => true, error => {
+        debugLogger.error('Failed to note a missed message:', error);
+        return false;
+      });
+      this.addMissedChat(contactId, { sameAccount, unnoted: isNoted ? undefined : time });
+      if (this.retryTimer === null && !this.isRetrying) this.retrySoon();
+      return false;
+    }
+  }
+
+  private async noteMissed(database: WAProDatabase, account: string, contactId: string, time: number): Promise<void> {
+    await this.changeUploadState(database, account, contactId, state => ({
+      ...state, missedSince: Math.min(state.missedSince ?? time, time), missedCount: (state.missedCount ?? 0) + 1,
+    }));
+  }
+
+  private addMissedChat(contactId: string, missed: MissedChat) {
+    const known = this.missedChats.get(contactId);
+    const times = [known?.sameAccount() ? known.unnoted : undefined, missed.unnoted].filter(time => time !== undefined);
+    this.missedChats.set(contactId, { ...missed, unnoted: times.length > 0 ? Math.min(...times) : undefined });
+  }
+
+  private retrySoon(delay = this.retryDelay) {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => void this.retryMissedChats(), delay);
+  }
+
+  /** Goes on, less and less often, until every chat is uploaded or uploading is not allowed any more. */
+  private async retryMissedChats(): Promise<void> {
+    this.retryTimer = null;
+    this.isRetrying = true;
+    let hasFailed = false;
+    for (const [contactId, missed] of [...this.missedChats]) {
+      this.missedChats.delete(contactId); // a message that fails from now on notes it again
+      const isDone = await this.uploadMissedChat(contactId, missed).catch(() => false);
+      if (isDone) continue;
+      hasFailed = true;
+      if (missed.sameAccount()) this.addMissedChat(contactId, missed);
+    }
+    this.isRetrying = false;
+    this.retryDelay = hasFailed ? Math.min(this.retryDelay * 2, MAX_RETRY_MS) : RETRY_MS;
+    if (this.missedChats.size > 0) this.retrySoon();
+  }
+
+  /** Returns false if the chat has to be tried again soon. Whatever else is missing is left to the runs over all chats. */
+  private async uploadMissedChat(contactId: string, missed: MissedChat): Promise<boolean> {
+    const { sameAccount } = missed;
+    if (!(await this.canUploadMessages()) || !sameAccount()) return true;
+    const database = getCurrentDatabase();
+    const contact = await database.contacts.get(contactId);
+    if (!contact?.contactInfo?.id || contact.contactInfo.spam) return true;
+    if (missed.unnoted !== undefined) {
+      await this.noteMissed(database, currentAccount(), contactId, missed.unnoted);
+      missed.unnoted = undefined;
+    }
+    // A chat without any upload is left to the runs over all chats, like in syncContactMessages().
+    if (!(await this.readUploadState(database, currentAccount(), contactId)).cursorId) return true;
+    if (!sameAccount()) return true;
+    if (this.uploads.has(contactId)) return false; // the other chats do not wait for it
+    const result = await this.syncContactMessagesPaginated(contact, { mode: 'incremental', newOnly: true });
+    if (result.stopped || !sameAccount()) return true;
+    if (!result.success) return false;
+    // Another message may have been missed meanwhile.
+    const state = await this.readUploadState(database, currentAccount(), contactId);
+    return state.missedSince === undefined || !isDue(state);
   }
 
   /** What is known about the uploads of one chat for the current account. */

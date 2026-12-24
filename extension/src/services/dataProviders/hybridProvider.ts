@@ -10,7 +10,7 @@ import { todoSyncManager } from '../sync/todoSyncManager';
 import { currentAccount, currentUser } from '../currentAccount';
 import { getCurrentDatabase } from '../../utils/database';
 import { noteDeletion } from '../sync/todoSyncState';
-import type { ChatMessage, DbContact, WAContact } from '../../types/whatsapp';
+import type { DbContact, WAContact } from '../../types/whatsapp';
 
 /**
  * 混合数据提供者 - 实现本地优先，远程同步的策略
@@ -1011,33 +1011,6 @@ export class HybridDataProvider implements DataProvider {
 
   // Chat Messages
   chatMessages = {
-    /**
-     * Sync chat messages to cloud - will respect cloud sync toggle
-     */
-    syncToCloud: async (messages: ChatMessage | ChatMessage[]) => {
-      return await this.syncToRemote(
-        () => remoteDataProvider.chatMessages.syncToCloud(messages),
-        'syncToCloud',
-        'chatMessages',
-        undefined,
-        { messages }
-      )
-      // Check if cloud sync is enabled
-      // const cloudSyncEnabled = await isCloudSyncEnabled();
-      // if (!cloudSyncEnabled) {
-      //   debugLogger.log('Skipping chat message sync - cloud sync is disabled');
-      //   return null;
-      // }
-
-      // // Direct sync without local storage (as chat messages are ephemeral)
-      // try {
-      //   return await remoteDataProvider.chatMessages.syncToCloud(messages);
-      // } catch (error) {
-      //   debugLogger.error('Failed to sync chat messages:', error);
-      //   throw error;
-      // }
-    },
-
     /**
      * Pull chat messages from cloud - will respect cloud sync toggle
      */
