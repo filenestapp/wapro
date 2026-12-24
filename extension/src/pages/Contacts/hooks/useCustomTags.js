@@ -1,12 +1,13 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { customTagService } from '../../../services/customTagService';
+import { replaceTag } from '../utils/editContact';
 
 /**
  * Custom hook for managing custom tags
  * Handles tag CRUD operations, colors, and filtering
  */
-export const useCustomTags = (contacts, setContacts, contactService, showAlert, showConfirm, t) => {
+export const useCustomTags = (setContacts, contactService, showAlert, showConfirm, t) => {
   const [customTags, setCustomTags] = useState([]);
   const [selectedTag, setSelectedTag] = useState(null);
   const [showTagManager, setShowTagManager] = useState(false);
@@ -61,25 +62,7 @@ export const useCustomTags = (contacts, setContacts, contactService, showAlert, 
         return;
       }
 
-      const updatedContacts = contacts.map(contact => {
-        if (contact.customData?.customTags?.includes(tagToDelete)) {
-          const updatedCustomTags = contact.customData.customTags.filter(t => t !== tagToDelete);
-          return {
-            ...contact,
-            customData: {
-              ...contact.customData,
-              customTags: updatedCustomTags
-            }
-          };
-        }
-        return contact;
-      });
-
-      for (const contact of updatedContacts) {
-        if (contact.customData?.customTags !== contacts.find(c => c.id === contact.id)?.customData?.customTags) {
-          await contactService.updateCustomData(contact.id, contact.customData || {});
-        }
-      }
+      const update = await replaceTag(contactService, tagToDelete);
 
       await customTagService.delete(tag.id);
       setCustomTags(customTags.filter(t => t !== tagToDelete));
@@ -92,12 +75,12 @@ export const useCustomTags = (contacts, setContacts, contactService, showAlert, 
         setSelectedTag(null);
       }
 
-      setContacts(updatedContacts);
+      setContacts(update);
     } catch (error) {
       debugLogger.error('Failed to delete tag:', error);
       showAlert({ title: t('error'), message: t('failedToDeleteTag'), type: 'error' });
     }
-  }, [contacts, customTags, tagColors, selectedTag, contactService, showAlert, showConfirm, t, setContacts]);
+  }, [customTags, tagColors, selectedTag, contactService, showAlert, showConfirm, t, setContacts]);
 
   const renameTag = useCallback(async (oldTag, newTag) => {
     if (!newTag.trim() || newTag.trim() === oldTag) return;
@@ -109,27 +92,7 @@ export const useCustomTags = (contacts, setContacts, contactService, showAlert, 
         return;
       }
 
-      const updatedContacts = contacts.map(contact => {
-        if (contact.customData?.customTags?.includes(oldTag)) {
-          const updatedCustomTags = contact.customData.customTags.map(t =>
-            t === oldTag ? newTag.trim() : t
-          );
-          return {
-            ...contact,
-            customData: {
-              ...contact.customData,
-              customTags: updatedCustomTags
-            }
-          };
-        }
-        return contact;
-      });
-
-      for (const contact of updatedContacts) {
-        if (contact.customData?.customTags !== contacts.find(c => c.id === contact.id)?.customData?.customTags) {
-          await contactService.updateCustomData(contact.id, contact.customData || {});
-        }
-      }
+      const update = await replaceTag(contactService, oldTag, newTag.trim());
 
       await customTagService.rename(tag.id, newTag.trim());
       setCustomTags(customTags.map(t => t === oldTag ? newTag.trim() : t));
@@ -146,12 +109,12 @@ export const useCustomTags = (contacts, setContacts, contactService, showAlert, 
       }
 
       setEditingTag(null);
-      setContacts(updatedContacts);
+      setContacts(update);
     } catch (error) {
       debugLogger.error('Failed to rename tag:', error);
       showAlert({ title: t('error'), message: error.message || t('failedToRenameTag'), type: 'error' });
     }
-  }, [contacts, customTags, tagColors, selectedTag, contactService, showAlert, t, setContacts]);
+  }, [customTags, tagColors, selectedTag, contactService, showAlert, t, setContacts]);
 
   const setTagColor = useCallback(async (tagName, color) => {
     try {

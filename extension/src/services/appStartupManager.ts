@@ -25,6 +25,7 @@ import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
 import workflowSchedulerService from './workflowSchedulerService';
 import { currentAccount, watchAccount } from './currentAccount';
+import { rememberAccount } from './lastAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
@@ -266,6 +267,7 @@ class AppStartupManager {
 
     const generation = authService.getSessionGeneration();
     const isAuthenticated = authService.isAuthenticated();
+    if (isAuthenticated) await rememberAccount();
     const cloudSyncEnabled = isAuthenticated && (await isCloudSyncTurnedOn());
     // Refresh subscription snapshot & 24h entitlement lease. Sync waits a few seconds for it,
     // because the plan may have ended since the last run.
@@ -329,6 +331,7 @@ class AppStartupManager {
       // From now on this panel's sync state belongs to a session that is gone: no recovery path
       // may start sync again before the panel restarts.
       this.sessionChangedSinceStartup = true;
+      void rememberAccount();
       if (!(event as CustomEvent).detail?.isAuthenticated && this.state.authStatus === 'online') {
         this.updateState({ authStatus: 'offline' });
         setNetworkStatus(false);

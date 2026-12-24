@@ -2,7 +2,9 @@ package extension
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -162,7 +164,7 @@ func TestContactOwnerSyncMySQL(t *testing.T) {
 		check(err)
 		return result
 	}
-	result := sync(services.CloudContactUpsert{ID: key, Version: 2, IsActive: true}, services.CloudContactUpsert{ID: key, Version: 2}, services.CloudContactUpsert{ID: key, Version: 1})
+	result := sync(services.CloudContactUpsert{ID: key, Version: 2, IsActive: true}, services.CloudContactUpsert{ID: key, Version: 2, IsActive: true, CustomData: map[string]any{"note": "private"}}, services.CloudContactUpsert{ID: key, Version: 1})
 	if len(result.Synced) != 1 || len(result.Conflicts) != 1 || result.Conflicts[0].Version != 2 {
 		t.Fatal("unexpected replay")
 	}
@@ -172,7 +174,7 @@ func TestContactOwnerSyncMySQL(t *testing.T) {
 		t.Fatal("stale mapping")
 	}
 	result = sync(services.CloudContactUpsert{ID: key, Version: 4, UpdatedAt: time.Now().Add(time.Hour)}, services.CloudContactUpsert{ID: "later@lid", Version: 1})
-	if len(result.Synced) != 1 || result.Synced[0].ID != "later@lid" || len(result.Conflicts) != 1 || !result.Conflicts[0].Deleted || result.Conflicts[0].Version != 3 {
+	if len(result.Synced) != 1 || result.Synced[0].ID != "later@lid" || len(result.Conflicts) != 1 || !result.Conflicts[0].Deleted || result.Conflicts[0].Version != 5 {
 		t.Fatal("automatic restore or partial batch")
 	}
 	check(db.Exec("CREATE TRIGGER reject_mapping BEFORE INSERT ON cloud_contact_mappings FOR EACH ROW BEGIN IF NEW.lookup_value='bad@lid' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='mapping failure'; END IF; END").Error)
@@ -213,11 +215,14 @@ func TestContactOwnerSyncMySQL(t *testing.T) {
 	if strings.Count(body, key) != 1 || !strings.Contains(body, `"deleted":true`) {
 		t.Fatal("pull leaked or hid rows")
 	}
+	if !strings.Contains(body, `"customData":`) || strings.Contains(body, `"payload"`) {
+		t.Fatal("the devices read the content of a contact beside its ID")
+	}
 	request(h.CreateByUser, "POST", `{"id":"123@lid","contactInfo":{"isManual":true},"isActive":true}`, 200)
 	request(h.GetByUser, "GET", "", 200)
 	restored, err := service.GetContactByUser(ctx, u, "456@c.us")
 	check(err)
-	if restored.ID != c.ID || restored.Version != 4 || !strings.Contains(string(restored.CustomData), "private") {
+	if restored.ID != c.ID || restored.Version != 11 || strings.Contains(string(restored.CustomData), "private") {
 		t.Fatal("incorrect manual restore")
 	}
 	request(h.UpdateByUser, "PATCH", `{"contactInfo":{"duplicateIds":["789@c.us"]}}`, 200)
@@ -229,5 +234,208 @@ func TestContactOwnerSyncMySQL(t *testing.T) {
 	check(err)
 	if other.Version != 1 || other.IsDeleted || strings.Contains(string(other.CustomData), "private") {
 		t.Fatal("other seat modified")
+	}
+}
+
+func TestContactPortalEditsMySQL(t *testing.T) {
+	db := contactTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.AutoMigrate(&models.CloudContact{}, &models.CloudContactMapping{}))
+	check(db.Exec("CREATE TABLE users(id BIGINT PRIMARY KEY, tenant_id BIGINT)").Error)
+	check(db.Exec("INSERT INTO users VALUES (1,1)").Error)
+	ctx := t.Context()
+	user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1}
+	repo := repositories.NewCloudContactRepository(db)
+	service := services.NewCloudContactService(repo)
+	portal := services.NewAdminContactService(db, repo)
+
+	type fields = map[string]any
+	copyOf := func(version uint, message int, custom fields) services.CloudContactUpsert {
+		data := fields{"email": "", "customTags": []string{"Old"}, "notes": "", "functions": []string{"reply"}, "lastMessageTimestamp": message}
+		for key, value := range custom {
+			data[key] = value
+		}
+		return services.CloudContactUpsert{ID: "a@c.us", Version: version, IsActive: true, UpdatedAt: time.Now(), CustomData: data,
+			ContactInfo: fields{"name": "Ann", "preview": fields{"id": "m", "t": message}}}
+	}
+	push := func(input services.CloudContactUpsert) *services.CloudContactDTO {
+		t.Helper()
+		result, err := service.PushByUser(ctx, user, []services.CloudContactUpsert{input})
+		check(err)
+		if len(result.Conflicts) == 0 {
+			return nil
+		}
+		return &result.Conflicts[0]
+	}
+	saved := func() (row models.CloudContact, custom fields, seen float64) {
+		t.Helper()
+		check(db.Where("contact_external_id = ?", "a@c.us").Take(&row).Error)
+		check(json.Unmarshal(row.CustomData, &custom))
+		var info struct{ Preview struct{ T float64 } }
+		check(json.Unmarshal(row.ContactInfo, &info))
+		return row, custom, info.Preview.T
+	}
+
+	if conflict := push(copyOf(1, 10, nil)); conflict != nil {
+		t.Fatalf("new contact: %+v", conflict)
+	}
+
+	// Messages reach the portal, but they are no edit. An older one does not replace a newer one.
+	_, _, err := service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{
+		CustomData: fields{"lastMessageTimestamp": 20}, ContactInfo: fields{"preview": fields{"id": "m", "t": 20}}})
+	check(err)
+	if row, _, seen := saved(); row.Version != 1 || seen != 20 {
+		t.Fatalf("after a message: version %d, preview %v", row.Version, seen)
+	}
+	for _, step := range []struct {
+		message int
+		want    float64
+	}{{30, 30}, {15, 30}} {
+		if conflict := push(copyOf(1, step.message, nil)); conflict != nil {
+			t.Fatalf("message %d: %+v", step.message, conflict)
+		}
+		if row, custom, seen := saved(); row.Version != 1 || seen != step.want || custom["lastMessageTimestamp"] != step.want {
+			t.Fatalf("message %d: version %d, preview %v, %v", step.message, row.Version, seen, custom)
+		}
+	}
+
+	// An edit in the portal wins over the old copy of a device, whether that has a lower or the same version.
+	row, _, _ := saved()
+	tags := "Portal"
+	_, err = portal.UpdateContact(ctx, row.ID, services.UpdateAdminContactInput{Tags: &tags})
+	check(err)
+	for _, step := range []struct{ version, want uint }{{1, 2}, {2, 3}} {
+		conflict := push(copyOf(step.version, 40, nil))
+		if conflict == nil || conflict.Version != step.want || fmt.Sprint(conflict.CustomData["customTags"]) != "[Portal]" {
+			t.Fatalf("device with version %d: %+v", step.version, conflict)
+		}
+	}
+
+	// Then the device has the same and goes on: messages, a field that the cloud never had, and an edit.
+	if conflict := push(copyOf(3, 50, fields{"customTags": []string{"Portal"}, "linkId": "7"})); conflict != nil {
+		t.Fatalf("same content: %+v", conflict)
+	}
+	if row, custom, seen := saved(); row.Version != 3 || seen != 50 || custom["linkId"] != "7" {
+		t.Fatalf("same content: version %d, preview %v, %v", row.Version, seen, custom)
+	}
+	if conflict := push(copyOf(4, 50, fields{"customTags": []string{"Mine"}})); conflict != nil {
+		t.Fatalf("edit of the user: %+v", conflict)
+	}
+	_, _, err = service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{CustomData: fields{"notes": "Mine"}})
+	check(err)
+	if row, custom, _ := saved(); row.Version != 5 || fmt.Sprint(custom["customTags"]) != "[Mine]" || custom["notes"] != "Mine" {
+		t.Fatalf("edit of the user: version %d, %v", row.Version, custom)
+	}
+
+	// A device with a higher version hears of a deletion in a way that it does not ignore.
+	check(portal.DeleteContact(ctx, row.ID))
+	if conflict := push(copyOf(20, 60, nil)); conflict == nil || !conflict.Deleted || conflict.Version != 21 {
+		t.Fatalf("deleted: %+v", conflict)
+	}
+
+	// A new message leaves the contact deleted.
+	_, _, err = service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{
+		CustomData: fields{"lastMessageTimestamp": 70}, ContactInfo: fields{"preview": fields{"id": "m", "t": 70}}})
+	if !errors.Is(err, services.ErrCloudContactNotFound) {
+		t.Fatalf("a message for a deleted contact: %v", err)
+	}
+	if _, err = service.CreateContactByUser(ctx, user, services.CreateContactInput{ExternalID: "a@c.us", CustomData: fields{"notes": ""}}); !errors.Is(err, services.ErrCloudContactNotFound) {
+		t.Fatalf("a deleted contact that a device creates again: %v", err)
+	}
+
+	// An edit of the user brings it back with the new content only.
+	_, restored, err := service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{CustomData: fields{"notes": "New"}})
+	check(err)
+	row, custom, _ := saved()
+	if !restored || row.IsDeleted || !row.IsActive || row.Version != 22 || custom["notes"] != "New" ||
+		fmt.Sprint(custom["customTags"]) != "[]" || custom["linkId"] != "" || custom["functions"] != nil {
+		t.Fatalf("edit of a deleted contact: restored %v, %+v, %v", restored, row, custom)
+	}
+	_, restored, err = service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{CustomData: fields{"email": "a@example.com"}})
+	check(err)
+	if _, custom, _ = saved(); restored || custom["notes"] != "New" || custom["email"] != "a@example.com" {
+		t.Fatalf("the next edit: restored %v, %v", restored, custom)
+	}
+	// Another device still has the old copy, with a message that came later.
+	conflict := push(copyOf(21, 80, fields{"notes": "Old"}))
+	if conflict == nil || conflict.Deleted || conflict.Version != 23 || conflict.CustomData["notes"] != "New" || fmt.Sprint(conflict.CustomData["customTags"]) != "[]" {
+		t.Fatalf("the old copy of another device: %+v", conflict)
+	}
+
+	// Tags are changed on a device that does not know what the portal changed.
+	tagEdit := func(former, tags []string) string {
+		t.Helper()
+		_, _, err := service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{CustomData: fields{"customTags": tags}, FormerTags: former})
+		check(err)
+		_, custom, _ := saved()
+		return fmt.Sprint(custom["customTags"])
+	}
+	if got := tagEdit(nil, []string{"Old", "Portal"}); got != "[Old Portal]" {
+		t.Fatalf("all tags: %s", got)
+	}
+	if got := tagEdit([]string{"Old", "Gone"}, []string{"Gone", "VIP"}); got != "[Portal VIP]" {
+		t.Fatalf("changed tags: %s", got)
+	}
+	// Sent again after a lost answer.
+	if got := tagEdit([]string{"Old", "Gone"}, []string{"Gone", "VIP"}); got != "[Portal VIP]" {
+		t.Fatalf("the same change again: %s", got)
+	}
+	check(service.DeleteContactByUser(ctx, user, "a@c.us"))
+	if _, _, err = service.UpdateContactByUser(ctx, user, "a@c.us", services.UpdateContactInput{CustomData: fields{"customTags": []string{"New name"}}, KeepDeleted: true}); !errors.Is(err, services.ErrCloudContactNotFound) {
+		t.Fatalf("renaming a tag everywhere: %v", err)
+	}
+	if got := tagEdit([]string{"Portal", "VIP"}, []string{"Portal", "VIP", "Back"}); got != "[Back]" {
+		t.Fatalf("a deleted contact that gets a tag: %s", got)
+	}
+	// The user adds a deleted contact by hand.
+	check(service.DeleteContactByUser(ctx, user, "a@c.us"))
+	_, err = service.CreateContactByUser(ctx, user, services.CreateContactInput{AllowRestore: true, ExternalID: "a@c.us", IsActive: true, CustomData: fields{"customTags": []string{"Again"}}})
+	check(err)
+	if row, custom, _ = saved(); row.IsDeleted || custom["notes"] != "" || custom["email"] != "" || fmt.Sprint(custom["customTags"]) != "[Again]" {
+		t.Fatalf("added by hand: %+v, %v", row, custom)
+	}
+}
+
+// MySQL reports no changed row when a contact already has the same content and time.
+func TestContactUnchangedUpdateMySQL(t *testing.T) {
+	db := contactTestDB(t)
+	if err := db.AutoMigrate(&models.CloudContact{}, &models.CloudContactMapping{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"CREATE TABLE users(id BIGINT PRIMARY KEY, tenant_id BIGINT)", "INSERT INTO users VALUES (1,1)"} {
+		if err := db.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	repo := repositories.NewCloudContactRepository(db.Session(&gorm.Session{NowFunc: func() time.Time { return now }}))
+	err := repo.WithOwner(t.Context(), 1, 1, func(writer repositories.ContactWriter) error {
+		contact := &models.CloudContact{TenantID: 1, UserID: 1, ContactExternalID: "a@c.us", CustomData: []byte(`{}`), ContactInfo: []byte(`{}`), DataUpdatedAt: now}
+		if err := writer.Create(contact); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := writer.Update(contact); err != nil {
+				return fmt.Errorf("the same content again: %w", err)
+			}
+		}
+		missing := *contact
+		missing.ID++
+		if err := writer.Update(&missing); !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("another row with the same contact: %v", err)
+		}
+		missing.ContactExternalID = "b@c.us"
+		if err := writer.Update(&missing); !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("a missing contact: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

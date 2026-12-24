@@ -44,8 +44,8 @@ export async function refreshBlockedContacts(): Promise<boolean> {
 
 /**
  * Removes the last message text that the cloud got before the contact was known as blocked, and puts it back when the
- * contact is not blocked any more. The contact sync cannot do either: these changes raise the version in the cloud only,
- * and the server ignores a contact whose version is not newer. What fails is tried again with the next read.
+ * contact is not blocked any more. The contact sync cannot do either: it sends no text of a blocked contact, and the
+ * server then keeps the text that it has. What fails is tried again with the next read.
  */
 async function updateBlockedText(isSame: () => boolean): Promise<void> {
   const account = currentAccount();

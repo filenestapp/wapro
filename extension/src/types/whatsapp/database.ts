@@ -145,6 +145,8 @@ export interface DbSyncQueue {
   account?: string;
   /** The server does not accept it. It is only sent again when the user asks for it. */
   refused?: boolean;
+  /** Changes with every change that is joined to it. */
+  revision?: string;
 }
 
 export interface DbSetting {

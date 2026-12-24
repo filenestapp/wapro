@@ -20,8 +20,12 @@ async function stored(table: string, ids: string[]): Promise<any[]> {
 }
 const notThere = () => new APIError('The record does not exist any more', 404, 404, null, false);
 
+/** A contact that was added by hand as it is now. The contacts of WhatsApp do not say how it was added. */
+export const addedContact = (row: any, added: any) =>
+  added.contactInfo?.isManual ? { ...row, contactInfo: { ...row.contactInfo, isManual: true } } : row;
+
 /** The present values of the changed fields. An undefined field was not changed. */
-const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {})
+export const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {})
   .filter(([, old]) => old !== undefined)
   // Null: the field was cleared after this change.
   .map(([field]) => [field, row[field] ?? null]));
@@ -75,10 +79,16 @@ const allOperations = (): Record<string, Record<string, Send>> => {
   return {
     contact: {
       ...records('contacts', cloud.contacts as any),
-      update: async ({ id, payload, contactInfo }) => {
+      // `own`: the record has changed for another reason, so the change keeps the values that it had before.
+      create: async payload => {
+        const row = payload.own ? payload : (await stored('contacts', [payload.id]))[0];
+        if (row) await cloud.contacts.create(addedContact(row, payload));
+      },
+      update: async ({ id, payload, contactInfo, former, keepDeleted, own }) => {
+        if (own) return cloud.contacts.update(id, payload, contactInfo, { former, keepDeleted, own });
         const [row] = await stored('contacts', [id]);
         if (!row) throw notThere();
-        return cloud.contacts.update(id, latest(payload, row.customData ?? {}), contactInfo && row.contactInfo);
+        return cloud.contacts.update(id, latest(payload, row.customData ?? {}), contactInfo && row.contactInfo, { former, keepDeleted });
       },
       sync: async ({ contacts, options }) => {
         const rows = (await stored('contacts', contacts.map(({ id }: any) => id))).filter(Boolean);

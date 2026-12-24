@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { parseCsv } from '../utils/csvParser';
+import { editContact } from '../utils/editContact';
 
 /**
  * Custom hook for CSV import/export operations
@@ -95,16 +96,9 @@ export const useCsvOperations = (contacts, contactService, loadContacts, showAle
           }
 
           if (contact) {
-            const updatedCustomData = {
-              ...contact.customData,
-              email: csvRow.email || contact.customData?.email || '',
-              linkId: csvRow.linkId || contact.customData?.linkId || '',
-              customTags: csvRow.tags.length > 0 ? csvRow.tags : (contact.customData?.customTags || []),
-              birthday: csvRow.birthday || contact.customData?.birthday || '',
-              notes: csvRow.notes || contact.customData?.notes || ''
-            };
-
-            await contactService.updateCustomData(contact.id, updatedCustomData);
+            const { email, linkId, tags: customTags, birthday, notes } = csvRow;
+            const filled = Object.entries({ email, linkId, customTags, birthday, notes }).filter(([, value]) => value?.length > 0);
+            if (filled.length > 0) await editContact(contactService, contact, Object.fromEntries(filled));
             updatedCount++;
           } else {
             debugLogger.warn(`Contact not found for phone: ${csvRow.phone}`);

@@ -36,6 +36,8 @@ type contactUpdatePayload struct {
 	ContactInfo map[string]any `json:"contactInfo"`
 	CustomData  map[string]any `json:"customData"`
 	IsActive    *bool          `json:"isActive"`
+	FormerTags  []string       `json:"formerTags"`
+	KeepDeleted bool           `json:"keepDeleted"`
 }
 
 func (h *ContactHandler) List(c *gin.Context) {
@@ -148,9 +150,11 @@ func (h *ContactHandler) UpdateByUser(c *gin.Context) {
 		ContactInfo: req.ContactInfo,
 		CustomData:  req.CustomData,
 		IsActive:    req.IsActive,
+		FormerTags:  req.FormerTags,
+		KeepDeleted: req.KeepDeleted,
 	}
 
-	contact, err := h.contacts.UpdateContactByUser(c.Request.Context(), user, externalID, updateReq)
+	contact, restored, err := h.contacts.UpdateContactByUser(c.Request.Context(), user, externalID, updateReq)
 	if err != nil {
 
 		switch err {
@@ -162,7 +166,9 @@ func (h *ContactHandler) UpdateByUser(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, h.toResponse(contact))
+	answer := h.toResponse(contact)
+	answer.Restored = restored
+	response.Success(c, answer)
 }
 
 func (h *ContactHandler) DeleteByUser(c *gin.Context) {
@@ -197,6 +203,9 @@ type contactResponse struct {
 	CreatedAt   string         `json:"createdAt"`
 	UpdatedAt   string         `json:"updatedAt"`
 	IsActive    bool           `json:"isActive"`
+	Version     uint           `json:"version"`
+	// The contact was deleted and this edit brought it back, without its former tags, notes and the like.
+	Restored bool `json:"restored,omitempty"`
 }
 
 func (h *ContactHandler) toResponse(contact *models.CloudContact) contactResponse {
@@ -246,6 +255,7 @@ func (h *ContactHandler) toResponse(contact *models.CloudContact) contactRespons
 		CreatedAt:   formatTime(contact.CreatedAt),
 		UpdatedAt:   formatTime(contact.UpdatedAt),
 		IsActive:    contact.IsActive,
+		Version:     contact.Version,
 	}
 }
 

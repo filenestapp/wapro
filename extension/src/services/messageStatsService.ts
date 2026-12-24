@@ -558,28 +558,15 @@ export const messageStatsService = {
 
       for (const contact of contacts) {
         const customData = contact.customData || {};
-        let needsUpdate = false;
-        if(contact.id == '6586424504@c.us') {
-          debugLogger.log('[MessageStats] Found target contact', contact, customData);
-        }
-        // Clear sync-related fields
-        if (customData.lastSyncedMessageId) {
-          customData.lastSyncedMessageId = '';
-          needsUpdate = true;
-        }
+        // Clear sync-related fields. Only these are sent, or an outdated copy could replace an edit in the cloud.
+        const cleared = {
+          ...(customData.lastSyncedMessageId ? { lastSyncedMessageId: '' } : {}),
+          ...(customData.lastSyncedMessageTimestamp ? { lastSyncedMessageTimestamp: 0 } : {}),
+          ...(customData.lastStatsMessageId ? { lastStatsMessageId: '' } : {}),
+        };
 
-        if (customData.lastSyncedMessageTimestamp) {
-          customData.lastSyncedMessageTimestamp = 0;
-          needsUpdate = true;
-        }
-
-        if (customData.lastStatsMessageId) {
-          customData.lastStatsMessageId = '';
-          needsUpdate = true;
-        }
-
-        if (needsUpdate) {
-          await contactService.updateCustomData(contact.id, customData);
+        if (Object.keys(cleared).length > 0) {
+          await contactService.updateCustomData(contact.id, cleared);
           updatedCount++;
         }
       }

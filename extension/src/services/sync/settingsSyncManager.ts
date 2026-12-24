@@ -4,6 +4,7 @@ import { debugLogger } from '../../utils/debug';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { watchDeletions } from './deletedHere';
+import { LAST_ACCOUNT_KEY } from '../lastAccount';
 
 export interface SettingsSyncResult extends ModuleSyncResult {
   uploaded: number;
@@ -21,7 +22,9 @@ const LOCAL_ONLY_SETTING_KEYS = new Set([
   'blockedContactsRead',
   'blockedContactsTextRemoved',
   'cloudSyncEnabled',
+  LAST_ACCOUNT_KEY,
   'cloudContactsLastSync',
+  'cloudContactsLeftOut',
   'cloudMessagesLastSync',
   'cloudTodosLastSync',
   'cloudKnowledgeLastSync',

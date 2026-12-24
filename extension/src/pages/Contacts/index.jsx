@@ -20,6 +20,7 @@ import { useGroupMembers } from './hooks/useGroupMembers';
 import { useContactMessageSync } from './hooks/useContactMessageSync';
 import { authService } from '../../services/authService';
 import { isCloudSyncEnabled } from '../../services/syncTimeManager';
+import { CONTACTS_CHANGED_EVENT } from '../../services/sync/contactSyncManager';
 import { chatListSyncManager } from '../../services/sync/chatListSyncManager';
 
 // Import child components
@@ -85,7 +86,6 @@ const Contacts = ({ onPageChange }) => {
   } = contactsHook;
 
   const tagsHook = useCustomTags(
-    contacts,
     setContacts,
     contactService,
     showAlert,
@@ -289,7 +289,7 @@ const Contacts = ({ onPageChange }) => {
 
   // Listen for open contact settings event from content script (via whatsapp.ts)
   useEffect(() => {
-    const handleOpenSettings = async (contactId, customData) => {
+    const handleOpenSettings = async (contactId) => {
       debugLogger.log('[Contacts Page] Attempting to open settings for contact:', contactId);
       debugLogger.log('[Contacts Page] Total contacts:', contacts.length);
 
@@ -298,11 +298,7 @@ const Contacts = ({ onPageChange }) => {
 
       if (contact) {
         debugLogger.log('[Contacts Page] Contact found, opening modal:', contact);
-        // Update contact's customData if provided
-        if (customData && contact.customData !== customData) {
-          contact.customData = customData;
-        }
-        // Open the contact modal for editing
+        // As it is stored: the chat can still have older tags and notes
         setEditingContact(contact);
         // Clear the pending settings after successfully opening
         delete window.__pendingContactSettings;
@@ -318,8 +314,7 @@ const Contacts = ({ onPageChange }) => {
     const checkPendingSettings = async () => {
       const pendingSettings = window.__pendingContactSettings;
       if (pendingSettings) {
-        const { contactId, customData } = pendingSettings;
-        const success = await handleOpenSettings(contactId, customData);
+        const success = await handleOpenSettings(pendingSettings.contactId);
         if (success) {
           debugLogger.log('[Contacts Page] Pending settings opened successfully');
         }
@@ -328,13 +323,13 @@ const Contacts = ({ onPageChange }) => {
 
     // Listen for openContactSettings event
     const handleEvent = async (event) => {
-      const { contactId, customData } = event.detail || {};
-      debugLogger.log('[Contacts Page] openContactSettings event received:', { contactId, customData });
-      const success = await handleOpenSettings(contactId, customData);
+      const { contactId } = event.detail || {};
+      debugLogger.log('[Contacts Page] openContactSettings event received:', contactId);
+      const success = await handleOpenSettings(contactId);
       if (!success) {
         // If contact not found, store as pending and wait for contacts to load
         debugLogger.log('[Contacts Page] Storing as pending, waiting for contacts to load...');
-        window.__pendingContactSettings = { contactId, customData };
+        window.__pendingContactSettings = { contactId };
       }
     };
 
@@ -350,27 +345,17 @@ const Contacts = ({ onPageChange }) => {
     };
   }, [contacts]); // Only depend on contacts, not showAlert or t
 
-  // Separate effect to check pending settings whenever contacts change
+  // What the sync brings while the page is open
   useEffect(() => {
-    const pendingSettings = window.__pendingContactSettings;
-    if (pendingSettings && contacts.length > 0) {
-      debugLogger.log('[Contacts Page] Contacts updated, checking pending settings...');
-      const { contactId, customData } = pendingSettings;
-      const contact = contacts.find(c => c.id === contactId);
-
-      if (contact) {
-        debugLogger.log('[Contacts Page] Contact found after contacts update, opening modal:', contact);
-        if (customData && contact.customData !== customData) {
-          contact.customData = customData;
-        }
-        setEditingContact(contact);
-        // Clear the pending settings
-        delete window.__pendingContactSettings;
-      }
-    }
-  }, [contacts]);
+    const reload = async () => setContacts(await contactService.list());
+    window.addEventListener(CONTACTS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(CONTACTS_CHANGED_EVENT, reload);
+  }, [setContacts]);
 
   // Handler functions
+  // The page can be older than the stored contact, and saving would undo what others changed.
+  const openEditor = async (contact) => setEditingContact(await contactService.get(contact.id) ?? contact);
+
   const handleDeleteContact = async (contact) => {
     if (!canDeleteContact) {
       showAlert({ title: t('error'), message: 'No permission', type: 'error' });
@@ -726,7 +711,6 @@ const Contacts = ({ onPageChange }) => {
                 editingTag={editingTag}
                 contactsByServer={contactsByServer}
                 activeTab={activeTab}
-                contacts={contacts}
                 onAddTag={handleAddTag}
                 onRenameTag={renameTag}
                 onSetTagColor={setTagColor}
@@ -863,7 +847,7 @@ const Contacts = ({ onPageChange }) => {
                     onToggleSelect={(c) => selectContact(c.contactInfo?.isManual, c.id)}
                     onOpenChat={(c) => handleSendMessage(c)}
                     onViewCalls={(c) => openContact(c, 'calls')}
-                    onEdit={canUpdateContact ? (c) => setEditingContact(c) : undefined}
+                    onEdit={canUpdateContact ? (c) => openEditor(c) : undefined}
                     onDelete={canDeleteContact ? (c) => handleDeleteContact(c) : undefined}
                     t={t}
                   />
@@ -918,7 +902,7 @@ const Contacts = ({ onPageChange }) => {
           historyTabKey={detailTab.request}
           onOpenChat={(c) => handleSendMessage(c)}
           onAddToBulk={handleAddToBulk}
-          onEdit={(c) => setEditingContact(c)}
+          onEdit={(c) => openEditor(c)}
           onTogglePin={handleTogglePin}
           onViewGroupMembers={handleViewGroupMembers}
           onSyncMessages={messageSyncHook.startSync}
@@ -943,7 +927,6 @@ const Contacts = ({ onPageChange }) => {
       {showAddModal && (
         <ContactModal
           contact={null}
-          contacts={contacts}
           customTags={customTags}
           whatsappLabels={whatsappLabels}
           contactService={contactService}
@@ -961,7 +944,6 @@ const Contacts = ({ onPageChange }) => {
       {editingContact && (
         <ContactModal
           contact={editingContact}
-          contacts={contacts}
           customTags={customTags}
           whatsappLabels={whatsappLabels}
           contactService={contactService}

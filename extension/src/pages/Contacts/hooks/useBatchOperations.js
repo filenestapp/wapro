@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { editTags } from '../utils/editContact';
 
 /**
  * Custom hook for batch operations on contacts
@@ -36,19 +37,9 @@ export const useBatchOperations = (
             const contact = contacts.find(c => c.id === contactId);
             if (!contact) continue;
 
-            const currentTags = contact.customData?.customTags || [];
-            let updatedTags;
-
-            if (batchOperationMode === 'add') {
-              updatedTags = [...new Set([...currentTags, ...batchSelectedTags])];
-            } else {
-              updatedTags = currentTags.filter(tag => !batchSelectedTags.includes(tag));
-            }
-
-            await contactService.updateCustomData(contactId, {
-              ...contact.customData,
-              customTags: updatedTags
-            });
+            await editTags(contactService, contact, tags => (batchOperationMode === 'add'
+              ? [...tags, ...batchSelectedTags]
+              : tags.filter(tag => !batchSelectedTags.includes(tag))));
 
             successCount.success++;
             successCount.contacts.push({

@@ -120,6 +120,7 @@ vi.mock('../../src/utils/database', async () => {
   const real = createDatabase('sync-managers-result');
   const db = {
     settings: { get: mocks.dbSettingsGet },
+    syncQueue: real.syncQueue,
     messages: { toArray: mocks.dbMessagesToArray },
     contacts: {
       toArray: mocks.dbContactsToArray,
@@ -139,6 +140,7 @@ vi.mock('../../src/utils/database', async () => {
       getSetting: mocks.dbUtilsGetSetting,
       setSetting: mocks.dbUtilsSetSetting,
       getContacts: mocks.dbUtilsGetContacts,
+      getUnsentContacts: async () => [],
     },
   };
 });

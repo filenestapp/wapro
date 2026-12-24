@@ -107,11 +107,14 @@ describe('whether a contact is blocked', () => {
     }
     blockedIds = [];
     isSure = true;
+    await db.contacts.update(id, { updatedAt: new Date(0) });
     const { version } = (await db.contacts.get(id))!;
     await refreshBlockedContacts();
     expect(await isBlocked()).toBe(false);
+    const { updatedAt } = (await db.contacts.get(id))!;
+    expect(updatedAt!.getTime()).toBeGreaterThan(0); // goes to the cloud with the next sync
     await refreshBlockedContacts(); // no change, so nothing new to sync
-    expect((await db.contacts.get(id))!.version).toBe(version! + 1);
+    expect(await db.contacts.get(id)).toMatchObject({ version, updatedAt });
   });
 
   it('is not saved to another account that is opened meanwhile', async () => {
@@ -259,7 +262,7 @@ describe('whether a contact is blocked', () => {
 
   it('comes from another device while this one does not know', async () => {
     await dbUtils.setSetting('blockedContactsRead', { isRead: true });
-    vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: { contacts: [{ id, version: 100, payload: { contactInfo: { id, isContactBlocked: true } } }] } } as any);
+    vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: { contacts: [{ id, version: 100, contactInfo: { id, isContactBlocked: true } }] } } as any);
     await contactSyncManager.performSync();
     expect(await isBlocked()).toBe(true);
   });
@@ -275,10 +278,10 @@ describe('whether a contact is blocked', () => {
   it('and the text on this device are not replaced by what another device sent', async () => {
     await receive(20);
     await setBlocked(true);
-    const remote = (messageId: string, version: number) => ({ id, version, payload: {
-      contactInfo: { id, name: 'Remote', isContactBlocked: false, preview: { id: messageId, t: 20, body: '' } },
+    const remote = (messageId: string, version: number) => ({
+      id, version, contactInfo: { id, name: 'Remote', isContactBlocked: false, preview: { id: messageId, t: 20, body: '' } },
       customData: { lastMessage: { id: messageId, body: '' } },
-    } });
+    });
     vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: { contacts: [remote('m20', 100)] } } as any);
     await contactSyncManager.performSync();
     expect(await db.contacts.get(id)).toMatchObject({
