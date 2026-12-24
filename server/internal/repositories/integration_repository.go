@@ -105,7 +105,7 @@ func (r *integrationRepository) CreateConnection(ctx context.Context, connection
 func (r *integrationRepository) UpdateConnection(ctx context.Context, connection *models.IntegrationConnection, version uint) (bool, error) {
 	result := r.db.WithContext(ctx).Model(&models.IntegrationConnection{}).
 		Where("tenant_id = ? AND id = ? AND version = ?", connection.TenantID, connection.ID, version).
-		Select("Name", "BaseURL", "AuthType", "AuthIn", "AuthName", "AuthUsername", "Secret", "Version", "UpdatedAt").
+		Select("Name", "BaseURL", "AuthType", "AuthIn", "AuthName", "AuthUsername", "AuthSettings", "Secret", "Version", "UpdatedAt").
 		Updates(connection)
 	return result.RowsAffected == 1, result.Error
 }

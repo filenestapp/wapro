@@ -159,4 +159,19 @@ export default {
   cnRun_redirect_refused: 'O outro sistema redirecionou para um lugar que o WA Pro não segue.',
   cnRun_invalid_answer: 'O WA Pro não consegue ler a resposta do outro sistema.',
   cnRun_sign_in_missing: 'A chave desta conexão precisa ser digitada novamente.',
+
+  // Sign-in with OAuth 2.0 client credentials
+  cnAuth_oauth2: 'Tokens renovados',
+  cnSecret_oauth2: 'Client Secret',
+  cnTokenUrl: 'Endereço para os tokens',
+  cnTokenUrlHint: 'O WA Pro obtém aqui um novo token quando o anterior termina (OAuth 2.0 client credentials).',
+  cnTokenScope: 'Permissões (scope)',
+  cnTokenScopeHint: 'Como o sistema as escreve, por exemplo contacts.read.',
+  cnScheme: 'Palavra antes do token',
+  cnSchemeHint: 'Normalmente Bearer. Alguns sistemas usam a sua.',
+  cnTokenParams: 'Campos extras para o token',
+  cnTokenParamsHint: 'Só se o sistema os pedir. Não coloque chaves aqui.',
+  cnNeedTokenUrl: 'Informe um endereço para os tokens que comece com https://',
+  cnNeedClientId: 'Informe o Client ID',
+  cnNeedParamValue: 'Informe um valor para cada campo extra',
 };

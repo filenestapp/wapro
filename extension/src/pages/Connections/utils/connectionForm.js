@@ -1,7 +1,7 @@
 /** Turns connections and actions into forms and back. Requests follow docs/COMMERCIAL_CONTRACT.md §4.4. */
 import { INPUT_NAMES } from '../../../components/integrations/actionInputs';
 
-export const AUTH_TYPES = ['none', 'api_key', 'bearer', 'basic'];
+export const AUTH_TYPES = ['none', 'api_key', 'bearer', 'basic', 'oauth2'];
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 let rowId = 0;
@@ -30,6 +30,11 @@ export const connectionForm = (connection) => ({
   keyIn: connection?.auth?.in || 'header',
   keyName: connection?.auth?.name || '',
   username: connection?.auth?.username || '',
+  tokenUrl: connection?.auth?.tokenUrl || '',
+  clientId: connection?.auth?.clientId || '',
+  tokenScope: connection?.auth?.scope || '',
+  scheme: connection?.auth?.scheme || 'Bearer',
+  params: toRows(connection?.auth?.params),
   secret: '',
 });
 
@@ -37,6 +42,17 @@ const authOf = (form) => {
   switch (form.authType) {
     case 'api_key': return { type: 'api_key', in: form.keyIn, name: form.keyName.trim() };
     case 'basic': return { type: 'basic', username: form.username.trim() };
+    case 'oauth2': {
+      const params = fromRows(form.params);
+      return {
+        type: 'oauth2',
+        tokenUrl: form.tokenUrl.trim(),
+        clientId: form.clientId.trim(),
+        scheme: form.scheme.trim() || 'Bearer',
+        ...(form.tokenScope.trim() ? { scope: form.tokenScope.trim() } : {}),
+        ...(Object.keys(params).length ? { params } : {}),
+      };
+    }
     default: return { type: form.authType };
   }
 };
@@ -49,14 +65,15 @@ const hostOf = (address) => {
   }
 };
 
+/** The same text for the same way to sign in, whatever the order of its fields. */
+const authKey = (auth) => JSON.stringify(['type', 'in', 'name', 'username', 'tokenUrl', 'clientId', 'scope', 'scheme']
+  .map((field) => auth?.[field] || '').concat(Object.entries(auth?.params || {}).map(([name, value]) => `${name}=${value}`).sort()));
+
 /** Whether the key has to be typed: there is none yet, or the host or the way to sign in changed. */
 export const needsSecret = (form, connection) => {
   if (form.authType === 'none') return false;
   if (!connection?.hasSecret) return true;
-  const { type, in: place = '', name = '', username = '' } = connection.auth || {};
-  const next = authOf(form);
-  return hostOf(form.baseUrl) !== hostOf(connection.baseUrl || '')
-    || next.type !== type || (next.in || '') !== place || (next.name || '') !== name || (next.username || '') !== username;
+  return hostOf(form.baseUrl) !== hostOf(connection.baseUrl || '') || authKey(authOf(form)) !== authKey(connection.auth);
 };
 
 export const connectionProblem = (form, connection) => {
@@ -64,6 +81,13 @@ export const connectionProblem = (form, connection) => {
   if (!/^https:\/\//i.test(form.baseUrl.trim()) || !hostOf(form.baseUrl)) return 'cnNeedAddress';
   if (form.authType === 'api_key' && !form.keyName.trim()) return 'cnNeedKeyName';
   if (form.authType === 'basic' && !form.username.trim()) return 'cnNeedUsername';
+  if (form.authType === 'oauth2') {
+    if (!/^https:\/\//i.test(form.tokenUrl.trim()) || !hostOf(form.tokenUrl)) return 'cnNeedTokenUrl';
+    if (!form.clientId.trim()) return 'cnNeedClientId';
+    if (form.params.some(({ name, value }) => name.trim() && !value.trim())) return 'cnNeedParamValue';
+    const problem = rowsProblem(form.params);
+    if (problem) return problem;
+  }
   if (needsSecret(form, connection) && !form.secret) return 'cnNeedSecret';
   return '';
 };
