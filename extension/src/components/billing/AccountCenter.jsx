@@ -20,7 +20,9 @@ export const storageUsage = snapshot => {
   const used = usageCount(snapshot?.storageUsedBytes);
   const limit = usageCount(snapshot?.storageLimitMb) * 1024 * 1024;
   if (used === null || !limit || (!used && snapshot.features?.cloud_media !== true)) return null;
-  return { text: `${formatBytes(used)} / ${formatBytes(limit)}`, percent: Math.min(100, Math.round(used / limit * 100)) };
+  // Rounding never makes the storage look full before it is.
+  const round = used >= limit ? Math.ceil : Math.floor;
+  return { text: `${formatBytes(used, round)} / ${formatBytes(limit)}`, percent: Math.min(100, Math.floor(used / limit * 100)) };
 };
 
 function Row({ label, children }) {

@@ -20,17 +20,19 @@ let userId: number;
 
 const save = (id: string, change: any) => {
   const stored = entries.get(id);
-  if (stored?.deleted && !(files.get(change.url ?? stored.url)! >= stored.removedAt)) throw new APIError('Not found', 404, 404, null, false);
+  if (stored?.deleted && !(files.get(change.url ?? stored.url)! > stored.removedAt)) throw new APIError('Not found', 404, 404, null, false);
   const given = Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined));
   entries.set(id, { ...stored, ...given, id, deleted: false, version: Math.max((stored?.version ?? 0) + 1, change.version ?? 1), savedAt: serverTime });
 };
 const remove = (id: string, ago: string | null) => {
   const { url } = entries.get(id);
   if (ago !== null && files.get(url)! > serverTime - Number(ago)) { entries.get(id).savedAt = serverTime; return; }
+  const listed = [...entries.values()].filter(entry => entry.url === url && !entry.deleted);
+  // Deleted before: only what the user uploaded since then goes.
+  if (!listed.length && !(files.get(url)! > entries.get(id).removedAt)) return;
   files.delete(url);
-  for (const entry of entries.values()) {
-    if (entry.url === url && !entry.deleted) Object.assign(entry, { deleted: true, removedAt: serverTime, version: entry.version + 1, savedAt: serverTime });
-  }
+  for (const entry of listed) Object.assign(entry, { deleted: true, version: entry.version + 1, savedAt: serverTime });
+  for (const entry of entries.values()) if (entry.url === url) entry.removedAt = serverTime;
 };
 const answer = (path: string, method: string, body: any) => {
   const [route, query] = path.split('?');
@@ -60,7 +62,8 @@ const answer = (path: string, method: string, body: any) => {
     save(id, { updatedAt: new Date(serverTime), ...(body.version && { usedCount: 0 }), ...given });
     return { data: body };
   }
-  if (method === 'DELETE') { if (!entries.get(id).deleted) remove(id, new URLSearchParams(query).get('deletedAgoMs')); return {}; }
+  if (method === 'DELETE') { remove(id, new URLSearchParams(query).get('deletedAgoMs')); return {}; }
+  if (entries.get(id).deleted) throw new APIError('Not found', 404, 404, null, false);
   return { data: entries.get(id) };
 };
 
@@ -80,6 +83,7 @@ const waiting = () => db.syncQueue.filter(({ entityType }) => entityType === 'me
 const names = async () => (await db.media.toArray()).map(({ name }) => name).sort();
 /** Uploads a file, as the media library or the sync of a chat does. */
 const upload = (content: string, id: string, name = content) => {
+  pass(1); // never at the time of a deletion
   files.set(`https://files/${content}`, serverTime);
   pass(1000);
   return storeMediaInLibrary({
@@ -423,5 +427,104 @@ it('while Cloud Sync is off, the deletion of a file waits and its earlier change
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
   await syncQueue.processQueue();
   expect(entries.get('m1').deleted).toBe(true);
+  expect(await waiting()).toEqual([]);
+});
+
+/** Requests with this method are not answered until one of the returned functions is called. */
+const holdBack = (held: string) => {
+  const failing: Array<() => void> = [];
+  const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+  vi.mocked(apiClient.request).mockImplementation(((path: string, options: any) => options?.method !== held ? cloud(path, options)
+    : new Promise((_resolve, reject) => { failing.push(() => reject(new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false))); })) as any);
+  return { failing, release: () => { vi.mocked(apiClient.request).mockImplementation(cloud); } };
+};
+
+it('a new name is kept when the file is deleted and added again while the name is still being sent in vain', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  offline = false;
+  const { failing, release } = holdBack('PATCH');
+  const sending = syncQueue.processQueue();
+  await vi.waitFor(() => expect(failing).toHaveLength(1));
+  data.setOnlineStatus(false);
+  await mediaService.delete('m1');
+  await upload('photo', 'again');
+  failing[0]();
+  await sending;
+  release();
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  await sync();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
+  expect(await names()).toEqual(['renamed']);
+});
+
+it.each([
+  ['first', [0, 1]],
+  ['last', [1, 0]],
+] as const)('a new name is kept when the file is deleted twice, the first request fails %s, and it is added again', async (_order, order) => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  offline = false;
+  const { failing, release } = holdBack('DELETE');
+  const deleting = [mediaService.delete('m1')];
+  await vi.waitFor(() => expect(failing).toHaveLength(1));
+  deleting.push(mediaService.delete('m1'));
+  await vi.waitFor(() => expect(failing).toHaveLength(2));
+  for (const index of order) { failing[index](); await deleting[index]; }
+  release();
+  expect((await waiting()).map(({ operationType, payload }) => [operationType, payload.entry?.name, payload.unsent])).toEqual([['delete', 'renamed', ['name']]]);
+  await upload('photo', 'again');
+  await syncQueue.processQueue();
+  await sync();
+  expect([...entries.keys()]).toEqual(['m1']);
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
+  expect(await names()).toEqual(['renamed']);
+});
+
+it('a new name is kept when the file is deleted again while its waiting deletion is sent in vain, and added again', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  await mediaService.delete('m1');
+  offline = false;
+  const { failing, release } = holdBack('DELETE');
+  const sending = syncQueue.processQueue();
+  await vi.waitFor(() => expect(failing).toHaveLength(1));
+  data.setOnlineStatus(false);
+  await mediaService.delete('m1');
+  failing[0]();
+  await sending;
+  release();
+  await upload('photo', 'again');
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  await sync();
+  expect(requests.filter(request => request.startsWith('DELETE'))).toEqual([]);
+  expect([...entries.keys()]).toEqual(['m1']);
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
+});
+
+it('a deletion that waited is sent although the cloud does not list the entry', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await on('A');
+  await mediaService.delete('m1');
+  pass(60_000);
+  files.set('https://files/photo', serverTime); // the browser was closed before the entry was saved
+  await on('B'); // still lists the file
+  pass(60_000);
+  offline = true;
+  await mediaService.delete('m1');
+  offline = false;
+  await syncQueue.processQueue();
+  expect(files.has('https://files/photo')).toBe(false);
   expect(await waiting()).toEqual([]);
 });

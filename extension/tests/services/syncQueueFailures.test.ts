@@ -73,8 +73,8 @@ beforeEach(async () => {
       return { code: 0, data: { data: rows.get(id) } }
     }
     // These routes answer like this when the record is missing.
-    if (/^\/user\/(custom-tags|media|media-tags)\/./.test(path) && !rows.has(id)) throw new APIError('Internal error', 500, 500, null, false)
-    if (method === 'PATCH' && !rows.has(id)) throw new APIError('Not found', 404, 404, null, false)
+    if (/^\/user\/(custom-tags|media-tags)\/./.test(path) && !rows.has(id)) throw new APIError('Internal error', 500, 500, null, false)
+    if ((method === 'PATCH' || (method === 'DELETE' && path.startsWith('/user/media/'))) && !rows.has(id)) throw new APIError('Not found', 404, 404, null, false)
     if (method === 'DELETE') rows.delete(id)
     else if (body?.id ?? id) rows.set(body?.id ?? id, { ...rows.get(body?.id ?? id), ...body })
     const sent = body === undefined ? undefined : JSON.parse(JSON.stringify(body))
@@ -246,6 +246,38 @@ describe('the order of changes of one record', () => {
     // The cloud never had them.
     expect(await db.syncQueue.count()).toBe(0)
     expect(rows.size).toBe(0)
+  })
+
+  it('sends a change after those from before a restart, also when the clock was set back', async () => {
+    await create('plugins')
+    failure = fail.network
+    await update('plugins')
+    await db.syncQueue.toCollection().modify(item => { item.timestamp += 3_600_000 })
+    await restart()
+    await data.plugins.delete('x1')
+    expect((await db.syncQueue.toArray()).map(item => item.operationType)).toEqual(['delete'])
+  })
+
+  it.each(['fails', 'arrives'])('keeps a record that was created again before the request that deletes the former one %s', async end => {
+    await create('plugins')
+    let finish: (() => void) | undefined
+    const cloud = vi.mocked(apiClient.request).getMockImplementation()!
+    vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => {
+      await new Promise<void>(resolve => { finish = resolve })
+      if (end === 'fails') fail.network()
+      return cloud(path, options)
+    }) as any)
+    const deleting = data.plugins.delete('x1')
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    data.setOnlineStatus(false)
+    await create('plugins')
+    finish!()
+    await deleting
+    data.setOnlineStatus(true)
+    await settle()
+    await syncQueue.processQueue()
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(rows.has('x1')).toBe(true)
   })
 
   it('sends a refused change again with the correction of the user', async () => {

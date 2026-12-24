@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import Layout from '../../src/components/Layout';
+import { storageUsage } from '../../src/components/billing/AccountCenter';
 import { ThemeProvider } from '../../src/hooks/useTheme';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import { authService } from '../../src/services/authService';
@@ -172,6 +173,14 @@ describe('shared account center', () => {
     expect(view.getByText('0 KB / 2 GB')).toBeVisible();
     event('billing:subscription-updated', { ...plan, storageUsedBytes: 1.5 * 1024 ** 3 });
     expect(screen.getAllByText('1.5 GB / 2 GB')).toHaveLength(2); // the sidebar and the account
+    // Rounding does not make it look full before it is.
+    event('billing:subscription-updated', { ...plan, storageUsedBytes: 2007 * 1024 ** 2 });
+    expect(view.getByText('1.9 GB / 2 GB')).toBeVisible();
+    expect(storageUsage({ ...plan, storageUsedBytes: 2 * 1024 ** 3 - 1 })).toEqual({ text: '1.9 GB / 2 GB', percent: 99 });
+    event('billing:subscription-updated', { ...plan, storageUsedBytes: 2 * 1024 ** 3 });
+    expect(view.getByText('2 GB / 2 GB')).toBeVisible();
+    event('billing:subscription-updated', { ...plan, storageUsedBytes: 2 * 1024 ** 3 + 1 });
+    expect(view.getByText('2.1 GB / 2 GB')).toBeVisible();
     // After the plan ended the files are still there. Without files a plan without storage shows nothing.
     const free = { ...trial, storageLimitMb: 100, features: { cloud_media: false } };
     event('billing:subscription-updated', { ...free, storageUsedBytes: 1.5 * 1024 ** 3 });

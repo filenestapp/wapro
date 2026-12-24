@@ -528,6 +528,30 @@ it('a contact that the cloud never had stays with its notes when the user wants 
   expect(inCloud().customData.notes).toBe('Old note');
 });
 
+it.each([
+  ['removed', [], ['Old']],
+  ['added', ['Old', 'New'], ['Old']],
+])('a tag that is %s, and changed back while that request fails late, is as it was', async (_change, first, last) => {
+  await contactSyncManager.performSync();
+  let fail: (() => void) | undefined;
+  vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => {
+    await cloud.request(path, options); // it arrives, but its answer does not
+    return new Promise((_resolve, reject) => { fail = () => reject(new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false)); });
+  }) as any);
+  const sending = contactService.updateCustomData(id, { customTags: first });
+  await vi.waitFor(() => expect(fail).toBeDefined());
+  expect(inCloud().customData.customTags).toEqual(first);
+  hybridDataProvider.setOnlineStatus(false);
+  await contactService.updateCustomData(id, { customTags: last });
+  fail!();
+  await sending;
+  expect(await db.syncQueue.count()).toBe(1);
+  await reconnect(); // before a sync, which could hide it by sending the whole contact
+  expect(inCloud().customData.customTags).toEqual(last);
+  await contactSyncManager.performSync();
+  expect((await here()).customData.customTags).toEqual(last);
+});
+
 describe('two windows with the same database', () => {
   /** The other window, which knows the changes that waited when it was opened. */
   let other: typeof syncQueue;
