@@ -126,3 +126,29 @@ func holderID(u *models.User) uint {
 	}
 	return u.ID
 }
+
+type uncountedSeats struct{ *multiSeatUserRepo }
+
+func (uncountedSeats) CountBoundWhatsAppSeatsByTenant(context.Context, uint) (int64, error) {
+	return 0, errors.New("the seats cannot be counted")
+}
+
+func TestUncountedSeatsAreNotGivenThePlan(t *testing.T) {
+	ctx := context.Background()
+	seat := seatUser(1, "6580000001@c.us", "user", "", "active")
+	auth, billing, repo := seatFixture(t, 3, seat)
+	billing.(*billingService).userRepo = uncountedSeats{repo}
+	if snapshot, err := billing.GetUserSubscriptionSnapshot(ctx, seat); err == nil {
+		t.Fatalf("answered %+v", snapshot)
+	}
+	if err := billing.CheckUserFeature(ctx, seat, "cloud_sync"); err == nil || errors.Is(err, ErrUpgradeRequired) {
+		t.Fatal(err)
+	}
+	if _, snapshot := auth.permissionsAndSubscription(ctx, seat); snapshot != nil && snapshot.EntitlementToken != "" {
+		t.Fatalf("sign-in answers %+v", snapshot)
+	}
+	// The workspace itself stays readable, for example for its billing page.
+	if snapshot, err := billing.GetSubscriptionSnapshot(ctx, 3); err != nil || snapshot.EffectivePlanCode != PlanCodeBusiness {
+		t.Fatal(snapshot, err)
+	}
+}

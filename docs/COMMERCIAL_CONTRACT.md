@@ -301,7 +301,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
        "entitlementExpiresAt": 1766000000
      }
      ```
-   - When more seats are in use than the plan includes, the owner's account keeps the plan first, then the other seats in the order they joined. The remaining seats can sign in, keep their data and have the functions of the Free plan, including AI from the shared credits. Their snapshot has `"seatOverLimit": true`, `effectivePlanCode` `free` and no `entitlementToken`, and routes of the paid plan answer them `402 UPGRADE_REQUIRED`. The field is left out for everyone else.
+   - When more seats are in use than the plan includes, the owner's account keeps the plan first, then the other seats in the order they joined. The remaining seats can sign in, keep their data and have the functions of the Free plan, including AI from the shared credits. Their snapshot has `"seatOverLimit": true`, `effectivePlanCode` `free` and no `entitlementToken`, and routes of the paid plan answer them `402 UPGRADE_REQUIRED`. The field is left out for everyone else, and for every seat while the effective plan of the workspace is Free.
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`

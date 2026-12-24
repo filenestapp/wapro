@@ -9,10 +9,16 @@ import (
 
 // GetUserSubscriptionSnapshot is the subscription of the workspace as this user may use it.
 func (s *billingService) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
-	snapshot, err := s.GetSubscriptionSnapshot(ctx, user.TenantID)
-	if err != nil || user.TenantID == 0 || s.userRepo == nil ||
-		snapshot.EffectivePlanCode == PlanCodeFree || snapshot.SeatsUsed <= int64(snapshot.SeatLimit) {
+	snapshot, countErr, err := s.readSubscription(ctx, user.TenantID)
+	if err != nil || user.TenantID == 0 || s.userRepo == nil || snapshot.EffectivePlanCode == PlanCodeFree {
 		return snapshot, err
+	}
+	if countErr != nil {
+		// Without the number nobody knows whether the plan covers this seat.
+		return nil, countErr
+	}
+	if snapshot.SeatsUsed <= int64(snapshot.SeatLimit) {
+		return snapshot, nil
 	}
 	before, err := s.userRepo.CountSeatsBefore(ctx, user)
 	if err != nil {
