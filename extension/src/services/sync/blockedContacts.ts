@@ -61,7 +61,7 @@ async function updateBlockedText(isSame: () => boolean): Promise<void> {
       continue;
     }
     // Noted before it is sent: the cloud can have the change also when no answer arrives.
-    removed[id] = before[id] ?? false;
+    removed[id] = false;
     changes.push(contact);
   }
   let saved = JSON.stringify(before);

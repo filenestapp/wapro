@@ -207,6 +207,15 @@ describe('whether a contact is blocked', () => {
     blockedIds = [];
     expect(await sent()).toEqual([back]);
     blockedIds = [id];
+    expect(await sent()).toEqual([patch]);
+    blockedIds = [];
+    request.mockRejectedValueOnce(new APIError('no answer', 0, 0, undefined, false)); // the cloud may have the text again
+    expect(await sent()).toEqual([back]);
+    blockedIds = [id];
+    expect(await sent()).toEqual([patch]);
+    blockedIds = [];
+    await sent();
+    blockedIds = [id];
     request.mockRejectedValueOnce(new APIError('not there', 404, 404, undefined, false));
     expect(await sent()).toEqual([patch]);
     expect(await sent()).toEqual([]);
