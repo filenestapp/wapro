@@ -937,6 +937,88 @@ func TestARepeatedDeletionTakesBackTheUploadBeforeItMySQL(t *testing.T) {
 	device.wantUsed(4)
 }
 
+// The second deletion of an entry changes nothing, unless the user uploaded the file again.
+func TestARepeatedDeletionMySQL(t *testing.T) {
+	for _, query := range []string{"", "?deletedAgoMs=0"} {
+		f := newStorageFixture(t)
+		m := f.workspace("one", 1, 2)
+		user, colleague := m[0], m[1]
+		url := user.url("same")
+		user.json("POST", "/user/media", mediaEntry("a", url)+"}")
+		user.json("DELETE", "/user/media/a", "")
+		user.json("DELETE", "/user/media/a"+query, "")
+		user.wantUsed(0)
+		colleague.url("same") // and the entry is not saved yet
+		for range 2 {
+			user.json("DELETE", "/user/media/a"+query, "")
+			user.wantUsed(4)
+		}
+		f.later()
+		f.clean(1)
+		colleague.json("POST", "/user/media", mediaEntry("b", url)+"}")
+
+		colleague.json("DELETE", "/user/media/b", "")
+		user.wantUsed(0)
+		user.url("same")
+		user.wantUsed(4)
+		user.json("DELETE", "/user/media/a"+query, "")
+		user.wantUsed(0)
+	}
+}
+
+// The entry that the server adds for a file kept after a deletion belongs to the last uploader.
+func TestLastUploaderOfAKeptFileMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 3)
+	url := m[0].url("same")
+	m[0].json("POST", "/user/media", mediaEntry("a", url)+"}")
+	m[1].url("same")
+	m[2].url("same")
+	if err := f.db.Exec("UPDATE file_upload_users SET uploaded_at = uploaded_at - INTERVAL 1 HOUR WHERE user_id = ?", m[0].id).Error; err != nil {
+		t.Fatal(err)
+	}
+	m[0].json("DELETE", "/user/media/a?deletedAgoMs=60000", "")
+	m[0].wantUsed(4)
+	if err := f.db.Exec("UPDATE file_uploads SET last_upload_at = last_upload_at - INTERVAL 8 DAY").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repositories.NewFileUploadRepository(f.db).AddMissingEntries(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var entries []models.CloudMedia
+	if err := f.db.Find(&entries, "is_deleted = ?", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].UserID != m[2].id {
+		t.Errorf("got %+v, want one entry of user %d", entries, m[2].id)
+	}
+}
+
+// The upload fails, and the next one stores a new file.
+func TestAnUploadDuringADeletionMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 1)[0]
+	repo, ctx := repositories.NewFileUploadRepository(f.db), context.Background()
+	url := m.deletedFile("same")
+	var file models.FileUpload
+	if err := f.db.Take(&file).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.later()
+	claimed, err := repo.ClaimReleased(ctx)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claimed %v, %v", claimed, err)
+	}
+	if err := repo.MarkStored(ctx, &file, m.id, 1024*1024); !errors.Is(err, repositories.ErrFileDeleting) {
+		t.Errorf("got %v", err)
+	}
+	m.wantUsed(0)
+	if m.url("same") == url {
+		t.Error("the next upload got the file that is being deleted")
+	}
+	m.wantUsed(4)
+}
+
 // An upload before the last deletion of the file does not count for any entry of the user.
 func TestAnUploadBeforeTheLastDeletionBringsNothingBackMySQL(t *testing.T) {
 	f := newStorageFixture(t)

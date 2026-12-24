@@ -30,6 +30,7 @@ type CloudMediaRepository interface {
 	// Delete gives the entry a newer version, so that the devices of the user delete it too. It also deletes other
 	// entries of the user for the same file, which devices that sync at the same time can create, because the apps list
 	// the file once. It releases the file of the entry, see FileUploadRepository.ClaimReleased.
+	// An entry that is deleted already changes nothing, unless the user uploaded the file again.
 	// With since, a deletion that arrives late, the entry stays if the user uploaded the file after that time, and is
 	// listed as changed.
 	Delete(ctx context.Context, media *models.CloudMedia, since *time.Time) error
@@ -230,21 +231,43 @@ func (r *cloudMediaRepository) Delete(ctx context.Context, media *models.CloudMe
 				return tx.Model(&models.CloudMedia{}).Where("id = ?", media.ID).Update("updated_at", time.Now()).Error
 			}
 		}
-		if err := tx.Model(&models.CloudMedia{}).Where("id = ? OR (tenant_id = ? AND user_id = ? AND url = ? AND url <> '')", media.ID, media.TenantID, media.UserID, media.Url).
-			Where("is_deleted = ?", false).Updates(deletedEntry()).Error; err != nil {
-			return err
+		listed := tx.Model(&models.CloudMedia{}).Where("id = ? OR (tenant_id = ? AND user_id = ? AND url = ? AND url <> '')", media.ID, media.TenantID, media.UserID, media.Url).
+			Where("is_deleted = ?", false).Updates(deletedEntry())
+		if listed.Error != nil {
+			return listed.Error
+		}
+		if listed.RowsAffected == 0 {
+			// Deleted before. Without an upload of the user since then there is nothing to take back.
+			var former models.CloudMedia
+			if err := tx.Select("removed_at").Where("id = ?", media.ID).Take(&former).Error; err != nil {
+				return err
+			}
+			if uploaded, err := uploadedSince(tx, media, former.RemovedAt); err != nil || !uploaded {
+				return err
+			}
 		}
 		if err := deletedAgain(tx, media); err != nil {
 			return err
 		}
 		// Nothing to release if the file was not uploaded by this workspace.
-		file := tx.Model(&models.FileUpload{}).
-			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url)
-		if since != nil {
-			// A colleague can have uploaded it after the deletion and not saved the entry yet.
-			file = file.Where("NOT EXISTS (SELECT 1 FROM file_upload_users WHERE file_upload_id = file_uploads.id AND uploaded_at > ?)", *since)
+		var file models.FileUpload
+		found, err := takeOrNone(tx.Select("id").
+			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url).Take(&file).Error)
+		if err != nil || !found {
+			return err
 		}
-		return file.Update("released_at", time.Now()).Error
+		if since != nil {
+			// A colleague can have uploaded it after the deletion and not saved the entry yet. Then it is their file.
+			var later models.FileUploadUser
+			found, err := takeOrNone(tx.Where("file_upload_id = ? AND uploaded_at > ?", file.ID, *since).Order("uploaded_at DESC").Take(&later).Error)
+			if err != nil {
+				return err
+			}
+			if found {
+				return tx.Model(&file).Update("user_id", later.UserID).Error
+			}
+		}
+		return tx.Model(&file).Update("released_at", time.Now()).Error
 	})
 }
 
