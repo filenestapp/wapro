@@ -147,6 +147,9 @@ func (h *AdminMediaHandler) CreateMedia(c *gin.Context) {
 		TenantID:     payload.TenantID,
 		UserID:       payload.UserID,
 	})
+	if response.StorageLimitReached(c, err) {
+		return
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.media.createFailed"), err)
 		return

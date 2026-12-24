@@ -29,6 +29,7 @@ const LOCAL_ONLY_SETTING_KEYS = new Set([
   'cloudCustomTagsLastSync',
   'cloudActionsLastSync',
   'cloudMediaLastSync',
+  'cloudMediaPullCursor',
   'cloudMediaTagsLastSync',
   'cloudAIAnalysisReportsLastSync',
   'cloudAIPromptsLastSync',

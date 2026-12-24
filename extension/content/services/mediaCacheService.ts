@@ -6,6 +6,7 @@ import { Singleton } from '../utils/Singleton';
 import { TranslationCacheService } from './TranslationCacheService';
 import { WAProService } from './WAProService';
 import { ApiProxyService } from './ApiProxyService';
+import { MAX_FILE_BYTES } from '../../src/config/uploadLimits';
 
 export interface MediaDownloadOptions {
   /** Return Blob URL (true) or base64 string (false) */
@@ -128,6 +129,11 @@ export class MediaCacheService extends Singleton<MediaCacheService> {
           url: cachedR2Url,
           fromCache: true
         };
+      }
+
+      // The server does not take the file, so it is not fetched from WhatsApp.
+      if ((message.filesize ?? 0) > MAX_FILE_BYTES) {
+        return { url: caption ? (message.caption || '') : '', fromCache: false };
       }
 
       // Cache miss - download media from WhatsApp

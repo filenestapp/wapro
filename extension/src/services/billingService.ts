@@ -34,6 +34,8 @@ export interface SubscriptionSnapshot {
   aiCreditsUsed: number;
   aiCreditsRemaining: number;
   storageLimitMb: number;
+  /** The files of the whole workspace. */
+  storageUsedBytes?: number;
   periodKey: string;
   trialEndsAt?: string | null;
   currentPeriodEnd?: string | null;
@@ -53,11 +55,12 @@ export interface SubscriptionSnapshot {
 
 export interface PaywallErrorDetail {
   status: number;
-  code: 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED';
+  code: 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED' | 'STORAGE_LIMIT_REACHED';
   message: string;
   feature?: string;
   remaining?: number;
   limit?: number;
+  data?: { usedBytes?: number; limitBytes?: number };
 }
 
 export interface OfflineEntitlementLease {

@@ -351,18 +351,6 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
     const originalName = metadata.filehash || `${type}_${messageId}`;
     const filename = MD5(originalName).toString();
     const folder = 'whatsapp-media';
-    const S3_URL = (globalThis as any)?.__WA_PLUS_S3_URL || 'https://media.wapro.ai';
-    const fileUrl = `${S3_URL}/${folder}/${filename}`;
-    // Use a HEAD request to determine whether the file exists.
-    try {
-      const headResponse = await fetch(fileUrl, { method: 'HEAD' });
-      if (headResponse.ok) {
-        debugLogger.log('File already exists:', fileUrl);
-        return fileUrl;
-      }
-    } catch (error) {
-      debugLogger.error('Error checking file existence:', error);
-    }
 
     let blob: Blob | null = null;
     let formData: FormData | null = null;
@@ -414,7 +402,7 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
       // Check if iframe is available before making API request
       if (!this.isIframeReady()) {
         debugLogger.warn('Iframe not available for media upload, skipping upload');
-        return fileUrl; // Return the potential file URL even if upload fails
+        return '';
       }
 
       const response = await this.request<{

@@ -209,7 +209,7 @@ export const registerHooks = (db: WAProDatabase) => {
 
   db.media.hook('creating', (_primKey, obj) => {
     obj.createdAt = new Date();
-    obj.updatedAt = new Date();
+    obj.updatedAt = obj.updatedAt ?? new Date(); // an entry from the cloud keeps its time, so it is not sent back
     obj.usedCount = obj.usedCount || 0;
     obj.tags = Array.isArray(obj.tags) ? obj.tags : [];
     if (obj.version === undefined) obj.version = 1;

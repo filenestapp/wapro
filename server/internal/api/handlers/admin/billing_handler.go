@@ -15,17 +15,20 @@ import (
 type AdminBillingHandler struct {
 	authService    *services.AuthService
 	billingService services.BillingService
+	files          services.FileUploadService
 	translator     *i18n.Manager
 }
 
 func NewAdminBillingHandler(
 	authService *services.AuthService,
 	billingService services.BillingService,
+	files services.FileUploadService,
 	translator *i18n.Manager,
 ) *AdminBillingHandler {
 	return &AdminBillingHandler{
 		authService:    authService,
 		billingService: billingService,
+		files:          files,
 		translator:     translator,
 	}
 }
@@ -95,6 +98,9 @@ func (h *AdminBillingHandler) GetSubscription(c *gin.Context) {
 	}
 
 	snapshot, err := h.billingService.GetSubscriptionSnapshot(c.Request.Context(), tenantID)
+	if err == nil {
+		snapshot, err = services.WithStorageUsed(c.Request.Context(), snapshot, h.files)
+	}
 	if err != nil {
 		response.InternalServerError(c, "Failed to load subscription", err)
 		return

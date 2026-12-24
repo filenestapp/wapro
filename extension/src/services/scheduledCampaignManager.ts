@@ -6,6 +6,7 @@ import { removeIfDeletedInCloud } from "./deletedCampaign";
 import { authService } from "./authService";
 import { getCurrentDatabase } from '../utils/database';
 import { getDataProvider, localDataProvider, hybridDataProvider } from './dataProvider';
+import { lacksFiles } from './campaignMedia';
 import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { captureBulkSession } from "./bulkDispatchSession";
 import { GUEST_LIMIT_REASON, admitBulkDispatch } from "./guestBulkGate";
@@ -104,6 +105,8 @@ class ScheduledCampaignManager {
             if (!session.current() || !campaign || campaign.status !== 'scheduled') return;
             // The account (or its allowance) must allow bulk sends; otherwise it stays scheduled.
             if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
+            // The device that has the files sends it.
+            if (lacksFiles(campaign)) return;
             let recover: ReturnType<typeof localClaimRecovery>;
             try {
                 if (cannotResumeCsv(campaign)) {

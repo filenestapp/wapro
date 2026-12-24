@@ -139,7 +139,8 @@ writes.push(
   ['settings', 'bulkUpsert', () => data.settings.bulkUpsert([{ key: 'theme', value: 'dark' }])],
 )
 const isNew = (operation: string) => ['create', 'bulkUpsert', 'upsert of a new tag'].includes(operation)
-const timeless = (requests: typeof written) => JSON.parse(JSON.stringify(requests, (key, value) => /At$|^version$/.test(key) ? undefined : value))
+const timeless = (requests: typeof written) => JSON.parse(JSON.stringify(requests, (key, value) => /At$|^version$/.test(key) ? undefined
+  : key === 'request' ? value.replace(/deletedAgoMs=\d+/, 'deletedAgoMs') : value))
 
 describe.each(writes)('%s %s', (type, operation, write) => {
   /** A record that is in the cloud already, and the write that is under test. */
@@ -234,6 +235,7 @@ describe('the order of changes of one record', () => {
     for (const type of ['plugins', 'customTags', 'media', 'mediaTags']) {
       await create(type)
       await update(type)
+      await settle() // a change that is being sent at the moment is not removed
       await provider(type).delete('x1')
     }
     await settle()
@@ -742,4 +744,51 @@ it('a change that another tab has sent is not sent again', async () => {
   await syncQueue.processQueue()
   expect(written).toEqual([])
   expect(syncQueue.getQueueSize()).toBe(0)
+})
+
+it('a file deleted while cloud sync is turned off frees its storage once it is on again', async () => {
+  await create('media')
+  await create('mediaTags')
+  written = []
+  await db.settings.put({ key: 'cloudSyncEnabled', value: false } as any)
+  await data.mediaTags.delete('x1')
+  await data.media.delete('x1')
+  await syncQueue.processQueue()
+  await restart()
+  expect(tried.filter(request => request.startsWith('DELETE'))).toEqual([])
+  expect((await syncQueue.getUnsynced()).waiting).toBe(0)
+  await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
+  await syncQueue.processQueue()
+  expect(written.map(({ request }) => request)).toEqual([expect.stringMatching(/^DELETE \/user\/media\/x1\?deletedAgoMs=\d+$/)])
+  expect(syncQueue.getQueueSize()).toBe(0)
+})
+
+it('the new link of a file reaches the cloud', async () => {
+  await create('media')
+  written = []
+  await data.media.update('x1', { url: 'https://example.com/b.png' })
+  await data.media.update('x1', { name: 'Edited' })
+  expect(written.map(({ body }) => body.url)).toEqual(['https://example.com/b.png', undefined])
+})
+
+const answerWithTwoEntries = () => {
+  vi.mocked(apiClient.request).mockImplementation((async (path: string) => ({ code: 0, data: path.startsWith('/user/sync/media?') || path === '/user/sync/media'
+    ? { media: ['m1', 'other-device'].map(id => ({ id, name: 'photo.jpg', type: 'image', size: 4, url: 'https://example.com/m1', mimeType: 'image/jpeg', version: 1, updatedAt: '2026-01-01T00:00:00Z' })) }
+    : {} })) as any)
+}
+
+it('a file that the server added to the media library is listed here', async () => {
+  answerWithTwoEntries()
+  await mediaSyncManager.performSync()
+  // Two devices listed it. It is shown once.
+  expect(await db.media.toArray()).toEqual([expect.objectContaining({ id: 'm1', name: 'photo.jpg', url: 'https://example.com/m1' })])
+})
+
+it('a file whose deletion waits is not listed again under the entry of another device', async () => {
+  await db.media.add({ id: 'other-device', name: 'photo.jpg', type: 'image', size: 4, url: 'https://example.com/m1', mimeType: 'image/jpeg', tags: [], version: 1, createdAt: new Date(), updatedAt: new Date() } as any)
+  await db.settings.put({ key: 'cloudSyncEnabled', value: false } as any)
+  await data.media.delete('other-device')
+  answerWithTwoEntries()
+  await mediaSyncManager.performSync() // the answer still has both entries
+  expect(await db.media.count()).toBe(0)
 })

@@ -513,7 +513,8 @@ export interface MediaDataProvider {
   get(id: string): Promise<DbMedia | null>;
   create(payload: DbMedia): Promise<DbMedia>;
   update(id: string, payload: Partial<DbMedia>): Promise<DbMedia>;
-  delete(id: string): Promise<void>;
+  /** With the time of the deletion, a file that was uploaded again after it stays in the cloud. */
+  delete(id: string, deletedAt?: number): Promise<void>;
   incrementUsageCount(id: string): Promise<void>;
   bulkUpsert(media: Array<DbMedia & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }>;
   getStats(): Promise<{

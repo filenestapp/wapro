@@ -20,10 +20,11 @@ async function stored(table: string, ids: string[]): Promise<any[]> {
 }
 const notThere = () => new APIError('The record does not exist any more', 404, 404, null, false);
 
-/** The present values of the changed fields. */
-const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {}).map(([field, old]) =>
+/** The present values of the changed fields. An undefined field was not changed. */
+const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {})
+  .filter(([, old]) => old !== undefined)
   // Null: the field was cleared after this change.
-  [field, row[field] ?? (old == null ? old : null)]));
+  .map(([field]) => [field, row[field] ?? null]));
 
 /** Create, change and delete one record. The server stores a repeated creation of these types once. */
 const records = (
@@ -129,6 +130,12 @@ const allOperations = (): Record<string, Record<string, Send>> => {
     media: {
       ...media,
       create: ({ id }) => cloud.media.createOnce(id),
+      delete: async ({ id, deletedAt }) => {
+        const still = sameAccount();
+        await cloud.media.get(id);
+        still();
+        return cloud.media.delete(id, deletedAt);
+      },
       incrementUsageCount: ({ id, ...counts }) => media.update({ id, payload: counts }),
       bulkUpsert: bulk('media', 'media', media => cloud.media.bulkUpsert(media)),
     },

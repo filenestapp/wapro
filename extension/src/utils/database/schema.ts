@@ -188,9 +188,11 @@ export interface DbChatMedia {
   chatId?: string;
   /** The uploaded file. */
   link?: string;
+  /** The size of the file, once WhatsApp has told it. */
+  bytes?: number;
   /** How often fetching the file failed. */
   failures?: number;
-  /** When to fetch the file. Only set while there is no link. */
+  /** When to fetch the file. Only set while there is no link and the file is not too large. */
   retryAt?: number;
 }
 

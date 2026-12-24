@@ -193,6 +193,8 @@ func adminOpenAPISchemas() gin.H {
 				"aiCreditsLimit":     gin.H{"type": "integer", "description": "Monthly AI credits limit.", "example": 2000},
 				"aiCreditsUsed":      gin.H{"type": "integer", "description": "AI credits used in current period.", "example": 120},
 				"aiCreditsRemaining": gin.H{"type": "integer", "description": "Remaining AI credits in current period.", "example": 1880},
+				"storageLimitMb":     gin.H{"type": "integer", "description": "Cloud storage of the workspace in MB.", "example": 2048},
+				"storageUsedBytes":   gin.H{"type": "integer", "format": "int64", "description": "What the files of the workspace take.", "example": 734003200},
 			},
 		},
 		"BillingCheckoutRequest": gin.H{
@@ -2097,7 +2099,7 @@ func exampleForSchema(name string) gin.H {
 	case "ErrorStatistics":
 		return gin.H{"totalErrors": 12, "bySource": gin.H{"gorm_logger.go": 3}, "recent": []gin.H{{"id": 12001, "level": "ERROR", "message": "GORM query error"}}}
 	case "BillingSubscription":
-		return gin.H{"tenantId": 3, "planCode": "pro", "effectivePlanCode": "pro", "status": "trialing", "seatLimit": 1, "seatsUsed": 1, "aiCreditsLimit": 2000, "aiCreditsUsed": 120, "aiCreditsRemaining": 1880}
+		return gin.H{"tenantId": 3, "planCode": "pro", "effectivePlanCode": "pro", "status": "trialing", "seatLimit": 1, "seatsUsed": 1, "aiCreditsLimit": 2000, "aiCreditsUsed": 120, "aiCreditsRemaining": 1880, "storageLimitMb": 2048, "storageUsedBytes": 734003200}
 	case "BillingSessionResponse":
 		return gin.H{"checkoutUrl": "https://checkout.stripe.com/c/pay/cs_test_123"}
 	case "AdminMCPResponse":

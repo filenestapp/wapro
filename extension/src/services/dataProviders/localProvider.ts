@@ -1,3 +1,4 @@
+import { withStoredFiles } from '../campaignMedia';
 import { db, dbUtils } from '../../utils/database';
 import { normalizeTodoForUpdate } from '../../utils/database/normalizers';
 import { debugLogger } from '../../utils/debug';
@@ -302,6 +303,8 @@ class LocalCampaignProvider implements CampaignDataProvider {
     if (payload.version !== undefined) {
       updates.version = payload.version;
     }
+    // The cloud does not have files that were not uploaded.
+    if (updates.messageMedia) updates.messageMedia = withStoredFiles(updates.messageMedia, (await db.campaigns.get(id))?.messageMedia);
 
     await dbUtils.updateCampaign(id, updates);
     const stored = await db.campaigns.get(id);

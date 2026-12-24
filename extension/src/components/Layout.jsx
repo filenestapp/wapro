@@ -35,7 +35,7 @@ import AuthModal from './billing/AuthModal';
 import UpgradeModal from './billing/UpgradeModal';
 import AccountEmailModal from './billing/AccountEmailModal';
 import { authService } from '../services/authService';
-import AccountCenter, { planLabel, usageCount } from './billing/AccountCenter';
+import AccountCenter, { planLabel, storageUsage, usageCount } from './billing/AccountCenter';
 import { useAccountCenter } from './billing/AccountCenterSession';
 import { loadVersionInfo } from '../utils/common';
 import { postMessageToHost } from '../utils/desktopPanelBridge';
@@ -283,6 +283,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
     return Math.max(1, Math.ceil(diffMs / 86_400_000));
   })();
+  const storage = storageUsage(subscription);
   const creditsRemaining = usageCount(subscription?.aiCreditsRemaining);
   const creditsLimit = usageCount(subscription?.aiCreditsLimit);
   const creditsPercent = creditsLimit > 0 && creditsRemaining !== null
@@ -390,6 +391,19 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
                       />
                     </div>}
                   </div>
+
+                  {storage && <div>
+                    <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-300 mb-1">
+                      <span>{t('billingStorageLabel')}</span>
+                      <span className="font-medium tabular-nums">{storage.text}</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${storage.percent === 100 ? 'bg-[#B42318]' : 'bg-[#5B3BEA] dark:bg-[#7C63F7]'}`}
+                        style={{ width: `${storage.percent}%` }}
+                      />
+                    </div>
+                  </div>}
 
                   {subscription?.emailVerificationRequired && (
                     <button

@@ -119,7 +119,11 @@ export class HybridDataProvider implements DataProvider {
   ): Promise<void> {
     // The account can change during the check and the request.
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
-    if (!(await this.mayWrite(operationType, entityType, entityId))) return;
+    const mayWrite = await this.mayWrite(operationType, entityType, entityId);
+    // The file of a deleted entry would take storage for good, so the deletion waits until Cloud Sync is on again.
+    const waitsForSync = !mayWrite && operationType === 'delete' && entityType === 'media' &&
+      authService.isAuthenticated() && !(await isCloudSyncTurnedOn());
+    if (!mayWrite && !waitsForSync) return;
     const change = { ...owner, operationType, entityType, entityId };
     const wait = (lastError: string, refused = false, rest = payload) => {
       const queued = queuedOperation({ operationType, entityType, payload: rest });
@@ -136,6 +140,8 @@ export class HybridDataProvider implements DataProvider {
         refused
       }, rest);
     };
+
+    if (waitsForSync) return wait('Cloud Sync is turned off');
 
     // An older change of the same record must arrive first, or it would replace this one later.
     const behindOlder = await syncQueue.mustWait(change);
@@ -1124,6 +1130,19 @@ export class HybridDataProvider implements DataProvider {
     },
 
     create: async (payload: any) => {
+      // Added again before its deletion was sent: the cloud and the other devices still have the entry.
+      const former = await syncQueue.takeBackMediaDeletion(payload);
+      if (former) {
+        const { entry, unsent } = former;
+        return this.media.update(entry.id, {
+          // What another device changed meanwhile stays.
+          ...Object.fromEntries(unsent.map(field => [field, entry[field]])),
+          url: payload.url,
+          updatedAt: new Date(),
+          chatId: payload.chatId ?? entry.chatId,
+          messageId: payload.messageId ?? entry.messageId
+        });
+      }
       const result = await localDataProvider.media.create(payload);
 
       // 异步同步到远程
@@ -1144,11 +1163,13 @@ export class HybridDataProvider implements DataProvider {
       if (!result) return result;
 
       // 异步同步到远程
+      // Only what changed: another device may have changed the rest.
       const body = {
-        name: result?.name,
-        tags: result?.tags,
-        description: result?.description,
-        thumbnailUrl: result?.thumbnailUrl,
+        name: payload?.name === undefined ? undefined : result.name,
+        tags: payload?.tags === undefined ? undefined : result.tags,
+        description: payload?.description === undefined ? undefined : result.description,
+        thumbnailUrl: payload?.thumbnailUrl === undefined ? undefined : result.thumbnailUrl,
+        ...(payload?.url ? { url: result.url } : {}),
         usedCount: result?.usedCount,
         version: result?.version
       };
@@ -1164,15 +1185,17 @@ export class HybridDataProvider implements DataProvider {
     },
 
     delete: async (id: string) => {
+      const entry = await localDataProvider.media.get(id);
+      const deletedAt = Date.now();
       await localDataProvider.media.delete(id);
 
       // 异步同步到远程
       await this.syncToRemote(
-        () => remoteDataProvider.media.delete(id),
+        () => remoteDataProvider.media.delete(id, deletedAt),
         'delete',
         'media',
         id,
-        { id }
+        { id, deletedAt, entry }
       );
     },
 

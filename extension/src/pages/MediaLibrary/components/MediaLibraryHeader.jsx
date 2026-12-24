@@ -1,13 +1,7 @@
 import React from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
-
-const formatFileSize = (bytes) => {
-  if (!bytes) return '0 KB';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${parseFloat((bytes / 1024 ** i).toFixed(1))} ${units[i]}`;
-};
+import { formatBytes } from '../../../utils/formatBytes';
 
 /** Title with file count and total size, plus refresh and add. */
 const MediaLibraryHeader = ({ stats, onAddMedia, onRefresh }) => {
@@ -24,7 +18,7 @@ const MediaLibraryHeader = ({ stats, onAddMedia, onRefresh }) => {
         </h1>
         {stats && (
           <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
-            {t('mlStats', { size: formatFileSize(stats.totalSize) })}
+            {t('mlStats', { size: formatBytes(stats.totalSize) })}
           </p>
         )}
       </div>

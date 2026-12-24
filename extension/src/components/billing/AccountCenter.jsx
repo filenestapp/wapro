@@ -4,6 +4,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
 import { hasPaidPro } from './BusinessUpgrade';
 import { BUSINESS_PRICES } from './SignUpPlan';
+import { formatBytes } from '../../utils/formatBytes';
 
 const button = 'inline-flex items-center justify-center gap-2 rounded-lg p-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green';
 const secondary = button + ' text-wa-green-dark hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:hover:bg-gray-700';
@@ -13,6 +14,14 @@ const roles = { owner: 'accountCenterOwner', admin: 'accountCenterAdmin', user: 
 
 export const planLabel = (t, code) => t(Object.hasOwn(plans, code) ? plans[code] : 'accountCenterUnavailable');
 export const usageCount = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** What the files of the workspace take, or null if that is unknown or the workspace has no cloud storage. */
+export const storageUsage = snapshot => {
+  const used = usageCount(snapshot?.storageUsedBytes);
+  const limit = usageCount(snapshot?.storageLimitMb) * 1024 * 1024;
+  if (used === null || !limit || (!used && snapshot.features?.cloud_media !== true)) return null;
+  return { text: `${formatBytes(used)} / ${formatBytes(limit)}`, percent: Math.min(100, Math.round(used / limit * 100)) };
+};
 
 function Row({ label, children }) {
   return (
@@ -156,6 +165,7 @@ export default function AccountCenter({ account, onPlan }) {
   const snapshot = session.snapshot || {};
   const failed = session.failed || email?.failed;
   const updating = !session.fresh || !email;
+  const storage = storageUsage(snapshot);
   const number = value => usageCount(value)?.toLocaleString(currentLanguage) ?? unknown;
   const trial = snapshot.status === 'trialing' || (snapshot.status === 'expired' && Boolean(snapshot.trialEndsAt));
   const end = trial ? snapshot.trialEndsAt : snapshot.currentPeriodEnd;
@@ -256,7 +266,10 @@ export default function AccountCenter({ account, onPlan }) {
               </div>
             ))}
           </dl>
-          <dl><Row label={t('accountCenterSeats')}>{number(snapshot.seatsUsed)} / {number(snapshot.seatLimit)}</Row></dl>
+          <dl className="space-y-1">
+            <Row label={t('accountCenterSeats')}>{number(snapshot.seatsUsed)} / {number(snapshot.seatLimit)}</Row>
+            {storage && <Row label={t('billingStorageLabel')}>{storage.text}</Row>}
+          </dl>
         </section>
         {owner ? canUpgrade && (
           <section className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">

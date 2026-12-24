@@ -80,6 +80,7 @@ type SubscriptionSnapshot struct {
 	AICreditsUsed        int             `json:"aiCreditsUsed"`
 	AICreditsRemaining   int             `json:"aiCreditsRemaining"`
 	StorageLimitMB       int             `json:"storageLimitMb"`
+	StorageUsedBytes     *int64          `json:"storageUsedBytes,omitempty"` // only from WithStorageUsed
 	PeriodKey            string          `json:"periodKey"`
 	TrialEndsAt          *time.Time      `json:"trialEndsAt,omitempty"`
 	CurrentPeriodEnd     *time.Time      `json:"currentPeriodEnd,omitempty"`
@@ -344,6 +345,9 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 	if aiLimit <= 0 {
 		aiLimit = planDef.AICreditsMonthly
 	}
+	if storageLimit <= 0 {
+		storageLimit = planDef.StorageLimitMB
+	}
 
 	var seatsUsed int64
 	if s.userRepo != nil {
@@ -390,6 +394,21 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 		EntitlementToken:     tokenStr,
 		EntitlementExpiresAt: exp,
 	}, countErr, nil
+}
+
+// WithStorageUsed adds what the files of the workspace take. It is read only where a client asks for its plan, because
+// a snapshot is also taken for every request that a plan limits.
+func WithStorageUsed(ctx context.Context, snapshot *SubscriptionSnapshot, files FileUploadService) (*SubscriptionSnapshot, error) {
+	if files == nil || snapshot.TenantID == 0 {
+		return snapshot, nil
+	}
+	used, err := files.StorageUsed(ctx, snapshot.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	result := *snapshot
+	result.StorageUsedBytes = &used
+	return &result, nil
 }
 
 func (s *billingService) CheckFeature(ctx context.Context, tenantID uint, featureKey string) error {

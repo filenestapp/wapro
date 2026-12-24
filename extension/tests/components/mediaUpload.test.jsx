@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import MediaModal from '../../src/pages/MediaLibrary/components/MediaModal';
 import { useMediaLibrary } from '../../src/pages/MediaLibrary/hooks/useMediaLibrary';
 import { mediaService, uploadAndStoreMedia } from '../../src/services/mediaService';
@@ -8,6 +8,8 @@ import { mediaService, uploadAndStoreMedia } from '../../src/services/mediaServi
 const fx = vi.hoisted(() => ({
   files: [],
   gen: 1,
+  signedIn: true,
+  syncOn: true,
   alert: vi.fn(),
   saved: vi.fn(),
   upload: vi.fn(),
@@ -21,11 +23,13 @@ vi.mock('../../src/services/whatsapp', () => ({ whatsappService: {} }));
 vi.mock('../../src/services/tagService', () => ({ tagService: { list: async () => [] } }));
 vi.mock('../../src/services/authService', () => ({
   authService: {
+    isAuthenticated: () => fx.signedIn,
     generateUniqueId: (prefix) => prefix + '_fixture_' + crypto.randomUUID(),
     getSessionGeneration: () => fx.gen,
     getState: () => ({ userId: 10, userAuth: { tenant: { id: 8 } } }),
   },
 }));
+vi.mock('../../src/services/syncTimeManager', () => ({ isCloudSyncTurnedOn: async () => fx.syncOn }));
 vi.mock('../../src/utils/debug', () => ({ debugLogger: { log: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../../src/utils/common', () => ({
   calculateFileChecksum: async (file) => 'hash-' + file.size,
@@ -69,12 +73,14 @@ const submit = () => fireEvent.submit(document.getElementById('media-form'));
 beforeEach(() => {
   vi.resetAllMocks();
   fx.gen = 1;
+  fx.signedIn = fx.syncOn = true;
   fx.files = [];
   fx.upload.mockResolvedValue({ code: 0, data: { id: 27, fileUrl: 'https://media.example.test/asset' } });
   fx.create.mockImplementation(async (f) => {
     fx.files.push(f);
     return f;
   });
+  fx.update.mockImplementation(async (id, changes) => Object.assign(fx.files.find((f) => f.id === id) ?? {}, changes));
 });
 afterEach(cleanup);
 
@@ -85,7 +91,6 @@ describe('media upload and metadata', () => {
     expect(typeof a.file.id).toBe('string');
     expect(a.file.id).not.toBe('27');
     expect(b).toEqual({ file: a.file, isDuplicate: true });
-    expect(fx.upload).toHaveBeenCalledTimes(1);
     expect(fx.create).toHaveBeenCalledTimes(1);
   });
   it('does not accept a response without a file URL', async () => {
@@ -124,10 +129,30 @@ describe('media upload and metadata', () => {
         expect.objectContaining({ type: 'info', message: 'mediaAlreadyExists' })
       )
     );
-    expect(fx.upload).toHaveBeenCalledTimes(1);
     expect(fx.files).toHaveLength(1);
     expect(fx.files[0].name).toBe('item.pdf');
-    expect(fx.update).not.toHaveBeenCalled();
+  });
+  it('asks the server for a file of the local library, whose link may not work any more', async () => {
+    const input = { name: 'a.pdf', data: btoa('data'), type: 'application/pdf', checksum: 'abc' };
+    const [{ file }] = await uploadAndStoreMedia([input], { chatId: 'a@c.us' });
+    const { id, url } = file;
+    expect(url).toBe('https://media.example.test/asset');
+    fx.upload.mockResolvedValue({ code: 0, data: { fileUrl: 'https://media.example.test/again' } });
+    const [again] = await uploadAndStoreMedia([input]);
+    expect(again).toMatchObject({ isDuplicate: true, file: { id, url: 'https://media.example.test/again', chatId: 'a@c.us' } });
+    expect(fx.update).toHaveBeenLastCalledWith(id, expect.objectContaining({ url: 'https://media.example.test/again' }));
+    expect(fx.create).toHaveBeenCalledTimes(1);
+  });
+  it('uploads nothing while Cloud Sync is turned off, and says so', async () => {
+    fx.syncOn = false;
+    const { result } = renderHook(() => useMediaLibrary(fx.alert, (k) => k, true));
+    await act(() => result.current.handleFileSelect([pdf()]));
+    expect(fx.upload).not.toHaveBeenCalled();
+    expect(fx.create).not.toHaveBeenCalled();
+    expect(fx.alert).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', message: 'uploadNeedsCloudSync' }));
+    fx.signedIn = false; // The server asks a visitor to sign in.
+    await act(() => result.current.handleFileSelect([pdf()]));
+    expect(fx.upload).toHaveBeenCalledTimes(1);
   });
   it('requires files and never uploads on cancel', () => {
     render(<Fixture />);
@@ -193,6 +218,20 @@ describe('media upload and metadata', () => {
     await waitFor(() => expect(fx.alert).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })));
     expect(fx.upload).not.toHaveBeenCalled();
     expect(fx.saved).not.toHaveBeenCalled();
+  });
+  it('says why a file was not added', async () => {
+    const { result } = renderHook(() => useMediaLibrary(fx.alert, (k) => k, true));
+    const large = pdf('large.pdf');
+    Object.defineProperty(large, 'size', { value: 20 * 1024 * 1024 + 1 });
+    await act(() => result.current.handleFileSelect([large]));
+    expect(fx.upload).not.toHaveBeenCalled();
+    expect(fx.alert).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', message: 'fileTooLarge' }));
+
+    fx.upload.mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'STORAGE_LIMIT_REACHED' }));
+    await act(() => result.current.handleFileSelect([pdf(), large]));
+    expect(fx.alert).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: 'mediaUploadSummary billingModalTitleStorageFull fileTooLarge',
+    }));
   });
   it('uses the created media key for a subsequent provider delete', async () => {
     const [result] = await uploadAndStoreMedia([

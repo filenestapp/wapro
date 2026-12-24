@@ -43,14 +43,15 @@ const ApiErrorToast = () => {
     const handleApiError = (event) => {
       const { message, status, code, isPaywall } = event.detail || {};
 
-      // Commercial paywall gates (402 UPGRADE_REQUIRED / SEAT_LIMIT_REACHED / 429 AI_QUOTA_EXCEEDED)
+      // Commercial paywall gates (402 UPGRADE_REQUIRED / SEAT_LIMIT_REACHED / STORAGE_LIMIT_REACHED / 429 AI_QUOTA_EXCEEDED)
       // are presented via UpgradeModal rather than a raw error toast.
       if (
         isPaywall ||
         code === 'EMAIL_VERIFICATION_REQUIRED' ||
         code === 'UPGRADE_REQUIRED' ||
         code === 'SEAT_LIMIT_REACHED' ||
-        code === 'AI_QUOTA_EXCEEDED'
+        code === 'AI_QUOTA_EXCEEDED' ||
+        code === 'STORAGE_LIMIT_REACHED'
       ) {
         return;
       }

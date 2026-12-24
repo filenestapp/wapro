@@ -63,7 +63,7 @@ func TestStripePagesOfAnotherWorkspace(t *testing.T) {
 				c.Set(string(middleware.AdminAPIKeyContextKey), test.key)
 			}
 		})
-		handler := NewAdminBillingHandler(nil, &seatPages{}, nil)
+		handler := NewAdminBillingHandler(nil, &seatPages{}, nil, nil)
 		engine.POST("/checkout", handler.CreateCheckoutSession)
 		engine.POST("/portal", handler.CreatePortalSession)
 		engine.POST("/seats", handler.ChangeSeats)
@@ -93,7 +93,7 @@ func TestCheckoutErrors(t *testing.T) {
 		engine.Use(func(c *gin.Context) {
 			c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{TenantID: &tenantID})
 		})
-		engine.POST("/", NewAdminBillingHandler(nil, &seatPages{err: test.err}, nil).CreateCheckoutSession)
+		engine.POST("/", NewAdminBillingHandler(nil, &seatPages{err: test.err}, nil, nil).CreateCheckoutSession)
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"planCode":"business"}`)))
 		if w.Code != test.status || !strings.Contains(w.Body.String(), test.contains) {
@@ -124,7 +124,7 @@ func TestChangeSeatsAnswers(t *testing.T) {
 		engine.Use(func(c *gin.Context) {
 			c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{TenantID: &tenantID})
 		})
-		engine.POST("/seats", NewAdminBillingHandler(nil, billing, nil).ChangeSeats)
+		engine.POST("/seats", NewAdminBillingHandler(nil, billing, nil, nil).ChangeSeats)
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest("POST", "/seats", strings.NewReader(test.body)))
 		if w.Code != test.status || !strings.Contains(w.Body.String(), test.contains) || strings.Contains(w.Body.String(), "private detail") {

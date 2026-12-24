@@ -8,12 +8,13 @@ import { usePrompt } from '../../hooks/usePrompt';
 import { campaignService } from '../../services/campaignService';
 import whatsappService from '../../services/whatsapp';
 import { apiClient } from '../../services/apiClient';
-import { uploadMediaFiles as uploadMediaUtility } from '../../services/mediaService';
+import { mayUploadFiles, uploadAndStoreMedia } from '../../services/mediaService';
 import { contactService } from '../../services/contactService';
 import { captureBulkSession } from '../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
 import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
+import { lacksFiles } from '../../services/campaignMedia';
 import { GUEST_LIMIT_REASON, admitBulkDispatch, allowBulkRecipients } from '../../services/guestBulkGate';
 import { currentBulkTier, uploadsBulkMedia } from '../../services/bulkTier';
 import { GUEST_BULK_CAMPAIGN_PAUSED } from '../../services/guestBulkLimit';
@@ -706,8 +707,8 @@ const BulkMessage = () => {
   // Helper function to upload media files and return URLs (using public utility)
   const uploadMediaFiles = async (mediaArray) => {
     if (!mediaArray || mediaArray.length === 0) return [];
-    // Without cloud media a send uses the local copies (data URLs) as they are.
-    if (!uploadsBulkMedia()) return mediaArray;
+    // Without cloud media, or with Cloud Sync turned off, a send uses the local copies (data URLs) as they are.
+    if (!uploadsBulkMedia() || !(await mayUploadFiles())) return mediaArray;
 
     // Filter only media that needs uploading (base64 data)
     const mediaToUpload = mediaArray
@@ -722,10 +723,10 @@ const BulkMessage = () => {
     }
 
     try {
-      // Use the public upload utility
+      // The files are listed in the media library, where the user can delete them.
       for (let i = 0; i < mediaToUpload.length; i++) {
         const { media, index } = mediaToUpload[i];
-        const uploadedFile = await uploadMediaUtility(media);
+        const [{ file: uploadedFile }] = await uploadAndStoreMedia([media]);
 
         mediaArray[index] = {
           ...mediaArray[index],
@@ -771,6 +772,10 @@ const BulkMessage = () => {
 
         if (cannotResumeCsv(existingCampaign)) {
           showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
+          return;
+        }
+        if (lacksFiles(existingCampaign)) {
+          showToast({ type: 'warning', message: t('campaignFilesElsewhere') });
           return;
         }
         campaignId = resumeCampaignId;
@@ -1274,6 +1279,10 @@ const BulkMessage = () => {
     }
     if (cannotResumeCsv(current)) {
       showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
+      return;
+    }
+    if (lacksFiles(current)) {
+      showToast({ type: 'warning', message: t('campaignFilesElsewhere') });
       return;
     }
     // A campaign already charged today may be resumed; any other campaign (paused while there was

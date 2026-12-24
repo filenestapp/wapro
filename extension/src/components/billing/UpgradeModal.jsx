@@ -3,6 +3,7 @@ import { X, Check, Crown, Lock, ExternalLink, Loader2, Sparkles } from 'lucide-r
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
 import { ALL_NAV_GROUPS, permissionKey } from '../navGroups';
+import { formatBytes } from '../../utils/formatBytes';
 import AccessAction from './AccessAction';
 import { reasonCopy, showsPlans } from './accessReason';
 import BusinessUpgrade from './BusinessUpgrade';
@@ -183,6 +184,13 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
           remaining: paywallDetail?.remaining ?? 0,
           limit: paywallDetail?.limit ?? 50,
         }),
+      };
+    }
+    if (code === 'STORAGE_LIMIT_REACHED') {
+      const { usedBytes, limitBytes } = paywallDetail.data ?? {};
+      return {
+        title: t('billingModalTitleStorageFull'),
+        subtitle: t('billingModalSubtitleStorageFull', { used: formatBytes(usedBytes), limit: formatBytes(limitBytes) }),
       };
     }
     if (reason) {

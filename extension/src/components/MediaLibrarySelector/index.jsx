@@ -3,6 +3,7 @@ import { debugLogger } from '../../utils/debug';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useToast } from '../../hooks/useToast';
 import { mediaService, uploadAndStoreMedia, processFilesForUpload } from '../../services/mediaService';
+import { uploadRefusalText } from '../../utils/uploadErrors';
 import { Image, Music, Play, Video, FileIcon } from 'lucide-react';
 import Pagination from '../ui/Pagination';
 
@@ -99,8 +100,10 @@ const MediaLibrarySelector = ({
       } else {
         await loadMediaFiles();
       }
-    } catch (error) {
-      debugLogger.error('Failed to upload files:', error);
+    } catch (uploadError) {
+      debugLogger.error('Failed to upload files:', uploadError);
+      await loadMediaFiles(); // Some files may have been added before.
+      error(t('error'), uploadRefusalText(t, uploadError?.code) || t('failedToUploadMedia'));
     } finally {
       setLoading(false);
       event.target.value = '';

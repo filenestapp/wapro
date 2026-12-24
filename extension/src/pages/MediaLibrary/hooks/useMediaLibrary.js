@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { MAX_FILE_BYTES } from '../../../config/uploadLimits';
 import { debugLogger } from '../../../utils/debug';
+import { uploadRefusalText } from '../../../utils/uploadErrors';
 import { mediaService, mediaSession, uploadAndStoreMedia, processFilesForUpload } from '../../../services/mediaService';
 
 /**
@@ -71,20 +73,23 @@ export const useMediaLibrary = (showAlert, t, canUpload) => {
     uploading.current = true;
     setLoading(true);
     const failures = [];
+    const refusals = new Set();
     const results = [];
     try {
       for (const [index, file] of files.entries()) {
         if (!allowed.current || session !== mediaSession()) return null;
         try {
-          if (!file.size || file.size > 50 * 1024 * 1024) throw new Error('Invalid file size');
+          if (!file.size) throw new Error('Empty file');
+          if (file.size > MAX_FILE_BYTES) throw Object.assign(new Error('File too large'), { code: 'FILE_TOO_LARGE' });
           const processed = await processFilesForUpload([file]);
           if (processed.length !== 1) throw new Error('Unsupported media file');
           if (!allowed.current || session !== mediaSession()) return null;
           const [result] = await uploadAndStoreMedia(processed, metadata[index]);
           if (!result?.file) throw new Error('Missing stored media');
           results.push(result);
-        } catch {
+        } catch (error) {
           failures.push(index);
+          refusals.add(error?.code);
         }
       }
       if (session !== mediaSession()) return null;
@@ -100,9 +105,10 @@ export const useMediaLibrary = (showAlert, t, canUpload) => {
       const added = results.filter(result => !result.isDuplicate).length;
       const duplicates = results.length - added;
       const type = failures.length ? 'error' : added ? 'success' : 'info';
+      const reasons = Array.from(refusals, code => uploadRefusalText(t, code)).filter(Boolean);
       const message = files.length > 1
-        ? t('mediaUploadSummary', { added, duplicates, failed: failures.length })
-        : t(failures.length ? 'failedToUploadMedia' : added ? 'mediaUploadedSuccessfully' : 'mediaAlreadyExists');
+        ? [t('mediaUploadSummary', { added, duplicates, failed: failures.length }), ...reasons].join(' ')
+        : reasons[0] || t(failures.length ? 'failedToUploadMedia' : added ? 'mediaUploadedSuccessfully' : 'mediaAlreadyExists');
       showAlert({ type, title: t(type), message });
       return failures;
     } finally {

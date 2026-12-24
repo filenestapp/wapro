@@ -4,6 +4,8 @@ import { apiClient } from './apiClient';
 import type { DbMedia } from '../types/whatsapp';
 import type { MediaFilter } from './dataProviders/types';
 import { authService } from './authService';
+import { isCloudSyncTurnedOn } from './syncTimeManager';
+import { MAX_FILE_BYTES, STORAGE_CHANGED_EVENT } from '../config/uploadLimits';
 import { calculateFileChecksum, calculateChecksumFromArrayBuffer, getImageDimensions } from '../utils/common';
 
 // Re-export DbMedia as MediaFile for backward compatibility
@@ -31,7 +33,8 @@ export const mediaService = {
   },
 
   async delete(id: string): Promise<void> {
-    return getDataProvider().media.delete(id);
+    await getDataProvider().media.delete(id);
+    window.dispatchEvent(new Event(STORAGE_CHANGED_EVENT));
   },
 
   async findByChecksum(checksum?: string | null): Promise<MediaFile | null> {
@@ -202,6 +205,8 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
       const blob = new Blob([byteArray], { type: media.type });
       const file = new File([blob], media.name, { type: media.type });
 
+      if (file.size > MAX_FILE_BYTES) throw Object.assign(new Error('The file is too large'), { code: 'FILE_TOO_LARGE' });
+
       const checksum = media.checksum || await calculateFileChecksum(file);
 
       let derivedDimensions: { width: number; height: number } | undefined;
@@ -226,6 +231,7 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
         body: formData
       });
 
+      window.dispatchEvent(new Event(STORAGE_CHANGED_EVENT));
       assertSession(session);
       const mediaInfo = uploadResponse.data;
       if (typeof mediaInfo?.fileUrl !== 'string' || !mediaInfo.fileUrl.trim()) {
@@ -261,7 +267,10 @@ export async function uploadMediaFiles(media: { data: string; type: string; name
       return mediaFile;
     } catch (error) {
       debugLogger.error('Failed to upload media file:', media.name, error);
-      throw new Error(`Failed to upload ${media.name}: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      const code = (error as { code?: unknown })?.code;
+      if (code === 'STORAGE_LIMIT_REACHED') window.dispatchEvent(new Event(STORAGE_CHANGED_EVENT));
+      throw Object.assign(new Error(`Failed to upload ${media.name}: ${error instanceof Error ? error.message : 'Unknown error'}`),
+        { code });
     }
 }
 
@@ -275,33 +284,32 @@ function assertSession(session: string) {
   if (session !== mediaSession()) throw new Error('Media session changed');
 }
 
-async function findStored(
-  checksum: string | undefined,
-  metadata: Partial<MediaFile> | undefined,
-  session: string
-): Promise<MediaFile | null> {
-  if (!checksum) return null;
-  const existing = await mediaService.findByChecksum(checksum);
-  assertSession(session);
-  if (!existing) return null;
-  // Do not replace a saved name, description or tags on a duplicate import.
-  if ((metadata?.chatId && metadata.chatId !== existing.chatId) ||
-      (metadata?.messageId && metadata.messageId !== existing.messageId)) {
-    return mediaService.update(existing.id, {
-      chatId: metadata.chatId ?? existing.chatId,
-      messageId: metadata.messageId ?? existing.messageId
-    });
-  }
-  return existing;
+/**
+ * Whether files may go to the cloud storage. With Cloud Sync turned off their entries in the media library would not
+ * reach the server, and nobody could free their storage. The server answers for a visitor.
+ */
+export async function mayUploadFiles(): Promise<boolean> {
+  return !authService.isAuthenticated() || isCloudSyncTurnedOn();
 }
 
 async function persistMedia(
   file: MediaFile, metadata: Partial<MediaFile> | undefined, session: string
 ): Promise<StoredMediaResult> {
   assertSession(session);
-  const existing = await findStored(file.checksum, metadata, session);
+  const existing = await mediaService.findByChecksum(file.checksum);
   assertSession(session);
-  if (existing) return { file: existing, isDuplicate: true };
+  if (existing) {
+    // Another device may have deleted the file or its entry since. The change brings both back on the server, now or
+    // with the next sync. For that it has to count as one, also with the same link. A saved name, description and tags stay.
+    const updated = await mediaService.update(existing.id, {
+      url: file.url,
+      updatedAt: new Date(),
+      chatId: metadata?.chatId ?? existing.chatId,
+      messageId: metadata?.messageId ?? existing.messageId
+    });
+    assertSession(session);
+    return { file: updated, isDuplicate: true };
+  }
   const created = await mediaService.create({
     ...file, ...metadata, id: file.id,
     createdAt: new Date(file.createdAt), updatedAt: new Date()
@@ -320,9 +328,11 @@ type PreparedMedia = Parameters<typeof uploadMediaFiles>[0];
 const pendingUploads = new Map<string, Promise<StoredMediaResult>>();
 
 async function uploadOne(media: PreparedMedia, metadata: Partial<MediaFile> | undefined, session: string) {
-  const existing = await findStored(media.checksum, metadata, session);
+  if (!(await mayUploadFiles())) {
+    throw Object.assign(new Error('Cloud Sync is turned off'), { code: 'CLOUD_SYNC_OFF' });
+  }
   assertSession(session);
-  if (existing) return { file: existing, isDuplicate: true };
+  // Also for a file in the local library: only the server knows whether it still has it. It stores it once.
   const uploaded = await uploadMediaFiles(media);
   return persistMedia(uploaded, metadata, session);
 }

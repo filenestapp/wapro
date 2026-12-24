@@ -5,10 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/google/uuid"
 )
 
 // S3StorageService handles file uploads to S3-compatible storage
@@ -69,14 +66,6 @@ func NewS3StorageService(cfg S3Config) (*S3StorageService, error) {
 	}, nil
 }
 
-// UploadFileResponse represents the upload result
-type UploadFileResponse struct {
-	FileKey  string `json:"fileKey"`
-	FileName string `json:"fileName"`
-	FileURL  string `json:"fileUrl"`
-	FileSize int64  `json:"fileSize"`
-}
-
 // PresignedUpload describes a direct object upload request.
 type PresignedUpload struct {
 	URL       string            `json:"url"`
@@ -127,54 +116,6 @@ func (s *S3StorageService) ListObjectKeys(
 		}
 	}
 	return keys, nil
-}
-
-// UploadFile uploads a file to S3 storage
-func (s *S3StorageService) UploadFile(ctx context.Context, file *multipart.FileHeader, folder string) (*UploadFileResponse, error) {
-	// Open the uploaded file
-	src, err := file.Open()
-	if err != nil {
-		return nil, fmt.Errorf("failed to open file: %w", err)
-	}
-	defer src.Close()
-
-	// Generate unique file key without duplicating extension
-	fileName := filepath.Base(file.Filename)
-	if fileName == "." || fileName == "/" || fileName == "" {
-		fileName = "upload"
-	}
-	cleanFolder := strings.Trim(folder, "/")
-	if cleanFolder == "" {
-		cleanFolder = "uploads"
-	}
-	fileKey := fmt.Sprintf("%s/%s-%s", cleanFolder, uuid.NewString()[:8], fileName)
-
-	// Get file content type
-	contentType := file.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-
-	// Upload to S3
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:      aws.String(s.bucketName),
-		Key:         aws.String(fileKey),
-		Body:        src,
-		ContentType: aws.String(contentType),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to upload file to S3: %w", err)
-	}
-
-	// Generate file URL
-	fileURL := s.GetFileURL(fileKey)
-
-	return &UploadFileResponse{
-		FileKey:  fileKey,
-		FileName: fileName,
-		FileURL:  fileURL,
-		FileSize: file.Size,
-	}, nil
 }
 
 // UploadFileStream uploads a file from a reader stream

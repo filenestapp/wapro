@@ -335,3 +335,55 @@ UPDATE users SET joined_at = COALESCE(created_at, CURRENT_TIMESTAMP(3)) WHERE jo
 
 To go back, run the older server, drop `seat_invitations` and the column `users.joined_at`, and delete the
 row of this file from `schema_migrations`. Open invitations are gone, and their links stop working.
+
+### Storage of uploaded files
+
+`20261224_001_file_upload_storage_mysql.sql` adds `stored_at`, `released_at` and `deleting_at` to `file_uploads`,
+stores the same content once per workspace instead of once per user, creates `file_upload_users`, and adds
+`removed_at` and an index to `cloud_media`. It can be run again: each step looks for itself whether it is still needed.
+
+Run it before the first start of the server that enforces the storage of a plan. Without the columns that server
+answers `500` to every upload, to every deletion in the media library and to the subscription request. Run it on
+databases that AutoMigrate created too: they have the columns, but not the unique key and the indexes, so the same
+content could be stored and counted twice.
+
+The older server must not take uploads after it: it stores a file that a colleague has already, but cannot save its
+record. So stop the older server, run the migration and start the new one.
+
+The new server deletes only files whose last entry in the media library a user deletes after the migration. Older
+files without an entry stay too: the server adds an entry for each at its first start, if the last upload was more
+than 7 days ago. That includes files whose entry was deleted before the migration, so they show up again. Count
+them after the migration and before the new server starts, and let the owner decide whether that is wanted. The
+query changes nothing:
+
+```sql
+SELECT f.tenant_id, COUNT(*) AS files, SUM(f.file_size) AS bytes FROM file_uploads f
+WHERE NOT EXISTS (SELECT 1 FROM cloud_media m
+  WHERE m.tenant_id = f.tenant_id AND m.url = f.file_url AND m.is_deleted = false)
+GROUP BY f.tenant_id;
+```
+
+If several users of a workspace uploaded the same content, only the first record stays. The other files stay where
+they are and are not counted any more.
+
+To go back:
+
+1. Stop the new server.
+2. Put the old key back and drop the new keys and columns. If the old key does not fit, a user who moved to another
+   workspace has the same content in both. Delete one of the two records first:
+
+   ```sql
+   DELETE FROM file_uploads WHERE stored_at IS NULL OR deleting_at IS NOT NULL;
+   ALTER TABLE file_uploads
+     ADD UNIQUE KEY idx_file_uploads_unique_checksum_user (checksum, user_id),
+     DROP INDEX idx_file_uploads_tenant_checksum,
+     DROP INDEX idx_file_uploads_tenant_url,
+     DROP INDEX idx_file_uploads_released_at,
+     DROP COLUMN stored_at,
+     DROP COLUMN released_at,
+     DROP COLUMN deleting_at;
+   ALTER TABLE cloud_media DROP INDEX idx_cloud_media_tenant_url, DROP COLUMN removed_at;
+   DROP TABLE file_upload_users;
+   ```
+
+3. Delete the row of this file from `schema_migrations` and start the older server.

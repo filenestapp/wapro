@@ -5,6 +5,8 @@ import type { DbChatUpload, WAProDatabase } from '../../utils/database/schema';
 import { apiClient, APIError } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
+import { hasStorageRoom, remindStorageFull, rereadStorage, storageRoom, takeRefusedSize } from '../storageQuota';
+import { MAX_FILE_BYTES } from '../../config/uploadLimits';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
@@ -309,7 +311,7 @@ class ChatListSyncManager {
   /**
    * Fetches the noted media files, a few at a time, and uploads each message again with its link.
    * A file that cannot be fetched stays noted. The more often that happens, the longer it waits.
-   * The files of blocked contacts stay noted as they are.
+   * The files of blocked contacts, and files without room in the storage, stay noted as they are.
    */
   private async uploadPendingMedia(): Promise<void> {
     // During a run over all chats the text goes first. The run starts the media at its end.
@@ -325,17 +327,32 @@ class ChatListSyncManager {
       if (await due().count() === 0) return;
       if (!(await refreshBlockedContacts()) || !sameAccount()) return;
       const blocked = new Set((await contacts.toArray()).filter(contact => contact.contactInfo?.isContactBlocked).map(({ id }) => id));
+      const allowed = () => due().filter(({ chatId }) => !chatId || !blocked.has(chatId));
+      const withoutRoom = () => {
+        const room = storageRoom();
+        return allowed().filter(({ bytes }) => !hasStorageRoom(bytes, room)).count();
+      };
+      if (await withoutRoom() > 0) await rereadStorage();
       while (await this.canUploadMessages() && sameAccount()) {
-        const pending = await due().filter(({ chatId }) => !chatId || !blocked.has(chatId))
+        const room = storageRoom();
+        const pending = await allowed().filter(({ bytes }) => hasStorageRoom(bytes, room))
           .limit(MAX_MEDIA_UPLOADS).toArray();
-        if (pending.length === 0) return;
+        if (pending.length === 0) {
+          if (await withoutRoom() > 0) remindStorageFull();
+          return;
+        }
         const messages = await Promise.all(pending.map(({ messageId }) => this.fetchMediaMessage(messageId)));
-        const linked = messages.filter(message => message !== null);
+        const linked = messages.filter(message => message !== null && mediaLink(message)) as ChatMessage[];
         if (linked.length > 0 && !(await this.syncChatMessages(linked, sameAccount))) return;
         if (!sameAccount()) return;
         for (const [index, row] of pending.entries()) {
           const link = mediaLink(messages[index]);
-          await chatMedia.put(link ? { account, messageId: row.messageId, link } : withFailure(row, MAX_MEDIA_WAIT_HOURS));
+          const bytes = takeRefusedSize(row.messageId) || messages[index]?.filesize || row.bytes;
+          if (link) await chatMedia.put({ account, messageId: row.messageId, link });
+          // Without retryAt it is never due again.
+          else if (bytes && bytes > MAX_FILE_BYTES) await chatMedia.put({ account, messageId: row.messageId, bytes });
+          else if (!hasStorageRoom(bytes)) await chatMedia.put({ ...row, bytes });
+          else await chatMedia.put(withFailure({ ...row, bytes }, MAX_MEDIA_WAIT_HOURS));
         }
       }
     } catch (error) {
@@ -348,8 +365,10 @@ class ChatListSyncManager {
   /** The message with the link to its uploaded file as body, or null if that did not work. */
   private async fetchMediaMessage(messageId: string): Promise<ChatMessage | null> {
     try {
-      const message: ChatMessage | null = await whatsappService.request('GET_MESSAGE_WITH_MEDIA', { messageId, session: mediaSession() });
-      return message?.id === messageId && mediaLink(message) ? message : null;
+      const message: ChatMessage | null = await whatsappService.request('GET_MESSAGE_WITH_MEDIA', {
+        messageId, session: mediaSession(), maxBytes: Math.min(MAX_FILE_BYTES, storageRoom()),
+      });
+      return message?.id === messageId ? message : null;
     } catch (error) {
       debugLogger.warn('Failed to fetch chat media:', error);
       return null;

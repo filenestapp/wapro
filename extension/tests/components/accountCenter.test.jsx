@@ -163,6 +163,23 @@ describe('shared account center', () => {
     }
   });
 
+  it('shows the storage of the workspace beside the credits', () => {
+    panel();
+    const view = open();
+    expect(screen.queryByText('Cloud storage')).toBeNull(); // the use is not known yet
+    const plan = { ...trial, storageLimitMb: 2048, features: { cloud_media: true } };
+    event('billing:subscription-updated', { ...plan, storageUsedBytes: 0 });
+    expect(view.getByText('0 KB / 2 GB')).toBeVisible();
+    event('billing:subscription-updated', { ...plan, storageUsedBytes: 1.5 * 1024 ** 3 });
+    expect(screen.getAllByText('1.5 GB / 2 GB')).toHaveLength(2); // the sidebar and the account
+    // After the plan ended the files are still there. Without files a plan without storage shows nothing.
+    const free = { ...trial, storageLimitMb: 100, features: { cloud_media: false } };
+    event('billing:subscription-updated', { ...free, storageUsedBytes: 1.5 * 1024 ** 3 });
+    expect(view.getByText('1.5 GB / 100 MB')).toBeVisible();
+    event('billing:subscription-updated', { ...free, storageUsedBytes: 0 });
+    expect(screen.queryByText('Cloud storage')).toBeNull();
+  });
+
   it('clears guest and switched sessions, ignoring old replies and unscoped credit values', async () => {
     session = null;
     cacheSubscriptionSnapshot(trial);

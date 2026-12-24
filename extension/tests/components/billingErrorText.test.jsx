@@ -145,6 +145,18 @@ describe('UpgradeModal checkout and billing portal errors', () => {
     expectNoApiToast(/Stripe secret backend detail/i);
   });
 
+  it('explains a full storage with its numbers and no toast', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(402, {
+      code: 'STORAGE_LIMIT_REACHED', message: 'server text', usedBytes: 2047.5 * 1024 ** 2, limitBytes: 2 * 1024 ** 3,
+    })));
+    renderBillingUi();
+    await act(() => apiClient.request('/upload', { method: 'POST', body: new FormData() }).catch(() => {}));
+    const dialog = await screen.findByRole('dialog', { name: 'Cloud storage is full' });
+    expect(dialog).toHaveTextContent('uses 2 GB of 2 GB');
+    expect(within(dialog).getByRole('button', { name: 'Upgrade to Business' })).toBeEnabled();
+    expectNoApiToast('server text');
+  });
+
   it('shows only localized checkout text and no toast when the checkout URL is refused', async () => {
     vi.stubGlobal(
       'fetch',

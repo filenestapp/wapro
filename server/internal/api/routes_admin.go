@@ -49,7 +49,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		whatsAppUserPhones = deps.Config.Messaging.DefaultSenderPhones
 	}
 	adminWhatsAppMessage := admin.NewWhatsAppMessageHandler(deps.Translator, deps.AdminContactService, deps.WhatsAppMessageTasks, whatsAppUserPhones)
-	adminBilling := admin.NewAdminBillingHandler(deps.AuthService, deps.BillingService, deps.Translator)
+	adminBilling := admin.NewAdminBillingHandler(deps.AuthService, deps.BillingService, deps.FileUploadService, deps.Translator)
 
 	adminGroup := router.Group("/admin")
 	{

@@ -17,13 +17,15 @@ import { todoService } from './todoService';
 import { contactService } from './contactService';
 import { apiClient, APIError } from './apiClient';
 import { websocketService } from './websocketService';
-import { MediaFile, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
+import { MediaFile, mayUploadFiles, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 import knowledgeTranslationService from './knowledgeTranslationService';
 import { hybridDataProvider } from './dataProvider';
 import { workflowService } from './workflowService';
-import { calculateChecksumFromArrayBuffer, calculateFileChecksum, convertArrayToMapFormat, convertContactIdToKey, getImageDimensions } from '../utils/common';
+import { calculateFileChecksum, convertArrayToMapFormat, convertContactIdToKey, getImageDimensions } from '../utils/common';
 import { authService } from './authService';
+import { assertUploadable, noteStorageRefusal } from './storageQuota';
+import { STORAGE_CHANGED_EVENT } from '../config/uploadLimits';
 import { showMessageAccess } from './messageAccess';
 import { dbUtils } from '../utils/database';
 import { pluginService } from './pluginService';
@@ -1708,6 +1710,7 @@ class WhatsAppService {
       return;
     }
 
+    let chatFile: { messageId?: string; bytes?: number } = {};
     try {
       let { endpoint, method = 'GET', body, headers } = payload;
 
@@ -1727,27 +1730,14 @@ class WhatsAppService {
       if (endpoint === '/upload' && body instanceof FormData) {
         const file = body.get('file');
         if (file instanceof File) {
+          chatFile = { messageId: metadata.messageId, bytes: file.size };
           const checksum = await calculateFileChecksum(file);
-          if (checksum) {
-            const existing = await mediaService.findByChecksum(checksum);
-            if (existing) {
-              const responsePayload = {
-                code: 0,
-                data: {
-                  fileKey: `uploads/${existing.name}`,
-                  fileName: existing.name,
-                  fileUrl: existing.url,
-                  fileSize: existing.size,
-                  checksum: existing.checksum || checksum
-                }
-              };
-              this.sendToContent('API_RESPONSE', responsePayload, requestId);
-              return;
-            }
-            uploadChecksum = checksum;
-            body.set('checksum', checksum);
-          }
+          uploadChecksum = checksum || undefined;
+          // The server may still have the file of an entry. Then it takes no more room.
+          const known = await mediaService.findByChecksum(checksum);
+          assertUploadable(file.size, Boolean(known));
         }
+        if (!(await mayUploadFiles())) throw new APIError('Cloud Sync is turned off', 403, 'CLOUD_SYNC_OFF', undefined, false);
         assertSession();
       }
 
@@ -1758,35 +1748,35 @@ class WhatsAppService {
         throw new APIError('', 401, 'SIGN_IN_REQUIRED', undefined, false);
       }
       const response = await apiClient.request(endpoint, {
-        ...(translation ? { suppressErrorToast: true } : {}),
+        // The files of chats are uploaded in the background, so a refusal must not open a dialog each time.
+        ...(translation || endpoint === '/upload' ? { suppressErrorToast: true } : {}),
         method: method as any,
         body,
         headers,
       });
 
       if (endpoint === '/upload') {
+        window.dispatchEvent(new Event(STORAGE_CHANGED_EVENT));
         const uploadReponse = response as UploadResponse;
         const fileUrl = uploadReponse.data.fileUrl;
         const fileName = uploadReponse.data.fileName || uploadReponse.data.fileKey || 'media-file';
         try {
-          const res = await fetch(fileUrl);
-          const blob = await res.blob();
-          const mimeType = blob.type || 'application/octet-stream';
-          const checksum = uploadChecksum || await calculateChecksumFromArrayBuffer(await blob.arrayBuffer());
+          const file = body.get('file') as File;
+          const mimeType = file.type || 'application/octet-stream';
           const mediaType = mediaService.getMediaType(mimeType);
           let dimensions = {
             'width': 0,
             'height': 0,
           }
           if (mediaType === 'image') {
-            dimensions = await getImageDimensions(body.get('file') as File);
+            dimensions = await getImageDimensions(file);
           }
           const fileData = {
             id: authService.generateUniqueId('media'),
             name: fileName,
             originalName: fileName,
             type: mediaType,
-            size: uploadReponse.data.fileSize || blob.size,
+            size: uploadReponse.data.fileSize || file.size,
             url: fileUrl,
             localPath: '',
             mimeType,
@@ -1802,7 +1792,7 @@ class WhatsAppService {
             updatedAt: new Date(Date.now()),
             thumbnailUrl: '',
             version: 1,
-            checksum,
+            checksum: uploadChecksum,
           } as MediaFile;
           assertSession();
           await storeMediaInLibrary(fileData);
@@ -1814,6 +1804,7 @@ class WhatsAppService {
       // Send successful response back to content script
       this.sendToContent('API_RESPONSE', response, requestId);
     } catch (error: any) {
+      if (payload?.endpoint === '/upload') noteStorageRefusal(error, chatFile.messageId, chatFile.bytes);
       if (payload?.endpoint === '/user/ai/translator' && error instanceof APIError &&
           this.promptForTranslation(error, requestId)) return;
       if (error instanceof APIError) {

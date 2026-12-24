@@ -59,7 +59,8 @@ import { hybridDataProvider } from '../../src/services/dataProvider';
 import { contactService } from '../../src/services/contactService';
 import messageStatsService from '../../src/services/messageStatsService';
 import { APIError } from '../../src/services/apiClient';
-import { billingService } from '../../src/services/billingService';
+import { noteStorageRefusal } from '../../src/services/storageQuota';
+import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { db } from '../../src/utils/database';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 
@@ -994,6 +995,150 @@ describe('media files', () => {
     await isIdle();
     expect(await pending()).toEqual([]);
     expect(bodies()[2]).toEqual(['https://files/a@c.us#1']);
+  });
+
+  describe('and the storage of the workspace', () => {
+    const MB = 1024 * 1024;
+    const store = (usedMb: number) =>
+      cacheSubscriptionSnapshot({ tenantId: 1, storageUsedBytes: usedMb * MB, storageLimitMb: 100 } as any);
+    const reminded = vi.fn();
+    // The content script only returns the size of a file over maxBytes.
+    const fetchFile = (sizes: Record<string, number>) => {
+      const asked: string[] = [];
+      photos(id => { throw new Error(id); });
+      const readHistory = mocks.waRequest.getMockImplementation()!;
+      mocks.waRequest.mockImplementation(async (type: string, payload: any) => {
+        if (type !== 'GET_MESSAGE_WITH_MEDIA') return readHistory(type, payload);
+        asked.push(payload.messageId);
+        const filesize = sizes[payload.messageId] * MB;
+        return filesize > payload.maxBytes ? { id: payload.messageId, filesize } : { ...photo(payload.messageId), filesize };
+      });
+      return () => asked.splice(0).sort();
+    };
+    const run = async () => {
+      await chatListSyncManager.syncAll();
+      await isIdle();
+    };
+    beforeEach(() => {
+      localStorage.clear();
+      reminded.mockClear();
+      window.addEventListener('billing:paywall-required', reminded);
+    });
+    afterEach(() => {
+      window.removeEventListener('billing:paywall-required', reminded);
+      localStorage.clear();
+    });
+
+    it('a file over 20 MB is never asked for again', async () => {
+      addChat('a@c.us', 2);
+      const asked = fetchFile({ 'a@c.us#1': 21, 'a@c.us#2': 20 });
+      await run();
+      expect(asked()).toEqual(['a@c.us#1', 'a@c.us#2']);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 400 * 24 * 3_600_000);
+      await chatListSyncManager.performSync();
+      await isIdle();
+      now.mockRestore();
+      expect(asked()).toEqual([]);
+      expect(reminded).not.toHaveBeenCalled();
+    });
+
+    it('files without room wait, uncounted, and follow as soon as there is room', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = 1_900_000_000_000;
+      now.mockImplementation(() => time);
+      const readPlan = vi.mocked(billingService.getSubscription);
+      addChat('a@c.us', 3);
+      store(95);
+      const asked = fetchFile({ 'a@c.us#1': 6, 'a@c.us#2': 1, 'a@c.us#3': 7 });
+      await run();
+      expect(asked()).toHaveLength(3);
+      expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 0 }, { messageId: 'a@c.us#3', failures: 0 }]);
+      expect(bodies()[0]).toEqual(['hi', 'hi', 'hi']); // the text is not held back
+      expect(reminded).toHaveBeenCalledTimes(1);
+
+      // Runs ask for the plan from time to time, not for the files.
+      await run();
+      await run();
+      expect(asked()).toEqual([]);
+      expect(readPlan).toHaveBeenCalledTimes(1);
+      expect(reminded).toHaveBeenCalledTimes(1);
+
+      time += 10 * 60_000;
+      readPlan.mockImplementation(async () => { store(50); return null; });
+      await run();
+      expect(asked()).toEqual(['a@c.us#1', 'a@c.us#3']);
+      expect(await pending()).toEqual([]);
+      now.mockRestore();
+    });
+
+    it('the size of a file that WhatsApp does not know is learned from the refusal', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = 1_900_050_000_000;
+      now.mockImplementation(() => time);
+      addChat('a@c.us', 2);
+      store(50);
+      const sizes: Record<string, number> = { 'a@c.us#1': 21, 'a@c.us#2': 19 };
+      const asked: string[] = [];
+      photos((id => {
+        asked.push(id);
+        noteStorageRefusal(id === 'a@c.us#1'
+          ? new APIError('large', 413, 'FILE_TOO_LARGE', {}, false)
+          : new APIError('full', 402, 'STORAGE_LIMIT_REACHED', { usedBytes: 50 * MB, limitBytes: 60 * MB }, false), id, sizes[id] * MB);
+        return { id };
+      }) as any);
+      await run();
+      expect(asked.splice(0).sort()).toEqual(['a@c.us#1', 'a@c.us#2']);
+
+      // More room than now, but not enough. Later there is enough, and only the smaller one follows.
+      const readPlan = vi.mocked(billingService.getSubscription);
+      time += 20 * 60_000;
+      readPlan.mockImplementation(async () => { store(85); return null; });
+      await run();
+      expect(asked).toEqual([]);
+      time += 20 * 60_000;
+      readPlan.mockImplementation(async () => { store(10); return null; });
+      photos((id => { asked.push(id); return photo(id); }) as any);
+      await run();
+      expect(asked).toEqual(['a@c.us#2']);
+      time += 400 * 24 * 3_600_000;
+      await run();
+      expect(asked).toEqual(['a@c.us#2']);
+      now.mockRestore();
+    });
+
+    it('a file of unknown size that is refused waits uncounted for more room', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = 1_900_100_000_000;
+      now.mockImplementation(() => time);
+      addChat('a@c.us', 1);
+      store(95);
+      const fetched = vi.fn(() => {
+        noteStorageRefusal(new APIError('full', 402, 'STORAGE_LIMIT_REACHED', { usedBytes: 95 * MB, limitBytes: 100 * MB }, false), 'a@c.us#1', 6 * MB);
+        return { id: 'a@c.us#1', filesize: 0 };
+      });
+      photos(fetched as any);
+      await run();
+      await run();
+      expect(fetched).toHaveBeenCalledTimes(1);
+      expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 0 }]);
+
+      time += 10 * 60_000;
+      vi.mocked(billingService.getSubscription).mockImplementation(async () => { store(50); return null; });
+      photos(photo);
+      await run();
+      expect(await pending()).toEqual([]);
+      now.mockRestore();
+    });
+
+    it('nothing is fetched while it is full', async () => {
+      addChat('a@c.us', 2);
+      store(101); // after a change to a smaller plan
+      const asked = fetchFile({ 'a@c.us#1': 1, 'a@c.us#2': 1 });
+      await run();
+      expect(asked()).toEqual([]);
+      expect(await pending()).toHaveLength(2);
+      expect(reminded).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('of a live message without its file follow with the next run', async () => {

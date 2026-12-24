@@ -13,6 +13,8 @@ export interface SyncModule {
   storageKey: string;
   useDbUtils?: boolean; // Use dbUtils instead of db.settings
   syncInterval?:number;
+  /** Where the next pull goes on, in the time of the server. */
+  cursorKey?: string;
 }
 
 /**
@@ -77,7 +79,8 @@ export const SYNC_MODULES: SyncModule[] = [
   {
     key: 'media',
     name: 'Media',
-    storageKey: 'cloudMediaLastSync'
+    storageKey: 'cloudMediaLastSync',
+    cursorKey: 'cloudMediaPullCursor'
   },
   {
     key: 'mediaTags',
@@ -159,6 +162,7 @@ export async function resetModuleSyncTime(module: SyncModule): Promise<void> {
     } else {
       await db.settings.delete(module.storageKey);
     }
+    if (module.cursorKey) await db.settings.delete(module.cursorKey);
     debugLogger.log(`Reset sync time for ${module.name}`);
   } catch (error) {
     debugLogger.error(`Failed to reset sync time for ${module.name}:`, error);
