@@ -1,41 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { App, Avatar, Button, Descriptions, Form, Input, Modal, Select, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import {
-  Button,
-  Tag,
-  Modal,
-  Descriptions,
-  Form,
-  message,
-  Space,
-  Input,
-  Select,
-  Tooltip,
-  Popconfirm,
-  Pagination,
-  Avatar,
-} from 'antd';
-import {
-  EditOutlined,
-  EyeOutlined,
-  DeleteOutlined,
-  PlusOutlined,
-  UserOutlined,
-  SearchOutlined,
-  ReloadOutlined,
-  MessageOutlined,
   FileImageOutlined,
   FileOutlined,
   LinkOutlined,
+  PlusOutlined,
+  SearchOutlined,
   SoundOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import apiService from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
-import StatusBadge from '../components/portal/StatusBadge';
 import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
+import StatusBadge from '../components/portal/StatusBadge';
+import TenantSelect from '../components/portal/TenantSelect';
+import { localeName, localeOptions } from '../config/locales';
 import {
   type MessageBodyKind,
   getRenderableBodyUrl,
@@ -48,7 +36,6 @@ import {
   resolveMessageBodyKind,
 } from '../utils/messageBody';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 interface Contact {
@@ -73,232 +60,148 @@ interface Contact {
   server?: string; // Contact server type
 }
 
+interface ContactFormValues {
+  tenantId?: string;
+  externalId?: string;
+  displayName: string;
+  phoneNumber: string;
+  email?: string;
+  tags?: string;
+  locale?: string;
+  notes?: string;
+  isActive?: boolean;
+}
+
+const splitTags = (tags?: string) => (tags || '').split(',').map(tag => tag.trim()).filter(Boolean);
+const nameOf = (contact: Contact) => contact.displayName || contact.phoneNumber || contact.externalId;
+
 const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
   const navigate = useNavigate();
+  const { message } = App.useApp();
+  const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
+  const t = useT();
+  const format = useFormat();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [viewModalVisible, setViewModalVisible] = useState(false);
-  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
+  // null: closed, 'new': create, otherwise the contact being edited.
+  const [editing, setEditing] = useState<Contact | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState<Contact | null>(null);
+  const [form] = Form.useForm<ContactFormValues>();
   const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
-  const [tenantFilter, setTenantFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [tenantFilter, setTenantFilter] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
   const [resolvedBodyKinds, setResolvedBodyKinds] = useState<Record<string, MessageBodyKind>>({});
+  const latestLoad = useRef(0);
+
+  // A new filter starts again at page 1, also when the filter comes from the page around.
+  const filterKey = `${search}|${tenantFilter ?? ''}|${filterUserId ?? ''}`;
+  const [pagedFilter, setPagedFilter] = useState(filterKey);
+  if (pagedFilter !== filterKey) {
+    setPagedFilter(filterKey);
+    setPage(1);
+  }
+
+  const loadContacts = useCallback(async () => {
+    const current = ++latestLoad.current;
+    setLoading(true);
+    try {
+      const response = await apiService.getContacts(
+        page,
+        pageSize,
+        tenantFilter || undefined,
+        search || undefined,
+        filterUserId || undefined,
+      );
+      if (current !== latestLoad.current) return;
+      setContacts(response.data);
+      setTotal(response.pagination.total);
+    } catch (error) {
+      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('contacts.loadFailed'));
+    } finally {
+      if (current === latestLoad.current) setLoading(false);
+    }
+  }, [filterUserId, message, page, pageSize, search, t, tenantFilter]);
 
   useEffect(() => {
     loadContacts();
-  }, [page, pageSize, debouncedSearchTerm, tenantFilter, filterUserId]);
+    return () => { latestLoad.current += 1; };
+  }, [loadContacts]);
+
+  // After a save or delete, read the page that is open then.
+  const reloadContacts = useRef(loadContacts);
+  reloadContacts.current = loadContacts;
 
   useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      setPage(1);
-      setDebouncedSearchTerm(searchTerm.trim());
-    }, 350);
-
+    const timeoutId = window.setTimeout(() => setSearch(searchTerm.trim()), 350);
     return () => window.clearTimeout(timeoutId);
   }, [searchTerm]);
 
-  const loadContacts = async (searchOverride?: string, pageOverride?: number) => {
-    try {
-      setLoading(true);
-      const effectiveSearch = searchOverride ?? debouncedSearchTerm;
-      const response = await apiService.getContacts(
-        pageOverride ?? page,
-        pageSize,
-        tenantFilter || undefined,
-        effectiveSearch || undefined,
-        filterUserId || undefined
-      );
+  const openEditor = (contact: Contact | 'new') => {
+    form.resetFields();
+    if (contact !== 'new') {
+      form.setFieldsValue({
+        displayName: contact.displayName,
+        phoneNumber: contact.phoneNumber,
+        email: contact.email,
+        tags: contact.tags,
+        locale: contact.locale,
+        notes: contact.notes,
+        isActive: contact.isActive,
+      });
+    }
+    setEditing(contact);
+  };
 
-      setContacts(response.data);
-      setTotal(response.pagination.total);
-    } catch (error: any) {
-      console.error('❌ Failed to load contacts:', error);
-      message.error(error.message || 'Failed to load contacts');
+  const handleSave = async (values: ContactFormValues) => {
+    if (!editing || saving) return;
+    setSaving(true);
+    const data = {
+      displayName: values.displayName,
+      phoneNumber: values.phoneNumber,
+      email: values.email || '',
+      tags: values.tags || '',
+      locale: values.locale || 'en',
+      notes: values.notes || '',
+      isActive: values.isActive !== false,
+    };
+    try {
+      if (editing === 'new') {
+        await apiService.createContact({
+          ...data,
+          tenantId: isSuperAdmin ? Number(values.tenantId) : tenantScopeId,
+          externalId: values.externalId,
+        });
+      } else {
+        await apiService.updateContact(String(editing.id), data);
+      }
+      message.success(t('common.saved'));
+      setEditing(null);
+      reloadContacts.current();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const handleCreateContact = async (values: any) => {
+  const handleDelete = async (contact: Contact) => {
     try {
-      await apiService.createContact({
-        ...values,
-        tenantId: values.tenantId || 1,
-        externalId: values.externalId,
-        displayName: values.displayName,
-        phoneNumber: values.phoneNumber,
-        email: values.email || '',
-        tags: values.tags || '',
-        locale: values.locale || 'en',
-        notes: values.notes || '',
-        isActive: values.isActive !== false,
-      });
-      message.success('Contact created successfully');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadContacts();
-    } catch (error: any) {
-      console.error('❌ Failed to create contact:', error);
-      message.error(error.message || 'Failed to create contact');
+      await apiService.deleteContact(String(contact.id));
+      message.success(t('common.deleted'));
+      if (contacts.length === 1 && page > 1) setPage(page - 1);
+      else reloadContacts.current();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
-  const handleUpdateContact = async (values: any) => {
-    if (!selectedContact) return;
-
-    try {
-      await apiService.updateContact(selectedContact.id.toString(), {
-        displayName: values.displayName,
-        phoneNumber: values.phoneNumber,
-        email: values.email || '',
-        tags: values.tags || '',
-        locale: values.locale || 'en',
-        notes: values.notes || '',
-        isActive: values.isActive,
-      });
-      message.success('Contact updated successfully');
-      setEditModalVisible(false);
-      setSelectedContact(null);
-      editForm.resetFields();
-      loadContacts();
-    } catch (error: any) {
-      console.error('❌ Failed to update contact:', error);
-      message.error(error.message || 'Failed to update contact');
-    }
-  };
-
-  const handleDeleteContact = async (id: number) => {
-    try {
-      await apiService.deleteContact(id.toString());
-      message.success('Contact deleted successfully');
-      loadContacts();
-    } catch (error: any) {
-      console.error('❌ Failed to delete contact:', error);
-      message.error(error.message || 'Failed to delete contact');
-    }
-  };
-
-  const handleSearch = () => {
-    const trimmedSearch = searchTerm.trim();
-    setPage(1);
-    setDebouncedSearchTerm(trimmedSearch);
-    loadContacts(trimmedSearch, 1);
-  };
-
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchTerm(e.target.value);
-  };
-
-  const handleRefresh = () => {
-    loadContacts();
-  };
-
-  const handleViewChat = (contact: Contact) => {
-    const params = new URLSearchParams({
-      contactName: contact.displayName || contact.externalId,
-      contactId: String(contact.id),
-    });
-    const chatUrl = `/chat/${contact.userId}/${contact.externalId}?${params.toString()}`;
-    navigate(chatUrl);
-  };
-
-  const renderLastMessageBody = (body?: string | null) => {
-    const value = normalizeMessageBody(body);
-    const kind = resolvedBodyKinds[value] || getMessageBodyKind(value);
-
-    if (kind === 'image') {
-      const src = getImageSourceFromBody(value) || getRenderableBodyUrl(value);
-      return (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <img
-            src={src}
-            alt="Last message image"
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
-              objectFit: 'cover',
-              border: '1px solid var(--portal-border)',
-              background: 'var(--portal-canvas-soft)',
-            }}
-            loading="lazy"
-          />
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--portal-text-muted)' }}>
-            <FileImageOutlined />
-            Image
-          </span>
-        </div>
-      );
-    }
-
-    if (kind === 'url') {
-      return (
-        <a
-          href={getRenderableBodyUrl(value) || value}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(event) => event.stopPropagation()}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            maxWidth: 260,
-            color: 'var(--portal-primary)',
-            textDecoration: 'none',
-            wordBreak: 'break-all',
-          }}
-          title={value}
-        >
-          <LinkOutlined style={{ flexShrink: 0 }} />
-          <span>{getUrlDisplayLabel(value)}</span>
-        </a>
-      );
-    }
-
-    if (kind === 'video' || kind === 'audio' || kind === 'document') {
-      const icon = kind === 'video'
-        ? <VideoCameraOutlined />
-        : kind === 'audio'
-          ? <SoundOutlined />
-          : <FileOutlined />;
-      const label = kind === 'document' ? getUrlFileName(value) : getUrlDisplayLabel(value);
-      const typeLabel = kind === 'video' ? 'Video' : kind === 'audio' ? 'Audio' : 'Document';
-
-      return (
-        <a
-          href={getRenderableBodyUrl(value) || value}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(event) => event.stopPropagation()}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            maxWidth: 280,
-            color: 'var(--portal-text)',
-            textDecoration: 'none',
-          }}
-          title={value}
-        >
-          <span style={{ color: 'var(--portal-text-muted)', flexShrink: 0 }}>{icon}</span>
-          <span style={{ minWidth: 0 }}>
-            <span style={{ display: 'block', fontWeight: 600 }}>{typeLabel}</span>
-            <span style={{ display: 'block', color: 'var(--portal-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {label}
-            </span>
-          </span>
-        </a>
-      );
-    }
-
-    return <span>{getTextPreview(value, 120)}</span>;
+  const openChat = (contact: Contact) => {
+    const params = new URLSearchParams({ contactName: nameOf(contact), contactId: String(contact.id) });
+    navigate(`/chat/${contact.userId}/${contact.externalId}?${params.toString()}`);
   };
 
   useEffect(() => {
@@ -323,471 +226,221 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
     return () => controller.abort();
   }, [contacts, resolvedBodyKinds]);
 
-  const openEditModal = (contact: Contact) => {
-    setSelectedContact(contact);
-    editForm.setFieldsValue({
-      displayName: contact.displayName,
-      phoneNumber: contact.phoneNumber,
-      email: contact.email,
-      tags: contact.tags,
-      locale: contact.locale,
-      notes: contact.notes,
-      isActive: contact.isActive,
-    });
-    setEditModalVisible(true);
+  const renderLastMessage = (contact: Contact) => {
+    const value = normalizeMessageBody(contact.lastMessage);
+    if (!value) return <span className="portal-record__meta">{t('contacts.noMessages')}</span>;
+    const kind = resolvedBodyKinds[value] || getMessageBodyKind(value);
+    const time = contact.lastMessageTime && (
+      <span className="portal-record__meta">{format.dateTime(contact.lastMessageTime)}</span>
+    );
+
+    if (kind === 'image') {
+      return (
+        <div className="portal-record">
+          <img
+            className="portal-record__media"
+            src={getImageSourceFromBody(value) || getRenderableBodyUrl(value)}
+            alt=""
+            loading="lazy"
+          />
+          <span className="portal-record__text">
+            <span><FileImageOutlined /> {t('contacts.kind.image')}</span>
+            {time}
+          </span>
+        </div>
+      );
+    }
+
+    if (kind === 'url' || kind === 'video' || kind === 'audio' || kind === 'document') {
+      const icon = { url: <LinkOutlined />, video: <VideoCameraOutlined />, audio: <SoundOutlined />, document: <FileOutlined /> }[kind];
+      const label = kind === 'document' ? getUrlFileName(value) : getUrlDisplayLabel(value);
+      return (
+        <span className="portal-record__text">
+          <a className="portal-clamp" href={getRenderableBodyUrl(value) || value} target="_blank" rel="noreferrer" title={value}>
+            {icon} {kind === 'url' ? label : `${t(`contacts.kind.${kind}`)} · ${label}`}
+          </a>
+          {time}
+        </span>
+      );
+    }
+
+    return (
+      <span className="portal-record__text">
+        <span className="portal-clamp">{getTextPreview(value, 120)}</span>
+        {time}
+      </span>
+    );
   };
 
-  const openViewModal = (contact: Contact) => {
-    setSelectedContact(contact);
-    setViewModalVisible(true);
-  };
-
-  const renderContactStatus = (contact: Contact) => (
-    <StatusBadge label={contact.isActive ? 'Active' : 'Inactive'} tone={contact.isActive ? 'success' : 'danger'} />
-  );
-
-  const renderContactAvatar = (contact: Contact, size = 40) => (
-    <Avatar
-      size={size}
-      src={contact.avatar || undefined}
-      icon={<UserOutlined />}
-      style={{ backgroundColor: contact.avatar ? undefined : 'var(--portal-primary)' }}
+  const renderStatus = (contact: Contact) => (
+    <StatusBadge
+      label={t(contact.isActive ? 'common.active' : 'common.inactive')}
+      tone={contact.isActive ? 'success' : 'default'}
     />
   );
 
-  const renderContactActions = (record: Contact) => (
-    <Space>
-      {/* 只有有聊天记录的contact才显示View Chat按钮 */}
-      {record.hasChat && (
-        <Tooltip title="View Chat">
-          <Button
-            type="text"
-            icon={<MessageOutlined />}
-            onClick={() => handleViewChat(record)}
-            style={{ color: 'var(--portal-primary)' }}
-          />
-        </Tooltip>
-      )}
-      <Tooltip title="View Details">
-        <Button
-          type="text"
-          icon={<EyeOutlined />}
-          onClick={() => openViewModal(record)}
-        />
-      </Tooltip>
-      <Tooltip title="Edit Contact">
-        <Button
-          type="text"
-          icon={<EditOutlined />}
-          onClick={() => openEditModal(record)}
-        />
-      </Tooltip>
-      <Popconfirm
-        title="Are you sure you want to delete this contact?"
-        onConfirm={() => handleDeleteContact(record.id)}
-        okText="Yes"
-        cancelText="No"
-      >
-        <Tooltip title="Delete Contact">
-          <Button
-            type="text"
-            icon={<DeleteOutlined />}
-            danger
-          />
-        </Tooltip>
-      </Popconfirm>
-    </Space>
+  const renderTags = (contact: Contact) => splitTags(contact.tags).map(tag => <Tag key={tag}>{tag}</Tag>);
+
+  const renderContact = (contact: Contact) => (
+    <div className="portal-record">
+      <Avatar size={36} src={contact.avatar || undefined} className="portal-record__avatar">
+        {nameOf(contact).slice(0, 1).toUpperCase()}
+      </Avatar>
+      <span className="portal-record__text">
+        <button type="button" className="portal-record__title" onClick={() => setViewing(contact)}>{nameOf(contact)}</button>
+        <span className="portal-record__meta">{contact.phoneNumber || contact.externalId}</span>
+      </span>
+    </div>
   );
 
-  const columns = [
-    {
-      title: 'Contact',
-      key: 'contact',
-      render: (record: Contact) => (
-        <Space>
-          {renderContactAvatar(record)}
-          <div>
-            <div style={{ fontWeight: 'bold' }}>{record.displayName || record.externalId}</div>
-            <div style={{ fontSize: '12px', color: '#666' }}>
-              📱 {record.phoneNumber || record.externalId}
-            </div>
-          </div>
-        </Space>
-      ),
-    },
-    {
-      title: 'Contact Info',
-      key: 'contactInfo',
-      render: (record: Contact) => (
-        <div>
-          <div><strong>Email:</strong> {record.email || 'N/A'}</div>
-          <div><strong>External ID:</strong> {record.externalId}</div>
-          <div><strong>Tenant:</strong> {record.tenantId}</div>
-          <div style={{ marginTop: '4px' }}>
-            <strong>Chat History:</strong>{' '}
-            {record.hasChat ? (
-              <Tag color="green" style={{ fontSize: 12 }}>
-                <MessageOutlined style={{ marginRight: '4px' }} />
-                Available
-              </Tag>
-            ) : (
-              <Tag color="default" style={{ fontSize: 12 }}>
-                No History
-              </Tag>
-            )}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: 'Last Message',
-      key: 'lastMessage',
-      render: (record: Contact) => (
-        <div>
-          {record.lastMessage ? (
-            <>
-              <div style={{ fontSize: '12px', color: 'var(--portal-text)' }}>
-                {renderLastMessageBody(record.lastMessage)}
-              </div>
-              {record.lastMessageTime && (
-                <div style={{ fontSize: '10px', color: 'var(--portal-text-muted)', marginTop: '4px' }}>
-                  🕐 {new Date(record.lastMessageTime).toLocaleString()}
-                </div>
-              )}
-            </>
-          ) : (
-            <div style={{ color: '#999', fontStyle: 'italic' }}>No messages</div>
-          )}
-        </div>
-      ),
-    },
-    {
-      title: 'Tags',
-      dataIndex: 'tags',
-      key: 'tags',
-      render: (tags: string) => (
-        <div>
-          {tags ? tags.split(',').filter(tag => tag.trim()).map(tag => (
-            <Tag key={tag.trim()}>{tag.trim()}</Tag>
-          )) : '-'}
-        </div>
-      ),
-    },
-    {
-      title: 'Status',
-      key: 'status',
-      render: (record: Contact) => (
-        <div>
-          {renderContactStatus(record)}
-          <div style={{ marginTop: '4px' }}>
-            <Tag color={record.locale === 'en' ? 'purple' : 'green'} style={{ fontSize: '10px' }}>
-              {record.locale?.toUpperCase() || 'N/A'}
-            </Tag>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right' as const,
-      width: 165,
-      render: renderContactActions,
-    },
+  const renderActions = (contact: Contact) => (
+    <RowActions
+      name={nameOf(contact)}
+      actions={[
+        contact.hasChat && { key: 'chat', label: t('contacts.openChat'), onClick: () => openChat(contact) },
+        !contact.hasChat && { key: 'view', label: t('common.details'), onClick: () => setViewing(contact) },
+        contact.hasChat && { key: 'view-more', label: t('common.details'), onClick: () => setViewing(contact) },
+        hasPermission('contacts:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(contact) },
+        hasPermission('contacts:delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('contacts.delete.title', { name: nameOf(contact) }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(contact),
+        },
+      ]}
+    />
+  );
+
+  const columns: ColumnsType<Contact> = [
+    { title: t('contacts.contact'), key: 'contact', render: (_, record) => renderContact(record) },
+    { title: t('contacts.lastMessage'), key: 'lastMessage', render: (_, record) => renderLastMessage(record) },
+    { title: t('nav.user-customTags'), key: 'tags', render: (_, record) => renderTags(record) },
+    { title: t('common.status'), key: 'status', render: (_, record) => renderStatus(record) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 140, render: (_, record) => renderActions(record) },
   ];
-
-  const filterControls = (
-    <Space wrap>
-      <Input
-        placeholder="Search contacts (by name, phone, email, user...)"
-        value={searchTerm}
-        onChange={handleSearchChange}
-        onPressEnter={handleSearch}
-        suffix={<Button type="text" icon={<SearchOutlined />} onClick={handleSearch} />}
-        allowClear
-        style={{ width: 320 }}
-      />
-      <Input
-        placeholder="Tenant ID"
-        value={tenantFilter}
-        onChange={(e) => setTenantFilter(e.target.value)}
-        style={{ width: 160 }}
-      />
-      <Select
-        value={pageSize}
-        onChange={(value) => setPageSize(value)}
-        style={{ width: 140 }}
-      >
-        <Option value={10}>10 per page</Option>
-        <Option value={20}>20 per page</Option>
-        <Option value={50}>50 per page</Option>
-      </Select>
-    </Space>
-  );
-
-  const toolbarActions = (
-    <>
-      <Button icon={<ReloadOutlined />} onClick={handleRefresh}>
-        Refresh
-      </Button>
-      <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalVisible(true)}>
-        Create Contact
-      </Button>
-    </>
-  );
-
-  const renderMobileCard = (record: Contact) => (
-    <Space align="start">
-      {renderContactAvatar(record)}
-      <div>
-        <strong>{record.displayName || record.externalId}</strong>
-        <div>Phone: {record.phoneNumber || record.externalId}</div>
-        <div>Email: {record.email || 'N/A'}</div>
-        {renderContactStatus(record)}
-        <div style={{ marginTop: 8 }}>{renderContactActions(record)}</div>
-      </div>
-    </Space>
-  );
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="Workspace"
-        title="Customers"
-        description="Search and manage tenant contacts."
-        scopeLabel="Tenant scoped"
+        title={t('nav.user-contacts')}
+        description={t('contacts.help')}
+        actions={hasPermission('contacts:create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('contacts.create')}</Button>
+        )}
       />
-      <FilterToolbar controls={filterControls} actions={toolbarActions} />
+      <FilterToolbar
+        controls={(
+          <>
+            <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('contacts.search')}
+              aria-label={t('contacts.search')}
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              onPressEnter={() => setSearch(searchTerm.trim())}
+              allowClear
+            />
+            {isSuperAdmin && <TenantSelect value={tenantFilter} onChange={setTenantFilter} />}
+          </>
+        )}
+        actions={<RefreshButton onClick={loadContacts} loading={loading} />}
+      />
       <DataTableFrame
         columns={columns}
         dataSource={contacts}
         rowKey="id"
         loading={loading}
         pagination={false}
-        scroll={{ x: 'max-content' }}
-        size="middle"
-        mobileCard={renderMobileCard}
+        mobileCard={(record) => (
+          <>
+            <div className="portal-card-row">{renderContact(record)}{renderStatus(record)}</div>
+            {renderLastMessage(record)}
+            <div className="portal-card-row"><span>{renderTags(record)}</span>{renderActions(record)}</div>
+          </>
+        )}
       />
-      <div className="portal-pagination-footer">
-        <span>
-          Showing {contacts.length ? ((page - 1) * pageSize) + 1 : 0}-{Math.min(page * pageSize, total)} of {total} contacts
-        </span>
-        <Pagination
-          current={page}
-          pageSize={pageSize}
-          total={total}
-          onChange={(newPage) => setPage(newPage)}
-          showSizeChanger={false}
-          showQuickJumper
-          showTotal={(total, range) =>
-            `${range[0]}-${range[1]} of ${total} contacts`
-          }
-        />
-      </div>
+      <ListPagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onChange={(nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); }}
+      />
 
-      {/* Create Contact Modal */}
       <Modal
-        title="Create Contact"
-        open={createModalVisible}
-        onCancel={() => {
-          setCreateModalVisible(false);
-          createForm.resetFields();
-        }}
-        onOk={() => createForm.submit()}
-        width={600}
+        title={t(editing === 'new' ? 'contacts.create' : 'contacts.edit')}
+        open={editing !== null}
+        onCancel={() => setEditing(null)}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        forceRender
       >
-        <Form
-          form={createForm}
-          layout="vertical"
-          onFinish={handleCreateContact}
-        >
-          <Form.Item
-            name="tenantId"
-            label="Tenant ID"
-            rules={[{ required: true, message: 'Please enter tenant ID' }]}
-            initialValue={1}
-          >
-            <Input type="number" placeholder="Enter tenant ID" />
+        <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ locale: 'en', isActive: true }}>
+          {editing === 'new' && (
+            <>
+              {isSuperAdmin && (
+                <Form.Item name="tenantId" label={t('common.workspace')} rules={[{ required: true, message: t('common.required') }]}>
+                  <TenantSelect placeholder={t('common.chooseWorkspace')} />
+                </Form.Item>
+              )}
+              <Form.Item
+                name="externalId"
+                label="WhatsApp ID"
+                extra={t('contacts.externalId.help')}
+                rules={[{ required: true, message: t('common.required') }]}
+              >
+                <Input placeholder="6580001111@c.us" />
+              </Form.Item>
+            </>
+          )}
+          <Form.Item name="displayName" label={t('common.name')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input />
           </Form.Item>
-          <Form.Item
-            name="externalId"
-            label="External ID"
-            rules={[{ required: true, message: 'Please enter external ID' }]}
-          >
-            <Input placeholder="Enter external ID" />
+          <Form.Item name="phoneNumber" label={t('common.phone')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input />
           </Form.Item>
-          <Form.Item
-            name="displayName"
-            label="Display Name"
-            rules={[{ required: true, message: 'Please enter display name' }]}
-          >
-            <Input placeholder="Enter display name" />
+          <Form.Item name="email" label={t('common.email')} rules={[{ type: 'email', message: t('common.emailInvalid') }]}>
+            <Input />
           </Form.Item>
-          <Form.Item
-            name="phoneNumber"
-            label="Phone Number"
-            rules={[{ required: true, message: 'Please enter phone number' }]}
-          >
-            <Input placeholder="Enter phone number" />
+          <Form.Item name="tags" label={t('nav.user-customTags')} extra={t('contacts.tags.help')}>
+            <Input />
           </Form.Item>
-          <Form.Item
-            name="email"
-            label="Email"
-            rules={[
-              { type: 'email', message: 'Please enter a valid email' }
-            ]}
-          >
-            <Input placeholder="Enter email" />
+          <Form.Item name="locale" label={t('common.language')}>
+            <Select options={localeOptions} />
           </Form.Item>
-          <Form.Item
-            name="tags"
-            label="Tags"
-          >
-            <Input placeholder="Enter tags separated by commas" />
+          <Form.Item name="notes" label={t('common.notes')}>
+            <TextArea rows={3} />
           </Form.Item>
-          <Form.Item
-            name="locale"
-            label="Locale"
-            initialValue="en"
-          >
-            <Select>
-              <Option value="en">English</Option>
-              <Option value="zh">中文</Option>
-              <Option value="es">Español</Option>
-              <Option value="fr">Français</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="notes"
-            label="Notes"
-          >
-            <TextArea rows={3} placeholder="Enter notes" />
-          </Form.Item>
-          <Form.Item
-            name="isActive"
-            label="Status"
-            initialValue={true}
-          >
-            <Select>
-              <Option value={true}>Active</Option>
-              <Option value={false}>Inactive</Option>
-            </Select>
+          <Form.Item name="isActive" label={t('common.status')}>
+            <Select options={[{ value: true, label: t('common.active') }, { value: false, label: t('common.inactive') }]} />
           </Form.Item>
         </Form>
       </Modal>
 
-      {/* Edit Contact Modal */}
-      <Modal
-        title="Edit Contact"
-        open={editModalVisible}
-        onCancel={() => {
-          setEditModalVisible(false);
-          setSelectedContact(null);
-          editForm.resetFields();
-        }}
-        onOk={() => editForm.submit()}
-        width={600}
-      >
-        <Form
-          form={editForm}
-          layout="vertical"
-          onFinish={handleUpdateContact}
-        >
-          <Form.Item
-            name="displayName"
-            label="Display Name"
-            rules={[{ required: true, message: 'Please enter display name' }]}
-          >
-            <Input placeholder="Enter display name" />
-          </Form.Item>
-          <Form.Item
-            name="phoneNumber"
-            label="Phone Number"
-            rules={[{ required: true, message: 'Please enter phone number' }]}
-          >
-            <Input placeholder="Enter phone number" />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label="Email"
-            rules={[
-              { type: 'email', message: 'Please enter a valid email' }
+      <InspectorDrawer title={viewing ? nameOf(viewing) : ''} open={viewing !== null} onClose={() => setViewing(null)}>
+        {viewing && (
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'phone', label: t('common.phone'), children: viewing.phoneNumber || '-' },
+              { key: 'email', label: t('common.email'), children: viewing.email || '-' },
+              { key: 'tags', label: t('nav.user-customTags'), children: splitTags(viewing.tags).length ? <span>{renderTags(viewing)}</span> : '-' },
+              { key: 'status', label: t('common.status'), children: renderStatus(viewing) },
+              { key: 'locale', label: t('common.language'), children: localeName(viewing.locale) },
+              { key: 'notes', label: t('common.notes'), children: viewing.notes || '-' },
+              { key: 'seen', label: t('contacts.lastSeen'), children: format.dateTime(viewing.lastSeenAt) },
+              { key: 'created', label: t('common.createdAt'), children: format.dateTime(viewing.createdAt) },
+              { key: 'updated', label: t('common.updatedAt'), children: format.dateTime(viewing.updatedAt) },
+              { key: 'externalId', label: 'WhatsApp ID', children: <span className="portal-code">{viewing.externalId}</span> },
+              ...(isSuperAdmin ? [{ key: 'tenant', label: t('common.workspaceId'), children: viewing.tenantId }] : []),
+              { key: 'id', label: 'ID', children: viewing.id },
             ]}
-          >
-            <Input placeholder="Enter email" />
-          </Form.Item>
-          <Form.Item
-            name="tags"
-            label="Tags"
-          >
-            <Input placeholder="Enter tags separated by commas" />
-          </Form.Item>
-          <Form.Item
-            name="locale"
-            label="Locale"
-          >
-            <Select>
-              <Option value="en">English</Option>
-              <Option value="zh">中文</Option>
-              <Option value="es">Español</Option>
-              <Option value="fr">Français</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="notes"
-            label="Notes"
-          >
-            <TextArea rows={3} placeholder="Enter notes" />
-          </Form.Item>
-          <Form.Item
-            name="isActive"
-            label="Status"
-          >
-            <Select>
-              <Option value={true}>Active</Option>
-              <Option value={false}>Inactive</Option>
-            </Select>
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* View Contact Drawer */}
-      <InspectorDrawer
-        title="Contact Details"
-        open={viewModalVisible}
-        onClose={() => {
-          setViewModalVisible(false);
-          setSelectedContact(null);
-        }}
-      >
-        {selectedContact && (
-          <Descriptions column={1} bordered size="small">
-            <Descriptions.Item label="ID">{selectedContact.id}</Descriptions.Item>
-            <Descriptions.Item label="Tenant ID">{selectedContact.tenantId}</Descriptions.Item>
-            <Descriptions.Item label="External ID"><span className="portal-code">{selectedContact.externalId}</span></Descriptions.Item>
-            <Descriptions.Item label="Display Name">{selectedContact.displayName}</Descriptions.Item>
-            <Descriptions.Item label="Phone">{selectedContact.phoneNumber}</Descriptions.Item>
-            <Descriptions.Item label="Email">{selectedContact.email || 'N/A'}</Descriptions.Item>
-            <Descriptions.Item label="Tags">
-              {selectedContact.tags ? selectedContact.tags.split(',').filter(tag => tag.trim()).map(tag => (
-                <Tag key={tag.trim()}>{tag.trim()}</Tag>
-              )) : 'No tags'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Locale">
-              <Tag color={selectedContact.locale === 'en' ? 'purple' : 'green'}>
-                {selectedContact.locale.toUpperCase()}
-              </Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="Status">
-              {renderContactStatus(selectedContact)}
-            </Descriptions.Item>
-            <Descriptions.Item label="Notes">{selectedContact.notes || 'No notes'}</Descriptions.Item>
-            <Descriptions.Item label="Last Seen">
-              {selectedContact.lastSeenAt ? new Date(selectedContact.lastSeenAt).toLocaleString() : 'Never'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Created At">{new Date(selectedContact.createdAt).toLocaleString()}</Descriptions.Item>
-            <Descriptions.Item label="Updated At">{new Date(selectedContact.updatedAt).toLocaleString()}</Descriptions.Item>
-          </Descriptions>
+          />
         )}
       </InspectorDrawer>
     </div>

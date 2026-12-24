@@ -4,15 +4,25 @@ interface MetricCardProps {
   label: string;
   value: React.ReactNode;
   helper?: string;
-  tone?: 'default' | 'risk' | 'success';
+  /** Makes the whole card a button. */
+  onClick?: () => void;
 }
 
-const MetricCard: React.FC<MetricCardProps> = ({ label, value, helper, tone = 'default' }) => (
-  <div className={`portal-card portal-metric-card portal-metric-card--${tone}`}>
-    <div className="portal-metric-card__label">{label}</div>
-    <div className="portal-metric-card__value">{value}</div>
-    {helper && <div className="portal-metric-card__helper">{helper}</div>}
-  </div>
-);
+const MetricCard: React.FC<MetricCardProps> = ({ label, value, helper, onClick }) => {
+  const content = (
+    <>
+      <span className="portal-metric-card__label">{label}</span>
+      <span className="portal-metric-card__value">{value}</span>
+      {helper && <span className="portal-metric-card__helper">{helper}</span>}
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="portal-card portal-metric-card portal-metric-card--link" onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <div className="portal-card portal-metric-card">{content}</div>
+  );
+};
 
 export default MetricCard;

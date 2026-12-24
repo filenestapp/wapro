@@ -39,6 +39,11 @@
   --portal-danger: #DC2626;
   --portal-danger-soft: #FEE2E2;
   --portal-info: #5B3BEA;
+  --portal-success-text: #15703A;
+  --portal-warning-text: #92500B;
+  --portal-danger-text: #B42318;
+  --portal-neutral-soft: #EFEEF4;
+  --portal-neutral-text: #5A576F;
   --portal-risk: #FEF3C7;
   --portal-row-danger-bg: #FFF2F0;
   --portal-row-warning-bg: #FFF7E6;
@@ -83,6 +88,11 @@
   --portal-danger: #F87171;
   --portal-danger-soft: rgba(248, 113, 113, 0.16);
   --portal-info: #B9A8FF;
+  --portal-success-text: #6EE7B7;
+  --portal-warning-text: #FCD34D;
+  --portal-danger-text: #FCA5A5;
+  --portal-neutral-soft: #374151;
+  --portal-neutral-text: #D1D5DB;
   --portal-risk: rgba(251, 191, 36, 0.14);
   --portal-row-danger-bg: rgba(248, 113, 113, 0.14);
   --portal-row-warning-bg: rgba(251, 191, 36, 0.14);

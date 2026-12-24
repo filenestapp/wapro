@@ -48,6 +48,28 @@ const Root: React.FC = () => {
           colorBorder: isDark ? '#374151' : '#E8E6F2',
           colorText: isDark ? '#F9FAFB' : '#16132B',
           colorTextSecondary: isDark ? '#D1D5DB' : '#46435C',
+          boxShadowTertiary: 'none',
+        },
+        components: {
+          Button: { primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none', fontWeight: 500 },
+          Menu: {
+            itemHeight: 34,
+            itemBorderRadius: 8,
+            itemMarginInline: 0,
+            itemMarginBlock: 1,
+            itemColor: isDark ? '#D1D5DB' : '#46435C',
+            itemSelectedBg: isDark ? 'rgba(124, 99, 247, 0.2)' : '#EEEAFF',
+            itemSelectedColor: isDark ? '#B9A8FF' : '#5B3BEA',
+            groupTitleColor: isDark ? '#9CA3AF' : '#6B6882',
+            groupTitleFontSize: 12,
+          },
+          Table: {
+            headerBg: isDark ? '#273244' : '#FAF9FF',
+            headerColor: isDark ? '#D1D5DB' : '#6B6882',
+            headerSplitColor: 'transparent',
+            rowHoverBg: isDark ? '#273244' : '#FAF9FF',
+            borderColor: isDark ? '#374151' : '#EFEDF7',
+          },
         },
       }}
     >

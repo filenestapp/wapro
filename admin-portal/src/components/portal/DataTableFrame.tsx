@@ -2,6 +2,7 @@ import React from 'react';
 import { Table } from 'antd';
 import type { TableProps } from 'antd';
 import EmptyState from './EmptyState';
+import { useT } from '../../i18n/useT';
 
 interface DataTableFrameProps<T extends object> extends TableProps<T> {
   mobileCard?: (record: T) => React.ReactNode;
@@ -36,11 +37,19 @@ const DataTableFrame = <T extends object>({
   scroll,
   sticky,
   locale,
-  emptyTitle = 'No records found',
-  emptyDescription = 'No matching entries for the current filter or view.',
+  emptyTitle,
+  emptyDescription,
   ...tableProps
 }: DataTableFrameProps<T>) => {
+  const t = useT();
   const rows = dataSource || [];
+  const empty = (
+    <EmptyState
+      variant="inline"
+      title={emptyTitle ?? t('common.empty')}
+      description={emptyDescription ?? t('common.empty.help')}
+    />
+  );
 
   return (
     <div
@@ -55,13 +64,7 @@ const DataTableFrame = <T extends object>({
           scroll={scroll ?? { x: 'max-content' }}
           sticky={sticky ?? true}
           locale={locale ?? {
-            emptyText: (
-              <EmptyState
-                variant="inline"
-                title={emptyTitle}
-                description={emptyDescription}
-              />
-            ),
+            emptyText: empty,
           }}
           {...tableProps}
         />
@@ -74,13 +77,7 @@ const DataTableFrame = <T extends object>({
                 {mobileCard(record)}
               </div>
             ))
-          ) : !tableProps.loading ? (
-            <EmptyState
-              variant="inline"
-              title={emptyTitle}
-              description={emptyDescription}
-            />
-          ) : null}
+          ) : !tableProps.loading ? empty : null}
         </div>
       )}
     </div>

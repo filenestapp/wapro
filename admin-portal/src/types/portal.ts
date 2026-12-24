@@ -28,28 +28,19 @@ export type PortalRouteKey =
 
 export interface PortalNavItem {
   key: PortalRouteKey;
-  label: string;
-  shortLabel?: string;
-  description: string;
+  /** Message id of the menu text. Default: nav.<key>. */
+  labelId?: string;
   icon: React.ReactNode;
   permission?: string;
-  controlOnly?: boolean;
   workspacePrimary?: boolean;
 }
 
 export interface PortalNavSection {
   key: string;
-  label: string;
   mode: PortalRoleMode | 'both';
-  icon: React.ReactNode;
+  /** Show the items without a group heading. */
+  untitled?: boolean;
   children: PortalNavItem[];
-}
-
-export interface PortalPageMeta {
-  key: PortalRouteKey;
-  title: string;
-  eyebrow: string;
-  description: string;
 }
 
 export interface PortalPermissionModule {

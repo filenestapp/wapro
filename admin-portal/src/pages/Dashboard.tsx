@@ -1,12 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { Button, Alert, Spin, Progress } from 'antd';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, Progress, Skeleton } from 'antd';
+import {
+  ApiOutlined,
+  CloudSyncOutlined,
+  ContactsOutlined,
+  CreditCardOutlined,
+  IdcardOutlined,
+  RightOutlined,
+  SendOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
-import apiService from '../services/api';
+import apiService, { type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
 import MetricCard from '../components/portal/MetricCard';
-import ActionCard from '../components/portal/ActionCard';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import StatusBadge from '../components/portal/StatusBadge';
 
 interface DashboardStats {
   totalTenants: number;
@@ -15,203 +26,256 @@ interface DashboardStats {
   activeUsers: number;
   totalContacts: number;
   totalMessages: number;
-  totalCampaigns: number;
-  activeCampaigns: number;
   totalTodos: number;
   completedTodos: number;
-  totalKnowledgeBase: number;
 }
 
 interface SystemHealth {
   databaseStatus: string;
-  totalRecords: number;
-  activeSessions: number;
-  errorRate: string;
-  responseTime: string;
-  uptimePercentage: string;
 }
+
+interface TopTenant {
+  name?: string;
+  userCount?: number;
+  contactCount?: number;
+  messageCount?: number;
+}
+
+// A panel that could not be read says so and leaves the rest of the page alone.
+type Panel<T> = T | 'loading' | 'failed';
+
+const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
 const DashboardPage: React.FC = () => {
   const { hasPermission, isSuperAdmin, user } = useAuth();
+  const t = useT();
+  const format = useFormat();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [health, setHealth] = useState<SystemHealth | null>(null);
-  const [topTenants, setTopTenants] = useState<any[]>([]);
+  const [health, setHealth] = useState<Panel<SystemHealth>>('loading');
+  const [topTenants, setTopTenants] = useState<Panel<TopTenant[]>>('loading');
+  const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
   const canViewTopTenants = isSuperAdmin && hasPermission('analytics:top_tenants');
-  const dashboardTitle = isSuperAdmin ? 'Command Center' : `Today at ${user?.tenantName || user?.tenantCode || 'your workspace'}`;
-  const dashboardDescription = isSuperAdmin
-    ? 'Cross-tenant visibility, security posture, and operational risks.'
-    : 'Business health, open work, and actions that need attention.';
+  const canViewHealth = isSuperAdmin && hasPermission('analytics:system_health');
 
-  useEffect(() => {
-    loadDashboardData();
-  }, []);
+  const loadHealth = useCallback(async () => {
+    if (!canViewHealth) return;
+    setHealth('loading');
+    try {
+      setHealth((await apiService.getSystemHealth()) || 'failed');
+    } catch {
+      setHealth('failed');
+    }
+  }, [canViewHealth]);
 
-  const loadDashboardData = async () => {
+  const loadTopTenants = useCallback(async () => {
+    if (!canViewTopTenants) return;
+    setTopTenants('loading');
+    try {
+      const tenants = await apiService.getTopTenants(5);
+      setTopTenants(Array.isArray(tenants) ? tenants : []);
+    } catch {
+      setTopTenants('failed');
+    }
+  }, [canViewTopTenants]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-
     try {
-      const [statsData, healthData, tenantsData] = await Promise.all([
+      const [statsData, subscriptionData] = await Promise.all([
         apiService.getDashboardStats(),
-        hasPermission('analytics:system_health') ? apiService.getSystemHealth() : Promise.resolve(null),
-        canViewTopTenants ? apiService.getTopTenants(5) : Promise.resolve([]),
+        // The plan panel is an extra: without it the page still works.
+        isSuperAdmin ? null : apiService.getBillingSubscription().catch(() => null),
       ]);
-
       setStats(statsData);
-      setHealth(healthData);
-      setTopTenants(Array.isArray(tenantsData) ? tenantsData : []);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load dashboard data');
+      setSubscription(subscriptionData);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '');
     } finally {
       setLoading(false);
     }
-  };
+  }, [isSuperAdmin]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadHealth(); }, [loadHealth]);
+  useEffect(() => { loadTopTenants(); }, [loadTopTenants]);
+
+  const header = (
+    <PageHeader
+      title={isSuperAdmin ? t('nav.dashboard') : t('dashboard.today', { name: user?.tenantName || user?.tenantCode || 'WA Pro' })}
+      description={t(isSuperAdmin ? 'dashboard.platform.help' : 'dashboard.today.help')}
+    />
+  );
 
   if (loading) {
+    return <>{header}<div className="portal-card portal-dashboard-panel"><Skeleton active paragraph={{ rows: 6 }} /></div></>;
+  }
+
+  if (error !== null) {
     return (
-      <div style={{ textAlign: 'center', padding: '50px' }}>
-        <Spin size="large" />
+      <>
+        {header}
+        <Alert
+          type="error"
+          showIcon
+          message={t('dashboard.loadFailed')}
+          description={error || undefined}
+          action={<Button size="small" onClick={load}>{t('common.retry')}</Button>}
+        />
+      </>
+    );
+  }
+
+  const linkTo = (permission: string, path: string) => (hasPermission(permission) ? () => navigate(path) : undefined);
+  const openTodos = Math.max((stats?.totalTodos || 0) - (stats?.completedTodos || 0), 0);
+
+  const renderPanel = <T,>(panel: Panel<T>, retry: () => void, render: (value: T) => React.ReactNode) => {
+    if (panel === 'loading') return <Skeleton active title={false} paragraph={{ rows: 2 }} />;
+    if (panel === 'failed') {
+      return (
+        <div className="portal-usage__line" role="status">
+          <span>{t('dashboard.panelFailed')}</span>
+          <Button size="small" onClick={retry}>{t('common.retry')}</Button>
+        </div>
+      );
+    }
+    return render(panel as T);
+  };
+
+  const renderHealth = ({ databaseStatus }: SystemHealth) => {
+    const healthy = ['healthy', 'ok', 'up'].includes((databaseStatus || '').toLowerCase());
+    return (
+      <div className="portal-usage__line">
+        <span>{t('dashboard.health.database')}</span>
+        <StatusBadge
+          label={healthy ? t('dashboard.health.ok') : databaseStatus || t('dashboard.health.unknown')}
+          tone={healthy ? 'success' : 'warning'}
+        />
       </div>
     );
-  }
+  };
 
-  if (error) {
-    return (
-      <Alert
-        message="Error Loading Dashboard"
-        description={error}
-        type="error"
-        showIcon
-      />
-    );
-  }
+  const shortcuts = [
+    { path: '/user-campaigns', permission: 'campaigns:list', icon: <SendOutlined />, label: 'dashboard.link.campaigns', show: !isSuperAdmin },
+    { path: '/user-contacts', permission: 'contacts:list', icon: <ContactsOutlined />, label: 'dashboard.link.contacts', show: !isSuperAdmin },
+    { path: '/admin', permission: 'admin_users:list', icon: <TeamOutlined />, label: 'dashboard.link.admins', show: true },
+    { path: '/roles', permission: 'roles:list', icon: <IdcardOutlined />, label: 'dashboard.link.roles', show: isSuperAdmin },
+    { path: '/public-config', permission: 'tenant_public_configs:get', icon: <CloudSyncOutlined />, label: 'dashboard.link.publicConfig', show: isSuperAdmin },
+    { path: '/api-keys', permission: 'api_keys:list', icon: <ApiOutlined />, label: 'dashboard.link.apiKeys', show: isSuperAdmin },
+    { path: '/billing', icon: <CreditCardOutlined />, label: 'dashboard.link.billing', show: true },
+  ].filter(item => item.show && (!item.permission || hasPermission(item.permission)));
 
-  const columns = [
-    {
-      title: 'Tenant Name',
-      dataIndex: 'name',
-      key: 'name',
-      render: (name?: string) => name || 'Unnamed tenant',
-    },
-    {
-      title: 'Users',
-      dataIndex: 'userCount',
-      key: 'userCount',
-    },
-    {
-      title: 'Contacts',
-      dataIndex: 'contactCount',
-      key: 'contactCount',
-    },
-    {
-      title: 'Messages',
-      dataIndex: 'messageCount',
-      key: 'messageCount',
-    },
+  const shortcutPanel = (
+    <section className="portal-card portal-dashboard-panel">
+      <h2>{t('dashboard.shortcuts')}</h2>
+      <div className="portal-link-list">
+        {shortcuts.map(item => (
+          <button key={item.path} type="button" onClick={() => navigate(item.path)}>
+            {item.icon}
+            <span>{t(item.label)}</span>
+            <RightOutlined />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+
+  const usage = subscription && [
+    { key: 'seats', label: t('dashboard.usage.seats'), used: subscription.seatsUsed, limit: subscription.seatLimit },
+    { key: 'ai', label: t('dashboard.usage.ai'), used: subscription.aiCreditsUsed, limit: subscription.aiCreditsLimit },
+    ...(typeof subscription.storageUsedMb === 'number'
+      ? [{ key: 'storage', label: t('dashboard.usage.storage'), used: Math.round(subscription.storageUsedMb), limit: subscription.storageLimitMb }]
+      : []),
   ];
-  const headerAction = isSuperAdmin
-    ? hasPermission('tenants:list')
-      ? <Button type="primary" onClick={() => navigate('/tenant')}>Switch Tenant</Button>
-      : null
-    : hasPermission('campaigns:list')
-      ? <Button type="primary" onClick={() => navigate('/user-campaigns')}>Open Campaigns</Button>
-      : null;
-  const managementActions = [
-    hasPermission('api_keys:list') && (
-      <ActionCard
-        key="api-keys"
-        title="Review API access"
-        description="Check API keys that are expiring or have broad permissions."
-        actionLabel="Open API Keys"
-        onAction={() => navigate('/api-keys')}
-      />
-    ),
-    hasPermission('roles:list') && (
-      <ActionCard
-        key="roles"
-        title="Review permissions"
-        description="Confirm roles match the intended tenant scope."
-        actionLabel="Open Roles"
-        onAction={() => navigate('/roles')}
-      />
-    ),
-    isSuperAdmin && hasPermission('tenant_public_configs:get') && (
-      <ActionCard
-        key="public-config"
-        title="Complete public config"
-        description="Keep tenant public configuration ready for extension sync."
-        actionLabel="Open Config"
-        onAction={() => navigate('/public-config')}
-      />
-    ),
-  ].filter(Boolean);
-  const openTodos = Math.max((stats?.totalTodos || 0) - (stats?.completedTodos || 0), 0);
-  const uptimePercent = parseFloat(health?.uptimePercentage || '0');
-  const safeUptimePercent = Number.isFinite(uptimePercent) ? uptimePercent : 0;
 
   return (
-    <div>
-      <PageHeader
-        eyebrow={isSuperAdmin ? 'Platform Control' : 'Tenant Workspace'}
-        title={dashboardTitle}
-        description={dashboardDescription}
-        scopeLabel={isSuperAdmin ? 'All Tenants' : 'Tenant scoped'}
-        actions={headerAction}
-      />
-
-      <div className={`portal-dashboard-grid ${isSuperAdmin ? 'portal-dashboard-grid--5' : 'portal-dashboard-grid--4'}`}>
-        {isSuperAdmin && <MetricCard label="Tenants" value={stats?.totalTenants || 0} helper={`${stats?.activeTenants || 0} active`} />}
-        <MetricCard label="Active Users" value={stats?.activeUsers || 0} helper={`${stats?.totalUsers || 0} total`} />
-        <MetricCard label="Messages" value={stats?.totalMessages || 0} helper="Current scope" />
-        <MetricCard label="Contacts" value={stats?.totalContacts || 0} helper="Current scope" />
-        <MetricCard label="Open Todos" value={openTodos} helper={`${stats?.completedTodos || 0} completed`} tone="risk" />
+    <>
+      {header}
+      <div className="portal-metric-grid">
+        {isSuperAdmin && (
+          <MetricCard
+            label={t('nav.tenant')}
+            value={format.number(stats?.totalTenants)}
+            helper={t('dashboard.active', { count: format.number(stats?.activeTenants) })}
+            onClick={linkTo('tenants:list', '/tenant')}
+          />
+        )}
+        <MetricCard
+          label={t('dashboard.activeUsers')}
+          value={format.number(stats?.activeUsers)}
+          helper={t('dashboard.ofTotal', { count: format.number(stats?.totalUsers) })}
+          onClick={linkTo('users:list', '/user-list')}
+        />
+        <MetricCard
+          label={t('nav.user-contacts')}
+          value={format.number(stats?.totalContacts)}
+          onClick={linkTo('contacts:list', '/user-contacts')}
+        />
+        <MetricCard label={t('dashboard.messages')} value={format.number(stats?.totalMessages)} />
+        <MetricCard
+          label={t('dashboard.openTodos')}
+          value={format.number(openTodos)}
+          helper={t('dashboard.completed', { count: format.number(stats?.completedTodos) })}
+          onClick={linkTo('todos:list', '/user-todos')}
+        />
       </div>
 
       <div className="portal-dashboard-panels">
-        <div className="portal-card portal-dashboard-panel">
-          <h2>{isSuperAdmin ? 'Platform Health' : 'Business Pulse'}</h2>
-          {hasPermission('analytics:system_health') && health ? (
-            <>
-              <p>Database: {health.databaseStatus || 'Unknown'}</p>
-              <Progress percent={safeUptimePercent} format={() => health.uptimePercentage || '0%'} />
-            </>
-          ) : (
-            <p>Metrics are scoped to your current permissions.</p>
-          )}
-        </div>
-        <div className="portal-card portal-dashboard-panel">
-          <h2>{isSuperAdmin ? 'Security Inbox' : 'Next Best Actions'}</h2>
-          {managementActions.length > 0 ? (
-            managementActions
-          ) : (
-            <p>No management actions need attention for your current permissions.</p>
-          )}
-        </div>
         {canViewTopTenants && (
-          <div className="portal-card portal-dashboard-panel">
-            <h2>Top Tenants</h2>
-            <DataTableFrame
-              columns={columns}
-              dataSource={Array.isArray(topTenants) ? topTenants.map((tenant, index) => ({ ...tenant, key: index })) : []}
-              rowKey="key"
-              pagination={false}
-              size="small"
-              mobileCard={(tenant: any) => (
-                <>
-                  <strong>{tenant.name || 'Unnamed tenant'}</strong>
-                  <div>Users: {tenant.userCount || 0}</div>
-                  <div>Contacts: {tenant.contactCount || 0}</div>
-                  <div>Messages: {tenant.messageCount || 0}</div>
-                </>
-              )}
-            />
-          </div>
+          <section className="portal-card portal-dashboard-panel">
+            <h2>{t('dashboard.topTenants')}</h2>
+            {renderPanel(topTenants, loadTopTenants, tenants => (
+              <DataTableFrame<TopTenant & { key: number }>
+                columns={[
+                  { title: t('common.workspace'), key: 'name', render: (_, row) => row.name || t('common.unnamed') },
+                  { title: t('dashboard.users'), key: 'users', align: 'right', render: (_, row) => format.number(row.userCount) },
+                  { title: t('nav.user-contacts'), key: 'contacts', align: 'right', render: (_, row) => format.number(row.contactCount) },
+                  { title: t('dashboard.messages'), key: 'messages', align: 'right', render: (_, row) => format.number(row.messageCount) },
+                ]}
+                dataSource={tenants.map((tenant, key) => ({ ...tenant, key }))}
+                rowKey="key"
+                pagination={false}
+                sticky={false}
+                size="middle"
+              />
+            ))}
+          </section>
         )}
+        {!isSuperAdmin && usage && (
+          <section className="portal-card portal-dashboard-panel">
+            <h2>{t('dashboard.usage', { plan: subscription.planName })}</h2>
+            <div className="portal-usage">
+              {usage.map(item => (
+                <div key={item.key}>
+                  <div className="portal-usage__line">
+                    <span>{item.label}</span>
+                    <span>{format.number(item.used)} / {format.number(item.limit)}</span>
+                  </div>
+                  <Progress
+                    percent={percent(item.used, item.limit)}
+                    showInfo={false}
+                    status={item.limit > 0 && item.used >= item.limit ? 'exception' : 'normal'}
+                    aria-label={item.label}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        <div className="portal-dashboard-side">
+          {shortcutPanel}
+          {canViewHealth && (
+            <section className="portal-card portal-dashboard-panel">
+              <h2>{t('dashboard.health')}</h2>
+              {renderPanel(health, loadHealth, renderHealth)}
+            </section>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 };
 
