@@ -143,7 +143,7 @@ export class HybridDataProvider implements DataProvider {
     const wasDeleted = watchDeletion(owner.account, entityType, entityId);
     const wait = (lastError: string, refused = false, rest = payload) => {
       // The record can be here again, for example from WhatsApp. The change is not about that one.
-      if (operationType !== 'delete' && wasDeleted()) return;
+      if (operationType !== 'delete' && wasDeleted()) return syncQueue.noteFailed(change, rest);
       const queued = queuedOperation({ operationType, entityType, payload: rest });
       if (!queued) {
         debugLogger.warn('Not queued:', operationType, entityType);

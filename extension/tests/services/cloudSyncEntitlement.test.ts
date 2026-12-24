@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
 
 vi.mock('../../src/utils/database', () => {
   const db = {
+    transaction: async (_mode: string, _table: unknown, run: () => Promise<unknown>) => run(),
     todos: { get: vi.fn(async (id: string) => ({ id })) },
     syncQueue: { add: vi.fn(async () => 'id'), delete: vi.fn(), update: vi.fn(), clear: vi.fn(), toArray: vi.fn(async () => []), get: vi.fn(async (id: string) => ({ id })), bulkDelete: vi.fn() },
   };

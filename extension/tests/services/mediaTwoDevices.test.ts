@@ -377,6 +377,40 @@ it('a new name is kept when the file is deleted while the name is sent in vain, 
   expect(await names()).toEqual(['renamed']);
 });
 
+it.each(['waits', 'is being sent'] as const)('a new name that is sent at once in vain is kept when the file is deleted, which %s, and added again', async deletion => {
+  await upload('photo', 'm1');
+  await sync();
+  const failing: Array<() => void> = [];
+  const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+  vi.mocked(apiClient.request).mockImplementation((() => new Promise((_resolve, reject) => {
+    failing.push(() => reject(new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false)));
+  })) as any);
+  const renaming = mediaService.update('m1', { name: 'renamed' });
+  await vi.waitFor(() => expect(failing).toHaveLength(1));
+  if (deletion === 'waits') {
+    data.setOnlineStatus(false);
+    await mediaService.delete('m1');
+    failing[0]();
+    await renaming;
+  } else {
+    const deleting = mediaService.delete('m1');
+    await vi.waitFor(() => expect(failing).toHaveLength(2));
+    data.setOnlineStatus(false);
+    failing[0]();
+    await renaming;
+    failing[1]();
+    await deleting;
+  }
+  vi.mocked(apiClient.request).mockImplementation(cloud);
+  expect((await waiting()).map(({ operationType, payload }) => [operationType, payload.unsent])).toEqual([['delete', ['name']]]);
+  await upload('photo', 'again');
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  await sync();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
+  expect(await names()).toEqual(['renamed']);
+});
+
 it('while Cloud Sync is off, the deletion of a file waits and its earlier change does not', async () => {
   await upload('photo', 'm1');
   await sync();

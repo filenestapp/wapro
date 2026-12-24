@@ -40,6 +40,8 @@ interface QueueItem {
   nextTry?: number;
   /** It could not be saved in the database. Call it when it does not wait any more. */
   unsaved?: () => void;
+  /** It is being saved after all. */
+  saving?: Promise<void>;
   /** Only this user can send it. For to-dos. */
   user?: string;
   /** Everything else is only sent by this workspace and user, with the database it was saved in. */
@@ -48,6 +50,7 @@ interface QueueItem {
 }
 
 type Change = Pick<QueueItem, 'operationType' | 'entityType' | 'entityId' | 'account' | 'database' | 'user'>;
+type Saved = Pick<DbSyncQueue, 'payload' | 'revision' | 'refused' | 'retryCount' | 'lastError'>;
 type NewQueueItem = Omit<QueueItem, 'retryCount' | 'account' | 'database'> & Partial<Pick<QueueItem, 'account' | 'database'>>;
 
 const userOf = (entityType: string, payload: any): string | undefined => entityType === 'todo' ? payload?.user : undefined;
@@ -85,6 +88,19 @@ type MediaField = typeof MEDIA_FIELDS[number];
 const isContactEdit = ({ entityType, operationType, payload }: QueueItem): boolean => recordType(entityType) === 'contact'
   && ((operationType === 'update' && personFields(payload?.payload).length > 0) || (operationType === 'create' && !!payload?.contactInfo?.isManual));
 
+/**
+ * The cloud only gets the difference between the former tags and the new ones, and it may have got the older change
+ * already. So what the newer one adds or removes must be part of the difference in any case.
+ */
+function formerTags(older: any, newer: any): string[] | undefined {
+  const [first, before] = [older?.former?.customTags, newer?.former?.customTags];
+  const after = newer?.payload?.customTags;
+  if (!after || !before) return first;
+  if (!older?.payload?.customTags || !first) return before;
+  return [...new Set([...first, ...before.filter((tag: string) => !after.includes(tag))])]
+    .filter(tag => !after.includes(tag) || before.includes(tag));
+}
+
 /** The later one of these replaces the one before it. */
 const REPLACED = ['set', 'toggle', 'incrementUsageCount', 'incrementUsage', 'sync'];
 function joined(older: QueueItem, newer: Change, payload: any): any {
@@ -100,7 +116,7 @@ function joined(older: QueueItem, newer: Change, payload: any): any {
   return {
     ...older.payload, ...payload,
     payload: { ...older.payload?.payload, ...changed },
-    ...(older.payload?.former && { former: older.payload.former }),
+    ...(older.payload?.former && { former: { ...older.payload.former, customTags: formerTags(older.payload, payload) } }),
     ...(older.payload?.contactInfo && { contactInfo: payload?.contactInfo ?? older.payload.contactInfo }),
   };
 }
@@ -111,6 +127,8 @@ class SyncQueueManager {
   /** Asked for while a pass was running, which can have gone past the new item. */
   private askedAgain: 'due' | 'all' | null = null;
   private sending: QueueItem | null = null;
+  /** Changes that failed after their file was deleted, whose deletion does not wait here yet. */
+  private failed: Array<Change & { payload: any }> = [];
   private loaded = new WeakSet<WAProDatabase>();
   private lastTimestamp = 0;
   private processInterval: number = RETRY_MS;
@@ -167,85 +185,88 @@ class SyncQueueManager {
 
   /** Also while nothing is sent, or the changes would be gone after a restart. */
   private async saveUnsaved(): Promise<void> {
-    for (const item of this.queue.filter(({ unsaved }) => unsaved)) {
+    for (const item of this.queue.filter(({ unsaved, saving }) => unsaved && !saving)) {
+      let ends!: () => void;
+      item.saving = new Promise(resolve => { ends = resolve; });
       try {
         await this.saveQueueToDatabase(item, item.payload);
+        const isSaved = item.unsaved;
+        item.unsaved = undefined;
+        isSaved?.();
       } catch {
         // Another one can be smaller.
         continue;
+      } finally {
+        item.saving = undefined;
+        ends();
       }
-      const isSaved = item.unsaved;
-      item.unsaved = undefined;
-      isSaved?.();
-      // Sent, or changed again, in between.
-      if (this.queue.includes(item)) await this.saveState(item);
-      else await this.remove(item);
+      // The queue was cleared in between.
+      if (!this.queue.includes(item)) await this.remove(item);
     }
+  }
+
+  /**
+   * The only way to change or remove a change that waits: other windows and requests do it too. `change` gets what is
+   * saved now and returns what is different, 'remove', or nothing. It is known here only after it was saved, so if this
+   * throws, nothing has changed.
+   */
+  private async edit(item: QueueItem, change: (saved: Saved) => Partial<Saved> | 'remove' | undefined): Promise<'changed' | 'removed' | 'kept' | 'gone'> {
+    while (item.saving) await item.saving;
+    let row: Saved | undefined;
+    const run = (saved: Saved) => {
+      const result = change(saved);
+      if (!result || result === 'remove') return result;
+      // A request that is sent meanwhile did not have this.
+      const isNew = 'payload' in result || result.refused === false;
+      return { ...result, ...(isNew && { revision: authService.generateUniqueId('syncQueue') }) };
+    };
+    let result: ReturnType<typeof run>;
+    if (item.unsaved) {
+      row = this.queue.includes(item) ? item : undefined;
+      result = row && run(row);
+    } else {
+      const { syncQueue: table } = item.database;
+      await item.database.transaction('rw', table, async () => {
+        row = await table.get(item.id);
+        result = row && run(row);
+        if (result === 'remove') await table.delete(item.id);
+        else if (result) await table.update(item.id, result);
+      });
+    }
+    if (!row || result === 'remove') {
+      this.forget(item);
+      return row ? 'removed' : 'gone';
+    }
+    const { payload, revision, refused } = { ...row, ...result };
+    if (revision !== item.revision) {
+      Object.assign(item, { payload, revision });
+      item.operation = queuedOperation(item) ?? item.operation;
+    }
+    item.refused = refused;
+    return result ? 'changed' : 'kept';
+  }
+
+  private forget(item: QueueItem): void {
+    this.queue = this.queue.filter(other => other !== item);
+    item.unsaved?.();
+    item.unsaved = undefined;
   }
 
   /** A long time without a connection must not fill the database with changes of the same record. */
   private async joinWithLast(item: QueueItem): Promise<boolean> {
     if (item.refused) return false;
     const last = this.queue.filter(other => mustKeepOrder(other, item)).at(-1);
-    if (!last || last.refused || last === this.sending) return false;
-    const payload = joined(last, item, item.payload);
-    const operation = payload && queuedOperation({ ...last, payload });
-    if (!operation) return false;
-    const known = last.revision;
-    // Before the write, so that a request that starts meanwhile already sends both.
-    last.payload = payload;
-    last.operation = operation;
-    last.revision = item.id;
-    if (last.unsaved) return true;
-    const { syncQueue: table } = last.database;
-    const isSaved = await last.database.transaction('rw', table, async () => {
-      const row = await table.get(last.id);
-      // Another window joined a change meanwhile.
-      const all = row && row.revision !== known ? joined({ ...last, payload: row.payload }, item, item.payload) : payload;
-      if (!row) return false;
-      if (!all) {
-        this.take(last, row);
-        return null;
-      }
-      if (all !== payload) this.take(last, { payload: all, revision: item.id });
-      await table.update(last.id, { payload: all, revision: item.id });
-      return true;
-    });
-    // Another window has sent or dropped the older one. The new one waits by itself.
-    if (isSaved === false && last !== this.sending) this.queue = this.queue.filter(other => other !== last);
-    return !!isSaved;
-  }
-
-  private take(item: QueueItem, { payload, revision }: Pick<DbSyncQueue, 'payload' | 'revision'>): void {
-    item.payload = payload;
-    item.revision = revision;
-    item.operation = queuedOperation(item) ?? item.operation;
-  }
-
-  /** Removes what was sent. False: another window has joined a change to it meanwhile, which still has to be sent. */
-  private async removeSent(item: QueueItem, sent?: string): Promise<boolean> {
-    if (item.unsaved) {
-      await this.remove(item);
-      return true;
-    }
-    const { syncQueue: table } = item.database;
+    if (!last || last.refused) return false;
     try {
-      const newer = await item.database.transaction('rw', table, async () => {
-        const row = await table.get(item.id);
-        if (row && row.revision !== sent) return row;
-        await table.delete(item.id);
-        return undefined;
-      });
-      if (newer) {
-        this.take(item, newer);
-        return false;
-      }
+      return await this.edit(last, saved => {
+        if (last === this.sending || saved.refused) return undefined;
+        const payload = joined({ ...last, payload: saved.payload }, item, item.payload);
+        return payload && queuedOperation({ ...last, payload }) ? { payload } : undefined;
+      }) === 'changed';
     } catch (error) {
-      // The database of one item can be closed.
-      debugLogger.error('Failed to remove an item from the database:', error);
+      debugLogger.warn('A change waits by itself, because it could not be joined to the one before it:', error);
+      return false;
     }
-    this.queue = this.queue.filter(other => other !== item);
-    return true;
   }
 
   /**
@@ -265,15 +286,27 @@ class SyncQueueManager {
   }
 
   /** The changes of a file that its waiting deletion replaces. They are needed if the file is added again before that is sent. */
-  private async noteUnsent(changes: QueueItem[]): Promise<void> {
+  private async noteUnsent(changes: Array<Change & { payload?: any }>): Promise<void> {
     for (const change of changes) {
       if (change.entityType !== 'media' || change.operationType !== 'update') continue;
       const deletion = this.queue.filter(item => item.operationType === 'delete' && sameRecord(item, change)).at(-1);
       if (!deletion) continue;
       const fields = MEDIA_FIELDS.filter(field => change.payload?.payload?.[field] !== undefined);
-      deletion.payload = { ...deletion.payload, unsent: [...new Set([...(deletion.payload.unsent ?? []), ...fields])] };
-      await this.saveState(deletion);
+      try {
+        await this.edit(deletion, ({ payload }) => ({ payload: { ...payload, unsent: [...new Set([...(payload.unsent ?? []), ...fields])] } }));
+      } catch (error) {
+        debugLogger.error('Failed to note the changes of a deleted file:', error);
+      }
     }
+  }
+
+  /** A change was not sent, and its record was deleted meanwhile. */
+  async noteFailed(change: Change, payload: any): Promise<void> {
+    await this.load();
+    const isWaiting = this.queue.some(item => item.operationType === 'delete' && sameRecord(item, change));
+    if (isWaiting) await this.noteUnsent([{ ...change, payload }]);
+    // The deletion is still being sent. If that fails, it is needed.
+    else if (change.entityType === 'media') this.failed.push({ ...change, payload });
   }
 
   /** After a deletion the older changes of the record are not needed any more. `keepDeletions`: except for older deletions. */
@@ -283,7 +316,9 @@ class SyncQueueManager {
       && !(keepDeletions && item.operationType === 'delete'));
     const { sending } = this;
     if (sending && sending.id !== deletion.id && sending.operationType !== 'delete' && sameRecord(sending, deletion)) sending.dropped = true;
-    await this.noteUnsent(older);
+    const failed = this.failed.filter(change => sameRecord(change, deletion));
+    this.failed = this.failed.filter(change => !failed.includes(change));
+    await this.noteUnsent([...older, ...failed]);
     for (const item of older) await this.remove(item);
     if (older.length) this.announce();
   }
@@ -295,8 +330,11 @@ class SyncQueueManager {
   async takeBackMediaDeletion({ url, checksum }: Partial<DbMedia>): Promise<{ entry: DbMedia; unsent: MediaField[] } | undefined> {
     await this.load();
     const isSameFile = (entry?: DbMedia) => !!entry && ((!!url && entry.url === url) || (!!checksum && entry.checksum === checksum));
-    const deletions = this.queue.filter(item => item !== this.sending && item.operationType === 'delete' &&
+    const found = this.queue.filter(item => item !== this.sending && item.operationType === 'delete' &&
       item.entityType === 'media' && isSameFile(item.payload?.entry) && mayBeSentNow(item));
+    const deletions: QueueItem[] = [];
+    // Another window can have sent it, or noted more changes.
+    for (const item of found) if (await this.edit(item, () => undefined) !== 'gone' && item !== this.sending) deletions.push(item);
     if (!deletions.length) return undefined;
     const { entry, unsent = [] } = deletions[0].payload;
     // First here, so that it is not lost if the browser closes in between.
@@ -318,22 +356,26 @@ class SyncQueueManager {
     const row = others.length > 0 && await database.contacts.get(id);
     if (!row) return;
     for (const item of others) {
-      item.payload = item.operationType === 'create' ? { ...addedContact(row, item.payload), own: true } : {
-        ...item.payload,
-        payload: latest(item.payload.payload, row.customData ?? {}),
-        contactInfo: item.payload.contactInfo && row.contactInfo,
-        own: true,
-      };
-      item.operation = queuedOperation(item)!;
-      await this.saveState(item);
+      // Without this the change here must not be made either.
+      await this.edit(item, ({ payload }) => payload.own ? undefined : {
+        payload: item.operationType === 'create' ? { ...addedContact(row, payload), own: true } : {
+          ...payload,
+          payload: latest(payload.payload, row.customData ?? {}),
+          contactInfo: payload.contactInfo && row.contactInfo,
+          own: true,
+        },
+      });
     }
   }
 
   private async resume(items: QueueItem[]): Promise<void> {
     for (const item of items) {
-      item.refused = false;
-      item.nextTry = 0;
-      await this.saveState(item);
+      try {
+        await this.edit(item, () => ({ refused: false }));
+        item.nextTry = 0;
+      } catch (error) {
+        debugLogger.error('Failed to update a queue item in the database:', error);
+      }
     }
     if (items.length) this.announce();
   }
@@ -372,6 +414,8 @@ class SyncQueueManager {
 
   private async sendItems(onlyDue: boolean): Promise<void> {
     const waiting: QueueItem[] = [];
+    // Another window can have made it one.
+    const isNoContactEdit = (item: QueueItem) => ({ payload }: Saved) => !isContactEdit({ ...item, payload });
     for (const item of [...this.queue]) {
       if (item.refused || !this.queue.includes(item) || !mayBeSentNow(item)) continue;
       // A change of many records that keeps failing must not hold up all others.
@@ -383,46 +427,53 @@ class SyncQueueManager {
       // The change is saved locally. Keeping it here could overwrite newer data after an upgrade, except for the edits
       // of a contact, which change only their own fields.
       if (!planAllowsCloudWrite(item.operationType, item.entityType)) {
-        if (!isAccountEmailUnverified() && !isContactEdit(item)) await this.remove(item);
+        if (!isAccountEmailUnverified()) await this.remove(item, isNoContactEdit(item));
         continue;
       }
       this.sending = item;
+      let sent = item.revision;
+      const isSent = ({ revision }: Saved) => revision === sent;
       const deletionEnds = item.operationType === 'delete' && item.entityId ? deletionStarts(item.account, item.entityType, item.entityId) : undefined;
       try {
-        // Another tab can have sent it.
-        const row = item.unsaved ? undefined : await item.database.syncQueue.get(item.id);
-        if (!row && !item.unsaved) {
-          this.queue = this.queue.filter(other => other !== item);
-          continue;
-        }
-        // Another tab can have joined a change.
-        if (row && row.revision !== item.revision) this.take(item, row);
-        if (!mayBeSentNow(item)) continue;
-        const { revision } = item;
+        // Another tab can have sent it, joined a change, or got a refusal.
+        if (await this.edit(item, () => undefined) === 'gone' || item.refused || !mayBeSentNow(item)) continue;
+        sent = item.revision;
         await item.operation();
-        if (!(await this.removeSent(item, revision))) this.askedAgain ??= 'due';
+        if (!(await this.remove(item, isSent))) this.askedAgain ??= 'due';
         debugLogger.log(`Successfully synced ${item.operationType} ${item.entityType}`);
       } catch (error) {
         // The account changed during the request.
         if (!mayBeSentNow(item)) continue;
         if (await isCloudSyncRefusal(error)) {
-          if (isContactEdit(item)) {
+          if (!(await this.remove(item, isNoContactEdit(item)))) {
             item.nextTry = Date.now() + MAX_RETRY_MS;
             holdUpLater();
-          } else await this.remove(item);
+          }
           continue;
         }
         if (isSettled(item.operationType, error)) {
-          await this.remove(item);
+          if (!(await this.remove(item, isSent))) this.askedAgain ??= 'due';
           continue;
         }
         item.lastError = errorText(error);
         item.retryCount++;
-        item.refused = isRefused(error);
-        item.payload = onlyRefused(item.payload, error);
-        item.operation = queuedOperation(item) ?? item.operation;
         item.nextTry = Date.now() + Math.min(RETRY_MS * 2 ** (item.retryCount - 1), MAX_RETRY_MS);
-        await this.saveState(item);
+        const { retryCount, lastError } = item;
+        const isRefusal = isRefused(error);
+        try {
+          await this.edit(item, saved => {
+            const payload = isSent(saved) ? onlyRefused(saved.payload, error) : saved.payload;
+            return { retryCount, lastError, ...(isRefusal && isSent(saved) && { refused: true }), ...(payload !== saved.payload && { payload }) };
+          });
+        } catch (failure) {
+          debugLogger.error('Failed to update a queue item in the database:', failure);
+          item.refused = isRefusal;
+        }
+        if (isRefusal && !item.refused) {
+          // Not the change that was joined to it meanwhile.
+          item.nextTry = 0;
+          this.askedAgain ??= 'due';
+        }
         if (!item.refused) holdUpLater();
         debugLogger.warn(`${item.refused ? 'Refused' : `Try ${item.retryCount} failed`}: ${item.operationType} ${item.entityType}:`, error);
       } finally {
@@ -436,16 +487,16 @@ class SyncQueueManager {
     }
   }
 
-  private async remove(item: QueueItem): Promise<void> {
-    // First from the database, or it would be loaded again.
+  /** False: it still waits, because what is saved is not what `isMeant` asks for. */
+  private async remove(item: QueueItem, isMeant: (saved: Saved) => boolean = () => true): Promise<boolean> {
     try {
-      await item.database.syncQueue.delete(item.id);
+      return await this.edit(item, saved => isMeant(saved) ? 'remove' : undefined) !== 'kept';
     } catch (error) {
       // The database of one item can be closed.
       debugLogger.error('Failed to remove an item from the database:', error);
+      this.forget(item);
+      return true;
     }
-    this.queue = this.queue.filter(other => other !== item);
-    item.unsaved?.();
   }
 
   /** Remove an item that was sent outside the queue. */
@@ -476,8 +527,12 @@ class SyncQueueManager {
 
   /** The changes stay on this device only. Records whose deletion is given up come back with the next sync. */
   async dismissRefused(): Promise<void> {
-    const refused = this.queue.filter(item => item.refused && mayBeSentNow(item));
-    for (const item of refused) await this.remove(item);
+    const refused: QueueItem[] = [];
+    for (const item of this.queue.filter(item => item.refused && mayBeSentNow(item))) {
+      const { revision } = item;
+      // Not if it was changed or sent again in another window.
+      if (await this.remove(item, saved => saved.revision === revision)) refused.push(item);
+    }
     // The syncs meanwhile left these records out, and would not ask for them again.
     const deleted = refused.filter(({ operationType }) => operationType === 'delete');
     for (const key of new Set(deleted.map(({ entityType }) => moduleOf(recordType(entityType))))) {
@@ -523,6 +578,7 @@ class SyncQueueManager {
   async clearQueue() {
     for (const { unsaved } of this.queue) unsaved?.();
     this.queue = [];
+    this.failed = [];
 
     // 清空数据库中的队列
     try {
@@ -588,21 +644,6 @@ class SyncQueueManager {
 
     const id = await item.database.syncQueue.add(serializedItem);
     return id as string;
-  }
-
-  private async saveState(item: QueueItem): Promise<void> {
-    const { database, id, retryCount, lastError, refused, payload } = item;
-    try {
-      await database.transaction('rw', database.syncQueue, async () => {
-        const row = await database.syncQueue.get(id);
-        // Another window has joined a change to it, so this payload is not complete.
-        const isOld = !!row && row.revision !== item.revision;
-        if (isOld) this.take(item, row);
-        await database.syncQueue.update(id, { retryCount, lastError, refused, ...(!isOld && { payload }) });
-      });
-    } catch (error) {
-      debugLogger.error('Failed to update a queue item in the database:', error);
-    }
   }
 
   /** The items of the current database. Once, unless a start or a reconnection asks for it. */

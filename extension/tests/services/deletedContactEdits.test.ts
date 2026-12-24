@@ -623,6 +623,119 @@ describe('two windows with the same database', () => {
     expect(inCloud().deleted).toBe(true);
     expect(await here()).toBeUndefined();
   });
+
+  const sentEdits = () => cloud.requests.filter(({ method }) => method === 'PATCH').map(({ body }) => body.customData);
+  const setTags = (tags: string[]) => editTags(contactService, { id, contactInfo }, () => tags);
+
+  it('a change that another window joined is sent with the first request', async () => {
+    await contactService.updateCustomData(id, { linkId: 'mine' });
+    await other.processQueue();
+    expect(sentEdits()).toEqual([{ notes: 'One', linkId: 'mine' }]);
+    await nothingWaits();
+  });
+
+  it.each([
+    ['removed', ['Old', 'A'], ['Old']],
+    ['added again', [], ['Old']],
+  ])('a tag is %s although the other window has just sent the opposite', async (_name, first, last) => {
+    await setTags(first);
+    const finish = await otherSends();
+    await setTags(last);
+    await finish();
+    hybridDataProvider.setOnlineStatus(true);
+    await nothingWaits();
+    expect(inCloud().customData).toMatchObject({ notes: 'One', customTags: last });
+  });
+
+  it('a tag is removed although the answer to the request that added it was lost', async () => {
+    await setTags(['Old', 'A']);
+    vi.mocked(apiClient.request).mockImplementationOnce((async (...args: [string, any]) => {
+      await cloud.request(...args);
+      throw new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false);
+    }) as any);
+    await syncQueue.processQueue();
+    expect(inCloud().customData.customTags).toEqual(['Old', 'A']);
+    await setTags(['Old']);
+    hybridDataProvider.setOnlineStatus(true);
+    await nothingWaits();
+    expect(inCloud().customData.customTags).toEqual(['Old']);
+  });
+
+  it('changes that both windows join at the same moment arrive', async () => {
+    const join = (queue: typeof syncQueue, field: string) => queue.addToQueue(
+      { id: field, operationType: 'update', entityType: 'contact', entityId: id, timestamp: Date.now(), operation: async () => {} },
+      { id, payload: { [field]: 'new' }, former: { version: 5, customTags: ['Old'] } });
+    await db.contacts.update(id, { 'customData.linkId': 'new', 'customData.website': 'new' } as any);
+    await Promise.all([join(syncQueue, 'linkId'), join(other, 'website')]);
+    hybridDataProvider.setOnlineStatus(true);
+    await nothingWaits();
+    expect(inCloud().customData).toMatchObject({ notes: 'One', linkId: 'new', website: 'new' });
+  });
+
+  it.each([['refuses', 400], ['does not know', 404]])('a change is still sent that was joined while the cloud %s the older one', async (_name, status) => {
+    let refuse: (() => void) | undefined;
+    vi.mocked(apiClient.request).mockImplementationOnce((() => new Promise((_resolve, reject) => {
+      refuse = () => reject(new APIError('No', status, status, null, false));
+    })) as any);
+    const sending = other.processQueue();
+    await vi.waitFor(() => expect(refuse).toBeDefined());
+    await contactService.updateCustomData(id, { notes: 'Two' });
+    refuse!();
+    await sending;
+    await nothingWaits();
+    expect(inCloud().customData.notes).toBe('Two');
+  });
+
+  it('a refused change that was sent again and changed in the other window is not dismissed here', async () => {
+    vi.mocked(apiClient.request).mockRejectedValueOnce(new APIError('No', 400, 400, null, false));
+    await syncQueue.processQueue();
+    await otherWindow();
+    const [item] = (other as any).queue;
+    await (other as any).resume([item]);
+    await syncQueue.dismissRefused();
+    expect(await db.syncQueue.count()).toBe(1);
+    await nothingWaits();
+    expect(inCloud().customData.notes).toBe('One');
+  });
+});
+
+describe('an edit of a contact when the queue cannot be written', () => {
+  beforeEach(async () => {
+    await contactSyncManager.performSync();
+    hybridDataProvider.setOnlineStatus(false);
+  });
+  const arrives = async (fields: object) => {
+    await reconnect();
+    expect(inCloud().customData).toMatchObject(fields);
+    expect(syncQueue.getQueueSize()).toBe(0);
+    expect(await db.syncQueue.count()).toBe(0);
+  };
+
+  it('arrives with the one that waits already', async () => {
+    await contactService.updateCustomData(id, { notes: 'Mine' });
+    vi.spyOn(db.syncQueue, 'update').mockRejectedValueOnce(new Error('Disk full'));
+    await contactService.updateCustomData(id, { email: 'mine@example.com' });
+    await arrives({ notes: 'Mine', email: 'mine@example.com' });
+  });
+
+  it('arrives when it is made while the one before it is being saved after all', async () => {
+    const add = db.syncQueue.add.bind(db.syncQueue);
+    const saving = vi.spyOn(db.syncQueue, 'add').mockRejectedValueOnce(new Error('Disk full'));
+    await contactService.updateCustomData(id, { notes: 'Mine' });
+    let save: (() => void) | undefined;
+    saving.mockImplementationOnce(((row: any) => new Promise((resolve, reject) => { save = () => { add(row).then(resolve, reject); }; })) as any);
+    const saved = (syncQueue as any).saveUnsaved();
+    await vi.waitFor(() => expect(save).toBeDefined());
+    const edit = contactService.updateCustomData(id, { email: 'mine@example.com' });
+    await vi.waitFor(async () => expect((await here()).customData.email).toBe('mine@example.com'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    save!();
+    await Promise.all([saved, edit]);
+    // Also after a restart.
+    (syncQueue as any).queue = [];
+    await syncQueue.rebuildOperationsFromDatabase();
+    await arrives({ notes: 'Mine', email: 'mine@example.com' });
+  });
 });
 
 it('while Cloud Sync is off, the edit of a contact and the deletion of a file wait, the deletion of a contact does not', async () => {
