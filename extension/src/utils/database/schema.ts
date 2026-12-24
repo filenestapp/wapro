@@ -184,6 +184,8 @@ export interface DbChatUpload {
 export interface DbChatMedia {
   account: string;
   messageId: string;
+  /** The contact, while there is no link. */
+  chatId?: string;
   /** The uploaded file. */
   link?: string;
   /** How often fetching the file failed. */

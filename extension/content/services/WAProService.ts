@@ -12,6 +12,14 @@ import { MediaCacheService } from './mediaCacheService';
 import { getCallLogMessageFields } from '../../src/utils/callLogMessage';
 import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation';
 
+// WhatsApp does not say whether its block list is loaded. This long after the start, an empty one is probably loaded, or surely.
+const EMPTY_BLOCKLIST_WAIT_MS = 10_000;
+const EMPTY_BLOCKLIST_SURE_MS = 60_000;
+const UNKNOWN_NUMBER = 'Unknown number';
+
+const serializedId = (id: any): string => id?._serialized ?? (typeof id === 'string' ? id : '');
+const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
+
 export class WAProService extends Singleton<WAProService> {
   private isWAReady: boolean = false;
   private eventsInitialized: boolean = false;
@@ -20,6 +28,8 @@ export class WAProService extends Singleton<WAProService> {
   private readonly CALL_LOG_RECONCILIATION_CACHE_MS = 5000;
   private callLogReconciliationCache: { expiresAt: number; count: number; logs: any[] } | null = null;
   private callLogReconciliationRequest: Promise<any[]> | null = null;
+  private blocklistLoaded = false;
+  private mainReadySince = 0;
 
   private methods: Map<string, boolean> = new Map();
   constructor() {
@@ -370,7 +380,7 @@ export class WAProService extends Singleton<WAProService> {
         return null;
       }
 
-      return this.convertContact(contact, chat);
+      return { ...await this.convertContact(contact, chat), isContactBlocked: await this.isBlockedPerson(contact) };
     } catch (error) {
       debugLogger.error('Error getting contact:', error);
       return null;
@@ -406,7 +416,7 @@ export class WAProService extends Singleton<WAProService> {
         const formattedPhone = contact.formattedPhone;
 
         // Check if formattedPhone is "Unknown number" - exclude from deduplication
-        const isUnknownNumber = formattedPhone === 'Unknown number';
+        const isUnknownNumber = formattedPhone === UNKNOWN_NUMBER;
 
         if (formattedPhone && !isUnknownNumber) {
           // Valid contact with phone and formattedPhone is not "Unknown number" - deduplicate these
@@ -481,7 +491,9 @@ export class WAProService extends Singleton<WAProService> {
       );
 
       // Add duplicateIds to converted contacts
+      const blocked = this.findBlocked(validContacts);
       for (const convertedContact of convertedContacts) {
+        if (blocked) convertedContact.isContactBlocked = blocked.has(convertedContact.id);
         const duplicateIds = duplicateIdsAfterConversion.get(convertedContact.id);
         if (duplicateIds) {
           convertedContact.duplicateIds = duplicateIds;
@@ -1156,6 +1168,55 @@ export class WAProService extends Singleton<WAProService> {
     }
   }
 
+  private isReadyFor(ms: number): boolean {
+    if (!this.mainReadySince && window.WPP?.conn?.isMainReady?.()) this.mainReadySince = Date.now();
+    return this.mainReadySince > 0 && Date.now() - this.mainReadySince >= ms;
+  }
+
+  /** The IDs in WhatsApp's block list, or null while it is not loaded. Until then nobody looks blocked. */
+  private readBlocklist(): Set<string> | null {
+    const ids = window.WPP?.blocklist?.all?.();
+    if (!Array.isArray(ids)) return null;
+    this.blocklistLoaded ||= ids.length > 0 || this.isReadyFor(EMPTY_BLOCKLIST_SURE_MS);
+    return this.blocklistLoaded ? new Set(ids.map(serializedId).filter(Boolean)) : null;
+  }
+
+  /** Whether the user has blocked a contact under any of its IDs, or undefined if WhatsApp does not say yet. */
+  private isBlocked(contact: any, blocklist = this.readBlocklist()): boolean | undefined {
+    if (contact?.isContactBlocked) return true;
+    return blocklist ? contactIds(contact).some(id => blocklist.has(id)) : undefined;
+  }
+
+  /** The IDs of the blocked ones of these contacts and of the same persons, or null if WhatsApp does not say yet. */
+  private findBlocked(contacts: any[]): Set<string> | null {
+    const blocklist = this.readBlocklist();
+    if (!blocklist) return null;
+    const blocked = contacts.filter(contact => this.isBlocked(contact, blocklist));
+    const phones = new Set(blocked.map(contact => contact.formattedPhone).filter(phone => phone && phone !== UNKNOWN_NUMBER));
+    const others = contacts.filter(contact => phones.has(contact.formattedPhone));
+    return new Set([...blocklist, ...[...blocked, ...others].flatMap(contactIds)]);
+  }
+
+  /** Like isBlocked(), but also finds a contact that is blocked under another ID with the same phone number. */
+  private async isBlockedPerson(contact: any): Promise<boolean | undefined> {
+    const isBlocked = this.isBlocked(contact);
+    if (isBlocked !== false || !this.readBlocklist()?.size) return isBlocked;
+    const blocked = this.findBlocked([...await window.WPP?.contact.list() ?? [], contact]);
+    return blocked ? contactIds(contact).some(id => blocked.has(id)) : undefined;
+  }
+
+  /**
+   * The IDs of all blocked contacts. Waits a little for the block list, and returns null if WhatsApp does not say.
+   * An empty list is not sure while it may still be loading.
+   */
+  public async getBlockedContacts(): Promise<{ ids: string[]; isSure: boolean } | null> {
+    const isEmpty = () => window.WPP?.blocklist?.all?.()?.length === 0 && this.isReadyFor(EMPTY_BLOCKLIST_WAIT_MS);
+    for (let i = 0; i < 30 && !this.readBlocklist() && !isEmpty(); i++) await new Promise(resolve => setTimeout(resolve, 500));
+    const blocked = this.findBlocked(await window.WPP?.contact.list() ?? []);
+    if (blocked) return { ids: [...blocked], isSure: true };
+    return isEmpty() ? { ids: [], isSure: false } : null;
+  }
+
   // Download media
   public async downloadMedia(message: ChatMessage, blob: boolean, imageCompress: boolean, caption: boolean): Promise<string | Blob> {
     // let message = rawMessage
@@ -1712,6 +1773,8 @@ export class WAProService extends Singleton<WAProService> {
       if ('album' == message.type) {
         if (message.$MsgImpl$p_1 && message.$MsgImpl$p_1._models) {
           let start = false;
+          // Files of blocked contacts are not uploaded.
+          const mayUpload = await this.isBlockedPerson(message.chat?.contact ?? { id: messageData.chatId }) === false;
           for (const item of message.$MsgImpl$p_1._models) {
             if (item.rowId == message.rowId) {
               start = true;
@@ -1721,7 +1784,7 @@ export class WAProService extends Singleton<WAProService> {
               if (item.viewMode == 'MEDIA_ALBUM') {
                 const itemMessage = await this.getCleanedMessage(item, false);
                 let mediaUrl = '';
-                if (itemMessage.isMedia) {
+                if (itemMessage.isMedia && mayUpload) {
                   try {
                     // Use cached download method
                     const result = await MediaCacheService.getInstance().downloadMedia(itemMessage);
@@ -1893,7 +1956,7 @@ export class WAProService extends Singleton<WAProService> {
       isGroup: contact?.isGroup(),
       isBusiness: Boolean(contact?.isBusiness),
       isEnterprise: Boolean(contact?.isEnterprise),
-      isContactBlocked: Boolean(contact?.isContactBlocked),
+      isContactBlocked: this.isBlocked(contact),
       businessProfile: this.safeValue(contact?.businessProfile?._serialized),
       lastSeen: this.safeValue(contact?.lastSeen),
       isManual: false,
@@ -1966,6 +2029,8 @@ export class WAProService extends Singleton<WAProService> {
           });
         }
       });
+      this.isReadyFor(0); // starts the clock
+      window.WPP?.ev.on('blocklist.sync', () => { this.blocklistLoaded = true; });
       //chat.new_message
       window.WPP?.ev.on('chat.new_message', async (message: any) => {
         debugLogger.log('New message in chat:', message);
@@ -1987,7 +2052,7 @@ export class WAProService extends Singleton<WAProService> {
 
         postMessageToWindow({
           type: 'NEW_MESSAGE_EVENT',
-          payload: { message: cleanedMessage }
+          payload: { message: cleanedMessage, blocked: await this.isBlockedPerson(message.chat?.contact ?? { id: cleanedMessage.chatId }) }
         });
       });
 

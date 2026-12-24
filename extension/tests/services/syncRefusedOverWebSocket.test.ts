@@ -20,6 +20,7 @@ import { contactSyncManager } from '../../src/services/sync/contactSyncManager'
 import { pluginSyncManager } from '../../src/services/sync/pluginSyncManager'
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
 
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }))
 let answer: (action: string, params: any) => any
 const refuse = (body: unknown) => { throw new Error(JSON.stringify(body)) }
 

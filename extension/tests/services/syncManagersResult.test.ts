@@ -61,6 +61,7 @@ vi.mock('../../src/services/authService', () => ({
   },
 }));
 
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }));
 vi.mock('../../src/services/whatsapp', () => ({
   default: { request: mocks.waRequest },
   whatsappService: { request: mocks.waRequest },

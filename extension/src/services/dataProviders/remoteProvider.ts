@@ -1,5 +1,6 @@
 import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin, RequestOptions } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
+import { withoutBlockedText } from '../../utils/blockedContact';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { dbUtils } from '../../utils/database';
@@ -244,14 +245,15 @@ const mergeWithDefaults = (data?: CustomData): CustomData => {
 const prepareSyncContact = (
   contact: WAContact,
   customData: CustomData,
-  version: number
+  version: number,
+  isBlocked?: boolean
 ): SyncContactPayload => ({
   id: contact.id,
-  payload: {
+  payload: withoutBlockedText({
     contactInfo: contact,
     customData,
     isActive: true,
-  },
+  }, isBlocked),
   updatedAt: new Date().toISOString(),
   version,
   deleted: false,
@@ -364,6 +366,14 @@ const toDbCampaign = (campaign: CampaignDto): DbCampaign => {
   };
 };
 
+/** Whether a contact is blocked now, as far as this device knows. */
+const isBlockedHere = async (id: string, contactInfo?: WAContact): Promise<boolean | undefined> => {
+  const still = sameAccount();
+  const contact = await localDataProvider.contacts.get(id);
+  still();
+  return contact?.contactInfo?.isContactBlocked ?? contactInfo?.isContactBlocked;
+};
+
 class RemoteContactProvider implements ContactDataProvider {
   async list(filter: ContactFilter = {}): Promise<DbContact[]> {
     const searchParams = new URLSearchParams();
@@ -409,12 +419,12 @@ class RemoteContactProvider implements ContactDataProvider {
       throw new Error('Remote provider requires contact.id and contact.contactInfo');
     }
 
-    const payload = {
+    const payload = withoutBlockedText({
       id: contact.id,
       contactInfo: contact.contactInfo,
       customData: mergeWithDefaults(contact.customData),
       isActive: contact.isActive ?? true,
-    };
+    }, await isBlockedHere(contact.id, contact.contactInfo));
 
     const response = await cloud.request<RemoteContactResponse, typeof payload>(
       '/user/contacts',
@@ -428,19 +438,10 @@ class RemoteContactProvider implements ContactDataProvider {
   }
 
   async update(id: string, payload: Partial<DbContact['customData']>, contactInfo?: WAContact): Promise<void> {
-    
-    let body = {};
-    if(payload) {
-      body = {
-        customData: payload,
-      };
-    }
-    if(contactInfo) {
-      body = {
-        ...body,
-        contactInfo: contactInfo,
-      };
-    }
+    const body = withoutBlockedText({
+      ...(payload ? { customData: payload } : {}),
+      ...(contactInfo ? { contactInfo } : {}),
+    }, contactInfo || payload?.lastMessage ? await isBlockedHere(id, contactInfo) : undefined);
     await cloud.request<RemoteContactResponse, Record<string, any>>(
       `/user/contacts/${encodeURIComponent(id)}`,
       {
@@ -479,7 +480,8 @@ class RemoteContactProvider implements ContactDataProvider {
       const cloned = cloneCustomData(merged);
       
       const version = localContact?.version ?? 1;
-      prepared.push(prepareSyncContact(contact, cloned, version));
+      prepared.push(prepareSyncContact(contact, cloned, version,
+        localContact?.contactInfo?.isContactBlocked ?? contact.isContactBlocked));
       options.onProgress?.({
         current: i + 1,
         total,

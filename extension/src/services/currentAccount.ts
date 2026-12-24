@@ -1,3 +1,4 @@
+import { getCurrentDatabase } from '../utils/database';
 import { authService } from './authService';
 
 /** The workspace and user that cloud data belongs to. */
@@ -11,3 +12,10 @@ export const isAccount = (account?: string): account is string => !!account && !
 
 /** To-dos in the cloud stay with the user, also in another workspace. */
 export const currentUser = (): string => String(authService.getState().userId ?? 0);
+
+/** Tells later whether the workspace, the user and the WhatsApp account are still the same. */
+export function watchAccount(): () => boolean {
+  const account = currentAccount();
+  const database = getCurrentDatabase();
+  return () => currentAccount() === account && getCurrentDatabase() === database;
+}

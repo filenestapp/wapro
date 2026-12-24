@@ -18,6 +18,8 @@ export interface SettingsSyncPlan {
 
 // These values control local sync bookkeeping and must not be synchronized as user preferences.
 const LOCAL_ONLY_SETTING_KEYS = new Set([
+  'blockedContactsRead',
+  'blockedContactsTextRemoved',
   'cloudSyncEnabled',
   'cloudContactsLastSync',
   'cloudMessagesLastSync',

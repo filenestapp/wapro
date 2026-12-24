@@ -1,19 +1,32 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiClient, APIError } from '../../src/services/apiClient';
+import { authService } from '../../src/services/authService';
+import { localDataProvider } from '../../src/services/dataProviders/localProvider';
+import { remoteDataProvider } from '../../src/services/dataProviders/remoteProvider';
+import { contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { contactService } from '../../src/services/contactService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
-import { closeAllDatabases, db, switchUserDatabase } from '../../src/utils/database';
+import { refreshBlockedContacts } from '../../src/services/sync/blockedContacts';
+import { closeAllDatabases, db, dbUtils, switchUserDatabase } from '../../src/utils/database';
 
 const id = 'a@c.us';
-const receive = (timestamp: number) => whatsappService.handleMessage(new MessageEvent('message', {
+const receive = (timestamp: number, blocked: boolean | null = false) => whatsappService.handleMessage(new MessageEvent('message', {
   source: window,
-  data: { type: 'NEW_MESSAGE_EVENT', payload: { message: { id: `m${timestamp}`, chatId: id, timestamp, body: `text ${timestamp}`, type: 'chat' } } },
+  data: { type: 'NEW_MESSAGE_EVENT', payload: { blocked, message: { id: `m${timestamp}`, chatId: id, timestamp, body: `text ${timestamp}`, type: 'chat' } } },
 }));
 const contactInfo = async (): Promise<any> => (await db.contacts.get(id))!.contactInfo;
 
+let blockedIds: any = null; // null: WhatsApp does not say
+let isSure = true;
+
 beforeEach(async () => {
+  blockedIds = null;
+  isSure = true;
+  vi.spyOn(whatsappService, 'requestContent').mockImplementation(async () => blockedIds && { ids: blockedIds, isSure });
   switchUserDatabase('contact-preview');
   await db.contacts.clear();
+  await db.settings.clear();
   await db.chatLastMessages.clear();
   await db.contacts.add({ id, contactInfo: { id, name: 'Old name', preview: { id: 'm10', t: 10 } }, customData: {} } as any);
 });
@@ -33,7 +46,7 @@ it('a new message updates the chat preview on this device at once', async () => 
   });
   await receive(20);
   expect(await contactInfo()).toEqual({
-    id, name: 'New name', hasChat: true, preview: { id: 'm20', t: 20, body: 'text 20', type: 'chat' },
+    id, name: 'New name', hasChat: true, isContactBlocked: false, preview: { id: 'm20', t: 20, body: 'text 20', type: 'chat' },
   });
   expect(upload).toHaveBeenCalledWith(id, expect.objectContaining({ id: 'm20' }));
   expect((await db.chatLastMessages.get(id))?.lastMessageId).toBe('m20');
@@ -42,9 +55,227 @@ it('a new message updates the chat preview on this device at once', async () => 
   expect((await contactInfo()).preview.id).toBe('m20');
 });
 
+it('a message of a blocked contact is not uploaded, nor its text with the contact', async () => {
+  const upload = vi.spyOn(chatListSyncManager, 'uploadMessage').mockResolvedValue(true);
+  const update = vi.spyOn(contactService, 'update');
+  await receive(20, true);
+  expect(upload).not.toHaveBeenCalled();
+  expect(await contactInfo()).toMatchObject({ isContactBlocked: true, preview: { body: 'text 20' } });
+
+  const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+  await remoteDataProvider.contacts.update(...update.mock.calls[0] as [string, any, any]);
+  const contact = (await db.contacts.get(id))!;
+  await remoteDataProvider.contacts.update(id, contact.customData); // what a new tag or a CSV import sends
+  await remoteDataProvider.contacts.syncWhatsAppContacts([contact.contactInfo]);
+  blockedIds = [id];
+  await contactSyncManager.performSync();
+  const sent = request.mock.calls.map(([, options]) => JSON.stringify(options?.body ?? ''));
+  expect(sent.filter(body => body.includes('"m20"'))).toHaveLength(5);
+  expect(sent.join()).not.toContain('text 20');
+
+  await receive(21, null); // WhatsApp does not say
+  expect(upload).not.toHaveBeenCalled();
+  expect((await contactInfo()).isContactBlocked).toBe(true);
+  await receive(22); // the user has unblocked the contact
+  expect(upload).toHaveBeenCalledOnce();
+  expect((await contactInfo()).isContactBlocked).toBe(false);
+});
+
 it('a message that the server does not have is not noted as uploaded', async () => {
   vi.spyOn(chatListSyncManager, 'uploadMessage').mockResolvedValue(false);
   await receive(20);
   expect((await contactInfo()).preview.id).toBe('m20');
   expect(await db.chatLastMessages.get(id)).toBeUndefined();
+});
+
+describe('whether a contact is blocked', () => {
+  const setBlocked = async (blocked: boolean) => {
+    await dbUtils.saveBlockedContacts(blocked ? [id] : []);
+  };
+  const isBlocked = async () => (await contactInfo()).isContactBlocked;
+
+  it('comes from WhatsApp, and stays when WhatsApp does not say', async () => {
+    blockedIds = [id];
+    await refreshBlockedContacts();
+    expect(await isBlocked()).toBe(true);
+    for (const answer of [null, 'x', []]) {
+      blockedIds = answer; // the last one may still be loading
+      isSure = false;
+      await refreshBlockedContacts();
+      await dbUtils.syncWhatsAppContacts([{ id, name: 'New name', isContactBlocked: undefined } as any]);
+      expect(await contactInfo()).toMatchObject({ name: 'New name', isContactBlocked: true });
+    }
+    blockedIds = [];
+    isSure = true;
+    const { version } = (await db.contacts.get(id))!;
+    await refreshBlockedContacts();
+    expect(await isBlocked()).toBe(false);
+    await refreshBlockedContacts(); // no change, so nothing new to sync
+    expect((await db.contacts.get(id))!.version).toBe(version! + 1);
+  });
+
+  it('is not saved to another account that is opened meanwhile', async () => {
+    vi.mocked(whatsappService.requestContent).mockImplementation(async () => {
+      switchUserDatabase('contact-preview-2');
+      await db.contacts.put({ id, contactInfo: { id }, customData: {} } as any);
+      return { ids: [id], isSure };
+    });
+    expect(await refreshBlockedContacts()).toBe(false);
+    expect(await isBlocked()).toBeUndefined();
+  });
+
+  it('holds back uploads until it is read once, but not longer than an hour', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    expect(await refreshBlockedContacts()).toBe(false);
+    expect(await contactSyncManager.performSync()).toEqual({ status: 'skipped' });
+    expect(request.mock.calls.map(([, options]) => options?.method)).toEqual([undefined]); // only the download
+    now.mockReturnValue(1_800_000_000_000 + 3_599_999);
+    expect(await refreshBlockedContacts()).toBe(false);
+    now.mockReturnValue(1_800_000_000_000 + 3_600_000);
+    expect(await refreshBlockedContacts()).toBe(true);
+
+    await db.settings.clear();
+    blockedIds = [];
+    isSure = false; // nobody is saved as blocked, so an empty list is good enough
+    expect(await refreshBlockedContacts()).toBe(true);
+    blockedIds = null;
+    expect(await refreshBlockedContacts()).toBe(true); // it has been read before
+  });
+
+  it('goes to the cloud once when it changes', async () => {
+    const request = vi.spyOn(apiClient, 'request').mockImplementation(async (_path, options: any) => ({ code: 0, data: { synced: (options?.body as any)?.contacts } } as any));
+    const pushed = async () => {
+      request.mockClear();
+      await new Promise(resolve => setTimeout(resolve, 5)); // changes are found by their time
+      await contactSyncManager.performSync();
+      return request.mock.calls.flatMap(([, options]: any) => options?.body?.contacts ?? []).map((contact: any) => contact.payload.contactInfo.isContactBlocked);
+    };
+    blockedIds = [];
+    await pushed();
+    expect(await pushed()).toEqual([]);
+    blockedIds = [id];
+    expect(await pushed()).toEqual([true]);
+    expect(await pushed()).toEqual([]);
+    blockedIds = [];
+    expect(await pushed()).toEqual([false]);
+    expect(await pushed()).toEqual([]);
+  });
+
+  it('removes the text that the cloud already has, once, and again after a failure', async () => {
+    await db.contacts.update(id, { customData: { lastMessage: { id: 'm20', body: 'text 20' } }, 'contactInfo.preview': { id: 'm20', t: 20, body: 'text 20' } } as any);
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    const sent = async () => {
+      request.mockClear();
+      await refreshBlockedContacts();
+      return request.mock.calls.map(([path, options]) => [options?.method, path, options?.body]);
+    };
+    const patch = ['PATCH', `/user/contacts/${encodeURIComponent(id)}`, {
+      contactInfo: { isContactBlocked: true, preview: { id: 'm20', t: 20, body: '' } }, customData: { lastMessage: { id: 'm20', body: '' } },
+    }];
+    blockedIds = [];
+    expect(await sent()).toEqual([]);
+    blockedIds = [id];
+    request.mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
+    expect(await sent()).toEqual([patch]);
+    expect(await sent()).toEqual([patch]);
+    expect(await sent()).toEqual([]);
+    blockedIds = [];
+    await sent();
+    blockedIds = [id];
+    request.mockRejectedValueOnce(new APIError('not there', 404, 404, undefined, false));
+    expect(await sent()).toEqual([patch]);
+    expect(await sent()).toEqual([]);
+    vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any); // another account has its own copy
+    expect(await sent()).toEqual([patch]);
+    expect((await contactInfo()).preview.body).toBe('text 20');
+  });
+
+  it('sends no contacts when the account changes while it is read', async () => {
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    vi.mocked(whatsappService.requestContent).mockImplementation(async () => {
+      vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any);
+      return { ids: [id], isSure };
+    });
+    expect(await contactSyncManager.performSync()).toEqual({ status: 'skipped' });
+    expect(request).not.toHaveBeenCalled();
+    expect(await isBlocked()).toBeUndefined();
+  });
+
+  it('is read before a change is sent, but not for the account that is opened meanwhile', async () => {
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    const get = vi.spyOn(localDataProvider.contacts, 'get');
+    const info: any = { id };
+    for (const send of [
+      () => remoteDataProvider.contacts.update(id, {}, info),
+      () => remoteDataProvider.contacts.create({ id, contactInfo: info }),
+    ]) {
+      let state: any;
+      get.mockImplementationOnce(async () => {
+        state = vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any);
+        return null;
+      });
+      await expect(send()).rejects.toThrow('The account changed');
+      state.mockRestore();
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('comes from another device while this one does not know', async () => {
+    await dbUtils.setSetting('blockedContactsRead', { isRead: true });
+    vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: { contacts: [{ id, version: 100, payload: { contactInfo: { id, isContactBlocked: true } } }] } } as any);
+    await contactSyncManager.performSync();
+    expect(await isBlocked()).toBe(true);
+  });
+
+  it('is read before the contacts are sent', async () => {
+    blockedIds = [id];
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    await contactSyncManager.performSync();
+    const [contact] = request.mock.calls.flatMap(([, options]: any) => options?.body?.contacts ?? []);
+    expect(contact.payload.contactInfo.isContactBlocked).toBe(true);
+  });
+
+  it('and the text on this device are not replaced by what another device sent', async () => {
+    await receive(20);
+    await setBlocked(true);
+    const remote = (messageId: string, version: number) => ({ id, version, payload: {
+      contactInfo: { id, name: 'Remote', isContactBlocked: false, preview: { id: messageId, t: 20, body: '' } },
+      customData: { lastMessage: { id: messageId, body: '' } },
+    } });
+    vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: { contacts: [remote('m20', 100)] } } as any);
+    await contactSyncManager.performSync();
+    expect(await db.contacts.get(id)).toMatchObject({
+      contactInfo: { name: 'Remote', isContactBlocked: true, preview: { body: 'text 20' } }, customData: { lastMessage: { body: 'text 20' } },
+    });
+    vi.mocked(apiClient.request).mockResolvedValue({ code: 0, data: { contacts: [remote('m21', 200)] } } as any);
+    await contactSyncManager.performSync();
+    expect((await contactInfo()).preview).toMatchObject({ id: 'm21', body: '' });
+  });
+
+  it('counts when a change that has waited is sent', async () => {
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    const info: any = { id, isContactBlocked: false, preview: { id: 'm20', t: 20, body: 'text 20' } };
+    const customData: any = { lastMessage: { id: 'm20', body: 'text 20' } };
+    const { contacts } = remoteDataProvider;
+    const send = async () => {
+      request.mockClear();
+      await contacts.create({ id, contactInfo: info, customData });
+      await contacts.update(id, customData, info);
+      await contacts.syncWhatsAppContacts([info]);
+      return request.mock.calls.map(([, options]) => JSON.stringify(options?.body));
+    };
+    await db.contacts.update(id, { customData });
+    await setBlocked(true);
+    for (const body of await send()) {
+      expect(body).toContain('"isContactBlocked":true');
+      expect(body).not.toContain('text 20');
+    }
+    await setBlocked(false);
+    info.isContactBlocked = true;
+    for (const body of await send()) {
+      expect(body).toContain('"isContactBlocked":false');
+      expect(body).toContain('text 20');
+    }
+  });
 });

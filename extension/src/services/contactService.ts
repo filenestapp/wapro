@@ -323,6 +323,7 @@ function diffContactInfo(keys: (keyof WAContact)[], existingContact: WAContact, 
       // Always skip profile picture comparison as it's handled by async update queue
       continue;
     }
+    if (key === 'isContactBlocked' && newContact.isContactBlocked === undefined) continue; // WhatsApp does not say yet
     if (key === "labels") {
       if (compareStringArrays(existingContact.labels || [], newContact.labels || [])) {
         // Labels are the same, skip comparison
