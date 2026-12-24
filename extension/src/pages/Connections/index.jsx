@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { History, Loader, Pencil, Plus, PlugZap } from 'lucide-react';
 import Confirm from '../../components/ui/Confirm';
 import ToastContainer from '../../components/ui/ToastContainer';
@@ -29,6 +29,9 @@ const Connections = () => {
   const [problem, setProblem] = useState('');
   const [drawer, setDrawer] = useState(null); // { type: 'connection' | 'action' | 'runs', id?, connectionId?, opened }
   const [confirm, setConfirm] = useState({ isOpen: false });
+  const unsaved = useRef(false);
+  const current = useRef(drawer);
+  current.current = drawer;
 
   const load = useCallback(async () => {
     try {
@@ -53,19 +56,46 @@ const Connections = () => {
   const mayEdit = useCallback((item) => canEdit && item.editable, [canEdit]);
   const editable = useMemo(() => connections.filter(mayEdit), [connections, mayEdit]);
   const actionName = useCallback((id) => actions.find((action) => action.id === id)?.name || '', [actions]);
-  const open = (type, rest = {}) => setDrawer({ type, ...rest, opened: Date.now() });
-  const close = useCallback(() => setDrawer(null), []);
+  const closeConfirm = () => setConfirm({ isOpen: false });
 
+  /** Shows another drawer, or none. Asks first when something typed would be lost. */
+  const show = (next) => {
+    if (!unsaved.current) {
+      setDrawer(next);
+      return;
+    }
+    setConfirm({
+      isOpen: true,
+      title: t('cnDiscardTitle'),
+      message: t('cnDiscardBody'),
+      confirmText: t('cnDiscard'),
+      cancelText: t('cnKeepEditing'),
+      onConfirm: () => {
+        closeConfirm();
+        setDrawer(next);
+      },
+    });
+  };
+  const open = (type, rest = {}) => show({ type, ...rest, opened: Date.now() });
+  // Esc reaches the drawer below a question, but answers only the question.
+  const close = () => (confirm.isOpen ? closeConfirm() : show(null));
+
+  /** After saving. A drawer that was closed or replaced in the meantime stays that way. */
+  const finish = (next) => {
+    const { opened } = drawer;
+    if (current.current?.opened !== opened) return;
+    closeConfirm();
+    setDrawer(next);
+  };
   const connectionSaved = async (saved) => {
     success(t('success'), t('cnSaved'));
     await load();
     // Stays open after it is created, so that it can be tested.
-    if (drawer.id) close();
-    else open('connection', { id: saved.id });
+    finish(drawer.id ? null : { type: 'connection', id: saved.id, opened: Date.now() });
   };
   const actionSaved = async () => {
     success(t('success'), t('cnSaved'));
-    close();
+    finish(null);
     await load();
   };
   const reload = async () => {
@@ -78,10 +108,10 @@ const Connections = () => {
     title: t('cnDeleteTitle', { name: item.name }),
     message: t(isConnection ? 'cnDeleteConnectionBody' : 'cnDeleteActionBody'),
     onConfirm: async () => {
-      setConfirm({ isOpen: false });
+      closeConfirm();
       try {
         await (isConnection ? integrationService.deleteConnection(item.id) : integrationService.deleteAction(item.id));
-        close();
+        setDrawer(null);
       } catch (err) {
         error(t('error'), integrationErrorText(err, t));
       }
@@ -197,6 +227,7 @@ const Connections = () => {
           isOwner={user?.role === 'owner'}
           onSaved={connectionSaved}
           onChangedElsewhere={reload}
+          unsaved={unsaved}
           onDelete={connection ? () => askDelete(connection, true) : null}
           onClose={close}
           t={t}
@@ -210,6 +241,7 @@ const Connections = () => {
           connections={editable}
           onSaved={actionSaved}
           onChangedElsewhere={reload}
+          unsaved={unsaved}
           onDelete={action ? () => askDelete(action, false) : null}
           onClose={close}
           t={t}
@@ -220,12 +252,12 @@ const Connections = () => {
       <ToastContainer toasts={toasts} onHideToast={hideToast} />
       <Confirm
         isOpen={confirm.isOpen}
-        onClose={() => setConfirm({ isOpen: false })}
+        onClose={closeConfirm}
         onConfirm={confirm.onConfirm}
         title={confirm.title}
         message={confirm.message}
-        confirmText={t('lbDelete')}
-        cancelText={t('cancel')}
+        confirmText={confirm.confirmText || t('lbDelete')}
+        cancelText={confirm.cancelText || t('cancel')}
         type="danger"
       />
     </div>

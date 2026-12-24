@@ -590,7 +590,7 @@ export class MessageService extends Singleton<MessageService> {
 
       const result = await iframeWorkflowService.executeWorkflowViaIframe(workflowId, workflowContext);
 
-      debugLogger.log('[AI Assistant] Workflow execution result', result);
+      debugLogger.log('[AI Assistant] Workflow execution result', result?.code);
       return result.code === 0 ? result.data : null;
     } catch (error) {
       debugLogger.error('[AI Assistant] Error executing workflow:', error);

@@ -49,6 +49,51 @@ describe('pluginService', () => {
     expect(ran).not.toHaveBeenCalled();
   });
 
+  it('shows the other cards when one takes too long', async () => {
+    vi.useFakeTimers();
+    try {
+      action('read');
+      vi.spyOn(integrationService, 'runAction').mockImplementation((id) => (
+        id === 'slow' ? new Promise(() => {}) : Promise.resolve({ runId: 'r', output: 'Gold', durationMs: 1 })
+      ) as any);
+      const cards = pluginService.loadCards([{ ...plugin, actionId: 'slow' }, plugin], '1@c.us', getUser);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect((await cards).map(({ content }) => content)).toEqual([translations.en.cnErrCardSlow, 'Gold']);
+    } finally {
+      vi.useRealTimers();
+      (pluginService as any).cardRuns = 0;
+    }
+  });
+
+  it('runs four cards at once and starts none that is out of time', async () => {
+    vi.useFakeTimers();
+    try {
+      action('read');
+      const ends: (() => void)[] = [];
+      const ran = vi.spyOn(integrationService, 'runAction').mockImplementation(() => new Promise((resolve) => {
+        ends.push(() => resolve({ runId: 'r', output: 'Gold', durationMs: 1 }));
+      }));
+      const cards = pluginService.loadCards(Array(6).fill(plugin), '1@c.us', getUser);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(ran).toHaveBeenCalledTimes(4);
+      ends[0]();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ran).toHaveBeenCalledTimes(5);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect((await cards).map(({ content }) => content)).toEqual(['Gold', ...Array(5).fill(translations.en.cnErrCardSlow)]);
+
+      ends.forEach((end) => end());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ran).toHaveBeenCalledTimes(5);
+      const next = pluginService.loadCard(plugin, '1@c.us', getUser);
+      await vi.advanceTimersByTimeAsync(0);
+      ends.at(-1)!();
+      expect((await next).content).toBe('Gold');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('syncs with the sync action and says why it failed', async () => {
     action('write');
     vi.spyOn(hybridDataProvider.plugins, 'get').mockResolvedValue(plugin);

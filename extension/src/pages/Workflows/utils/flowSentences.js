@@ -2,20 +2,18 @@
 import { describeInterval } from '../../AutoReply/utils/ruleSentences';
 import { parseActionData } from './workflowHelpers';
 
-export const TRIGGERS = ['manual', 'auto', 'schedule', 'backend'];
+export const TRIGGERS = ['manual', 'schedule', 'backend'];
 
 /** When a flow runs, read from how it is stored. */
-export const flowTrigger = ({ label, autoExecute, schedule }) => {
+export const flowTrigger = ({ label, schedule }) => {
   if (schedule?.enabled) return 'schedule';
-  if (label === 'backend') return 'backend';
-  return autoExecute ? 'auto' : 'manual';
+  return label === 'backend' ? 'backend' : 'manual';
 };
 
 /** The stored fields for a chosen trigger. The schedule interval is kept as it is. */
 export const applyTrigger = (form, trigger) => ({
   ...form,
   label: trigger === 'backend' ? 'backend' : 'frontend',
-  autoExecute: trigger === 'auto',
   schedule: { ...(form.schedule || {}), enabled: trigger === 'schedule' },
 });
 
@@ -77,7 +75,7 @@ export const describeAction = (workflow, action, t, { templateName, labelName, a
 /** Sentence parts for a stored flow row. */
 export const flowSentence = (workflow, t, helpers = {}) => {
   const action = parseActionData(workflow.action);
-  const trigger = flowTrigger({ label: workflow.label, autoExecute: action.autoExecute, schedule: action.schedule });
+  const trigger = flowTrigger({ label: workflow.label, schedule: action.schedule });
   return {
     trigger,
     when: describeWhen(trigger, action.schedule, t),
@@ -96,7 +94,7 @@ export const groupFlows = (workflows) => {
       return;
     }
     const action = parseActionData(workflow.action);
-    const trigger = flowTrigger({ label: workflow.label, autoExecute: action.autoExecute, schedule: action.schedule });
+    const trigger = flowTrigger({ label: workflow.label, schedule: action.schedule });
     if (trigger === 'schedule') groups.schedule.push(workflow);
     else if (trigger === 'backend') groups.backend.push(workflow);
     else groups.chat.push(workflow);

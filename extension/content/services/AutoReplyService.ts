@@ -490,7 +490,7 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
     // Execute workflow via iframe workflow service
     const result = await iframeWorkflowService.executeWorkflowViaIframe(workflowId, workflowContext);
 
-    debugLogger.log('AutoReplyService: Workflow execution result', result);
+    debugLogger.log('AutoReplyService: Workflow execution result', result?.code);
 
     if (result.code === 0 && result.data) {
       const workflowResponse = result.data;

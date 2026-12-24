@@ -37,10 +37,6 @@ export interface ModalDisplayOptions {
   cacheKey?: string;
   /** Callback to clear cache and re-execute */
   clearCacheAndReexecute?: () => Promise<void>;
-  /** Original function name (for cache updates) */
-  functionName?: string;
-  /** Original message text (for cache updates) */
-  messageText?: string;
 }
 
 /**
@@ -407,7 +403,7 @@ export class ModalManager extends Singleton<ModalManager> {
             resolve(result);
           } else if (result.actionType === 'workflow' && result.workflowId) {
             // Execute workflow
-            debugLogger.log('[ModalManager] Executing workflow:', result.workflowId, result.content);
+            debugLogger.log('[ModalManager] Executing workflow:', result.workflowId);
 
             try {
               // Build workflow context
@@ -427,7 +423,7 @@ export class ModalManager extends Singleton<ModalManager> {
 
               // Check execution result and route to appropriate UI
               if (workflowResult.code === 0) {
-                debugLogger.log('[ModalManager] Workflow executed successfully, routing UI:', workflowResult.data);
+                debugLogger.log('[ModalManager] Workflow executed successfully, routing UI');
 
                 if (this.isUnsuccessfulWorkflowResponse(workflowResult.data)) {
                   toast.error(this.getWorkflowResponseErrorMessage(workflowResult.data));
@@ -437,20 +433,8 @@ export class ModalManager extends Singleton<ModalManager> {
                 }
 
                 // Update cache if cacheKey is available
-                if (options?.cacheKey && options.functionName) {
-                  try {
-                    await this.cacheService.cacheFunctionResult(
-                      options.cacheKey,
-                      options.functionName,
-                      messageId,
-                      options.messageText || '',
-                      currentChatId,
-                      { data: workflowResult.data?.data || workflowResult.data }
-                    );
-                    debugLogger.log('[ModalManager] Function cache updated after workflow execution:', options.cacheKey);
-                  } catch (cacheError) {
-                    debugLogger.error('[ModalManager] Failed to update cache after workflow execution:', cacheError);
-                  }
+                if (options?.cacheKey) {
+                  this.cacheService.cacheFunctionResult(options.cacheKey, { data: workflowResult.data?.data || workflowResult.data });
                 }
 
                 // Close current modal before showing new UI
@@ -470,7 +454,7 @@ export class ModalManager extends Singleton<ModalManager> {
                 resolve(result);
               } else {
                 toast.error(t('workflowExecutionFailed') + ': ' + (workflowResult.message || t('unknownError')));
-                debugLogger.error('[ModalManager] Workflow execution failed:', workflowResult);
+                debugLogger.error('[ModalManager] Workflow execution failed:', workflowResult.code);
                 ModalUtils.closeModal(modal);
                 resolve(result);
               }
@@ -606,16 +590,6 @@ export class ModalManager extends Singleton<ModalManager> {
    */
   private async handleDisplay(resultData: any, messageId?: string, currentChatId?: string): Promise<void> {
     const data = resultData?.data?.data || resultData?.data;
-
-    debugLogger.log('[ModalManager] handleDisplay data check:', {
-      'resultData': resultData,
-      'resultData?.data': resultData?.data,
-      'resultData?.data?.data': resultData?.data?.data,
-      'final data': data,
-      'data type': typeof data,
-      'data keys': data ? Object.keys(data) : 'N/A',
-      '!data': !data
-    });
 
     if (!data) {
       toast.error('No data to display');
@@ -766,7 +740,7 @@ export class ModalManager extends Singleton<ModalManager> {
           payload
         });
 
-        debugLogger.log('[ModalManager] OPEN_TODO_LIST_WITH_CREATE sent successfully:', payload);
+        debugLogger.log('[ModalManager] OPEN_TODO_LIST_WITH_CREATE sent successfully');
         toast.success(t('addedToTodo') || 'Added to TODO');
 
         // Close the modal after successful addition
@@ -1450,7 +1424,7 @@ export class ModalManager extends Singleton<ModalManager> {
         await this.waPro.sendMessage(chatId, message);
       }
 
-      debugLogger.log('[ModalManager] WhatsApp message sent:', { chatId, message, quotedMessage });
+      debugLogger.log('[ModalManager] WhatsApp message sent:', chatId);
     } catch (error) {
       debugLogger.error('[ModalManager] Failed to send WhatsApp message:', error);
       throw error;

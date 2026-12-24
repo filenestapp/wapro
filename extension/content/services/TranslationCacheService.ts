@@ -27,17 +27,6 @@ export interface CachedSmartReply {
   expiresAt: number; // Expiration timestamp
 }
 
-export interface CachedFunctionResult {
-  cacheKey: string;
-  functionName: string;
-  messageId: string;
-  messageText: string;
-  chatId: string;
-  data: any; // Function response data
-  timestamp: number;
-  expiresAt: number; // Expiration timestamp
-}
-
 export interface CachedMediaUrl {
   messageId: string;
   serialized: string;
@@ -51,10 +40,11 @@ export interface TranslationCacheConfig {
   cacheExpiryHours: number;
 }
 
+const MAX_FUNCTION_RESULTS = 100;
+
 class TranslationCacheDatabase extends Dexie {
   translations!: Table<CachedTranslation, string>;
   smartReplies!: Table<CachedSmartReply, string>;
-  functionResults!: Table<CachedFunctionResult, string>;
   mediaUrls!: Table<CachedMediaUrl, string>;
 
   constructor() {
@@ -81,6 +71,9 @@ class TranslationCacheDatabase extends Dexie {
       functionResults: 'cacheKey, functionName, messageId, chatId, timestamp, expiresAt',
       mediaUrls: 'serialized, messageId, timestamp, expiresAt'
     });
+
+    // Results of Flows are kept in memory only.
+    this.version(5).stores({ functionResults: null });
   }
 }
 
@@ -89,6 +82,7 @@ export class TranslationCacheService extends Singleton<TranslationCacheService> 
   private config: TranslationCacheConfig;
   private dbInitialized: boolean = false;
   private initPromise: Promise<void> | null = null;
+  private functionResults = new Map<string, any>();
 
   constructor(config?: Partial<TranslationCacheConfig>) {
     super();
@@ -490,132 +484,22 @@ export class TranslationCacheService extends Singleton<TranslationCacheService> 
     }
   }
 
-  // Function Result Cache Methods
+  // Results of Flows can hold customer data of another system: in memory only, gone when the page reloads
 
-  /**
-   * Get cached function result
-   */
-  async getCachedFunctionResult(cacheKey: string): Promise<CachedFunctionResult | null> {
-    try {
-      await this.initDB();
-      
-      const cached = await this.db.functionResults.get(cacheKey);
-      
-      if (!cached) {
-        return null;
-      }
+  getCachedFunctionResult(cacheKey: string): { data: any } | null {
+    return this.functionResults.has(cacheKey) ? { data: this.functionResults.get(cacheKey) } : null;
+  }
 
-      debugLogger.log('TranslationCache: Function result cache hit', cacheKey);
-      return cached;
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to get cached function result', error);
-      return null;
+  cacheFunctionResult(cacheKey: string, data: any): void {
+    this.functionResults.delete(cacheKey);
+    this.functionResults.set(cacheKey, data);
+    if (this.functionResults.size > MAX_FUNCTION_RESULTS) {
+      this.functionResults.delete(this.functionResults.keys().next().value!);
     }
   }
 
-  /**
-   * Cache function result
-   */
-  async cacheFunctionResult(
-    cacheKey: string,
-    functionName: string,
-    messageId: string,
-    messageText: string,
-    chatId: string,
-    data: any
-  ): Promise<void> {
-    try {
-      await this.initDB();
-
-      const cachedFunctionResult: CachedFunctionResult = {
-        cacheKey,
-        functionName,
-        messageId,
-        messageText: messageText.substring(0, 200), // Limit text length to avoid storage issues
-        chatId,
-        data,
-        timestamp: Date.now(),
-        expiresAt: Date.now() + (this.config.cacheExpiryHours * 60 * 60 * 1000),
-      };
-
-      await this.db.functionResults.put(cachedFunctionResult);
-      
-      debugLogger.log('TranslationCache: Function result cached successfully', cacheKey);
-      
-      // Cleanup old entries in background
-      this.cleanupExpiredFunctionResults();
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to cache function result', error);
-    }
-  }
-
-  /**
-   * Delete a specific cached function result
-   */
-  async deleteCachedFunctionResult(cacheKey: string): Promise<void> {
-    try {
-      await this.initDB();
-      await this.db.functionResults.delete(cacheKey);
-      debugLogger.log('TranslationCache: Cached function result deleted', cacheKey);
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to delete cached function result', error);
-    }
-  }
-
-  /**
-   * Clear all function result cache
-   */
-  async clearFunctionResultCache(): Promise<void> {
-    try {
-      await this.initDB();
-      await this.db.functionResults.clear();
-      debugLogger.log('TranslationCache: All function result cache cleared');
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to clear function result cache', error);
-    }
-  }
-
-  /**
-   * Clean up expired function result entries
-   */
-  private async cleanupExpiredFunctionResults(): Promise<void> {
-    try {
-      const now = Date.now();
-      const expiredCount = await this.db.functionResults
-        .where('expiresAt')
-        .below(now)
-        .delete();
-      
-      if (expiredCount > 0) {
-        debugLogger.log(`TranslationCache: Cleaned up ${expiredCount} expired function result entries`);
-      }
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to cleanup expired function results', error);
-    }
-  }
-
-  /**
-   * Get function result cache statistics
-   */
-  async getFunctionResultCacheStats(): Promise<{
-    totalEntries: number;
-    expiredEntries: number;
-  }> {
-    try {
-      await this.initDB();
-
-      const entries = await this.db.functionResults.toArray();
-      const now = Date.now();
-      const expiredEntries = entries.filter(entry => entry.expiresAt <= now).length;
-
-      return {
-        totalEntries: entries.length,
-        expiredEntries,
-      };
-    } catch (error) {
-      debugLogger.error('TranslationCache: Failed to get function result cache stats', error);
-      return { totalEntries: 0, expiredEntries: 0 };
-    }
+  deleteCachedFunctionResult(cacheKey: string): void {
+    this.functionResults.delete(cacheKey);
   }
 
   /**

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { integrationErrorText, integrationService } from '../../../services/integrationService';
 import { AUTH_TYPES, connectionForm, connectionInput, connectionProblem, needsSecret } from '../utils/connectionForm';
-import { Drawer, DrawerButtons, Field, Section, Segmented, hintText, problemText, secondaryButton } from './fields';
+import { Drawer, DrawerButtons, Field, Section, Segmented, hintText, problemText, secondaryButton, useUnsaved } from './fields';
 
 /** Creates or edits a connection. A typed key lives only in this form and leaves it only on Save. */
-const ConnectionDrawer = ({ connection, isOwner, onSaved, onChangedElsewhere, onDelete, onClose, t }) => {
+const ConnectionDrawer = ({ connection, isOwner, onSaved, onChangedElsewhere, unsaved, onDelete, onClose, t }) => {
   const [form, setForm] = useState(() => connectionForm(connection));
+  useUnsaved(form, unsaved);
   const [problem, setProblem] = useState('');
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);

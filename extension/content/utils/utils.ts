@@ -60,8 +60,8 @@ export function makeMessageRequestId(message: PostMessage): PostMessage {
 }
 
 export function postMessageToWindow(message: PostMessage): string | undefined {
-    debugLogger.log('postMessageToWindow', message);
     message = makeMessageRequestId(message);
+    debugLogger.log('postMessageToWindow', message.type, message.requestId);
     window.postMessage(message, '*');
     return message.requestId;
 }

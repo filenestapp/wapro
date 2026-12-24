@@ -303,33 +303,6 @@ describe('TranslationCacheService - Media URL Expiry', () => {
   })
 })
 
-describe('TranslationCacheService - Message Text Truncation', () => {
-  // Replicates: messageText.substring(0, 200) in cacheFunctionResult
-  const truncateText = (text: string, maxLen: number = 200): string => {
-    return text.substring(0, maxLen)
-  }
-
-  it('should not truncate text shorter than 200 chars', () => {
-    const text = 'short message'
-    expect(truncateText(text)).toBe('short message')
-  })
-
-  it('should truncate text at 200 chars', () => {
-    const text = 'a'.repeat(300)
-    expect(truncateText(text)).toHaveLength(200)
-  })
-
-  it('should keep text exactly 200 chars as-is', () => {
-    const text = 'a'.repeat(200)
-    expect(truncateText(text)).toHaveLength(200)
-    expect(truncateText(text)).toBe(text)
-  })
-
-  it('should handle empty string', () => {
-    expect(truncateText('')).toBe('')
-  })
-})
-
 describe('TranslationCacheService - Update Config Merge', () => {
   // Replicates: this.config = { ...this.config, ...newConfig }
   const mergeConfig = (

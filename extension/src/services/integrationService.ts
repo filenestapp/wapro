@@ -14,6 +14,7 @@ import type {
   IntegrationRunResult,
 } from '../types/whatsapp';
 import { apiClient, APIError } from './apiClient';
+import { debugLogger } from '../utils/debug';
 import { t } from '../utils/translation';
 
 /** A little more than the longest action (270 seconds), so the server always answers first. */
@@ -26,6 +27,7 @@ const TEXT_BY_CODE: Record<string, string> = {
   INTEGRATION_LIMIT_REACHED: 'cnErrLimit',
   INTEGRATION_UNAVAILABLE: 'cnErrUnavailable',
   CARD_ACTION_WRITES: 'cnErrCardWrites',
+  CARD_TIMEOUT: 'cnErrCardSlow',
   UPGRADE_REQUIRED: 'cnErrPlan',
   EMAIL_VERIFICATION_REQUIRED: 'accessVerify',
 };
@@ -63,8 +65,16 @@ class IntegrationService {
   }
 
   /** Runs go over HTTP only: a WebSocket request that gets no answer is sent again and could write twice. */
-  private run(path: string, body: unknown): Promise<IntegrationRunResult> {
-    return this.call(path, { method: 'POST', body, skipWebSocket: true, timeout: RUN_TIMEOUT_MS });
+  private async run(path: string, body: unknown): Promise<IntegrationRunResult> {
+    try {
+      const result = await this.call<IntegrationRunResult>(path, { method: 'POST', body, skipWebSocket: true, timeout: RUN_TIMEOUT_MS });
+      debugLogger.log('[Integrations] Run ok:', result.runId);
+      return result;
+    } catch (error) {
+      const { code, data } = error as APIError;
+      debugLogger.warn('[Integrations] Run failed:', code, data?.type, data?.runId);
+      throw error;
+    }
   }
 
   private async change<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<T> {

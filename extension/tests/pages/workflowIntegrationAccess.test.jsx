@@ -486,7 +486,7 @@ describe('Flows page boundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(hybridDataProvider.actions.create).toHaveBeenCalledTimes(1));
     const { action } = hybridDataProvider.actions.create.mock.calls[0][0];
-    expect(action).toEqual({ autoExecute: false, actionId: 'act-1', contextCount: 5 });
+    expect(action).toEqual({ actionId: 'act-1', contextCount: 5 });
   });
 
   it('Business: the flow chart offers the integration step', async () => {

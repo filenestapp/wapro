@@ -66,7 +66,7 @@ export class EventListener {
       }
       if (event.data?.channel === 'WA_PRO_DESKTOP_BRIDGE' && event.data?.message?.type === 'SMART_FOLLOW_UP_RESULT') return;
       // if('react-devtools-content-script' == event?.data?.source) return;
-      debugLogger.log('Content script received message event:', event);
+      debugLogger.log('Content script received message event:', event.data?.type);
       const message = event.data as PostMessage;
       switch (message.type) {
         case 'CLOSE_DRAWER':

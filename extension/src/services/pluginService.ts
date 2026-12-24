@@ -9,6 +9,11 @@ import { APIError } from './apiClient';
 import { buildActionInput } from './integrationInput';
 import { integrationErrorText, integrationService } from './integrationService';
 
+/** The page waits 10 seconds for its cards. */
+const CARD_TIMEOUT_MS = 9_000;
+/** One less than the runs the server allows a user at once, so a Flow or Sync can still start. */
+const MAX_CARD_RUNS = 4;
+
 type GetUser = () => Promise<WAContact | null>;
 
 /** What the page shows for a plugin. */
@@ -65,6 +70,9 @@ function toUpdatePayload(data: Partial<PluginFormData>): any {
 }
 
 class PluginService {
+  private cardRuns = 0;
+  private waitingCards: (() => void)[] = [];
+
   /**
    * Get all plugins
    */
@@ -149,30 +157,60 @@ class PluginService {
     }
   }
 
-  private async runForChat(actionId: string, chatId: string, getUser: GetUser, { readOnly = false } = {}): Promise<unknown> {
+  private async runForChat(actionId: string, chatId: string, getUser: GetUser, card?: { late: boolean }): Promise<unknown> {
     const { inputs, kind } = await integrationService.getAction(actionId);
-    if (readOnly && kind !== 'read') throw new APIError('Not a read action', 400, 'CARD_ACTION_WRITES', null, false);
+    if (card && kind !== 'read') throw new APIError('Not a read action', 400, 'CARD_ACTION_WRITES', null, false);
     const input = await buildActionInput(inputs, {
       chatId,
       getContact: (id) => getDataProvider().contacts.get(id),
       getSender: async () => null,
       getUser,
     });
+    if (card?.late) return null;
     return (await integrationService.runAction(actionId, input)).output;
   }
 
-  /**
-   * The card of a plugin for a chat. If its action fails, the card says why. It loads whenever the
-   * chat opens, so an action that changes something in the external system is not run.
-   */
-  async loadCard(plugin: DbPlugin, chatId: string, getUser: GetUser): Promise<PluginCard> {
-    const sync = Boolean(plugin.syncActionId);
+  /** Starts a card's action once fewer than four run. One that is out of time by then is not started. */
+  private async runCard(plugin: DbPlugin, chatId: string, getUser: GetUser, card: { late: boolean }): Promise<unknown> {
+    if (this.cardRuns < MAX_CARD_RUNS) this.cardRuns++;
+    else await new Promise<void>((resolve) => this.waitingCards.push(resolve));
     try {
-      return pluginCard(await this.runForChat(plugin.actionId, chatId, getUser, { readOnly: true }), sync);
+      return card.late ? null : await this.runForChat(plugin.actionId, chatId, getUser, card);
+    } finally {
+      // The next card takes over the place, otherwise it becomes free.
+      const next = this.waitingCards.shift();
+      if (next) next();
+      else this.cardRuns--;
+    }
+  }
+
+  /**
+   * The card of a plugin for a chat. If its action fails or takes too long, the card says why. It
+   * loads whenever the chat opens, so an action that changes something in the external system is not run.
+   */
+  async loadCard(plugin: DbPlugin, chatId: string, getUser: GetUser, until = Date.now() + CARD_TIMEOUT_MS): Promise<PluginCard> {
+    const sync = Boolean(plugin.syncActionId);
+    const card = { late: false };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        card.late = true;
+        reject(new APIError('Card took too long', 408, 'CARD_TIMEOUT', null, false));
+      }, Math.max(0, until - Date.now()));
+    });
+    try {
+      return pluginCard(await Promise.race([this.runCard(plugin, chatId, getUser, card), tooLate]), sync);
     } catch (error) {
       debugLogger.error('[Plugin Service] Action failed:', plugin.id, (error as { code?: unknown })?.code);
       return { name: '', content: integrationErrorText(error), link: '', sync };
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  /** The cards of several plugins. Each one is ready or says why not before the page stops waiting. */
+  loadCards(plugins: DbPlugin[], chatId: string, getUser: GetUser, asked = Date.now()): Promise<PluginCard[]> {
+    return Promise.all(plugins.map((plugin) => this.loadCard(plugin, chatId, getUser, asked + CARD_TIMEOUT_MS)));
   }
 
   /** Runs the action behind the Sync button. Rejects with a text for the user. */

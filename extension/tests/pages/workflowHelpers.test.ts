@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import {
   buildActionData,
   buildWorkflowPayload,
-  getAutoExecuteStatus,
   getNextRunTime,
   getScheduleStatus,
   initialWorkflowState,
@@ -26,10 +25,6 @@ describe('workflowHelpers - initialWorkflowState', () => {
 
   it('has default contextCount 5', () => {
     expect(initialWorkflowState.contextCount).toBe(5);
-  });
-
-  it('has autoExecute false', () => {
-    expect(initialWorkflowState.autoExecute).toBe(false);
   });
 
   it('has schedule disabled by default', () => {
@@ -68,20 +63,18 @@ describe('workflowHelpers - parseActionData', () => {
   });
 
   it('parses complex JSON', () => {
-    const json = JSON.stringify({ autoExecute: true, actionId: 'act-1' });
+    const json = JSON.stringify({ actionId: 'act-1' });
     const result = parseActionData(json);
-    expect(result.autoExecute).toBe(true);
     expect(result.actionId).toBe('act-1');
   });
 });
 
 describe('workflowHelpers - buildActionData', () => {
   it('builds basic webhook action data', () => {
-    const workflow = { actionType: 'webhook', actionId: 'act-1', contextCount: 3, autoExecute: false };
+    const workflow = { actionType: 'webhook', actionId: 'act-1', contextCount: 3 };
     const data = buildActionData(workflow);
     expect(data.actionId).toBe('act-1');
     expect(data.contextCount).toBe(3);
-    expect(data.autoExecute).toBe(false);
   });
 
   it('defaults contextCount to 0 for NaN', () => {
@@ -91,7 +84,7 @@ describe('workflowHelpers - buildActionData', () => {
 
   it('holds no address, method, key or token', () => {
     const workflow = { actionType: 'webhook', actionId: 'act-1', webhookUrl: 'http://x.com', method: 'PUT', credentialId: 'c1', manualToken: 't1' };
-    expect(buildActionData(workflow)).toEqual({ autoExecute: false, actionId: 'act-1', contextCount: 0 });
+    expect(buildActionData(workflow)).toEqual({ actionId: 'act-1', contextCount: 0 });
   });
 
   it('includes nextWorkflowId when present', () => {
@@ -100,14 +93,14 @@ describe('workflowHelpers - buildActionData', () => {
   });
 
   it('builds message action with template', () => {
-    const workflow = { actionType: 'message', messageTemplateId: 'tmpl-1', autoExecute: true };
+    const workflow = { actionType: 'message', messageTemplateId: 'tmpl-1' };
     const data = buildActionData(workflow);
     expect(data.messageTemplateId).toBe('tmpl-1');
     expect(data).not.toHaveProperty('actionId');
   });
 
   it('builds message action with custom message', () => {
-    const workflow = { actionType: 'message', customMessage: '  Hello!  ', autoExecute: false };
+    const workflow = { actionType: 'message', customMessage: '  Hello!  ' };
     const data = buildActionData(workflow);
     expect(data.customMessage).toBe('Hello!');
   });
@@ -125,7 +118,7 @@ describe('workflowHelpers - buildActionData', () => {
 
   it('includes schedule when enabled with valid interval', () => {
     const workflow = {
-      actionType: 'webhook', actionId: 'act-1', contextCount: 0, autoExecute: false,
+      actionType: 'webhook', actionId: 'act-1', contextCount: 0,
       schedule: { enabled: true, intervalDays: 1, intervalHours: 0, intervalMinutes: 0, timezone: 'UTC', startTime: '2025-01-01T00:00:00Z' },
     };
     const data = buildActionData(workflow);
@@ -137,7 +130,7 @@ describe('workflowHelpers - buildActionData', () => {
 
   it('does not include schedule when totalMinutes is 0', () => {
     const workflow = {
-      actionType: 'webhook', actionId: 'act-1', contextCount: 0, autoExecute: false,
+      actionType: 'webhook', actionId: 'act-1', contextCount: 0,
       schedule: { enabled: true, intervalDays: 0, intervalHours: 0, intervalMinutes: 0, timezone: 'UTC', startTime: '' },
     };
     const data = buildActionData(workflow);
@@ -146,7 +139,7 @@ describe('workflowHelpers - buildActionData', () => {
 
   it('disables schedule when previously enabled', () => {
     const workflow = {
-      actionType: 'webhook', actionId: 'act-1', contextCount: 0, autoExecute: false,
+      actionType: 'webhook', actionId: 'act-1', contextCount: 0,
       schedule: { enabled: false, intervalDays: 0, intervalHours: 0, intervalMinutes: 0, timezone: 'UTC' },
     };
     const currentAction = JSON.stringify({ schedule: { enabled: true } });
@@ -156,7 +149,7 @@ describe('workflowHelpers - buildActionData', () => {
 
   it('does not add disable schedule if it was never enabled', () => {
     const workflow = {
-      actionType: 'webhook', actionId: 'act-1', contextCount: 0, autoExecute: false,
+      actionType: 'webhook', actionId: 'act-1', contextCount: 0,
       schedule: { enabled: false, intervalDays: 0, intervalHours: 0, intervalMinutes: 0, timezone: 'UTC' },
     };
     const data = buildActionData(workflow, null);
@@ -169,7 +162,7 @@ describe('workflowHelpers - buildWorkflowPayload', () => {
     const workflow = {
       name: '  My Workflow  ', label: '  frontend  ', description: '  desc  ',
       icon: 'Zap', isDefault: false, priority: 5, actionType: 'webhook',
-      actionId: 'act-1', contextCount: 3, autoExecute: true,
+      actionId: 'act-1', contextCount: 3,
     };
     const payload = buildWorkflowPayload(workflow);
     expect(payload.name).toBe('My Workflow');
@@ -179,39 +172,12 @@ describe('workflowHelpers - buildWorkflowPayload', () => {
     expect(payload.isDefault).toBe(false);
     expect(payload.priority).toBe(5);
     expect(payload.actionType).toBe('webhook');
-    expect(payload.action.autoExecute).toBe(true);
   });
 
   it('defaults actionType to webhook', () => {
     const workflow = { name: 'W', label: 'L', description: '', icon: 'Zap', isDefault: false, priority: 0, actionType: undefined };
     const payload = buildWorkflowPayload(workflow as any);
     expect(payload.actionType).toBe('webhook');
-  });
-});
-
-describe('workflowHelpers - getAutoExecuteStatus', () => {
-  it('returns true when autoExecute is true in action', () => {
-    const workflow = { action: JSON.stringify({ autoExecute: true }) };
-    expect(getAutoExecuteStatus(workflow)).toBe(true);
-  });
-
-  it('returns false when autoExecute is false', () => {
-    const workflow = { action: JSON.stringify({ autoExecute: false }) };
-    expect(getAutoExecuteStatus(workflow)).toBe(false);
-  });
-
-  it('returns false when action is null', () => {
-    const workflow = { action: null };
-    expect(getAutoExecuteStatus(workflow)).toBe(false);
-  });
-
-  it('returns false when action is undefined', () => {
-    expect(getAutoExecuteStatus({})).toBe(false);
-  });
-
-  it('returns false when action is object without autoExecute', () => {
-    const workflow = { action: { method: 'POST' } };
-    expect(getAutoExecuteStatus(workflow)).toBe(false);
   });
 });
 

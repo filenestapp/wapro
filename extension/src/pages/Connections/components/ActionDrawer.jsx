@@ -5,7 +5,7 @@ import { integrationErrorText, integrationService } from '../../../services/inte
 import {
   METHODS, actionForm, actionInput, actionProblem, answerFields, kindOf, outputName, requestProblem, row, sampleInput, usedInputs,
 } from '../utils/connectionForm';
-import { Drawer, DrawerButtons, Field, InsertValue, Rows, Section, Segmented, hintText, problemText, secondaryButton } from './fields';
+import { Drawer, DrawerButtons, Field, InsertValue, Rows, Section, Segmented, hintText, problemText, secondaryButton, useUnsaved } from './fields';
 
 const TEXT_INPUTS = INPUT_NAMES.filter((name) => name !== 'chat.messages');
 const PATH_INPUTS = TEXT_INPUTS.filter((name) => name !== 'contact.tags');
@@ -13,8 +13,9 @@ const PATH_INPUTS = TEXT_INPUTS.filter((name) => name !== 'contact.tags');
 const shorten = (text) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
 
 /** Creates or edits an action. `connections` are those this person can edit. */
-const ActionDrawer = ({ action, connectionId, connections, onSaved, onChangedElsewhere, onDelete, onClose, t }) => {
+const ActionDrawer = ({ action, connectionId, connections, onSaved, onChangedElsewhere, unsaved, onDelete, onClose, t }) => {
   const [form, setForm] = useState(() => actionForm(action, connectionId));
+  useUnsaved(form, unsaved);
   const [problem, setProblem] = useState('');
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);

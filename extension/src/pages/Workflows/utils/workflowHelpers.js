@@ -13,7 +13,6 @@ export const initialWorkflowState = {
   messageTemplateId: '',
   customMessage: '',
   contactFilters: null,
-  autoExecute: false,
   schedule: {
     enabled: false,
     intervalDays: 0,
@@ -40,9 +39,7 @@ export const parseActionData = (action) => {
 };
 
 export const buildActionData = (workflow, currentAction = null) => {
-  const actionData = {
-    autoExecute: Boolean(workflow.autoExecute),
-  };
+  const actionData = {};
 
   // Handle action type specific configuration
   if (workflow.actionType === 'workflowGraph') {
@@ -126,11 +123,6 @@ export const buildWorkflowPayload = (workflow, currentAction = null) => ({
   action: buildActionData(workflow, currentAction),
   actionType: workflow.actionType || 'webhook',
 });
-
-export const getAutoExecuteStatus = (workflow) => {
-  const action = parseActionData(workflow.action);
-  return Boolean(action.autoExecute);
-};
 
 export const validateWorkflowFields = (workflow, warning, t) => {
   if (!workflow?.name?.trim() || !workflow?.label?.trim()) {

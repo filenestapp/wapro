@@ -35,7 +35,7 @@ it('lists flows and plugins for the page without their request settings', async 
     { id: 'p', name: 'CRM', icon: 'i', position: 'below-name', enabled: true, scope: 'all', actionId: 'act-1', syncActionId: 'act-2' },
   ] as any);
   const content = { name: 'Card', content: 'Text', link: '', sync: true };
-  vi.spyOn(pluginService, 'loadCard').mockResolvedValue(content);
+  vi.spyOn(pluginService, 'loadCards').mockResolvedValue([content]);
   const plugins = await ask('PLUGINS_REQUEST', { chatId: '1@c.us' });
   expect(plugins.payload.enabledPlugins).toEqual([{ id: 'p', name: 'CRM', icon: 'i', position: 'below-name', content }]);
 });

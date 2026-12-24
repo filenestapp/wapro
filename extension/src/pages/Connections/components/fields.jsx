@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { INPUT_NAMES, inputLabel } from '../../../components/integrations/actionInputs';
 import { row } from '../utils/connectionForm';
@@ -6,6 +6,15 @@ import { row } from '../utils/connectionForm';
 export const secondaryButton = 'inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700';
 export const hintText = 'text-xs text-gray-500 dark:text-gray-400';
 export const problemText = 'text-sm text-[#B42318] dark:text-red-400';
+
+/** Tells the page, through the ref `unsaved`, whether the form differs from how it was opened. */
+export const useUnsaved = (form, unsaved) => {
+  const opened = useRef(form);
+  useEffect(() => {
+    unsaved.current = JSON.stringify(form) !== JSON.stringify(opened.current);
+  }, [form, unsaved]);
+  useEffect(() => () => { unsaved.current = false; }, [unsaved]);
+};
 
 export const Field = ({ label, hint, htmlFor, children }) => (
   <div>

@@ -560,10 +560,10 @@ export class MainUI extends Singleton<MainUI> {
     public sendToIframe(message: PostMessage): PostMessage {
         message = makeMessageRequestId(message);
         if (this.iframeReady && (this.isDesktopRuntime() || this.iframe?.contentWindow)) {
-            debugLogger.log('Content script sending message to iframe:', message);
+            debugLogger.log('Content script sending message to iframe:', message.type, message.requestId);
             this.postMessageToPanel(message);
         } else {
-            debugLogger.log('Iframe not ready, queuing message:', message);
+            debugLogger.log('Iframe not ready, queuing message:', message.type, message.requestId);
             this.pendingMessages.push(message);
         }
         return message;

@@ -1178,7 +1178,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       const cacheKey = this.generateFunctionCacheKey(func.id || func.name, messageId, messageText);
       
       // Check for cached result first
-      const cachedResult = await this.cacheService.getCachedFunctionResult(cacheKey);
+      const cachedResult = this.cacheService.getCachedFunctionResult(cacheKey);
       if (cachedResult) {
         debugLogger.log('Function result cache hit:', cacheKey);
         const responseData = cachedResult.data;
@@ -1216,7 +1216,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
           const clearCacheAndReexecute = async () => {
             try {
               // Clear the cache
-              await this.cacheService.deleteCachedFunctionResult(cacheKey);
+              this.cacheService.deleteCachedFunctionResult(cacheKey);
               debugLogger.log('[ChatMessage] Cache cleared for:', cacheKey);
 
               // Remove any existing execution tips before re-executing
@@ -1277,9 +1277,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
               isCached: true,
               cacheKey,
               clearCacheAndReexecute,
-              showWorkflowSelector: true,
-              functionName: func.name,
-              messageText
+              showWorkflowSelector: true
             }
           );
         } catch (modalError) {
@@ -1320,7 +1318,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       // Reset button state
       this.buttonManager.resetButtonState(button, originalContent, originalTitle);
 
-      debugLogger.log('Function execution result:', result);
+      debugLogger.log('Function execution result:', result.code);
 
       // Handle successful response
       if (result.code === 0) {
@@ -1331,7 +1329,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         // caching it would make every subsequent click hit the broken cache and keep failing.
         if (result.data && typeof result.data === 'object' && this.isCacheableResultData(result.data)) {
           debugLogger.log('Caching successful result with code=0');
-          await this.cacheFunctionResult(cacheKey, func.name, messageId, messageText, { data: result.data });
+          this.cacheService.cacheFunctionResult(cacheKey, result.data);
         } else {
           debugLogger.log('Not caching result: data is missing, not an object, or not renderable');
         }
@@ -1359,9 +1357,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
             func,
             {
               showWorkflowSelector: true,
-              cacheKey,
-              functionName: func.name,
-              messageText
+              cacheKey
             }
           );
         } catch (modalError) {
@@ -1426,33 +1422,6 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     const msgArr = messageId.split('_');
     const textHash = msgArr[2] ?? messageId;
     return `func_${functionName}_${textHash}`;
-  }
-
-  // Cache function result using TranslationCacheService
-  private async cacheFunctionResult(
-    cacheKey: string,
-    functionName: string,
-    messageId: string,
-    messageText: string,
-    result: any
-  ): Promise<void> {
-    try {
-      const chatId = this.currentChatId || '';
-
-      await this.cacheService.cacheFunctionResult(
-        cacheKey,
-        functionName,
-        messageId,
-        messageText,
-        chatId,
-        result.data
-      );
-
-      debugLogger.log('Function result cached successfully:', cacheKey);
-    } catch (error) {
-      debugLogger.warn('Failed to cache function result:', error);
-      // Don't throw error, caching failure shouldn't break the main flow
-    }
   }
 
   /**

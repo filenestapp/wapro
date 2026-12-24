@@ -35,7 +35,6 @@ const toForm = (workflow) => {
     messageTemplateId: action.messageTemplateId || '',
     customMessage: action.customMessage || '',
     contactFilters: action.contactFilters || null,
-    autoExecute: Boolean(action.autoExecute),
     nextWorkflowId: action.nextWorkflowId || '',
     schedule: action.schedule || { ...initialWorkflowState.schedule },
   };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  TRIGGERS,
   applyTrigger,
   describeAudience,
   flowSentence,
@@ -14,17 +15,16 @@ const t = (key, vars) => (vars ? `${key}(${Object.values(vars).join('|')})` : ke
 
 describe('flowTrigger and applyTrigger', () => {
   it('reads the stored fields', () => {
-    expect(flowTrigger({ label: 'frontend', autoExecute: false })).toBe('manual');
-    expect(flowTrigger({ label: 'frontend', autoExecute: true })).toBe('auto');
-    expect(flowTrigger({ label: 'backend', autoExecute: false })).toBe('backend');
+    expect(flowTrigger({ label: 'frontend' })).toBe('manual');
+    expect(flowTrigger({ label: 'backend' })).toBe('backend');
     expect(flowTrigger({ label: 'backend', schedule: { enabled: true } })).toBe('schedule');
   });
 
   it('writes them back and keeps the schedule interval', () => {
-    const form = { label: 'frontend', autoExecute: true, schedule: { enabled: false, intervalDays: 1 } };
-    expect(applyTrigger(form, 'schedule')).toMatchObject({ label: 'frontend', autoExecute: false, schedule: { enabled: true, intervalDays: 1 } });
-    expect(applyTrigger(form, 'backend')).toMatchObject({ label: 'backend', autoExecute: false, schedule: { enabled: false } });
-    for (const trigger of ['manual', 'auto', 'schedule', 'backend']) {
+    const form = { label: 'frontend', schedule: { enabled: false, intervalDays: 1 } };
+    expect(applyTrigger(form, 'schedule')).toMatchObject({ label: 'frontend', schedule: { enabled: true, intervalDays: 1 } });
+    expect(applyTrigger(form, 'backend')).toMatchObject({ label: 'backend', schedule: { enabled: false } });
+    for (const trigger of TRIGGERS) {
       const applied = applyTrigger(form, trigger);
       expect(flowTrigger({ ...applied, schedule: applied.schedule })).toBe(trigger);
     }
@@ -103,9 +103,9 @@ describe('groupFlows', () => {
 describe('buildActionData', () => {
   it('keeps the flow chart when a flow-chart flow is saved from the editor', () => {
     const graph = { nodes: [{ type: 'start' }], edges: [] };
-    const current = JSON.stringify({ workflowGraph: graph, nextWorkflowId: 'w9', autoExecute: false });
-    const data = buildActionData({ actionType: 'workflowGraph', autoExecute: true, schedule: { enabled: false } }, current);
-    expect(data).toMatchObject({ workflowGraph: graph, nextWorkflowId: 'w9', autoExecute: true });
+    const current = JSON.stringify({ workflowGraph: graph, nextWorkflowId: 'w9' });
+    const data = buildActionData({ actionType: 'workflowGraph', schedule: { enabled: false } }, current);
+    expect(data).toMatchObject({ workflowGraph: graph, nextWorkflowId: 'w9' });
     expect(data).not.toHaveProperty('webhookUrl');
   });
 });

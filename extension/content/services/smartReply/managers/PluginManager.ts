@@ -27,6 +27,7 @@ export interface PluginContent {
 }
 
 const SYNC_TIMEOUT_MS = 310000;
+const syncKey = (pluginId: string, chatId: string) => JSON.stringify([pluginId, chatId]);
 
 /**
  * PluginManager - Manages plugin display and functionality
@@ -42,6 +43,8 @@ export class PluginManager extends Singleton<PluginManager> {
   private chatId: string = '';
   private displayVersion = 0;
   private openTooltips = new Map<string, AbortController>();
+  /** Syncs without an answer yet, by plugin and chat. They go on when the tooltip closes. */
+  private runningSyncs = new Map<string, Promise<void>>();
   private iconManager: IconManager;
 
   constructor() {
@@ -90,20 +93,27 @@ export class PluginManager extends Singleton<PluginManager> {
 
   /**
    * Send a contact to a plugin through the panel. Rejects with the reason when the plugin did not
-   * accept it. `signal` stops waiting for the answer.
+   * accept it. A contact that is still being sent is not sent again.
    */
-  private syncToPlugin(pluginId: string, chatId: string, signal: AbortSignal): Promise<void> {
+  private syncToPlugin(pluginId: string, chatId: string): Promise<void> {
+    const key = syncKey(pluginId, chatId);
+    const running = this.runningSyncs.get(key);
+    if (running) return running;
+    const sync = this.requestSync(pluginId, chatId).finally(() => this.runningSyncs.delete(key));
+    this.runningSyncs.set(key, sync);
+    return sync;
+  }
+
+  private requestSync(pluginId: string, chatId: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const mainUI = MainUI.getInstance();
       let panelWasReady = mainUI.getAppReady();
       const finish = (error?: Error) => {
         clearTimeout(timeout);
         window.removeEventListener('message', handleMessage);
-        signal.removeEventListener('abort', handleAbort);
         if (error) reject(error);
         else resolve();
       };
-      const handleAbort = () => finish(new Error('Closed.'));
       const handleMessage = (event: MessageEvent) => {
         const desktop = document.documentElement.dataset.waProDesktop === 'true';
         const panel = desktop ? window : mainUI.iframe?.contentWindow;
@@ -120,7 +130,6 @@ export class PluginManager extends Singleton<PluginManager> {
       // The panel itself gives up on a plugin after 5 minutes.
       const timeout = setTimeout(() => finish(new Error('No answer.')), SYNC_TIMEOUT_MS);
       window.addEventListener('message', handleMessage);
-      signal.addEventListener('abort', handleAbort);
       const { requestId } = mainUI.sendToIframe({
         type: 'SYNC_TO_PLUGIN',
         payload: { pluginId, chatId }
@@ -129,7 +138,7 @@ export class PluginManager extends Singleton<PluginManager> {
   }
 
   /**
-   * Remove a plugin's tooltip and stop what its Sync button was waiting for
+   * Remove a plugin's tooltip. A running sync goes on, but no longer changes the tooltip
    */
   private closeTooltip(pluginId: string): void {
     this.openTooltips.get(pluginId)?.abort();
@@ -773,12 +782,12 @@ export class PluginManager extends Singleton<PluginManager> {
           };
           closed.signal.addEventListener('abort', () => clearTimeout(resetTimer));
 
-          syncButton.addEventListener('click', async () => {
+          const sync = async () => {
             syncButton.disabled = true;
             showSyncButton('Syncing…');
             syncError.remove();
             try {
-              await this.syncToPlugin(pluginId, chatId, closed.signal);
+              await this.syncToPlugin(pluginId, chatId);
               if (closed.signal.aborted) return;
               showSyncButton('✓ Synced!', isDarkMode ? '#2d5a2d' : '#90EE90');
               resetTimer = setTimeout(() => showSyncButton('🔄 Sync'), 2000);
@@ -791,7 +800,10 @@ export class PluginManager extends Singleton<PluginManager> {
             } finally {
               syncButton.disabled = false;
             }
-          });
+          };
+          syncButton.addEventListener('click', sync);
+          // Opened again during a sync: show it and wait for the same answer.
+          if (this.runningSyncs.has(syncKey(pluginId, chatId))) void sync();
 
           linkContainer.appendChild(syncButton);
           debugLogger.log(`[Plugins] Added sync button for plugin ${pluginId}`);

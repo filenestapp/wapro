@@ -170,14 +170,14 @@ class WhatsAppService {
     }
 
     // Only handle messages from the parent window (content script) or self (postMessage within same window)
-    debugLogger.log('WhatsApp service received message event:', event);
+    debugLogger.log('WhatsApp service received message event:', event.data?.type);
     if (event.source !== window.parent && event.source !== window) return;
 
     if (!event.data || typeof event.data !== 'object') return;
 
     const message = event.data as PostMessage;
 
-    debugLogger.log('WhatsApp service received message:', message);
+    debugLogger.log('WhatsApp service received message:', message.type, message.requestId);
 
     switch (message.type) {
       case 'WA_INJECT_READY':
@@ -379,6 +379,7 @@ class WhatsAppService {
       case 'PLUGINS_REQUEST':
         // Content script is requesting enabled plugins for a chat
         try {
+          const asked = Date.now();
           const { chatId } = message.payload || {};
           debugLogger.log('[PLUGINS_REQUEST] Received request for plugins');
 
@@ -404,9 +405,8 @@ class WhatsAppService {
           debugLogger.log('[PLUGINS_REQUEST] Filtered enabled plugins:', enabledPlugins.length);
 
           // Fetch content for each enabled plugin
-          const pluginsWithContent = await Promise.all(enabledPlugins.map(async (plugin: any) => (
-            pluginBadge(plugin, await pluginService.loadCard(plugin, chatId, () => this.getCurrentUser()))
-          )));
+          const cards = await pluginService.loadCards(enabledPlugins, chatId, () => this.getCurrentUser(), asked);
+          const pluginsWithContent = enabledPlugins.map((plugin: any, index: number) => pluginBadge(plugin, cards[index]));
 
           this.sendToContent(
             message.response || 'PLUGINS_RESPONSE',

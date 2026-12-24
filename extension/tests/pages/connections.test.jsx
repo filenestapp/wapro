@@ -208,4 +208,52 @@ describe('Connections page', () => {
     fireEvent.click(screen.getAllByRole('button', { name: en.lbDelete }).at(-1));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('act-1'));
   });
+
+  it('asks before it drops what was typed, and Esc answers only the question', async () => {
+    await open();
+    const esc = () => fireEvent.keyDown(document, { key: 'Escape' });
+    const edit = () => screen.queryByRole('complementary', { name: en.cnEditConnection });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit “Order system”' }));
+    esc();
+    expect(edit()).toBeNull();
+
+    click('Edit “Order system”');
+    type(en.cnName, 'Typed');
+    click(en.cancel);
+    expect(screen.getByText(en.cnDiscardTitle)).toBeInTheDocument();
+    esc();
+    expect(screen.queryByText(en.cnDiscardTitle)).toBeNull();
+    click('Edit “Find order”');
+    click(en.cnKeepEditing);
+    expect(screen.getByLabelText(en.cnName)).toHaveValue('Typed');
+
+    click(en.lbDelete);
+    esc();
+    expect(screen.queryByText('Delete “Order system”?')).toBeNull();
+    expect(edit()).toBeInTheDocument();
+
+    click('Edit “Find order”');
+    click(en.cnDiscard);
+    expect(screen.getByLabelText(en.cnName, { selector: '#cn-action-name' })).toHaveValue('Find order');
+    esc();
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
+
+  it('stays closed when it was closed during a save', async () => {
+    let saved;
+    vi.spyOn(integrationService, 'saveConnection').mockReturnValue(new Promise((resolve) => { saved = resolve; }));
+    await open({ connections: [] });
+    fireEvent.click(await screen.findByRole('button', { name: en.cnNewConnection }));
+    type(en.cnName, 'Order system');
+    type(en.cnAddress, 'https://api.example.com/v1');
+    type(en.cnSecret_api_key, 'synthetic-key');
+    type(en.cnKeyName, 'X-Api-Key');
+    click(en.lbAdd);
+    click(en.cancel);
+    click(en.cnDiscard);
+    integrationService.listConnections.mockResolvedValue([CONNECTION]);
+    saved(CONNECTION);
+    expect(await screen.findByRole('heading', { name: /Order system/ })).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
 });
