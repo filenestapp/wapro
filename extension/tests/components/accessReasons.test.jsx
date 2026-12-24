@@ -273,6 +273,22 @@ describe('the Workspace menu', () => {
     expect(document.activeElement).toBe(place(to));
   });
 
+  it.each([
+    [true, 'goes to Today'],
+    [false, 'is not taken from WhatsApp Web'],
+  ])('with the panel focused: %s, the focus %s when the page is gone with the plan', async (panelFocused, _) => {
+    const { change, update } = await setup(business, 'credentials');
+    screen.getByText('Protected action').focus();
+    vi.spyOn(document, 'hasFocus').mockReturnValue(panelFocused);
+    act(() => {
+      window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: paid }));
+      update(paid.pages);
+    });
+    expect(screen.queryByText('Protected action')).toBeNull();
+    expect(change).toHaveBeenCalledWith('dashboard');
+    expect(document.activeElement).toBe(panelFocused ? place('navToday') : document.body);
+  });
+
   it('has a name in every panel language', () => {
     expect(['en', 'zh', 'es', 'pt'].map(lang => translations[lang].navWorkspace))
       .toEqual(['Workspace', '工作空间', 'Espacio de trabajo', 'Espaço de trabalho']);
