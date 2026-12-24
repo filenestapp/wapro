@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -15,7 +15,9 @@ import {
   message,
 } from 'antd';
 import { CloudSyncOutlined, SaveOutlined } from '@ant-design/icons';
+import { useIntl } from 'react-intl';
 import apiService from '../services/api';
+import TeamActions from '../components/TeamActions';
 import { useAuth } from '../contexts/AuthContext';
 
 const { TextArea } = Input;
@@ -41,12 +43,12 @@ const jsonFields = [
   {
     key: 'flows',
     label: 'Flows',
-    placeholder: '[{"id":"quote-flow","name":"Quote Flow","action":"{...}","label":"frontend"}]',
+    placeholder: '[{"id":"quote-flow","name":"Quote Flow","action":{"actionId":"act_...","contextCount":0},"label":"frontend"}]',
   },
   {
     key: 'plugins',
     label: 'Plugins',
-    placeholder: '[{"id":"crm","name":"CRM","webhookUrl":"https://example.com/webhook"}]',
+    placeholder: '[{"id":"crm","name":"CRM","actionId":"act_..."}]',
   },
 ];
 
@@ -80,10 +82,15 @@ const parseLines = (value?: string): string[] => {
 };
 
 const TenantPublicConfigManagement: React.FC = () => {
+  const intl = useIntl();
   const [form] = Form.useForm();
   const { isSuperAdmin, tenantScopeId } = useAuth();
   const [tenants, setTenants] = useState<any[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<number | null>(null);
+  // The tenant whose settings the form shows. Only these can be saved.
+  const [loadedTenantId, setLoadedTenantId] = useState<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const latestLoad = useRef(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -128,9 +135,14 @@ const TenantPublicConfigManagement: React.FC = () => {
   };
 
   const loadConfig = async (tenantId: number) => {
+    const load = ++latestLoad.current;
+    setLoadedTenantId(null);
+    setLoadFailed(false);
+    form.resetFields();
     setLoading(true);
     try {
       const config = await apiService.getTenantPublicConfig(tenantId);
+      if (load !== latestLoad.current) return;
       form.setFieldsValue({
         enabled: config.enabled || false,
         allowedContactIds: (config.allowedContactIds || []).join('\n'),
@@ -141,10 +153,13 @@ const TenantPublicConfigManagement: React.FC = () => {
         flows: formatJSON(config.flows),
         plugins: formatJSON(config.plugins),
       });
+      setLoadedTenantId(tenantId);
     } catch (error: any) {
+      if (load !== latestLoad.current) return;
+      setLoadFailed(true);
       message.error(error.message || 'Failed to load public config');
     } finally {
-      setLoading(false);
+      if (load === latestLoad.current) setLoading(false);
     }
   };
 
@@ -153,6 +168,8 @@ const TenantPublicConfigManagement: React.FC = () => {
       message.warning('Please select a tenant');
       return;
     }
+    if (loadedTenantId !== selectedTenantId) return;
+    const load = latestLoad.current;
 
     try {
       const values = await form.validateFields();
@@ -168,6 +185,9 @@ const TenantPublicConfigManagement: React.FC = () => {
 
       setSaving(true);
       const saved = await apiService.updateTenantPublicConfig(selectedTenantId, payload);
+      message.success('Public config saved');
+      // The form can show another tenant by now.
+      if (load !== latestLoad.current) return;
       form.setFieldsValue({
         ...values,
         allowedContactIds: (saved.allowedContactIds || []).join('\n'),
@@ -178,7 +198,6 @@ const TenantPublicConfigManagement: React.FC = () => {
         flows: formatJSON(saved.flows),
         plugins: formatJSON(saved.plugins),
       });
-      message.success('Public config saved');
     } catch (error: any) {
       message.error(error.message || 'Failed to save public config');
     } finally {
@@ -211,6 +230,7 @@ const TenantPublicConfigManagement: React.FC = () => {
             type="primary"
             icon={<SaveOutlined />}
             loading={saving}
+            disabled={selectedTenantId === null || loadedTenantId !== selectedTenantId}
             onClick={handleSave}
           >
             Save
@@ -224,6 +244,19 @@ const TenantPublicConfigManagement: React.FC = () => {
         message="Scope controls"
         description="Tenant #0 applies to all tenants unless a tenant-specific enabled config is available. Leave contact IDs and IPs empty to apply to all authenticated users in scope. Contact matching supports WhatsApp external ID, phone, and values without @c.us/@lid. IP entries support exact IP or CIDR."
       />
+
+      {loadFailed && selectedTenantId !== null && (
+        <Alert
+          type="error"
+          showIcon
+          message={intl.formatMessage({ id: 'publicConfig.loadFailed' })}
+          action={(
+            <Button size="small" onClick={() => loadConfig(selectedTenantId)}>
+              {intl.formatMessage({ id: 'publicConfig.retry' })}
+            </Button>
+          )}
+        />
+      )}
 
       <Card loading={loading}>
         <Form form={form} layout="vertical" initialValues={{
@@ -299,6 +332,9 @@ const TenantPublicConfigManagement: React.FC = () => {
                       style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
                     />
                   </Form.Item>
+                  {(field.key === 'flows' || field.key === 'plugins') && selectedTenantId !== null && (
+                    <TeamActions tenantId={selectedTenantId} />
+                  )}
                 </Space>
               ),
             }))}

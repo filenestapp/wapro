@@ -37,7 +37,8 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	adminCallLog := admin.NewAdminCallLogHandler(deps.AdminCallLogService, deps.Translator)
 	adminMediaTag := admin.NewAdminMediaTagHandler(deps.AdminMediaTagService, deps.AdminContactService, deps.Translator)
 	adminMedia := admin.NewAdminMediaHandler(deps.AdminMediaService, deps.AdminContactService, deps.Translator)
-	adminTenantPublicConfig := admin.NewTenantPublicConfigHandler(deps.Database, deps.Translator)
+	adminTenantPublicConfig := admin.NewTenantPublicConfigHandler(deps.Database, deps.Integrations, deps.Translator)
+	adminIntegration := admin.NewIntegrationHandler(deps.Integrations, deps.BillingService)
 	adminDesktopUpdate := admin.NewDesktopUpdateHandler(deps.DesktopUpdateService)
 	var whatsAppUserPhones []string
 	if deps.Config != nil {
@@ -389,6 +390,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				publicConfigs.GET("/:tenantId", middleware.AdminPermissionRequired(deps.AdminAuthService, "tenant_public_configs:get"), adminTenantPublicConfig.Get)
 				publicConfigs.PUT("/:tenantId", middleware.AdminPermissionRequired(deps.AdminAuthService, "tenant_public_configs:update"), adminTenantPublicConfig.Update)
 			}
+			protected.GET("/integrations/actions", middleware.AdminPermissionRequired(deps.AdminAuthService, "tenant_public_configs:get"), adminIntegration.ListActions)
 
 			desktopUpdates := protected.Group("/desktop-updates")
 			desktopUpdates.Use(middleware.AdminRoleRequired("super_admin"))

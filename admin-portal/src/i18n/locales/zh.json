@@ -203,5 +203,21 @@
   "auth.error.ATTACH_REQUIRES_ADMIN": "只有工作区管理员可以绑定账户邮箱。",
   "accountEmail.bindNeedsAdmin": "这个工作区还没有账户邮箱，请让工作区管理员绑定。",
   "accountEmail.statusFailed": "请验证账户邮箱以继续使用付费功能。暂时无法加载验证状态。",
-  "accountEmail.retry": "重试"
+  "accountEmail.retry": "重试",
+  "teamActions.help": "共享的 Flow 和插件只能使用下面的团队动作。把编号复制到 actionId 即可。团队动作由工作区所有者在 WAPro 插件的“连接”页面管理。",
+  "teamActions.global": "全局设置没有团队动作。使用动作的 Flow 或插件，请在所属工作区的设置里共享。",
+  "teamActions.empty": "这个工作区还没有团队动作。",
+  "teamActions.upgrade": "团队动作需要 Business 套餐，这个工作区的套餐不包含此功能。",
+  "teamActions.unavailable": "这台服务器还没有启用集成功能。",
+  "teamActions.failed": "无法加载团队动作，请稍后再试。",
+  "teamActions.name": "动作",
+  "teamActions.connection": "连接",
+  "teamActions.kind": "类型",
+  "teamActions.kind.read": "查询",
+  "teamActions.kind.write": "写入",
+  "teamActions.inputs": "发送的数据",
+  "teamActions.id": "编号",
+  "teamActions.retry": "重试",
+  "publicConfig.loadFailed": "无法加载这个租户的设置，因此现在不能保存。",
+  "publicConfig.retry": "重试"
 }

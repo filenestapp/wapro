@@ -343,6 +343,7 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"POST /admin/logs/cleanup",
 		"GET /admin/tenant-public-configs/:tenantId",
 		"PUT /admin/tenant-public-configs/:tenantId",
+		"GET /admin/integrations/actions",
 		"POST /admin/whatsapp/messages/send",
 	}
 
