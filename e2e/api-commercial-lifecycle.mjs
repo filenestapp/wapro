@@ -381,7 +381,7 @@ async function runLiveLifecycle() {
     features: PLANS.free.features,
   });
 
-  const syncGateRes = await requestJson(`${apiBaseUrl}/api/sync/contacts`, {
+  const syncGateRes = await requestJson(`${apiBaseUrl}/api/user/sync/contacts`, {
     headers: { Authorization: `Bearer ${activeToken}` },
   });
   assertCommercialError(syncGateRes.status, syncGateRes.body, 'UPGRADE_REQUIRED', {
