@@ -564,6 +564,7 @@ var (
 	errEditExternalIDExists    = errors.New("error.user.externalIdExists")
 	errEditEmailExists         = errors.New("error.user.emailExists")
 	errUserChangedConcurrently = errors.New("The user changed while saving. Reload and try again")
+	errAccountOwnerRole        = errors.New("The workspace owner cannot have a WhatsApp role")
 	errAccountOwnerProtected   = errors.New("The workspace owner cannot be removed, disabled, moved or demoted here")
 )
 
@@ -584,6 +585,9 @@ func validateUserUpdate(c *gin.Context, tx *gorm.DB, current, next *models.User)
 	}
 	if models.IsAccountOwner(current) && (!models.IsAccountOwner(next) || current.TenantID != next.TenantID || current.Status != next.Status) {
 		return errAccountOwnerProtected
+	}
+	if models.IsAccountOwner(current) && next.WhatsAppRoleID != nil && !reflect.DeepEqual(current.WhatsAppRoleID, next.WhatsAppRoleID) {
+		return errAccountOwnerRole
 	}
 	if next.TenantID != current.TenantID {
 		if !middleware.CanAdminAccessTenant(c, next.TenantID) {
@@ -704,7 +708,8 @@ func (h *AdminUsersHandler) userWriteSucceeded(c *gin.Context, err error) bool {
 		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, err.Error()))
 	case errors.Is(err, repositories.ErrLinkIdentityChanged), errors.Is(err, services.ErrInsufficientPerms):
 		writeAdminEditConflict(c, err)
-	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected), errors.Is(err, errUseAccountTransfer):
+	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected),
+		errors.Is(err, errAccountOwnerRole), errors.Is(err, errUseAccountTransfer):
 		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
 	default:
 		response.InternalServerError(c, h.t(c, "error.internal"), err)

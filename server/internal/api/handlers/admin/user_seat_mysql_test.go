@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -51,7 +52,8 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 	insert(&support)
 	insert(&foreign)
 	// The owner has no WhatsApp yet, so no seat is used.
-	insert(&models.User{TenantID: home.ID, Role: "owner", Status: "active", Email: "owner@example.test", ExternalID: "acct:home"})
+	owner := models.User{TenantID: home.ID, Role: "owner", Status: "active", Email: "owner@example.test", ExternalID: "acct:home"}
+	insert(&owner)
 
 	auth := services.NewAuthService(repositories.NewUserRepository(db), repositories.NewTenantRepository(db), nil, "secret", 0, 0, 0)
 	auth.SetBillingService(seatPlan{seats: 2})
@@ -141,6 +143,16 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 	code, body, _ = send("PUT", url(second), fmt.Sprintf(`{"tenantId":%d}`, other.ID))
 	want("move by a workspace admin", 403, code, body, "")
 
+	// The owner has no role, whoever asks. Other fields can still change.
+	ownerURL := fmt.Sprintf("/users/%d", owner.ID)
+	code, body, _ = send("PUT", ownerURL, fmt.Sprintf(`{"whatsappRoleId":%d}`, support.ID))
+	want("role for the owner", 409, code, body, "cannot have a WhatsApp role")
+	code, body, _ = send("PUT", ownerURL, `{"whatsappRoleId":null,"displayName":"Boss"}`)
+	want("owner without role", 200, code, body, "Boss")
+	if stored(owner.ID).WhatsAppRoleID != nil {
+		t.Fatal("the owner got a role")
+	}
+
 	// Disabling frees the seat. Two changes at once cannot both take it.
 	code, body, _ = send("PUT", url(second), `{"status":"inactive"}`)
 	want("disable", 200, code, body, "")
@@ -158,6 +170,50 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 		t.Fatalf("two enables for one seat: %v", codes)
 	}
 
+	// The portal and the extension compete for the last seat as well.
+	loser := second
+	if codes[0] == 200 {
+		loser = third
+	}
+	winner := second.ID + third.ID - loser.ID
+	code, body, _ = send("PUT", fmt.Sprintf("/users/%d", winner), `{"status":"inactive"}`)
+	want("free a seat", 200, code, body, "")
+	var bindErr error
+	var portalCode int
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		portalCode, _, _ = create("6580008888", "")
+	}()
+	go func() {
+		defer wg.Done()
+		// The owner binds the first number of the owner's own account.
+		_, bindErr = auth.BindWhatsAppAccount(context.Background(), owner.ID, services.BindWhatsAppRequest{ExternalID: "6580009000@c.us"})
+	}()
+	wg.Wait()
+	if (portalCode == 200) == (bindErr == nil) || (portalCode != 200 && portalCode != 402) ||
+		(bindErr != nil && !errors.Is(bindErr, services.ErrSeatLimitReached)) {
+		t.Fatalf("portal and extension for one seat: %d, %v", portalCode, bindErr)
+	}
+
+	// An account without WhatsApp takes a seat when it gets a number.
+	pending := models.User{TenantID: home.ID, Role: "user", Status: "active", Email: "pending@example.test", ExternalID: "acct:pending"}
+	insert(&pending)
+	pendingURL := fmt.Sprintf("/users/%d", pending.ID)
+	code, body, _ = send("PUT", pendingURL, `{"externalId":"6580009100"}`)
+	want("number over the limit", 402, code, body, "SEAT_LIMIT_REACHED")
+	if err := db.Model(&models.User{}).Where("id = ?", first.ID).Update("status", "inactive").Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ = send("PUT", pendingURL, `{"externalId":"6580009100"}`)
+	want("number with a free seat", 200, code, body, `"externalId":"6580009100@c.us"`)
+	if err := db.Model(&models.User{}).Where("tenant_id = ? AND id <> ?", home.ID, first.ID).Update("status", "inactive").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.User{}).Where("id = ?", first.ID).Update("status", "active").Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// A move takes a seat in the other workspace and its default role.
 	actor = &models.AdminUser{IsSuperAdmin: true}
 	code, body, _ = send("PUT", url(first), fmt.Sprintf(`{"tenantId":%d}`, other.ID))
@@ -172,6 +228,11 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 		code, body, _ = send("PUT", url(moved), fmt.Sprintf(`{"tenantId":%d}`, other.ID))
 		want("move at the limit", status, code, body, "")
 	}
+	// A workspace without a default role gives none: a role of the old workspace never moves along.
+	bare := models.Tenant{ExternalID: "bare", Code: "bare", IsActive: true}
+	insert(&bare)
+	code, body, _ = send("PUT", url(first), fmt.Sprintf(`{"tenantId":%d}`, bare.ID))
+	want("move to a workspace without default role", 200, code, body, `"whatsappRoleId":null`)
 	if err := db.Model(&other).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -179,4 +240,98 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 	want("disabled workspace", 409, code, body, "disabled")
 	code, body, _ = send("PUT", url(third), `{"tenantId":99}`)
 	want("unknown workspace", http.StatusBadRequest, code, body, "")
+}
+
+func TestDeletingAWhatsAppRoleMySQL(t *testing.T) {
+	db := openScopeTestDB(t)
+	if err := db.AutoMigrate(&models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.WhatsAppRoleAction{}); err != nil {
+		t.Fatal(err)
+	}
+	// The migrations have this key; the test schema is built without relationships.
+	if err := db.Exec("ALTER TABLE users ADD CONSTRAINT fk_users_whats_app_role FOREIGN KEY (whats_app_role_id) REFERENCES whatsapp_roles (id)").Error; err != nil {
+		t.Fatal(err)
+	}
+	insert := func(v any) {
+		t.Helper()
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	role := func(tenantID uint, name string, isDefault bool) models.WhatsAppRole {
+		r := models.WhatsAppRole{TenantID: tenantID, Name: name, IsDefault: isDefault}
+		insert(&r)
+		insert(&models.WhatsAppRolePermission{RoleID: r.ID, PagesJSON: "{}", OperationsJSON: "{}"})
+		insert(&models.WhatsAppRoleAction{RoleID: r.ID, ActionID: 1})
+		return r
+	}
+	basic, limited, foreign := role(1, "Basic", true), role(1, "Limited", false), role(2, "Limited", false)
+	users := map[string]*models.User{
+		"member":  {TenantID: 1, ExternalID: "1@c.us", Role: "user", Email: "m@example.test", WhatsAppRoleID: &limited.ID},
+		"owner":   {TenantID: 1, ExternalID: "2@c.us", Role: "owner", Email: "o@example.test", WhatsAppRoleID: &limited.ID},
+		"other":   {TenantID: 1, ExternalID: "3@c.us", Role: "user", Email: "b@example.test", WhatsAppRoleID: &basic.ID},
+		"foreign": {TenantID: 2, ExternalID: "4@c.us", Role: "user", Email: "f@example.test", WhatsAppRoleID: &foreign.ID},
+	}
+	for _, u := range users {
+		insert(u)
+	}
+	h := NewWhatsAppRoleHandler(services.NewWhatsAppRoleService(repositories.NewWhatsAppRoleRepository(db)), i18n.NewManager("en"))
+	remove := func(tenantID, roleID uint) int {
+		engine := gin.New()
+		engine.Use(func(c *gin.Context) {
+			c.Set(string(middleware.TenantContextKey), &models.Tenant{BaseModel: models.BaseModel{ID: tenantID}})
+		})
+		engine.DELETE("/roles/:roleId", h.DeleteRole)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest("DELETE", fmt.Sprintf("/roles/%d", roleID), nil))
+		return w.Code
+	}
+	check := func(name string, want *uint, version uint) {
+		t.Helper()
+		var u models.User
+		if err := db.First(&u, users[name].ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if (want == nil) != (u.WhatsAppRoleID == nil) || (want != nil && *want != *u.WhatsAppRoleID) || u.CredentialVersion != version {
+			t.Errorf("%s: role %v, version %d", name, u.WhatsAppRoleID, u.CredentialVersion)
+		}
+	}
+	details := func(roleID uint) (n int64) {
+		t.Helper()
+		for _, model := range []any{&models.WhatsAppRoleAction{}, &models.WhatsAppRolePermission{}} {
+			var count int64
+			if err := db.Model(model).Where("role_id = ?", roleID).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			n += count
+		}
+		return n
+	}
+
+	// Refused deletions leave everything as it was.
+	for name, tc := range map[string][3]uint{
+		"default role":              {1, basic.ID, http.StatusConflict},
+		"in use, no default role":   {2, foreign.ID, http.StatusConflict},
+		"role of another workspace": {1, foreign.ID, http.StatusNotFound},
+	} {
+		if code := remove(tc[0], tc[1]); code != int(tc[2]) || details(tc[1]) != 2 {
+			t.Errorf("%s: got %d, %d details", name, code, details(tc[1]))
+		}
+	}
+	check("foreign", &foreign.ID, 0)
+	check("other", &basic.ID, 0)
+
+	if code := remove(1, limited.ID); code != http.StatusOK || details(limited.ID) != 0 {
+		t.Fatalf("delete: got %d", code)
+	}
+	check("member", &basic.ID, 1)
+	check("owner", nil, 1)
+	check("other", &basic.ID, 0)
+
+	// Without users the role can go, also without a default role.
+	if err := db.Delete(users["foreign"]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := remove(2, foreign.ID); code != http.StatusOK {
+		t.Fatalf("unused role: got %d", code)
+	}
 }

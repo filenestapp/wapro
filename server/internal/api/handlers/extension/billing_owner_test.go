@@ -27,10 +27,15 @@ func (paymentPages) CreatePortalSession(context.Context, uint, string) (string, 
 
 func TestOnlyTheOwnerOpensPaymentPages(t *testing.T) {
 	h := NewBillingHandler(paymentPages{}, i18n.NewManager("en"))
-	for role, status := range map[string]int{"owner": http.StatusOK, "user": http.StatusForbidden, "admin": http.StatusForbidden, "": http.StatusForbidden} {
+	for role, status := range map[string]int{"owner": http.StatusOK, "owner without email": http.StatusForbidden, "user": http.StatusForbidden, "admin": http.StatusForbidden, "": http.StatusForbidden} {
+		email := "a@example.test"
+		userRole, noEmail := strings.CutSuffix(role, " without email")
+		if noEmail {
+			email = ""
+		}
 		engine := gin.New()
 		engine.Use(func(c *gin.Context) {
-			c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 2, Role: role})
+			c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 2, Role: userRole, Email: email})
 		})
 		engine.POST("/checkout-session", h.CreateCheckoutSession)
 		engine.POST("/portal-session", h.CreatePortalSession)

@@ -179,20 +179,6 @@ func (s *whatsAppRoleService) UpdateRole(ctx context.Context, tenantID, roleID u
 }
 
 func (s *whatsAppRoleService) DeleteRole(ctx context.Context, tenantID, roleID uint) error {
-	// Check if role exists
-	role, err := s.roleRepo.FindByID(ctx, tenantID, roleID)
-	if err != nil {
-		return err
-	}
-
-	// Don't allow deleting default role
-	if role.IsDefault {
-		return fmt.Errorf("cannot delete default role")
-	}
-
-	// Delete role permissions and actions
-	s.roleRepo.DeleteRoleActions(ctx, roleID)
-
 	return s.roleRepo.Delete(ctx, tenantID, roleID)
 }
 

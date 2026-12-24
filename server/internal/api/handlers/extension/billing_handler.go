@@ -59,7 +59,7 @@ func (h *BillingHandler) GetSubscription(c *gin.Context) {
 
 // ownerOnly refuses everyone except the workspace owner, who pays for the plan.
 func (h *BillingHandler) ownerOnly(c *gin.Context, user *models.User) bool {
-	if user.Role == "owner" {
+	if models.IsAccountOwner(user) {
 		return true
 	}
 	c.JSON(http.StatusForbidden, gin.H{

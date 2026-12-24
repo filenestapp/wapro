@@ -295,11 +295,11 @@ The auth errors in the table below use a string `code`. Other errors named in §
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
-   - Only the user with role `owner`. Everyone else gets `403 OWNER_REQUIRED`.
+   - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 4. **`POST /api/billing/portal-session`** (Bearer JWT required)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "https://billing.stripe.com/..." }`
-   - Only the user with role `owner`. Everyone else gets `403 OWNER_REQUIRED`.
+   - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 5. **`POST /api/webhooks/stripe`** (Public, `Stripe-Signature` verified)
    - Response: `200 OK` `{ "received": true }` (idempotent via `billing_events.stripe_event_id`).
 
@@ -556,9 +556,12 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
    - Accepts shared Flows and plugins only with team `actionId`s of that workspace. Anything else answers `400` with a message that names the Flow or plugin: another or unknown action, a missing `actionId`, or one of the fields that `actionId` replaced (§4.4).
    - The global settings (`tenantId` 0) have no team actions, so a Flow or plugin with an action is refused there. Flows that only send messages can be shared.
 7. **`POST /admin/users`** and **`PUT /admin/users/:id`** (Bearer Admin Token, permissions `users:create` and `users:update`)
-   - `externalId` is a phone number with country code or a WhatsApp ID. It is stored as the ID that clients send to `POST /api/auth/bind-whatsapp`, `<number>@c.us`. Anything else answers `400`.
-   - `whatsappRoleId` is a WhatsApp role of the same workspace, or `null` for none. Without the field a new user, or a user moved to another workspace, gets the default role of that workspace, and an update keeps the role. A role of another workspace answers `400`. The response contains `whatsappRoleId`. A changed role invalidates the tokens of the user.
-   - `status` is `active`, `inactive` or `pending`. Creating, activating or moving an active user takes a seat under the same limit as binding (§4.1 item 10) and answers `402 SEAT_LIMIT_REACHED` when none is free.
+   - `externalId` is a phone number with country code or a WhatsApp ID that contains it (`@c.us`, `@s.whatsapp.net`). It is stored as the ID that clients send to `POST /api/auth/bind-whatsapp`, `<number>@c.us`. Anything else answers `400`.
+   - `whatsappRoleId` is a WhatsApp role of the same workspace, or `null` or `0` for none. Without the field a new user, or a user moved to another workspace, gets the default role of that workspace, and an update keeps the role. A role of another workspace answers `400`. The response contains `whatsappRoleId`. A changed role invalidates the tokens of the user. The workspace owner has no role: giving the owner one answers `409`.
+   - `status` is `active`, `inactive` or `pending`. Creating, activating or moving an active user takes a seat under the same limit as binding (§4.1 item 10) and answers `402 SEAT_LIMIT_REACHED` when none is free, or `409` when that workspace is disabled.
+8. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
+   - The users with this role get the default role of the workspace, and their tokens become invalid. The owner gets no role.
+   - Answers `409` and changes nothing for the default role, or when users still have the role and the workspace has no default role.
 
 ---
 
