@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -47,6 +48,22 @@ func GetAdminScope(c *gin.Context) (*AdminScope, bool) {
 		scope.TenantID = user.TenantID
 	}
 	return scope, true
+}
+
+// AdminRequireWorkspace refuses administrators and API keys that have neither
+// a workspace nor platform rights. It runs after AdminAuthRequired.
+func AdminRequireWorkspace(exemptRoutes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		scope, ok := GetAdminScope(c)
+		if (ok && (scope.IsSuperAdmin || scope.TenantID != nil)) || exempt(c, exemptRoutes) {
+			c.Next()
+			return
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"error":   "forbidden",
+			"message": "This administrator has no workspace",
+		})
+	}
 }
 
 func IsAdminSuperAdmin(user *models.AdminUser) bool {

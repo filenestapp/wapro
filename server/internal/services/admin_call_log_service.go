@@ -3,6 +3,9 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
+
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
@@ -11,8 +14,8 @@ import (
 type AdminCallLogService interface {
 	List(ctx context.Context, page, limit int, search, tenantID, userID string, startTimestamp, endTimestamp int64) ([]AdminCallLogResponse, int64, error)
 	ListByParticipants(ctx context.Context, page, limit int, from, to, tenantID, userID string, startTimestamp, endTimestamp int64) ([]AdminCallLogResponse, int64, error)
-	Get(ctx context.Context, id string) (*AdminCallLogResponse, error)
-	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string, tenantID *uint) (*AdminCallLogResponse, error)
+	Delete(ctx context.Context, id string, tenantID uint) error
 }
 
 type adminCallLogService struct {
@@ -63,8 +66,11 @@ func (s *adminCallLogService) ListByParticipants(ctx context.Context, page, limi
 	return resp, total, nil
 }
 
-func (s *adminCallLogService) Get(ctx context.Context, id string) (*AdminCallLogResponse, error) {
-	record, err := s.repo.Get(ctx, id)
+func (s *adminCallLogService) Get(ctx context.Context, id string, tenantID *uint) (*AdminCallLogResponse, error) {
+	record, err := s.repo.Get(ctx, id, tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +87,8 @@ func (s *adminCallLogService) Get(ctx context.Context, id string) (*AdminCallLog
 	return &resp, nil
 }
 
-func (s *adminCallLogService) Delete(ctx context.Context, id string) error {
-	return s.repo.Delete(ctx, id)
+func (s *adminCallLogService) Delete(ctx context.Context, id string, tenantID uint) error {
+	return s.repo.Delete(ctx, id, tenantID)
 }
 
 type AdminCallLogResponse struct {
