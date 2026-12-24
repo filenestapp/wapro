@@ -172,6 +172,14 @@ try {
  const fits=()=>check('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth',true)
  for(const [lang,width,dark] of [['zh',690,false],['en',440,true],['pt',320,false],['es',690,true]]){
    await openAi(lang,width,dark)
+   // Client 5 has a to-do from another message and one added by hand. The completed one does not count.
+   await page.evaluate(()=>{
+     const dueDate=new Date('2026-12-22T01:00:00Z')
+     window.store.push({id:'e1',title:'Pack the order',messageId:'other',contactIds:['205@c.us'],dueDate},
+       {id:'e2',title:'Ask for the address',contactIds:['205@c.us'],dueDate},
+       {id:'e3',title:'Finished earlier',contactIds:['205@c.us'],dueDate,completed:true})
+     window.reload()
+   })
    await toConsent()
    // Thirteen chats: one asked for no contact and one has no text, so eleven chats make two batches.
    const text=await dlg.innerText()
@@ -190,28 +198,38 @@ try {
    await fits()
    await screen(page,lang+'-ai-results')
    assert.equal(await dlg.locator('form').count(),8)
+   const client=n=>dlg.locator('section').filter({has:page.getByRole('heading',{name:'Client '+n,exact:true})})
+   const existing=async count=>(await client(5).innerText()).includes(await page.evaluate(c=>window.t('sf_existing',{count:c}),count))
+   assert(await existing(2))
+   assert.match(await client(5).innerText(),/Pack the order · [^\n]+\n+Ask for the address · /)
+   assert(!(await dlg.innerText()).includes('Finished earlier'))
+   assert.equal(await dlg.getByText('Pack the order').count(),1)
+   await check('/Pack the order|Ask for the address/.test(JSON.stringify(window.batches))',false)
+   await client(5).scrollIntoViewIfNeeded()
+   await screen(page,lang+'-ai-existing')
    const card=n=>dlg.locator('form').filter({hasText:'order A'+n+' '})
    await card(5).locator('input').first().fill('Pack order A5')
    assert.equal(await card(5).locator('input[type=datetime-local]').inputValue(),'2026-12-21T10:00')
    await card(5).getByRole('button',{name:await label('sf_save')}).click()
    await card(5).getByText(await label('todayTodoAdded')).waitFor()
-   await check('[window.store.length,window.store[2].title,window.store[2].messageId,window.store[2].contactIds,window.store[2].autoExecute,window.store[2].dueDate.toISOString()]',
-     [3,'Pack order A5','q5',['205@c.us'],false,'2026-12-21T02:00:00.000Z'])
+   assert(await existing(2),'a to-do added here is not listed as an existing one')
+   await check('[window.store.length,window.store[5].title,window.store[5].messageId,window.store[5].contactIds,window.store[5].autoExecute,window.store[5].dueDate.toISOString()]',
+     [6,'Pack order A5','q5',['205@c.us'],false,'2026-12-21T02:00:00.000Z'])
    // No clear time: the field is empty and nothing is saved until the user chooses one.
    assert.equal(await card(6).locator('input[type=datetime-local]').inputValue(),'')
    await card(6).getByRole('button',{name:await label('sf_save')}).click()
-   await check('window.store.length',3)
+   await check('window.store.length',6)
    // The customer opts out after the analysis.
    await page.evaluate(()=>window.inputs[7].push({id:{_serialized:'stop7',fromMe:false},type:'chat',body:'Stop messaging me',t:Math.floor(Date.now()/1000)}))
    await card(7).getByRole('button',{name:await label('sf_save')}).click()
    await card(7).getByText(await label('sf_blocked')).waitFor()
-   await check('window.store.length',3)
+   await check('window.store.length',6)
    // Another tab stored a stop. The newest messages no longer show the opt-out.
    await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>localStorage[k].includes('stop:'))
      localStorage[k]=JSON.stringify({...JSON.parse(localStorage[k]),'stop:208@c.us':{stopped:true}})})
    await card(8).getByRole('button',{name:await label('sf_save')}).click()
    await card(8).getByText(await label('sf_blocked')).waitFor()
-   await check('window.store.length',3)
+   await check('window.store.length',6)
    // Closing asks once, because the other suggestions exist only here.
    await page.keyboard.press('Escape')
    await dlg.getByText(await label('sf_leave')).waitFor()

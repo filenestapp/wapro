@@ -132,6 +132,7 @@ export default {
   sf_aiSummary: "La IA analizó {count} de {total} chats. Puede equivocarse: comprueba el mensaje original antes de añadir una tarea.",
   sf_aiMissed: "Sin analizar por la IA:",
   sf_aiNone: "La IA no encontró nada pendiente en los chats analizados.",
+  sf_existing: "Este cliente ya tiene tareas pendientes ({count}). Revísalas antes de añadir otra:",
   sf_aiLocal: "Resultado de la revisión básica",
   sf_aiLocalHelp: "También aparecen en Hoy, donde puedes gestionarlos.",
   sf_aiSignIn: "Inicia sesión para analizar chats con IA.",

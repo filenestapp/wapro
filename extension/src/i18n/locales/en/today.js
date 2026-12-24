@@ -132,6 +132,7 @@ export default {
   sf_aiSummary: "AI analysed {count} of {total} chats. AI can be wrong, so check the original message before adding a to-do.",
   sf_aiMissed: "Not analysed by AI:",
   sf_aiNone: "AI found nothing open in the analysed chats.",
+  sf_existing: "This customer already has open to-dos ({count}). Check them before you add one:",
   sf_aiLocal: "Found by the basic check",
   sf_aiLocalHelp: "These also appear in Today, where you can act on them.",
   sf_aiSignIn: "Sign in to analyse chats with AI.",

@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Check, MessageCircle, Sparkles } from 'lucide-react'
+import { Check, ListChecks, MessageCircle, Sparkles } from 'lucide-react'
 import { useTranslation } from '../../hooks/useTranslation'
 import { button, Evidence, field, format, localInput, muted, primary } from './SmartFollowUp'
 
@@ -63,6 +63,20 @@ function Suggestion({ model, chat, suggestion }) {
   </form>
 }
 
+// A to-do from another message or one added by hand can be about the same matter. The user decides.
+function ExistingTodos({ todos }) {
+  const { t, currentLanguage } = useTranslation()
+  if (!todos.length) return null
+  return <div className="mt-2 rounded-lg bg-[#FEF3C7] p-2.5 text-xs leading-5 text-[#92400E] dark:bg-yellow-900/30 dark:text-yellow-200">
+    <p className="flex items-center gap-1 font-medium"><ListChecks size={14} className="flex-none"/>{t('sf_existing', { count: todos.length })}</p>
+    <ul className="mt-1 max-h-24 overflow-auto">
+      {todos.map(todo => <li key={todo.id} className="break-words">
+        {todo.title}{todo.dueDate && ' · ' + format(todo.dueDate, currentLanguage)}
+      </li>)}
+    </ul>
+  </div>
+}
+
 export function AiResults({ model }) {
   const { t } = useTranslation()
   const { ai, total, found, unsent, leaving } = model.panel
@@ -84,6 +98,7 @@ export function AiResults({ model }) {
     {ai.analysed.length > 0 && !withItems.length && <p className="mt-3">{t('sf_aiNone')}</p>}
     {withItems.map(chat => <section key={chat.chatId} className="mt-3">
       <h3 className="break-words font-semibold">{chat.name}</h3>
+      <ExistingTodos todos={model.existingTodos(chat)}/>
       {chat.suggestions.map(suggestion => <Suggestion key={suggestion.source.id} model={model} chat={chat} suggestion={suggestion}/>)}
     </section>)}
     {local.length > 0 && <section className="mt-4 border-t border-gray-200 pt-3 dark:border-gray-700">
