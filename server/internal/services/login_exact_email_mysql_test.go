@@ -155,6 +155,16 @@ func TestLoginMatchesTheExactAddressMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectAdmin(accented, 0)
+	// The workspace code has to belong to the admin, and an account without a password cannot sign in.
+	for code, want := range map[string]error{f.workspace.Code: nil, "no-such-workspace": ErrInvalidCredentials} {
+		if _, err := portal.Login(ctx, LoginRequest{Username: "portal-two@login.example.test", Password: password, TenantCode: code}, "", "test"); !errors.Is(err, want) {
+			t.Errorf("admin login with workspace %q: %v, want %v", code, err, want)
+		}
+	}
+	if err := f.db.Model(&models.AdminUser{}).Where("id = ?", byEmail).Updates(map[string]any{"is_active": true, "password_hash": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	expectAdmin(accented, 0)
 
 	// A failed lookup is not a wrong password.
 	// Without the column only the second lookup, by email address, fails.
