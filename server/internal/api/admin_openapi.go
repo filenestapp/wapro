@@ -688,6 +688,9 @@ func adminOpenAPISchemas() gin.H {
 				"phoneNumber": gin.H{"type": "string", "example": "6580844907"},
 				"email":       gin.H{"type": "string", "example": "john@example.com"},
 				"avatar":      gin.H{"type": "string", "example": "https://example.com/avatar.jpg"},
+				"tags":        gin.H{"type": "string", "description": "Names separated by commas.", "example": "VIP,Singapore"},
+				"notes":       gin.H{"type": "string", "example": "Prefers calls after 6 pm"},
+				"locale":      gin.H{"type": "string", "example": "en"},
 				"isActive":    gin.H{"type": "boolean", "example": true},
 			},
 		},
@@ -729,12 +732,10 @@ func adminOpenAPISchemas() gin.H {
 			"type":        "object",
 			"description": "Create or update a knowledge base entry.",
 			"properties": gin.H{
-				"tenantId": gin.H{"type": "integer", "example": 3},
-				"title":    gin.H{"type": "string", "example": "Business hours"},
-				"question": gin.H{"type": "string", "example": "What are your business hours?"},
-				"answer":   gin.H{"type": "string", "example": "We are open from 9 AM to 6 PM."},
-				"tags":     stringArrayExample([]string{"faq", "support"}),
-				"isActive": gin.H{"type": "boolean", "example": true},
+				"userId": gin.H{"type": "integer", "example": 12, "description": "User who owns the entry. Only used when creating it."},
+				"title":  gin.H{"type": "string", "example": "Business hours"},
+				"answer": gin.H{"type": "string", "example": "We are open from 9 AM to 6 PM."},
+				"tags":   stringArrayExample([]string{"faq", "support"}),
 			},
 		},
 		"Message": gin.H{
@@ -2049,7 +2050,7 @@ func requestExample(method, path string) gin.H {
 	case "ContactRequest":
 		return gin.H{"tenantId": 3, "userId": 12, "externalId": "6580844907@c.us", "displayName": "John Tan", "phoneNumber": "6580844907", "email": "john@example.com", "isActive": true}
 	case "KnowledgeEntryRequest":
-		return gin.H{"tenantId": 3, "title": "Business hours", "question": "What are your business hours?", "answer": "We are open from 9 AM to 6 PM.", "tags": []string{"faq"}, "isActive": true}
+		return gin.H{"userId": 12, "title": "Business hours", "answer": "We are open from 9 AM to 6 PM.", "tags": []string{"faq"}}
 	case "MediaTagRequest":
 		return gin.H{"tenantId": 3, "name": "invoice", "color": "#0f766e"}
 	case "MediaRequest":

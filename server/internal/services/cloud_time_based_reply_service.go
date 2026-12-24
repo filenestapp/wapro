@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,11 +152,9 @@ func (s *cloudTimeBasedReplyService) ListEntriesByUser(ctx context.Context, user
 		return nil, err
 	}
 
+	// Deleted replies are listed too: a device that does not see the deletion would upload its copy again.
 	dtos := make([]TimeBasedReplyEntryDTO, 0, len(records))
 	for i := range records {
-		if records[i].IsDeleted {
-			continue
-		}
 		dto, err := recordToEntryDTO(&records[i])
 		if err != nil {
 			continue
@@ -214,13 +213,27 @@ func (s *cloudTimeBasedReplyService) UpsertEntryByUser(ctx context.Context, user
 		return recordToEntryDTO(record)
 	}
 
+	// A copy from before the deletion does not bring the reply back. A later edit has a higher version.
+	if existing.IsDeleted && input.Version < existing.Version {
+		return recordToEntryDTO(existing)
+	}
+
+	var savedDays []int
+	_ = json.Unmarshal(existing.DaysOfWeek, &savedDays)
+	version := existing.Version
+	if existing.IsDeleted || existing.Name != input.Name || existing.StartTime != input.StartTime || existing.EndTime != input.EndTime ||
+		existing.Message != input.Message || existing.Enabled != input.Enabled || !slices.Equal(savedDays, input.DaysOfWeek) {
+		// Devices count on their own. A lower version would let the copy of another device bring a deleted reply back.
+		version++
+	}
+
 	existing.Name = input.Name
 	existing.StartTime = input.StartTime
 	existing.EndTime = input.EndTime
 	existing.Message = input.Message
 	existing.DaysOfWeek = datatypes.JSON(daysJSON)
 	existing.Enabled = input.Enabled
-	existing.Version = input.Version
+	existing.Version = max(version, input.Version)
 	existing.DataUpdatedAt = now
 	existing.Source = "api"
 	existing.IsDeleted = false
@@ -236,6 +249,9 @@ func (s *cloudTimeBasedReplyService) DeleteEntryByUser(ctx context.Context, user
 	existing, err := s.replies.FindByUserIDAndReplyID(ctx, user.ID, replyID)
 	if err != nil {
 		return err
+	}
+	if existing.IsDeleted {
+		return nil
 	}
 
 	existing.IsDeleted = true

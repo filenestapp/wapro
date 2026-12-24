@@ -1,10 +1,11 @@
 import type { DbTimeBasedReply } from '../../types/whatsapp';
+import type { RemoteTimeBasedReply } from '../dataProviders/types';
 import { debugLogger } from '../../utils/debug';
 import { t } from '../../utils/translation';
 import { remoteDataProvider, localDataProvider } from '../dataProvider';
 import { isCloudSyncEnabled } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
-import { watchDeletions, type DeletedHere } from './deletedHere';
+import { changeWaits, watchDeletions, type DeletedHere } from './deletedHere';
 
 export interface TimeBasedReplySyncOptions {
   batchSize?: number;
@@ -28,7 +29,7 @@ export interface TimeBasedReplySyncResult extends ModuleSyncResult {
 export interface TimeBasedReplyConflict {
   replyId: string;
   localReply: DbTimeBasedReply;
-  remoteReply: DbTimeBasedReply;
+  remoteReply: RemoteTimeBasedReply;
   conflictType: 'version' | 'timestamp' | 'enabled';
 }
 
@@ -171,7 +172,7 @@ class TimeBasedReplySyncManager {
    */
   private analyzeDifferences(
     localReplies: DbTimeBasedReply[],
-    remoteReplies: DbTimeBasedReply[]
+    remoteReplies: RemoteTimeBasedReply[]
   ): {
     toUpload: DbTimeBasedReply[];
     toDownload: DbTimeBasedReply[];
@@ -209,7 +210,7 @@ class TimeBasedReplySyncManager {
       if (!replyId) continue;
 
       const localReply = localMap.get(replyId);
-      if (!localReply) {
+      if (!localReply && !remoteReply.deleted) {
         // 远程有，本地没有 - 需要下载
         toDownload.push(remoteReply);
       }
@@ -223,7 +224,7 @@ class TimeBasedReplySyncManager {
    */
   private detectConflict(
     localReply: DbTimeBasedReply,
-    remoteReply: DbTimeBasedReply
+    remoteReply: RemoteTimeBasedReply
   ): TimeBasedReplyConflict | null {
     const replyId = localReply.id?.toString();
     if (!replyId) return null;
@@ -232,7 +233,7 @@ class TimeBasedReplySyncManager {
     const localVersion = localReply.version || 0;
     const remoteVersion = remoteReply.version || 0;
 
-    if (localVersion !== remoteVersion) {
+    if (localVersion !== remoteVersion || remoteReply.deleted) {
       return {
         replyId,
         localReply,
@@ -260,16 +261,16 @@ class TimeBasedReplySyncManager {
 
           if (reply.id) {
             // 更新现有reply
-            const updated = await remoteDataProvider.timeBasedReplies.update(reply.id, payload, false);
+            const updated = await remoteDataProvider.timeBasedReplies.update(reply.id, payload, false, false);
             // The cloud does not have it yet.
-            if (!updated) await remoteDataProvider.timeBasedReplies.create(payload, false);
+            if (!updated) await remoteDataProvider.timeBasedReplies.create(payload, false, false);
             // await apiClient.request(`/user/sync/timebased-replies/${reply.id}`, {
             //   method: 'PUT',
             //   body: payload
             // });
           } else {
             // 创建新reply
-            await remoteDataProvider.timeBasedReplies.create(payload, false);
+            await remoteDataProvider.timeBasedReplies.create(payload, false, false);
             // await apiClient.request('/user/sync/timebased-replies', {
             //   method: 'POST',
             //   body: payload
@@ -313,18 +314,7 @@ class TimeBasedReplySyncManager {
 
     for (const reply of replies) {
       try {
-
         if (reply.id) {
-          if (reply.version === -1) {
-            // const existingReply = await localDataProvider.timeBasedReplies.get(reply.id);
-            // if(existingReply){
-            await localDataProvider.timeBasedReplies.delete(reply.id);
-            continue;
-            // }
-          }
-
-
-
           const existing = await localDataProvider.timeBasedReplies.get(reply.id);
           if (existing) {
             const existingVersion = existing.version || 0;
@@ -370,23 +360,22 @@ class TimeBasedReplySyncManager {
 
     for (const conflict of conflicts) {
       try {
-        // 默认策略：版本最新的获胜
+        // 默认策略：版本最新的获胜。云端已删除的也一样：删除之后在本机改过的，版本不会更低，会重新上传
         const localVersion = conflict.localReply.version || 0;
         const remoteVersion = conflict.remoteReply.version || 0;
 
         if (localVersion >= remoteVersion) {
-          if (remoteVersion === -1) {
-            // 远程删除，本地删除
-            await localDataProvider.timeBasedReplies.delete(conflict.replyId);
-            continue;
-          }
           // 本地更新，上传到云端
           const payload = this.prepareTimeBasedReplyForUpload(conflict.localReply);
-          await remoteDataProvider.timeBasedReplies.update(conflict.replyId, payload, false);
+          await remoteDataProvider.timeBasedReplies.update(conflict.replyId, payload, false, false);
           // await apiClient.request(`/user/sync/timebased-replies/${conflict.replyId}`, {
           //   method: 'PUT',
           //   body: payload
           // });
+        } else if (conflict.remoteReply.deleted) {
+          // The waiting edit brings it back.
+          if (await changeWaits('timeBasedReply', conflict.replyId)) continue;
+          await localDataProvider.timeBasedReplies.delete(conflict.replyId);
         } else {
           // 远程更新，下载到本地 - 只更新本地数据库
           const payload = this.convertTimeBasedReplyToPayload(conflict.remoteReply);

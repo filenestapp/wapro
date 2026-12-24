@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -58,7 +60,7 @@ func (h *AdminTodoHandler) GetTodo(c *gin.Context) {
 	id := c.Param("id")
 
 	todo, err := h.service.GetTodo(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.todo.getFailed"), err)
 		return
 	}
@@ -79,7 +81,7 @@ func (h *AdminTodoHandler) DeleteTodo(c *gin.Context) {
 	id := c.Param("id")
 
 	todo, err := h.service.GetTodo(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.todo.getFailed"), err)
 		return
 	}

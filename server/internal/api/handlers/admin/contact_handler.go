@@ -45,10 +45,10 @@ type CreateContactRequest struct {
 type UpdateContactRequest struct {
 	DisplayName  string         `json:"displayName"`
 	PhoneNumber  string         `json:"phoneNumber"`
-	Email        string         `json:"email"`
-	Tags         string         `json:"tags"`
+	Email        *string        `json:"email"`
+	Tags         *string        `json:"tags"`
 	Locale       string         `json:"locale"`
-	Notes        string         `json:"notes"`
+	Notes        *string        `json:"notes"`
 	ContactInfo  map[string]any `json:"contactInfo"`
 	CustomFields map[string]any `json:"customFields"`
 	IsActive     *bool          `json:"isActive"`

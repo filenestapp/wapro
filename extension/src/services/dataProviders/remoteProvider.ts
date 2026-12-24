@@ -28,6 +28,7 @@ import type {
   SettingsDataProvider,
   SettingCreatePayload,
   TimeBasedRepliesDataProvider,
+  RemoteTimeBasedReply,
   TimeBasedReplyCreatePayload,
   TimeBasedReplyUpdatePayload,
   CustomTagDataProvider,
@@ -66,6 +67,23 @@ const cloud = {
   requestWithPagination: <TResponse, TBody = unknown>(path: string, options?: RequestOptions<TBody>) =>
     apiClient.requestWithPagination<TResponse, TBody>(path, quiet(options)),
 };
+
+/** For a request that somebody waits for: it fails when the answer is not there in time, whatever holds it up. */
+async function answerInTime<T>(ask: (signal: AbortSignal) => Promise<T>, ms = 15_000): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('The cloud did not answer in time'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([ask(controller.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * For a creation whose first request may have been completed: the server would store the record
@@ -790,10 +808,11 @@ class RemoteCampaignProvider implements CampaignDataProvider {
     return campaigns.map(toDbCampaign);
   }
 
-  async get(id: string): Promise<DbCampaign | null> {
+  async get(id: string, signal?: AbortSignal): Promise<DbCampaign | null> {
     try {
       const response = await cloud.request<CampaignDto>(
-        `/user/campaigns/${encodeURIComponent(String(id))}`
+        `/user/campaigns/${encodeURIComponent(String(id))}`,
+        { signal }
       );
       return toDbCampaign(response.data!);
     } catch (error) {
@@ -815,6 +834,21 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
     const dto = response.data!;
     return toDbCampaign(dto);
+  }
+
+  /** Whether it was deleted in the cloud. The cloud also answers 404 for a campaign that it never had. */
+  async isDeleted(id: string, createdAt?: Date | string): Promise<boolean> {
+    const still = sameAccount();
+    if (await answerInTime(signal => this.get(id, signal))) return false;
+    still();
+    // The day allows for a wrong clock of this device.
+    const since = new Date(createdAt ?? 0).getTime() - 24 * 60 * 60_000;
+    const response = await answerInTime(signal => cloud.request<{ campaigns: Array<{ id: string; deleted: boolean }> }>(
+      `/user/sync/campaigns${since > 0 ? `?since=${new Date(since).toISOString()}` : ''}`,
+      { signal }
+    ));
+    still();
+    return (response.data?.campaigns ?? []).some(campaign => campaign.id === id && campaign.deleted);
   }
 
   /** Send a new campaign that waited in the queue. */
@@ -1038,23 +1072,27 @@ class RemoteSettingsProvider implements SettingsDataProvider {
   }
 }
 
+const toDbReply = (reply: any): RemoteTimeBasedReply => ({
+  id: reply.id,
+  name: reply.name,
+  startTime: reply.startTime,
+  endTime: reply.endTime,
+  message: reply.message,
+  daysOfWeek: reply.daysOfWeek,
+  enabled: reply.enabled !== false,
+  createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
+  updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
+  version: reply.version,
+  ...(reply.deleted ? { deleted: true } : {}),
+});
+
 /** `keepPaywallEvent` as in RemoteSettingsProvider. */
 class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
-  async list(keepPaywallEvent = true): Promise<DbTimeBasedReply[]> {
+  /** With the deleted ones. */
+  async list(keepPaywallEvent = true): Promise<RemoteTimeBasedReply[]> {
     try {
       const response = await cloud.request<{ replies: any[] }>('/user/timebased-replies', { keepPaywallEvent });
-      return (response.data?.replies || []).map(reply => ({
-        id: reply.id,
-        name: reply.name,
-        startTime: reply.startTime,
-        endTime: reply.endTime,
-        message: reply.message,
-        daysOfWeek: reply.daysOfWeek,
-        enabled: reply.enabled !== false,
-        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
-        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
-        version: reply.deleted ? -1 : reply.version,
-      }));
+      return (response.data?.replies || []).map(toDbReply);
     } catch (error) {
       debugLogger.error('Failed to fetch remote time-based replies:', error);
       throw error;
@@ -1065,20 +1103,7 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     try {
       const response = await cloud.request<{ timeBasedReply: any }>(`/user/timebased-replies/${id}`);
       const reply = response.data?.timeBasedReply;
-      if (!reply) return null;
-
-      return {
-        id: reply.id,
-        name: reply.name,
-        startTime: reply.startTime,
-        endTime: reply.endTime,
-        message: reply.message,
-        daysOfWeek: reply.daysOfWeek,
-        enabled: reply.enabled !== false,
-        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
-        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
-        version: reply.deleted ? -1 : reply.version,
-      };
+      return reply ? toDbReply(reply) : null;
     } catch (error) {
       if (error instanceof APIError && error.status === 404) {
         return null;
@@ -1088,62 +1113,37 @@ class RemoteTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
     }
   }
 
-  async create(payload: TimeBasedReplyCreatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply> {
-    try {
-      const response = await cloud.request<DbTimeBasedReply>('/user/timebased-replies', {
-        method: 'POST',
-        body: payload,
-        keepPaywallEvent
-      });
+  /**
+   * The cloud keeps a deletion that is newer than the copy it gets. What the user creates or edits here must be
+   * saved all the same, so it is sent again on top of the deletion. The sync only sends copies (`edited` is false).
+   */
+  private async send(method: 'POST' | 'PATCH', path: string, payload: any, keepPaywallEvent: boolean, edited: boolean): Promise<RemoteTimeBasedReply | null> {
+    const still = sameAccount();
+    const request = async (body: any) => (await cloud.request<any>(path, { method, body, keepPaywallEvent })).data;
+    let reply = await request(payload);
+    if (edited && reply?.deleted) {
+      still();
+      reply = await request({ ...payload, version: reply.version + 1 });
+    }
+    return reply ? toDbReply(reply) : null;
+  }
 
-      const reply = response.data;
+  async create(payload: TimeBasedReplyCreatePayload, keepPaywallEvent = true, edited = true): Promise<RemoteTimeBasedReply> {
+    try {
+      const reply = await this.send('POST', '/user/timebased-replies', payload, keepPaywallEvent, edited);
       if (!reply) {
         throw new Error('Failed to create time-based reply');
       }
-
-      return {
-        id: reply.id,
-        name: reply.name,
-        startTime: reply.startTime,
-        endTime: reply.endTime,
-        message: reply.message,
-        daysOfWeek: reply.daysOfWeek,
-        enabled: reply.enabled !== false,
-        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
-        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
-        version: reply.version,
-      };
+      return reply;
     } catch (error) {
       debugLogger.error('Failed to create remote time-based reply:', error);
       throw error;
     }
   }
 
-  async update(id: string, payload: TimeBasedReplyUpdatePayload, keepPaywallEvent = true): Promise<DbTimeBasedReply | null> {
+  async update(id: string, payload: TimeBasedReplyUpdatePayload, keepPaywallEvent = true, edited = true): Promise<RemoteTimeBasedReply | null> {
     try {
-      const response = await cloud.request<DbTimeBasedReply>(`/user/timebased-replies/${id}`, {
-        method: 'PATCH',
-        body: payload,
-        keepPaywallEvent
-      });
-
-      const reply = response.data;
-      if (!reply) {
-        return null;
-      }
-
-      return {
-        id: reply.id,
-        name: reply.name,
-        startTime: reply.startTime,
-        endTime: reply.endTime,
-        message: reply.message,
-        daysOfWeek: reply.daysOfWeek,
-        enabled: reply.enabled !== false,
-        createdAt: reply.createdAt ? new Date(reply.createdAt) : new Date(),
-        updatedAt: reply.updatedAt ? new Date(reply.updatedAt) : new Date(),
-        version: reply.version,
-      };
+      return await this.send('PATCH', `/user/timebased-replies/${id}`, payload, keepPaywallEvent, edited);
     } catch (error) {
       if (error instanceof APIError && error.status === 404) {
         return null;

@@ -29,7 +29,7 @@ func (r *adminSettingRepository) ListSettings(ctx context.Context, page, pageSiz
 	query := r.db.WithContext(ctx).Model(&models.Setting{}).Joins("LEFT JOIN tenants ON settings.tenant_id = tenants.id").Joins("LEFT JOIN users ON settings.user_id = users.id")
 
 	if search != "" {
-		query = query.Where("settings.key ILIKE ?", "%"+search+"%")
+		query = query.Where("settings.key LIKE ?", "%"+search+"%")
 	}
 
 	if tenantID != "" {

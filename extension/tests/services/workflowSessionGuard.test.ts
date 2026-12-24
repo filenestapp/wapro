@@ -898,7 +898,7 @@ describe('workflowService session guard', () => {
     expect(firstResultsMap['111@c_$_us'].map(entry => entry.status)).toEqual(['pending', 'pending', 'pending']);
 
     // Case 2: file 1 succeeds and session changes during the delay before file 2 ->
-    // stops at file 2 without sending file 2, downloading file 3, or delaying after file 2.
+    // stops at file 2 without downloading or sending it, and without another delay.
     logoutOnFirstDownload = false;
     sentFiles.length = 0;
     fetchedUrls.length = 0;
@@ -915,7 +915,7 @@ describe('workflowService session guard', () => {
 
     expect(secondResult.code).toBe(-1);
     expect(sentFiles).toEqual(['first.png']);
-    expect(fetchedUrls).toEqual(['https://cdn.example.com/1.png', 'https://cdn.example.com/2.png']);
+    expect(fetchedUrls).toEqual(['https://cdn.example.com/1.png']);
     expect(messageDelayCount).toBe(1);
 
     const campaignsAfterSecond = await getDatabaseForUser(wsA).campaigns.toArray();

@@ -2,6 +2,7 @@ export default {
     csvBlockedRecipient: 'Remove blocked or spam recipients from the CSV before sending.',
     csvRecoveryBlocked: 'The original CSV rows could not be verified. Check your chats, then import only the unsent rows.',
     csvUnconfirmed: 'Delivery could not be confirmed. Check the chat before sending this message again.',
+    campaignDeletedStopped: 'Sending stopped because the campaign was deleted.',
     bulkSessionChanged: 'Sending stopped because the account or permissions changed. Review the recipients before continuing.',
   // CSV Upload
     uploadCSVFile: 'Upload CSV File',

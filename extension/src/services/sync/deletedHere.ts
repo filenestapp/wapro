@@ -27,3 +27,11 @@ export function watchDeletions(entityType: string): (id: string) => Promise<bool
   };
 }
 export type DeletedHere = ReturnType<typeof watchDeletions>;
+
+/** Whether a change of the record that was made on this device still has to reach the cloud. */
+export async function changeWaits(entityType: string, id: string): Promise<boolean> {
+  const account = currentAccount();
+  return (await getCurrentDatabase().syncQueue.where('entityId').equals(id)
+    .filter(item => item.operationType !== 'delete' && !item.refused && item.account === account && recordType(item.entityType) === recordType(entityType))
+    .count()) > 0;
+}

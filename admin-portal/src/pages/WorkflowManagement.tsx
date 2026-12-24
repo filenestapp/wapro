@@ -22,7 +22,6 @@ interface UserWorkflow {
   label?: string;
   description?: string;
   priority?: number;
-  version?: number;
   dataUpdatedAt?: string;
 }
 
@@ -44,6 +43,15 @@ const formatJSON = (value: string) => {
     return JSON.stringify(JSON.parse(value), null, 2);
   } catch {
     return value;
+  }
+};
+
+const isJSONObject = (value: string) => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
   }
 };
 
@@ -131,7 +139,7 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
     };
     try {
       if (editing === 'new') await apiService.createUserWorkflow(filterUserId, data);
-      else await apiService.updateUserWorkflow(filterUserId, editing.id, { ...data, version: editing.version });
+      else await apiService.updateUserWorkflow(filterUserId, editing.id, data);
       message.success(t('common.saved'));
       if (run === editorRun.current) setEditing(null);
       reloadWorkflows.current();
@@ -266,7 +274,15 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
           <Form.Item name="enabled" label={t('common.active')} valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item name="action" label={t('workflows.config')}>
+          <Form.Item
+            name="action"
+            label={t('workflows.config')}
+            rules={[{
+              validator: async (_, value?: string) => {
+                if (value?.trim() && !isJSONObject(value)) throw new Error(t('workflows.config.invalid'));
+              },
+            }]}
+          >
             <Input.TextArea className="portal-code" rows={10} spellCheck={false} />
           </Form.Item>
         </Form>

@@ -223,7 +223,8 @@ func decodeKnowledgePayload(raw []byte) knowledgePayload {
 	}
 }
 
-func encodeTags(tags []string) datatypes.JSON {
+// EncodeTags stores tags without blanks and duplicates.
+func EncodeTags(tags []string) datatypes.JSON {
 	clean := normalizeTags(tags)
 	data, err := json.Marshal(clean)
 	if err != nil {
@@ -319,7 +320,7 @@ func (s *cloudKnowledgeService) UpsertEntryByUser(ctx context.Context, user *mod
 			Answer:        payload.Answer,
 			AnswerType:    payload.AnswerType,
 			WorkflowID:    payload.WorkflowID,
-			Tags:          encodeTags(payload.Tags),
+			Tags:          EncodeTags(payload.Tags),
 			DataUpdatedAt: now,
 			Version:       1,
 			Source:        "client",
@@ -336,7 +337,7 @@ func (s *cloudKnowledgeService) UpsertEntryByUser(ctx context.Context, user *mod
 	existing.Answer = payload.Answer
 	existing.AnswerType = payload.AnswerType
 	existing.WorkflowID = payload.WorkflowID
-	existing.Tags = encodeTags(payload.Tags)
+	existing.Tags = EncodeTags(payload.Tags)
 	existing.LegacyPayload = payloadJSON
 	existing.DataUpdatedAt = now
 	existing.Version = maxUint(existing.Version+1, 1)
@@ -412,7 +413,7 @@ func (s *cloudKnowledgeService) PushByUser(ctx context.Context, user *models.Use
 				Answer:        payload.Answer,
 				AnswerType:    payload.AnswerType,
 				WorkflowID:    payload.WorkflowID,
-				Tags:          encodeTags(payload.Tags),
+				Tags:          EncodeTags(payload.Tags),
 				DataUpdatedAt: input.UpdatedAt,
 				Version:       maxUint(input.Version, 1),
 				Source:        "client",
@@ -447,10 +448,10 @@ func (s *cloudKnowledgeService) PushByUser(ctx context.Context, user *models.Use
 			existing.WorkflowID = payload.WorkflowID
 		}
 		if len(payload.Tags) > 0 {
-			existing.Tags = encodeTags(payload.Tags)
+			existing.Tags = EncodeTags(payload.Tags)
 		} else if input.Payload != nil {
 			if _, ok := input.Payload["tags"]; ok {
-				existing.Tags = encodeTags([]string{})
+				existing.Tags = EncodeTags([]string{})
 			}
 		}
 		existing.LegacyPayload = payloadJSON

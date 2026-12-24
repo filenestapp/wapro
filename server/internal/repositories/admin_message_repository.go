@@ -27,10 +27,11 @@ func (r *adminMessageRepository) ListMessages(ctx context.Context, page, pageSiz
 
 	offset := (page - 1) * pageSize
 
-	query := r.db.WithContext(ctx).Model(&models.CloudMessage{}).Joins("LEFT JOIN tenants ON cloud_messages.tenant_id = tenants.id").Joins("LEFT JOIN users ON cloud_messages.user_id = users.id")
+	query := r.db.WithContext(ctx).Model(&models.CloudMessage{}).Joins("LEFT JOIN tenants ON cloud_messages.tenant_id = tenants.id").Joins("LEFT JOIN users ON cloud_messages.user_id = users.id").
+		Where("cloud_messages.is_deleted = ?", false)
 
 	if search != "" {
-		query = query.Where("cloud_messages.message_id ILIKE ? OR cloud_messages.template ILIKE ? OR cloud_messages.subject ILIKE ?",
+		query = query.Where("cloud_messages.message_id LIKE ? OR cloud_messages.template LIKE ? OR cloud_messages.subject LIKE ?",
 			"%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
 
@@ -55,12 +56,12 @@ func (r *adminMessageRepository) ListMessages(ctx context.Context, page, pageSiz
 
 func (r *adminMessageRepository) GetMessage(ctx context.Context, id string) (*models.CloudMessage, error) {
 	var message models.CloudMessage
-	if err := r.db.WithContext(ctx).Model(&models.CloudMessage{}).Joins("LEFT JOIN tenants ON cloud_messages.tenant_id = tenants.id").Joins("LEFT JOIN users ON cloud_messages.user_id = users.id").Where("cloud_messages.id = ?", id).First(&message).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.CloudMessage{}).Joins("LEFT JOIN tenants ON cloud_messages.tenant_id = tenants.id").Joins("LEFT JOIN users ON cloud_messages.user_id = users.id").Where("cloud_messages.id = ? AND cloud_messages.is_deleted = ?", id, false).First(&message).Error; err != nil {
 		return nil, err
 	}
 	return &message, nil
 }
 
 func (r *adminMessageRepository) DeleteMessage(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Model(&models.CloudMessage{}).Where("id = ?", id).Update("is_deleted", true).Error
+	return deleteSyncedRecord(r.db.WithContext(ctx).Model(&models.CloudMessage{}), id)
 }

@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -37,7 +39,17 @@ type adminCloudActionPayload struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	Priority    *int   `json:"priority"`
-	Version     *uint  `json:"version"`
+}
+
+// adminCloudActionUpdate holds the fields to change. An empty text clears the field, a missing one keeps it.
+type adminCloudActionUpdate struct {
+	Name        *string `json:"name"`
+	Action      *string `json:"action"`
+	Checked     *int    `json:"checked"`
+	Icon        *string `json:"icon"`
+	Label       *string `json:"label"`
+	Description *string `json:"description"`
+	Priority    *int    `json:"priority"`
 }
 
 type adminCloudActionResponse struct {
@@ -104,6 +116,11 @@ func (h *AdminCloudActionHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if !validActionConfig(req.Action) {
+		response.BadRequestError(c, h.t(c, "error.action.invalidConfig"))
+		return
+	}
+
 	checked := 0
 	if req.Checked != nil {
 		checked = *req.Checked
@@ -136,31 +153,29 @@ func (h *AdminCloudActionHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req adminCloudActionPayload
+	var req adminCloudActionUpdate
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
+	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
+		h.handleActionError(c, services.ErrActionInvalidInput)
+		return
+	}
+	if req.Action != nil && !validActionConfig(*req.Action) {
+		response.BadRequestError(c, h.t(c, "error.action.invalidConfig"))
+		return
+	}
 
+	// Without a version the service raises it, so that devices take over the change.
 	input := services.UpdateActionInput{
-		Checked:  req.Checked,
-		Priority: req.Priority,
-		Version:  req.Version,
-	}
-	if req.Name != "" {
-		input.Name = &req.Name
-	}
-	if req.Action != "" {
-		input.Action = &req.Action
-	}
-	if req.Icon != "" {
-		input.Icon = &req.Icon
-	}
-	if req.Label != "" {
-		input.Label = &req.Label
-	}
-	if req.Description != "" {
-		input.Description = &req.Description
+		Name:        req.Name,
+		Action:      req.Action,
+		Checked:     req.Checked,
+		Icon:        req.Icon,
+		Label:       req.Label,
+		Description: req.Description,
+		Priority:    req.Priority,
 	}
 
 	action, err := h.actions.UpdateActionByUser(c.Request.Context(), user, c.Param("actionId"), input)
@@ -182,6 +197,12 @@ func (h *AdminCloudActionHandler) Delete(c *gin.Context) {
 		return
 	}
 	response.Ok(c)
+}
+
+// validActionConfig reports whether config is empty or a JSON object, as devices expect it.
+func validActionConfig(config string) bool {
+	config = strings.TrimSpace(config)
+	return config == "" || strings.HasPrefix(config, "{") && json.Valid([]byte(config))
 }
 
 func (h *AdminCloudActionHandler) resolveUser(c *gin.Context) (*models.User, bool) {

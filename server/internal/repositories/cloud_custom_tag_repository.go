@@ -73,10 +73,11 @@ func (r *cloudCustomTagRepository) ListWithPagination(ctx context.Context, page,
 
 	query := r.db.WithContext(ctx).Model(&models.CloudCustomTag{}).
 		Joins("LEFT JOIN tenants ON cloud_custom_tags.tenant_id = tenants.id").
-		Joins("LEFT JOIN users ON cloud_custom_tags.user_id = users.id")
+		Joins("LEFT JOIN users ON cloud_custom_tags.user_id = users.id").
+		Where("cloud_custom_tags.is_deleted = ?", false)
 
 	if search != "" {
-		query = query.Where("cloud_custom_tags.name ILIKE ?", "%"+search+"%")
+		query = query.Where("cloud_custom_tags.name LIKE ?", "%"+search+"%")
 	}
 
 	if tenantID != "" {
@@ -104,7 +105,7 @@ func (r *cloudCustomTagRepository) FindByID(ctx context.Context, id uint) (*mode
 		Model(&models.CloudCustomTag{}).
 		Joins("LEFT JOIN tenants ON cloud_custom_tags.tenant_id = tenants.id").
 		Joins("LEFT JOIN users ON cloud_custom_tags.user_id = users.id").
-		Where("cloud_custom_tags.id = ?", id).
+		Where("cloud_custom_tags.id = ? AND cloud_custom_tags.is_deleted = ?", id, false).
 		First(&tag).Error; err != nil {
 		return nil, err
 	}
@@ -112,14 +113,5 @@ func (r *cloudCustomTagRepository) FindByID(ctx context.Context, id uint) (*mode
 }
 
 func (r *cloudCustomTagRepository) Delete(ctx context.Context, id uint) error {
-	var tag models.CloudCustomTag
-	if err := r.db.WithContext(ctx).First(&tag, id).Error; err != nil {
-		return err
-	}
-
-	// Soft delete
-	tag.IsDeleted = true
-	tag.DataUpdatedAt = time.Now().UTC()
-
-	return r.db.WithContext(ctx).Save(&tag).Error
+	return deleteSyncedRecord(r.db.WithContext(ctx).Model(&models.CloudCustomTag{}), id)
 }

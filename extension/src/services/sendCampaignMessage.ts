@@ -7,6 +7,7 @@ import { debugLogger } from '../utils/debug';
 import { convertArrayToMapFormat, convertContactIdToKey, convertUrlToBase64 } from "../utils/common";
 import { parseContent, replacePlaceholders } from "../utils/functions";
 import { campaignService } from "./campaignService";
+import { watchCampaignDeletion } from "./deletedCampaign";
 import { contactService } from "./contactService";
 import whatsappService from "./whatsapp";
 import messageIndexService from "./messageIndexService";
@@ -24,6 +25,8 @@ const FAILURE_RATE_PAUSE_THRESHOLD = 0.4;
 class SendCampaignMessage {
     private campaign: DbCampaign;
     private isPaused: boolean = false;
+    private isDeleted: boolean = false;
+    private wasDeleted: () => Promise<boolean>;
     private startIndex: number = 0;
     private startSubIndex: number = 0;
     private contactCount: number = 0;
@@ -77,6 +80,7 @@ class SendCampaignMessage {
         private readonly dispatchSession?: DispatchSession
     ) {
         this.campaign = campaign;
+        this.wasDeleted = watchCampaignDeletion(campaign);
         this.messageDelay = Math.max(Number(messageDelay) || MIN_MESSAGE_DELAY_SECONDS, MIN_MESSAGE_DELAY_SECONDS);
         this.contactCount = this.campaign.contactIds.length;
 
@@ -127,7 +131,8 @@ class SendCampaignMessage {
                 status: 'paused',
                 pausedAt: new Date()
             });
-            this.campaign = updatedCampaign!;
+            if (!updatedCampaign) return this.stopDeleted();
+            this.campaign = updatedCampaign;
         }
         return this.campaign;
     }
@@ -142,7 +147,8 @@ class SendCampaignMessage {
                 status: 'running',
                 pausedAt: null
             });
-            this.campaign = updatedCampaign!;
+            if (!updatedCampaign) return this.stopDeleted();
+            this.campaign = updatedCampaign;
         }
         return this.process();
     }
@@ -361,9 +367,30 @@ class SendCampaignMessage {
             updatedCampaign = await campaignService.updateCampaign(this.campaign.id!, payload);
         }
         this.dispatchSession?.assertCurrent();
-        this.campaign = updatedCampaign!;
+        if (!updatedCampaign) return this.stopDeleted();
+        this.campaign = updatedCampaign;
         this.throttledProgressCallback();
-        return updatedCampaign!;
+        return updatedCampaign;
+    }
+
+    /** The campaign no longer exists, so nothing is stored. The page shows why it stopped. */
+    private stopDeleted(): DbCampaign {
+        if (!this.isDeleted) {
+            this.isDeleted = true;
+            this.campaign = { ...this.campaign, status: 'failed', failureReason: t('campaignDeletedStopped') };
+            this.lastProgressTime = 0;
+            this.throttledProgressCallback();
+        }
+        return this.campaign;
+    }
+
+    /** Whether the campaign was deleted, on this device or in the cloud. */
+    private async checkDeleted(): Promise<boolean> {
+        if (this.isDeleted) return true;
+        const deleted = await this.wasDeleted();
+        this.dispatchSession?.assertCurrent();
+        if (deleted) this.stopDeleted();
+        return deleted;
     }
 
     /**
@@ -403,6 +430,7 @@ class SendCampaignMessage {
     }
 
     public async checkPause(): Promise<boolean> {
+        if (await this.checkDeleted()) return true;
         if (this.isPaused) {
             // Save current progress and pause
             if (this.campaign.status !== 'paused') {

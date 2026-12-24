@@ -18,6 +18,7 @@ vi.mock('../../../src/services/authService', () => ({ authService: {
 vi.mock('../../../src/services/sendCampaignMessage', () => ({
   createSendCampaignMessage: () => ({ process: fixture.send }),
 }))
+vi.mock('../../../src/services/deletedCampaign', () => ({ removeIfDeletedInCloud: async () => false }))
 vi.mock('../../../src/services/campaignService', () => ({ campaignService: {
   get: (id: string) => fixture.current!.campaigns.get(id),
   update: fixture.update,

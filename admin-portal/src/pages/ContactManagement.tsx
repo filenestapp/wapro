@@ -32,6 +32,7 @@ import {
   getTextPreview,
   getUrlFileName,
   getUrlDisplayLabel,
+  messageTypeKind,
   normalizeMessageBody,
   resolveMessageBodyKind,
 } from '../utils/messageBody';
@@ -55,6 +56,8 @@ interface Contact {
   updatedAt: string;
   avatar?: string;
   lastMessage: string;
+  /** Of a message without text, such as an image. */
+  lastMessageType?: string;
   lastMessageTime: string | null;
   hasChat?: boolean; // WhatsApp has chat history
   server?: string; // Contact server type
@@ -240,12 +243,20 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
 
   const renderLastMessage = (contact: Contact) => {
     const value = normalizeMessageBody(contact.lastMessage);
-    if (!value) return <span className="portal-record__meta">{t('contacts.noMessages')}</span>;
-    const kind = resolvedBodyKinds[value] || getMessageBodyKind(value);
+    if (!value && !contact.lastMessageType) return <span className="portal-record__meta">{t('contacts.noMessages')}</span>;
     const time = contact.lastMessageTime && (
       <span className="portal-record__meta">{format.dateTime(contact.lastMessageTime)}</span>
     );
+    if (!value) {
+      return (
+        <span className="portal-record__text">
+          <span>{t(`chat.kind.${messageTypeKind(contact.lastMessageType) || 'other'}`)}</span>
+          {time}
+        </span>
+      );
+    }
 
+    const kind = resolvedBodyKinds[value] || getMessageBodyKind(value);
     if (kind === 'image') {
       return (
         <div className="portal-record">

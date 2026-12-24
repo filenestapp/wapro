@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -56,7 +58,7 @@ func (h *AdminSettingHandler) GetSetting(c *gin.Context) {
 	key := c.Param("key")
 
 	setting, err := h.service.GetSetting(c.Request.Context(), key)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.setting.getFailed"), err)
 		return
 	}

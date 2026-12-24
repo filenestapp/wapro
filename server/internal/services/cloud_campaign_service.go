@@ -429,6 +429,15 @@ func (s *cloudCampaignService) CreateByUser(ctx context.Context, user *models.Us
 		return nil, err
 	}
 
+	existing, err := s.repo.FindByExternalID(ctx, user.TenantID, user.ID, record.CampaignID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("failed to find campaign by user: %w", err)
+	}
+	if existing != nil && existing.IsDeleted {
+		deleted := s.modelToDTO(existing)
+		return &deleted, nil
+	}
+
 	if err := s.repo.Create(ctx, record); err != nil {
 		return nil, fmt.Errorf("failed to create campaign by user: %w", err)
 	}
@@ -453,6 +462,9 @@ func (s *cloudCampaignService) UpdateByUser(ctx context.Context, user *models.Us
 	updated.ID = existing.ID
 
 	if err := s.repo.Update(ctx, updated); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("failed to update campaign by user: %w", err)
 	}
 
@@ -472,7 +484,7 @@ func (s *cloudCampaignService) DeleteByUser(ctx context.Context, user *models.Us
 	existing.IsDeleted = true
 	existing.DataUpdatedAt = time.Now().UTC()
 
-	if err := s.repo.Update(ctx, existing); err != nil {
+	if err := s.repo.Update(ctx, existing); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("failed to delete campaign by user: %w", err)
 	}
 	return nil
