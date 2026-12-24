@@ -23,7 +23,11 @@ func NewAdminAnalyticsHandler(analyticsService services.AnalyticsService, transl
 
 // GetDashboardStats returns dashboard statistics
 func (h *AdminAnalyticsHandler) GetDashboardStats(c *gin.Context) {
-	stats, err := h.analyticsService.GetDashboardStats(c.Request.Context(), h.scopeTenantID(c))
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
+	stats, err := h.analyticsService.GetDashboardStats(c.Request.Context(), tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -33,8 +37,12 @@ func (h *AdminAnalyticsHandler) GetDashboardStats(c *gin.Context) {
 
 // GetTenantGrowth returns tenant growth over time
 func (h *AdminAnalyticsHandler) GetTenantGrowth(c *gin.Context) {
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
 	days := c.DefaultQuery("days", "30")
-	growth, err := h.analyticsService.GetTenantGrowth(c.Request.Context(), days, h.scopeTenantID(c))
+	growth, err := h.analyticsService.GetTenantGrowth(c.Request.Context(), days, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -44,8 +52,12 @@ func (h *AdminAnalyticsHandler) GetTenantGrowth(c *gin.Context) {
 
 // GetUserActivity returns user activity metrics
 func (h *AdminAnalyticsHandler) GetUserActivity(c *gin.Context) {
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
 	days := c.DefaultQuery("days", "7")
-	activity, err := h.analyticsService.GetUserActivity(c.Request.Context(), days, h.scopeTenantID(c))
+	activity, err := h.analyticsService.GetUserActivity(c.Request.Context(), days, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -55,8 +67,12 @@ func (h *AdminAnalyticsHandler) GetUserActivity(c *gin.Context) {
 
 // GetTopTenants returns top tenants by various metrics
 func (h *AdminAnalyticsHandler) GetTopTenants(c *gin.Context) {
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
 	limit := c.DefaultQuery("limit", "10")
-	tenants, err := h.analyticsService.GetTopTenants(c.Request.Context(), limit, h.scopeTenantID(c))
+	tenants, err := h.analyticsService.GetTopTenants(c.Request.Context(), limit, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -66,7 +82,11 @@ func (h *AdminAnalyticsHandler) GetTopTenants(c *gin.Context) {
 
 // GetSystemHealth returns system health metrics
 func (h *AdminAnalyticsHandler) GetSystemHealth(c *gin.Context) {
-	health, err := h.analyticsService.GetSystemHealth(c.Request.Context(), h.scopeTenantID(c))
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
+	health, err := h.analyticsService.GetSystemHealth(c.Request.Context(), tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -76,8 +96,12 @@ func (h *AdminAnalyticsHandler) GetSystemHealth(c *gin.Context) {
 
 // GetRecentActivity returns recent system activity
 func (h *AdminAnalyticsHandler) GetRecentActivity(c *gin.Context) {
+	tenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
 	limit := c.DefaultQuery("limit", "50")
-	activities, err := h.analyticsService.GetRecentActivity(c.Request.Context(), limit, h.scopeTenantID(c))
+	activities, err := h.analyticsService.GetRecentActivity(c.Request.Context(), limit, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -88,12 +112,4 @@ func (h *AdminAnalyticsHandler) GetRecentActivity(c *gin.Context) {
 func (h *AdminAnalyticsHandler) t(c *gin.Context, key string) string {
 	locale := c.GetString(string(middleware.LocaleContextKey))
 	return h.translator.T(locale, key, nil)
-}
-
-func (h *AdminAnalyticsHandler) scopeTenantID(c *gin.Context) *uint {
-	scope, ok := middleware.GetAdminScope(c)
-	if !ok || scope.IsSuperAdmin {
-		return nil
-	}
-	return scope.TenantID
 }

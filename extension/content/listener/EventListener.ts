@@ -426,6 +426,13 @@ export class EventListener {
           response = await this.WAPro.downloadMediaFromCache(payload.messageId, payload.options || {});
           break;
 
+        // Uploads the file of a media message and returns the message with the link as its body.
+        case 'GET_MESSAGE_WITH_MEDIA': {
+          const mediaMessage = await this.WAPro.getMessageById(payload.messageId, false);
+          response = mediaMessage && await MessageService.getInstance().setWAPro(this.WAPro).parseMessage(mediaMessage, false, true, payload.session);
+          break;
+        }
+
         case 'GET_CHAT_MESSAGES_HISTORY':
           const messages = await this.WAPro.getChatMessage(payload.chatId, payload.options, parseQuoteMsg);
           let validMessages: ChatMessage[] = [];

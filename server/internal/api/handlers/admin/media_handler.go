@@ -13,12 +13,14 @@ import (
 
 type AdminMediaHandler struct {
 	service    services.AdminMediaService
+	contacts   services.AdminContactService
 	translator *i18n.Manager
 }
 
-func NewAdminMediaHandler(service services.AdminMediaService, translator *i18n.Manager) *AdminMediaHandler {
+func NewAdminMediaHandler(service services.AdminMediaService, contacts services.AdminContactService, translator *i18n.Manager) *AdminMediaHandler {
 	return &AdminMediaHandler{
 		service:    service,
+		contacts:   contacts,
 		translator: translator,
 	}
 }
@@ -110,6 +112,20 @@ func (h *AdminMediaHandler) CreateMedia(c *gin.Context) {
 		return
 	}
 	payload.TenantID = strconv.FormatUint(uint64(scopedTenantID), 10)
+	userID, err := strconv.ParseUint(payload.UserID, 10, 32)
+	if err != nil {
+		response.BadRequestError(c, "Invalid userId")
+		return
+	}
+	found, err := userInTenant(c, h.contacts, uint(userID), &scopedTenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	if !found {
+		response.NotFoundError(c, h.t(c, "error.user.notFound"))
+		return
+	}
 
 	media, err := h.service.CreateMedia(c.Request.Context(), services.AdminMediaCreate{
 		Name:         payload.Name,

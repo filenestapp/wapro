@@ -38,6 +38,7 @@ beforeEach(async () => {
   switchUserDatabase('first');
   await db.contacts.clear();
   await db.chatUploads.clear();
+  await db.chatMedia.clear();
   cloudContacts = [];
   pushed = [];
   mocks.waRequest.mockImplementation(async (_type: string, { options }: any) =>

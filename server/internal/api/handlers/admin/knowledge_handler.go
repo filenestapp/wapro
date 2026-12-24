@@ -90,7 +90,10 @@ func (h *AdminKnowledgeHandler) ListKnowledgeEntries(c *gin.Context) {
 }
 
 func (h *AdminKnowledgeHandler) GetKnowledgeEntry(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var entry models.CloudKnowledgeEntry
 	if err := h.db.Where("is_deleted = ?", false).First(&entry, id).Error; err != nil {
@@ -151,7 +154,10 @@ func (h *AdminKnowledgeHandler) CreateKnowledgeEntry(c *gin.Context) {
 }
 
 func (h *AdminKnowledgeHandler) UpdateKnowledgeEntry(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var entry models.CloudKnowledgeEntry
 	if err := h.db.Where("is_deleted = ?", false).First(&entry, id).Error; err != nil {
@@ -196,7 +202,10 @@ func (h *AdminKnowledgeHandler) UpdateKnowledgeEntry(c *gin.Context) {
 }
 
 func (h *AdminKnowledgeHandler) DeleteKnowledgeEntry(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var entry models.CloudKnowledgeEntry
 	if err := h.db.Where("is_deleted = ?", false).First(&entry, id).Error; err != nil {

@@ -322,6 +322,19 @@ func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context)
 		response.BadRequestError(c, "Invalid userId")
 		return
 	}
+	tenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	found, err := userInTenant(c, h.adminContactService, uint(userID), tenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.message.listFailed"), err)
+		return
+	}
+	if !found {
+		response.SuccessWithPagination(c, []services.CloudChatMessageDTO{}, page, pageSize, 0)
+		return
+	}
 	logger.PrintContent("Contact messages: userId=%d contactExternalId=%q page=%d pageSize=%d", userID, contactExternalId, page, pageSize)
 
 	// Create user object

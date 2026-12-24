@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -238,7 +239,16 @@ func (h *AdminAdminUsersHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if err := h.db.Create(user).Error; err != nil {
+	ctx, actor := c.Request.Context(), adminWriteCredential(c, "")
+	if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := services.EnsureCanManageAdmin(ctx, tx, actor, user); err != nil {
+			return err
+		}
+		return tx.Create(user).Error
+	}); err != nil {
+		if writeAdminEditConflict(c, err) {
+			return
+		}
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
@@ -260,6 +270,24 @@ func writeAdminEditConflict(c *gin.Context, err error) bool {
 		return true
 	}
 	return false
+}
+
+// adminManageCredential also refuses accounts with permissions that the actor does not have.
+func adminManageCredential(c *gin.Context, permission string, accounts ...*models.AdminUser) repositories.AdminWriteCredential {
+	actor := adminWriteCredential(c, permission)
+	checkRoute := actor.Authorize
+	actor.Authorize = func(tx *gorm.DB) error {
+		if err := checkRoute(tx); err != nil {
+			return err
+		}
+		for _, account := range accounts {
+			if err := services.EnsureCanManageAdmin(c.Request.Context(), tx, actor, account); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return actor
 }
 
 // Update updates an existing admin user
@@ -326,7 +354,7 @@ func (h *AdminAdminUsersHandler) Update(c *gin.Context) {
 	}
 
 	if req.TenantID != nil {
-		if !middleware.IsAdminSuperAdmin(currentUser) {
+		if !middleware.IsAdminSuperAdmin(currentUser) && (user.TenantID == nil || *req.TenantID != *user.TenantID) {
 			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Tenant admin cannot move admin users across tenants")
 			return
 		}
@@ -354,11 +382,14 @@ func (h *AdminAdminUsersHandler) Update(c *gin.Context) {
 			return
 		}
 		user.IsSuperAdmin = *req.IsSuperAdmin
-		if user.IsSuperAdmin {
-			user.Role = "super_admin"
-			user.TenantID = nil
-		}
 		updated = true
+	}
+
+	// A platform administrator never belongs to a workspace.
+	if middleware.IsAdminSuperAdmin(&user) {
+		user.IsSuperAdmin = true
+		user.Role = "super_admin"
+		user.TenantID = nil
 	}
 
 	if req.IsActive != nil {
@@ -380,7 +411,9 @@ func (h *AdminAdminUsersHandler) Update(c *gin.Context) {
 	}
 
 	if updated {
-		if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), original, &user, adminWriteCredential(c, "admin_users:update")); err != nil {
+		// The same rule applies to the present and the new permissions.
+		actor := adminManageCredential(c, "admin_users:update", &original, &user)
+		if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), original, &user, actor); err != nil {
 			if writeAdminEditConflict(c, err) {
 				return
 			}
@@ -392,7 +425,22 @@ func (h *AdminAdminUsersHandler) Update(c *gin.Context) {
 	response.Success(c, h.transformAdminAdminUserResponse(&user))
 }
 
-// Delete soft deletes an admin user
+var errLastPlatformAdmin = errors.New("last platform administrator")
+
+func ensureOtherPlatformAdmin(tx *gorm.DB, id uint) error {
+	var others []uint
+	if err := tx.Model(&models.AdminUser{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id <> ? AND is_active = ? AND (is_super_admin = ? OR role = ?)", id, true, true, "super_admin").
+		Order("id").Pluck("id", &others).Error; err != nil {
+		return err
+	}
+	if len(others) == 0 {
+		return errLastPlatformAdmin
+	}
+	return nil
+}
+
+// Delete deletes an admin user
 func (h *AdminAdminUsersHandler) Delete(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.ParseUint(idStr, 10, 32)
@@ -412,8 +460,27 @@ func (h *AdminAdminUsersHandler) Delete(c *gin.Context) {
 		return
 	}
 
+	if currentUser, ok := middleware.GetAdminUser(c); !ok || currentUser.ID == user.ID {
+		response.Error(c, http.StatusConflict, http.StatusConflict, "You cannot delete your own account.")
+		return
+	}
+
 	// Hard delete for AdminUser (since AdminUser doesn't use soft delete)
-	if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), user, nil, adminWriteCredential(c, "admin_users:delete")); err != nil {
+	actor := adminManageCredential(c, "admin_users:delete", &user)
+	if middleware.IsAdminSuperAdmin(&user) {
+		checkGrants := actor.Authorize
+		actor.Authorize = func(tx *gorm.DB) error {
+			if err := checkGrants(tx); err != nil {
+				return err
+			}
+			return ensureOtherPlatformAdmin(tx, user.ID)
+		}
+	}
+	if err := repositories.NewAdminUserRepository(h.db).ApplyAdminEdit(c.Request.Context(), user, nil, actor); err != nil {
+		if errors.Is(err, errLastPlatformAdmin) {
+			response.Error(c, http.StatusConflict, http.StatusConflict, "You cannot delete the last platform administrator.")
+			return
+		}
 		if writeAdminEditConflict(c, err) {
 			return
 		}

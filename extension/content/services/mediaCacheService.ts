@@ -16,6 +16,8 @@ export interface MediaDownloadOptions {
   caption?: boolean;
   /** Cache expiry time in hours (default: 24 hours) */
   cacheExpiryHours?: number;
+  /** Upload the file only for this media session of the panel */
+  session?: string;
 }
 
 export interface MediaDownloadResult {
@@ -105,7 +107,8 @@ export class MediaCacheService extends Singleton<MediaCacheService> {
       blob = true,
       imageCompress = false,
       caption = false,
-      cacheExpiryHours = 24
+      cacheExpiryHours = 24,
+      session
     } = options;
 
     try {
@@ -152,7 +155,8 @@ export class MediaCacheService extends Singleton<MediaCacheService> {
           mimetype: message.mimetype,
           chatId: message.chatId,
           caption: message.caption,
-          filehash: message.filehash
+          filehash: message.filehash,
+          session
         } as uploadMetadata
 
         const r2Url = await this.apiProxyService.updateToR2(metadata, mediaUrl);
