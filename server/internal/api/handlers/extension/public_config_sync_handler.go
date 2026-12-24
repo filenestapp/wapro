@@ -48,7 +48,7 @@ func (h *PublicConfigSyncHandler) PullByUser(c *gin.Context) {
 		return
 	}
 
-	tenantIDs, err := h.sharedConfigTenantIDs(c.Request.Context(), user.TenantID)
+	tenantIDs, err := h.sharedConfigTenantIDs(c.Request.Context(), user)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -86,10 +86,11 @@ func (h *PublicConfigSyncHandler) PullByUser(c *gin.Context) {
 }
 
 // sharedConfigTenantIDs leaves out the workspace's own shared content while its plan does not
-// include team_portal (contract §5). The global settings are for everyone.
-func (h *PublicConfigSyncHandler) sharedConfigTenantIDs(ctx context.Context, tenantID uint) ([]uint, error) {
-	if h.billing != nil && tenantID != 0 {
-		err := h.billing.CheckFeature(ctx, tenantID, "team_portal")
+// include team_portal, also for a seat over the limit (contract §4.2 and §5). The global settings
+// are for everyone.
+func (h *PublicConfigSyncHandler) sharedConfigTenantIDs(ctx context.Context, user *models.User) ([]uint, error) {
+	if h.billing != nil && user.TenantID != 0 {
+		err := h.billing.CheckUserFeature(ctx, user, "team_portal")
 		if errors.Is(err, services.ErrUpgradeRequired) {
 			return tenantPublicConfigLookupTenantIDs(0), nil
 		}
@@ -97,7 +98,7 @@ func (h *PublicConfigSyncHandler) sharedConfigTenantIDs(ctx context.Context, ten
 			return nil, err
 		}
 	}
-	return tenantPublicConfigLookupTenantIDs(tenantID), nil
+	return tenantPublicConfigLookupTenantIDs(user.TenantID), nil
 }
 
 func tenantPublicConfigLookupTenantIDs(tenantID uint) []uint {

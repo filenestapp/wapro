@@ -1149,6 +1149,9 @@ func operationResponses(method, path string) gin.H {
 		responses["429"] = errorResponse("Too Many Requests", "RESEND_COOLDOWN with retryAfterSeconds.")
 		responses["503"] = errorResponse("Service Unavailable", "Emails cannot be sent (EMAIL_CODE_UNAVAILABLE).")
 	}
+	if method == http.MethodPost && path == "/admin/users" {
+		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED) or the workspace has no Business plan (UPGRADE_REQUIRED).")
+	}
 	if method == http.MethodPut && path == "/admin/users/:id" {
 		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED).")
 	}

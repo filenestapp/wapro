@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { planAfterRead, type KnownPlan } from '../config/planAccess';
 import apiService, { type SubscriptionSnapshot } from '../services/api';
 
 /**
@@ -6,14 +7,13 @@ import apiService, { type SubscriptionSnapshot } from '../services/api';
  * the plan was read, and `planReadFailed` is true while that did not work.
  */
 export function useTeamPortal(userId: number | undefined, isSuperAdmin: boolean) {
-  const [known, setKnown] = useState<{ userId: number; teamPortal: boolean | null } | null>(null);
+  const [known, setKnown] = useState<KnownPlan | null>(null);
 
   const currentUser = useRef(userId);
   currentUser.current = userId;
 
-  // A late answer for the person who was signed in before must not replace the plan.
   const updatePlan = useCallback((snapshot: SubscriptionSnapshot) => {
-    if (userId !== undefined && userId === currentUser.current) setKnown({ userId, teamPortal: snapshot.features?.team_portal === true });
+    setKnown(known => planAfterRead(known, userId, currentUser.current, snapshot.features?.team_portal === true));
   }, [userId]);
 
   useEffect(() => {

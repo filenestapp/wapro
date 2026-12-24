@@ -1,7 +1,7 @@
 // Run with node --test tests/planAccess.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planAllows } from '../src/config/planAccess.ts';
+import { planAfterRead, planAllows } from '../src/config/planAccess.ts';
 
 test('a plan with the whole portal allows everything', () => {
   assert.equal(planAllows('contacts:list', true), true);
@@ -22,4 +22,12 @@ test('the rest needs the whole portal', () => {
     'api_keys:create', 'api_keys:update', 'whatsapp_roles:list', 'roles:list', 'contacts:list', 'settings:list',
   ];
   assert.deepEqual(gated.filter(permission => planAllows(permission, false)), []);
+});
+
+test('only an answer for the signed-in person sets the plan', () => {
+  const known = { userId: 2, teamPortal: true };
+  assert.deepEqual(planAfterRead(null, 2, 2, true), known);
+  assert.deepEqual(planAfterRead(known, 2, 2, false), { userId: 2, teamPortal: false });
+  assert.equal(planAfterRead(known, 1, 2, false), known);
+  assert.equal(planAfterRead(known, undefined, undefined, false), known);
 });

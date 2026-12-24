@@ -9,3 +9,14 @@ const everyPlan = new Set([
 ]);
 
 export const planAllows = (permission: string, teamPortal: boolean) => teamPortal || everyPlan.has(permission);
+
+export interface KnownPlan {
+  userId: number;
+  // null: the plan could not be read.
+  teamPortal: boolean | null;
+}
+
+/** A late answer for the person who was signed in before must not replace the plan. */
+export const planAfterRead = (
+  known: KnownPlan | null, readFor: number | undefined, currentUser: number | undefined, teamPortal: boolean,
+): KnownPlan | null => (readFor !== undefined && readFor === currentUser ? { userId: readFor, teamPortal } : known);

@@ -133,8 +133,7 @@ const WhatsAppUserManagement: React.FC = () => {
   const edited = editing !== null && editing !== 'new' ? editing : null;
   const editingOwner = isAccountOwner(edited);
   const formTenant = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
-  // Without the right to see roles the form has no role field.
-  const formRoles = canListRoles && formTenant ? rolesByTenant[formTenant] : undefined;
+  const formRoles = formTenant ? rolesByTenant[formTenant] : undefined;
   const moved = edited !== null && isSuperAdmin && formTenant !== edited.tenantId;
 
   useEffect(() => {
@@ -203,7 +202,7 @@ const WhatsAppUserManagement: React.FC = () => {
       permissions: values.permissions?.trim() || '',
       profileImage: values.profileImage || '',
     };
-    const role = roleField(formRoles, values.whatsappRoleId);
+    const role = roleField(canListRoles, formRoles, values.whatsappRoleId);
     const number = values.number?.trim() || '';
     try {
       if (editing === 'new') {
