@@ -268,3 +268,19 @@ ALTER TABLE cloud_plugins
 ```
 
 Their former contents are gone. Then delete the row of this file from `schema_migrations`.
+
+### Keys of synced records
+
+`20261224_004_sync_record_user_keys_mysql.sql` makes the IDs in `cloud_messages`, `cloud_knowledge_entries`,
+`cloud_todos` and `cloud_custom_tags` unique for each user instead of for the whole table. It changes no
+rows, lets the server work meanwhile and can be run again. AutoMigrate alone cannot remove the old keys.
+
+Run it before the server that comes with it. An older server works with the new keys too, and the newer
+server works before it as the older one does. Campaign IDs stay unique for the whole table.
+
+The old keys can only come back while no two users have the same ID, so do not go back unless this
+returns no row, for each table with its ID column:
+
+```sql
+SELECT message_id FROM cloud_messages GROUP BY message_id HAVING COUNT(*) > 1;
+```

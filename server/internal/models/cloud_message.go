@@ -10,8 +10,8 @@ import (
 type CloudMessage struct {
 	BaseModel
 	TenantID      uint           `gorm:"index" json:"tenantId"`
-	UserID        uint           `gorm:"index" json:"userId"`
-	MessageID     string         `gorm:"size:191;uniqueIndex:idx_message_tenant" json:"messageId"`
+	UserID        uint           `gorm:"index;uniqueIndex:uq_cloud_messages_user_message,priority:1" json:"userId"`
+	MessageID     string         `gorm:"size:191;uniqueIndex:uq_cloud_messages_user_message,priority:2" json:"messageId"`
 	Template      string         `gorm:"type:text" json:"template"`
 	Subject       string         `gorm:"type:text" json:"subject"`
 	Content       string         `gorm:"type:text" json:"content"`

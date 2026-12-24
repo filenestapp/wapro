@@ -2,7 +2,9 @@ package extension
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -377,6 +379,10 @@ func (h *CampaignHandler) CreateByUser(c *gin.Context) {
 	dto.Source = "api"
 
 	created, err := h.campaigns.CreateByUser(c.Request.Context(), user, dto)
+	if errors.Is(err, services.ErrCampaignIDUsed) {
+		response.Error(c, http.StatusConflict, http.StatusConflict, "The campaign ID is already used")
+		return
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

@@ -173,6 +173,9 @@ type CloudCampaignDTO struct {
 
 type CloudCampaignUpsert = CloudCampaignDTO
 
+// ErrCampaignIDUsed reports a new campaign with an ID that the database already has.
+var ErrCampaignIDUsed = errors.New("campaign ID is already used")
+
 type CloudCampaignService interface {
 	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudCampaignDTO, error)
 	// User-based methods
@@ -439,6 +442,9 @@ func (s *cloudCampaignService) CreateByUser(ctx context.Context, user *models.Us
 	}
 
 	if err := s.repo.Create(ctx, record); err != nil {
+		if repositories.IsDuplicateKey(err) {
+			return nil, ErrCampaignIDUsed
+		}
 		return nil, fmt.Errorf("failed to create campaign by user: %w", err)
 	}
 
@@ -518,6 +524,10 @@ func (s *cloudCampaignService) PushByUser(ctx context.Context, user *models.User
 		}
 
 		saved, err := s.repo.Upsert(ctx, record)
+		if repositories.IsDuplicateKey(err) {
+			results[upsert.ID] = "conflict"
+			continue
+		}
 		if err != nil {
 			results[upsert.ID] = fmt.Sprintf("upsert failed: %v", err)
 			continue

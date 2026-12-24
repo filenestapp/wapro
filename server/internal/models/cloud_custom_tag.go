@@ -6,8 +6,8 @@ import "time"
 type CloudCustomTag struct {
 	BaseModel
 	TenantID      uint      `gorm:"index" json:"tenantId"`
-	UserID        uint      `gorm:"index" json:"userId"`
-	TagID         string    `gorm:"size:191;uniqueIndex:idx_tag_tenant" json:"tagId"` // Unique ID from extension
+	UserID        uint      `gorm:"index;uniqueIndex:uq_cloud_custom_tags_user_tag,priority:1" json:"userId"`
+	TagID         string    `gorm:"size:191;uniqueIndex:uq_cloud_custom_tags_user_tag,priority:2" json:"tagId"` // Unique ID from extension
 	Name          string    `gorm:"type:varchar(100)" json:"name"`
 	Color         string    `gorm:"size:20" json:"color"`
 	Version       uint      `json:"version"`

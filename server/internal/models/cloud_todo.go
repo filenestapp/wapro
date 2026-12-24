@@ -10,8 +10,8 @@ import (
 type CloudTodo struct {
 	BaseModel
 	TenantID      uint           `gorm:"index" json:"tenantId"`
-	UserID        uint           `gorm:"index" json:"userId"`
-	TodoID        string         `gorm:"size:191;uniqueIndex:idx_todo_tenant" json:"todoId"`
+	UserID        uint           `gorm:"index;uniqueIndex:uq_cloud_todos_user_todo,priority:1" json:"userId"`
+	TodoID        string         `gorm:"size:191;uniqueIndex:uq_cloud_todos_user_todo,priority:2" json:"todoId"`
 	Title         string         `gorm:"type:text" json:"title"`
 	Completed     bool           `json:"completed"`
 	ContactIDs    datatypes.JSON `gorm:"type:json" json:"contactIds"`

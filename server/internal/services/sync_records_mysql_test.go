@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,26 @@ func createBaselineTables(t *testing.T, db *gorm.DB, names ...string) {
 			t.Fatal(name, err)
 		}
 	}
+}
+
+// applyMigration runs a migration as the script does: its statements one after the other in one session.
+func applyMigration(t *testing.T, db *gorm.DB, name string) error {
+	t.Helper()
+	migration, err := os.ReadFile("../../migrations/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db.Connection(func(session *gorm.DB) error {
+		for _, statement := range strings.Split(string(migration), ";\n") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if err := session.Session(&gorm.Session{NewDB: true}).Exec(statement).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Two seats of a workspace can upload the same ID, as both sides of a call do. Each seat reads and
@@ -169,14 +191,23 @@ func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 		if got := push(&first, "first", 1); got != "ok" {
 			t.Fatal(got)
 		}
-		if got := push(&second, "second", 2); got == "ok" {
-			t.Fatal("the second seat changed the campaign")
+		if got := push(&second, "second", 2); got != "conflict" {
+			t.Fatal(got)
 		}
 		if got := push(&first, "first changed", 2); got != "ok" {
 			t.Fatal(got)
 		}
+		// The rest of the upload goes on.
+		result, err := campaigns.PushByUser(ctx, &second, []CloudCampaignUpsert{
+			{ID: "same", Name: "second", Status: "draft", UpdatedAt: start}, {ID: "other", Name: "other", Status: "draft", UpdatedAt: start}})
+		if err != nil || result["same"] != "conflict" || result["other"] != "ok" {
+			t.Fatal(result, err)
+		}
+		if _, err := campaigns.CreateByUser(ctx, &second, CloudCampaignDTO{ID: "same", Name: "second", Status: "draft"}); !errors.Is(err, ErrCampaignIDUsed) {
+			t.Fatal(err)
+		}
 		var stored []models.CloudCampaign
-		if err := db.Find(&stored).Error; err != nil || len(stored) != 1 || stored[0].UserID != first.ID || stored[0].Name != "first changed" {
+		if err := db.Where("campaign_id = ?", "same").Find(&stored).Error; err != nil || len(stored) != 1 || stored[0].UserID != first.ID || stored[0].Name != "first changed" {
 			t.Fatalf("stored %+v, %v", stored, err)
 		}
 	})
