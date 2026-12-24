@@ -3,6 +3,7 @@ import { dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions } from './deletedHere';
 
 export interface SettingsSyncResult extends ModuleSyncResult {
   uploaded: number;
@@ -138,6 +139,7 @@ export function planSettingsSync(
  * as the durable timestamp after each successful upload/download.
  */
 export async function syncUserSettings(): Promise<SettingsSyncResult> {
+  const deletedHere = watchDeletions('setting');
   const [remoteSettings, localSettings] = await Promise.all([
     remoteDataProvider.settings.list(false),
     dbUtils.getSettings(),
@@ -155,8 +157,13 @@ export async function syncUserSettings(): Promise<SettingsSyncResult> {
     uploaded += 1;
   }
 
-  if (plan.toDownload.length > 0) {
-    await dbUtils.bulkUpsertSettings(plan.toDownload.map(setting => ({
+  const known = new Set(localSettings.map(({ key }) => key));
+  const toDownload: DbSetting[] = [];
+  for (const setting of plan.toDownload) {
+    if (known.has(setting.key) || !(await deletedHere(setting.key))) toDownload.push(setting);
+  }
+  if (toDownload.length > 0) {
+    await dbUtils.bulkUpsertSettings(toDownload.map(setting => ({
       key: setting.key,
       value: setting.value,
       updatedAt: setting.updatedAt,
@@ -166,7 +173,7 @@ export async function syncUserSettings(): Promise<SettingsSyncResult> {
   const result: SettingsSyncResult = {
     status: 'succeeded',
     uploaded,
-    downloaded: plan.toDownload.length,
+    downloaded: toDownload.length,
     conflicts: plan.conflicts,
   };
   debugLogger.log('[SettingsSync] Completed settings synchronization:', result);

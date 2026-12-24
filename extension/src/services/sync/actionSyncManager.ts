@@ -4,6 +4,7 @@ import type { DbAction } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudActionsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -125,6 +126,7 @@ class ActionSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('action');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/actions',
         {
@@ -136,7 +138,7 @@ class ActionSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteAction(item);
+        await this.applyRemoteAction(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
@@ -151,10 +153,11 @@ class ActionSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('action');
       const response = await apiClient.request<{ actions: DbAction[] }>(`/user/sync/actions${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.actions ?? [];
       for (const item of items) {
-        await this.applyRemoteAction(item);
+        await this.applyRemoteAction(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull action changes:', error);
@@ -162,7 +165,7 @@ class ActionSyncManager {
     }
   }
 
-  private async applyRemoteAction(item: DbAction) {
+  private async applyRemoteAction(item: DbAction, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await dbUtils.getAction(id);
@@ -187,6 +190,8 @@ class ActionSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     const record: DbAction = {
       id: existing?.id ?? id,

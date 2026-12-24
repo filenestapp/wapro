@@ -6,9 +6,11 @@ import { APIError, EMAIL_VERIFICATION_REQUIRED } from '../apiClient';
 import { authService } from '../authService';
 import { currentAccount, currentUser, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
-import { isCloudSyncTurnedOn } from '../syncTimeManager';
+import { deletionStarts } from '../sync/deletedHere';
+import { getModuleByKey, isCloudSyncTurnedOn, resetModuleSyncTime } from '../syncTimeManager';
 import { onlyRefused, sizeOf } from './ownRequests';
-import { moduleOf, queuedOperation, recordType } from './queuedOperation';
+import { queuedOperation } from './queuedOperation';
+import { moduleOf, recordType } from './recordType';
 
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 5 * 60_000;
@@ -231,6 +233,7 @@ class SyncQueueManager {
         continue;
       }
       this.sending = item;
+      const deletionEnds = item.operationType === 'delete' && item.entityId ? deletionStarts(item.account, item.entityType, item.entityId) : undefined;
       try {
         // Another tab can have sent it.
         if (!(await item.database.syncQueue.get(item.id))) {
@@ -258,6 +261,7 @@ class SyncQueueManager {
         if (!item.refused) holdUpLater();
         debugLogger.warn(`${item.refused ? 'Refused' : `Try ${item.retryCount} failed`}: ${item.operationType} ${item.entityType}:`, error);
       } finally {
+        deletionEnds?.();
         this.sending = null;
       }
     }
@@ -300,9 +304,16 @@ class SyncQueueManager {
     await this.processQueue();
   }
 
-  /** The changes stay on this device only. */
+  /** The changes stay on this device only. Records whose deletion is given up come back with the next sync. */
   async dismissRefused(): Promise<void> {
-    for (const item of this.queue.filter(item => item.refused && mayBeSentNow(item))) await this.remove(item);
+    const refused = this.queue.filter(item => item.refused && mayBeSentNow(item));
+    for (const item of refused) await this.remove(item);
+    // The syncs meanwhile left these records out, and would not ask for them again.
+    const deleted = refused.filter(({ operationType }) => operationType === 'delete');
+    for (const key of new Set(deleted.map(({ entityType }) => moduleOf(recordType(entityType))))) {
+      const module = getModuleByKey(key);
+      if (module) await resetModuleSyncTime(module);
+    }
     this.announce();
   }
 

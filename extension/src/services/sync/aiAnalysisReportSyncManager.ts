@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudAIAnalysisReportsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -137,6 +138,7 @@ class AIAnalysisReportSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('aiAnalysisReport');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/ai-reports',
         {
@@ -148,13 +150,13 @@ class AIAnalysisReportSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteReport(item);
+        await this.applyRemoteReport(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('AI Analysis Report sync conflicts detected:', conflicts.length);
         for (const item of conflicts) {
-          await this.applyRemoteReport(item);
+          await this.applyRemoteReport(item, deletedHere);
         }
       }
     } catch (error) {
@@ -166,10 +168,11 @@ class AIAnalysisReportSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('aiAnalysisReport');
       const response = await apiClient.request<{ reports: SyncAIAnalysisReportItem[] }>(`/user/sync/ai-reports${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.reports ?? [];
       for (const item of items) {
-        await this.applyRemoteReport(item);
+        await this.applyRemoteReport(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull AI Analysis Report changes:', error);
@@ -177,7 +180,7 @@ class AIAnalysisReportSyncManager {
     }
   }
 
-  private async applyRemoteReport(item: SyncAIAnalysisReportItem) {
+  private async applyRemoteReport(item: SyncAIAnalysisReportItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await db.aiAnalysisReports.get(id);
@@ -196,6 +199,8 @@ class AIAnalysisReportSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     if (localVersion > 0 && localVersion === remoteVersion) return;
 

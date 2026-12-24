@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // export const LAST_MEDIA_SYNC_KEY = 'cloudMediaLastSync';
 // export const LAST_MEDIA_TAGS_SYNC_KEY = 'cloudMediaTagsLastSync';
@@ -230,6 +231,7 @@ class MediaSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('media');
       const response = await apiClient.request<SyncPushResponse, SyncMediaPushPayload>(
         '/user/sync/media',
         {
@@ -241,13 +243,13 @@ class MediaSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteMedia(item);
+        await this.applyRemoteMedia(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('Media sync conflicts detected:', conflicts.length);
         for (const item of conflicts) {
-          await this.applyRemoteMedia(item);
+          await this.applyRemoteMedia(item, deletedHere);
         }
       }
     } catch (error) {
@@ -259,10 +261,11 @@ class MediaSyncManager {
   private async pullMediaChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('media');
       const response = await apiClient.request<{ tags: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
-        await this.applyRemoteMedia(item);
+        await this.applyRemoteMedia(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull media changes:', error);
@@ -270,7 +273,7 @@ class MediaSyncManager {
     }
   }
 
-  private async applyRemoteMedia(item: SyncMediaItem) {
+  private async applyRemoteMedia(item: SyncMediaItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await db.media.get(id);
@@ -291,6 +294,8 @@ class MediaSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     if (existing && localVersion === remoteVersion) return;
 
@@ -349,6 +354,7 @@ class MediaSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('mediaTag');
       const response = await apiClient.request<SyncPushResponse, SyncMediaTagsPushPayload>(
         '/user/sync/media-tags',
         {
@@ -360,13 +366,13 @@ class MediaSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteMediaTag(item);
+        await this.applyRemoteMediaTag(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('Media tags sync conflicts detected:', conflicts.length);
         for (const item of conflicts) {
-          await this.applyRemoteMediaTag(item);
+          await this.applyRemoteMediaTag(item, deletedHere);
         }
       }
     } catch (error) {
@@ -378,10 +384,11 @@ class MediaSyncManager {
   private async pullMediaTagsChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('mediaTag');
       const response = await apiClient.request<{ tags: SyncMediaTagItem[] }>(`/user/sync/media-tags${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
-        await this.applyRemoteMediaTag(item);
+        await this.applyRemoteMediaTag(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull media tags changes:', error);
@@ -389,7 +396,7 @@ class MediaSyncManager {
     }
   }
 
-  private async applyRemoteMediaTag(item: SyncMediaTagItem) {
+  private async applyRemoteMediaTag(item: SyncMediaTagItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await db.mediaTags.get(id);
@@ -410,6 +417,8 @@ class MediaSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     if (existing && localVersion === remoteVersion) return;
 

@@ -4,6 +4,7 @@ import type { DbPlugin } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 type SyncPushPayload = {
   plugins: Array<DbPlugin>;
@@ -122,6 +123,7 @@ class PluginSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('plugin');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/plugins',
         {
@@ -133,7 +135,7 @@ class PluginSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemotePlugin(item);
+        await this.applyRemotePlugin(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
@@ -148,10 +150,11 @@ class PluginSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('plugin');
       const response = await apiClient.request<{ plugins: DbPlugin[] }>(`/user/sync/plugins${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.plugins ?? [];
       for (const item of items) {
-        await this.applyRemotePlugin(item);
+        await this.applyRemotePlugin(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull plugin changes:', error);
@@ -159,7 +162,7 @@ class PluginSyncManager {
     }
   }
 
-  private async applyRemotePlugin(item: DbPlugin) {
+  private async applyRemotePlugin(item: DbPlugin, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await dbUtils.getPlugin(id);
@@ -182,6 +185,8 @@ class PluginSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     const record: DbPlugin = {
       id: existing?.id ?? id,

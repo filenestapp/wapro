@@ -11,6 +11,7 @@ import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { todoSyncManager } from '../sync/todoSyncManager';
 import { currentAccount, currentUser } from '../currentAccount';
 import { getCurrentDatabase } from '../../utils/database';
+import { deletionStarts } from '../sync/deletedHere';
 import { noteDeletion } from '../sync/todoSyncState';
 import type { DbContact, WAContact } from '../../types/whatsapp';
 
@@ -99,6 +100,22 @@ export class HybridDataProvider implements DataProvider {
     /** What `queuedOperation` needs to send the change later. */
     payload?: any
   ): Promise<void> {
+    // At once, or a sync that runs already could add the record again.
+    const deletionEnds = operationType === 'delete' ? deletionStarts(currentAccount(), entityType, entityId) : undefined;
+    try {
+      await this.sendOrQueue(operation, operationType, entityType, entityId, payload);
+    } finally {
+      deletionEnds?.();
+    }
+  }
+
+  private async sendOrQueue<T>(
+    operation: () => Promise<T>,
+    operationType: string,
+    entityType: string,
+    entityId?: any,
+    payload?: any
+  ): Promise<void> {
     // The account can change during the check and the request.
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
@@ -138,7 +155,11 @@ export class HybridDataProvider implements DataProvider {
       if (operationType === 'delete') await syncQueue.dropOlder(change);
     } catch (error) {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
-      if (await isCloudSyncRefusal(error) || isSettled(operationType, error)) return;
+      if (await isCloudSyncRefusal(error)) return;
+      if (isSettled(operationType, error)) {
+        if (operationType === 'delete') await syncQueue.dropOlder(change);
+        return;
+      }
       // 同步失败，加入队列（包含payload用于恢复）
       await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
     }

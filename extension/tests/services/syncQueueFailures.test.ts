@@ -5,6 +5,18 @@ import { authService } from '../../src/services/authService'
 import { billingService } from '../../src/services/billingService'
 import { hybridDataProvider as data } from '../../src/services/dataProviders/hybridProvider'
 import { syncQueue } from '../../src/services/dataProviders/syncQueue'
+import { actionSyncManager } from '../../src/services/sync/actionSyncManager'
+import { aiAnalysisReportSyncManager } from '../../src/services/sync/aiAnalysisReportSyncManager'
+import { aiPromptSyncManager } from '../../src/services/sync/aiPromptSyncManager'
+import { callLogSyncManager } from '../../src/services/sync/callLogSyncManager'
+import { contactSyncManager } from '../../src/services/sync/contactSyncManager'
+import { customTagSyncManager } from '../../src/services/sync/customTagSyncManager'
+import { knowledgeSyncManager } from '../../src/services/sync/knowledgeSyncManager'
+import { mediaSyncManager } from '../../src/services/sync/mediaSyncManager'
+import { messageSyncManager } from '../../src/services/sync/messageSyncManager'
+import { pluginSyncManager } from '../../src/services/sync/pluginSyncManager'
+import { syncUserSettings } from '../../src/services/sync/settingsSyncManager'
+import { timeBasedReplySyncManager } from '../../src/services/sync/timeBasedReplySyncManager'
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 
 /** What the cloud holds, and the writes that it accepted. */
@@ -15,6 +27,8 @@ let tried: string[]
 let failure: (() => never) | null
 /** Two workspaces of one user with the same WhatsApp number, so with the same database. */
 let tenant: number
+/** The periodic syncs run: their routes answer with the rows, and take nothing. */
+let syncing: boolean
 
 const fail = {
   network: () => { throw new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false) },
@@ -29,7 +43,7 @@ const restart = async () => {
 const settle = () => vi.waitFor(() => expect((syncQueue as any).processing).toBeFalsy())
 
 beforeEach(async () => {
-  rows = new Map(); written = []; tried = []; failure = null; tenant = 10
+  rows = new Map(); written = []; tried = []; failure = null; tenant = 10; syncing = false
   await initializeDatabase('15550000007@c.us', { skipDefaults: true })
   await Promise.all(db.tables.map(table => table.clear()))
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
@@ -44,6 +58,13 @@ beforeEach(async () => {
     const id = decodeURIComponent(path.split('?')[0].split('/')[3] ?? '')
     if (method !== 'GET') tried.push(`${method} ${path}`)
     failure?.()
+    const listed = syncing && /^\/user\/(sync\/.+|settings|timebased-replies)$/.exec(path.split('?')[0])
+    if (listed && method === 'POST') return { code: 0, data: { synced: [], conflicts: [] } }
+    if (listed && method === 'GET') {
+      // Nothing here changed since an earlier sync. The times of the syncs are settings in the cloud.
+      const items = path.includes('since=') ? [] : [...rows].filter(([id]) => !id.endsWith('LastSync')).map(([id, row]) => ({ ...row, id, key: id, version: 5, updatedAt: '2026-01-01T00:00:00Z', payload: row }))
+      return { code: 0, data: new Proxy({}, { get: () => items }) }
+    }
     if (method === 'GET') {
       if (path === '/user/custom-tags') return { code: 0, data: { data: [...rows.values()] } }
       if (!rows.has(id)) throw new APIError('Not found', 404, 404, null, false)
@@ -527,6 +548,116 @@ describe('a change of the workspace while a change is being sent', () => {
     await syncQueue.processQueue()
     expect(tried).toEqual([])
     expect(await db.syncQueue.count()).toBe(1)
+  })
+})
+
+describe('a sync while the cloud still has a record that was deleted here', () => {
+  const managers: Record<string, () => Promise<{ status: string }>> = {
+    contacts: () => contactSyncManager.performSync(),
+    knowledge: () => knowledgeSyncManager.performSync(),
+    messages: () => messageSyncManager.performSync(),
+    timeBasedReplies: () => timeBasedReplySyncManager.performSync(),
+    actions: () => actionSyncManager.performSync(),
+    customTags: () => customTagSyncManager.performSync(),
+    aiAnalysisReports: () => aiAnalysisReportSyncManager.performSync(),
+    aiPrompts: () => aiPromptSyncManager.performSync(),
+    media: () => mediaSyncManager.performSync(),
+    mediaTags: () => mediaSyncManager.performSync(),
+    plugins: () => pluginSyncManager.performSync(),
+    callLogs: () => callLogSyncManager.performSync(),
+    settings: () => syncUserSettings(),
+  }
+  const id = (type: string) => type === 'settings' ? 'theme' : 'x1'
+  const here = (type: string) => db.table(type === 'knowledge' ? 'knowledgeEntries' : type).get(id(type))
+  const sync = async (type: string) => {
+    syncing = true
+    expect((await managers[type]()).status).toBe('succeeded')
+    syncing = false
+  }
+  const prepare = async (type: string) => {
+    if (type === 'settings') await data.settings.set('theme', 'dark')
+    else if (type === 'callLogs') await data.callLogs.bulkUpsert([{ id: 'x1', remote: 'c1', timestamp: new Date(1000), updatedAt: new Date() }] as any)
+    else await create(type)
+    // A bulk request has all records in one.
+    if (type === 'callLogs') { rows.set('x1', { remote: 'c1', timestamp: 1000 }) }
+    expect(await here(type)).toBeTruthy()
+    expect(rows.has(id(type))).toBe(true)
+  }
+  const remove = (type: string) => provider(type).delete(id(type))
+
+  it.each(Object.keys(managers))('does not add %s again while the deletion waits', async type => {
+    await prepare(type)
+    failure = fail.network
+    await remove(type)
+    failure = null
+    await sync(type)
+    expect(await here(type)).toBeUndefined()
+    await syncQueue.processQueue()
+    expect(rows.has(id(type))).toBe(false)
+    expect(await here(type)).toBeUndefined()
+  })
+
+  it.each(Object.keys(managers))('does not add %s again after a refused deletion, until the user gives the deletion up', async type => {
+    await prepare(type)
+    failure = fail.refusal
+    await remove(type)
+    failure = null
+    await sync(type)
+    await sync(type)
+    expect(await here(type)).toBeUndefined()
+    await syncQueue.dismissRefused()
+    await sync(type)
+    expect(await here(type)).toBeTruthy()
+  })
+
+  it.each(Object.keys(managers))('does not add %s again when the deletion arrives between the question and the answer', async type => {
+    for (const waited of [false, true]) {
+      await db.settings.where('key').startsWith('cloud').filter(({ key }) => key !== 'cloudSyncEnabled').delete()
+      await prepare(type)
+      if (waited) {
+        failure = fail.network
+        await remove(type)
+        failure = null
+      }
+      const request = vi.mocked(apiClient.request)
+      const answer = request.getMockImplementation()!
+      let reads = 0
+      request.mockImplementation((async (path: string, options: any = {}) => {
+        const result = await answer(path, options)
+        if ((options.method ?? 'GET') === 'GET' && (type === 'media' ? /^\/user\/sync\/media(\?|$)/ : /^\/user\/(sync|settings$|timebased-replies$)/).test(path) && !reads++) {
+          await (waited ? syncQueue.processQueue() : remove(type))
+        }
+        return result
+      }) as any)
+      await sync(type)
+      request.mockImplementation(answer)
+      expect(reads).toBeGreaterThan(0)
+      expect(rows.has(id(type))).toBe(false)
+      expect(await db.syncQueue.count()).toBe(0)
+      expect(await here(type)).toBeUndefined()
+    }
+  })
+
+  it('a deletion that waits in one workspace does not hide the record of another one', async () => {
+    await prepare('contacts')
+    failure = fail.network
+    await remove('contacts')
+    failure = null
+    tenant = 20
+    await sync('contacts')
+    expect(await here('contacts')).toBeTruthy()
+  })
+
+  it.each(Object.keys(record))('a deletion of %s that the cloud does not have ends the refused changes', async type => {
+    failure = fail.refusal
+    await create(type)
+    failure = null
+    expect((await syncQueue.getUnsynced()).refused).toEqual([{ module: type, count: 1 }])
+    failure = () => { throw new APIError('Not found', 404, 404, null, false) }
+    await remove(type)
+    failure = null
+    expect(await syncQueue.getUnsynced()).toEqual({ waiting: 0, refused: [] })
+    expect(await db.syncQueue.count()).toBe(0)
   })
 })
 

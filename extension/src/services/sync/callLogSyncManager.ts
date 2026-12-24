@@ -7,6 +7,7 @@ import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManag
 import { settingService } from '../settingService';
 import { mapRawCallLog } from '../callLogMapper';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudCallLogsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -195,6 +196,7 @@ class CallLogSyncManager {
       })),
     };
 
+    const deletedHere = watchDeletions('callLog');
     const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
       '/user/sync/call-logs',
       {
@@ -206,24 +208,25 @@ class CallLogSyncManager {
 
     const synced = response.data?.synced ?? [];
     for (const item of synced) {
-      await this.applyRemote(item);
+      await this.applyRemote(item, deletedHere);
     }
     const conflicts = response.data?.conflicts ?? [];
     for (const item of conflicts) {
-      await this.applyRemote(item);
+      await this.applyRemote(item, deletedHere);
     }
   }
 
   private async pullChanges(lastSync?: Date) {
     const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+    const deletedHere = watchDeletions('callLog');
     const response = await apiClient.request<{ logs: SyncCallLogItem[] }>(`/user/sync/call-logs${sinceParam}`, { suppressErrorToast: true });
     const items = response.data?.logs ?? [];
     for (const item of items) {
-      await this.applyRemote(item);
+      await this.applyRemote(item, deletedHere);
     }
   }
 
-  private async applyRemote(item: SyncCallLogItem) {
+  private async applyRemote(item: SyncCallLogItem, deletedHere: DeletedHere) {
     const existing = await db.callLogs.get(item.id);
     const localVersion = existing?.version ?? 0;
     const remoteVersion = item.version ?? 0;
@@ -232,6 +235,8 @@ class CallLogSyncManager {
       if (existing) await db.callLogs.delete(item.id);
       return;
     }
+
+    if (!existing && await deletedHere(item.id)) return;
     const record: DbCallLog = {
       id: item.id,
       remote: item.payload.remote as wid,

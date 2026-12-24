@@ -3,29 +3,10 @@ import { APIError } from '../apiClient';
 import { todoSyncManager } from '../sync/todoSyncManager';
 import { localDataProvider } from './localProvider';
 import { sameAccount } from './ownRequests';
+import { recordType } from './recordType';
 import { remoteDataProvider as cloud } from './remoteProvider';
 
 type Send = (payload: any) => Promise<unknown>;
-
-/** A bulk change is queued under the plural name of its type. */
-const SINGULAR: Record<string, string> = {
-  contacts: 'contact',
-  messages: 'message',
-  campaigns: 'campaign',
-  settings: 'setting',
-  timeBasedReplies: 'timeBasedReply',
-  actions: 'action',
-  customTags: 'customTag',
-  mediaTags: 'mediaTag',
-  aiAnalysisReports: 'aiAnalysisReport',
-  aiPrompts: 'aiPrompt',
-  callLogs: 'callLog',
-  plugins: 'plugin',
-};
-export const recordType = (entityType: string): string => SINGULAR[entityType] ?? entityType;
-/** The key of its sync module. */
-export const moduleOf = (entityType: string): string =>
-  Object.keys(SINGULAR).find(plural => SINGULAR[plural] === entityType) ?? (entityType === 'todo' ? 'todos' : entityType);
 
 /**
  * A change can wait for a long time, and another one of the same record can have reached the cloud meanwhile. So what
