@@ -796,8 +796,9 @@ class LocalMediaProvider implements MediaDataProvider {
     return await dbUtils.getMediaById(id);
   }
 
+  /** Returns the entry that lists the same file already, if there is one. */
   async create(payload: DbMedia): Promise<DbMedia> {
-    return await dbUtils.createMedia(payload);
+    return await dbUtils.createMedia(payload, true);
   }
 
   async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {

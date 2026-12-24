@@ -1209,6 +1209,15 @@ export class HybridDataProvider implements DataProvider {
         });
       }
       const result = await localDataProvider.media.create(payload);
+      if (payload.id && result.id !== payload.id) {
+        // Another upload of the file was faster.
+        return this.media.update(result.id, {
+          url: payload.url,
+          updatedAt: new Date(),
+          chatId: payload.chatId ?? result.chatId,
+          messageId: payload.messageId ?? result.messageId
+        });
+      }
 
       // 异步同步到远程
       await this.syncToRemote(
