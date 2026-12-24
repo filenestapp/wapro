@@ -53,6 +53,9 @@ const Root: React.FC = () => {
         },
         components: {
           Button: { primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none', fontWeight: 500 },
+          // A stronger border, so that an empty box is easy to see.
+          Checkbox: { colorBorder: isDark ? '#6B7280' : '#A9A5C0' },
+          Segmented: { trackBg: isDark ? '#111827' : '#EFEDF7' },
           Menu: {
             itemHeight: 34,
             itemBorderRadius: 8,

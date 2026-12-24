@@ -8,6 +8,7 @@ import { localeName, localeOptions } from '../config/locales';
 import { useFormat, useT } from '../i18n/useT';
 import { loadRoleForm, mergeRoleChanges, type RoleSnapshot, type RoleValues } from './tenantRoleConfig';
 import apiService from '../services/api';
+import { loadAll } from '../services/loadAll';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -167,6 +168,7 @@ const TenantManagement: React.FC = () => {
   const [savingRole, setSavingRole] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const saving = useRef(false);
+  const [failed, setFailed] = useState(false);
   const latestLoad = useRef(0);
   const configRequest = useRef(0);
   const activeTenant = useRef<number | null>(null);
@@ -179,8 +181,7 @@ const TenantManagement: React.FC = () => {
 
   const loadAdminUsers = async () => {
     try {
-      const response = await apiService.getAdminUsers(1, 100); // Load all admin users
-      setAdminUsers(response.data || []);
+      setAdminUsers(await loadAll<AdminUser>((page, pageSize) => apiService.getAdminUsers(page, pageSize)));
     } catch (error: any) {
       message.error(error.message || t('admins.loadFailed'));
     }
@@ -192,10 +193,24 @@ const TenantManagement: React.FC = () => {
     try {
       const response = await apiService.getTenants(pagination.page, pagination.pageSize);
       if (current !== latestLoad.current) return;
-      setTenants(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
+      const found = response.data || [];
+      const { total } = response.pagination;
+      const { page, pageSize } = pagination;
+      setFailed(false);
+      if (found.length === 0 && total > 0 && page > 1) {
+        // The page has become empty, for example after a delete.
+        setPagination(prev => ({ ...prev, total, page: Math.min(page - 1, Math.ceil(total / pageSize)) }));
+        return;
+      }
+      setTenants(found);
+      setPagination(prev => ({ ...prev, total }));
     } catch (error: any) {
-      if (current === latestLoad.current) message.error(error.message || t('tenants.loadFailed'));
+      if (current !== latestLoad.current) return;
+      // The workspaces of the page before must not stay under another page number.
+      setTenants([]);
+      setPagination(prev => ({ ...prev, total: 0 }));
+      setFailed(true);
+      message.error(error.message || t('tenants.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -247,8 +262,7 @@ const TenantManagement: React.FC = () => {
     try {
       await apiService.deleteTenant(tenantId.toString());
       message.success(t('common.deleted'));
-      if (tenants.length === 1 && pagination.page > 1) setPagination(prev => ({ ...prev, page: pagination.page - 1 }));
-      else reloadTenants.current();
+      reloadTenants.current();
     } catch (error: any) {
       message.error(error.message || t('common.deleteFailed'));
     }
@@ -477,11 +491,12 @@ const TenantManagement: React.FC = () => {
           actions={[
             { key: 'configure', label: t('roles.configure'), onClick: () => openConfigModal(role) },
             { key: 'edit', label: t('common.edit'), onClick: () => openEditRoleModal(role) },
-            {
+            // The server keeps the default role.
+            !role.isDefault && {
               key: 'delete',
               label: t('common.delete'),
               danger: true,
-              confirm: { title: t('roles.delete.title', { name: role.name }), description: t('common.cannotUndo') },
+              confirm: { title: t('roles.delete.title', { name: role.name }), description: t('roles.delete.extension') },
               onClick: () => handleDeleteRole(role.id),
             },
           ]}
@@ -517,8 +532,8 @@ const TenantManagement: React.FC = () => {
             <Input
               className="portal-filter-toolbar__search"
               prefix={<SearchOutlined />}
-              placeholder={t('tenants.search')}
-              aria-label={t('tenants.search')}
+              placeholder={t('common.searchPage')}
+              aria-label={t('common.searchPage')}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               allowClear
@@ -543,6 +558,7 @@ const TenantManagement: React.FC = () => {
         dataSource={filteredTenants}
         rowKey="id"
         loading={loading}
+        failed={failed}
         pagination={false}
         mobileCard={(tenant: Tenant) => (
           <>

@@ -1,85 +1,62 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Space, Statistic, message } from 'antd';
-import { CopyOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { App, Button, Spin } from 'antd';
+import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
 import SwaggerUIBundle from 'swagger-ui-dist/swagger-ui-bundle';
 import SwaggerUIStandalonePreset from 'swagger-ui-dist/swagger-ui-standalone-preset';
 import 'swagger-ui-dist/swagger-ui.css';
 
 import apiService, { getApiBaseUrl } from '../services/api';
-
-const apiBaseURL = getApiBaseUrl();
+import { useT } from '../i18n/useT';
+import EmptyState from '../components/portal/EmptyState';
+import PageHeader from '../components/portal/PageHeader';
 
 const SwaggerPage: React.FC = () => {
+  const t = useT();
+  const { message } = App.useApp();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [spec, setSpec] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [uiLoading, setUiLoading] = useState(false);
+  const [spec, setSpec] = useState<Record<string, unknown> | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  const json = useMemo(() => spec ? JSON.stringify(spec, null, 2) : '', [spec]);
-  const pathCount = spec?.paths ? Object.keys(spec.paths).length : 0;
-
-  useEffect(() => {
-    loadSpec();
+  const loadSpec = useCallback(async () => {
+    setFailed(false);
+    try {
+      const data = await apiService.getAdminOpenAPI();
+      setSpec({ ...data, servers: [{ url: getApiBaseUrl() }] });
+    } catch {
+      setFailed(true);
+    }
   }, []);
 
   useEffect(() => {
+    loadSpec();
+  }, [loadSpec]);
+
+  useEffect(() => {
     if (!spec || !containerRef.current) return;
-
-    let cancelled = false;
-    const renderSwagger = async () => {
-      setUiLoading(true);
-      try {
-        if (cancelled || !containerRef.current) return;
-
-        SwaggerUIBundle({
-          spec,
-          domNode: containerRef.current,
-          deepLinking: true,
-          persistAuthorization: false,
-          presets: [
-            SwaggerUIBundle.presets.apis,
-            SwaggerUIStandalonePreset,
-          ],
-          layout: 'BaseLayout',
-        });
-      } catch (error: any) {
-        message.error(error.message || 'Failed to load Swagger UI');
-      } finally {
-        if (!cancelled) {
-          setUiLoading(false);
-        }
-      }
-    };
-
-    renderSwagger();
-    return () => {
-      cancelled = true;
-    };
+    SwaggerUIBundle({
+      spec,
+      domNode: containerRef.current,
+      deepLinking: true,
+      persistAuthorization: false,
+      presets: [
+        SwaggerUIBundle.presets.apis,
+        SwaggerUIStandalonePreset,
+      ],
+      layout: 'BaseLayout',
+    });
   }, [spec]);
 
-  const loadSpec = async () => {
-    setLoading(true);
+  const copyJSON = async () => {
     try {
-      const data = await apiService.getAdminOpenAPI();
-      setSpec({
-        ...data,
-        servers: [{ url: apiBaseURL }],
-      });
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load OpenAPI spec');
-    } finally {
-      setLoading(false);
+      await navigator.clipboard.writeText(JSON.stringify(spec, null, 2));
+      message.success(t('apiDocs.copied'));
+    } catch {
+      message.error(t('apiDocs.copyFailed'));
     }
   };
 
-  const copyJSON = async () => {
-    await navigator.clipboard.writeText(json);
-    message.success('OpenAPI JSON copied');
-  };
-
   const downloadJSON = () => {
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = 'admin-openapi.json';
@@ -88,36 +65,25 @@ const SwaggerPage: React.FC = () => {
   };
 
   return (
-    <main className="swagger-standalone">
-      <section className="swagger-standalone__hero">
-        <div>
-          <div className="swagger-standalone__eyebrow">Developer Access</div>
-          <h1>WAPro Admin API Explorer</h1>
-          <p>Public OpenAPI documentation for admin portal APIs. Protected business endpoints still require Bearer token or X-Admin-API-Key in Swagger Authorize.</p>
-        </div>
-      </section>
-      <div className="portal-card portal-api-explorer">
-        <div className="portal-api-explorer__toolbar">
-          <Space wrap>
-            <Button icon={<ReloadOutlined />} onClick={loadSpec} loading={loading}>Refresh</Button>
-            <Button icon={<CopyOutlined />} onClick={copyJSON} disabled={!json}>Copy JSON</Button>
-            <Button icon={<DownloadOutlined />} onClick={downloadJSON} disabled={!json}>Download</Button>
-          </Space>
-        </div>
-        <Alert
-          type="info"
-          showIcon
-          message="This documentation page is public. Use the Swagger Authorize button only when you need to try protected admin APIs."
-          style={{ marginBottom: 16 }}
-        />
-        <Space style={{ marginBottom: 16 }} wrap>
-          <Statistic title="OpenAPI Version" value={spec?.openapi || '-'} />
-          <Statistic title="Paths" value={pathCount} />
-          <Statistic title="API Server" value={apiBaseURL} />
-        </Space>
-        {uiLoading && <Alert type="info" showIcon message="Loading Swagger UI..." style={{ marginBottom: 16 }} />}
-        <div ref={containerRef} style={{ minHeight: 640 }} />
-      </div>
+    <main className="portal-api-docs">
+      <PageHeader
+        title={t('apiDocs.title')}
+        description={t('apiDocs.help')}
+        actions={(
+          <>
+            <Button icon={<CopyOutlined />} onClick={copyJSON} disabled={!spec}>{t('apiDocs.copy')}</Button>
+            <Button icon={<DownloadOutlined />} onClick={downloadJSON} disabled={!spec}>{t('apiDocs.download')}</Button>
+          </>
+        )}
+      />
+      {failed ? (
+        <EmptyState title={t('common.loadFailed')} actionLabel={t('common.retry')} onAction={loadSpec} />
+      ) : (
+        <Spin spinning={!spec}>
+          {/* Swagger UI has light colors only. */}
+          <div className="portal-api-docs__content" ref={containerRef} />
+        </Spin>
+      )}
     </main>
   );
 };

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { extensionPermissionModules } from '../src/config/extensionPermissionCatalog.ts';
 
 const root = new URL('../src/', import.meta.url);
 const read = (name) => JSON.parse(readFileSync(new URL(`i18n/locales/${name}.json`, root), 'utf8'));
@@ -26,4 +27,22 @@ test('every fixed text of useT has a message', () => {
     return [...source.matchAll(/\bt\('([^']+)'/g)].map(match => match[1]).filter(key => !(key in en)).map(key => `${name}: ${key}`);
   });
   assert.deepEqual(missing, []);
+});
+
+test('every permission of the extension roles has a message', () => {
+  const missing = extensionPermissionModules.flatMap(module => [
+    `extension.module.${module.key}`,
+    ...module.pages.map(page => `extension.pages.${page.key}`),
+    ...module.operations.map(operation => `extension.operations.${operation.key}`),
+  ]).filter(key => !(key in en));
+  assert.deepEqual(missing, []);
+});
+
+test('every permission of the portal routes has a readable name', () => {
+  const routes = readFileSync(new URL('../../server/internal/api/routes_admin.go', root), 'utf8');
+  const names = [...routes.matchAll(/AdminPermissionRequired\([^,]+, "([a-z_]+):([a-z_]+)"\)/g)];
+  assert.ok(names.length > 0);
+  const missing = names.flatMap(([, resource, action]) => [`permission.module.${resource}`, `permission.action.${action}`])
+    .filter(key => !(key in en));
+  assert.deepEqual([...new Set(missing)], []);
 });

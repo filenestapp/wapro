@@ -1,25 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Button,
-  Form,
-  Input,
-  Modal,
-  Pagination,
-  Popconfirm,
-  Select,
-  Space,
-  Switch,
-  Tag,
-  message,
-} from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-
+import { App, Button, Descriptions, Form, Input, Modal, Select, Switch } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
+import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
+import TenantSelect from '../components/portal/TenantSelect';
+import { useRecordList } from '../components/portal/useRecordList';
 
 interface AdminUser {
   id: number;
@@ -36,457 +32,309 @@ interface AdminUser {
   createdAt: string;
 }
 
-interface TenantOption {
-  id: number;
-  name: string;
-  code: string;
-}
-
-interface AdminRoleOption {
-  id: number;
+interface AdminRole {
   tenantId?: number;
   name: string;
   displayName: string;
 }
 
+interface AdminUserFormValues {
+  isSuperAdmin?: boolean;
+  tenantId?: string;
+  username: string;
+  email: string;
+  password?: string;
+  displayName?: string;
+  role?: string;
+  isActive?: boolean;
+}
+
+const nameOf = (admin: AdminUser) => admin.displayName || admin.username;
+
 const AdminUserManagement: React.FC = () => {
-  const { isSuperAdmin, tenantScopeId, user } = useAuth();
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [tenants, setTenants] = useState<TenantOption[]>([]);
-  const [roles, setRoles] = useState<AdminRoleOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const [scopeFilter, setScopeFilter] = useState<'all' | 'global' | 'tenant'>('all');
-  const createIsSuperAdmin = Form.useWatch('isSuperAdmin', createForm) ?? false;
-  const editIsSuperAdmin = Form.useWatch('isSuperAdmin', editForm) ?? false;
-  const createTenantId = Form.useWatch('tenantId', createForm);
-  const editTenantId = Form.useWatch('tenantId', editForm);
+  const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
+  const t = useT();
+  const format = useFormat();
+  const { message } = App.useApp();
+  const list = useRecordList<AdminUser>(({ page, pageSize }) => apiService.getAdminUsers(page, pageSize));
+  const [roles, setRoles] = useState<AdminRole[]>([]);
+  // null: closed, 'new': create, otherwise the admin being edited.
+  const [editing, setEditing] = useState<AdminUser | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState<AdminUser | null>(null);
+  const [form] = Form.useForm<AdminUserFormValues>();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
+  const platformAdmin = Form.useWatch('isSuperAdmin', form) ?? false;
+  const chosenTenant = Form.useWatch('tenantId', form);
 
+  const canReadRoles = hasPermission('roles:list');
   useEffect(() => {
-    loadUsers();
-  }, [pagination.page, pagination.pageSize]);
+    if (!canReadRoles) return;
+    loadAll<AdminRole>((page, pageSize) => apiService.getRoles(page, pageSize))
+      .then(setRoles)
+      .catch(() => message.error(t('roles.loadFailed')));
+  }, [canReadRoles, message, t]);
 
-  useEffect(() => {
-    if (isSuperAdmin) {
-      loadTenants();
+  const roleNames = useMemo<Record<string, string>>(() => ({
+    admin: t('admins.role.admin'),
+    viewer: t('admins.role.viewer'),
+    super_admin: t('admins.platformAdmin'),
+  }), [t]);
+  const roleName = (admin: AdminUser) => (admin.isSuperAdmin
+    ? t('admins.platformAdmin')
+    : roles.find(role => role.name === admin.role && (!role.tenantId || role.tenantId === admin.tenantId))?.displayName
+      || roleNames[admin.role] || admin.role);
+
+  const formTenant = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
+  const roleOptions = useMemo(() => {
+    const options = new Map([['admin', roleNames.admin], ['viewer', roleNames.viewer]]);
+    roles
+      .filter(role => !role.tenantId || role.tenantId === formTenant)
+      .forEach(role => options.set(role.name, role.displayName || role.name));
+    return Array.from(options, ([value, label]) => ({ value, label }));
+  }, [formTenant, roleNames, roles]);
+
+  const openEditor = (admin: AdminUser | 'new') => {
+    form.resetFields();
+    if (admin !== 'new') {
+      form.setFieldsValue({
+        username: admin.username,
+        email: admin.email,
+        displayName: admin.displayName,
+        role: admin.role === 'super_admin' ? 'admin' : admin.role,
+        tenantId: admin.tenantId ? String(admin.tenantId) : undefined,
+        isSuperAdmin: admin.isSuperAdmin,
+        isActive: admin.isActive,
+      });
     }
-    loadRoles();
-  }, [isSuperAdmin]);
-
-  const tenantOptions = useMemo(() => tenants.map((tenant) => ({
-    label: `${tenant.name || tenant.code} (${tenant.code})`,
-    value: tenant.id,
-  })), [tenants]);
-
-  const buildRoleOptions = (targetTenantId?: number) => {
-    const builtInRoles = [
-      { label: 'Admin', value: 'admin' },
-      { label: 'Viewer', value: 'viewer' },
-    ];
-
-    const scopedRoles = roles
-      .filter((role) => !targetTenantId || role.tenantId === targetTenantId || role.tenantId === undefined)
-      .map((role) => ({
-        label: role.tenantId ? `${role.displayName} (${role.name})` : `${role.displayName} (${role.name}, Global)`,
-        value: role.name,
-      }));
-
-    const unique = new Map<string, { label: string; value: string }>();
-    [...builtInRoles, ...scopedRoles].forEach((item) => unique.set(item.value, item));
-    return Array.from(unique.values());
+    setEditing(admin);
   };
 
-  const createRoleOptions = useMemo(() => {
-    const targetTenantId = isSuperAdmin
-      ? (createIsSuperAdmin ? undefined : createTenantId)
-      : tenantScopeId;
-    return buildRoleOptions(targetTenantId);
-  }, [roles, isSuperAdmin, tenantScopeId, createIsSuperAdmin, createTenantId]);
-
-  const editRoleOptions = useMemo(() => {
-    const targetTenantId = isSuperAdmin
-      ? (editIsSuperAdmin ? undefined : editTenantId)
-      : tenantScopeId;
-    return buildRoleOptions(targetTenantId);
-  }, [roles, isSuperAdmin, tenantScopeId, editIsSuperAdmin, editTenantId]);
-
-  const loadTenants = async () => {
+  const handleSave = async (values: AdminUserFormValues) => {
+    if (!editing || saving) return;
+    setSaving(true);
+    const superAdmin = isSuperAdmin && values.isSuperAdmin === true;
+    const data = {
+      username: values.username,
+      email: values.email,
+      displayName: values.displayName || '',
+      role: superAdmin ? 'super_admin' : values.role,
+      // The server refuses this field from a workspace admin.
+      ...(isSuperAdmin ? { isSuperAdmin: superAdmin } : {}),
+    };
+    const tenantId = isSuperAdmin ? Number(values.tenantId) : tenantScopeId;
     try {
-      const response = await apiService.getTenants(1, 100);
-      setTenants(response.data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load tenants');
-    }
-  };
-
-  const loadRoles = async () => {
-    try {
-      const response = await apiService.getRoles(1, 200);
-      setRoles(response.data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load admin roles');
-    }
-  };
-
-  const loadUsers = async () => {
-    setLoading(true);
-    try {
-      const response = await apiService.getAdminUsers(pagination.page, pagination.pageSize);
-      setUsers(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load admin users');
+      if (editing === 'new') {
+        await apiService.createAdminUser({ ...data, password: values.password || '', tenantId: superAdmin ? undefined : tenantId });
+      } else {
+        await apiService.updateAdminUser(String(editing.id), {
+          ...data,
+          isActive: values.isActive,
+          tenantId: superAdmin ? null : tenantId,
+          ...(values.password?.trim() ? { password: values.password } : {}),
+        });
+      }
+      message.success(t('common.saved'));
+      setEditing(null);
+      list.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const handleCreateUser = async (values: any) => {
-    const payload = {
-      ...values,
-      tenantId: values.isSuperAdmin ? undefined : (isSuperAdmin ? values.tenantId : tenantScopeId),
-      role: values.isSuperAdmin ? 'super_admin' : values.role,
-    };
-
+  const handleDelete = async (admin: AdminUser) => {
     try {
-      await apiService.createAdminUser(payload);
-      message.success('Admin user created');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadUsers();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to create admin user');
+      await apiService.deleteAdminUser(String(admin.id));
+      message.success(t('common.deleted'));
+      list.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
-  const handleUpdateUser = async (values: any) => {
-    if (!selectedUser) return;
+  // The route has no search, so these filters work on the page shown.
+  const query = search.trim().toLowerCase();
+  const rows = list.rows.filter(admin => (status === 'all' || admin.isActive === (status === 'active'))
+    && [admin.username, admin.email, admin.displayName, admin.role, admin.tenantName, admin.tenantCode]
+      .some(field => (field || '').toLowerCase().includes(query)));
 
-    const { password, ...restValues } = values;
-    const payload = {
-      ...restValues,
-      tenantId: values.isSuperAdmin ? null : (isSuperAdmin ? values.tenantId : tenantScopeId),
-      role: values.isSuperAdmin ? 'super_admin' : values.role,
-    };
-    if (typeof password === 'string' ? password.trim() : password) {
-      (payload as typeof payload & { password: string }).password = password;
-    }
+  const workspaceOf = (admin: AdminUser) => (admin.isSuperAdmin
+    ? t('app.platform')
+    : admin.tenantName || admin.tenantCode || (admin.tenantId ? `#${admin.tenantId}` : '-'));
 
-    try {
-      await apiService.updateAdminUser(String(selectedUser.id), payload);
-      message.success('Admin user updated');
-      setEditModalVisible(false);
-      setSelectedUser(null);
-      editForm.resetFields();
-      loadUsers();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update admin user');
-    }
-  };
-
-  const handleDeleteUser = async (userId: number) => {
-    try {
-      await apiService.deleteAdminUser(String(userId));
-      message.success('Admin user deleted');
-      loadUsers();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete admin user');
-    }
-  };
-
-  const openCreateModal = () => {
-    createForm.resetFields();
-    createForm.setFieldsValue({
-      role: 'admin',
-      isSuperAdmin: false,
-      tenantId: isSuperAdmin ? undefined : tenantScopeId,
-    });
-    setCreateModalVisible(true);
-  };
-
-  const openEditModal = (record: AdminUser) => {
-    setSelectedUser(record);
-    editForm.setFieldsValue({
-      username: record.username,
-      email: record.email,
-      displayName: record.displayName,
-      role: record.role === 'super_admin' ? 'admin' : record.role,
-      tenantId: record.tenantId,
-      isSuperAdmin: record.isSuperAdmin,
-      isActive: record.isActive,
-      password: '',
-    });
-    setEditModalVisible(true);
-  };
-
-  const renderScope = (record: AdminUser) => (
-    record.isSuperAdmin
-      ? <Tag color="gold">Global</Tag>
-      : <Tag color="blue">{record.tenantCode || record.tenantName || `Tenant #${record.tenantId}`}</Tag>
+  const renderName = (admin: AdminUser) => (
+    <span className="portal-record__text">
+      <button type="button" className="portal-record__title" onClick={() => setViewing(admin)}>{nameOf(admin)}</button>
+      <span className="portal-record__meta">{admin.email}</span>
+    </span>
   );
 
-  const renderStatus = (isActive: boolean) => (
-    <StatusBadge label={isActive ? 'Active' : 'Inactive'} tone={isActive ? 'success' : 'danger'} />
+  const renderStatus = (admin: AdminUser) => (
+    <StatusBadge label={t(admin.isActive ? 'common.active' : 'common.inactive')} tone={admin.isActive ? 'success' : 'default'} />
   );
 
-  const renderUserActions = (record: AdminUser) => (
-    <Space>
-      <Button type="text" icon={<EditOutlined />} aria-label={`Edit ${record.username}`} onClick={() => openEditModal(record)} />
-      <Popconfirm
-        title="Delete this admin user?"
-        onConfirm={() => handleDeleteUser(record.id)}
-      >
-        <Button type="text" icon={<DeleteOutlined />} aria-label={`Delete ${record.username}`} danger />
-      </Popconfirm>
-    </Space>
+  const renderActions = (admin: AdminUser) => (
+    <RowActions
+      name={nameOf(admin)}
+      actions={[
+        hasPermission('admin_users:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(admin) },
+        { key: 'view', label: t('common.details'), onClick: () => setViewing(admin) },
+        hasPermission('admin_users:delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('common.deleteTitle', { name: nameOf(admin) }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(admin),
+        },
+      ]}
+    />
   );
 
-  const filteredUsers = useMemo(() => {
-    const query = searchText.trim().toLowerCase();
-    return users.filter((record) => {
-      if (statusFilter === 'active' && !record.isActive) return false;
-      if (statusFilter === 'inactive' && record.isActive) return false;
-      if (scopeFilter === 'global' && !record.isSuperAdmin) return false;
-      if (scopeFilter === 'tenant' && record.isSuperAdmin) return false;
-      if (!query) return true;
-      return [record.username, record.email, record.displayName, record.role, record.tenantName, record.tenantCode]
-        .some((field) => String(field || '').toLowerCase().includes(query));
-    });
-  }, [users, searchText, statusFilter, scopeFilter]);
+  const lastLogin = (admin: AdminUser) => (admin.lastLoginAt ? format.dateTime(admin.lastLoginAt) : t('common.never'));
 
-  const filterControls = (
-    <>
-      <Input
-        prefix={<SearchOutlined />}
-        placeholder="Search username, email, or name..."
-        value={searchText}
-        onChange={(e) => setSearchText(e.target.value)}
-        style={{ width: 260 }}
-        allowClear
-      />
-      <Select
-        value={statusFilter}
-        onChange={setStatusFilter}
-        style={{ width: 140 }}
-        options={[
-          { label: 'All statuses', value: 'all' },
-          { label: 'Active', value: 'active' },
-          { label: 'Inactive', value: 'inactive' },
-        ]}
-      />
-      {isSuperAdmin && (
-        <Select
-          value={scopeFilter}
-          onChange={setScopeFilter}
-          style={{ width: 150 }}
-          options={[
-            { label: 'All scopes', value: 'all' },
-            { label: 'Super Admin', value: 'global' },
-            { label: 'Tenant Scoped', value: 'tenant' },
-          ]}
-        />
-      )}
-    </>
-  );
-
-  const columns = [
-    {
-      title: 'Scope',
-      key: 'scope',
-      render: (_: unknown, record: AdminUser) => renderScope(record),
-    },
-    {
-      title: 'Username',
-      dataIndex: 'username',
-      key: 'username',
-    },
-    {
-      title: 'Email',
-      dataIndex: 'email',
-      key: 'email',
-    },
-    {
-      title: 'Display Name',
-      dataIndex: 'displayName',
-      key: 'displayName',
-    },
-    {
-      title: 'Role',
-      key: 'role',
-      render: (_: unknown, record: AdminUser) => (
-        <Tag color={record.isSuperAdmin ? 'gold' : 'geekblue'}>
-          {record.isSuperAdmin ? 'Super Admin' : record.role}
-        </Tag>
-      ),
-    },
-    {
-      title: 'Status',
-      dataIndex: 'isActive',
-      key: 'isActive',
-      render: renderStatus,
-    },
-    {
-      title: 'Last Login',
-      dataIndex: 'lastLoginAt',
-      key: 'lastLoginAt',
-      render: (value: string | undefined) => value ? new Date(value).toLocaleString() : 'Never',
-    },
-    {
-      title: 'Created',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      render: (value: string) => new Date(value).toLocaleString(),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right' as const,
-      width: 110,
-      render: (_: unknown, record: AdminUser) => renderUserActions(record),
-    },
+  const columns: ColumnsType<AdminUser> = [
+    { title: t('admins.admin'), key: 'name', render: (_, admin) => renderName(admin) },
+    { title: t('admins.role'), key: 'role', render: (_, admin) => roleName(admin) },
+    ...(isSuperAdmin ? [{ title: t('common.workspace'), key: 'workspace', render: (_: unknown, admin: AdminUser) => workspaceOf(admin) }] : []),
+    { title: t('admins.lastLogin'), key: 'lastLogin', render: (_, admin) => lastLogin(admin) },
+    { title: t('common.status'), key: 'status', render: (_, admin) => renderStatus(admin) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 140, render: (_, admin) => renderActions(admin) },
   ];
+
+  const isNew = editing === 'new';
+  const edited = editing !== null && editing !== 'new' ? editing : null;
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="People & Access"
-        title="Admin Users"
-        description="Create administrators, assign tenant scope, and keep access status current."
-        scopeLabel={isSuperAdmin ? 'Global + tenant-scoped admins' : `Current tenant: ${user?.tenantName || user?.tenantCode}`}
-        actions={(
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-            Create
-          </Button>
+        title={t('nav.admin')}
+        description={t('admins.help')}
+        actions={hasPermission('admin_users:create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('admins.create')}</Button>
         )}
       />
       <FilterToolbar
-        controls={filterControls}
-        mobileControls={filterControls}
-        actions={<Button icon={<ReloadOutlined />} onClick={loadUsers} loading={loading}>Refresh</Button>}
+        controls={(
+          <>
+            <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('common.searchPage')}
+              aria-label={t('common.searchPage')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              allowClear
+            />
+            <Select
+              className="portal-filter-toolbar__select"
+              value={status}
+              onChange={setStatus}
+              aria-label={t('common.status')}
+              options={[
+                { label: t('common.allStatuses'), value: 'all' },
+                { label: t('common.active'), value: 'active' },
+                { label: t('common.inactive'), value: 'inactive' },
+              ]}
+            />
+          </>
+        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
       />
       <DataTableFrame
         rowKey="id"
         columns={columns}
-        dataSource={filteredUsers}
-        loading={loading}
+        dataSource={rows}
+        loading={list.loading}
+        failed={list.failed}
         pagination={false}
-        mobileCard={(record: AdminUser) => (
+        mobileCard={(admin: AdminUser) => (
           <>
-            <strong>{record.displayName || record.username}</strong>
-            <div style={{ color: 'var(--portal-muted)' }}>@{record.username}</div>
-            <div>{record.email}</div>
-            <div>{renderScope(record)}</div>
-            <div>
-              Role: <Tag color={record.isSuperAdmin ? 'gold' : 'geekblue'}>
-                {record.isSuperAdmin ? 'Super Admin' : record.role}
-              </Tag>
+            <div className="portal-card-row">{renderName(admin)}{renderStatus(admin)}</div>
+            <div className="portal-card-row">
+              <span className="portal-record__meta">{isSuperAdmin && !admin.isSuperAdmin ? `${roleName(admin)} · ${workspaceOf(admin)}` : roleName(admin)}</span>
+              {renderActions(admin)}
             </div>
-            <div>Last login: {record.lastLoginAt ? new Date(record.lastLoginAt).toLocaleString() : 'Never'}</div>
-            {renderStatus(record.isActive)}
-            {renderUserActions(record)}
           </>
         )}
       />
-      <div className="portal-pagination-footer">
-        <span>Showing {users.length ? ((pagination.page - 1) * pagination.pageSize) + 1 : 0}-{Math.min(pagination.page * pagination.pageSize, pagination.total)} of {pagination.total} admin users</span>
-        <Pagination
-          current={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          responsive
-          showSizeChanger
-          showQuickJumper
-          showTotal={(total) => `Total ${total} admin users`}
-          onChange={(page, pageSize) => setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }))}
-        />
-      </div>
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
       <Modal
-        title="Create Admin User"
-        open={createModalVisible}
-        onCancel={() => {
-          setCreateModalVisible(false);
-          createForm.resetFields();
-        }}
-        onOk={() => createForm.submit()}
-        width={620}
+        title={t(isNew ? 'admins.create' : 'admins.edit')}
+        open={editing !== null}
+        onCancel={() => { if (!saving) setEditing(null); }}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
+        forceRender
       >
-        <Form form={createForm} layout="vertical" onFinish={handleCreateUser}>
+        <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ role: 'admin', isSuperAdmin: false, isActive: true }}>
+          <Form.Item name="displayName" label={t('common.name')}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="username" label={t('admins.username')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="email" label={t('common.email')} rules={[{ required: true, type: 'email', message: t('common.emailInvalid') }]}>
+            <Input autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            label={t('auth.password')}
+            extra={isNew ? undefined : t('admins.password.keep')}
+            rules={isNew ? [{ required: true, min: 6, message: t('admins.password.min') }] : []}
+          >
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
           {isSuperAdmin && (
-            <Form.Item name="isSuperAdmin" label="Super Admin" valuePropName="checked">
+            <Form.Item name="isSuperAdmin" label={t('admins.platformAdmin')} extra={t('admins.platformAdmin.help')} valuePropName="checked">
               <Switch />
             </Form.Item>
           )}
-          {isSuperAdmin && !createIsSuperAdmin && (
-            <Form.Item name="tenantId" label="Tenant" rules={[{ required: true, message: 'Please select tenant' }]}>
-              <Select options={tenantOptions} />
+          {isSuperAdmin && !platformAdmin && (
+            <Form.Item name="tenantId" label={t('common.workspace')} rules={[{ required: true, message: t('common.required') }]}>
+              <TenantSelect
+                placeholder={t('common.chooseWorkspace')}
+                known={edited?.tenantId ? { value: String(edited.tenantId), label: workspaceOf(edited) } : undefined}
+              />
             </Form.Item>
           )}
-          <Form.Item name="username" label="Username" rules={[{ required: true, message: 'Please enter username' }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="email" label="Email" rules={[{ required: true, type: 'email', message: 'Please enter a valid email' }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="password" label="Password" rules={[{ required: true, min: 6, message: 'Password must be at least 6 characters' }]}>
-            <Input.Password />
-          </Form.Item>
-          <Form.Item name="displayName" label="Display Name">
-            <Input />
-          </Form.Item>
-          <Form.Item name="role" label="Role" initialValue="admin">
-            <Select options={createRoleOptions} />
-          </Form.Item>
+          {!platformAdmin && (
+            <Form.Item name="role" label={t('admins.role')} rules={[{ required: true, message: t('common.required') }]}>
+              <Select options={roleOptions} />
+            </Form.Item>
+          )}
+          {!isNew && (
+            <Form.Item name="isActive" label={t('common.status')}>
+              <Select options={[{ value: true, label: t('common.active') }, { value: false, label: t('common.inactive') }]} />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
 
-      <Modal
-        title="Edit Admin User"
-        open={editModalVisible}
-        onCancel={() => setEditModalVisible(false)}
-        onOk={() => editForm.submit()}
-        width={620}
-      >
-        <Form form={editForm} layout="vertical" onFinish={handleUpdateUser}>
-          {isSuperAdmin && (
-            <Form.Item name="isSuperAdmin" label="Super Admin" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          )}
-          {isSuperAdmin && !editIsSuperAdmin && (
-            <Form.Item name="tenantId" label="Tenant" rules={[{ required: true, message: 'Please select tenant' }]}>
-              <Select options={tenantOptions} />
-            </Form.Item>
-          )}
-          <Form.Item name="username" label="Username" rules={[{ required: true, message: 'Please enter username' }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="email" label="Email" rules={[{ required: true, type: 'email', message: 'Please enter a valid email' }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="password" label="Password">
-            <Input.Password placeholder="Leave empty to keep current password" />
-          </Form.Item>
-          <Form.Item name="displayName" label="Display Name">
-            <Input />
-          </Form.Item>
-          <Form.Item name="role" label="Role">
-            <Select options={editRoleOptions} />
-          </Form.Item>
-          <Form.Item name="isActive" label="Active" valuePropName="checked">
-            <Switch />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <InspectorDrawer title={viewing ? nameOf(viewing) : ''} open={viewing !== null} onClose={() => setViewing(null)}>
+        {viewing && (
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'status', label: t('common.status'), children: renderStatus(viewing) },
+              { key: 'username', label: t('admins.username'), children: viewing.username },
+              { key: 'email', label: t('common.email'), children: viewing.email },
+              { key: 'role', label: t('admins.role'), children: roleName(viewing) },
+              { key: 'workspace', label: t('common.workspace'), children: workspaceOf(viewing) },
+              { key: 'login', label: t('admins.lastLogin'), children: lastLogin(viewing) },
+              { key: 'created', label: t('common.createdAt'), children: format.dateTime(viewing.createdAt) },
+            ]}
+          />
+        )}
+      </InspectorDrawer>
     </div>
   );
 };

@@ -8,7 +8,6 @@ const AuthLocaleSwitch: React.FC = () => {
   const intl = useIntl();
   const { locale, setLocale } = useLocale();
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
       <Segmented
         size="small"
         aria-label={intl.formatMessage({ id: 'auth.language', defaultMessage: 'Language' })}
@@ -19,7 +18,6 @@ const AuthLocaleSwitch: React.FC = () => {
           { label: '简体中文', value: 'zh' },
         ]}
       />
-    </div>
   );
 };
 

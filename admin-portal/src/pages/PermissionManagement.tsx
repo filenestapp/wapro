@@ -1,350 +1,181 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Button, Form, Input, Modal, Pagination, Popconfirm, Select, Space, message } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import React, { useState } from 'react';
+import { App, Button, Form, Input, Modal, Select } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useT } from '../i18n/useT';
+import { usePermissionTexts, type PortalPermission } from '../i18n/usePermissionTexts';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
-import PermissionMatrix, { type MatrixPermission } from '../components/portal/PermissionMatrix';
+import DataTableFrame from '../components/portal/DataTableFrame';
+import ListPagination from '../components/portal/ListPagination';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
+import { useRecordList } from '../components/portal/useRecordList';
 
-interface Permission {
-  id: number;
-  name: string;
-  displayName: string;
-  resource: string;
-  action: string;
-  description: string;
-  createdAt: string;
-  updatedAt: string;
-}
+type PermissionFormValues = Omit<PortalPermission, 'id'>;
 
 const PermissionManagement: React.FC = () => {
   const { isSuperAdmin, hasPermission } = useAuth();
-  const [permissions, setPermissions] = useState<Permission[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [selectedPermission, setSelectedPermission] = useState<MatrixPermission | null>(null);
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [resourceFilter, setResourceFilter] = useState<string>();
-  const [search, setSearch] = useState('');
-  const loadRequestSeq = useRef(0);
-  const canCreatePermission = isSuperAdmin && hasPermission('permissions:create');
-  const canUpdatePermission = isSuperAdmin && hasPermission('permissions:update');
-  const canDeletePermission = isSuperAdmin && hasPermission('permissions:delete');
+  const t = useT();
+  const { moduleName, actionName, modules } = usePermissionTexts();
+  const { message } = App.useApp();
+  const [resource, setResource] = useState<string>();
+  const list = useRecordList<PortalPermission>(
+    ({ page, pageSize, search }) => apiService.getPermissions(page, pageSize, { resource, search }),
+    resource,
+  );
+  // null: closed, 'new': create, otherwise the permission being edited.
+  const [editing, setEditing] = useState<PortalPermission | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm<PermissionFormValues>();
+  const canChange = (action: string) => isSuperAdmin && hasPermission(`permissions:${action}`);
 
-  useEffect(() => {
-    loadPermissions();
-  }, [pagination.page, pagination.pageSize, resourceFilter, search]);
+  const openEditor = (permission: PortalPermission | 'new') => {
+    form.resetFields();
+    if (permission !== 'new') form.setFieldsValue(permission);
+    setEditing(permission);
+  };
 
-  const loadPermissions = async () => {
-    const requestSeq = ++loadRequestSeq.current;
-    setLoading(true);
+  const handleSave = async (values: PermissionFormValues) => {
+    if (!editing || saving) return;
+    setSaving(true);
     try {
-      const response = await apiService.getPermissions(pagination.page, pagination.pageSize, {
-        resource: resourceFilter,
-        search: search.trim() || undefined,
-      });
-      if (requestSeq !== loadRequestSeq.current) return;
-      setPermissions(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
-    } catch (error: any) {
-      if (requestSeq === loadRequestSeq.current) {
-        message.error(error.message || 'Failed to load permissions');
-        console.error('Load permissions error:', error);
-      }
+      if (editing === 'new') await apiService.createPermission(values);
+      else await apiService.updatePermission(String(editing.id), values);
+      message.success(t('common.saved'));
+      setEditing(null);
+      list.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
-      if (requestSeq === loadRequestSeq.current) {
-        setLoading(false);
-      }
+      setSaving(false);
     }
   };
 
-  const moduleOptions = [
-    { label: 'Admin Users', value: 'admin_users' },
-    { label: 'Analytics', value: 'analytics' },
-    { label: 'API Keys', value: 'api_keys' },
-    { label: 'Workspace Actions', value: 'actions' },
-    { label: 'Call Logs', value: 'call_logs' },
-    { label: 'Campaigns', value: 'campaigns' },
-    { label: 'Chat Messages', value: 'chat_messages' },
-    { label: 'Contacts', value: 'contacts' },
-    { label: 'Custom Tags', value: 'custom_tags' },
-    { label: 'Knowledge', value: 'knowledge' },
-    { label: 'Logs', value: 'logs' },
-    { label: 'Media', value: 'media' },
-    { label: 'Media Tags', value: 'media_tags' },
-    { label: 'Message Templates', value: 'messages' },
-    { label: 'Permissions', value: 'permissions' },
-    { label: 'Roles', value: 'roles' },
-    { label: 'Sessions', value: 'sessions' },
-    { label: 'Settings', value: 'settings' },
-    { label: 'Swagger', value: 'swagger' },
-    { label: 'Tenant Public Configs', value: 'tenant_public_configs' },
-    { label: 'Billing', value: 'billing' },
-    { label: 'Tenants', value: 'tenants' },
-    { label: 'Time Rules', value: 'time_based_replies' },
-    { label: 'Todos', value: 'todos' },
-    { label: 'WhatsApp Roles', value: 'whatsapp_roles' },
-    { label: 'WhatsApp Users', value: 'users' },
-  ];
-
-  const resetToFirstPage = () => {
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  const handleCreatePermission = async (values: any) => {
+  const handleDelete = async (permission: PortalPermission) => {
     try {
-      await apiService.createPermission(values);
-      message.success('Permission created successfully');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadPermissions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to create permission');
+      await apiService.deletePermission(String(permission.id));
+      message.success(t('common.deleted'));
+      list.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
-  const handleUpdatePermission = async (values: any) => {
-    if (!selectedPermission) return;
-
-    try {
-      await apiService.updatePermission(selectedPermission.id.toString(), values);
-      message.success('Permission updated successfully');
-      setEditModalVisible(false);
-      setSelectedPermission(null);
-      editForm.resetFields();
-      loadPermissions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update permission');
-    }
-  };
-
-  const handleDeletePermission = async (permissionId: number) => {
-    try {
-      await apiService.deletePermission(permissionId.toString());
-      message.success('Permission deleted successfully');
-      const isLastItemOnPage = permissions.length === 1 && pagination.page > 1;
-      if (isLastItemOnPage) {
-        setPagination(prev => ({ ...prev, page: prev.page - 1 }));
-      } else {
-        loadPermissions();
-      }
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete permission');
-    }
-  };
-
-  const rangeStart = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.pageSize + 1;
-  const rangeEnd = Math.min(pagination.page * pagination.pageSize, pagination.total);
-
-  const openEditModal = (permission: MatrixPermission) => {
-    setSelectedPermission(permission);
-    editForm.setFieldsValue({
-      name: permission.name,
-      displayName: permission.displayName,
-      resource: permission.resource,
-      action: permission.action,
-      description: permission.description,
-    });
-    setEditModalVisible(true);
-  };
-
-  const renderFilters = () => (
-    <>
-      <Input
-        allowClear
-        prefix={<SearchOutlined />}
-        placeholder="Search permission, action, or endpoint"
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value);
-          resetToFirstPage();
-        }}
-        style={{ minWidth: 260 }}
-      />
-      <Select
-        allowClear
-        showSearch
-        placeholder="Filter module"
-        value={resourceFilter}
-        options={moduleOptions}
-        onChange={(value) => {
-          setResourceFilter(value);
-          resetToFirstPage();
-        }}
-        optionFilterProp="label"
-        style={{ minWidth: 220 }}
-      />
-    </>
+  const renderActions = (permission: PortalPermission) => (
+    <RowActions
+      name={permission.name}
+      actions={[
+        canChange('update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(permission) },
+        canChange('delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('common.deleteTitle', { name: permission.name }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(permission),
+        },
+      ]}
+    />
   );
 
+  const columns: ColumnsType<PortalPermission> = [
+    { title: t('permissions.module'), key: 'module', render: (_, permission) => moduleName(permission.resource) },
+    { title: t('permissions.permission'), key: 'permission', render: (_, permission) => actionName(permission) },
+    { title: t('permissions.code'), key: 'code', render: (_, permission) => <span className="portal-code">{permission.name}</span> },
+    ...(canChange('update') || canChange('delete')
+      ? [{ title: t('common.actions'), key: 'actions', fixed: 'right' as const, width: 140, render: (_: unknown, permission: PortalPermission) => renderActions(permission) }]
+      : []),
+  ];
+
   return (
-    <div>
+    <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="People & Access"
-        title="Permissions"
-        description="Search admin portal permissions by module, action, endpoint name, or description."
-        scopeLabel={isSuperAdmin ? 'All tenants' : 'Tenant scoped'}
-        actions={
-          canCreatePermission && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalVisible(true)}>
-              Create Permission
-            </Button>
-          )
-        }
-      />
-
-      <FilterToolbar
-        controls={renderFilters()}
-        mobileControls={renderFilters()}
-        actions={<Button onClick={loadPermissions} loading={loading}>Refresh</Button>}
-      />
-
-      <PermissionMatrix
-        permissions={permissions}
-        renderActions={(record) => (
-          <Space>
-            {canUpdatePermission && (
-              <Button
-                aria-label="Edit permission"
-                size="small"
-                icon={<EditOutlined />}
-                onClick={() => openEditModal(record)}
-              />
-            )}
-            {canDeletePermission && (
-              <Popconfirm title="Delete this permission?" onConfirm={() => handleDeletePermission(record.id)} okText="Yes" cancelText="No">
-                <Button aria-label="Delete permission" size="small" icon={<DeleteOutlined />} danger />
-              </Popconfirm>
-            )}
-          </Space>
+        title={t('nav.permissions')}
+        description={t('permissions.help')}
+        actions={canChange('create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('permissions.create')}</Button>
         )}
       />
-      <div className="portal-pagination-footer">
-        <span>Showing {rangeStart}-{rangeEnd} of {pagination.total} permissions</span>
-        <Pagination
-          current={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          responsive
-          showSizeChanger
-          showQuickJumper
-          showTotal={(total) => `Total ${total} permissions`}
-          onChange={(page, pageSize) => setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }))}
-        />
-      </div>
+      <FilterToolbar
+        controls={(
+          <>
+            <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('permissions.searchCode')}
+              aria-label={t('permissions.searchCode')}
+              value={list.searchTerm}
+              onChange={(event) => list.setSearchTerm(event.target.value)}
+              onPressEnter={list.searchNow}
+              allowClear
+            />
+            <Select
+              className="portal-paged-select"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder={t('permissions.allModules')}
+              aria-label={t('permissions.module')}
+              value={resource}
+              options={modules}
+              onChange={setResource}
+            />
+          </>
+        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
+      />
+      <DataTableFrame
+        rowKey="id"
+        columns={columns}
+        dataSource={list.rows}
+        loading={list.loading}
+        failed={list.failed}
+        pagination={false}
+        mobileCard={(permission: PortalPermission) => (
+          <div className="portal-card-row">
+            <span className="portal-record__text">
+              <span>{moduleName(permission.resource)} · {actionName(permission)}</span>
+              <span className="portal-code">{permission.name}</span>
+            </span>
+            {renderActions(permission)}
+          </div>
+        )}
+      />
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
-      {canCreatePermission && (
-        <Modal
-          title="Create Permission"
-          open={createModalVisible}
-          onCancel={() => {
-            setCreateModalVisible(false);
-            createForm.resetFields();
-          }}
-          onOk={() => createForm.submit()}
-          width={600}
-        >
-          <Form
-            form={createForm}
-            layout="vertical"
-            onFinish={handleCreatePermission}
-          >
-            <Form.Item
-              name="name"
-              label="Permission Name"
-              rules={[{ required: true, message: 'Please enter permission name' }]}
-            >
-              <Input placeholder="e.g., users:list" />
+      <Modal
+        title={t(editing === 'new' ? 'permissions.create' : 'permissions.edit')}
+        open={editing !== null}
+        onCancel={() => { if (!saving) setEditing(null); }}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
+        forceRender
+      >
+        <Form form={form} layout="vertical" onFinish={handleSave}>
+          <Form.Item name="displayName" label={t('common.name')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="name" label={t('permissions.code')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input placeholder="contacts:list" />
+          </Form.Item>
+          <div className="portal-form-columns">
+            <Form.Item name="resource" label={t('permissions.moduleCode')} rules={[{ required: true, message: t('common.required') }]}>
+              <Input placeholder="contacts" />
             </Form.Item>
-            <Form.Item
-              name="displayName"
-              label="Display Name"
-              rules={[{ required: true, message: 'Please enter display name' }]}
-            >
-              <Input placeholder="e.g., Read Users" />
+            <Form.Item name="action" label={t('permissions.actionCode')} rules={[{ required: true, message: t('common.required') }]}>
+              <Input placeholder="list" />
             </Form.Item>
-            <Form.Item
-              name="resource"
-              label="Resource"
-              rules={[{ required: true, message: 'Please enter resource' }]}
-            >
-              <Input placeholder="e.g., users" />
-            </Form.Item>
-            <Form.Item
-              name="action"
-              label="Action"
-              rules={[{ required: true, message: 'Please enter action' }]}
-            >
-              <Input placeholder="e.g., read" />
-            </Form.Item>
-            <Form.Item
-              name="description"
-              label="Description"
-            >
-              <Input.TextArea placeholder="Description of this permission" rows={3} />
-            </Form.Item>
-          </Form>
-        </Modal>
-      )}
-
-      {canUpdatePermission && (
-        <Modal
-          title="Edit Permission"
-          open={editModalVisible}
-          onCancel={() => {
-            setEditModalVisible(false);
-            setSelectedPermission(null);
-            editForm.resetFields();
-          }}
-          onOk={() => editForm.submit()}
-          width={600}
-        >
-          <Form
-            form={editForm}
-            layout="vertical"
-            onFinish={handleUpdatePermission}
-          >
-            <Form.Item
-              name="name"
-              label="Permission Name"
-              rules={[{ required: true, message: 'Please enter permission name' }]}
-            >
-              <Input placeholder="e.g., users:list" />
-            </Form.Item>
-            <Form.Item
-              name="displayName"
-              label="Display Name"
-              rules={[{ required: true, message: 'Please enter display name' }]}
-            >
-              <Input placeholder="e.g., Read Users" />
-            </Form.Item>
-            <Form.Item
-              name="resource"
-              label="Resource"
-              rules={[{ required: true, message: 'Please enter resource' }]}
-            >
-              <Input placeholder="e.g., users" />
-            </Form.Item>
-            <Form.Item
-              name="action"
-              label="Action"
-              rules={[{ required: true, message: 'Please enter action' }]}
-            >
-              <Input placeholder="e.g., read" />
-            </Form.Item>
-            <Form.Item
-              name="description"
-              label="Description"
-            >
-              <Input.TextArea placeholder="Description of this permission" rows={3} />
-            </Form.Item>
-          </Form>
-        </Modal>
-      )}
+          </div>
+          <Form.Item name="description" label={t('common.description')}>
+            <Input.TextArea rows={2} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

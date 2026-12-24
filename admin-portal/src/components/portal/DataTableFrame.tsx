@@ -8,6 +8,8 @@ interface DataTableFrameProps<T extends object> extends TableProps<T> {
   mobileCard?: (record: T) => React.ReactNode;
   emptyTitle?: string;
   emptyDescription?: string;
+  /** The rows could not be loaded, so an empty table does not mean that there are none. */
+  failed?: boolean;
 }
 
 const getMobileCardKey = <T extends object>(
@@ -39,11 +41,12 @@ const DataTableFrame = <T extends object>({
   locale,
   emptyTitle,
   emptyDescription,
+  failed = false,
   ...tableProps
 }: DataTableFrameProps<T>) => {
   const t = useT();
   const rows = dataSource || [];
-  const empty = (
+  const empty = failed ? <EmptyState variant="inline" title={t('common.loadFailed')} /> : (
     <EmptyState
       variant="inline"
       title={emptyTitle ?? t('common.empty')}
