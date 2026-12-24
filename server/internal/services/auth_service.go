@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -787,6 +788,15 @@ func randomPasswordHash() (string, error) {
 	return string(hash), nil
 }
 
+// noPasswordHash is a hash that belongs to no account.
+var noPasswordHash = sync.OnceValue(func() []byte {
+	hash, err := bcrypt.GenerateFromPassword([]byte("no password"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+})
+
 // LoginWithEmail authenticates a workspace user via email & password.
 func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string) (*SelfServeAuthResult, error) {
 	normalized := strings.ToLower(strings.TrimSpace(email))
@@ -794,13 +804,18 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 		return nil, ErrInvalidCredentials
 	}
 	user, err := s.userRepo.FindForLogin(ctx, normalized)
-	if err != nil || user == nil {
+	if err != nil || user == nil || user.Password == "" {
+		_ = bcrypt.CompareHashAndPassword(noPasswordHash(), []byte(password))
 		return nil, ErrInvalidCredentials
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) != nil {
+		return nil, ErrInvalidCredentials
+	}
+	// An inactive seat has its own answer (contract §4.1 item 3).
+	if strings.EqualFold(user.Status, "inactive") {
+		return nil, ErrSeatDisabled
 	}
 	if user.Status != "" && !strings.EqualFold(user.Status, "active") {
-		return nil, ErrInvalidCredentials
-	}
-	if user.Password == "" || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) != nil {
 		return nil, ErrInvalidCredentials
 	}
 	if user.TenantID == 0 {

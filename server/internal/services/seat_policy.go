@@ -10,8 +10,8 @@ import (
 var (
 	// ErrWhatsAppMismatch means that an account is used with a number that it cannot sign in with.
 	ErrWhatsAppMismatch = errors.New("the account cannot be used with this WhatsApp number")
-	// ErrSeatDisabled means that the seat of the number is inactive.
-	ErrSeatDisabled = errors.New("the seat of this WhatsApp number is inactive")
+	// ErrSeatDisabled means that the seat of the number or of the email address is inactive.
+	ErrSeatDisabled = errors.New("the seat is inactive")
 )
 
 // SeatPolicy says how many WhatsApp seats a workspace may use. Read it before a transaction,

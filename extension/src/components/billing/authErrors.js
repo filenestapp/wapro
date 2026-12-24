@@ -2,6 +2,7 @@
 // Server text is never shown as is, so a translated modal does not show English diagnostics.
 
 const CODE_KEYS = {
+  SEAT_DISABLED: 'authAccountSeatDisabled',
   INVALID_CODE: 'authErrorInvalidCode',
   CODE_EXPIRED: 'authErrorCodeExpired',
   TOO_MANY_ATTEMPTS: 'authErrorTooManyAttempts',

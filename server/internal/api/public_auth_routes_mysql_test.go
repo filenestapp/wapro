@@ -644,6 +644,22 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	afterReset := session("login with the new password", expect("login with the new password", post(loginPath, fmt.Sprintf(`{"email":%q,"password":%q}`, resetAddress, resetPassword)), http.StatusOK, "", ""))
 	verification("secured route with a token from after the reset", afterReset.Token, http.StatusOK)
 
+	// Sign-in to an inactive seat (contract §4.1 item 3).
+	setStatus := func(status string) {
+		t.Helper()
+		if err := db.Model(&models.User{}).Where("email = ?", resetAddress).Update("status", status).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	setStatus("inactive")
+	expect("login to an inactive seat", post(loginPath, fmt.Sprintf(`{"email":%q,"password":%q}`, resetAddress, resetPassword)), http.StatusForbidden, "SEAT_DISABLED", "Your seat is inactive. Please contact your administrator.")
+	refused := expect("login to an inactive seat with a wrong password", post(loginPath, fmt.Sprintf(`{"email":%q,"password":"not-the-password"}`, resetAddress)), http.StatusUnauthorized, "", wrongLogin)
+	unknown := expect("login with an unknown address", post(loginPath, `{"email":"nobody@example.test","password":"not-the-password"}`), http.StatusUnauthorized, "", wrongLogin)
+	if refused.body != unknown.body {
+		t.Fatalf("login answers: %s vs %s", refused.body, unknown.body)
+	}
+	setStatus("active")
+
 	// google and google/exchange
 	freshBody := `{"idToken":"token-fresh","workspaceName":"Fresh Workspace","locale":"en"}`
 	failedSignup("google while storing fails", "/api/auth/google", freshBody, internalError)

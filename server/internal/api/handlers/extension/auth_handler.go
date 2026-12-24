@@ -163,6 +163,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrInvalidCredentials):
 			response.UnauthorizedError(c, "Invalid email or password")
+		case errors.Is(err, services.ErrSeatDisabled):
+			c.JSON(http.StatusForbidden, gin.H{
+				"code":    "SEAT_DISABLED",
+				"message": "Your seat is inactive. Please contact your administrator.",
+			})
 		case errors.Is(err, services.ErrTenantInactive):
 			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Workspace is inactive")
 		default:
