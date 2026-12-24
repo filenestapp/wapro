@@ -278,9 +278,42 @@ rows, lets the server work meanwhile and can be run again. AutoMigrate alone can
 Run it before the server that comes with it. An older server works with the new keys too, and the newer
 server works before it as the older one does. Campaign IDs stay unique for the whole table.
 
-The old keys can only come back while no two users have the same ID, so do not go back unless this
-returns no row, for each table with its ID column:
+It needs MySQL 8.0.
+
+To go back, run the older server first: with the old keys, the second user cannot store a shared entry
+again. Then list the IDs that several users have, for each table with its ID column:
 
 ```sql
-SELECT message_id FROM cloud_messages GROUP BY message_id HAVING COUNT(*) > 1;
+SELECT message_id, COUNT(*), GROUP_CONCAT(user_id) FROM cloud_messages GROUP BY message_id HAVING COUNT(*) > 1;
+SELECT entry_id, COUNT(*), GROUP_CONCAT(user_id) FROM cloud_knowledge_entries GROUP BY entry_id HAVING COUNT(*) > 1;
+SELECT todo_id, COUNT(*), GROUP_CONCAT(user_id) FROM cloud_todos GROUP BY todo_id HAVING COUNT(*) > 1;
+SELECT tag_id, COUNT(*), GROUP_CONCAT(user_id) FROM cloud_custom_tags GROUP BY tag_id HAVING COUNT(*) > 1;
 ```
+
+Only one user can keep each of these IDs. Back up the tables, decide which rows to delete, and delete
+them. MySQL refuses the next step while one is left, and changes nothing in that table:
+
+```sql
+ALTER TABLE cloud_messages ADD UNIQUE KEY idx_message_tenant (message_id), DROP KEY uq_cloud_messages_user_message;
+ALTER TABLE cloud_knowledge_entries ADD UNIQUE KEY idx_knowledge_tenant (entry_id), DROP KEY uq_cloud_knowledge_entries_user_entry;
+ALTER TABLE cloud_todos ADD UNIQUE KEY idx_todo_tenant (todo_id), DROP KEY uq_cloud_todos_user_todo;
+ALTER TABLE cloud_custom_tags ADD UNIQUE KEY idx_tag_tenant (tag_id), DROP KEY uq_cloud_custom_tags_user_tag;
+```
+
+Then delete the row of this file from `schema_migrations`.
+
+### Seat invitations
+
+`20261224_002_seat_invitations_mysql.sql` creates `seat_invitations` and adds `users.joined_at`, which
+decides who keeps the plan when a workspace uses more seats than it has. It can be run again.
+
+Run it before the server that comes with it, which cannot count the seats in use without them. An older
+server ignores both. It leaves `joined_at` empty for a user who joins between the migration and the start
+of the new server, so fill it in once after no older server runs any more:
+
+```sql
+UPDATE users SET joined_at = COALESCE(created_at, CURRENT_TIMESTAMP(3)) WHERE joined_at IS NULL;
+```
+
+To go back, run the older server, drop `seat_invitations` and the column `users.joined_at`, and delete the
+row of this file from `schema_migrations`. Open invitations are gone, and their links stop working.

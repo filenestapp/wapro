@@ -54,6 +54,7 @@ type AdminUsersHandler struct {
 	wsHandler      *websocket.Handler
 	authorizeWrite func(*gorm.DB, repositories.AdminWriteCredential) error
 	seatPolicy     func(context.Context, uint) services.SeatPolicy
+	invitations    SeatInvitations
 }
 
 func NewAdminUsersHandler(db *gorm.DB, translator *i18n.Manager, wsHandlers ...*websocket.Handler) *AdminUsersHandler {
@@ -68,6 +69,11 @@ func NewAdminUsersHandler(db *gorm.DB, translator *i18n.Manager, wsHandlers ...*
 		authorizeWrite: repositories.LockAdminWriteActor,
 		seatPolicy:     func(context.Context, uint) services.SeatPolicy { return services.SeatPolicy{} },
 	}
+}
+
+// SetSeatInvitations connects the service that sends invitations.
+func (h *AdminUsersHandler) SetSeatInvitations(invitations SeatInvitations) {
+	h.invitations = invitations
 }
 
 // SetSeatPolicy applies the seat limit that binding a WhatsApp account uses.
@@ -409,8 +415,9 @@ func (h *AdminUsersHandler) update(c *gin.Context, id uint, req UpdateUserReques
 	emailAddressChanged := false
 
 	if req.TenantID != nil && *req.TenantID != user.TenantID {
-		user.TenantID = *req.TenantID
-		changed["tenant_id"] = user.TenantID
+		joined := time.Now().Truncate(time.Millisecond)
+		user.TenantID, user.JoinedAt = *req.TenantID, &joined
+		changed["tenant_id"], changed["joined_at"] = user.TenantID, joined
 	}
 
 	if req.ExternalID != nil && *req.ExternalID != user.ExternalID {
@@ -526,6 +533,16 @@ func (h *AdminUsersHandler) update(c *gin.Context, id uint, req UpdateUserReques
 		}
 		if seatWorkspaceInactive {
 			return repositories.ErrSeatTenantInactive
+		}
+		if user.TenantID != current.TenantID {
+			// An invitation to take over the seat belongs to the workspace that it leaves.
+			if err := repositories.DeleteHandover(tx, current.ID); err != nil {
+				return err
+			}
+		} else if user.Status != current.Status {
+			if err := repositories.ReleaseHandover(tx, current.ID); err != nil {
+				return err
+			}
 		}
 		if takesSeat {
 			if err := repositories.CheckSeatAvailable(tx, user.TenantID, policy.Limit); err != nil {
@@ -713,7 +730,7 @@ func (h *AdminUsersHandler) userWriteSucceeded(c *gin.Context, err error) bool {
 		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, err.Error()))
 	case errors.Is(err, repositories.ErrLinkIdentityChanged), errors.Is(err, services.ErrInsufficientPerms):
 		writeAdminEditConflict(c, err)
-	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected),
+	case errors.Is(err, errUserChangedConcurrently), errors.Is(err, errAccountOwnerProtected), errors.Is(err, repositories.ErrHandoverOpen),
 		errors.Is(err, errAccountOwnerRole), errors.Is(err, errUseAccountTransfer):
 		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
 	default:
@@ -740,6 +757,10 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 			return errAccountOwnerProtected
 		}
 		if err := h.authorizeWrite(tx, adminWriteCredential(c, "users:delete")); err != nil {
+			return err
+		}
+		// Nobody can take over a deleted seat.
+		if err := repositories.DeleteHandover(tx, current.ID); err != nil {
 			return err
 		}
 		result := tx.Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Delete(&models.User{})

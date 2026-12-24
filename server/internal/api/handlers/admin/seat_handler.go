@@ -32,15 +32,16 @@ type seatResponse struct {
 }
 
 type seatListResponse struct {
-	SeatLimit int            `json:"seatLimit"`
-	SeatsUsed int            `json:"seatsUsed"`
-	Seats     []seatResponse `json:"seats"`
+	SeatLimit   int                      `json:"seatLimit"`
+	SeatsUsed   int                      `json:"seatsUsed"`
+	Seats       []seatResponse           `json:"seats"`
+	Invitations []seatInvitationResponse `json:"invitations"`
 }
 
 func newSeatResponse(user *models.User) seatResponse {
-	externalID := user.ExternalID
-	if strings.HasPrefix(strings.ToLower(externalID), "acct:") {
-		externalID = ""
+	externalID := ""
+	if repositories.HasWhatsAppNumber(user) {
+		externalID = user.ExternalID
 	}
 	status := "inactive"
 	if strings.EqualFold(user.Status, "active") {
@@ -65,6 +66,11 @@ func (h *AdminUsersHandler) ListSeats(c *gin.Context) {
 		return
 	}
 	services.OrderSeats(users)
+	invitations, err := h.invitations.SeatInvitations(c.Request.Context(), tenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
 
 	verified := len(users) > 0 && models.IsAccountOwner(&users[0]) && users[0].EmailVerified
 	limit, limited := h.seatPolicy(c.Request.Context(), tenantID).Limit(verified)
@@ -81,6 +87,14 @@ func (h *AdminUsersHandler) ListSeats(c *gin.Context) {
 			list.SeatsUsed++
 		}
 		list.Seats = append(list.Seats, seat)
+	}
+	list.Invitations = make([]seatInvitationResponse, 0, len(invitations))
+	for i := range invitations {
+		invitation := newSeatInvitationResponse(&invitations[i])
+		if !invitation.Expired {
+			list.SeatsUsed++
+		}
+		list.Invitations = append(list.Invitations, invitation)
 	}
 	response.Success(c, list)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -184,8 +185,11 @@ func (r *userRepository) ListByTenant(ctx context.Context, tenantID uint) ([]*mo
 	return users, nil
 }
 
-const boundSeatCondition = "status = 'active' AND external_id <> '' AND external_id NOT LIKE 'acct:%'"
+// boundSeatCondition: an active user with a number, or a member who has not used WAPro with a
+// number yet. The account of the owner takes a seat only with a number.
+const boundSeatCondition = "status = 'active' AND external_id <> '' AND (external_id NOT LIKE 'acct:%' OR (COALESCE(email, '') <> '' AND NOT (" + AccountOwnerCondition + ")))"
 
+// CountBoundWhatsAppSeatsByTenant counts the seats in use, open invitations included.
 func (r *userRepository) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
@@ -195,7 +199,10 @@ func (r *userRepository) CountBoundWhatsAppSeatsByTenant(ctx context.Context, te
 	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	var invited int64
+	err = r.db.WithContext(ctx).Model(&models.SeatInvitation{}).
+		Where("tenant_id = ? AND expires_at > ?", tenantID, time.Now().UTC()).Count(&invited).Error
+	return count + invited, err
 }
 
 // SeatHolderByExternalID finds the user of a number in a workspace, also when the seat is inactive.
@@ -210,8 +217,6 @@ func (r *userRepository) SeatHolderByExternalID(ctx context.Context, externalID 
 // CountSeatsBefore counts the seats that keep the plan before this user when a workspace uses
 // more seats than its plan includes: the owner first, then the seats in the order they joined.
 // services.OrderSeats applies the same order to a list.
-// Until users have a join time (issue #329) the ID stands for it. It differs only for a user that
-// was moved here from another workspace.
 func (r *userRepository) CountSeatsBefore(ctx context.Context, user *models.User) (int64, error) {
 	if models.IsAccountOwner(user) {
 		return 0, nil
@@ -219,7 +224,7 @@ func (r *userRepository) CountSeatsBefore(ctx context.Context, user *models.User
 	var count int64
 	err := r.db.WithContext(ctx).Model(&models.User{}).
 		Where("tenant_id = ? AND id <> ? AND "+boundSeatCondition, user.TenantID, user.ID).
-		Where("id < ? OR ("+AccountOwnerCondition+")", user.ID).
+		Where("(joined_at, id) < (SELECT me.joined_at, me.id FROM users me WHERE me.id = ?) OR ("+AccountOwnerCondition+")", user.ID).
 		Count(&count).Error
 	return count, err
 }

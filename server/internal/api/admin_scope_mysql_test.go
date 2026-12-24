@@ -53,7 +53,7 @@ func TestAdminScopeMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminPermission{}, &models.AdminUser{},
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminPermission{}, &models.AdminUser{},
 		&models.AdminSession{}, &models.AdminAPIKey{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}, &models.CommonAction{},
 		&models.CloudContact{}, &models.CloudMessage{}, &models.CloudCampaign{}, &models.CloudTodo{}, &models.CloudKnowledgeEntry{}); err != nil {
 		t.Fatal(err)

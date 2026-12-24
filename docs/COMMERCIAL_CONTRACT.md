@@ -41,7 +41,10 @@ Standard success responses wrap data as:
 | HTTP Status | `code` Field | Trigger Condition | Required Client Action |
 | --- | --- | --- | --- |
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
-| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, or a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
+| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8), or an invitation or its acceptance (§5 item 13, §4.1 item 12) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
+| `409` | `INVITATION_EXISTS` | The address or the seat has an open invitation (§5 item 13) | Offer to send it again or withdraw it |
+| `400` | `INVITATION_INVALID` | An invitation link expired, was replaced, used or withdrawn (§4.1 item 12) | Ask the person to request a new one from the administrator |
+| `400` | `CONSENT_REQUIRED` | An invitation is accepted without the confirmation of §4.1 item 12 | Show the confirmation |
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2) | Ask the person to contact the workspace owner or administrator |
 | `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace | Ask the person to contact the workspace administrator |
 | `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat (§4.1 item 4) | Ask the person to open WhatsApp with their own number |
@@ -202,6 +205,12 @@ The non-sensitive case reference must match `^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$`.
 A pending manual recovery blocks ordinary restarts until it expires or completes. Authorized recovery restarts invalidate prior requests. Proofs bind the initiating actor, case, owner, workspace, credential version, old and new addresses, issuance and stage. Stale or invalid recipient proofs return `400 INVALID_CODE` without disclosing identity details. A transaction detecting a changed owner or spent proof during self-service returns `409 ACCOUNT_EMAIL_CHANGED`. Storage failures return `500` and roll back the transfer.
 
 Completion verifies the new address in place, clears the previous Google association, replaces the owner and linked administrator passwords, invalidates previous workspace user tokens and revokes linked admin sessions and API keys. The recipient resets the password at the new address. Challenge consumption, identity changes and audit insertion commit together. Billing contacts, subscriptions and business records remain unchanged. This does not promise disconnection of already-open sockets.
+
+12. **Invitations to a workspace** (§5 items 13 and 14). An administrator of a Business workspace invites an email address. The page `/accept-invitation#token=<token>` of the Admin Portal reads the token, removes the fragment and uses these two routes. `<portal>` is `ADMIN_PORTAL_ORIGIN`: an HTTPS origin, or `http://localhost:<port>` for local use. Without it no invitation can be sent.
+   - **`POST /api/auth/invitations/inspect`** (Public, rate-limited `30/min`): `{ "token": "..." }`. Response `data`: `{ "workspaceName": "...", "email": "...", "handover": false, "expiresAt": "..." }`. `handover` is `true` when the person takes over the WhatsApp number and the data of a seat.
+   - **`POST /api/auth/invitations/accept`** (Public, rate-limited `10/min`): `{ "token": "...", "displayName": "...", "password": "<>=8 chars>", "locale": "en", "consent": true }`. Response `data` as for inspect. It creates a member with the role of the invitation and a verified email address, or gives the person the seat that is handed over. The person then signs in to the extension or the desktop app (item 3), and binding (item 4) takes the current WhatsApp number. A member cannot sign in to the Admin Portal.
+   - `consent` confirms that the administrators of the workspace can see the chats the member syncs. The page shows this before the person can join. Without it the answer is `400 CONSENT_REQUIRED` and nothing changes.
+   - Errors: `400 INVITATION_INVALID` for a link that expired, was replaced, used or withdrawn, or of a disabled workspace, `402 SEAT_LIMIT_REACHED` when the workspace has fewer seats now (the link keeps working), `409 EMAIL_IN_USE` when the address got a WAPro account meanwhile, `400` weak password, `400 PASSWORD_TOO_LONG`, `400 NAME_TOO_LONG`.
 
 #### 4.1.1 Auth Error Payload
 
@@ -584,12 +593,23 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
    - The users with this role get the default role of the workspace, and their tokens become invalid. The owner gets no role.
    - Answers `409` and changes nothing for the default role, or when users still have the role and the workspace has no default role.
 11. **`GET /admin/seats?tenantId=<id>`** (Bearer Admin Token, permission `seats:list`)
-   - Lists the owner, then the other users of the workspace in the order they joined. Only super admins may name another workspace, and they have to name one.
-   - Response `data`: `{ "seatLimit": 3, "seatsUsed": 1, "seats": [{ "id": 12, "displayName": "...", "email": "...", "externalId": "6580001111@c.us", "phone": "...", "whatsappRoleId": 2, "status": "active", "isOwner": false, "usesSeat": true, "overLimit": false, "createdAt": "...", "lastLoginAt": null }] }`
-   - `externalId` is empty until the account has a WhatsApp number. `usesSeat` is `true` for an active user with a number. `overLimit` marks the seats that have only the Free functions (§4.2 item 2). Answers `503` when the subscription cannot be read.
+   - Lists the owner, then the other users of the workspace in the order they joined, and the invitations. Only super admins may name another workspace, and they have to name one.
+   - Response `data`: `{ "seatLimit": 3, "seatsUsed": 1, "seats": [{ "id": 12, "displayName": "...", "email": "...", "externalId": "6580001111@c.us", "phone": "...", "whatsappRoleId": 2, "status": "active", "isOwner": false, "usesSeat": true, "overLimit": false, "createdAt": "...", "lastLoginAt": null }], "invitations": [{ "id": 7, "email": "...", "whatsappRoleId": 2, "seatId": null, "sentAt": "...", "expiresAt": "...", "expired": false }] }`
+   - `externalId` is empty until the account has a WhatsApp number. `usesSeat` is `true` for an active member and for an active user with a number. The owner's own account uses a seat only with a number. `seatsUsed` also counts each invitation that has not expired. `seatId` is the seat that the invited person takes over. `overLimit` marks the seats that have only the Free functions (§4.2 item 2). Answers `503` when the subscription cannot be read.
 12. **`PATCH /admin/seats/:id`** (Bearer Admin Token, permission `seats:manage`)
    - Request: `{ "displayName": "...", "whatsappRoleId": 2, "status": "active" | "inactive" }`, each field optional, the name at most 255 characters. Response `data`: the seat as in item 11, without `overLimit`.
-   - The rules and errors of item 8 apply. Deactivating frees the seat, invalidates the tokens of the user and deletes no data. The owner cannot be deactivated and has no role (`409`).
+   - The rules and errors of item 8 apply. Deactivating frees the seat, invalidates the tokens of the user and deletes no data. The owner cannot be deactivated and has no role (`409`). A seat with an open invitation to take it over cannot be activated (`409`).
+13. **`POST /admin/seats/invitations?tenantId=<id>`**, **`POST /admin/seats/invitations/:id/resend?tenantId=<id>`**, **`DELETE /admin/seats/invitations/:id?tenantId=<id>`** (Bearer Admin Token, permission `seats:manage`)
+   - Invite: `{ "email": "...", "whatsappRoleId": 2, "locale": "en" }`. Without `whatsappRoleId` the member gets the default role, `null` or `0` means none. Resend: `{ "locale": "en" }`, optional. `locale` is the language of the email. Response `data` of both: the invitation as in item 11.
+   - The email contains `<portal>/accept-invitation#token=<token>`. The link works for 7 days. The server stores only a digest of the token. Sending again makes a new link, starts 7 new days and ends the earlier link. Withdrawing ends the link.
+   - An open invitation uses a seat. The first invitation and sending an expired one again answer `402 SEAT_LIMIT_REACHED` when none is free.
+   - Errors: `402 UPGRADE_REQUIRED` without the Business plan, `409 EMAIL_IN_USE` when a WAPro account or administrator has the address, `409 INVITATION_EXISTS` when the address has an open invitation in this workspace, `400 INVALID_EMAIL`, `400` for a role of another workspace, `404` for an unknown invitation, `409` when the workspace is disabled, `503 EMAIL_CODE_UNAVAILABLE` when emails cannot be sent.
+   - `429 RESEND_COOLDOWN` with `retryAfterSeconds`: one invitation email per address in 60 seconds, 100 per workspace in 24 hours.
+14. **`POST /admin/seats/:id/handover`** (Bearer Admin Token, permission `seats:manage`)
+   - Request, response and errors as for an invitation in item 13. Without `whatsappRoleId` the role of the seat stays. The seat of the owner answers `409`, a seat with an open invitation to take it over `409 INVITATION_EXISTS`.
+   - The seat becomes inactive and the tokens of the former member invalid at once. When the invited person accepts, the seat becomes active for them with its number, its data and its place in the order of seats. The former member can no longer sign in to it.
+   - When the invitation is withdrawn or expires, the seat stays inactive. An administrator can activate it again for the former member (item 12).
+   - The invitation also ends when a platform administrator moves the user of the seat to another workspace, or when the user is deleted.
 
 ---
 

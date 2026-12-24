@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"gorm.io/gorm"
@@ -102,10 +103,11 @@ func (r *userRepository) MoveAuthenticatedUser(ctx context.Context, expected *mo
 				if err != nil {
 					return err
 				}
-				current.TenantID = destination
+				now := time.Now().Truncate(time.Millisecond)
+				current.TenantID, current.JoinedAt = destination, &now
 				current.WhatsAppRoleID = roleID
 				current.CredentialVersion++
-				if err := tx.Model(current).Select("tenant_id", "whats_app_role_id", "credential_version", "updated_at").Updates(current).Error; err != nil {
+				if err := tx.Model(current).Select("tenant_id", "joined_at", "whats_app_role_id", "credential_version", "updated_at").Updates(current).Error; err != nil {
 					return err
 				}
 			}
@@ -127,7 +129,7 @@ func LockSeatWorkspaces(tx *gorm.DB, user *models.User, destination uint) error 
 
 // CheckSeatAvailable counts the seats under LockSeatWorkspaces and before the new seat is
 // written. limit gets the verification state of the workspace owner.
-func CheckSeatAvailable(tx *gorm.DB, tenantID uint, limit func(ownerVerified bool) (int, bool)) error {
+func CheckSeatAvailable(tx *gorm.DB, tenantID uint, limit SeatLimit) error {
 	owner, err := findAccountOwner(tx, tenantID)
 	if err != nil {
 		return err
@@ -149,7 +151,12 @@ func CheckSeatAvailable(tx *gorm.DB, tenantID uint, limit func(ownerVerified boo
 // TakesWhatsAppSeat is boundSeatCondition for a user in memory.
 func TakesWhatsAppSeat(u *models.User) bool {
 	return strings.EqualFold(u.Status, "active") && u.ExternalID != "" &&
-		!strings.HasPrefix(strings.ToLower(u.ExternalID), "acct:")
+		(HasWhatsAppNumber(u) || (u.Email != "" && !models.IsAccountOwner(u)))
+}
+
+// HasWhatsAppNumber reports whether u has a number and not the placeholder of a new account.
+func HasWhatsAppNumber(u *models.User) bool {
+	return u.ExternalID != "" && !strings.HasPrefix(strings.ToLower(u.ExternalID), "acct:")
 }
 
 // DefaultWhatsAppRoleID returns the default WhatsApp role of a workspace, or nil without one.

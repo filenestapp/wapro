@@ -64,6 +64,9 @@ func OrderSeats(users []models.User) {
 		if a != b {
 			return a
 		}
+		if x, y := users[i].JoinedAt, users[j].JoinedAt; x != nil && y != nil && !x.Equal(*y) {
+			return x.Before(*y)
+		}
 		return users[i].ID < users[j].ID
 	})
 }

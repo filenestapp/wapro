@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // User belongs to a tenant and has role-based permissions.
 type User struct {
@@ -20,6 +24,8 @@ type User struct {
 	ProfileImage    string     `json:"profileImage"`
 	AuthToken       string     `gorm:"index" json:"-"`
 	EmailVerified   bool       `gorm:"not null;default:false" json:"emailVerified"`
+	// JoinedAt is when the user joined the workspace: created there or moved to it.
+	JoinedAt *time.Time `json:"-"`
 	// GoogleSub is compared exactly (binary collation), like the Google subject itself.
 	GoogleSub *string `gorm:"type:varchar(255) COLLATE utf8mb4_bin;uniqueIndex:idx_users_google_sub" json:"-"`
 	// CredentialVersion is embedded in extension JWTs as `cv`; bumping it (password reset,
@@ -28,6 +34,15 @@ type User struct {
 
 	// Relationships
 	WhatsAppRole *WhatsAppRole `gorm:"foreignKey:WhatsAppRoleID" json:"whatsappRole,omitempty"`
+}
+
+// BeforeCreate sets the join time.
+func (u *User) BeforeCreate(*gorm.DB) error {
+	if u.JoinedAt == nil {
+		now := time.Now().Truncate(time.Millisecond)
+		u.JoinedAt = &now
+	}
+	return nil
 }
 
 // IsAccountOwner reports whether u is the kind of user that holds a workspace's account email

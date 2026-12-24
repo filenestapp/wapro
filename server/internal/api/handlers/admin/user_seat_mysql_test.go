@@ -36,7 +36,7 @@ func (p seatPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*se
 
 func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 	db := openScopeTestDB(t)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.WhatsAppRole{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.WhatsAppRole{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(v any) {
@@ -202,8 +202,8 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 		t.Fatalf("portal and extension for one seat: %d, %v", portalCode, bindErr)
 	}
 
-	// An account without WhatsApp takes a seat when it gets a number.
-	pending := models.User{TenantID: home.ID, Role: "user", Status: "active", Email: "pending@example.test", ExternalID: "acct:pending"}
+	// A user without an address and without WhatsApp takes a seat when it gets a number.
+	pending := models.User{TenantID: home.ID, Role: "user", Status: "active", ExternalID: "acct:pending"}
 	insert(&pending)
 	pendingURL := fmt.Sprintf("/users/%d", pending.ID)
 	code, body, _ = send("PUT", pendingURL, `{"externalId":"6580009100"}`)
@@ -250,7 +250,7 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 
 func TestDeletingAWhatsAppRoleMySQL(t *testing.T) {
 	db := openScopeTestDB(t)
-	if err := db.AutoMigrate(&models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.WhatsAppRoleAction{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.WhatsAppRoleAction{}); err != nil {
 		t.Fatal(err)
 	}
 	// The migrations have this key; the test schema is built without relationships.
