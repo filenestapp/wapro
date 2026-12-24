@@ -70,9 +70,17 @@ func TestATokenIsKeptUntilItEnds(t *testing.T) {
 	service.tokens.purge(time.Now())
 	expect("Example-token t1")
 
-	service.tokens.kept["con_1:1"].until = time.Now().Add(-time.Second)
+	service.tokens.kept["con_1"].until = time.Now().Add(-time.Second)
 	expect("Example-token t2")
 	row.Version++ // the connection was changed
+	expect("Example-token t3")
+	if len(service.tokens.kept) != 1 {
+		t.Errorf("kept %d tokens of one connection", len(service.tokens.kept))
+	}
+	row.Version-- // a run that started before the change
+	expect("Example-token t4")
+	service.tokens.drop(context.Background(), "con_1", row.Version, "t3")
+	row.Version++
 	expect("Example-token t3")
 
 	service.tokens.purge(time.Now().Add(time.Hour))
@@ -119,6 +127,9 @@ func TestTokenAnswers(t *testing.T) {
 	}{
 		"number":           {200, `{"access_token":"t","expires_in":3600}`, "", time.Hour},
 		"text":             {200, `{"access_token":"t","expires_in":"3600"}`, "", time.Hour},
+		"longest":          {200, `{"access_token":"` + strings.Repeat("t", maxTokenBytes) + `","expires_in":3600}`, "", time.Hour},
+		"too long":         {200, `{"access_token":"` + strings.Repeat("t", maxTokenBytes+1) + `"}`, FailAuth, 0},
+		"too long answer":  {200, `{"access_token":"t","more":"` + strings.Repeat("x", maxTokenAnswer) + `"}`, FailAuth, 0},
 		"no lifetime":      {200, `{"access_token":"t"}`, "", unknownLife},
 		"long lifetime":    {200, `{"access_token":"t","expires_in":1e30}`, "", maxTokenLife},
 		"refused with 200": {200, `{"error":"invalid_client"}`, FailAuth, 0},
@@ -128,13 +139,16 @@ func TestTokenAnswers(t *testing.T) {
 		"too many":         {429, ``, FailRateLimited, 0},
 		"broken":           {503, ``, FailUpstream, 0},
 	} {
-		client := newClient(externalSystem(t, func(w http.ResponseWriter, _ *http.Request) {
+		client := newClient(externalSystem(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.UserAgent() != userAgent {
+				t.Errorf("%s: User-Agent %q", name, r.UserAgent())
+			}
 			w.WriteHeader(test.status)
 			io.WriteString(w, test.body)
 		}))
 		value, life, res := requestToken(context.Background(), client, authOf(oauthConnection(t)), "s")
-		if res.failure != test.failure || life != test.life || (value == "t") != (test.failure == "") || res.status != 0 || res.body != nil {
-			t.Errorf("%s: %q %v %+v", name, value, life, res)
+		if res.failure != test.failure || life != test.life || strings.HasPrefix(value, "t") != (test.failure == "") || res.status != 0 || res.body != nil {
+			t.Errorf("%s: %d bytes, %v %+v", name, len(value), life, res)
 		}
 	}
 	// The secret is not sent on, not even within the same host.
@@ -156,11 +170,85 @@ func TestTokenAnswers(t *testing.T) {
 
 func TestWaitingForATokenEndsWithTheRun(t *testing.T) {
 	kept := newTokens()
-	kept.entry("a").turn <- struct{}{} // another run is asking
+	kept.entry("a", 1).turn <- struct{}{} // another run is asking
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, res := kept.get(ctx, nil, "a", Auth{}, "", ""); res.failure != FailTimeout {
+	if _, res := kept.get(ctx, nil, "a", 1, Auth{}, "", ""); res.failure != FailTimeout {
 		t.Errorf("got %+v", res)
+	}
+}
+
+func TestALongTokenIsSent(t *testing.T) {
+	long := strings.Repeat("a1.-_~+/", 375) + "=="
+	service := &Service{tokens: newTokens()}
+	service.client = newClient(externalSystem(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "accounts.example.com" {
+			fmt.Fprintf(w, `{"access_token":%q}`, long)
+		} else if r.Header.Get("Authorization") != "Example-token "+long {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	if res := sendWith(service, oauthConnection(t), "GET"); res.failure != "" {
+		t.Errorf("got %+v", res)
+	}
+}
+
+func TestAGetIsSentThreeTimesAtMost(t *testing.T) {
+	var asked, sent atomic.Int32
+	service := tokenSystem(t, &asked, func(w http.ResponseWriter, _ *http.Request) {
+		if sent.Add(1) == 2 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	if res := sendWith(service, oauthConnection(t), "GET"); res.failure != FailUpstream || sent.Load() != 3 || asked.Load() != 2 {
+		t.Errorf("%+v, sent %d times with %d tokens", res, sent.Load(), asked.Load())
+	}
+}
+
+func TestRunsShareAFailedTokenRequest(t *testing.T) {
+	var asked atomic.Int32
+	waiting := make(chan struct{})
+	kept := newTokens()
+	client := newClient(externalSystem(t, func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		<-waiting
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	auth := authOf(oauthConnection(t))
+	get := func() result {
+		_, res := kept.get(context.Background(), client, "a", 1, auth, "s", "")
+		return res
+	}
+	var all sync.WaitGroup
+	for range 10 {
+		all.Go(func() {
+			if res := get(); res.failure != FailUpstream {
+				t.Errorf("got %+v", res)
+			}
+		})
+	}
+	time.Sleep(100 * time.Millisecond) // all of them are waiting now
+	close(waiting)
+	all.Wait()
+	if asked.Load() != 1 {
+		t.Errorf("asked %d times", asked.Load())
+	}
+	// A later run asks again.
+	if get(); asked.Load() != 2 {
+		t.Errorf("asked %d times", asked.Load())
+	}
+}
+
+func TestTheNumberOfKeptTokensIsLimited(t *testing.T) {
+	kept := newTokens()
+	for i := range maxKeptTokens + 10 {
+		kept.entry(fmt.Sprint(i), 1)
+	}
+	last := fmt.Sprint(maxKeptTokens + 9)
+	if len(kept.kept) != maxKeptTokens || kept.kept[last] == nil {
+		t.Errorf("kept %d", len(kept.kept))
 	}
 }
 

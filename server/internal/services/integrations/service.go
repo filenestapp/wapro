@@ -823,9 +823,8 @@ func (s *Service) send(ctx context.Context, connection *models.IntegrationConnec
 	if auth.Type != AuthOAuth2 {
 		return call(ctx, s.client, out, credentials{authType: auth.Type, in: auth.In, name: auth.Name, username: auth.Username, secret: secret})
 	}
-	// A change of the connection raises its version, so a token of the old sign-in is not used again.
-	key := fmt.Sprintf("%s:%d", connection.ID, connection.Version)
-	token, res := s.tokens.get(ctx, s.client, key, auth, secret, "")
+	id, version := connection.ID, connection.Version
+	token, res := s.tokens.get(ctx, s.client, id, version, auth, secret, "")
 	if res.failure != "" {
 		return res
 	}
@@ -836,16 +835,17 @@ func (s *Service) send(ctx context.Context, connection *models.IntegrationConnec
 	// The external system ended the token early. Only a GET is sent again, a write fails and the next
 	// run gets a new token.
 	if out.method != http.MethodGet {
-		s.tokens.drop(ctx, key, token)
+		s.tokens.drop(ctx, id, version, token)
 		return res
 	}
-	fresh, failed := s.tokens.get(ctx, s.client, key, auth, secret, token)
+	fresh, failed := s.tokens.get(ctx, s.client, id, version, auth, secret, token)
 	if failed.failure != "" {
 		return failed
 	}
-	res = call(ctx, s.client, out, credentials{authType: AuthOAuth2, scheme: auth.Scheme, secret: fresh})
+	// The request may have been sent twice already, so this is the last time.
+	res, _ = send(ctx, s.client, out, credentials{authType: AuthOAuth2, scheme: auth.Scheme, secret: fresh})
 	if res.status == http.StatusUnauthorized {
-		s.tokens.drop(ctx, key, fresh)
+		s.tokens.drop(ctx, id, version, fresh)
 	}
 	return res
 }

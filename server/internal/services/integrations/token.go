@@ -10,12 +10,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
 	maxTokenAnswer = 64 << 10
-	tokenMargin    = time.Minute     // a token is renewed this long before it ends
-	unknownLife    = 5 * time.Minute // of a token whose answer names no lifetime
+	maxTokenBytes  = 16 << 10
+	maxKeptTokens  = 2000             // connections, each with one token
+	tokenTimeout   = 20 * time.Second // for one token request, however long the action may take
+	tokenMargin    = time.Minute      // a token is renewed this long before it ends
+	unknownLife    = 5 * time.Minute  // of a token whose answer names no lifetime
 	maxTokenLife   = 24 * time.Hour
 )
 
@@ -27,21 +32,37 @@ type tokens struct {
 }
 
 type accessToken struct {
-	turn  chan struct{} // held by the run that asks for a token, so that the others wait for it
-	value string
-	until time.Time
+	version  uint          // of the connection
+	turn     chan struct{} // held by the run that asks for a token, so that the others wait for it
+	value    string
+	until    time.Time
+	failed   result // of the last request, for the runs that waited for it
+	failedAt time.Time
 }
 
 func newTokens() *tokens { return &tokens{kept: map[string]*accessToken{}} }
 
-func (t *tokens) entry(key string) *accessToken {
+// entry returns the token of a connection. A change of the connection raises its version, and then the
+// token of the old sign-in is forgotten. A run that started before the change gets an entry of its own,
+// which is not kept.
+func (t *tokens) entry(id string, version uint) *accessToken {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	entry := t.kept[key]
-	if entry == nil {
-		entry = &accessToken{turn: make(chan struct{}, 1)}
-		t.kept[key] = entry
+	kept := t.kept[id]
+	if kept != nil && kept.version == version {
+		return kept
 	}
+	entry := &accessToken{version: version, turn: make(chan struct{}, 1)}
+	if kept != nil && kept.version > version {
+		return entry
+	}
+	if kept == nil && len(t.kept) >= maxKeptTokens {
+		for other := range t.kept { // any one: its next run gets a new token
+			delete(t.kept, other)
+			break
+		}
+	}
+	t.kept[id] = entry
 	return entry
 }
 
@@ -61,10 +82,11 @@ func (t *tokens) purge(now time.Time) {
 	}
 }
 
-// get returns the token kept under key, or a new one. refused is a token that the external system
-// no longer accepts.
-func (t *tokens) get(ctx context.Context, client *http.Client, key string, auth Auth, secret, refused string) (string, result) {
-	entry := t.entry(key)
+// get returns the token kept for a connection, or a new one. refused is a token that the external
+// system no longer accepts.
+func (t *tokens) get(ctx context.Context, client *http.Client, id string, version uint, auth Auth, secret, refused string) (string, result) {
+	entry := t.entry(id, version)
+	came := time.Now()
 	select {
 	case entry.turn <- struct{}{}:
 		defer func() { <-entry.turn }()
@@ -74,17 +96,26 @@ func (t *tokens) get(ctx context.Context, client *http.Client, key string, auth 
 	if entry.value != "" && entry.value != refused && time.Now().Before(entry.until) {
 		return entry.value, result{}
 	}
+	// The request that this run waited for failed, and asking again would only add to the wait.
+	if entry.failedAt.After(came) {
+		return "", entry.failed
+	}
 	entry.value, entry.until = "", time.Time{}
-	value, life, res := requestToken(ctx, client, auth, secret)
-	if res.failure == "" {
+	limited, cancel := context.WithTimeout(ctx, tokenTimeout)
+	defer cancel()
+	value, life, res := requestToken(limited, client, auth, secret)
+	switch {
+	case res.failure == "":
 		entry.value, entry.until = value, time.Now().Add(life-tokenMargin)
+	case ctx.Err() == nil: // otherwise only this run ended, which says nothing to the others
+		entry.failed, entry.failedAt = res, time.Now()
 	}
 	return value, res
 }
 
 // drop forgets a refused token, unless another run has replaced it already.
-func (t *tokens) drop(ctx context.Context, key, refused string) {
-	entry := t.entry(key)
+func (t *tokens) drop(ctx context.Context, id string, version uint, refused string) {
+	entry := t.entry(id, version)
 	select {
 	case entry.turn <- struct{}{}:
 		if entry.value == refused {
@@ -114,6 +145,7 @@ func requestToken(ctx context.Context, client *http.Client, auth Auth, secret st
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
 
 	// The form holds the client secret, so no redirect is followed.
 	strict := *client
@@ -140,7 +172,8 @@ func requestToken(ctx context.Context, client *http.Client, auth Auth, secret st
 		ExpiresIn   any    `json:"expires_in"` // some systems send it as a text
 	}
 	// A refusal can also come with status 200, and then there is no token.
-	if decodeJSON(body, &answer) != nil || answer.AccessToken == "" || !validHeader("Authorization", auth.Scheme+" "+answer.AccessToken) {
+	if decodeJSON(body, &answer) != nil || answer.AccessToken == "" ||
+		len(answer.AccessToken) > maxTokenBytes || !httpguts.ValidHeaderFieldValue(answer.AccessToken) {
 		return "", 0, result{failure: FailAuth}
 	}
 	return answer.AccessToken, lifetime(answer.ExpiresIn), result{}

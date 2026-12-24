@@ -23,6 +23,8 @@ type Request struct {
 	Body    any               `json:"body"`
 }
 
+const userAgent = "WA-Pro-Integrations/1.0"
+
 const (
 	maxRequestJSON = 64 << 10
 	maxFields      = 50
@@ -226,7 +228,7 @@ func (r *Request) build(baseURL string, values map[string]any) (*outgoing, error
 			out.query.Set(name, value)
 		}
 	}
-	out.header.Set("User-Agent", "WA-Pro-Integrations/1.0")
+	out.header.Set("User-Agent", userAgent)
 	if r.Body != nil {
 		var body bytes.Buffer
 		encoder := json.NewEncoder(&body)

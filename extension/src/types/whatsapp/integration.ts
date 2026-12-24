@@ -5,10 +5,16 @@ export type IntegrationKind = 'read' | 'write';
 export type IntegrationMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface IntegrationAuth {
-  type: 'none' | 'api_key' | 'bearer' | 'basic';
+  type: 'none' | 'api_key' | 'bearer' | 'basic' | 'oauth2';
   in?: 'header' | 'query';
   name?: string;
   username?: string;
+  /** Only of oauth2. */
+  tokenUrl?: string;
+  clientId?: string;
+  scope?: string;
+  scheme?: string;
+  params?: Record<string, string>;
 }
 
 /** People who cannot edit a connection get only its id, name and scope. */
