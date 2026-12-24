@@ -123,6 +123,34 @@ func TestLoginMatchesTheExactAddressMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectUser(plain, third)
+	// Without an active account the inactive one answers (contract §4.1 item 3).
+	if err := f.db.Model(&models.User{}).Where("id = ?", third).Update("status", "inactive").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, try := range []struct {
+		email, password string
+		want            error
+	}{
+		{" Rene@login.example.test ", password, ErrSeatDisabled},
+		{plain, "wrong-passphrase", ErrInvalidCredentials},
+		{"rène@login.example.test", password, ErrInvalidCredentials},
+		{"nobody@login.example.test", password, ErrInvalidCredentials},
+	} {
+		if res, err := users.LoginWithEmail(ctx, try.email, try.password); res != nil || !errors.Is(err, try.want) {
+			t.Errorf("inactive login as %q: %+v, %v, want %v", try.email, res, err, try.want)
+		}
+	}
+	if err := f.db.Model(&models.User{}).Where("id = ?", third).Updates(map[string]any{"status": "pending"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.User{}).Where("id = ?", second).Update("password", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	expectUser(plain, 0)
+	if err := f.db.Model(&models.User{}).Where("id = ?", second).Update("status", "active").Error; err != nil {
+		t.Fatal(err)
+	}
+	expectUser(plain, 0)
 	if err := f.db.Model(&models.AdminUser{}).Where("id = ?", byEmail).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -71,24 +71,35 @@ func (r *userRepository) FindByEmail(ctx context.Context, email string) (*models
 	return &user, nil
 }
 
-// FindForLogin finds the active user who signs in with this address. The database can treat
-// addresses with different accents as equal, so only the same address counts, ignoring case.
+// FindForLogin finds the user who signs in with this address: the oldest active one, otherwise the
+// oldest inactive one. The database can treat addresses with different accents as equal, so only
+// the same address counts, ignoring case.
 func (r *userRepository) FindForLogin(ctx context.Context, email string) (*models.User, error) {
 	normalized := normalizedMailbox(email)
 	if normalized == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
 	var users []*models.User
-	if err := r.db.WithContext(ctx).Where("LOWER(email) = ? AND status = ?", normalized, "active").
+	if err := r.db.WithContext(ctx).Where("LOWER(email) = ? AND status IN ?", normalized, []string{"active", "inactive"}).
 		Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
+	var inactive *models.User
 	for _, user := range users {
-		if sameEmail(user.Email, email) {
+		if !sameEmail(user.Email, email) {
+			continue
+		}
+		if strings.EqualFold(user.Status, "active") {
 			return user, nil
 		}
+		if inactive == nil {
+			inactive = user
+		}
 	}
-	return nil, gorm.ErrRecordNotFound
+	if inactive == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return inactive, nil
 }
 
 func (r *userRepository) FindByID(ctx context.Context, id uint) (*models.User, error) {

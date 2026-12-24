@@ -46,7 +46,7 @@ Standard success responses wrap data as:
 | `400` | `INVITATION_INVALID` | An invitation link expired, was replaced, used or withdrawn (§4.1 item 12) | Ask the person to request a new one from the administrator |
 | `400` | `CONSENT_REQUIRED` | An invitation is accepted without the confirmation of §4.1 item 12 | Show the confirmation |
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2), or changes the account names (§4.1 item 13) | Ask the person to contact the workspace owner or administrator |
-| `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace | Ask the person to contact the workspace administrator |
+| `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace, or `POST /api/auth/login` with the right password of an inactive seat (§4.1 item 3) | Ask the person to contact the workspace administrator |
 | `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat, or anyone binds the number of another account that has its own email (§4.1 item 4) | Ask the person to sign in with the account of this number or to open WhatsApp with their own number |
 | `409` | `SEAT_CHANGE_SCHEDULED` | A change of the subscription already waits for the end of the billing period (§4.2 item 3, §5 item 5) | Say so and offer the Stripe billing portal, where the customer can remove it |
 | `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
@@ -161,6 +161,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
 3. **`POST /api/auth/login`** (Public, rate-limited `20/min`)
    - Request: `{ "email": "...", "password": "..." }`
    - Response `data`: Same shape as `/api/auth/register` (`adminToken` omitted).
+   - An inactive seat answers `403 SEAT_DISABLED` when the password is right. A wrong password answers `401`.
 4. **`POST /api/auth/bind-whatsapp`** (Bearer JWT required)
    - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "..." }`
    - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if the effective limit in item 10 would be exceeded. A new seat gets the default WhatsApp role of the workspace. The owner's own account has no role.

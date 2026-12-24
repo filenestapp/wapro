@@ -366,6 +366,19 @@ describe('AuthModal email code, reset and Google', () => {
     expect(screen.getByText(/AI features need a WAPro account/)).toBeInTheDocument();
   });
 
+  it('explains a deactivated seat when the email and the password are right', async () => {
+    vi.spyOn(authService, 'login').mockRejectedValue(new APIError('private diagnostic', 403, 'SEAT_DISABLED', null, false));
+    const bind = vi.spyOn(authService, 'bindWhatsApp');
+    renderModal();
+    open({ mode: 'login' });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    expect(await screen.findByText(/Your seat has been deactivated/)).toBeInTheDocument();
+    expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
+    expect(bind).not.toHaveBeenCalled();
+  });
+
   it.each(['success', 'seat refusal', 'retry'])('protects an installed session through seat binding (%s)', async (outcome) => {
     cacheSubscriptionSnapshot({ planCode: 'pro', status: 'trialing' });
     const login = vi.spyOn(authService, 'login').mockResolvedValue({});
