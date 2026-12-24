@@ -54,7 +54,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	mediaHandler := extension.NewMediaHandler(deps.CloudMedia, deps.Translator)
 	pluginSyncHandler := extension.NewPluginSyncHandler(deps.CloudPlugins, deps.Translator)
 	pluginHandler := extension.NewPluginHandler(deps.CloudPlugins, deps.Translator)
-	publicConfigSyncHandler := extension.NewPublicConfigSyncHandler(deps.Database, deps.Translator)
+	publicConfigSyncHandler := extension.NewPublicConfigSyncHandler(deps.Database, deps.BillingService, deps.Translator)
 	promptExecutorHandler := extension.NewPromptExecutorHandler(deps.PromptExecutorService, deps.Translator)
 	desktopUpdateHandler := extension.NewDesktopUpdateHandler(deps.DesktopUpdateService)
 	billingHandler := extension.NewBillingHandler(deps.BillingService, deps.Translator)

@@ -91,6 +91,7 @@ export const adminNavigation: PortalNavSection[] = [
     mode: 'both',
     children: [
       { key: 'billing', icon: <CreditCardOutlined /> },
+      { key: 'public-config', icon: <CloudSyncOutlined />, permission: 'tenant_public_configs:get' },
       { key: 'api-keys', icon: <ApiOutlined />, permission: 'api_keys:list' },
       { key: 'settings', icon: <SettingOutlined />, permission: 'settings:list' },
     ],

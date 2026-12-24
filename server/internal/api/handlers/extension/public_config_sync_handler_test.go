@@ -1,6 +1,13 @@
 package extension
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+)
 
 func TestTenantPublicConfigLookupTenantIDsPreferTenantThenGlobal(t *testing.T) {
 	tests := []struct {
@@ -24,5 +31,39 @@ func TestTenantPublicConfigLookupTenantIDsPreferTenantThenGlobal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type sharedContentBilling struct {
+	services.BillingService
+	err error
+}
+
+func (b sharedContentBilling) CheckFeature(_ context.Context, _ uint, feature string) error {
+	if feature != "team_portal" {
+		return errors.New("unexpected feature " + feature)
+	}
+	return b.err
+}
+
+func TestSharedConfigFollowsThePlan(t *testing.T) {
+	down := errors.New("down")
+	for _, tc := range []struct {
+		name   string
+		tenant uint
+		err    error
+		want   []uint
+		fails  bool
+	}{
+		{"plan with team_portal", 7, nil, []uint{7, 0}, false},
+		{"plan without it gets the global settings", 7, services.ErrUpgradeRequired, []uint{0}, false},
+		{"guest", 0, down, []uint{0}, false},
+		{"plan cannot be read", 7, down, nil, true},
+	} {
+		h := NewPublicConfigSyncHandler(nil, sharedContentBilling{err: tc.err}, nil)
+		got, err := h.sharedConfigTenantIDs(context.Background(), tc.tenant)
+		if (err != nil) != tc.fails || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, %v", tc.name, got, err)
+		}
 	}
 }
