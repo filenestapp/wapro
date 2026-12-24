@@ -218,9 +218,10 @@ class SyncQueueManager {
     const waiting: QueueItem[] = [];
     for (const item of [...this.queue]) {
       if (item.refused || !this.queue.includes(item) || !mayBeSentNow(item)) continue;
-      if (waiting.some(older => mustKeepOrder(older, item))) continue;
-      if (onlyDue && (item.nextTry ?? 0) > Date.now()) {
-        waiting.push(item);
+      // A change of many records that keeps failing must not hold up all others.
+      const holdUpLater = () => { if (!(isWide(item) && item.retryCount >= TELL_AFTER)) waiting.push(item); };
+      if (waiting.some(older => mustKeepOrder(older, item)) || (onlyDue && (item.nextTry ?? 0) > Date.now())) {
+        holdUpLater();
         continue;
       }
       // The change is saved locally. Keeping it here could overwrite newer data after an upgrade.
@@ -250,8 +251,7 @@ class SyncQueueManager {
         item.refused = isRefused(error);
         item.nextTry = Date.now() + Math.min(RETRY_MS * 2 ** (item.retryCount - 1), MAX_RETRY_MS);
         await this.saveState(item);
-        // A change of many records that keeps failing must not hold up all others.
-        if (!item.refused && !(isWide(item) && item.retryCount >= TELL_AFTER)) waiting.push(item);
+        if (!item.refused) holdUpLater();
         debugLogger.warn(`${item.refused ? 'Refused' : `Try ${item.retryCount} failed`}: ${item.operationType} ${item.entityType}:`, error);
       } finally {
         this.sending = null;

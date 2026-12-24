@@ -27,104 +27,149 @@ export const recordType = (entityType: string): string => SINGULAR[entityType] ?
 export const moduleOf = (entityType: string): string =>
   Object.keys(SINGULAR).find(plural => SINGULAR[plural] === entityType) ?? (entityType === 'todo' ? 'todos' : entityType);
 
-/** Create, change and delete one record. The server stores a repeated creation of these types once. */
-const records = (provider: { create: Send; update: (id: string, payload: any) => Promise<unknown>; delete: (id: string) => Promise<unknown> }): Record<string, Send> => ({
-  create: payload => provider.create(payload),
-  update: ({ id, payload }) => provider.update(id, payload),
-  delete: ({ id }) => provider.delete(id),
-});
+/**
+ * A change can wait for a long time, and another one of the same record can have reached the cloud meanwhile. So what
+ * is sent is the record as it is now on this device, not as it was.
+ */
+async function stored(table: string, ids: string[]): Promise<any[]> {
+  const account = currentAccount();
+  const database = getCurrentDatabase();
+  const rows = await database.table(table).bulkGet(ids);
+  if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+  return rows;
+}
+const notThere = () => new APIError('The record does not exist any more', 404, 404, null, false);
 
-/** The server answers a change of these with a server error when it has no such record, which would be tried for ever. */
-const lookedUp = (
-  provider: Parameters<typeof records>[0],
-  isInCloud: (id: string) => Promise<unknown>
+/** The present values of the changed fields. */
+const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {}).map(([field, old]) =>
+  // Null: the field was cleared after this change.
+  [field, row[field] ?? (old == null ? old : null)]));
+
+/** Create, change and delete one record. The server stores a repeated creation of these types once. */
+const records = (
+  table: string,
+  provider: { create: Send; update: (id: string, payload: any) => Promise<unknown>; delete: (id: string) => Promise<unknown> },
+  /** The server answers a change of some types with a server error when it has no such record, which would be tried for ever. */
+  isInCloud?: (id: string) => Promise<unknown>
 ): Record<string, Send> => {
-  const send = records(provider);
-  const ifThere = (operation: Send): Send => async payload => {
-    if (!(await isInCloud(payload.id))) throw new APIError('Not in the cloud', 404, 404, null, false);
-    return operation(payload);
+  const lookUp = async (id: string) => { if (isInCloud && !(await isInCloud(id))) throw notThere(); };
+  return {
+    create: async payload => {
+      const [row] = await stored(table, [payload.id]);
+      if (row) await provider.create(row);
+    },
+    update: async ({ id, payload }) => {
+      await lookUp(id);
+      const [row] = await stored(table, [id]);
+      // Its deletion is sent by itself.
+      if (!row) throw notThere();
+      return provider.update(id, latest(payload, row));
+    },
+    delete: async ({ id }) => {
+      await lookUp(id);
+      return provider.delete(id);
+    },
   };
-  return { ...send, update: ifThere(send.update), delete: ifThere(send.delete) };
+};
+/** Records that were deleted meanwhile are left out. One without an ID cannot be found again. */
+const bulk = (table: string, field: string, send: (records: any[]) => Promise<unknown>): Send => async payload => {
+  const saved: any[] = payload[field];
+  const ids = saved.filter(({ id }) => id).map(({ id }) => id);
+  const rows = (await stored(table, ids)).filter(Boolean).map(row => ({ ...row, isUpdate: true }));
+  const all = [...rows, ...saved.filter(({ id }) => !id)];
+  if (all.length) await send(all);
 };
 /** There is no route for one custom tag. */
 const customTagInCloud = async (id?: string) => (await cloud.customTags.list()).some(tag => tag.id === id);
 
-/** A new record is sent as it is now: the user can have corrected it since the server refused it. */
-const createLatest = (table: 'contacts' | 'knowledgeEntries' | 'messages' | 'timeBasedReplies' | 'aiAnalysisReports' | 'aiPrompts', create: Send): Send =>
-  async payload => {
-    const account = currentAccount();
-    const database = getCurrentDatabase();
-    const record = await database.table(table).get(payload.id);
-    if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
-    return create(record ?? payload);
-  };
-
 /** Read at the first use: the providers import each other. */
 let operations: Record<string, Partial<Record<string, Send>>> | undefined;
-const allOperations = (): Record<string, Record<string, Send>> => ({
-  contact: {
-    ...records(cloud.contacts as any), create: createLatest('contacts', record => cloud.contacts.create(record)),
-    update: ({ id, payload, contactInfo }) => cloud.contacts.update(id, payload, contactInfo),
-    sync: ({ contacts, options }) => cloud.contacts.syncWhatsAppContacts(contacts, options),
-  },
-  knowledge: { ...records(cloud.knowledge as any), create: createLatest('knowledgeEntries', record => cloud.knowledge.create(record)), bulkUpsert: ({ entries }) => cloud.knowledge.bulkUpsert(entries) },
-  message: { ...records(cloud.messages as any), create: createLatest('messages', record => cloud.messages.create(record)), bulkUpsert: ({ messages }) => cloud.messages.bulkUpsert(messages) },
-  // Created and changed to-dos are not queued, the sync finds them.
-  todo: { delete: ({ id, user }) => todoSyncManager.sendDeletion(id, user) },
-  campaign: {
-    ...records(cloud.campaigns as any),
-    create: ({ id }) => cloud.campaigns.createOnce(id),
-    start: ({ id }) => cloud.campaigns.start(id),
-    pause: ({ id }) => cloud.campaigns.pause(id),
-    resume: ({ id }) => cloud.campaigns.resume(id),
-    cancel: ({ id }) => cloud.campaigns.cancel(id),
-    bulkUpsert: ({ campaigns }) => cloud.campaigns.bulkUpsert(campaigns),
-  },
-  setting: {
-    set: ({ key, value }) => cloud.settings.set(key, value),
-    delete: ({ key }) => cloud.settings.delete(key),
-    bulkUpsert: ({ settings }) => cloud.settings.bulkUpsert(settings),
-  },
-  timeBasedReply: { ...records(cloud.timeBasedReplies as any), create: createLatest('timeBasedReplies', record => cloud.timeBasedReplies.create(record)), bulkUpsert: ({ replies }) => cloud.timeBasedReplies.bulkUpsert(replies) },
-  action: {
-    ...records(cloud.actions as any),
-    create: ({ id }) => cloud.actions.createOnce(id),
-    bulkUpsert: ({ actions }) => cloud.actions.bulkUpsert(actions),
-  },
-  customTag: {
-    ...lookedUp(cloud.customTags as any, customTagInCloud),
-    create: async ({ id }) => {
-      const missing = !(await customTagInCloud(id));
-      const tag = missing && await localDataProvider.customTags.get(id);
-      if (tag) await cloud.customTags.create(tag);
+const allOperations = (): Record<string, Record<string, Send>> => {
+  const media = records('media', cloud.media as any, id => cloud.media.get(id));
+  const mediaTags = records('mediaTags', cloud.mediaTags as any, id => cloud.mediaTags.get(id));
+  return {
+    contact: {
+      ...records('contacts', cloud.contacts as any),
+      update: async ({ id, payload, contactInfo }) => {
+        const [row] = await stored('contacts', [id]);
+        if (!row) throw notThere();
+        return cloud.contacts.update(id, latest(payload, row.customData ?? {}), contactInfo && row.contactInfo);
+      },
+      sync: async ({ contacts, options }) => {
+        const rows = (await stored('contacts', contacts.map(({ id }: any) => id))).filter(Boolean);
+        await cloud.contacts.syncWhatsAppContacts(rows.map(row => ({ ...row.contactInfo, id: row.id })), options);
+      },
     },
-    bulkUpsert: ({ tags }) => cloud.customTags.bulkUpsert(tags),
-  },
-  media: {
-    ...lookedUp(cloud.media as any, id => cloud.media.get(id)),
-    create: ({ id }) => cloud.media.createOnce(id),
-    incrementUsageCount: ({ id, usedCount, version }) => cloud.media.update(id, { usedCount, version }),
-    bulkUpsert: ({ media }) => cloud.media.bulkUpsert(media),
-  },
-  mediaTag: {
-    ...lookedUp(cloud.mediaTags as any, id => cloud.mediaTags.get(id)),
-    create: ({ id }) => cloud.mediaTags.createOnce(id),
-    incrementUsage: ({ id, usageCount, version }) => cloud.mediaTags.update(id, { usageCount, version }),
-    bulkUpsert: ({ tags }) => cloud.mediaTags.bulkUpsert(tags),
-  },
-  aiAnalysisReport: { ...records(cloud.aiAnalysisReports as any), create: createLatest('aiAnalysisReports', record => cloud.aiAnalysisReports.create(record)), bulkUpsert: ({ reports }) => cloud.aiAnalysisReports.bulkUpsert(reports) },
-  aiPrompt: { ...records(cloud.aiPrompts as any), create: createLatest('aiPrompts', record => cloud.aiPrompts.create(record)), bulkUpsert: ({ prompts }) => cloud.aiPrompts.bulkUpsert(prompts) },
-  callLog: {
-    bulkUpsert: ({ logs }) => cloud.callLogs.bulkUpsert(logs),
-    delete: ({ id }) => cloud.callLogs.delete(id),
-  },
-  plugin: {
-    ...records(cloud.plugins as any),
-    create: ({ id }) => cloud.plugins.createOnce(id),
-    toggle: ({ id, enabled }) => cloud.plugins.toggle(id, enabled),
-    bulkUpsert: ({ plugins }) => cloud.plugins.bulkUpsert(plugins),
-  },
-});
+    knowledge: { ...records('knowledgeEntries', cloud.knowledge as any), bulkUpsert: bulk('knowledgeEntries', 'entries', entries => cloud.knowledge.bulkUpsert(entries)) },
+    message: { ...records('messages', cloud.messages as any), bulkUpsert: bulk('messages', 'messages', messages => cloud.messages.bulkUpsert(messages)) },
+    // Created and changed to-dos are not queued, the sync finds them.
+    todo: { delete: ({ id, user }) => todoSyncManager.sendDeletion(id, user) },
+    campaign: {
+      ...records('campaigns', cloud.campaigns as any),
+      create: ({ id }) => cloud.campaigns.createOnce(id),
+      start: ({ id }) => cloud.campaigns.start(id),
+      pause: ({ id }) => cloud.campaigns.pause(id),
+      resume: ({ id }) => cloud.campaigns.resume(id),
+      cancel: ({ id }) => cloud.campaigns.cancel(id),
+      bulkUpsert: bulk('campaigns', 'campaigns', campaigns => cloud.campaigns.bulkUpsert(campaigns)),
+    },
+    setting: {
+      set: async ({ key }) => {
+        const [row] = await stored('settings', [key]);
+        if (!row) throw notThere();
+        return cloud.settings.set(key, row.value);
+      },
+      delete: ({ key }) => cloud.settings.delete(key),
+      bulkUpsert: async ({ settings }) => {
+        const rows = (await stored('settings', settings.map(({ key }: any) => key))).filter(Boolean);
+        if (rows.length) await cloud.settings.bulkUpsert(rows);
+      },
+    },
+    timeBasedReply: { ...records('timeBasedReplies', cloud.timeBasedReplies as any), bulkUpsert: bulk('timeBasedReplies', 'replies', replies => cloud.timeBasedReplies.bulkUpsert(replies)) },
+    action: {
+      ...records('actions', cloud.actions as any),
+      create: ({ id }) => cloud.actions.createOnce(id),
+      bulkUpsert: bulk('actions', 'actions', actions => cloud.actions.bulkUpsert(actions)),
+    },
+    customTag: {
+      ...records('customTags', cloud.customTags as any, customTagInCloud),
+      create: async ({ id }) => {
+        const missing = !(await customTagInCloud(id));
+        const tag = missing && await localDataProvider.customTags.get(id);
+        if (tag) await cloud.customTags.create(tag);
+      },
+      bulkUpsert: bulk('customTags', 'tags', tags => cloud.customTags.bulkUpsert(tags)),
+    },
+    media: {
+      ...media,
+      create: ({ id }) => cloud.media.createOnce(id),
+      incrementUsageCount: ({ id, ...counts }) => media.update({ id, payload: counts }),
+      bulkUpsert: bulk('media', 'media', media => cloud.media.bulkUpsert(media)),
+    },
+    mediaTag: {
+      ...mediaTags,
+      create: ({ id }) => cloud.mediaTags.createOnce(id),
+      incrementUsage: ({ id, ...counts }) => mediaTags.update({ id, payload: counts }),
+      bulkUpsert: bulk('mediaTags', 'tags', tags => cloud.mediaTags.bulkUpsert(tags)),
+    },
+    aiAnalysisReport: { ...records('aiAnalysisReports', cloud.aiAnalysisReports as any), bulkUpsert: bulk('aiAnalysisReports', 'reports', reports => cloud.aiAnalysisReports.bulkUpsert(reports)) },
+    aiPrompt: { ...records('aiPrompts', cloud.aiPrompts as any), bulkUpsert: bulk('aiPrompts', 'prompts', prompts => cloud.aiPrompts.bulkUpsert(prompts)) },
+    callLog: {
+      bulkUpsert: bulk('callLogs', 'logs', logs => cloud.callLogs.bulkUpsert(logs)),
+      delete: ({ id }) => cloud.callLogs.delete(id),
+    },
+    plugin: {
+      ...records('plugins', cloud.plugins as any),
+      create: ({ id }) => cloud.plugins.createOnce(id),
+      toggle: async ({ id }) => {
+        const [row] = await stored('plugins', [id]);
+        if (!row) throw notThere();
+        return cloud.plugins.toggle(id, row.enabled);
+      },
+      bulkUpsert: bulk('plugins', 'plugins', plugins => cloud.plugins.bulkUpsert(plugins)),
+    },
+  };
+};
 
 /** What sends a change that waited, also after a restart. Null for a change that is not known. */
 export function queuedOperation(change: { operationType: string; entityType: string; payload?: any }): (() => Promise<unknown>) | null {

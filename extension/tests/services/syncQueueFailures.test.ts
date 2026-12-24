@@ -49,6 +49,7 @@ beforeEach(async () => {
     }
     // These routes answer like this when the record is missing.
     if (/^\/user\/(custom-tags|media|media-tags)\/./.test(path) && !rows.has(id)) throw new APIError('Internal error', 500, 500, null, false)
+    if (method === 'PATCH' && !rows.has(id)) throw new APIError('Not found', 404, 404, null, false)
     if (method === 'DELETE') rows.delete(id)
     else if (body?.id ?? id) rows.set(body?.id ?? id, { ...rows.get(body?.id ?? id), ...body })
     const sent = body === undefined ? undefined : JSON.parse(JSON.stringify(body))
@@ -82,6 +83,12 @@ const change: Record<string, any> = {
 }
 const provider = (type: string) => (data as any)[type]
 const create = (type: string, id = 'x1') => provider(type).create({ id, ...structuredClone(record[type]) })
+/** The bulk change of custom tags only stores tags that this device has already. */
+const importOne = async (type: string, id = 'x1') => {
+  const row = { id, ...structuredClone(record[type]) }
+  if (type === 'customTags') await db.customTags.put({ ...row })
+  return provider(type).bulkUpsert([row])
+}
 const update = (type: string, id = 'x1') => provider(type).update(id, change[type] ?? { name: 'Edited' })
 
 const writes: Array<[string, string, () => Promise<unknown>]> = Object.keys(record).flatMap(type => [
@@ -101,9 +108,9 @@ writes.push(
   ['mediaTags', 'upsert', () => data.mediaTags.upsert('x1', { ...record.mediaTags, name: 'Edited' })],
   ['settings', 'set', () => data.settings.set('theme', 'dark')],
   ['settings', 'delete', () => data.settings.delete('theme')],
-  ['callLogs', 'bulkUpsert', () => data.callLogs.bulkUpsert([{ id: 'x1', peerJid: 'c1', callType: 'voice', timestamp: 1, updatedAt: new Date() }] as any)],
+  ['callLogs', 'bulkUpsert', () => data.callLogs.bulkUpsert([{ id: 'x1', peerJid: 'c1', callType: 'voice', timestamp: new Date(1000), updatedAt: new Date() }] as any)],
   ...['knowledge', 'messages', 'campaigns', 'timeBasedReplies', 'actions', 'customTags', 'aiAnalysisReports', 'aiPrompts', 'plugins']
-    .map(type => [type, 'bulkUpsert', () => provider(type).bulkUpsert([{ id: 'x1', ...structuredClone(record[type]) }])] as [string, string, () => Promise<unknown>]),
+    .map(type => [type, 'bulkUpsert', () => importOne(type)] as [string, string, () => Promise<unknown>]),
   ['settings', 'bulkUpsert', () => data.settings.bulkUpsert([{ key: 'theme', value: 'dark' }])],
 )
 const isNew = (operation: string) => ['create', 'bulkUpsert', 'upsert of a new tag'].includes(operation)
@@ -271,6 +278,114 @@ describe('the order of changes of one record', () => {
     for (let i = 0; i < 4; i++) await syncQueue.processQueue()
     expect(rows.has('x1')).toBe(false)
     expect((await db.syncQueue.toArray()).map(item => item.operationType)).toEqual(['bulkUpsert'])
+  })
+})
+
+describe('a change of many records that arrives late', () => {
+  const bulkTypes = ['knowledge', 'messages', 'campaigns', 'timeBasedReplies', 'actions', 'customTags', 'plugins']
+  /** Only these requests fail. */
+  const failing = (kind: keyof typeof fail, matches: (path: string, options: any) => boolean) => {
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    request.mockImplementation((async (path: string, options: any = {}) => {
+      if ((options.method ?? 'GET') !== 'GET' && matches(path, options)) fail[kind]()
+      return answer(path, options)
+    }) as any)
+    return () => { request.mockImplementation(answer) }
+  }
+  /** The plugin route takes the records in a list. */
+  const newest = (id: string) => {
+    const seen = written.flatMap(({ request, body }) => body?.plugins ?? (request.startsWith('DELETE') && request.endsWith(`/${id}`) ? [{ id, deleted: true }] : [{ id: decodeURIComponent(request.split('/')[3] ?? ''), ...body }]))
+    return seen.filter(row => row.id === id).at(-1)
+  }
+
+  it.each(bulkTypes)('A: does not replace a later edit, behind an edit of %s that keeps failing', async type => {
+    await create(type)
+    const restore = failing('server error', path => path.endsWith('/x1'))
+    await update(type)
+    await importOne(type, 'x2')
+    await update(type, 'x2')
+    for (let i = 0; i < 5; i++) await syncQueue.processQueue(i % 2 === 0)
+    restore()
+    await syncQueue.processQueue()
+    expect(JSON.stringify(newest('x2'))).toContain('Edited')
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each(bulkTypes)('B: does not bring back a deleted record, behind an edit of %s that keeps failing', async type => {
+    await create(type)
+    const restore = failing('server error', path => path.endsWith('/x1'))
+    await update(type)
+    await importOne(type, 'x2')
+    await provider(type).delete('x2')
+    for (let i = 0; i < 5; i++) await syncQueue.processQueue(i % 2 === 0)
+    restore()
+    await syncQueue.processQueue()
+    expect(newest('x2') ?? { deleted: true }).toMatchObject({ deleted: true })
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each(bulkTypes.flatMap(type => [[type, 'edit'], [type, 'deletion']]))('C: keeps an %s %s that went past it after three failures', async (type, what) => {
+    await create(type)
+    await create(type, 'x2')
+    failure = fail['server error']
+    await importOne(type, 'x2')
+    for (let i = 0; i < 4; i++) await syncQueue.processQueue()
+    if (what === 'edit') await update(type, 'x2')
+    else await provider(type).delete('x2')
+    await settle()
+    failure = null
+    await syncQueue.processQueue()
+    await syncQueue.processQueue()
+    if (what === 'edit') expect(JSON.stringify(newest('x2'))).toContain('Edited')
+    else expect(newest('x2')).toMatchObject({ deleted: true })
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each(bulkTypes)('D: does not replace a later edit of %s when it was refused and is sent again', async type => {
+    failure = fail.refusal
+    await importOne(type, 'x2')
+    failure = null
+    await update(type, 'x2')
+    await settle()
+    await syncQueue.retryRefused()
+    expect(JSON.stringify(newest('x2'))).toContain('Edited')
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it.each(bulkTypes)('D: is not replaced by a refused edit of %s that is sent again', async type => {
+    await create(type, 'x2')
+    failure = fail.refusal
+    await update(type, 'x2')
+    failure = null
+    await provider(type).bulkUpsert([{ id: 'x2', ...structuredClone(record[type]), ...(change[type] ? Object.fromEntries(Object.keys(change[type]).map(key => [key, 'Imported'])) : { name: 'Imported' }), version: 99 }])
+    await settle()
+    await syncQueue.retryRefused()
+    expect(JSON.stringify(newest('x2'))).toContain('Imported')
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it('leaves out contacts and call logs that were deleted meanwhile', async () => {
+    failure = fail.network
+    await data.contacts.syncWhatsAppContacts([{ id: 'c1', name: 'One' }, { id: 'c2', name: 'Two' }])
+    await data.callLogs.bulkUpsert([{ id: 'l1', peerJid: 'c1', timestamp: 1 }, { id: 'l2', peerJid: 'c1', timestamp: 1 }] as any)
+    await vi.waitFor(async () => expect(await db.syncQueue.count()).toBe(2))
+    await db.contacts.delete('c1')
+    await db.callLogs.delete('l1')
+    failure = null
+    await restart()
+    expect(written.map(({ body }) => (body.contacts ?? body.logs).map((row: any) => row.id))).toEqual([['c2'], ['l2']])
+  })
+
+  it('that failed three times does not delay others until its next try', async () => {
+    await create('messages')
+    const restore = failing('server error', (_path, options) => options.method === 'POST' || _path.endsWith('/x2'))
+    await importOne('messages', 'x2')
+    for (let i = 0; i < 4; i++) await syncQueue.processQueue()
+    await update('messages')
+    await settle()
+    expect(rows.get('x1').content).toBe('Edited')
+    restore()
   })
 })
 
