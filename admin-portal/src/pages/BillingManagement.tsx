@@ -30,16 +30,13 @@ import {
   seatChange,
   seatsToBuy,
   statusBadge,
+  storageSize,
+  storageUsage,
   type BillingText,
   type PlanCatalogEntry,
 } from '../config/billingPlans';
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
-
-const storageUsedOf = ({ storageUsedMb, storageUsedBytes }: SubscriptionSnapshot) => {
-  if (typeof storageUsedMb === 'number') return storageUsedMb;
-  return typeof storageUsedBytes === 'number' ? storageUsedBytes / (1024 * 1024) : null;
-};
 
 interface BillingManagementProps {
   // Called with each plan read here, so the menu follows an upgrade.
@@ -162,15 +159,11 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const price = (amount: number, per: BillingInterval) =>
     t(per === 'year' ? 'billing.price.year' : 'billing.price.month', { price: `$${format.number(amount)}` });
-  const storage = (mb: number) => (mb >= 1024
-    ? `${format.number(Math.round((mb / 1024) * 10) / 10)} GB`
-    : `${format.number(Math.round(mb))} MB`);
 
   const factText = ({ id, date, days }: BillingText) => t(id, { days: days ?? 0, date: date ? format.date(date) : '' });
 
   const renderSubscription = (current: SubscriptionSnapshot) => {
     const badge = statusBadge(current.status);
-    const storageUsed = storageUsedOf(current);
     const usage = [
       {
         key: 'seats',
@@ -189,9 +182,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
       {
         key: 'storage',
         label: t('billing.storage'),
-        text: storageUsed === null ? storage(current.storageLimitMb) : `${storage(storageUsed)} / ${storage(current.storageLimitMb)}`,
-        percent: percent(storageUsed ?? 0, current.storageLimitMb),
-        full: storageUsed !== null && current.storageLimitMb > 0 && storageUsed >= current.storageLimitMb,
+        ...storageUsage(current, format.number),
       },
     ];
     return (
@@ -316,7 +307,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
           <li>{t('billing.plan.seats', { count: plan.seats })}</li>
           {plan.code === 'business' && <li>{t('billing.plan.extraSeat', { price: price(EXTRA_SEAT_PRICE[interval], interval) })}</li>}
           <li>{t('billing.plan.credits', { count: format.number(plan.aiCreditsMonthly) })}</li>
-          <li>{t('billing.plan.storage', { size: storage(plan.storageMb) })}</li>
+          <li>{t('billing.plan.storage', { size: storageSize(plan.storageMb, format.number) })}</li>
           {plan.highlights.map(item => <li key={item}>{t(item)}</li>)}
         </ul>
         {renderPlanAction(plan)}

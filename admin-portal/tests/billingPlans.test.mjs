@@ -4,7 +4,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   businessPrice, canCheckout, findPlan, missingPayment, paidUntil, paymentNotice, planChange, planFacts, planPrice, refusalText, seatChange,
-  seatsToBuy, statusBadge,
+  seatsToBuy, statusBadge, storageSize, storageUsage,
 } from '../src/config/billingPlans.ts';
 
 const messages = JSON.parse(readFileSync(new URL('../src/i18n/locales/en.json', import.meta.url), 'utf8'));
@@ -138,4 +138,21 @@ test('a refusal that asks for something first has its own text', () => {
 test('the end of the paid period is shown only while it lies ahead', () => {
   assert.equal(paidUntil({ currentPeriodEnd: '2027-01-01T00:00:00Z' }, now), '2027-01-01T00:00:00Z');
   for (const currentPeriodEnd of ['2026-12-01T00:00:00Z', null, undefined, '']) assert.equal(paidUntil({ currentPeriodEnd }, now), null);
+});
+
+test('the storage in use is shown against the limit', () => {
+  const mb = 1024 * 1024;
+  const usage = (storageUsedBytes, storageLimitMb = 2048) => storageUsage({ storageUsedBytes, storageLimitMb }, String);
+  assert.deepEqual(usage(0), { text: '0 MB / 2 GB', percent: 0, full: false });
+  assert.deepEqual(usage(200 * 1024), { text: '< 1 MB / 2 GB', percent: 0, full: false });
+  assert.deepEqual(usage(512 * mb), { text: '512 MB / 2 GB', percent: 25, full: false });
+  assert.deepEqual(usage(2007 * mb), { text: '1.9 GB / 2 GB', percent: 97, full: false });
+  assert.deepEqual(usage(2048 * mb - 1), { text: '1.9 GB / 2 GB', percent: 99, full: false });
+  assert.deepEqual(usage(100 * mb - 1, 100), { text: '99 MB / 100 MB', percent: 99, full: false });
+  assert.deepEqual(usage(2048 * mb), { text: '2 GB / 2 GB', percent: 100, full: true });
+  assert.deepEqual(usage(2048 * mb + 1), { text: '2.1 GB / 2 GB', percent: 100, full: true });
+  // The limit can get smaller, for example after a change of the plan.
+  assert.deepEqual(usage(3 * 1024 * mb), { text: '3 GB / 2 GB', percent: 100, full: true });
+  assert.deepEqual(usage(undefined), { text: '2 GB', percent: 0, full: false });
+  assert.equal(storageSize(1536, String), '1.5 GB');
 });

@@ -280,7 +280,6 @@
   "dashboard.usage": "Plan usage ({plan})",
   "dashboard.usage.seats": "WhatsApp seats",
   "dashboard.usage.ai": "AI credits this month",
-  "dashboard.usage.storage": "Cloud storage (MB)",
   "dashboard.health": "System status",
   "dashboard.panelFailed": "Could not load.",
   "dashboard.health.database": "Database",

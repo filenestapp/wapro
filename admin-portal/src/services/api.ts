@@ -73,7 +73,6 @@ export interface SubscriptionSnapshot {
   aiCreditsUsed: number;
   aiCreditsRemaining: number;
   storageLimitMb: number;
-  storageUsedMb?: number;
   storageUsedBytes?: number;
   periodKey: string;
   trialEndsAt?: string | null;
