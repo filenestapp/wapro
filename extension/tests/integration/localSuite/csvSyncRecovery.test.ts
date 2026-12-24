@@ -9,7 +9,7 @@ const fixture = vi.hoisted(() => ({
   db: null as WAProDatabase | null, send: vi.fn(), admit: vi.fn(),
 }))
 vi.mock('../../../src/services/whatsapp', () => ({ default: { request: fixture.send } }))
-vi.mock('../../../src/services/guestBulkGate', () => ({ admitGuestDispatch: fixture.admit }))
+vi.mock('../../../src/services/guestBulkGate', () => ({ admitBulkDispatch: fixture.admit }))
 vi.mock('../../../src/services/authService', () => ({ authService: {
   getSessionGeneration: () => 1, isAuthenticated: () => false,
   getState: () => ({ lastPermissions: { operations: { 'bulk-message:send': true } } }),

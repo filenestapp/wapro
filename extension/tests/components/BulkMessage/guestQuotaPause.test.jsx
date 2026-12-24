@@ -39,7 +39,7 @@ it.each([['en', en], ['es', es], ['pt', pt], ['zh', zh]])(
     window.addEventListener('billing:open-auth', prompt);
     try {
       render(<GuestQuotaPause campaign={campaign(11)} t={translate(strings)} />);
-      expect(screen.getByRole('status')).toHaveTextContent(translate(strings)('guestBulkPausedRecipients', { count: 11, limit: 10 }));
+      expect(screen.getByRole('status')).toHaveTextContent(translate(strings)('guestBulkPausedRecipients', { count: 11, limit: 10, freeLimit: 20 }));
       expect(screen.getByRole('status').textContent).toMatch(/11.*10/);
       fireEvent.click(screen.getByRole('button'));
       expect(prompt.mock.calls[0][0].detail).toMatchObject({
@@ -76,8 +76,27 @@ it('refreshes on same-panel admission and sign-in, and honors a same-day charge'
   expect(screen.getByRole('button')).toBeInTheDocument();
   act(() => {
     vi.mocked(authService.isAuthenticated).mockReturnValue(true);
+    vi.spyOn(authService, 'getState').mockReturnValue({ userAuth: { tenant: { id: 7 } } });
+    localStorage.setItem('wapro-subscription-snapshot', JSON.stringify({ tenantId: 7, features: { bulk_campaigns: true } }));
     window.dispatchEvent(new Event('auth:session-changed'));
   });
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent(en.guestBulkPausedResume);
+});
+
+it.each([['en', en], ['es', es], ['pt', pt], ['zh', zh]])('offers the plans to a signed-in Free workspace in %s', (_, strings) => {
+  vi.mocked(authService.isAuthenticated).mockReturnValue(true);
+  const plans = vi.fn();
+  window.addEventListener('billing:open-upgrade', plans);
+  try {
+    const { rerender } = render(<GuestQuotaPause campaign={campaign(20)} t={translate(strings)} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    rerender(<GuestQuotaPause campaign={campaign(21)} t={translate(strings)} />);
+    expect(screen.getByRole('status').textContent).toMatch(/21.*20/);
+    fireEvent.click(screen.getByRole('button', { name: strings.accessCompare }));
+    expect(plans.mock.calls[0][0].detail).toMatchObject({ noticeKey: 'freeBulkLimitRecipients', noticeParams: { count: 21, limit: 20 } });
+    for (const key of ['freeBulkLimitRecipients', 'freeBulkLimitDaily', 'freeBulkPausedDaily']) expect(strings[key]).toContain('{limit}');
+  } finally {
+    window.removeEventListener('billing:open-upgrade', plans);
+  }
 });

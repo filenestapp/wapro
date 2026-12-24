@@ -6,7 +6,7 @@ import { TranslationProvider } from '../../../src/hooks/useTranslation'
 import { useCsvOperations } from '../../../src/pages/BulkMessage/hooks/useCsvOperations'
 import CsvModals from '../../../src/pages/BulkMessage/components/CsvModals'
 import AuthModal from '../../../src/components/billing/AuthModal'
-import { admitGuestDispatch } from '../../../src/services/guestBulkGate'
+import { admitBulkDispatch } from '../../../src/services/guestBulkGate'
 import { authService } from '../../../src/services/authService'
 import whatsappService from '../../../src/services/whatsapp'
 import { campaignService } from '../../../src/services/campaignService'
@@ -25,7 +25,7 @@ it.each(['Escape', 'seat refusal'])('returns to the same CSV preview after %s cl
     return <>
       <input type="file" aria-label="Import" onChange={csv.handleCsvUpload} />
       <CsvModals {...csv} onCancel={csv.cancelCsvSend}
-        onConfirm={() => csv.confirmCsvSend(recipientCount => admitGuestDispatch({ isAuthenticated: false, recipientCount }))} />
+        onConfirm={() => csv.confirmCsvSend(recipientCount => admitBulkDispatch({ tier: 'guest', recipientCount }))} />
       <AuthModal />
     </>
   }

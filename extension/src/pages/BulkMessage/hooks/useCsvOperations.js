@@ -359,6 +359,8 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
     }
     const admission = typeof admit === 'function' ? admit(csvData.length) : { allowed: true, charged: false };
     if (!admission.allowed) {
+      // The plans open on top of the review, which stays as it is.
+      if (admission.reason === 'upgrade') return;
       setShowCsvConfirm(false);
       // Refused by the guest limit: come back here after sign-in. Not for a missing permission.
       csvWaitingForSignInRef.current = admission.reason !== 'permission';

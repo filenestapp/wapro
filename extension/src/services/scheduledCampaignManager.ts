@@ -8,7 +8,8 @@ import { getCurrentDatabase } from '../utils/database';
 import { getDataProvider, localDataProvider, hybridDataProvider } from './dataProvider';
 import { cannotResumeCsv, CSV_RECOVERY_BLOCKED } from './csvCampaignRecovery';
 import { captureBulkSession } from "./bulkDispatchSession";
-import { GUEST_LIMIT_REASON, admitGuestDispatch } from "./guestBulkGate";
+import { GUEST_LIMIT_REASON, admitBulkDispatch } from "./guestBulkGate";
+import { currentBulkTier } from "./bulkTier";
 import { GUEST_BULK_CAMPAIGN_PAUSED } from "./guestBulkLimit";
 
 // Campaigns being taken in this panel, shared by every manager instance, so two managers never
@@ -101,7 +102,7 @@ class ScheduledCampaignManager {
             // Re-read: another panel or an earlier pass may have started or changed it.
             const campaign = await campaignService.get(id).catch(() => null);
             if (!session.current() || !campaign || campaign.status !== 'scheduled') return;
-            // The account (or guest allowance) must allow bulk sends; otherwise it stays scheduled.
+            // The account (or its allowance) must allow bulk sends; otherwise it stays scheduled.
             if (authService.getState().lastPermissions?.operations?.['bulk-message:send'] !== true) return;
             let recover: ReturnType<typeof localClaimRecovery>;
             try {
@@ -121,10 +122,10 @@ class ScheduledCampaignManager {
                 if (!session.current() || latest?.status !== 'scheduled' || latest.version !== campaign.version) return;
                 debugLogger.log(`Processing scheduled campaign ${campaign.name} with ${campaign.contactIds?.length || 0} contacts`);
 
-                // Option A: a guest campaign is charged to the guest allowance when it runs. Over
-                // the limit it waits (paused) until the user signs in or tomorrow's allowance.
-                const admission = admitGuestDispatch({
-                    isAuthenticated: authService.isAuthenticated(),
+                // Without an account or on Free, a campaign is charged to the allowance when it
+                // runs. Over the limit it waits (paused) for a sign-in, an upgrade or tomorrow.
+                const admission = admitBulkDispatch({
+                    tier: currentBulkTier(),
                     recipientCount: campaign.contactIds?.length || 0,
                     chargedOn: campaign.guestChargedOn,
                     // Runs in the background: the campaign card shows the reason instead.

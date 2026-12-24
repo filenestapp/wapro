@@ -23,6 +23,7 @@ vi.mock('../../src/services/sendCampaignMessage', () => ({
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager';
 import { authService } from '../../src/services/authService';
 import { GUEST_LIMIT_REASON } from '../../src/services/guestBulkGate';
+import { cacheSubscriptionSnapshot, getCachedSubscriptionSnapshot } from '../../src/services/billingService';
 import { GUEST_BULK_CAMPAIGN_PAUSED, guestBulkLimit } from '../../src/services/guestBulkLimit';
 
 const due = (id: string, contacts: number) => ({
@@ -95,11 +96,63 @@ describe('scheduled campaigns and the guest limit', () => {
     }
   });
 
-  it('without bulk-message:send (e.g. a Free account) a due campaign stays scheduled', async () => {
+  it('without bulk-message:send (e.g. a role without it) a due campaign stays scheduled', async () => {
     vi.spyOn(authService, 'getState').mockReturnValue({ lastPermissions: { operations: {} } } as any);
-    store.campaigns.set('free', due('free', 1));
+    store.campaigns.set('role', due('role', 1));
     await new ScheduledCampaignManager(60000).checkScheduledCampaigns();
     expect(store.sends).toEqual([]);
-    expect(store.campaigns.get('free').status).toBe('scheduled');
+    expect(store.campaigns.get('role').status).toBe('scheduled');
+  });
+
+  it.each([
+    ['a Free workspace waits above 20 recipients', 7, false, 21, 'paused'],
+    ['a Free workspace sends to 20 recipients', 7, false, 20, 'sent'],
+    ['a plan with bulk campaigns has no limit', 7, true, 500, 'sent'],
+    ['the plan of another workspace does not count', 8, true, 21, 'paused'],
+  ])('%s', async (_, snapshotTenant, bulkCampaigns, contacts, outcome) => {
+    vi.mocked(authService.isAuthenticated).mockReturnValue(true);
+    vi.mocked(authService.getState).mockReturnValue({
+      lastPermissions: { operations: { 'bulk-message:send': true } }, userAuth: { tenant: { id: 7 } },
+    } as any);
+    localStorage.setItem('wapro-subscription-snapshot', JSON.stringify({ tenantId: snapshotTenant, features: { bulk_campaigns: bulkCampaigns } }));
+    store.campaigns.set('c', due('c', contacts));
+    await new ScheduledCampaignManager(60000).checkScheduledCampaigns();
+    expect(store.sends).toEqual(outcome === 'sent' ? ['c'] : []);
+    if (outcome === 'paused') expect(store.campaigns.get('c').failureReason).toBe(GUEST_LIMIT_REASON);
+    expect(opened).toBe(0);
+  });
+
+  it('a paid plan that the full storage could not keep still has no limit', async () => {
+    vi.mocked(authService.isAuthenticated).mockReturnValue(true);
+    vi.mocked(authService.getState).mockReturnValue({
+      lastPermissions: { operations: { 'bulk-message:send': true } }, userAuth: { tenant: { id: 7 } },
+    } as any);
+    const session = (id: number) => localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id }, tenant: { id: 7 } }));
+    session(1);
+    vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('quota'); });
+    cacheSubscriptionSnapshot({ tenantId: 7, features: { bulk_campaigns: true } } as any);
+    store.campaigns.set('c', due('c', 500));
+    await new ScheduledCampaignManager(60000).checkScheduledCampaigns();
+    expect(store.sends).toEqual(['c']);
+
+    session(2);
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
+    session(1);
+    expect(getCachedSubscriptionSnapshot()).not.toBeNull();
+    // The storage refused the session too.
+    localStorage.removeItem('wapro-auth-session');
+    expect(getCachedSubscriptionSnapshot()).not.toBeNull();
+    cacheSubscriptionSnapshot(null);
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
+  });
+
+  it('keeps the unsaved plan when only a later try saves the session', () => {
+    vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('quota'); });
+    cacheSubscriptionSnapshot({ tenantId: 7, features: { bulk_campaigns: true } } as any);
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 1 }, tenant: { id: 7 } }));
+    expect(getCachedSubscriptionSnapshot()).not.toBeNull();
+    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 1 }, tenant: { id: 8 } }));
+    expect(getCachedSubscriptionSnapshot()).toBeNull();
+    cacheSubscriptionSnapshot(null);
   });
 });

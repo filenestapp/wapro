@@ -17,7 +17,7 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
-import { guestBulkLimit, withGuestBulkAllowance } from './guestBulkLimit';
+import { withGuestBulkAllowance } from './guestBulkLimit';
 
 const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
 const REFRESH_TOKEN_KEY = 'wapro-refresh-token';
@@ -270,8 +270,6 @@ export const authService = {
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
     const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
-    // Signed in: the guest BulkMessage allowance no longer applies (contract §4.1.2).
-    guestBulkLimit.reset();
     data.permissions = normalizedPerms;
 
     if (data.token) {

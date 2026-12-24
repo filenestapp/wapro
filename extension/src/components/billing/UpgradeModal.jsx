@@ -97,6 +97,16 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
     };
   }, []);
 
+  // Escape closes only this dialog (onCancel), not the window behind it.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const keepEscape = (event) => {
+      if (event.key === 'Escape') event.stopPropagation();
+    };
+    window.addEventListener('keydown', keepEscape, true);
+    return () => window.removeEventListener('keydown', keepEscape, true);
+  }, [isOpen]);
+
   useEffect(() => {
     if (!isOpen) return undefined;
     let active = true;
@@ -125,6 +135,12 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
 
   const getHeaderCopy = () => {
     const code = paywallDetail?.code;
+    if (paywallDetail?.noticeKey) {
+      return {
+        title: t('billingModalTitleUpgradeRequired'),
+        subtitle: t(paywallDetail.noticeKey, paywallDetail.noticeParams),
+      };
+    }
     if (code === 'SIGN_IN_REQUIRED') {
       return { title: t('billingTranslationAccess'), subtitle: t('authRequiredAi') };
     }
@@ -217,6 +233,10 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       onCancel={event => {
         event.preventDefault();
         if (!loadingPlan) setIsOpen(false);
+      }}
+      // The browser closes the dialog on a second Escape, also while a checkout is starting.
+      onClose={event => {
+        if (!event.currentTarget.open) setIsOpen(false);
       }}
       className={`m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm ${guidance || reason === 'business' ? 'max-w-md' : 'max-w-2xl'}`}
       role="dialog"
