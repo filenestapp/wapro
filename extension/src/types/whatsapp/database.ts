@@ -109,9 +109,8 @@ export interface DbActionSchedule {
 }
 
 export interface DbActionAction {
-  webhookUrl: string;
-  token: string;
-  method: string;
+  /** The integration action a flow runs, unless it sends a message or has a flow chart. */
+  actionId?: string;
   contextCount: number;
   autoExecute?: boolean;
   schedule?: DbActionSchedule;
@@ -229,25 +228,6 @@ export interface DbKnowledgeEntry {
   answerType?: 'text' | 'workflow';
   workflowId?: string;
   tags?: string[];
-  createdAt?: Date;
-  updatedAt?: Date;
-  version?: number;
-}
-
-export type CredentialType = 'basic' | 'bearer' | 'apiKey';
-export type ApiKeyLocation = 'header' | 'query';
-
-export interface DbCredential {
-  id?: string;
-  name: string;
-  type: CredentialType;
-  description?: string;
-  username?: string;
-  password?: string;
-  token?: string;
-  apiKeyName?: string;
-  apiKeyValue?: string;
-  apiKeyLocation?: ApiKeyLocation;
   createdAt?: Date;
   updatedAt?: Date;
   version?: number;
@@ -430,8 +410,8 @@ export interface DbPlugin {
   id: string;
   name: string;
   icon: string;
-  webhookUrl: string;
-  credentialId?: string;
+  actionId: string;
+  syncActionId?: string;
   scope: 'all' | 'individual' | 'group';
   position: 'right-of-name' | 'below-name';
   enabled: boolean;

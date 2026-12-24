@@ -36,8 +36,8 @@ const WorkflowDesigner = ({
   onSaveGraph,
   onCreateGraph,
   integrationsAllowed = false,
-  credentialsAllowed = false,
-  credentials,
+  actions,
+  actionsProblem,
   messageTemplates,
   availableLabels,
   availableCustomTags,
@@ -57,9 +57,9 @@ const WorkflowDesigner = ({
   const isCreatingWorkflow = selectedWorkflowId === NEW_WORKFLOW_ID;
   const selectedExistingWorkflow = editableWorkflows.find(workflow => String(workflow.id) === selectedWorkflowId) || editableWorkflows[0] || null;
   const selectedWorkflow = isCreatingWorkflow ? draftWorkflow : selectedExistingWorkflow;
-  // A saved flow whose web address steps, keys or tokens this plan and role cannot use stays as it is, read-only.
+  // A saved flow whose integration steps this plan and role cannot use stays as it is, read-only.
   const integrationLocked = !isCreatingWorkflow
-    && flowBlockedFor({ webhooks: integrationsAllowed, readCredentials: integrationsAllowed && credentialsAllowed }, selectedExistingWorkflow);
+    && flowBlockedFor({ integrations: integrationsAllowed }, selectedExistingWorkflow);
   const canSaveCurrentWorkflow = !integrationLocked && (isCreatingWorkflow ? canCreate : canUpdate);
   const nodeTypes = integrationsAllowed ? mobileNodeTypes : mobileNodeTypes.filter(type => type !== WORKFLOW_NODE_TYPES.WEBHOOK);
 
@@ -304,6 +304,7 @@ const WorkflowDesigner = ({
               setSelectedEdgeId={setSelectedEdgeId}
               readOnly={!canSaveCurrentWorkflow}
               nodeTypes={nodeTypes}
+              actions={actions}
               t={t}
               renderNodePropertyPopover={(node, style) => (
                 shouldShowNodePropertyPopover({ selectedNode: node, isDesktop: true }) && (
@@ -314,8 +315,8 @@ const WorkflowDesigner = ({
                     onChange={updateSelectedNode}
                     workflows={workflows}
                     currentWorkflowId={selectedWorkflow?.id}
-                    credentials={credentials}
-                    showCredentials={integrationsAllowed && credentialsAllowed}
+                    actions={actions}
+                    actionsProblem={actionsProblem}
                     messageTemplates={messageTemplates}
                     availableLabels={availableLabels}
                     availableCustomTags={availableCustomTags}
@@ -374,8 +375,8 @@ const WorkflowDesigner = ({
                 onChange={updateSelectedNode}
                 workflows={workflows}
                 currentWorkflowId={selectedWorkflow?.id}
-                credentials={credentials}
-                showCredentials={integrationsAllowed && credentialsAllowed}
+                actions={actions}
+                actionsProblem={actionsProblem}
                 messageTemplates={messageTemplates}
                 availableLabels={availableLabels}
                 availableCustomTags={availableCustomTags}
@@ -393,7 +394,7 @@ const WorkflowDesigner = ({
 const getDefaultNodeData = (type) => {
   switch (type) {
     case WORKFLOW_NODE_TYPES.WEBHOOK:
-      return { method: 'POST', contextCount: 5, webhookUrl: '' };
+      return { actionId: '', contextCount: 5 };
     case WORKFLOW_NODE_TYPES.MESSAGE:
       return { messageTemplateId: '', customMessage: '', contactFilters: null };
     case WORKFLOW_NODE_TYPES.DELAY:

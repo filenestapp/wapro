@@ -11,18 +11,17 @@ func TestCleanFlowConfig(t *testing.T) {
 	}
 	for _, c := range []struct{ name, config, want string }{
 		{"root and node, the rest as written",
-			`{"webhookUrl":"https://a.example/?a=1&b=<2>","token":"typed","contextCount":12345678901234567890, "note" : "\u00e9\/\u2028",` +
-				`"workflowGraph":{"nodes":[{"id":"start"},{"id":"call","data":{"token":"typed","label":"token"}},{"id":"x","data":{"token":""}}],"edges":[]}}`,
-			`{"webhookUrl":"https://a.example/?a=1&b=<2>","contextCount":12345678901234567890,"note":"\u00e9\/\u2028",` +
-				`"workflowGraph":{"nodes":[{"id":"start"},{"id":"call","data":{"label":"token"}},{"id":"x","data":{"token":""}}],"edges":[]}}`},
-		{"repeated, last one empty", `{"token":"typed","a":1,"token":""}`, `{"a":1}`},
-		{"repeated, first one empty", `{"token":"","a":1,"token":"typed"}`, `{"a":1}`},
+			`{"actionId":"act_1","webhookUrl":"https://a.example/?a=1&b=<2>","token":"typed","contextCount":12345678901234567890, "note" : "\u00e9\/\u2028",` +
+				`"workflowGraph":{"nodes":[{"id":"start"},{"id":"call","data":{"actionId":"act_2","method":"POST","label":"token"}},{"id":"x","data":{"token":""}}],"edges":[]}}`,
+			`{"actionId":"act_1","contextCount":12345678901234567890,"note":"\u00e9\/\u2028",` +
+				`"workflowGraph":{"nodes":[{"id":"start"},{"id":"call","data":{"actionId":"act_2","label":"token"}},{"id":"x","data":{}}],"edges":[]}}`},
+		{"every replaced field", `{"webhookUrl":"u","method":"GET","credentialId":"c","token":"t","manualToken":"m","actionId":"a"}`, `{"actionId":"a"}`},
+		{"repeated", `{"token":"typed","a":1,"token":""}`, `{"a":1}`},
 		{"repeated in a node", inNode(`{"token":"typed","a":1,"token":null}`), inNode(`{"a":1}`)},
 		{"repeated parents", `{"workflowGraph":{"nodes":[{"data":{"token":"typed"}}]},"workflowGraph":{}}`,
 			`{"workflowGraph":{"nodes":[{"data":{}}]},"workflowGraph":{}}`},
 		{"escaped name", `{"\u0074oken":"typed","\u0061":1}`, `{"\u0061":1}`},
-		{"form field", `{"manualToken":"typed","token":""}`, `{"token":""}`},
-		{"other types", `{"token":1,"a":1}`, `{"a":1}`},
+		{"empty and other types", `{"token":1,"webhookUrl":null,"method":"","a":1}`, `{"a":1}`},
 	} {
 		got, changed := CleanFlowConfig(c.config)
 		if !changed || got != c.want || !json.Valid([]byte(got)) {
@@ -34,7 +33,7 @@ func TestCleanFlowConfig(t *testing.T) {
 	}
 
 	for _, other := range []string{"", "reply", "null", "[1]", `{"a": 1}`, `{broken`, `{"token":"x"} {"b":1}`, `{"token":"x"}}`, `{"token":"x"}]`,
-		`{"token":null}`, `{"token":false}`, `{"token":0}`, `{"token":-0.0}`, `{"token":""}`, `{"Token":"kept"}`,
+		`{"Token":"kept"}`,
 		`{"workflowGraph":{"nodes":[null,1,{"data":null},{"data":[{"token":"kept"}]}]}}`, `{"workflowGraph":[],"nodes":{}}`,
 		`{"contactFilters":{"token":"kept"}}`} {
 		if got, changed := CleanFlowConfig(other); changed || got != other {

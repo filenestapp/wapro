@@ -1,5 +1,7 @@
 import React from 'react';
 import { CheckCircle2, Clock, GitBranch, Globe, MessageSquare, Settings2 } from 'lucide-react';
+import ActionSelect from '../../../../components/integrations/ActionSelect';
+import { sendsMessages } from '../../../../components/integrations/actionInputs';
 import { getWorkflowNodeLabel, WORKFLOW_NODE_TYPES } from '../../utils/workflowGraph';
 
 const WorkflowNodeProperties = ({
@@ -7,10 +9,10 @@ const WorkflowNodeProperties = ({
   onChange,
   workflows = [],
   currentWorkflowId,
-  credentials = [],
+  actions = null,
+  actionsProblem = '',
   messageTemplates = [],
   readOnly = false,
-  showCredentials = false,
   t,
 }) => {
   if (!node) {
@@ -73,11 +75,11 @@ const WorkflowNodeProperties = ({
         </Field>
 
         {node.type === WORKFLOW_NODE_TYPES.WEBHOOK && (
-          <WebhookFields
+          <IntegrationFields
             node={node}
             updateData={updateData}
-            credentials={credentials}
-            showCredentials={showCredentials}
+            actions={actions}
+            actionsProblem={actionsProblem}
             readOnly={readOnly}
             t={t}
           />
@@ -126,66 +128,27 @@ const Field = ({ label, children, help }) => (
   </label>
 );
 
-const WebhookFields = ({ node, updateData, credentials, showCredentials, readOnly, t }) => (
+const IntegrationFields = ({ node, updateData, actions, actionsProblem, readOnly, t }) => (
   <>
-    <Field label={t('webhookUrl') || 'Webhook URL'}>
-      <input
-        type="url"
-        value={node.data?.webhookUrl || ''}
-        onChange={(event) => updateData({ webhookUrl: event.target.value })}
+    <Field label={t('fpAction')}>
+      <ActionSelect
+        value={node.data?.actionId}
+        onChange={(actionId) => updateData({ actionId })}
+        actions={actions}
+        problem={actionsProblem}
         disabled={readOnly}
-        placeholder="https://example.com/webhook"
         className="workflow-designer-input"
+        t={t}
       />
     </Field>
-    <div className="grid grid-cols-2 gap-3">
-      <Field label={t('httpMethod') || 'Method'}>
-        <select
-          value={node.data?.method || 'POST'}
-          onChange={(event) => updateData({ method: event.target.value })}
-          disabled={readOnly}
-          className="workflow-designer-input"
-        >
-          <option value="GET">GET</option>
-          <option value="POST">POST</option>
-          <option value="PUT">PUT</option>
-          <option value="PATCH">PATCH</option>
-          <option value="DELETE">DELETE</option>
-        </select>
-      </Field>
-      <Field label={t('contextCount') || 'Context'}>
+    {sendsMessages(actions?.find((action) => action.id === node.data?.actionId)) && (
+      <Field label={t('fpContext')}>
         <input
           type="number"
           min="0"
-          max="50"
+          max="100"
           value={node.data?.contextCount || 0}
           onChange={(event) => updateData({ contextCount: parseInt(event.target.value, 10) || 0 })}
-          disabled={readOnly}
-          className="workflow-designer-input"
-        />
-      </Field>
-    </div>
-    {showCredentials && (
-      <Field label={t('credential') || 'Credential'}>
-        <select
-          value={node.data?.credentialId || ''}
-          onChange={(event) => updateData({ credentialId: event.target.value, token: event.target.value ? '' : node.data?.token || '' })}
-          disabled={readOnly}
-          className="workflow-designer-input"
-        >
-          <option value="">{t('selectCredential') || 'No credential'}</option>
-          {credentials.map(credential => (
-            <option key={credential.id} value={credential.id}>{credential.name}</option>
-          ))}
-        </select>
-      </Field>
-    )}
-    {showCredentials && !node.data?.credentialId && (
-      <Field label={`${t('token') || 'Token'} (${t('optional') || 'optional'})`}>
-        <input
-          type="password"
-          value={node.data?.token || ''}
-          onChange={(event) => updateData({ token: event.target.value })}
           disabled={readOnly}
           className="workflow-designer-input"
         />

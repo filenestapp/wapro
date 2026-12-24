@@ -1,6 +1,5 @@
 import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin, RequestOptions } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
-import { withoutFlowTokens } from '../../utils/actionSecrets';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { dbUtils, getCurrentDatabase } from '../../utils/database';
@@ -1267,7 +1266,7 @@ class RemoteActionProvider implements ActionDataProvider {
       // Convert action object to JSON string if needed
       const body = {
         ...payload,
-        action: withoutFlowTokens(typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action))
+        action: typeof payload.action === 'string' ? payload.action : JSON.stringify(payload.action)
       };
 
       const response = await cloud.request<any>('/user/actions', {
@@ -1307,9 +1306,9 @@ class RemoteActionProvider implements ActionDataProvider {
       const body = {
         ...payload,
         action: payload.action && typeof payload.action === 'string'
-          ? withoutFlowTokens(payload.action)
+          ? payload.action
           : payload.action
-            ? JSON.stringify(withoutFlowTokens(payload.action))
+            ? JSON.stringify(payload.action)
             : undefined
       };
 
@@ -2137,21 +2136,6 @@ class RemotePluginProvider implements PluginDataProvider {
       addedIds: data.synced?.map((item: any) => item.id) ?? [],
       updatedIds: data.conflicts?.map((item: any) => item.id) ?? []
     };
-  }
-
-  async callWebhook(webhookUrl: string, credentialId?: string, contactId?: string): Promise<{ name: string; content: string; link?: string }> {
-    const payload: any = {
-      webhookUrl,
-      credentialId,
-      contactId
-    };
-
-    const response = await cloud.request<{ name: string; content: string; link?: string }>('/user/plugins/webhook', {
-      method: 'POST',
-      body: payload
-    });
-
-    return response.data ?? { name: '', content: '' };
   }
 }
 

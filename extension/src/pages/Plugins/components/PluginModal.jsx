@@ -6,6 +6,7 @@ import React, { useRef, useState } from 'react';
 import { Upload, X, ChevronDown, Loader2 } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import IconPicker from '../../../components/IconPicker';
+import ActionSelect from '../../../components/integrations/ActionSelect';
 import PluginIcon from './PluginIcon';
 import { uploadMediaFiles } from '../../../services/mediaService';
 import { debugLogger } from '../../../utils/debug';
@@ -21,8 +22,8 @@ const PluginModal = ({
   isSubmitting,
   showIconPicker,
   setShowIconPicker,
-  credentials,
-  onOpenCredentialModal,
+  actions,
+  actionsProblem,
   showToast,
 }) => {
   const fileInputRef = useRef(null);
@@ -130,7 +131,7 @@ const PluginModal = ({
           </button>
           <button
             onClick={onSubmit}
-            disabled={isSubmitting}
+            disabled={isSubmitting || !plugin?.name?.trim() || !plugin?.actionId}
             className="btn-primary flex-1 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isSubmitting
@@ -220,47 +221,36 @@ const PluginModal = ({
           </div>
         </div>
 
-        {/* Webhook URL */}
+        {/* Actions */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {t('webhookUrl')} *
+          <label htmlFor="plugin-action" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            {t('pluginAction')} *
           </label>
-          <input
-            type="url"
-            value={plugin?.webhookUrl || ''}
-            onChange={(e) => setPlugin({ ...plugin, webhookUrl: e.target.value })}
-            placeholder="https://example.com/webhook"
-            className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
+          <ActionSelect
+            id="plugin-action"
+            value={plugin?.actionId}
+            onChange={(actionId) => setPlugin({ ...plugin, actionId })}
+            actions={actions}
+            problem={actionsProblem}
+            filter={(action) => action.kind === 'read'}
+            t={t}
           />
+          <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">{t('pluginActionHint')}</p>
         </div>
 
-        {/* Credential */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {t('credential')}
+          <label htmlFor="plugin-sync-action" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            {t('pluginSyncAction')}
           </label>
-          <div className="flex gap-2">
-            <select
-              value={plugin?.credentialId || ''}
-              onChange={(e) => setPlugin({ ...plugin, credentialId: e.target.value || undefined })}
-              className="flex-1 p-2 border border-gray-300 dark:border-gray-600 rounded focus:ring-2 focus:ring-wa-green focus:border-transparent dark:bg-gray-600 dark:text-gray-100"
-            >
-              <option value="">{t('none')}</option>
-              {credentials?.map((cred) => (
-                <option key={cred.id} value={cred.id}>
-                  {cred.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={onOpenCredentialModal}
-              className="px-3 py-2 bg-wa-green text-white rounded-lg hover:bg-wa-green-dark transition-colors text-sm font-medium"
-              title={t('createCredential') || 'Create credential'}
-            >
-              +
-            </button>
-          </div>
+          <ActionSelect
+            id="plugin-sync-action"
+            value={plugin?.syncActionId}
+            onChange={(syncActionId) => setPlugin({ ...plugin, syncActionId })}
+            actions={actions}
+            noneLabel={t('pluginNoSync')}
+            t={t}
+          />
+          <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">{t('pluginSyncActionHint')}</p>
         </div>
 
         {/* Scope */}

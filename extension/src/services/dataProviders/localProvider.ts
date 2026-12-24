@@ -956,8 +956,8 @@ class LocalPluginProvider implements PluginDataProvider {
       id: payload.id,
       name: payload.name,
       icon: payload.icon || '🔌',
-      webhookUrl: payload.webhookUrl,
-      credentialId: payload.credentialId,
+      actionId: payload.actionId,
+      syncActionId: payload.syncActionId,
       scope: payload.scope,
       position: payload.position,
       enabled: payload.enabled ?? true,
@@ -977,8 +977,8 @@ class LocalPluginProvider implements PluginDataProvider {
     const updates: Partial<DbPlugin> = {
       ...(payload.name !== undefined && { name: payload.name }),
       ...(payload.icon !== undefined && { icon: payload.icon }),
-      ...(payload.webhookUrl !== undefined && { webhookUrl: payload.webhookUrl }),
-      ...(payload.credentialId !== undefined && { credentialId: payload.credentialId }),
+      ...(payload.actionId !== undefined && { actionId: payload.actionId }),
+      ...(payload.syncActionId !== undefined && { syncActionId: payload.syncActionId }),
       ...(payload.scope !== undefined && { scope: payload.scope }),
       ...(payload.position !== undefined && { position: payload.position }),
       ...(payload.enabled !== undefined && { enabled: payload.enabled }),
@@ -1020,14 +1020,6 @@ class LocalPluginProvider implements PluginDataProvider {
     }
 
     return { addedIds, updatedIds };
-  }
-
-  async callWebhook(_webhookUrl: string, _credentialId?: string, _contactId?: string): Promise<{ name: string; content: string; link?: string }> {
-    return {
-      name: '',
-      content: '',
-      link: '',
-    };
   }
 }
 

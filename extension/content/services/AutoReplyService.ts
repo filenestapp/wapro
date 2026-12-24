@@ -495,20 +495,9 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
     if (result.code === 0 && result.data) {
       const workflowResponse = result.data;
 
-      // Extract message from workflow response
-      let replyMessage: string | null = null;
-
-      if (typeof workflowResponse === 'string') {
-        replyMessage = workflowResponse;
-      } else if (workflowResponse.message) {
-        replyMessage = workflowResponse.message;
-      } else if (workflowResponse.reply) {
-        replyMessage = workflowResponse.reply;
-      } else if (workflowResponse.text) {
-        replyMessage = workflowResponse.text;
-      } else if (workflowResponse.response) {
-        replyMessage = workflowResponse.response;
-      }
+      // Only the field `reply` of the answer goes to the customer. Anything else stays inside.
+      const reply = typeof workflowResponse === 'object' ? workflowResponse.reply : null;
+      const replyMessage: string | null = typeof reply === 'string' && reply.trim() ? reply : null;
 
       // Add messages to workflow context
       if (replyMessage) {

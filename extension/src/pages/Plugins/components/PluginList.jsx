@@ -10,6 +10,7 @@ const PluginList = ({
   t,
   plugins,
   searchTerm,
+  actionName,
   onEditPlugin,
   onDeletePlugin,
   onTogglePlugin,
@@ -68,11 +69,9 @@ const PluginList = ({
                   >
                     {t(`position_${plugin.position}`)}
                   </span>
-                  {plugin.webhookUrl && (
-                    <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-xs">
-                      {plugin.webhookUrl}
-                    </span>
-                  )}
+                  <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-xs">
+                    {actionName(plugin.actionId)}
+                  </span>
                 </div>
               </div>
             </div>

@@ -10,8 +10,6 @@ export default {
   deletePlugin: '删除插件',
   pluginName: '插件名称',
   pluginIcon: '插件图标',
-  webhookUrl: 'Webhook 地址',
-  credential: '凭证',
   pluginScope: '作用范围',
   pluginPosition: '显示位置',
   enabled: '启用',
@@ -31,7 +29,6 @@ export default {
   save: '保存',
   cancel: '取消',
   none: '无',
-  createCredential: '创建凭证',
 
   // Scope
   scope_all: '全部',
@@ -60,7 +57,11 @@ export default {
   failedToExportPlugins: '插件导出失败',
   pluginsImported: '已成功导入 {count} 个插件',
   pluginsSkipped: '{count} 个插件被跳过（已存在）',
-  credentialsImported: '已成功导入 {count} 个凭证',
   invalidPluginFile: '无效的插件文件格式',
   confirmImportPlugins: '导入 {count} 个插件？同名的现有插件将被跳过。',
+  pluginAction: '显示内容的动作',
+  pluginActionHint: '每次打开聊天都会运行，所以只能选「查询」类动作。会显示回应里的 name、data 和 link 字段。',
+  pluginSyncAction: '「同步」按钮的动作',
+  pluginSyncActionHint: '只在有人点「同步」时运行。',
+  pluginNoSync: '不显示「同步」按钮',
 };

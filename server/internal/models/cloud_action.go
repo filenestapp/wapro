@@ -9,21 +9,21 @@ import (
 // CloudAction represents an action configuration stored in the cloud (for backward compatibility)
 type CloudAction struct {
 	BaseModel
-	TenantID         uint      `gorm:"index;not null" json:"tenantId"`
-	UserID           uint      `gorm:"index;not null" json:"userId"`
-	ActionID         string    `gorm:"size:50;not null;index" json:"actionId"`
-	Name             string    `gorm:"size:100;not null" json:"name"`
-	Action           string    `gorm:"type:text" json:"action"`
-	Checked          int       `gorm:"default:0" json:"checked"`
-	Icon             string    `gorm:"size:50" json:"icon"`
-	Label            string    `gorm:"size:200" json:"label"`
-	Description      string    `gorm:"size:500" json:"description"`
-	IsDefault        bool      `gorm:"default:false" json:"isDefault"`
-	Priority         int       `gorm:"default:0" json:"priority"`
-	Version          uint      `gorm:"default:1" json:"version"`
-	DataUpdatedAt    time.Time `gorm:"not null" json:"dataUpdatedAt"`
-	Source           string    `gorm:"size:50;default:'extension'" json:"source"`
-	IsDeleted        bool      `gorm:"default:false" json:"isDeleted"`
+	TenantID      uint      `gorm:"index;not null" json:"tenantId"`
+	UserID        uint      `gorm:"index;not null" json:"userId"`
+	ActionID      string    `gorm:"size:50;not null;index" json:"actionId"`
+	Name          string    `gorm:"size:100;not null" json:"name"`
+	Action        string    `gorm:"type:text" json:"action"`
+	Checked       int       `gorm:"default:0" json:"checked"`
+	Icon          string    `gorm:"size:50" json:"icon"`
+	Label         string    `gorm:"size:200" json:"label"`
+	Description   string    `gorm:"size:500" json:"description"`
+	IsDefault     bool      `gorm:"default:false" json:"isDefault"`
+	Priority      int       `gorm:"default:0" json:"priority"`
+	Version       uint      `gorm:"default:1" json:"version"`
+	DataUpdatedAt time.Time `gorm:"not null" json:"dataUpdatedAt"`
+	Source        string    `gorm:"size:50;default:'extension'" json:"source"`
+	IsDeleted     bool      `gorm:"default:false" json:"isDeleted"`
 
 	// Indexes
 	Tenant *Tenant `gorm:"foreignKey:TenantID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
@@ -34,7 +34,7 @@ func (CloudAction) TableName() string {
 	return "cloud_actions"
 }
 
-// BeforeSave keeps settings that belong on the user's device out of storage. GORM does not call it for
+// BeforeSave keeps fields that a flow no longer has out of storage. GORM does not call it for
 // updates from a map or of a single column.
 func (a *CloudAction) BeforeSave(*gorm.DB) error {
 	a.Action, _ = CleanFlowConfig(a.Action)

@@ -6,7 +6,6 @@ import {
   flowTrigger,
   flowType,
   groupFlows,
-  hostOf,
 } from '../../src/pages/Workflows/utils/flowSentences';
 import { buildActionData } from '../../src/pages/Workflows/utils/workflowHelpers';
 
@@ -58,13 +57,13 @@ describe('flowSentence', () => {
     expect(sentence.nextRunAt).toBeInstanceOf(Date);
   });
 
-  it('describes a webhook with only the host and the linked flow', () => {
-    const flow = { label: 'frontend', actionType: 'webhook', action: { webhookUrl: 'https://api.example.com/x?key=secret', contextCount: 5, nextWorkflowId: 'w2' } };
-    const sentence = flowSentence(flow, t);
-    expect(sentence.then).toBe('fpDoWebhook(5|api.example.com)');
-    expect(sentence.then).not.toContain('secret');
+  it('names the integration action and the linked flow', () => {
+    const flow = { label: 'frontend', actionType: 'webhook', action: { actionId: 'act-1', contextCount: 5, nextWorkflowId: 'w2' } };
+    const sentence = flowSentence(flow, t, { actionName: (id) => (id === 'act-1' ? 'Find order' : '') });
+    expect(sentence.then).toBe('fpDoAction(fpQuoted(Find order))');
     expect(sentence.nextWorkflowId).toBe('w2');
-    expect(hostOf('not a url')).toBe('not a url');
+    expect(flowSentence(flow, t).then).toBe('fpDoAction(fpQuoted(fpUnknownAction))');
+    expect(flowSentence({ action: { contextCount: 5 } }, t).then).toBe('fpDoNoAction');
   });
 
   it('counts flow-chart steps without start and end', () => {
@@ -76,19 +75,14 @@ describe('flowSentence', () => {
 describe('flowType', () => {
   it('follows what is stored, like the runner, when actionType is missing', () => {
     expect(flowType({ action: { messageTemplateId: 't1' } })).toBe('message');
-    expect(flowType({ action: { workflowGraph: { nodes: [] }, webhookUrl: 'https://x.io' } })).toBe('workflowGraph');
-    expect(flowType({ action: { webhookUrl: 'https://x.io' } })).toBe('webhook');
+    expect(flowType({ action: { workflowGraph: { nodes: [] }, actionId: 'act-1' } })).toBe('workflowGraph');
+    expect(flowType({ action: { actionId: 'act-1' } })).toBe('webhook');
     expect(flowType({ actionType: 'message', action: {} })).toBe('message');
   });
 
   it('describes a stored message flow without actionType as a message', () => {
     const flow = { label: 'frontend', action: { customMessage: 'Hi', schedule: { enabled: true, intervalDays: 1 } } };
     expect(flowSentence(flow, t).then).toBe('fpDoMessage(fpWhoEveryone|fpQuoted(Hi))');
-  });
-
-  it('names the WA Pro server for relative paths', () => {
-    const flow = { action: { webhookUrl: '/user/ai/execute/x', contextCount: 0 } };
-    expect(flowSentence(flow, t).then).toBe('fpDoWebhookNoMessages(fpWaproServer)');
   });
 });
 

@@ -269,7 +269,7 @@ describe('normalizeWorkflowGraph', () => {
   })
 
   it('preserves valid data objects', () => {
-    const data = { webhookUrl: 'https://example.com' }
+    const data = { actionId: 'act-1' }
     const graph = {
       nodes: [{ id: 'w', type: 'webhook', position: { x: 0, y: 0 }, data }],
       edges: [],
@@ -445,8 +445,8 @@ describe('validateWorkflowGraph', () => {
     expect(result.errors).toContain('Node orphan is not connected to the execution path')
   })
 
-  // -- Node-specific validation: Webhook --
-  it('rejects a Webhook node with no URL', () => {
+  // -- Node-specific validation: integration action --
+  it('rejects an integration node without an action', () => {
     const graph = {
       version: 1,
       nodes: [
@@ -461,14 +461,14 @@ describe('validateWorkflowGraph', () => {
     }
     const result = validateWorkflowGraph(graph)
     expect(result.valid).toBe(false)
-    expect(result.errors).toContain('Webhook node wh requires a URL')
+    expect(result.errors).toContain('Integration node wh requires an action')
   })
 
-  it('accepts a Webhook node with a URL', () => {
+  it('accepts an integration node with an action', () => {
     const graph = buildValidGraph()
     graph.nodes[1] = {
       id: 'wh', type: WORKFLOW_NODE_TYPES.WEBHOOK,
-      position: { x: 100, y: 0 }, data: { webhookUrl: 'https://hook.example.com' },
+      position: { x: 100, y: 0 }, data: { actionId: 'act-1' },
     }
     graph.edges = [
       { id: 'e1', source: 'start', target: 'wh' },
@@ -478,12 +478,12 @@ describe('validateWorkflowGraph', () => {
     expect(result.valid).toBe(true)
   })
 
-  it('rejects a Webhook node with a whitespace-only URL', () => {
+  it('rejects an integration node with a blank action', () => {
     const graph = {
       version: 1,
       nodes: [
         { id: 'start', type: WORKFLOW_NODE_TYPES.START, position: { x: 0, y: 0 }, data: {} },
-        { id: 'wh', type: WORKFLOW_NODE_TYPES.WEBHOOK, position: { x: 100, y: 0 }, data: { webhookUrl: '   ' } },
+        { id: 'wh', type: WORKFLOW_NODE_TYPES.WEBHOOK, position: { x: 100, y: 0 }, data: { actionId: '   ' } },
         { id: 'end', type: WORKFLOW_NODE_TYPES.END, position: { x: 200, y: 0 }, data: {} },
       ],
       edges: [
@@ -493,7 +493,7 @@ describe('validateWorkflowGraph', () => {
     }
     const result = validateWorkflowGraph(graph)
     expect(result.valid).toBe(false)
-    expect(result.errors).toContain('Webhook node wh requires a URL')
+    expect(result.errors).toContain('Integration node wh requires an action')
   })
 
   // -- Node-specific validation: Message --

@@ -638,7 +638,7 @@ class APIClient {
       const responseData: ApiResponse<TResponse> = response.data ?? { code: 0, data: undefined };
       if (responseData.code !== 0) throw errorFromAnswer(responseData);
       this.logTraceSuccess(trace, { code: responseData?.code });
-      if (!isPublicAuthPath(path)) this.sendMessgeToWindow(responseData);
+      if (!isPublicAuthPath(path) && !path.startsWith('/integrations/')) this.sendMessgeToWindow(responseData);
       return responseData;
     } catch (error) {
       const failure = this.answeredError(error) ?? error;
@@ -765,8 +765,8 @@ class APIClient {
           status: response.status,
           code: serverResponse.code,
         });
-        // Suggestions made from customer messages stay out of the window's message log.
-        if (!isPublicAuthPath(path) && path !== '/user/ai/follow-up/analyze') this.sendMessgeToWindow(serverResponse);
+        // Suggestions made from customer messages and answers of external systems stay out of the window's message log.
+        if (!isPublicAuthPath(path) && path !== '/user/ai/follow-up/analyze' && !path.startsWith('/integrations/')) this.sendMessgeToWindow(serverResponse);
         return serverResponse;
       }
 

@@ -1385,10 +1385,6 @@ export class HybridDataProvider implements DataProvider {
       );
       return { addedIds, updatedIds };
     },
-
-    callWebhook: async (webhookUrl: string, credentialId?: string, contactId?: string) => {
-      return remoteDataProvider.plugins.callWebhook(webhookUrl, credentialId, contactId);
-    }
   };
 
   /**

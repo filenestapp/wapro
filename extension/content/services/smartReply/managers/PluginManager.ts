@@ -516,19 +516,12 @@ export class PluginManager extends Singleton<PluginManager> {
       `;
 
       // Handle content display
-      if (content && content.content) {
+      if (content && (content.content || content.content === 0 || content.content === false)) {
         let jsonData;
 
-        // Check if content is already an object
+        // An object is shown as a list. A text is shown as it is.
         if (typeof content.content === 'object') {
           jsonData = content.content;
-        } else if (typeof content.content === 'string' && content.content.trim() !== '') {
-          // Try to parse as JSON string
-          try {
-            jsonData = JSON.parse(content.content.trim());
-          } catch (e) {
-            debugLogger.error('[SmartReplyButtonsUI] Failed to parse content as JSON:', e);
-          }
         }
 
         // Process JSON data if available
@@ -647,18 +640,8 @@ export class PluginManager extends Singleton<PluginManager> {
 
           debugLogger.log(`[Plugins] Content parsed as JSON, displayed as list`);
         } else {
-          // Not JSON or empty, display as plain text only (security: no innerHTML to prevent XSS)
-          if (typeof content.content === 'string') {
-            const contentText = content.content;
-            // Always use textContent for security (prevents XSS attacks)
-            // This safely handles both plain text and HTML-like content
-            contentDiv.textContent = contentText;
-            debugLogger.log(`[Plugins] Content displayed as text (safe)`);
-          } else {
-            // content is not a string and not a valid object
-            contentDiv.textContent = 'Invalid content format';
-            debugLogger.log(`[Plugins] Invalid content format`);
-          }
+          // Plain text only, never HTML
+          contentDiv.textContent = String(content.content);
         }
       } else {
         // No content, show placeholder
@@ -668,8 +651,9 @@ export class PluginManager extends Singleton<PluginManager> {
 
       tooltip.appendChild(contentDiv);
 
-      // Add "View More" link if link is available (show even when no content available)
-      if (content && content.link && content.link.trim() !== '') {
+      // Link and Sync button, shown even when no content is available
+      const link = typeof content?.link === 'string' ? content.link.trim() : '';
+      if (link || content?.sync) {
         const linkContainer = document.createElement('div');
         linkContainer.style.cssText = `
           border-top: 1px solid ${isDarkMode ? '#3a3a3a' : '#e0e0e0'};
@@ -680,29 +664,31 @@ export class PluginManager extends Singleton<PluginManager> {
           gap: 12px;
         `;
 
-        const detailsLink = document.createElement('a');
-        detailsLink.textContent = `View More →`;
-        detailsLink.href = content.link;
-        detailsLink.target = '_blank';
-        detailsLink.rel = 'noopener noreferrer';
-        detailsLink.style.cssText = `
-          color: ${isDarkMode ? '#4AA3F0' : '#007AFF'};
-          text-decoration: none;
-          font-weight: 500;
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-        `;
+        if (link) {
+          const detailsLink = document.createElement('a');
+          detailsLink.textContent = `View More →`;
+          detailsLink.href = link;
+          detailsLink.target = '_blank';
+          detailsLink.rel = 'noopener noreferrer';
+          detailsLink.style.cssText = `
+            color: ${isDarkMode ? '#4AA3F0' : '#007AFF'};
+            text-decoration: none;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+          `;
 
-        detailsLink.addEventListener('mouseenter', () => {
-          detailsLink.style.textDecoration = 'underline';
-        });
+          detailsLink.addEventListener('mouseenter', () => {
+            detailsLink.style.textDecoration = 'underline';
+          });
 
-        detailsLink.addEventListener('mouseleave', () => {
-          detailsLink.style.textDecoration = 'none';
-        });
+          detailsLink.addEventListener('mouseleave', () => {
+            detailsLink.style.textDecoration = 'none';
+          });
 
-        linkContainer.appendChild(detailsLink);
+          linkContainer.appendChild(detailsLink);
+        }
 
         // Add copy button for text content (including "0")
         if (content.content && typeof content.content === 'string') {
@@ -812,8 +798,6 @@ export class PluginManager extends Singleton<PluginManager> {
         }
 
         tooltip.appendChild(linkContainer);
-
-        debugLogger.log(`[Plugins] Added "View More" link`);
       }
 
       // Append tooltip to document body

@@ -60,13 +60,13 @@ export interface ModalResult {
 /**
  * Function result response types
  */
-export type FunctionResponseType = 'autoSend' | 'tips' | 'modal' | 'display' | 'confirm' | 'default';
+export type FunctionResponseType = 'tips' | 'modal' | 'display' | 'confirm' | 'default';
 
 /**
  * ModalManager - Manages creation and display of modal dialogs
 
 Handles different types of modal displays for function results including
-auto-send messages, toast notifications, simple modals, and complex
+toast notifications, simple modals, and complex
 editable modals with tables and fields.
 */
 export class ModalManager extends Singleton<ModalManager> {
@@ -87,7 +87,6 @@ export class ModalManager extends Singleton<ModalManager> {
    * Show function result modal based on response type
    *
    * Routes to appropriate display method based on resultData.type:
-   * - autoSend: Directly sends message via WhatsApp
    * - tips: Shows toast notification
    * - modal: Shows simple modal without actions
    * - default/other: Shows editable modal with full options
@@ -116,10 +115,6 @@ export class ModalManager extends Singleton<ModalManager> {
       const responseType = this.detectResponseType(resultData);
 
       switch (responseType) {
-        case 'autoSend':
-          await this.handleAutoSend(resultData, currentChatId);
-          break;
-
         case 'tips':
           this.handleTips(resultData);
           break;
@@ -462,7 +457,7 @@ export class ModalManager extends Singleton<ModalManager> {
                 ModalUtils.closeModal(modal);
 
                 // Route to appropriate UI based on response type
-                // This supports autoSend, tips, modal, and default types
+                // This supports tips, modal, and default types
                 await this.showFunctionResultModal(
                   workflowResult.data,              // Workflow returned data
                   originalMessage,                  // Original WhatsApp message
@@ -591,32 +586,6 @@ export class ModalManager extends Singleton<ModalManager> {
 
     // Default to object (fields)
     return 'object';
-  }
-
-  /**
-   * Handle autoSend response type
-   */
-  private async handleAutoSend(resultData: any, currentChatId: string): Promise<void> {
-    const messageData = resultData?.data;
-
-    if (messageData?.message) {
-      if (messageData?.to) {
-        if (typeof messageData.to === 'string') {
-          // Send to single recipient
-          await this.sendWhatsAppMessage(messageData.to, messageData.message);
-        } else if (Array.isArray(messageData.to)) {
-          // Send to multiple recipients
-          for (const recipient of messageData.to) {
-            await this.sendWhatsAppMessage(recipient, messageData.message);
-          }
-        }
-      } else {
-        // Send to current chat
-        await this.sendWhatsAppMessage(currentChatId, messageData.message);
-      }
-
-      toast.success('Message sent successfully');
-    }
   }
 
   /**

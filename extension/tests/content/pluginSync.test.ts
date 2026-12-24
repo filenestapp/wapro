@@ -222,3 +222,17 @@ it('keeps two plugins apart, and the chat the tooltip was opened for', async () 
   answer({ success: true }, one.requestId);
   await vi.waitFor(() => expect(first.button.textContent).toBe('✓ Synced!'));
 });
+
+it('shows the Sync button without a link, and an object as a list', () => {
+  const badge = document.body.appendChild(document.createElement('span'));
+  const show = (content: any) => {
+    manager.showPluginTooltip(badge, content, 'crm');
+    return document.getElementById('wa-plugin-tooltip-crm')!;
+  };
+  const card = show({ content: { status: 'open', open: 0 }, link: '', sync: true });
+  expect(card.textContent).toContain('Sync');
+  expect(card.querySelector('a')).toBeNull();
+  expect([...card.querySelectorAll('li')].map((item) => item.textContent)).toEqual([expect.stringContaining('status: open'), expect.stringContaining('open: 0')]);
+  expect(show({ content: '{"a":<b>1</b>}', sync: false }).textContent).toContain('{"a":<b>1</b>}');
+  expect(show({ content: 0, sync: false }).textContent).toContain('0');
+});

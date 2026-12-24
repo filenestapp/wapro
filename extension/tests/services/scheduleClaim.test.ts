@@ -13,7 +13,7 @@ import { apiClient } from '../../src/services/apiClient';
 import { actionSyncManager } from '../../src/services/sync/actionSyncManager';
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager';
 import { websocketService } from '../../src/services/websocketService';
-import { webhookService } from '../../src/services/webhookService';
+import { integrationService } from '../../src/services/integrationService';
 import whatsappService from '../../src/services/whatsapp';
 import { hybridDataProvider, useHybridDataProvider, useLocalDataProvider } from '../../src/services/dataProvider';
 import { appStartupManager } from '../../src/services/appStartupManager';
@@ -277,11 +277,8 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       return { success: true };
     });
 
-    vi.spyOn(webhookService, 'callWebhook').mockResolvedValue({
-      code: 0,
-      data: { ok: true },
-      message: 'OK',
-    });
+    vi.spyOn(integrationService, 'getAction').mockResolvedValue({ id: 'act-1', inputs: ['user.id', 'user.name'] } as any);
+    vi.spyOn(integrationService, 'runAction').mockResolvedValue({ runId: 'run-1', output: { ok: true }, durationMs: 1 });
 
     const realSetTimeout = globalThis.setTimeout.bind(globalThis);
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: any, ms?: number, ...args: any[]) => {

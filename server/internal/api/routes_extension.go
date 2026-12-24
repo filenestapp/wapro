@@ -55,10 +55,8 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	pluginSyncHandler := extension.NewPluginSyncHandler(deps.CloudPlugins, deps.Translator)
 	pluginHandler := extension.NewPluginHandler(deps.CloudPlugins, deps.Translator)
 	publicConfigSyncHandler := extension.NewPublicConfigSyncHandler(deps.Database, deps.Translator)
-	proxyHandler := extension.NewProxyHandler()
 	promptExecutorHandler := extension.NewPromptExecutorHandler(deps.PromptExecutorService, deps.Translator)
 	desktopUpdateHandler := extension.NewDesktopUpdateHandler(deps.DesktopUpdateService)
-	zohoHandler := extension.NewZohoHandler(deps.Translator, deps.ZohoService)
 	billingHandler := extension.NewBillingHandler(deps.BillingService, deps.Translator)
 
 	// Public auth & billing routes
@@ -404,9 +402,8 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	upload.POST("/presigned-url", uploadHandler.GetPresignedURL)
 	upload.POST("/checksum", uploadHandler.GetFileByChecksum)
 
-	// Proxy route - for external URL requests (forced POST, gated by plugins_webhooks)
+	// Integration connections and actions (gated by plugins_webhooks)
 	extension.NewIntegrationHandler(deps.Integrations, deps.AuthService).Register(secured.Group("/integrations", pluginsGate))
-	secured.POST("/proxy", pluginsGate, proxyHandler.ProxyRequest)
 
 	// Call Log routes
 	callLogs := cloudData.Group("/call-logs")
@@ -439,11 +436,4 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	waproAuth.Use(middleware.RateLimit("wapro_otp", 5, time.Minute))
 	waproAuth.POST("/send-otp", waproAuthHandler.SendOTP)
 	waproAuth.POST("/verify-otp", waproAuthHandler.VerifyOTP)
-	// Zoho CRM integration routes
-	zoho := secured.Group("/user/plugin/zoho")
-	zoho.Use(pluginsGate)
-	zoho.GET("", zohoHandler.ChatCard)
-	zoho.POST("", zohoHandler.SyncToZoho)
-	zoho.GET("/deals", zohoHandler.GetDealsByContact)
-	zoho.GET("/deals/paginated", zohoHandler.GetDealsByContactWithPagination)
 }

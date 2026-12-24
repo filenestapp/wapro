@@ -558,16 +558,6 @@ func (s *cloudActionService) SeedDefaultActions(ctx context.Context) error {
 			Description: "Add message to Todo list",
 			Priority:    6,
 		},
-		{
-			ActionID:    "zoho",
-			Name:        "zoho",
-			Action:      "",
-			Checked:     0,
-			Icon:        "ContactIcon",
-			Label:       "Zoho",
-			Description: "Enable Zoho functionality",
-			Priority:    7,
-		},
 	}
 
 	for _, actionInput := range defaultActions {

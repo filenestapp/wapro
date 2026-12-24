@@ -17,8 +17,6 @@ import { whatsappService } from '../../src/services/whatsapp';
 import * as commonUtils from '../../src/utils/common';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
-import { webhookService } from '../../src/services/webhookService';
-import { pluginService } from '../../src/services/pluginService';
 import {
   convertActionToWorkflowGraph,
   createEmptyWorkflowGraph,
@@ -233,7 +231,7 @@ describe('desktop CDP polish fixes', () => {
     expect(tablist.parentElement.className).toContain('h-12');
   });
 
-  it('translates error.route.notFound cleanly and suppresses unauthenticated plugin probe requests', async () => {
+  it('translates error.route.notFound cleanly', async () => {
     render(<ApiErrorToast />);
     window.dispatchEvent(
       new CustomEvent('api:error', {
@@ -245,25 +243,5 @@ describe('desktop CDP polish fixes', () => {
       await screen.findByText(enBilling.apiErrorRouteNotFound),
     ).toBeTruthy();
     expect(screen.queryByText('error.route.notFound')).toBeNull();
-
-    vi.spyOn(apiClient, 'getAuthToken').mockReturnValue(null);
-    const reqSpy = vi.spyOn(apiClient, 'request');
-    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
-
-    await expect(
-      pluginService.callPluginWebhook(
-        { id: 'zoho', name: 'zoho', webhookUrl: '/user/plugin/zoho', enabled: true },
-        '123@c.us',
-        { suppressErrorToast: true },
-      ),
-    ).rejects.toThrow();
-
-    expect(reqSpy).not.toHaveBeenCalled();
-    expect(
-      dispatchSpy.mock.calls.some(([ev]) => ev?.type === 'api:error'),
-    ).toBe(false);
-    await expect(
-      webhookService.callWebhook({ url: '/user/plugin/zoho', method: 'GET', suppressErrorToast: true }),
-    ).rejects.toThrow();
   });
 });

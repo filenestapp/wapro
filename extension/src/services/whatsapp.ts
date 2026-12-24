@@ -1,5 +1,5 @@
 import ActionsConfig from '../config/actionsConfig';
-import { flowListItem } from '../utils/actionSecrets';
+import { flowListItem } from '../utils/flowListItem';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -404,20 +404,9 @@ class WhatsAppService {
           debugLogger.log('[PLUGINS_REQUEST] Filtered enabled plugins:', enabledPlugins.length);
 
           // Fetch content for each enabled plugin
-          const pluginsWithContent = await Promise.all(enabledPlugins.map(async (plugin: any) => {
-            try {
-              // Call webhook silently during background chat plugin enrichment
-              const webhookResponse = await pluginService.callPluginWebhook(plugin, chatId, {
-                suppressErrorToast: true,
-              });
-
-              return pluginBadge(plugin, webhookResponse || null);
-            } catch (error) {
-              debugLogger.error(`[PLUGINS_REQUEST] Failed to fetch content for plugin ${plugin.name}:`, error);
-              // Return plugin without content on error
-              return pluginBadge(plugin, null);
-            }
-          }));
+          const pluginsWithContent = await Promise.all(enabledPlugins.map(async (plugin: any) => (
+            pluginBadge(plugin, await pluginService.loadCard(plugin, chatId, () => this.getCurrentUser()))
+          )));
 
           this.sendToContent(
             message.response || 'PLUGINS_RESPONSE',
@@ -492,14 +481,7 @@ class WhatsAppService {
           const { pluginId, chatId } = (message as any).payload || {};
           debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId);
 
-          // Get contact info for the chatId
-          const contactInfo = await contactService.get(chatId);
-
-          // Get current user
-          const currentUser = await this.getCurrentUser();
-
-          // Sync data to plugin using pluginService
-          await pluginService.syncToPlugin(pluginId, contactInfo, currentUser);
+          await pluginService.syncContact(pluginId, chatId, () => this.getCurrentUser());
 
           // Send success response back to content
           this.sendToContent(
@@ -517,7 +499,7 @@ class WhatsAppService {
             'SYNC_TO_PLUGIN_RESPONSE',
             {
               success: false,
-              error: error?.message === 'error.auth.missingToken' ? 'Please sign in to WA Pro first.' : error?.message
+              error: error?.message
             },
             message.requestId
           );

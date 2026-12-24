@@ -6,7 +6,6 @@ import {
   DbCampaign,
   DbChatLastMessage,
   DbContact,
-  DbCredential,
   DbCustomTag,
   DbExcludeMessageId,
   DbKnowledgeEntry,
@@ -33,7 +32,6 @@ import { createKnowledgeOps } from './database/operations/knowledge';
 import { createCustomTagOps } from './database/operations/customTags';
 import { createMediaTagOps } from './database/operations/mediaTags';
 import { createTranslationCacheOps } from './database/operations/translationCache';
-import { createCredentialOps } from './database/operations/credentials';
 import { createAIAnalysisReportOps } from './database/operations/aiAnalysisReports';
 import { createAIPromptOps } from './database/operations/aiPrompts';
 import { createMediaOps } from './database/operations/media';
@@ -57,7 +55,6 @@ import type { KnowledgeOps } from './database/operations/knowledge';
 import type { CustomTagOps } from './database/operations/customTags';
 import type { MediaTagOps } from './database/operations/mediaTags';
 import type { TranslationCacheOps } from './database/operations/translationCache';
-import type { CredentialOps } from './database/operations/credentials';
 import type { AIAnalysisReportOps } from './database/operations/aiAnalysisReports';
 import type { AIPromptOps } from './database/operations/aiPrompts';
 import type { MediaOps } from './database/operations/media';
@@ -88,7 +85,6 @@ export interface DbUtils extends
   CustomTagOps,
   MediaTagOps,
   TranslationCacheOps,
-  CredentialOps,
   AIAnalysisReportOps,
   AIPromptOps,
   MediaOps,
@@ -120,7 +116,6 @@ export type {
   DbCustomTag,
   DbMediaTag,
   DbTranslationCache,
-  DbCredential,
   DbAIAnalysisReport,
   DbAIPrompt,
   DbMedia,
@@ -306,7 +301,6 @@ const createDynamicDbUtils = () => {
         customTags: createCustomTagOps(deps),
         mediaTags: createMediaTagOps(deps),
         translationCache: createTranslationCacheOps(deps),
-        credentials: createCredentialOps(deps),
         aiAnalysisReports: createAIAnalysisReportOps(deps),
         aiPrompts: createAIPromptOps(deps),
         media: createMediaOps(deps),
@@ -383,7 +377,6 @@ export const getDbUtils = (): DbUtils => {
     ...createCustomTagOps({ db: activeDb, log: logFn }),
     ...createMediaTagOps({ db: activeDb, log: logFn }),
     ...createTranslationCacheOps({ db: activeDb, log: logFn }),
-    ...createCredentialOps({ db: activeDb, log: logFn }),
     ...createAIAnalysisReportOps({ db: activeDb, log: logFn }),
     ...createAIPromptOps({ db: activeDb, log: logFn }),
     ...createMediaOps({ db: activeDb, log: logFn }),

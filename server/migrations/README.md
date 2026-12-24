@@ -249,3 +249,22 @@ server works. An older server ignores the tables.
 
 To go back, run the older server and drop the three tables, `integration_connections` last. This deletes
 all connections, actions and runs. Then delete the row of this file from `schema_migrations`.
+
+### Plugins that run integration actions
+
+`20261223_004_plugin_actions_mysql.sql` replaces `webhook_url` and `credential_id` of `cloud_plugins` with
+`action_id` and `sync_action_id`. It can be run again. Plugins stored before it have no action and do
+nothing until one is chosen.
+
+Run it together with the server that uses these columns. An older server cannot save plugins afterwards,
+and the newer one cannot do so before it. Running the older server again needs the two old columns back:
+
+```sql
+ALTER TABLE cloud_plugins
+  ADD COLUMN webhook_url text COLLATE utf8mb4_unicode_ci NOT NULL,
+  ADD COLUMN credential_id varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT '',
+  DROP COLUMN action_id,
+  DROP COLUMN sync_action_id;
+```
+
+Their former contents are gone. Then delete the row of this file from `schema_migrations`.

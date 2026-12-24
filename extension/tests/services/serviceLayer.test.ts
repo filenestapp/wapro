@@ -450,8 +450,8 @@ describe('workflowHelpers - parseActionData', () => {
   })
 
   it('parses valid JSON string', () => {
-    const result = parseActionData('{"webhookUrl":"https://example.com","method":"POST"}')
-    expect(result).toEqual({ webhookUrl: 'https://example.com', method: 'POST' })
+    const result = parseActionData('{"actionId":"act-1","contextCount":3}')
+    expect(result).toEqual({ actionId: 'act-1', contextCount: 3 })
   })
 
   it('returns empty object for invalid JSON string', () => {
@@ -474,7 +474,7 @@ describe('workflowHelpers - parseActionData', () => {
   })
 
   it('returns object as-is for plain object input', () => {
-    const obj = { webhookUrl: 'https://example.com', method: 'POST' }
+    const obj = { actionId: 'act-1', contextCount: 3 }
     expect(parseActionData(obj)).toBe(obj)
   })
 

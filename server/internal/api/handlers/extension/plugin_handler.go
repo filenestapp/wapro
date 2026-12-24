@@ -1,11 +1,7 @@
 package extension
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -22,8 +18,8 @@ type PluginHandler struct {
 
 func NewPluginHandler(plugins services.CloudPluginService, translator *i18n.Manager) *PluginHandler {
 	return &PluginHandler{
-		plugins:    plugins,
-		translator: translator,
+		plugins:         plugins,
+		translator:      translator,
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
 }
@@ -73,8 +69,8 @@ func (h *PluginHandler) CreatePlugin(c *gin.Context) {
 		ID           string `json:"id"`
 		Name         string `json:"name" binding:"required"`
 		Icon         string `json:"icon"`
-		WebhookUrl   string `json:"webhookUrl" binding:"required"`
-		CredentialID string `json:"credentialId"`
+		ActionID     string `json:"actionId" binding:"required,max=40"`
+		SyncActionID string `json:"syncActionId" binding:"max=40"`
 		Scope        string `json:"scope" binding:"required,oneof=all individual group"`
 		Position     string `json:"position" binding:"required,oneof=right-of-name below-name"`
 		Enabled      bool   `json:"enabled"`
@@ -95,8 +91,8 @@ func (h *PluginHandler) CreatePlugin(c *gin.Context) {
 		PluginID:     pluginID,
 		Name:         input.Name,
 		Icon:         input.Icon,
-		WebhookUrl:   input.WebhookUrl,
-		CredentialID: input.CredentialID,
+		ActionID:     input.ActionID,
+		SyncActionID: input.SyncActionID,
 		Scope:        input.Scope,
 		Position:     input.Position,
 		Enabled:      input.Enabled,
@@ -123,8 +119,8 @@ func (h *PluginHandler) UpdatePlugin(c *gin.Context) {
 	var input struct {
 		Name         *string `json:"name"`
 		Icon         *string `json:"icon"`
-		WebhookUrl   *string `json:"webhookUrl"`
-		CredentialID *string `json:"credentialId"`
+		ActionID     *string `json:"actionId" binding:"omitempty,min=1,max=40"`
+		SyncActionID *string `json:"syncActionId" binding:"omitempty,max=40"`
 		Scope        *string `json:"scope"`
 		Position     *string `json:"position"`
 		Enabled      *bool   `json:"enabled"`
@@ -145,8 +141,8 @@ func (h *PluginHandler) UpdatePlugin(c *gin.Context) {
 	serviceInput := services.UpdatePluginInput{
 		Name:         input.Name,
 		Icon:         input.Icon,
-		WebhookUrl:   input.WebhookUrl,
-		CredentialID: input.CredentialID,
+		ActionID:     input.ActionID,
+		SyncActionID: input.SyncActionID,
 		Scope:        input.Scope,
 		Position:     input.Position,
 		Enabled:      input.Enabled,
@@ -186,82 +182,7 @@ func (h *PluginHandler) DeletePlugin(c *gin.Context) {
 	response.Success(c, gin.H{"message": "Plugin deleted successfully"})
 }
 
-// CallPluginWebhook calls a plugin's webhook URL
-func (h *PluginHandler) CallPluginWebhook(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	var req struct {
-		WebhookURL   string `json:"webhookUrl" binding:"required"`
-		CredentialID string `json:"credentialId"`
-		ContactID    string `json:"contactId"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	// Get credential if provided
-	var credential map[string]interface{}
-	if req.CredentialID != "" {
-		// TODO: Implement credential retrieval
-		// For now, pass nil
-	}
-
-	// Call webhook service
-	result, err := callWebhook(req.WebhookURL, req.ContactID, user.ID, user.TenantID, credential)
-	if err != nil {
-		response.InternalServerError(c, "Failed to call webhook", err)
-		return
-	}
-
-	response.Success(c, result)
-}
-
 // generatePluginID generates a unique plugin ID
 func generatePluginID() string {
 	return fmt.Sprintf("plugin_%s", uuid.New().String()[:8])
-}
-
-// callWebhook is a helper function to call webhook URLs
-func callWebhook(webhookURL, contactID string, userID, tenantID uint, credential map[string]interface{}) (map[string]interface{}, error) {
-	payload := map[string]interface{}{
-		"contactId": contactID,
-		"userId":    userID,
-		"tenantId":  tenantID,
-	}
-
-	if credential != nil {
-		payload["credential"] = credential
-	}
-
-	jsonPayload, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal webhook payload: %w", err)
-	}
-
-	resp, err := http.Post(webhookURL, "application/json", bytes.NewReader(jsonPayload))
-	if err != nil {
-		return nil, fmt.Errorf("failed to call webhook: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read webhook response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("webhook returned status %d: %s", resp.StatusCode, string(body))
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal webhook response: %w", err)
-	}
-
-	return result, nil
 }

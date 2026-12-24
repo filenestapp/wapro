@@ -8,7 +8,6 @@ import type {
   DbChatLastMessage,
   DbContact,
   DbContactDailyStats,
-  DbCredential,
   DbCustomTag,
   DbExcludeMessageId,
   DbGlobalDailyStats,
@@ -29,7 +28,8 @@ import type {
 } from '../../types/whatsapp';
 import { registerHooks } from './hooks';
 
-type StoreSchema = Record<string, string>;
+/** `null` removes a table. */
+type StoreSchema = Record<string, string | null>;
 
 const baseStores: StoreSchema = {
   contacts: 'id, contactInfo, customData, createdAt, updatedAt, isActive',
@@ -145,6 +145,11 @@ const versionPatches: Record<number, StoreSchema> = {
   37: {
     chatMedia: '[account+messageId], [account+retryAt]',
   },
+  38: {
+    // Keys of external systems are kept on the server, and plugins name an integration action.
+    credentials: null,
+    plugins: 'id, name, actionId, scope, position, enabled, icon, createdAt, updatedAt',
+  },
 };
 
 /**
@@ -249,7 +254,6 @@ export class WAProDatabase extends Dexie {
   mediaTags!: Table<DbMediaTag>;
   translationCache!: Table<DbTranslationCache>;
   knowledgeTranslations!: Table<DbKnowledgeTranslation>;
-  credentials!: Table<DbCredential>;
   aiAnalysisReports!: Table<DbAIAnalysisReport>;
   aiPrompts!: Table<DbAIPrompt>;
   media!: Table<DbMedia>;

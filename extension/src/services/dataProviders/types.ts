@@ -443,8 +443,8 @@ export interface PluginCreatePayload {
   id?: string;
   name: string;
   icon?: string;
-  webhookUrl: string;
-  credentialId?: string;
+  actionId: string;
+  syncActionId?: string;
   scope: 'all' | 'individual' | 'group';
   position: 'right-of-name' | 'below-name';
   enabled?: boolean;
@@ -455,8 +455,8 @@ export interface PluginCreatePayload {
 export interface PluginUpdatePayload {
   name?: string;
   icon?: string;
-  webhookUrl?: string;
-  credentialId?: string;
+  actionId?: string;
+  syncActionId?: string;
   scope?: 'all' | 'individual' | 'group';
   position?: 'right-of-name' | 'below-name';
   enabled?: boolean;
@@ -472,7 +472,6 @@ export interface PluginDataProvider {
   delete(id: string): Promise<void>;
   toggle(id: string, enabled: boolean): Promise<DbPlugin>;
   bulkUpsert(plugins: Array<PluginCreatePayload & { id?: string }>): Promise<{ addedIds: string[]; updatedIds: string[] }>;
-  callWebhook(webhookUrl: string, credentialId?: string, contactId?: string): Promise<{ name: string; content: string; link?: string }>;
 }
 
 
