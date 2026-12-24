@@ -1237,10 +1237,9 @@ func operationRequestBody(method, path string) gin.H {
 
 func noRequestBody(method, path string) bool {
 	noBodyRoutes := map[string]bool{
-		"POST /admin/logout":                          true,
-		"POST /admin/sessions/cleanup":                true,
-		"POST /admin/logs/cleanup":                    true,
-		"POST /admin/chat-messages/rebuild-chat-list": true,
+		"POST /admin/logout":           true,
+		"POST /admin/sessions/cleanup": true,
+		"POST /admin/logs/cleanup":     true,
 	}
 	return noBodyRoutes[method+" "+path]
 }
@@ -1316,8 +1315,6 @@ func queryParameters(method, path string) []gin.H {
 		params = append(params,
 			queryParam("userId", "string", "WhatsApp user ID that owns the contact.", "12"),
 			queryParam("contactExternalId", "string", "WhatsApp contact external ID, for example 6580844907@c.us.", "6580844907@c.us"),
-			queryParam("previewTimestamp", "integer", "Optional contact preview timestamp in milliseconds or seconds. If newer than the chat cache, the server rebuilds that chat index before returning messages.", 1714032000000),
-			queryParam("previewMessageId", "string", "Optional contact preview message ID. If it differs from the cached latest message at the preview time, the server rebuilds that chat index.", "3EB095B5B3BBB1202757D7"),
 		)
 	case "/admin/chat-messages/group-messages":
 		params = append(params,
@@ -2273,7 +2270,6 @@ func routeSummaries() map[string]string {
 		"POST /admin/sessions/cleanup":                      "Cleanup expired admin sessions",
 		"PUT /admin/sessions/:id/deactivate":                "Deactivate admin session",
 		"PUT /admin/sessions/users/:adminUserId/deactivate": "Deactivate all sessions for admin user",
-		"POST /admin/chat-messages/rebuild-chat-list":       "Rebuild chat list",
 		"GET /admin/chat-messages/chats":                    "List chat conversations",
 		"GET /admin/chat-messages/chats/:chatId":            "Get messages by chat ID",
 		"GET /admin/chat-messages/group-messages":           "Get group chat messages directly from cloud chat messages",
@@ -2367,7 +2363,6 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/chat-messages/by-phone":                 "chat_messages:get_by_phone",
 		"GET /admin/chat-messages/by-contact-phone":         "chat_messages:get_by_contact_phone",
 		"GET /admin/chat-messages/test-contact-messages":    "chat_messages:test_contact_messages",
-		"POST /admin/chat-messages/rebuild-chat-list":       "chat_messages:update",
 		"GET /admin/custom-tags":                            "custom_tags:list",
 		"GET /admin/custom-tags/:id":                        "custom_tags:get",
 		"DELETE /admin/custom-tags/:id":                     "custom_tags:delete",

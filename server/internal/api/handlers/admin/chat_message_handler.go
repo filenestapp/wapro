@@ -50,18 +50,12 @@ func (h *AdminChatMessageHandler) ListMessages(c *gin.Context) {
 		pageSize = 50
 	}
 
-	var messages []services.CloudChatMessageDTO
-	var total int64
-	var err error
-
-	if tenantID != nil {
-		tenant := &models.Tenant{BaseModel: models.BaseModel{ID: *tenantID}}
-		messages, total, err = h.service.List(c.Request.Context(), tenant, page, pageSize)
-	} else {
-		// If no tenant specified, return empty result
-		messages, total, err = h.service.List(c.Request.Context(), nil, page, pageSize)
+	if tenantID == nil {
+		response.SuccessWithPagination(c, []services.CloudChatMessageDTO{}, page, pageSize, 0)
+		return
 	}
-
+	tenant := &models.Tenant{BaseModel: models.BaseModel{ID: *tenantID}}
+	messages, total, err := h.service.List(c.Request.Context(), tenant, page, pageSize)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.message.listFailed"), err)
 		return
@@ -85,18 +79,11 @@ func (h *AdminChatMessageHandler) GetChatList(c *gin.Context) {
 		pageSize = 50
 	}
 
-	var chats []services.ChatListDTO
-	var total int64
-	var err error
-
-	if tenantID != nil {
-		chats, total, err = h.service.GetChatList(c.Request.Context(), *tenantID, page, pageSize)
-	} else {
-		// If no tenant specified, return empty result
-		chats, total, err = h.service.GetChatList(c.Request.Context(), 0, page, pageSize)
-		total = 0
+	if tenantID == nil {
+		response.SuccessWithPagination(c, []services.ChatListDTO{}, page, pageSize, 0)
+		return
 	}
-
+	chats, total, err := h.service.GetChatList(c.Request.Context(), *tenantID, page, pageSize)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.message.listFailed"), err)
 		return
@@ -131,28 +118,18 @@ func (h *AdminChatMessageHandler) GetMessagesByChatID(c *gin.Context) {
 		return
 	}
 
+	if tenantID == nil {
+		response.SuccessWithPagination(c, []services.CloudChatMessageDTO{}, page, pageSize, 0)
+		return
+	}
 	if !h.ensureScopedContactAccess(c, tenantID, chatID) {
 		return
 	}
 
-	var messages []services.CloudChatMessageDTO
-	var total int64
-	var err error
-
-	if tenantID != nil {
-		messages, total, err = h.service.GetByChatID(c.Request.Context(), *tenantID, chatID, page, pageSize, services.ChatTimestampRange{
-			StartTimestamp: startTimestamp,
-			EndTimestamp:   endTimestamp,
-		})
-	} else {
-		// If no tenant specified, return empty result
-		messages, total, err = h.service.GetByChatID(c.Request.Context(), 0, chatID, page, pageSize, services.ChatTimestampRange{
-			StartTimestamp: startTimestamp,
-			EndTimestamp:   endTimestamp,
-		})
-		total = 0
-	}
-
+	messages, total, err := h.service.GetByChatID(c.Request.Context(), *tenantID, chatID, page, pageSize, services.ChatTimestampRange{
+		StartTimestamp: startTimestamp,
+		EndTimestamp:   endTimestamp,
+	})
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.message.listFailed"), err)
 		return
@@ -254,51 +231,11 @@ func (h *AdminChatMessageHandler) SearchGroupMessages(c *gin.Context) {
 	response.SuccessWithPagination(c, items, page, pageSize, total)
 }
 
-func (h *AdminChatMessageHandler) RebuildChatList(c *gin.Context) {
-	userIDStr := c.Query("userId")
-	chatID := c.Query("chatId")
-
-	if userIDStr == "" {
-		response.BadRequestError(c, "userId is required")
-		return
-	}
-
-	userID, parseErr := strconv.Atoi(userIDStr)
-	if parseErr != nil {
-		response.BadRequestError(c, "Invalid userId")
-		return
-	}
-
-	user := &models.User{
-		BaseModel: models.BaseModel{ID: uint(userID)},
-	}
-
-	// Call RebuildChatList with optional chatID parameter
-	var err error
-	if chatID != "" {
-		err = h.service.RebuildChatList(c.Request.Context(), user, chatID)
-	} else {
-		err = h.service.RebuildChatList(c.Request.Context(), user)
-	}
-
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.message.rebuildFailed"), err)
-		return
-	}
-
-	response.Success(c, gin.H{
-		"message": "Chat list rebuilt successfully",
-		"chatId":  chatID,
-	})
-}
-
 func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context) {
 	userIDStr := c.Query("userId")
 	contactExternalId := c.Query("contactExternalId")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	previewTimestamp, _ := strconv.ParseInt(c.DefaultQuery("previewTimestamp", "0"), 10, 64)
-	previewMessageID := c.Query("previewMessageId")
 
 	if page < 1 {
 		page = 1
@@ -342,10 +279,7 @@ func (h *AdminChatMessageHandler) GetMessagesByContactExternalId(c *gin.Context)
 		BaseModel: models.BaseModel{ID: uint(userID)},
 	}
 
-	messages, total, err := h.service.GetByChatIDByUser(c.Request.Context(), user, contactExternalId, page, pageSize, 0, 0, services.ChatPreviewHint{
-		Timestamp: previewTimestamp,
-		MessageID: previewMessageID,
-	})
+	messages, total, err := h.service.GetByChatIDByUser(c.Request.Context(), user, contactExternalId, page, pageSize, 0, 0)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.message.listFailed"), err)
 		return

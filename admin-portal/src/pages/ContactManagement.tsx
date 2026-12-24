@@ -69,8 +69,6 @@ interface Contact {
   avatar?: string;
   lastMessage: string;
   lastMessageTime: string | null;
-  previewMessageId?: string;
-  previewTimestamp?: number;
   hasChat?: boolean; // WhatsApp has chat history
   server?: string; // Contact server type
 }
@@ -207,17 +205,6 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       contactName: contact.displayName || contact.externalId,
       contactId: String(contact.id),
     });
-    if (contact.previewTimestamp) {
-      params.set('previewTimestamp', String(contact.previewTimestamp));
-    } else if (contact.lastMessageTime) {
-      const previewTimestamp = new Date(contact.lastMessageTime).getTime();
-      if (!Number.isNaN(previewTimestamp)) {
-        params.set('previewTimestamp', String(previewTimestamp));
-      }
-    }
-    if (contact.previewMessageId) {
-      params.set('previewMessageId', contact.previewMessageId);
-    }
     const chatUrl = `/chat/${contact.userId}/${contact.externalId}?${params.toString()}`;
     navigate(chatUrl);
   };

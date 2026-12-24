@@ -217,7 +217,7 @@ func (app *App) initialize() {
 	cloudCampaignService := services.NewCloudCampaignService(cloudCampaignRepo)
 	cloudTimeBasedReplyService := services.NewCloudTimeBasedReplyService(cloudTimeBasedReplyRepo)
 	cloudActionService := services.NewCloudActionService(cloudActionRepo)
-	cloudChatMessageService := services.NewCloudChatMessageService(cloudChatMessageRepo, app.redis)
+	cloudChatMessageService := services.NewCloudChatMessageService(cloudChatMessageRepo)
 	cloudCustomTagService := services.NewCloudCustomTagService(cloudCustomTagRepo)
 	cloudCallLogService := services.NewCloudCallLogService(cloudCallLogRepo)
 	cloudPluginService := services.NewCloudPluginService(cloudPluginRepo)

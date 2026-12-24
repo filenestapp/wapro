@@ -1380,25 +1380,12 @@ class ApiService {
     });
   }
 
-  async getMessagesByContactExternalId(userId: string, contactExternalId: string, page = 1, pageSize = 20, previewTimestamp?: number, previewMessageId?: string) {
-    const params: any = { userId, contactExternalId, page, pageSize };
-    if (previewTimestamp) params.previewTimestamp = previewTimestamp;
-    if (previewMessageId) params.previewMessageId = previewMessageId;
+  async getMessagesByContactExternalId(userId: string, contactExternalId: string, page = 1, pageSize = 20) {
+    const params = { userId, contactExternalId, page, pageSize };
 
     return this.requestWithPagination<any[]>({
       method: 'GET',
       url: '/admin/chat-messages/contact-messages',
-      params,
-    });
-  }
-
-  async rebuildChatList(userId: string, chatId?: string) {
-    const params: any = { userId };
-    if (chatId) params.chatId = chatId;
-
-    return this.request<any>({
-      method: 'POST',
-      url: '/admin/chat-messages/rebuild-chat-list',
       params,
     });
   }

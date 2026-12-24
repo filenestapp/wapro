@@ -236,8 +236,6 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				chatMessages.GET("/by-contact-phone", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:get_by_contact_phone"), adminChatMessage.GetMessagesByContactPhone)
 				chatMessages.GET("/test-contact-messages", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:test_contact_messages"), adminChatMessage.TestContactMessagesEndpoint)
 
-				// Write operations require additional permissions
-				chatMessages.POST("/rebuild-chat-list", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:update"), adminChatMessage.RebuildChatList)
 			}
 
 			// Custom tag management routes (require custom_tags:* permissions)

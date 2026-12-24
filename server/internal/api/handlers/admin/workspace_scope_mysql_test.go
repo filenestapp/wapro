@@ -82,7 +82,7 @@ func TestAdminWorkspaceScopeMySQL(t *testing.T) {
 	contacts := repositories.NewCloudContactRepository(db)
 	users := services.NewAdminContactService(db, contacts)
 	translator := i18n.NewManager("en")
-	messages := NewAdminChatMessageHandler(services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db), nil),
+	messages := NewAdminChatMessageHandler(services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db)),
 		services.NewCloudContactService(contacts), nil, users, translator)
 	calls := NewAdminCallLogHandler(services.NewAdminCallLogService(repositories.NewAdminCallLogRepository(db)), translator)
 	media := NewAdminMediaHandler(services.NewAdminMediaService(repositories.NewCloudMediaRepository(db)), users, translator)

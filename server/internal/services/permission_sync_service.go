@@ -368,7 +368,7 @@ func (s *permissionSyncService) getHardcodedPermissions() []models.AdminPermissi
 		"todos:list", "todos:get", "todos:delete",
 		"campaigns:list", "campaigns:get", "campaigns:delete",
 		"time_based_replies:list", "time_based_replies:get", "time_based_replies:delete",
-		"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone", "chat_messages:test_contact_messages", "chat_messages:update",
+		"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone", "chat_messages:test_contact_messages",
 		"custom_tags:list", "custom_tags:get", "custom_tags:delete",
 		"media_tags:list", "media_tags:get", "media_tags:popular", "media_tags:create", "media_tags:update", "media_tags:delete",
 		"media:list", "media:get", "media:stats", "media:create", "media:update", "media:delete",
