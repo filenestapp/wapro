@@ -189,3 +189,40 @@ func TestSensitiveContentLoggingDefaultsToOff(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadLocalEnvFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write := func(name, content string) {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".env", "OPENAI_API_KEY=env\nOPENAI_MODEL=env\nAPP_PORT=1\n")
+	write(".env.local", "OPENAI_API_KEY=local\nAPP_PORT=2\n")
+
+	load := func(t *testing.T, file string) [3]string {
+		t.Setenv("LOCAL_ENV_FILE", file)
+		t.Setenv("APP_PORT", "3")
+		for _, key := range []string{"OPENAI_API_KEY", "OPENAI_MODEL"} {
+			t.Setenv(key, "") // restores the original value after the test
+			os.Unsetenv(key)
+		}
+		cfg := Load()
+		return [3]string{os.Getenv("OPENAI_API_KEY"), os.Getenv("OPENAI_MODEL"), cfg.App.Port}
+	}
+
+	for name, tc := range map[string]struct {
+		file string
+		want [3]string
+	}{
+		"local file wins over .env, the shell wins over both": {".env.local", [3]string{"local", "env", "3"}},
+		"missing local file":           {"missing", [3]string{"env", "env", "3"}},
+		"not set, as on a real server": {"", [3]string{"env", "env", "3"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := load(t, tc.file); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
