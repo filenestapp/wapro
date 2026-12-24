@@ -147,7 +147,7 @@ func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, in
 			}
 			if err := s.todos.Create(ctx, record); err != nil {
 				if repositories.IsDuplicateKey(err) {
-					// The ID belongs to a to-do of another user. It is not answered, and the other to-dos go on.
+					// Another request of the user stored it a moment ago. It is not answered, and the other to-dos go on.
 					continue
 				}
 				return result, err

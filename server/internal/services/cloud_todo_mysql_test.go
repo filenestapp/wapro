@@ -2,8 +2,6 @@ package services
 
 import (
 	"context"
-	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -15,18 +13,8 @@ import (
 
 func TestTodoSyncQueriesMySQL(t *testing.T) {
 	db := newSeatDatabase(t)
-	// The table of the migration, not of AutoMigrate: executed_at has whole seconds there.
-	migration, err := os.ReadFile("../../migrations/000001_baseline_current_schema_mysql.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	table := regexp.MustCompile("(?s)CREATE TABLE IF NOT EXISTS `cloud_todos` .*?;").FindString(string(migration))
-	if table == "" {
-		t.Fatal("no cloud_todos table in the migration")
-	}
-	if err := db.Exec(table).Error; err != nil {
-		t.Fatal(err)
-	}
+	// The tables of the migrations, not of AutoMigrate: executed_at has whole seconds there.
+	createSyncKeyTables(t, db)
 	tenant := models.Tenant{Code: "todos", ExternalID: "todos", IsActive: true}
 	createCredentialFixtures(t, db, &tenant)
 	user := models.User{TenantID: tenant.ID, ExternalID: "todos@c.us", Status: "active"}
@@ -97,14 +85,14 @@ func TestTodoSyncQueriesMySQL(t *testing.T) {
 		t.Fatalf("executed at %v, stored %v", executedAt, row.ExecutedAt)
 	}
 
-	// The ID of another user is skipped, and a user who moved to another workspace keeps the to-dos.
+	// The ID of another user makes an own to-do, and a user who moved to another workspace keeps the to-dos.
 	moved := user
 	moved.TenantID = tenant.ID + 100
 	result, err := service.PushByUser(ctx, &moved, []CloudTodoUpsert{
-		{ID: "other", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "not mine"}},
+		{ID: "other", Version: 9, UpdatedAt: at, Payload: map[string]any{"title": "mine"}},
 		{ID: "pushed", Version: 2, UpdatedAt: at, Payload: map[string]any{"title": "moved"}},
 	})
-	if err != nil || len(result.Synced) != 1 || result.Synced[0].ID != "pushed" || len(result.Conflicts) != 0 {
+	if err != nil || len(result.Synced) != 2 || result.Synced[0].ID != "other" || result.Synced[1].ID != "pushed" || len(result.Conflicts) != 0 {
 		t.Fatalf("%v %+v", err, result)
 	}
 	if row, err := repo.FindByUserIDAndTodoID(ctx, other.ID, "other"); err != nil || row.Title != "other" {
@@ -135,8 +123,8 @@ func TestTodoSyncQueriesMySQL(t *testing.T) {
 		t.Fatal("the deleted to-do was not found as deleted")
 	}
 
-	expect("without a time", since(time.Time{}), "kept", "pushed")
-	expect("since the start", since(at.AddDate(-1, 0, 0)), "admin", "kept", "pushed", "removed")
+	expect("without a time", since(time.Time{}), "kept", "other", "pushed")
+	expect("since the start", since(at.AddDate(-1, 0, 0)), "admin", "kept", "other", "pushed", "removed")
 	expect("since the last write", since(deleted.UpdatedAt), "admin")
 	expect("after the last write", since(deleted.UpdatedAt.Add(time.Millisecond)))
 }
