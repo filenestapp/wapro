@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudKnowledgeLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -114,6 +115,7 @@ class KnowledgeSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('knowledge');
       const response = await apiClient.request<{ synced?: SyncKnowledgeItem[]; conflicts?: SyncKnowledgeItem[] }, SyncPushPayload>(
         '/user/sync/knowledge',
         {
@@ -125,7 +127,7 @@ class KnowledgeSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteEntry(item);
+        await this.applyRemoteEntry(item, deletedHere);
       }
 
       const conflicts = response.data?.conflicts ?? [];
@@ -141,10 +143,11 @@ class KnowledgeSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('knowledge');
       const response = await apiClient.request<{ entries: SyncKnowledgeItem[] }>(`/user/sync/knowledge${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.entries ?? [];
       for (const item of items) {
-        await this.applyRemoteEntry(item);
+        await this.applyRemoteEntry(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull knowledge changes:', error);
@@ -152,7 +155,7 @@ class KnowledgeSyncManager {
     }
   }
 
-  private async applyRemoteEntry(item: SyncKnowledgeItem) {
+  private async applyRemoteEntry(item: SyncKnowledgeItem, deletedHere: DeletedHere) {
     if (!item.id) return;
 
     if (item.deleted) {
@@ -179,6 +182,8 @@ class KnowledgeSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(item.id)) return;
 
     if (existing && localVersion === remoteVersion) return;
 

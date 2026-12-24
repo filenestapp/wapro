@@ -8,6 +8,7 @@ import { localDataProvider } from '../dataProviders/localProvider';
 import { settingService } from '../settingService';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 export interface CampaignSyncOptions {
   batchSize?: number;
@@ -125,6 +126,7 @@ class CampaignSyncManager {
         message: t('downloadingChanges')
       });
 
+      const deletedHere = watchDeletions('campaign');
       const remoteCampaigns = await this.fetchRemoteCampaignsSince(lastSyncTime);
 
       // 3. 分析冲突和差异
@@ -153,7 +155,7 @@ class CampaignSyncManager {
           message: t('downloadingChanges') + ' (' + toDownload.length + ' campaigns)'
         });
 
-        result.downloaded = await this.downloadCampaigns(toDownload, options, result.errors);
+        result.downloaded = await this.downloadCampaigns(toDownload, deletedHere, options, result.errors);
       }
 
       // 6. 处理冲突
@@ -369,7 +371,7 @@ class CampaignSyncManager {
   /**
    * 从云端下载campaigns - 只更新本地数据库
    */
-  private async downloadCampaigns(campaigns: DbCampaign[], options: CampaignSyncOptions, errors: string[] = []): Promise<number> {
+  private async downloadCampaigns(campaigns: DbCampaign[], deletedHere: DeletedHere, options: CampaignSyncOptions, errors: string[] = []): Promise<number> {
     let downloadedCount = 0;
 
     for (const campaign of campaigns) {
@@ -385,7 +387,7 @@ class CampaignSyncManager {
             }
             const payload = this.convertCampaignToPayload(campaign);
             await localDataProvider.campaigns.update(campaign.id, payload);
-          } else {
+          } else if (!(await deletedHere(campaign.id))) {
             await localDataProvider.campaigns.create(campaign);
           }
 

@@ -4,6 +4,7 @@ import { t } from '../../utils/translation';
 import { remoteDataProvider, localDataProvider } from '../dataProvider';
 import { isCloudSyncEnabled } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 export interface TimeBasedReplySyncOptions {
   batchSize?: number;
@@ -92,6 +93,7 @@ class TimeBasedReplySyncManager {
         message: t('loadingRemoteData')
       });
 
+      const deletedHere = watchDeletions('timeBasedReply');
       const remoteReplies = await remoteDataProvider.timeBasedReplies.list(false);
       debugLogger.log('timeBasedReplySyncManager remoteReplies', remoteReplies);
       // 3. 分析差异
@@ -123,7 +125,7 @@ class TimeBasedReplySyncManager {
           message: t('downloadingChanges') + ' (' + toDownload.length + ' items)'
         });
 
-        result.downloaded = await this.downloadTimeBasedReplies(toDownload, options, result.errors);
+        result.downloaded = await this.downloadTimeBasedReplies(toDownload, deletedHere, options, result.errors);
       }
 
       // 6. 处理冲突
@@ -306,7 +308,7 @@ class TimeBasedReplySyncManager {
   /**
    * 下载远程变更到本地
    */
-  private async downloadTimeBasedReplies(replies: DbTimeBasedReply[], options: TimeBasedReplySyncOptions, errors: string[] = []): Promise<number> {
+  private async downloadTimeBasedReplies(replies: DbTimeBasedReply[], deletedHere: DeletedHere, options: TimeBasedReplySyncOptions, errors: string[] = []): Promise<number> {
     let downloadedCount = 0;
 
     for (const reply of replies) {
@@ -330,7 +332,7 @@ class TimeBasedReplySyncManager {
             if (remoteVersion > existingVersion) {
               await localDataProvider.timeBasedReplies.update(reply.id, this.convertTimeBasedReplyToPayload(reply));
             }
-          } else {
+          } else if (!(await deletedHere(reply.id))) {
             await localDataProvider.timeBasedReplies.create(this.convertTimeBasedReplyToPayload(reply));
           }
         }

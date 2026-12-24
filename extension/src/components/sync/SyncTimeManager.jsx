@@ -12,6 +12,7 @@ import {
   setCloudSyncEnabled,
   SYNC_MODULES
 } from '../../services/syncTimeManager';
+import { SYNC_QUEUE_EVENT, syncQueue } from '../../services/dataProviders/syncQueue';
 import { appStartupManager } from '../../services/appStartupManager';
 import { authService } from '../../services/authService';
 import { isAccountEmailUnverified, planAllowsCloudSync, rereadPlan } from '../../services/billingService';
@@ -46,6 +47,9 @@ const SyncTimeManager = () => {
   const [togglingSync, setTogglingSync] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncingModules, setSyncingModules] = useState({});
+  const [unsynced, setUnsynced] = useState({ waiting: 0, refused: [] });
+  const [retryingRefused, setRetryingRefused] = useState(false);
+  const [dismissPrompt, setDismissPrompt] = useState(false);
 
   useEffect(() => {
     loadSyncTimes();
@@ -54,6 +58,35 @@ const SyncTimeManager = () => {
     window.addEventListener('billing:subscription-updated', updatePlan);
     return () => window.removeEventListener('billing:subscription-updated', updatePlan);
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadUnsynced = () => syncQueue.getUnsynced()
+      .then(result => { if (mounted) setUnsynced(result); })
+      .catch(error => debugLogger.error('Failed to read the unsynced changes:', error));
+    loadUnsynced();
+    window.addEventListener(SYNC_QUEUE_EVENT, loadUnsynced);
+    return () => {
+      mounted = false;
+      window.removeEventListener(SYNC_QUEUE_EVENT, loadUnsynced);
+    };
+  }, []);
+
+  const handleRetryRefused = async () => {
+    setRetryingRefused(true);
+    try {
+      await syncQueue.retryRefused();
+    } catch (error) {
+      debugLogger.error('Failed to send the refused changes again:', error);
+    } finally {
+      setRetryingRefused(false);
+    }
+  };
+
+  const handleDismissRefused = async () => {
+    setDismissPrompt(false);
+    await syncQueue.dismissRefused();
+  };
 
   const loadSyncTimes = async () => {
     setLoading(true);
@@ -329,6 +362,19 @@ const SyncTimeManager = () => {
         cancelText={t('cancel') || 'Cancel'}
       />
 
+      <Prompt
+        isOpen={dismissPrompt}
+        onClose={() => setDismissPrompt(false)}
+        onConfirm={handleDismissRefused}
+        onCancel={() => setDismissPrompt(false)}
+        title={t('syncRefusedDismiss')}
+        message={t('syncRefusedDismissConfirm')}
+        type="confirm"
+        variant="warning"
+        confirmText={t('syncRefusedDismiss')}
+        cancelText={t('cancel')}
+      />
+
       {/* Render all toasts */}
       {toasts.map(toast => (
         <Toast
@@ -385,7 +431,42 @@ const SyncTimeManager = () => {
             </button>
           </div>
         </div>
-{/* Sync Now Button */}
+        {cloudSyncEnabled && unsynced.waiting > 0 && (
+          <p role="status" className="flex items-center gap-2 p-4 text-sm text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600">
+            <Clock size={16} className="shrink-0" />
+            {t('syncWaitingChanges', { count: unsynced.waiting })}
+          </p>
+        )}
+        {cloudSyncEnabled && unsynced.refused.length > 0 && (
+          <div role="alert" className="p-4 bg-orange-50 dark:bg-orange-900/20 rounded-lg border border-orange-200 dark:border-orange-800">
+            <div className="flex items-start gap-2 text-sm text-gray-900 dark:text-gray-100">
+              <AlertCircle size={16} className="mt-0.5 shrink-0 text-orange-600 dark:text-orange-400" />
+              <div>
+                <p className="font-medium">{t('syncRefusedTitle')}</p>
+                <p>{unsynced.refused.map(({ module, count }) => `${getModuleNameByKey(module)} (${count})`).join(', ')}</p>
+                <p className="mt-1 text-gray-600 dark:text-gray-300">{t('syncRefusedDesc')}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 mt-3">
+              <button
+                type="button"
+                onClick={() => setDismissPrompt(true)}
+                disabled={retryingRefused}
+                className="px-3 py-1.5 text-sm text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md disabled:opacity-50"
+              >
+                {t('syncRefusedDismiss')}
+              </button>
+              <button
+                type="button"
+                onClick={handleRetryRefused}
+                disabled={retryingRefused}
+                className="px-3 py-1.5 text-sm text-orange-700 dark:text-orange-300 bg-orange-100 dark:bg-orange-900/30 hover:bg-orange-200 dark:hover:bg-orange-900/50 rounded-md disabled:opacity-50"
+              >
+                {t('syncRefusedRetry')}
+              </button>
+            </div>
+          </div>
+        )}
         {/* Summary Card */}
         {cloudSyncEnabled && summary && (
           <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600">

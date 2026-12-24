@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudMessagesLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -124,6 +125,7 @@ class MessageSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('message');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/messages',
         {
@@ -136,7 +138,7 @@ class MessageSyncManager {
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
         debugLogger.log('Applying synced message:', item);
-        await this.applyRemoteMessage(item);
+        await this.applyRemoteMessage(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
@@ -151,10 +153,11 @@ class MessageSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('message');
       const response = await apiClient.request<{ messages: SyncMessageItem[] }>(`/user/sync/messages${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.messages ?? [];
       for (const item of items) {
-        await this.applyRemoteMessage(item);
+        await this.applyRemoteMessage(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull message changes:', error);
@@ -162,7 +165,7 @@ class MessageSyncManager {
     }
   }
 
-  private async applyRemoteMessage(item: SyncMessageItem) {
+  private async applyRemoteMessage(item: SyncMessageItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await dbUtils.getMessage(id);
@@ -183,6 +186,8 @@ class MessageSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
     const payload = item.payload ?? {};

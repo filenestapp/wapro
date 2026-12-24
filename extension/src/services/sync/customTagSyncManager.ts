@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudCustomTagsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -120,6 +121,7 @@ class CustomTagSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('customTag');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/custom-tags',
         {
@@ -131,7 +133,7 @@ class CustomTagSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemoteCustomTag(item);
+        await this.applyRemoteCustomTag(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
@@ -146,10 +148,11 @@ class CustomTagSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('customTag');
       const response = await apiClient.request<{ tags: SyncCustomTagItem[] }>(`/user/sync/custom-tags${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
-        await this.applyRemoteCustomTag(item);
+        await this.applyRemoteCustomTag(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull customTag changes:', error);
@@ -157,7 +160,7 @@ class CustomTagSyncManager {
     }
   }
 
-  private async applyRemoteCustomTag(item: SyncCustomTagItem) {
+  private async applyRemoteCustomTag(item: SyncCustomTagItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await db.customTags.get(id);
@@ -178,6 +181,8 @@ class CustomTagSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     if (existing && localVersion === remoteVersion) return;
 

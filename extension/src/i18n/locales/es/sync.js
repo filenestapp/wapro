@@ -134,6 +134,12 @@ export default {
     syncModuleChatList: 'Mensajes de Chat',
     syncModuleTimeBasedReplies: 'Respuestas Programadas',
     syncModuleSettings: 'Configuración',
+    syncWaitingChanges: 'Cambios pendientes de sincronizar: {count}. WAPro sigue intentándolo.',
+    syncRefusedTitle: 'Algunos cambios no se sincronizaron',
+    syncRefusedDesc: 'La nube no los aceptó. Están guardados en este dispositivo. Edita el registro o inténtalo de nuevo.',
+    syncRefusedRetry: 'Reintentar',
+    syncRefusedDismiss: 'Dejar de sincronizar estos cambios',
+    syncRefusedDismissConfirm: 'WAPro ya no enviará estos cambios a la nube. Un registro que eliminaste aquí puede seguir en la nube. Esta acción no se puede deshacer.',
 
 
   // Cloud Sync Toggle

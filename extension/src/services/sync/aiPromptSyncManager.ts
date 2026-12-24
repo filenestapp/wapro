@@ -5,6 +5,7 @@ import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudAIPromptsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -128,6 +129,7 @@ class AIPromptSyncManager {
         })),
       };
 
+      const deletedHere = watchDeletions('aiPrompt');
       const response = await apiClient.request<SyncPushResponse, SyncPushPayload>(
         '/user/sync/ai-prompts',
         {
@@ -139,13 +141,13 @@ class AIPromptSyncManager {
 
       const synced = response.data?.synced ?? [];
       for (const item of synced) {
-        await this.applyRemotePrompt(item);
+        await this.applyRemotePrompt(item, deletedHere);
       }
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('AI Prompt sync conflicts detected:', conflicts.length);
         for (const item of conflicts) {
-          await this.applyRemotePrompt(item);
+          await this.applyRemotePrompt(item, deletedHere);
         }
       }
     } catch (error) {
@@ -157,10 +159,11 @@ class AIPromptSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('aiPrompt');
       const response = await apiClient.request<{ prompts: SyncAIPromptItem[] }>(`/user/sync/ai-prompts${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.prompts ?? [];
       for (const item of items) {
-        await this.applyRemotePrompt(item);
+        await this.applyRemotePrompt(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull AI Prompt changes:', error);
@@ -168,7 +171,7 @@ class AIPromptSyncManager {
     }
   }
 
-  private async applyRemotePrompt(item: SyncAIPromptItem) {
+  private async applyRemotePrompt(item: SyncAIPromptItem, deletedHere: DeletedHere) {
     const id = item.id;
 
     const existing = await db.aiPrompts.get(id);
@@ -186,6 +189,8 @@ class AIPromptSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(id)) return;
 
     if (existing && localVersion === remoteVersion) return;
 

@@ -143,6 +143,8 @@ export interface DbSyncQueue {
   payload?: any;
   /** The workspace and user that it belongs to. */
   account?: string;
+  /** The server does not accept it. It is only sent again when the user asks for it. */
+  refused?: boolean;
 }
 
 export interface DbSetting {

@@ -5,6 +5,7 @@ import { DefaultCustomData } from '../../utils/functions';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { watchDeletions, type DeletedHere } from './deletedHere';
 
 // const LAST_SYNC_KEY = 'cloudContactsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -137,6 +138,7 @@ class ContactSyncManager {
         deleted: false,
       }));
 
+      const deletedHere = watchDeletions('contact');
       const response = await apiClient.request<SyncPushResponse, SyncPushRequest>(
         '/user/sync/contacts',
         {
@@ -148,12 +150,12 @@ class ContactSyncManager {
       );
 
       const synced = response.data?.synced ?? [];
-      await Promise.all(synced.map(item => this.applyRemoteContact(item)));
+      await Promise.all(synced.map(item => this.applyRemoteContact(item, deletedHere)));
 
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('Contact sync conflicts detected:', conflicts.length);
-        await Promise.all(conflicts.map(item => this.applyRemoteContact(item)));
+        await Promise.all(conflicts.map(item => this.applyRemoteContact(item, deletedHere)));
       }
     } catch (error) {
       debugLogger.warn('Failed to push contact changes:', error);
@@ -164,6 +166,7 @@ class ContactSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
+      const deletedHere = watchDeletions('contact');
       const response = await apiClient.request<{ contacts: SyncResponseItem[] }>(
         `/user/sync/contacts${sinceParam}`,
         { suppressErrorToast: true }
@@ -175,7 +178,7 @@ class ContactSyncManager {
       }
 
       for (const item of items) {
-        await this.applyRemoteContact(item);
+        await this.applyRemoteContact(item, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to pull contact changes:', error);
@@ -183,7 +186,7 @@ class ContactSyncManager {
     }
   }
 
-  private async applyRemoteContact(item: SyncResponseItem) {
+  private async applyRemoteContact(item: SyncResponseItem, deletedHere: DeletedHere) {
     if (!item.id) {
       return;
     }
@@ -205,6 +208,8 @@ class ContactSyncManager {
       }
       return;
     }
+
+    if (!existing && await deletedHere(item.id)) return;
 
     if(localVersion === remoteVersion) return;
 
