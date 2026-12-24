@@ -173,6 +173,14 @@ func (r *fileUploadRepository) Reserve(ctx context.Context, file models.FileUplo
 func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.FileUpload, userID uint) error {
 	now := time.Now()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTenantFiles(tx, file.TenantID); err != nil {
+			return err
+		}
+		// Another device can have stored the same file and deleted it before this upload ended.
+		if err := tx.Model(&models.FileUpload{}).Where("id = ? AND released_at IS NOT NULL", file.ID).
+			Updates(map[string]any{"released_at": nil, "user_id": userID}).Error; err != nil {
+			return err
+		}
 		result := tx.Model(&models.FileUpload{}).Where("id = ?", file.ID).Update("stored_at", now)
 		if result.Error != nil {
 			return result.Error

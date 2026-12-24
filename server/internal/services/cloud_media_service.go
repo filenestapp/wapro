@@ -222,6 +222,8 @@ func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User,
 		existingMedia.Version = max(existingMedia.Version+1, media.Version)
 	}
 
+	// Else a sync that still has the former entry with the same version would look newer than this change.
+	existingMedia.DataUpdatedAt = time.Now()
 	if !media.UpdatedAt.IsZero() {
 		existingMedia.DataUpdatedAt = media.UpdatedAt
 	}

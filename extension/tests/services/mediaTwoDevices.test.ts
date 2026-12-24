@@ -173,6 +173,19 @@ describe('a file that is deleted on one device', () => {
   });
 });
 
+it('a new name is kept when the file is deleted and added again before anything was sent', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed', tags: ['t'], description: 'text' });
+  await mediaService.delete('m1');
+  offline = false;
+  await upload('photo', 'again');
+  await syncQueue.processQueue();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', tags: ['t'], description: 'text' });
+  expect(await names()).toEqual(['renamed']);
+});
+
 it('a late deletion does not remove what the other device uploaded after it', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   await upload('photo', 'm1');

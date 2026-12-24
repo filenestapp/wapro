@@ -876,6 +876,49 @@ func TestLateDeletionKeepsALaterUploadMySQL(t *testing.T) {
 	}
 }
 
+// The app sends only what was changed, and then its next sync has the whole entry.
+func TestASyncWithTheVersionOfAChangeDoesNotReplaceItMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 1)[0]
+	url := m.url("same")
+	entry := func(version int, ago time.Duration) string {
+		at := time.Now().Add(-ago).UTC().Format(time.RFC3339Nano)
+		return fmt.Sprintf(`{"id":"a","name":"n","originalName":"n","type":"image","size":4,"url":%q,"mimeType":"image/png","tags":[],"version":%d,"updatedAt":%q}`, url, version, at)
+	}
+	m.json("POST", "/user/media", entry(1, 10*time.Minute))
+	m.json("PATCH", "/user/media/a", `{"tags":["t"],"version":2}`) // the other device
+	m.json("PATCH", "/user/media/a", `{"name":"new","version":3}`)
+	m.json("POST", "/user/sync/media", `{"media":[`+entry(3, time.Minute)+`]}`)
+	var stored models.CloudMedia
+	if err := f.db.Where("media_id = ?", "a").Take(&stored).Error; err != nil || stored.Name != "new" || string(stored.Tags) != `["t"]` {
+		t.Errorf("got %q with %s, %v", stored.Name, stored.Tags, err)
+	}
+}
+
+func TestAnUploadThatEndsAfterADeletionKeepsTheFileMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	repo, ctx := repositories.NewFileUploadRepository(f.db), context.Background()
+	url := m[0].url("same")
+	m[0].json("POST", "/user/media", mediaEntry("a", url)+"}")
+	var file models.FileUpload // the second upload began before the first one ended
+	if err := f.db.Take(&file).Error; err != nil {
+		t.Fatal(err)
+	}
+	m[0].json("DELETE", "/user/media/a", "")
+	m[0].wantUsed(0)
+	if err := repo.MarkStored(ctx, &file, m[1].id); err != nil {
+		t.Fatal(err)
+	}
+	m[1].wantUsed(4)
+	m[1].json("POST", "/user/media", mediaEntry("b", url)+"}")
+	if err := f.db.Take(&file, file.ID).Error; err != nil || file.UserID != m[1].id {
+		t.Errorf("the file belongs to %d, %v", file.UserID, err)
+	}
+	f.later()
+	f.clean(1)
+}
+
 // The clocks of the devices do not matter.
 func TestPullUsesTheClockOfTheServerMySQL(t *testing.T) {
 	f := newStorageFixture(t)
