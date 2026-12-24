@@ -35,6 +35,9 @@ class SyncQueueManager {
    * 添加项目到队列
    */
   async addToQueue(item: Omit<QueueItem, 'retryCount'>, payload?: any) {
+    // Chat messages are not retried here: the chat sync uploads what is missing from its own cursor.
+    if (item.entityType === 'chatMessages') return;
+
     const queueItem: QueueItem = {
       id: item.id,
       operation: item.operation,
