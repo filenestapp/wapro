@@ -817,6 +817,51 @@ describe('many chats', () => {
     expect(most).toBe(4);
   });
 
+  it('look again for new messages when WhatsApp showed none', async () => {
+    addChat('a@c.us', 3);
+    await chatListSyncManager.syncAll();
+    receive('a@c.us');
+    const readHistory = mocks.waRequest.getMockImplementation()!;
+    mocks.waRequest.mockResolvedValue([]);
+    await chatListSyncManager.syncAll();
+    mocks.waRequest.mockImplementation(readHistory);
+    takeUploaded();
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual(['a@c.us#4']);
+  });
+
+  it('do not wait after empty answers when another message arrives', async () => {
+    addChat('a@c.us', 3);
+    await chatListSyncManager.syncAll();
+    const readHistory = mocks.waRequest.getMockImplementation()!;
+    mocks.waRequest.mockResolvedValue([]);
+    receive('a@c.us');
+    for (let i = 0; i < 4; i++) await chatListSyncManager.syncAll();
+    expect((await cloud('a@c.us')).retryAt).toBeGreaterThan(Date.now());
+    mocks.waRequest.mockImplementation(readHistory);
+    takeUploaded();
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([]);
+    receive('a@c.us');
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual(['a@c.us#4', 'a@c.us#5']);
+  });
+
+  it('keep the rest of the history while WhatsApp shows none', async () => {
+    addChat('a@c.us', 700);
+    mocks.apiRequest.mockImplementationOnce(storeAll).mockRejectedValueOnce(new Error('503'));
+    await chatListSyncManager.syncAll();
+    expect(new Set(takeUploaded()).size).toBe(200);
+    const readHistory = mocks.waRequest.getMockImplementation()!;
+    mocks.waRequest.mockResolvedValue([]);
+    await chatListSyncManager.syncAll();
+    expect((await cloud('a@c.us')).backfill).toMatchObject({ oldestId: 'a@c.us#501', failures: 1 });
+    mocks.waRequest.mockImplementation(readHistory);
+    await chatListSyncManager.syncAll();
+    expect(new Set(takeUploaded()).size).toBe(500);
+    expect((await cloud('a@c.us')).backfill).toBeUndefined();
+  });
+
   it('need no browser function newer than the extension supports', async () => {
     vi.stubGlobal('AbortSignal', { ...AbortSignal, any: undefined, timeout: undefined });
     addChat('a@c.us', 1);
@@ -1058,6 +1103,32 @@ describe('a message whose live upload failed', () => {
     expect(takeUploaded()).toContain('a@c.us#11');
     expect(vi.getTimerCount()).toBe(0);
     change.mockRestore();
+  });
+
+  it('stays noted while WhatsApp shows no messages, and is tried less and less often', async () => {
+    fail();
+    await upload(11);
+    (chatListSyncManager as any).missedChats.clear(); // this is about the runs over all chats
+    await wait(30_000);
+    vi.useRealTimers();
+    const readHistory = mocks.waRequest.getMockImplementation()!;
+    mocks.waRequest.mockResolvedValue([]);
+    const now = vi.spyOn(Date, 'now');
+    const time = 1_900_000_000_000;
+    now.mockReturnValue(time);
+    for (let i = 0; i < 3; i++) await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(await cloud('a@c.us')).toMatchObject({ missedSince: 11, cursorId: 'a@c.us#10', failures: 3 });
+    mocks.waRequest.mockClear();
+    await chatListSyncManager.syncAll();
+    expect(mocks.waRequest).not.toHaveBeenCalled();
+
+    mocks.waRequest.mockImplementation(readHistory);
+    now.mockReturnValue(time + 3_600_000);
+    await chatListSyncManager.syncAll();
+    now.mockRestore();
+    expect(takeUploaded()).toContain('a@c.us#11');
+    expect((await cloud('a@c.us')).missedSince).toBeUndefined();
+    expect((await cloud('a@c.us')).failures).toBeUndefined();
   });
 
   it('is left to the runs over all chats when nothing of the chat is uploaded yet', async () => {
