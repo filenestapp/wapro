@@ -809,6 +809,24 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 			return err
 		}
 	}
+	ended, err := s.endedSubscriptionOfEvent(ctx, event.Type, event.Data.Object, subscription)
+	if err != nil {
+		return err
+	}
+	if ended != nil && event.Type != "invoice.paid" {
+		// Voiding can take long, and other events change the workspace meanwhile. So the end of the
+		// subscription is stored first. The event is recorded last, so that Stripe sends it again
+		// when an invoice is not voided.
+		if err := s.applyStripeEvent(ctx, event.Type, event.Data.Object, subscription); err != nil {
+			return err
+		}
+		if err := s.voidUnpaidInvoices(ctx, ended.ID); err != nil {
+			log.Printf("ERROR billing: stripe subscription %s ended: %v", ended.ID, err)
+			return err
+		}
+		_, err := s.repo.RecordBillingEventIfNew(ctx, event.ID, event.Type)
+		return err
+	}
 
 	isNew, err := s.repo.RecordBillingEventIfNew(ctx, event.ID, event.Type)
 	if err != nil {
@@ -817,10 +835,16 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 	if !isNew {
 		return nil // Idempotent replay
 	}
+	if ended != nil && event.Type == "invoice.paid" {
+		logPaymentAfterEnd(event.Data.Object, ended)
+	}
+	return s.applyStripeEvent(ctx, event.Type, event.Data.Object, subscription)
+}
 
-	switch event.Type {
+func (s *billingService) applyStripeEvent(ctx context.Context, eventType string, rawObj json.RawMessage, subscription *StripeSubscriptionObject) error {
+	switch eventType {
 	case "checkout.session.completed":
-		return s.handleCheckoutCompleted(ctx, event.Data.Object, subscription)
+		return s.handleCheckoutCompleted(ctx, rawObj, subscription)
 	// Stripe drops a change that stays unpaid, and then voids its invoice.
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.pending_update_applied",
 		"customer.subscription.pending_update_expired", "invoice.paid", "invoice.payment_failed", "invoice.voided",
@@ -828,7 +852,7 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 		return s.handleSubscriptionUpdated(ctx, subscription, false)
 	case "customer.subscription.deleted":
 		// The customer can have another subscription, which then takes over.
-		return s.handleSubscriptionUpdated(ctx, subscription, subscription.ID == eventObjectID(event.Data.Object))
+		return s.handleSubscriptionUpdated(ctx, subscription, subscription.ID == eventObjectID(rawObj))
 	default:
 		return nil
 	}
@@ -843,22 +867,9 @@ func (s *billingService) subscriptionOfEvent(ctx context.Context, eventType stri
 			return nil, err
 		}
 	} else {
-		var object struct {
-			Customer     string `json:"customer"`
-			Subscription string `json:"subscription"`
-			// Invoices of newer Stripe API versions name the subscription here only.
-			Parent struct {
-				SubscriptionDetails struct {
-					Subscription string `json:"subscription"`
-				} `json:"subscription_details"`
-			} `json:"parent"`
-		}
-		if err := json.Unmarshal(rawObj, &object); err != nil {
+		var err error
+		if sent.ID, sent.Customer, err = eventSubscription(rawObj); err != nil {
 			return nil, err
-		}
-		sent.ID, sent.Customer = object.Subscription, object.Customer
-		if sent.ID == "" {
-			sent.ID = object.Parent.SubscriptionDetails.Subscription
 		}
 		// Only Stripe can tell what was paid.
 		if sent.ID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
@@ -890,6 +901,112 @@ func (s *billingService) subscriptionOfEvent(ctx context.Context, eventType stri
 		return nil, fmt.Errorf("read the subscription of the event: %w", err)
 	}
 	return latest, nil
+}
+
+// eventSubscription returns the IDs of the subscription and the customer that a checkout or an
+// invoice names.
+func eventSubscription(rawObj json.RawMessage) (subscriptionID, customerID string, err error) {
+	var object struct {
+		Customer     string `json:"customer"`
+		Subscription string `json:"subscription"`
+		// Invoices of newer Stripe API versions name the subscription here only.
+		Parent struct {
+			SubscriptionDetails struct {
+				Subscription string `json:"subscription"`
+			} `json:"subscription_details"`
+		} `json:"parent"`
+	}
+	if err := json.Unmarshal(rawObj, &object); err != nil {
+		return "", "", err
+	}
+	if object.Subscription == "" {
+		object.Subscription = object.Parent.SubscriptionDetails.Subscription
+	}
+	return object.Subscription, object.Customer, nil
+}
+
+// endedSubscriptionOfEvent returns the subscription that the event itself is about when it has
+// ended, or nil. used is the subscription that the workspace uses after the event.
+func (s *billingService) endedSubscriptionOfEvent(ctx context.Context, eventType string, rawObj json.RawMessage, used *StripeSubscriptionObject) (*StripeSubscriptionObject, error) {
+	if s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+		return nil, nil
+	}
+	var subject StripeSubscriptionObject
+	switch eventType {
+	case "customer.subscription.deleted":
+		if err := json.Unmarshal(rawObj, &subject); err != nil {
+			return nil, err
+		}
+	case "invoice.paid", "invoice.payment_failed":
+		id, _, err := eventSubscription(rawObj)
+		if err != nil || id == "" {
+			return nil, err
+		}
+		if used == nil || used.ID != id {
+			if used, err = s.stripeClient.GetSubscription(ctx, id); err != nil {
+				return nil, fmt.Errorf("read the subscription of the invoice: %w", err)
+			}
+		}
+		if used.Status != "canceled" {
+			return nil, nil
+		}
+		subject = *used
+	}
+	if subject.ID == "" {
+		return nil, nil
+	}
+	// The Stripe account can hold customers that belong to no workspace.
+	if parseTenantIDFromMetadata(subject.Metadata, "") == 0 {
+		if _, err := s.repo.FindSubscriptionByStripeCustomerID(ctx, subject.Customer); errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return &subject, nil
+}
+
+// voidUnpaidInvoices voids the invoices of an ended subscription, because Stripe keeps them payable:
+// https://docs.stripe.com/billing/subscriptions/overview#subscription-statuses
+func (s *billingService) voidUnpaidInvoices(ctx context.Context, subscriptionID string) error {
+	var failed error
+	for range 2 {
+		unpaid, err := s.stripeClient.ListUnpaidInvoices(ctx, subscriptionID)
+		if err != nil {
+			return fmt.Errorf("read the unpaid invoices of an ended subscription: %w", err)
+		}
+		failed = nil
+		for _, invoice := range unpaid {
+			// Its invoice.paid or invoice.payment_failed event is still to come.
+			if invoice.PaymentIntent.Status == "processing" {
+				continue
+			}
+			if err := s.stripeClient.VoidInvoice(ctx, invoice.ID); err != nil {
+				failed = errors.Join(failed, fmt.Errorf("void invoice %s of an ended subscription: %w", invoice.ID, err))
+			}
+		}
+		if failed == nil {
+			return nil
+		}
+		// An invoice that was just paid cannot be voided. It is not in the list the next time.
+	}
+	return failed
+}
+
+// logPaymentAfterEnd reports an invoice that was paid after its subscription ended. An earlier
+// payment can have a late event.
+func logPaymentAfterEnd(rawObj json.RawMessage, ended *StripeSubscriptionObject) {
+	var invoice struct {
+		ID                string `json:"id"`
+		AmountPaid        int64  `json:"amount_paid"`
+		StatusTransitions struct {
+			PaidAt int64 `json:"paid_at"`
+		} `json:"status_transitions"`
+	}
+	_ = json.Unmarshal(rawObj, &invoice)
+	if invoice.AmountPaid > 0 && invoice.StatusTransitions.PaidAt >= ended.EndedAt {
+		log.Printf("ERROR billing: stripe customer %s paid invoice %s after subscription %s ended; refund it in Stripe", ended.Customer, invoice.ID, ended.ID)
+	}
 }
 
 func eventObjectID(rawObj json.RawMessage) string {

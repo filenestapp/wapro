@@ -39,6 +39,10 @@ type StripeClient interface {
 	ListOpenCheckoutSessions(ctx context.Context, customerID string) ([]StripeCheckoutSessionResponse, error)
 	// ExpireCheckoutSession fails when the checkout is not open any more.
 	ExpireCheckoutSession(ctx context.Context, sessionID string) error
+	// ListUnpaidInvoices returns the invoices of a subscription that can still be paid.
+	ListUnpaidInvoices(ctx context.Context, subscriptionID string) ([]StripeInvoice, error)
+	// VoidInvoice fails when the invoice was paid or voided meanwhile.
+	VoidInvoice(ctx context.Context, invoiceID string) error
 }
 
 type StripeSubscriptionUpdateRequest struct {
@@ -85,6 +89,7 @@ type StripeSubscriptionObject struct {
 	TrialEnd           *int64            `json:"trial_end"`
 	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
 	Created            int64             `json:"created"`
+	EndedAt            int64             `json:"ended_at"`
 	Metadata           map[string]string `json:"metadata"`
 	// Schedule is the ID of the schedule that holds a change for the end of the billing period.
 	Schedule string `json:"schedule"`
@@ -97,6 +102,7 @@ type StripeSubscriptionObject struct {
 
 // StripeInvoice has no status when Stripe sent only the ID of the invoice, as events do.
 type StripeInvoice struct {
+	ID            string              `json:"id"`
 	Status        string              `json:"status"`
 	PaymentIntent StripePaymentIntent `json:"payment_intent"`
 }
@@ -381,6 +387,36 @@ func (c *HTTPStripeClient) ExpireCheckoutSession(ctx context.Context, sessionID 
 		return ErrStripeNotConfigured
 	}
 	return c.doFormRequest(ctx, http.MethodPost, "/v1/checkout/sessions/"+url.PathEscape(sessionID)+"/expire", url.Values{}, nil)
+}
+
+func (c *HTTPStripeClient) ListUnpaidInvoices(ctx context.Context, subscriptionID string) ([]StripeInvoice, error) {
+	if !c.IsConfigured() {
+		return nil, ErrStripeNotConfigured
+	}
+	// Without the filter Stripe would list the invoices of every customer.
+	if subscriptionID == "" {
+		return nil, errors.New("missing stripe subscription id")
+	}
+	var unpaid []StripeInvoice
+	// An uncollectible invoice can still be paid: https://docs.stripe.com/invoicing/overview
+	for _, status := range []string{"open", "uncollectible"} {
+		var resp struct {
+			Data []StripeInvoice `json:"data"`
+		}
+		query := url.Values{"subscription": {subscriptionID}, "status": {status}, "limit": {"100"}, "expand[]": {"data.payment_intent"}}
+		if err := c.doFormRequest(ctx, http.MethodGet, "/v1/invoices?"+query.Encode(), nil, &resp); err != nil {
+			return nil, err
+		}
+		unpaid = append(unpaid, resp.Data...)
+	}
+	return unpaid, nil
+}
+
+func (c *HTTPStripeClient) VoidInvoice(ctx context.Context, invoiceID string) error {
+	if !c.IsConfigured() {
+		return ErrStripeNotConfigured
+	}
+	return c.doFormRequest(ctx, http.MethodPost, "/v1/invoices/"+url.PathEscape(invoiceID)+"/void", url.Values{}, nil)
 }
 
 func (c *HTTPStripeClient) doFormRequest(ctx context.Context, method, path string, form url.Values, out interface{}) error {
