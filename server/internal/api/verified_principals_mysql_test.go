@@ -259,25 +259,16 @@ func TestVerifiedPrincipalsMySQL(t *testing.T) {
 			t.Fatal("interleaved edit was not preserved", method)
 		}
 	}
-	// Stage a promotion between reading the joining user and updating tenant_id.
-	token, _, err := auth.GenerateTokenWithExpiry(member.ID, source.ID)
-	if err != nil {
+	if err := other.Model(&models.User{}).Where("id = ?", member.ID).UpdateColumns(map[string]any{"role": "owner", "email": "initial@example.test"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	afterRead = func() {
-		// First lookup authenticates the JWT. The second belongs to BindToTenant.
-		afterRead = func() {
-			if err := other.Model(&models.User{}).Where("id = ?", member.ID).UpdateColumns(map[string]any{"role": "owner", "email": "initial@example.test"}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	request(bearer(token), "POST", "/api/auth/bind-tenant", `{"tenantCode":"target"}`, 409, "")
+	request(none, "POST", "/api/auth/bind-tenant", `{"tenantCode":"target"}`, 404, "")
+	request(none, "GET", "/api/auth/tenant/target", "", 404, "")
 	ctx := context.Background()
 	repo := repositories.NewAuthIdentityRepository(db)
 	selected, err := repo.FindAccountOwner(ctx, source.ID)
 	if err != nil || selected == nil || selected.ID != member.ID {
-		t.Fatal("owner moved during joining", err)
+		t.Fatal("expected the promoted owner", err)
 	}
 	// Replace the owner after lookup. The previous proof must be rejected
 	// without verifying the replacement or spending its challenge.

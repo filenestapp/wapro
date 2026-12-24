@@ -70,7 +70,6 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	auth.POST("/invitations/accept", middleware.RateLimit("ext_invitation_accept", 10, time.Minute), authHandler.AcceptInvitation)
 	auth.POST("/google", middleware.RateLimit("ext_google", 30, time.Minute), authHandler.GoogleSignIn)
 	auth.POST("/google/exchange", middleware.RateLimit("ext_google_exchange", 30, time.Minute), authHandler.GoogleExchange)
-	auth.GET("/tenant/:code", authHandler.GetTenantInfo)
 
 	api.GET("/billing/plans", billingHandler.ListPlans)
 	api.POST("/webhooks/stripe", billingHandler.HandleStripeWebhook)
@@ -100,7 +99,6 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 
 	// Auth routes
 	secured.GET("/auth/permissions", authHandler.Permissions)
-	secured.POST("/auth/bind-tenant", authHandler.BindToTenant)
 	secured.POST("/auth/bind-whatsapp", authHandler.BindWhatsApp)
 	secured.POST("/auth/refresh-token", authHandler.RefreshToken)
 	secured.GET("/auth/email/verification", authHandler.AccountEmailStatus)

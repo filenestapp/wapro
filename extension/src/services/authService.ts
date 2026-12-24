@@ -129,20 +129,6 @@ interface BindWhatsAppPayload {
   profileImage?: string;
 }
 
-interface TenantInfo {
-  id: number;
-  code: string;
-  name: string;
-}
-
-interface BindToTenantPayload {
-  tenantCode: string;
-}
-
-// The tenant bind handler returns the same principal, new tokens, and the
-// destination workspace's effective permissions, without a subscription.
-type BindToTenantResponse = IdentifyUserResponse & { tenant: TenantInfo };
-
 const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => ({
   user: {
     id: user.id,
@@ -737,24 +723,6 @@ export const authService = {
       this._emitPermissionsUpdated(fallback);
       return fallback;
     }
-  },
-
-  async getTenantInfo(tenantCode: string): Promise<TenantInfo> {
-    const response = await apiClient.request<TenantInfo>(`/auth/tenant/${tenantCode}`);
-    return response.data!;
-  },
-
-  async bindToTenant(tenantCode: string): Promise<BindToTenantResponse> {
-    const generation = this._sessionGeneration;
-    const payload: BindToTenantPayload = { tenantCode };
-    const response = await apiClient.request<BindToTenantResponse, BindToTenantPayload>('/auth/bind-tenant', {
-      method: 'POST',
-      body: payload,
-    });
-    if (generation !== this._sessionGeneration) throw new StaleSignInError();
-    if (!response.data?.tenant?.id) throw new Error('Missing workspace in bind response');
-    this._applyAuthenticatedSession(response.data);
-    return response.data;
   },
 
   getDefaultPermissions(): Record<string, boolean> {

@@ -126,18 +126,3 @@ func TestVerifiedSeatRechecksOwnerAndKeepsExistingSeats(t *testing.T) {
 		t.Fatalf("existing seat refresh over the Free allowance failed: %v", err)
 	}
 }
-
-func (r *multiSeatUserRepo) MoveAuthenticatedUser(ctx context.Context, expected *models.User, tenantID uint, _ int) (*models.User, error) {
-	current, err := r.FindByID(ctx, expected.ID)
-	if err != nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
-		return nil, repositories.ErrStaleUserCredential
-	}
-	if current.TenantID != tenantID {
-		if models.IsAccountOwner(current) {
-			return nil, repositories.ErrOwnerMove
-		}
-		current.TenantID = tenantID
-		current.CredentialVersion++
-	}
-	return current, r.Update(ctx, current)
-}

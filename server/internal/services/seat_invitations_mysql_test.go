@@ -325,21 +325,13 @@ func TestSeatHandoverMySQL(t *testing.T) {
 func TestSeatOrderFollowsTheJoinTimeMySQL(t *testing.T) {
 	f := newInviteFixture(t, 1)
 	ctx := context.Background()
-	from := &models.Tenant{Code: "from", ExternalID: "from", IsActive: true}
-	f.create(from)
-	moved := &models.User{TenantID: from.ID, ExternalID: "6580001111@c.us", Role: "user", Status: "active"}
+	// The first user was moved here from another workspace after the second one was created.
+	joined := time.Now().Add(time.Second).Truncate(time.Millisecond)
+	moved := &models.User{TenantID: f.workspace.ID, ExternalID: "6580001111@c.us", Role: "user", Status: "active", JoinedAt: &joined}
 	f.create(moved)
-	time.Sleep(5 * time.Millisecond)
 	early := &models.User{TenantID: f.workspace.ID, ExternalID: "6580002222@c.us", Role: "user", Status: "active"}
 	f.create(early)
-	time.Sleep(5 * time.Millisecond)
 	users := repositories.NewUserRepository(f.db)
-	got, err := users.(interface {
-		MoveAuthenticatedUser(context.Context, *models.User, uint, int) (*models.User, error)
-	}).MoveAuthenticatedUser(ctx, moved, f.workspace.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	rows := []models.User{f.reload(moved.ID), f.reload(early.ID)}
 	OrderSeats(rows)
 	for i, u := range rows {
@@ -347,7 +339,7 @@ func TestSeatOrderFollowsTheJoinTimeMySQL(t *testing.T) {
 			t.Fatalf("user %d: %d seats before it, want %d, %v", u.ID, before, i, err)
 		}
 	}
-	if rows[0].ID != early.ID || got.ID != moved.ID {
+	if rows[0].ID != early.ID {
 		t.Fatal("the moved user keeps the plan before the one who was there")
 	}
 }

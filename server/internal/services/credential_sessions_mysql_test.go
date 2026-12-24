@@ -29,13 +29,6 @@ func (r gatedCredentialTenantRepo) wait(ctx context.Context) error {
 	}
 }
 
-func (r gatedCredentialTenantRepo) FindByCode(ctx context.Context, code string) (*models.Tenant, error) {
-	if err := r.wait(ctx); err != nil {
-		return nil, err
-	}
-	return r.TenantRepository.FindByCode(ctx, code)
-}
-
 func (r gatedCredentialTenantRepo) FindByID(ctx context.Context, id uint) (*models.Tenant, error) {
 	if err := r.wait(ctx); err != nil {
 		return nil, err
@@ -44,7 +37,7 @@ func (r gatedCredentialTenantRepo) FindByID(ctx context.Context, id uint) (*mode
 }
 
 func TestAuthenticatedBindCredentialRaceMySQL(t *testing.T) {
-	for _, name := range []string{"reset_existing_seat", "claim_new_seat", "reset_tenant_move_gate_off", "claim_tenant_move_gate_on"} {
+	for _, name := range []string{"reset_existing_seat", "claim_new_seat"} {
 		t.Run(name, func(t *testing.T) {
 			db := newSeatDatabase(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -79,7 +72,6 @@ func TestAuthenticatedBindCredentialRaceMySQL(t *testing.T) {
 
 			gate := gatedCredentialTenantRepo{tenants, make(chan struct{}), make(chan struct{})}
 			bind := NewAuthService(users, gate, &authTestRoleRepo{}, uuid.NewString(), time.Hour, time.Hour, 0)
-			bind.SetRequireVerifiedEmail(name == "claim_tenant_move_gate_on")
 			done := make(chan error, 1)
 			go func() {
 				var err error
@@ -88,8 +80,6 @@ func TestAuthenticatedBindCredentialRaceMySQL(t *testing.T) {
 					_, err = bind.BindAuthenticatedWhatsAppAccount(ctx, principal, BindWhatsAppRequest{ExternalID: seat.ExternalID, DisplayName: "Stale"})
 				case "claim_new_seat":
 					_, err = bind.BindAuthenticatedWhatsAppAccount(ctx, principal, BindWhatsAppRequest{ExternalID: "new@c.us"})
-				default:
-					_, err = bind.BindAuthenticatedUserToTenant(ctx, principal, to.Code)
 				}
 				done <- err
 			}()
@@ -98,7 +88,7 @@ func TestAuthenticatedBindCredentialRaceMySQL(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			if name == "claim_new_seat" || name == "claim_tenant_move_gate_on" {
+			if name == "claim_new_seat" {
 				_, err = identity.LinkGoogle(ctx, repositories.GoogleLink{UserID: owner.ID, TenantID: from.ID, Email: owner.Email, Subject: "synthetic-subject"})
 			} else {
 				proof := models.EmailVerificationCode{Email: owner.Email, Purpose: models.EmailCodePurposeResetPassword, CodeHash: "fixture", Issuance: "current", LastSentAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}

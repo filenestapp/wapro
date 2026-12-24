@@ -497,26 +497,29 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     onlyRoutes(calls, ['/auth/login', '/auth/permissions']);
   });
 
-  // Service-level probe only. TenantBinding is the one caller of bindToTenant, and whether the
-  // server lets a member leave a paid workspace this way was not checked here.
-  it('delayed account switch: tenant binding replaces all grants and rejects the previous workspace response', async () => {
+  it('delayed account switch: a second sign-in without a sign-out replaces all grants and rejects the previous workspace response', async () => {
     const late = deferred<SubscriptionSnapshot>();
+    let logins = 0;
     let reads = 0;
     const calls = installFakeApi({
-      '/auth/login': () => loginResponse(42, 'a', BUSINESS, planSnapshot('business', 42)),
+      '/auth/login': () => {
+        logins += 1;
+        return logins === 1
+          ? loginResponse(42, 'a', BUSINESS, planSnapshot('business', 42))
+          : loginResponse(73, 'b', FREE_ROLE);
+      },
       '/auth/permissions': () => BUSINESS,
       '/billing/subscription': () => {
         reads += 1;
         return reads === 1 ? late.promise : planSnapshot('free', 73);
       },
-      '/auth/bind-tenant': () => loginResponse(73, 'b', FREE_ROLE),
     });
     await signIn('a');
     const pending = billingService.getSubscription();
     expect(reads).toBe(1);
     expect(observe().role).toEqual(view(BUSINESS));
     const firstGeneration = authService.getSessionGeneration();
-    await authService.bindToTenant('synthetic-b');
+    await signIn('b');
     late.resolve(withLease(planSnapshot('business', 42), FUTURE()));
     await pending;
     const afterLateReply = observe();
@@ -532,6 +535,6 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).tenant.id).toBe(73);
     expect.soft(afterLateReply.plan.tenantId, 'the previous workspace’s plan must not be installed under a new token').not.toBe(42);
     expect.soft(afterLateReply.access, 'the previous workspace’s plan must not widen access under a new token').toEqual(NONE);
-    onlyRoutes(calls, ['/auth/login', '/auth/bind-tenant', '/billing/subscription']);
+    onlyRoutes(calls, ['/auth/login', '/billing/subscription']);
   });
 });
