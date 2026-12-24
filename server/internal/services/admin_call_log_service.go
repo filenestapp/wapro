@@ -14,8 +14,8 @@ import (
 type AdminCallLogService interface {
 	List(ctx context.Context, page, limit int, search, tenantID, userID string, startTimestamp, endTimestamp int64) ([]AdminCallLogResponse, int64, error)
 	ListByParticipants(ctx context.Context, page, limit int, from, to, tenantID, userID string, startTimestamp, endTimestamp int64) ([]AdminCallLogResponse, int64, error)
-	Get(ctx context.Context, id string, tenantID *uint) (*AdminCallLogResponse, error)
-	Delete(ctx context.Context, id string, tenantID uint) error
+	Get(ctx context.Context, id string, tenantID *uint, userID uint) (*AdminCallLogResponse, error)
+	Delete(ctx context.Context, id string, tenantID, userID uint) error
 }
 
 type adminCallLogService struct {
@@ -66,8 +66,8 @@ func (s *adminCallLogService) ListByParticipants(ctx context.Context, page, limi
 	return resp, total, nil
 }
 
-func (s *adminCallLogService) Get(ctx context.Context, id string, tenantID *uint) (*AdminCallLogResponse, error) {
-	record, err := s.repo.Get(ctx, id, tenantID)
+func (s *adminCallLogService) Get(ctx context.Context, id string, tenantID *uint, userID uint) (*AdminCallLogResponse, error) {
+	record, err := s.repo.Get(ctx, id, tenantID, userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -87,8 +87,8 @@ func (s *adminCallLogService) Get(ctx context.Context, id string, tenantID *uint
 	return &resp, nil
 }
 
-func (s *adminCallLogService) Delete(ctx context.Context, id string, tenantID uint) error {
-	return s.repo.Delete(ctx, id, tenantID)
+func (s *adminCallLogService) Delete(ctx context.Context, id string, tenantID, userID uint) error {
+	return s.repo.Delete(ctx, id, tenantID, userID)
 }
 
 type AdminCallLogResponse struct {

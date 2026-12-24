@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -56,14 +57,7 @@ func openScopeTestDB(t *testing.T) *gorm.DB {
 
 func TestAdminWorkspaceScopeMySQL(t *testing.T) {
 	db := openScopeTestDB(t)
-	if err := db.AutoMigrate(&models.User{}, &models.CloudContact{}, &models.CloudContactMapping{}, &models.CloudChatMessage{}, &models.CloudMedia{}, &models.CloudMediaTag{}); err != nil {
-		t.Fatal(err)
-	}
-	// The call ID is not unique in the SQL baseline: both sides of a call have it.
-	if err := db.AutoMigrate(&models.CloudCallLog{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrator().DropIndex(&models.CloudCallLog{}, "idx_call_tenant"); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.CloudContact{}, &models.CloudContactMapping{}, &models.CloudChatMessage{}, &models.CloudMedia{}, &models.CloudMediaTag{}, &models.CloudCallLog{}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(v any) {
@@ -136,7 +130,7 @@ func TestAdminWorkspaceScopeMySQL(t *testing.T) {
 		if rec := send(other, "GET", "/calls/call", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tenantId":2`) {
 			t.Fatal(rec.Code, rec.Body)
 		}
-		if rec := send(workspace, "DELETE", "/calls/call", ""); rec.Code != 200 {
+		if rec := send(workspace, "DELETE", "/calls/call?userId=1", ""); rec.Code != 200 {
 			t.Fatal(rec.Code, rec.Body)
 		}
 		if rec := send(workspace, "GET", "/calls/call", ""); rec.Code != 404 {
@@ -147,11 +141,34 @@ func TestAdminWorkspaceScopeMySQL(t *testing.T) {
 		}
 	})
 
+	t.Run("one call of two users", func(t *testing.T) {
+		for _, userID := range []uint{1, 5} {
+			insert(&models.CloudCallLog{TenantID: 1, UserID: userID, CallID: "both", Timestamp: time.Now(), DataUpdatedAt: time.Now()})
+		}
+		if records, total, err := repositories.NewAdminCallLogRepository(db).List(context.Background(), 1, 10, "both", "1", "", 0, 0); err != nil || total != 2 || len(records) != 2 {
+			t.Fatalf("%d of %d records, %v", len(records), total, err)
+		}
+		if rec := send(workspace, "GET", "/calls/both?userId=5", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"userId":5`) {
+			t.Fatal(rec.Code, rec.Body)
+		}
+		if rec := send(workspace, "DELETE", "/calls/both", ""); rec.Code != 400 {
+			t.Fatal(rec.Code, rec.Body)
+		}
+		if rec := send(workspace, "DELETE", "/calls/both?userId=5", ""); rec.Code != 200 {
+			t.Fatal(rec.Code, rec.Body)
+		}
+		for userID, code := range map[int]int{1: 200, 5: 404} {
+			if rec := send(workspace, "GET", fmt.Sprintf("/calls/both?userId=%d", userID), ""); rec.Code != code {
+				t.Errorf("user %d: status %d", userID, rec.Code)
+			}
+		}
+	})
+
 	t.Run("call log of one workspace for the platform", func(t *testing.T) {
 		for _, id := range []uint{1, 2} {
 			insert(&models.CloudCallLog{TenantID: id, UserID: id, CallID: "shared", Timestamp: time.Now(), DataUpdatedAt: time.Now()})
 		}
-		if rec := send(platform, "DELETE", "/calls/shared?tenantId=2", ""); rec.Code != 200 {
+		if rec := send(platform, "DELETE", "/calls/shared?tenantId=2&userId=2", ""); rec.Code != 200 {
 			t.Fatal(rec.Code, rec.Body)
 		}
 		for tenantID, code := range map[int]int{1: 200, 2: 404} {

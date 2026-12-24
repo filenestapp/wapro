@@ -10,7 +10,8 @@ import (
 )
 
 type CloudMediaTagRepository interface {
-	FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudMediaTag, error)
+	// FindByTagID also finds a deleted record of the user.
+	FindByTagID(ctx context.Context, tenantID, userID uint, tagID string) (*models.CloudMediaTag, error)
 	Create(ctx context.Context, tag *models.CloudMediaTag) error
 	Update(ctx context.Context, tag *models.CloudMediaTag) error
 
@@ -33,10 +34,10 @@ func NewCloudMediaTagRepository(db *gorm.DB) CloudMediaTagRepository {
 	return &cloudMediaTagRepository{db: db}
 }
 
-func (r *cloudMediaTagRepository) FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudMediaTag, error) {
+func (r *cloudMediaTagRepository) FindByTagID(ctx context.Context, tenantID, userID uint, tagID string) (*models.CloudMediaTag, error) {
 	var tag models.CloudMediaTag
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND tag_id = ? AND is_deleted = ?", tenantID, tagID, false).
+		Where("tenant_id = ? AND user_id = ? AND tag_id = ?", tenantID, userID, tagID).
 		First(&tag).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil

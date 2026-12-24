@@ -10,7 +10,8 @@ import (
 )
 
 type CloudCampaignRepository interface {
-	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudCampaign, error)
+	// FindByExternalID also finds a deleted record of the user.
+	FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error)
 	Create(ctx context.Context, campaign *models.CloudCampaign) error
 	Update(ctx context.Context, campaign *models.CloudCampaign) error
 	Upsert(ctx context.Context, campaign *models.CloudCampaign) (*models.CloudCampaign, error)
@@ -30,10 +31,10 @@ func NewCloudCampaignRepository(db *gorm.DB) CloudCampaignRepository {
 	return &cloudCampaignRepository{db: db}
 }
 
-func (r *cloudCampaignRepository) FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudCampaign, error) {
+func (r *cloudCampaignRepository) FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error) {
 	var campaign models.CloudCampaign
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND campaign_id = ?", tenantID, externalID).
+		Where("tenant_id = ? AND user_id = ? AND campaign_id = ?", tenantID, userID, externalID).
 		First(&campaign).Error; err != nil {
 		return nil, err
 	}
@@ -109,7 +110,7 @@ func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.C
 		campaign.DataUpdatedAt = time.Now().UTC()
 	}
 
-	existing, err := r.FindByExternalID(ctx, campaign.TenantID, campaign.CampaignID)
+	existing, err := r.FindByExternalID(ctx, campaign.TenantID, campaign.UserID, campaign.CampaignID)
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return nil, err
 	}

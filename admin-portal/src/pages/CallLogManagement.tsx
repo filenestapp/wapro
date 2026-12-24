@@ -79,7 +79,7 @@ const CallLogManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
   return (
     <RecordList
       list={list}
-      rowKey="callId"
+      rowKey={(record) => `${record.userId}:${record.callId}`}
       title={t('nav.call-logs')}
       description={t('calls.help')}
       searchLabel={t('calls.search')}
@@ -115,7 +115,7 @@ const CallLogManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         { key: 'to', label: t('calls.to'), children: <span className="portal-code">{record.to || '-'}</span> },
         { key: 'callId', label: t('calls.id'), children: <span className="portal-code">{record.callId}</span> },
       ]}
-      onDelete={hasPermission('call_logs:delete') ? (record) => apiService.deleteCallLog(record.callId, record.tenantId) : undefined}
+      onDelete={hasPermission('call_logs:delete') ? (record) => apiService.deleteCallLog(record.callId, record.tenantId, record.userId) : undefined}
     />
   );
 };

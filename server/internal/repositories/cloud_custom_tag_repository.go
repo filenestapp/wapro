@@ -10,7 +10,6 @@ import (
 )
 
 type CloudCustomTagRepository interface {
-	FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudCustomTag, error)
 	Create(ctx context.Context, tag *models.CloudCustomTag) error
 	Update(ctx context.Context, tag *models.CloudCustomTag) error
 
@@ -30,16 +29,6 @@ type cloudCustomTagRepository struct {
 
 func NewCloudCustomTagRepository(db *gorm.DB) CloudCustomTagRepository {
 	return &cloudCustomTagRepository{db: db}
-}
-
-func (r *cloudCustomTagRepository) FindByTagID(ctx context.Context, tenantID uint, tagID string) (*models.CloudCustomTag, error) {
-	var tag models.CloudCustomTag
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND tag_id = ?", tenantID, tagID).
-		First(&tag).Error; err != nil {
-		return nil, err
-	}
-	return &tag, nil
 }
 
 func (r *cloudCustomTagRepository) Create(ctx context.Context, tag *models.CloudCustomTag) error {

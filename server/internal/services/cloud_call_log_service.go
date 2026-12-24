@@ -96,7 +96,7 @@ func (s *cloudCallLogService) Push(ctx context.Context, tenant *models.Tenant, u
 
 		payload := callLogPayloadFromMap(input.Payload)
 
-		existing, err := s.logs.FindByCallID(ctx, tenant.ID, input.ID)
+		existing, err := s.logs.FindByCallID(ctx, tenant.ID, user.ID, input.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return result, err
 		}

@@ -215,7 +215,7 @@ func (s *cloudMediaTagService) Push(ctx context.Context, tenant *models.Tenant, 
 	result := &CloudMediaTagSyncResult{}
 
 	for _, upsert := range upserts {
-		existingTag, err := s.repo.FindByTagID(ctx, tenant.ID, upsert.ID)
+		existingTag, err := s.repo.FindByTagID(ctx, tenant.ID, user.ID, upsert.ID)
 		if err != nil {
 			result.Errors++
 			continue

@@ -987,11 +987,11 @@ class ApiService {
     });
   }
 
-  async deleteCallLog(id: string, tenantId: number) {
+  async deleteCallLog(id: string, tenantId: number, userId: number) {
     return this.request<{ message: string }>({
       method: 'DELETE',
       url: `/admin/call-logs/${encodeURIComponent(id)}`,
-      params: { tenantId },
+      params: { tenantId, userId },
     });
   }
 

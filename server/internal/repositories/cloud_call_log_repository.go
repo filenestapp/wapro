@@ -10,7 +10,8 @@ import (
 )
 
 type CloudCallLogRepository interface {
-	FindByCallID(ctx context.Context, tenantID uint, callID string) (*models.CloudCallLog, error)
+	// FindByCallID also finds a deleted record of the user.
+	FindByCallID(ctx context.Context, tenantID, userID uint, callID string) (*models.CloudCallLog, error)
 	Create(ctx context.Context, log *models.CloudCallLog) error
 	Update(ctx context.Context, log *models.CloudCallLog) error
 
@@ -30,10 +31,10 @@ func NewCloudCallLogRepository(db *gorm.DB) CloudCallLogRepository {
 	return &cloudCallLogRepository{db: db}
 }
 
-func (r *cloudCallLogRepository) FindByCallID(ctx context.Context, tenantID uint, callID string) (*models.CloudCallLog, error) {
+func (r *cloudCallLogRepository) FindByCallID(ctx context.Context, tenantID, userID uint, callID string) (*models.CloudCallLog, error) {
 	var record models.CloudCallLog
 	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND call_id = ?", tenantID, callID).
+		Where("tenant_id = ? AND user_id = ? AND call_id = ?", tenantID, userID, callID).
 		First(&record).Error
 	if err != nil {
 		return nil, err

@@ -12,9 +12,9 @@ import (
 type CloudAIAnalysisReportRepository interface {
 	Create(ctx context.Context, report *models.CloudAIAnalysisReport) error
 	Update(ctx context.Context, report *models.CloudAIAnalysisReport) error
-	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIAnalysisReport, error)
+	// FindByExternalID also finds a deleted record of the user.
+	FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudAIAnalysisReport, error)
 	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudAIAnalysisReport, error)
-	ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIAnalysisReport, error)
 	ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIAnalysisReport, error)
 	ListByUserIDSince(ctx context.Context, userID uint, since time.Time) ([]models.CloudAIAnalysisReport, error)
 	Delete(ctx context.Context, id uint) error
@@ -33,13 +33,13 @@ func (r *cloudAIAnalysisReportRepository) Create(ctx context.Context, report *mo
 }
 
 func (r *cloudAIAnalysisReportRepository) Update(ctx context.Context, report *models.CloudAIAnalysisReport) error {
-	return r.db.WithContext(ctx).Save(report).Error
+	return r.db.WithContext(ctx).Unscoped().Save(report).Error
 }
 
-func (r *cloudAIAnalysisReportRepository) FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIAnalysisReport, error) {
+func (r *cloudAIAnalysisReportRepository) FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudAIAnalysisReport, error) {
 	var report models.CloudAIAnalysisReport
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND external_id = ? AND is_deleted = ?", tenantID, externalID, false).
+	err := r.db.WithContext(ctx).Unscoped().
+		Where("tenant_id = ? AND user_id = ? AND external_id = ?", tenantID, userID, externalID).
 		First(&report).Error
 	if err != nil {
 		return nil, err
@@ -56,20 +56,6 @@ func (r *cloudAIAnalysisReportRepository) FindByUserIDAndExternalID(ctx context.
 		return nil, err
 	}
 	return &report, nil
-}
-
-func (r *cloudAIAnalysisReportRepository) ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIAnalysisReport, error) {
-	var reports []models.CloudAIAnalysisReport
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ?", tenantID, false).
-		Order("data_updated_at DESC")
-
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-
-	err := query.Find(&reports).Error
-	return reports, err
 }
 
 func (r *cloudAIAnalysisReportRepository) ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIAnalysisReport, error) {

@@ -1324,6 +1324,15 @@ func queryParameters(method, path string) []gin.H {
 			queryParam("startDate", "string", "Optional start date/time. Supports YYYY-MM-DD, RFC3339, Unix seconds, or Unix milliseconds when startTimestamp is omitted.", "2026-05-01"),
 			queryParam("endDate", "string", "Optional end date/time. Supports YYYY-MM-DD, RFC3339, Unix seconds, or Unix milliseconds when endTimestamp is omitted.", "2026-05-29"),
 		)
+	case "/admin/call-logs/:id":
+		description := "The WhatsApp user whose record is meant. Both sides of a call have the same call ID."
+		if method == http.MethodDelete {
+			description += " Required."
+		}
+		params = append(params,
+			queryParam("tenantId", "string", "Super admin only. Restrict data to a tenant. Tenant admins are automatically scoped to their tenant.", "3"),
+			queryParam("userId", "string", description, "309"),
+		)
 	case "/admin/call-logs/by-participants":
 		params = append(params,
 			queryParam("from", "string", "Optional exact caller/from WhatsApp ID or phone value. At least one of from or to is required.", "6580844907@c.us"),

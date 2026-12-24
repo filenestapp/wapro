@@ -11,7 +11,7 @@ type CloudMedia struct {
 	BaseModel
 	TenantID      uint           `gorm:"index" json:"tenantId"`
 	UserID        uint           `gorm:"index" json:"userId"`
-	MediaID       string         `gorm:"size:191;uniqueIndex:idx_media_tenant" json:"mediaId"` // Unique ID from extension
+	MediaID       string         `gorm:"size:191;index" json:"mediaId"` // Unique ID from extension
 	Name          string         `gorm:"type:varchar(500);not null" json:"name"`
 	OriginalName  string         `gorm:"type:varchar(500);not null" json:"originalName"`
 	Type          string         `gorm:"type:enum('image','video','audio','document','other');not null" json:"type"`

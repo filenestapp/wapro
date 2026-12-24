@@ -112,7 +112,11 @@ func (h *AdminCallLogHandler) Get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	record, err := h.service.Get(c.Request.Context(), id, tenantID)
+	userID, ok := callLogUserID(c, false)
+	if !ok {
+		return
+	}
+	record, err := h.service.Get(c.Request.Context(), id, tenantID, userID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -133,7 +137,11 @@ func (h *AdminCallLogHandler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	record, err := h.service.Get(c.Request.Context(), id, tenantID)
+	userID, ok := callLogUserID(c, true)
+	if !ok {
+		return
+	}
+	record, err := h.service.Get(c.Request.Context(), id, tenantID, userID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -146,11 +154,25 @@ func (h *AdminCallLogHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.Delete(c.Request.Context(), id, record.TenantID); err != nil {
+	if err := h.service.Delete(c.Request.Context(), id, record.TenantID, record.UserID); err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 	response.Ok(c)
+}
+
+// callLogUserID reads the user whose record is meant: both sides of a call have the same call ID.
+func callLogUserID(c *gin.Context, required bool) (uint, bool) {
+	raw := strings.TrimSpace(c.Query("userId"))
+	if raw == "" && !required {
+		return 0, true
+	}
+	id, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || id == 0 {
+		response.BadRequestError(c, "userId must be the ID of the WhatsApp user of the call log")
+		return 0, false
+	}
+	return uint(id), true
 }
 
 func (h *AdminCallLogHandler) t(c *gin.Context, key string) string {

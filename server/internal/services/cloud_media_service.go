@@ -431,7 +431,7 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 	result := &CloudMediaSyncResult{}
 
 	for _, upsert := range upserts {
-		existingMedia, err := s.repo.FindByMediaID(ctx, tenant.ID, upsert.ID)
+		existingMedia, err := s.repo.FindByMediaID(ctx, tenant.ID, user.ID, upsert.ID)
 		if err != nil {
 			result.Errors++
 			continue
