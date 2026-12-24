@@ -57,7 +57,7 @@ vi.mock('../../src/services/authService', () => ({
     isAuthenticated: mocks.isAuthenticated,
     getSessionGeneration: () => 1,
     getUserId: () => 1,
-    getState: () => ({ userAuth: { tenant: { id: 1 } } }),
+    getState: () => ({ userId: 1, userAuth: { tenant: { id: 1 } } }),
   },
 }));
 

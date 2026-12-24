@@ -18,7 +18,7 @@ vi.mock('../../src/services/apiClient', async importOriginal => ({
   ...await importOriginal<object>(),
   apiClient: { request: mocks.apiRequest },
 }));
-vi.mock('../../src/services/authService', () => ({ authService: { isAuthenticated: () => mocks.signedIn, getSessionGeneration: () => mocks.session, getUserId: () => mocks.account, getState: () => ({ userAuth: { tenant: { id: mocks.tenant } } }) } }));
+vi.mock('../../src/services/authService', () => ({ authService: { isAuthenticated: () => mocks.signedIn, getSessionGeneration: () => mocks.session, getUserId: () => mocks.account, getState: () => ({ userId: mocks.account, userAuth: { tenant: { id: mocks.tenant } } }) } }));
 vi.mock('../../src/services/syncTimeManager', () => ({
   getModuleByKey: () => undefined,
   isCloudSyncEnabled: async () => mocks.cloudSyncOn,
@@ -90,7 +90,7 @@ const takeUploaded = () => {
   return ids;
 };
 
-const cloud = async (id: string): Promise<any> => await db.chatUploads.get([`${mocks.tenant}/${mocks.account}`, id]) ?? {};
+const cloud = async (id: string): Promise<any> => await db.chatUploads.get([`${mocks.tenant}:${mocks.account}`, id]) ?? {};
 
 const storeAll = async (_path: string, options: any) => {
   const ids = options.body.messages.map((item: any) => item.id);

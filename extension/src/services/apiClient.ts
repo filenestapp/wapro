@@ -407,7 +407,8 @@ class APIClient {
       return await this.requestOnce<TResponse, TBody>(path, options);
     } catch (error) {
       errorToThrow = error;
-      if (this.canReauthenticate(path) && this.isUnauthorizedError(error)) {
+      // Nothing waits for a cancelled request, so it does not start a sign-in.
+      if (!options.signal?.aborted && this.canReauthenticate(path) && this.isUnauthorizedError(error)) {
         if (await this.reauthenticate()) {
           try {
             return await this.requestOnce<TResponse, TBody>(path, options);

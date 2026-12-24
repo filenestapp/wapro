@@ -11,7 +11,7 @@ vi.mock('../../src/services/authService', () => ({
     isAuthenticated: () => true,
     getSessionGeneration: () => 1,
     getUserId: () => 7,
-    getState: () => ({ userAuth: { tenant: { id: 1 } } }),
+    getState: () => ({ userId: 7, userAuth: { tenant: { id: 1 } } }),
   },
 }));
 vi.mock('../../src/services/syncTimeManager', () => ({ getModuleByKey: () => undefined, isCloudSyncEnabled: async () => true }));
@@ -86,7 +86,7 @@ describe('the upload state of a chat', () => {
     }];
     await contactSyncManager.performSync();
     expect((await db.contacts.get(chatId))?.customData.notes).toBe('from another device');
-    expect(await db.chatUploads.get(['1/7', chatId])).toMatchObject({ cursorId: 'm2', cursorTime: 2 });
+    expect(await db.chatUploads.get(['1:7', chatId])).toMatchObject({ cursorId: 'm2', cursorTime: 2 });
 
     mocks.waRequest.mockClear();
     await chatListSyncManager.syncAll();

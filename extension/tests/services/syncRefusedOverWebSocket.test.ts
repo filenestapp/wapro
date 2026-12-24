@@ -35,6 +35,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   todoSyncManager.cancelRetry()
+  // EMAIL_VERIFICATION_REQUIRED reads the plan again from a timer. It must run while the answers are still replaced.
+  await new Promise(resolve => setTimeout(resolve, 0))
   vi.restoreAllMocks()
   await Promise.all([db.settings.clear(), db.timeBasedReplies.clear()])
 })
@@ -53,6 +55,8 @@ const refusals = [
 ]
 it.each(managers.flatMap(([name, manager]) => refusals.map(body => [name, body.code, manager, body] as const)))(
   'a sync of %s does not succeed after %s, and keeps its position', async (name, code, manager, body) => {
+    // UPGRADE_REQUIRED reads the plan again. Without an answer that request goes on into the next tests.
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
     answer = () => refuse(body)
     // The to-do sync stops quietly when the plan has no Cloud Sync.
     const status = name === 'to-dos' && code === 'UPGRADE_REQUIRED' ? 'skipped' : 'failed'

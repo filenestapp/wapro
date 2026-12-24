@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -196,7 +197,21 @@ func TestTodoPushByUserLeavesTodosOfOthersAloneAndGoesOn(t *testing.T) {
 	fields := map[string]any{"title": "Mine"}
 	result, err := NewCloudTodoService(store).PushByUser(context.Background(), &models.User{TenantID: 4},
 		[]CloudTodoUpsert{{ID: "taken", Version: 1, UpdatedAt: time.Now(), Payload: fields}, {ID: "mine", Version: 1, UpdatedAt: time.Now(), Payload: fields}})
-	if err != nil || len(result.Synced) != 1 || result.Synced[0].ID != "mine" || len(result.Conflicts) != 0 || len(store.created) != 1 {
+	if err != nil || len(result.Synced) != 1 || result.Synced[0].ID != "mine" || len(result.Conflicts) != 0 || len(result.Skipped) != 0 || len(store.created) != 1 {
 		t.Fatalf("%v %+v", err, result)
+	}
+}
+
+func TestTodoPushNamesTheTodosThatCannotBeStored(t *testing.T) {
+	result, err := NewCloudTodoService(&usersTodos{}).PushByUser(context.Background(), &models.User{}, []CloudTodoUpsert{
+		{ID: " ", Version: 1, Payload: map[string]any{"title": "No ID"}}, {ID: "untitled", Version: 1}, {ID: "mine", Version: 1, Payload: map[string]any{"title": "Mine"}}})
+	if err != nil || len(result.Synced) != 1 || !slices.Equal(result.Skipped, []string{" ", "untitled"}) {
+		t.Fatalf("%v %+v", err, result)
+	}
+}
+
+func TestDeletingATodoThatTheCloudDoesNotHaveIsDone(t *testing.T) {
+	if err := NewCloudTodoService(&todoStore{}).DeleteTodoByUser(context.Background(), &models.User{}, "gone"); err != nil {
+		t.Fatal(err)
 	}
 }

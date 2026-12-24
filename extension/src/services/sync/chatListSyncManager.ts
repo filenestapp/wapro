@@ -7,6 +7,7 @@ import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
 import { hasStorageRoom, remindStorageFull, rereadStorage, storageRoom, takeRefusedSize } from '../storageQuota';
 import { MAX_FILE_BYTES } from '../../config/uploadLimits';
+import { currentAccount } from '../currentAccount';
 import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
@@ -77,9 +78,6 @@ const withFailure = <T extends { failures?: number; retryAt?: number }>(state: T
 };
 
 const isDue = (state: { retryAt?: number }): boolean => (state.retryAt ?? 0) <= Date.now();
-
-/** One user can belong to several workspaces, and each has its own messages in the cloud. */
-const currentAccount = (): string => `${authService.getState().userAuth?.tenant?.id ?? 0}/${authService.getUserId()}`;
 
 /** The server will give the same answer again. */
 const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' && /^invalid payload\b/.test(result);
