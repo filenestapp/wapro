@@ -58,7 +58,7 @@ func runChatMigration(t *testing.T, db *gorm.DB, name string) error {
 // pushChatMessages sends one sync request and returns its status and its result for each message.
 func pushChatMessages(t *testing.T, db *gorm.DB, tenant, user uint, messages ...string) (int, map[string]string) {
 	t.Helper()
-	service := services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db), nil)
+	service := services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db))
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: user}, TenantID: tenant})
@@ -217,6 +217,44 @@ func TestChatListUsesIndexesMySQL(t *testing.T) {
 		if !found {
 			t.Errorf("no %s in the plan %v", table, plan)
 		}
+	}
+}
+
+// A page has the newest messages first, without deleted ones and those of other users and chats.
+func TestChatMessagePagesMySQL(t *testing.T) {
+	db := chatMessageTestDB(t)
+	if err := migrateChatMessages(t, db); err != nil {
+		t.Fatal(err)
+	}
+	service := services.NewCloudChatMessageService(repositories.NewCloudChatMessageRepository(db))
+	for _, chat := range []string{"1@c.us", "1@g.us"} {
+		t.Run(chat, func(t *testing.T) {
+			message := func(name string, second int, extra string) string {
+				return fmt.Sprintf(`{"id":%q,"chatId":%q,"body":"长","type":"chat","timestamp":%d%s}`, name+chat, chat, second, extra)
+			}
+			// d and e have the same second. The one that was stored last counts as newer.
+			pushChatMessages(t, db, 1, 1, message("c", 30, ""), message("a", 10, ""), message("b", 20, ""),
+				message("d", 40, ""), message("e", 40, ""), message("x", 50, `,"deleted":true`))
+			pushChatMessages(t, db, 1, 2, message("other", 60, ""))
+			pushChatMessages(t, db, 1, 1, chatMessage("elsewhere"+chat, "2"+chat, "x"))
+
+			user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1}
+			for _, page := range []struct {
+				number     int
+				start, end int64
+				total      int64
+				want       string
+			}{{1, 0, 0, 5, "ed"}, {2, 0, 0, 5, "cb"}, {3, 0, 0, 5, "a"}, {4, 0, 0, 5, ""}, {1, 20, 30, 2, "cb"}} {
+				messages, total, err := service.GetByChatIDByUser(t.Context(), user, chat, page.number, 2, page.start, page.end)
+				got := ""
+				for _, message := range messages {
+					got += strings.TrimSuffix(message.ID, chat)
+				}
+				if err != nil || total != page.total || got != page.want {
+					t.Errorf("%+v: got %q of %d, error %v", page, got, total, err)
+				}
+			}
+		})
 	}
 }
 

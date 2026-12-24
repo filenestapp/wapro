@@ -235,6 +235,7 @@ class MediaSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -258,7 +259,7 @@ class MediaSyncManager {
   private async pullMediaChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ tags: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`);
+      const response = await apiClient.request<{ tags: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
         await this.applyRemoteMedia(item);
@@ -353,6 +354,7 @@ class MediaSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -376,7 +378,7 @@ class MediaSyncManager {
   private async pullMediaTagsChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ tags: SyncMediaTagItem[] }>(`/user/sync/media-tags${sinceParam}`);
+      const response = await apiClient.request<{ tags: SyncMediaTagItem[] }>(`/user/sync/media-tags${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.tags ?? [];
       for (const item of items) {
         await this.applyRemoteMediaTag(item);

@@ -15,6 +15,7 @@ import type { ModuleSyncResult } from '../appStartupManager';
 const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
 const CHAT_MESSAGE_SYNC_BATCH_SIZE = 200;
 const UPLOAD_TIMEOUT_MS = 120_000;
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024; // The server takes 8 MB over WebSocket and 20 MB over HTTP.
 const MAX_PARALLEL_UPLOADS = 4; // chats
 const MAX_PARALLEL_CHATS = 3; // of a run over all chats, so that a place is left for the user
 const MAX_CHAT_READS = 4;
@@ -84,6 +85,23 @@ const isFinalRefusal = (result: unknown): boolean => typeof result === 'string' 
  */
 const mediaLink = (message: ChatMessage | null | undefined): string | undefined =>
   (message?.isMedia && message.body !== message.caption && /^https?:\/\//.test(message.body ?? '') ? message.body : undefined);
+
+/** Splits the messages, in their order, so that each part fits into one request. A part has at least one. */
+const splitBySize = (messages: ChatMessage[]): ChatMessage[][] => {
+  const encoder = new TextEncoder();
+  const parts: ChatMessage[][] = [];
+  let size = Infinity;
+  for (const message of messages) {
+    const bytes = encoder.encode(JSON.stringify(message)).length + 1;
+    if (size + bytes > MAX_REQUEST_BYTES - 1024) { // some room for what is around the messages
+      parts.push([]);
+      size = 0;
+    }
+    parts[parts.length - 1].push(message);
+    size += bytes;
+  }
+  return parts;
+};
 
 /** Waits for the promise, but no longer than until the signal aborts. */
 const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Promise<void> => {
@@ -201,8 +219,12 @@ class ChatListSyncManager {
       debugLogger.warn(`Skipping ${messages.length - uploadable.length} messages without an ID`);
     }
     if (uploadable.length === 0) return [];
-    const results = await this.sendChatMessages(uploadable, sameAccount, signal);
-    if (!results) return null;
+    const results: Record<string, string> = {};
+    for (const part of splitBySize(uploadable)) {
+      const partResults = await this.sendChatMessages(part, sameAccount, signal);
+      if (!partResults) return null;
+      Object.assign(results, partResults);
+    }
     const missing = uploadable.filter(({ id }) => results[id] !== 'ok' && results[id] !== 'deleted');
     const refused = missing.filter(({ id }) => isFinalRefusal(results[id]));
     if (refused.length < missing.length) {

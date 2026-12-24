@@ -20,6 +20,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services/integrations"
 	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 	"gorm.io/gorm"
@@ -216,7 +217,7 @@ func (app *App) initialize() {
 	cloudCampaignService := services.NewCloudCampaignService(cloudCampaignRepo)
 	cloudTimeBasedReplyService := services.NewCloudTimeBasedReplyService(cloudTimeBasedReplyRepo)
 	cloudActionService := services.NewCloudActionService(cloudActionRepo)
-	cloudChatMessageService := services.NewCloudChatMessageService(cloudChatMessageRepo, app.redis)
+	cloudChatMessageService := services.NewCloudChatMessageService(cloudChatMessageRepo)
 	cloudCustomTagService := services.NewCloudCustomTagService(cloudCustomTagRepo)
 	cloudCallLogService := services.NewCloudCallLogService(cloudCallLogRepo)
 	cloudPluginService := services.NewCloudPluginService(cloudPluginRepo)
@@ -298,6 +299,15 @@ func (app *App) initialize() {
 	// External API services
 	zohoSvc := zohoService.NewService()
 
+	integrationKeys, err := integrations.ParseKeyring(app.cfg.Integrations.SecretKeys)
+	if err != nil {
+		log.Fatalf("invalid INTEGRATION_SECRET_KEYS: %v", err)
+	}
+	if integrationKeys == nil {
+		log.Printf("Warning: INTEGRATION_SECRET_KEYS is empty; integration connections are disabled")
+	}
+	integrationService := integrations.NewService(repositories.NewIntegrationRepository(app.database), integrationKeys)
+
 	// Prompt executor for registered server-side prompts
 	promptExecutorService := services.NewPromptExecutorService(aiPromptService)
 
@@ -323,6 +333,7 @@ func (app *App) initialize() {
 	app.whatsAppWorkerCancel = workerCancel
 	whatsAppMessageTaskService.Start(workerCtx)
 	go purgeExpiredEmailState(workerCtx, app.database)
+	go integrationService.PurgeRuns(workerCtx)
 
 	router := api.NewRouter(api.Dependencies{
 		Config:                          app.cfg,
@@ -373,6 +384,7 @@ func (app *App) initialize() {
 		Database:                        app.database,
 		Redis:                           app.redis,
 		ZohoService:                     zohoSvc,
+		Integrations:                    integrationService,
 		WebSocketHandler:                wsHandler,
 	})
 

@@ -35,8 +35,8 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	adminWhatsAppRole := admin.NewWhatsAppRoleHandler(deps.WhatsAppRoleService, deps.Translator)
 	adminLog := admin.NewLogHandler(deps.LogService)
 	adminCallLog := admin.NewAdminCallLogHandler(deps.AdminCallLogService, deps.Translator)
-	adminMediaTag := admin.NewAdminMediaTagHandler(deps.AdminMediaTagService, deps.Translator)
-	adminMedia := admin.NewAdminMediaHandler(deps.AdminMediaService, deps.Translator)
+	adminMediaTag := admin.NewAdminMediaTagHandler(deps.AdminMediaTagService, deps.AdminContactService, deps.Translator)
+	adminMedia := admin.NewAdminMediaHandler(deps.AdminMediaService, deps.AdminContactService, deps.Translator)
 	adminTenantPublicConfig := admin.NewTenantPublicConfigHandler(deps.Database, deps.Translator)
 	adminDesktopUpdate := admin.NewDesktopUpdateHandler(deps.DesktopUpdateService)
 	var whatsAppUserPhones []string
@@ -71,6 +71,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		// Protected admin routes
 		protected := adminGroup.Group("")
 		protected.Use(middleware.AdminAuthRequired(deps.AdminAuthService))
+		protected.Use(middleware.AdminRequireWorkspace(adminVerifiedEmailExempt(protected.BasePath())...))
 		protected.Use(middleware.AdminRequireVerifiedEmail(deps.AuthService, adminVerifiedEmailExempt(protected.BasePath())...))
 		{
 			// Auth routes
@@ -235,8 +236,6 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				chatMessages.GET("/by-contact-phone", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:get_by_contact_phone"), adminChatMessage.GetMessagesByContactPhone)
 				chatMessages.GET("/test-contact-messages", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:test_contact_messages"), adminChatMessage.TestContactMessagesEndpoint)
 
-				// Write operations require additional permissions
-				chatMessages.POST("/rebuild-chat-list", middleware.AdminPermissionRequired(deps.AdminAuthService, "chat_messages:update"), adminChatMessage.RebuildChatList)
 			}
 
 			// Custom tag management routes (require custom_tags:* permissions)
@@ -337,10 +336,10 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				adminActions.GET("", middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:list"), adminAction.ListActions)
 				adminActions.GET("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:get"), adminAction.GetAction)
 
-				// Write operations require additional permissions
-				adminActions.POST("", middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:create"), adminAction.CreateAction)
-				adminActions.PUT("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:update"), adminAction.UpdateAction)
-				adminActions.DELETE("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:delete"), adminAction.DeleteAction)
+				// The actions are shared by all workspaces
+				adminActions.POST("", middleware.AdminRoleRequired("super_admin"), middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:create"), adminAction.CreateAction)
+				adminActions.PUT("/:id", middleware.AdminRoleRequired("super_admin"), middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:update"), adminAction.UpdateAction)
+				adminActions.DELETE("/:id", middleware.AdminRoleRequired("super_admin"), middleware.AdminPermissionRequired(deps.AdminAuthService, "actions:delete"), adminAction.DeleteAction)
 			}
 
 			cloudActions := protected.Group("/cloud-actions")

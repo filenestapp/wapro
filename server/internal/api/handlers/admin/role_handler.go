@@ -2,7 +2,9 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
 type AdminRoleHandler struct {
@@ -104,6 +107,10 @@ func (h *AdminRoleHandler) normalizeRolePermissionsForUser(c *gin.Context, curre
 		return "", false
 	}
 
+	if _, ok := middleware.GetAdminAPIKey(c); ok && !h.canGrant(c, permissions) {
+		return "", false
+	}
+
 	if middleware.IsAdminSuperAdmin(currentUser) {
 		return strings.Join(permissions, ","), true
 	}
@@ -136,6 +143,21 @@ func (h *AdminRoleHandler) normalizeRolePermissionsForUser(c *gin.Context, curre
 	}
 
 	return strings.Join(permissions, ","), true
+}
+
+// canGrant answers the request itself when the administrator or API key does
+// not have all these permissions.
+func (h *AdminRoleHandler) canGrant(c *gin.Context, permissions []string) bool {
+	err := services.EnsureCanGrant(c.Request.Context(), h.db, adminWriteCredential(c, ""), permissions)
+	if errors.Is(err, services.ErrInsufficientPerms) {
+		response.Error(c, http.StatusForbidden, http.StatusForbidden, "Cannot grant permissions outside current role")
+		return false
+	}
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return false
+	}
+	return true
 }
 
 func (h *AdminRoleHandler) permissionsExist(c *gin.Context, permissions []string) bool {
@@ -290,7 +312,7 @@ func defaultAdminRolePermissions(role string) []string {
 			"campaigns:list", "campaigns:get", "campaigns:delete",
 			"time_based_replies:list", "time_based_replies:get", "time_based_replies:delete",
 			"custom_tags:list", "custom_tags:get", "custom_tags:delete",
-			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone", "chat_messages:update",
+			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone",
 			"permissions:list", "permissions:get",
 			"roles:list", "roles:get", "roles:create", "roles:update", "roles:delete",
 			"sessions:list", "sessions:get", "sessions:deactivate", "sessions:delete", "sessions:cleanup", "sessions:deactivate_user",
@@ -332,6 +354,15 @@ func defaultAdminRolePermissions(role string) []string {
 	}
 }
 
+// visibleRoles limits a query to the global roles and those of the workspace.
+func visibleRoles(c *gin.Context, query *gorm.DB) *gorm.DB {
+	scope, ok := middleware.GetAdminScope(c)
+	if ok && !scope.IsSuperAdmin && scope.TenantID != nil {
+		return query.Where("tenant_id = ? OR tenant_id IS NULL", *scope.TenantID)
+	}
+	return middleware.ApplyAdminTenantScope(c, query, "tenant_id")
+}
+
 func (h *AdminRoleHandler) ListRoles(c *gin.Context) {
 	pageStr := c.DefaultQuery("page", "1")
 	pageSizeStr := c.DefaultQuery("pageSize", "20")
@@ -349,10 +380,7 @@ func (h *AdminRoleHandler) ListRoles(c *gin.Context) {
 	var roles []models.AdminRole
 	var total int64
 
-	query := h.db.Model(&models.AdminRole{}).Preload("Tenant")
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Where("tenant_id = ? OR tenant_id IS NULL", *scope.TenantID)
-	}
+	query := visibleRoles(c, h.db.Model(&models.AdminRole{}).Preload("Tenant"))
 
 	// Get total count
 	if err := query.Count(&total).Error; err != nil {
@@ -376,13 +404,13 @@ func (h *AdminRoleHandler) ListRoles(c *gin.Context) {
 }
 
 func (h *AdminRoleHandler) GetRole(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var role models.AdminRole
-	query := h.db.Preload("Tenant")
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Where("tenant_id = ? OR tenant_id IS NULL", *scope.TenantID)
-	}
+	query := visibleRoles(c, h.db.Preload("Tenant"))
 	if err := query.First(&role, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.role.notFound"))
@@ -393,6 +421,43 @@ func (h *AdminRoleHandler) GetRole(c *gin.Context) {
 	}
 
 	response.Success(c, h.toRoleResponse(&role))
+}
+
+var errRoleNameTaken = errors.New("role name is taken")
+
+// checkRoleName refuses a role whose name is taken:
+// administrators refer to their role by name, and the role of the workspace
+// goes before the global and the built-in one. The database compares the names
+// as it does when it looks up a role.
+func checkRoleName(tx *gorm.DB, id uint) error {
+	var taken int64
+	err := tx.Table("admin_roles AS r").Where("r.id = ?", id).
+		Where(`(r.tenant_id IS NOT NULL AND r.name IN ('admin', 'viewer', 'super_admin')) OR EXISTS (
+			SELECT 1 FROM admin_roles o WHERE o.id <> r.id AND o.name = r.name
+			AND (o.tenant_id IS NULL OR r.tenant_id IS NULL OR o.tenant_id = r.tenant_id))`).
+		Count(&taken).Error
+	if err == nil && taken > 0 {
+		return errRoleNameTaken
+	}
+	return err
+}
+
+// writeRole creates or saves a role unless its name is taken.
+func (h *AdminRoleHandler) writeRole(c *gin.Context, role *models.AdminRole, write func(*gorm.DB, any) *gorm.DB) error {
+	return h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := write(tx, role).Error; err != nil {
+			return err
+		}
+		return checkRoleName(tx, role.ID)
+	})
+}
+
+func (h *AdminRoleHandler) writeRoleNameConflict(c *gin.Context, err error) bool {
+	if !errors.Is(err, errRoleNameTaken) {
+		return false
+	}
+	response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.role.alreadyExists"))
+	return true
 }
 
 func (h *AdminRoleHandler) CreateRole(c *gin.Context) {
@@ -417,16 +482,9 @@ func (h *AdminRoleHandler) CreateRole(c *gin.Context) {
 		roleTenantID = currentUser.TenantID
 	}
 
-	// Check if role with same name already exists
-	var existing models.AdminRole
-	existingQuery := h.db.Where("name = ?", req.Name)
-	if roleTenantID == nil {
-		existingQuery = existingQuery.Where("tenant_id IS NULL")
-	} else {
-		existingQuery = existingQuery.Where("tenant_id = ?", *roleTenantID)
-	}
-	if err := existingQuery.First(&existing).Error; err == nil {
-		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.role.alreadyExists"))
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		response.BadRequestError(c, "Role name is required")
 		return
 	}
 
@@ -441,14 +499,17 @@ func (h *AdminRoleHandler) CreateRole(c *gin.Context) {
 
 	role := models.AdminRole{
 		TenantID:    roleTenantID,
-		Name:        req.Name,
+		Name:        name,
 		DisplayName: req.DisplayName,
 		Description: req.Description,
 		Permissions: permissions,
 		IsActive:    isActive,
 	}
 
-	if err := h.db.Create(&role).Error; err != nil {
+	if err := h.writeRole(c, &role, (*gorm.DB).Create); err != nil {
+		if h.writeRoleNameConflict(c, err) {
+			return
+		}
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
@@ -462,7 +523,10 @@ func (h *AdminRoleHandler) CreateRole(c *gin.Context) {
 }
 
 func (h *AdminRoleHandler) UpdateRole(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	currentUser, exists := middleware.GetAdminUser(c)
 	if !exists {
@@ -471,10 +535,7 @@ func (h *AdminRoleHandler) UpdateRole(c *gin.Context) {
 	}
 
 	var role models.AdminRole
-	query := h.db.Preload("Tenant")
-	if !middleware.IsAdminSuperAdmin(currentUser) && currentUser.TenantID != nil {
-		query = query.Where("tenant_id = ?", *currentUser.TenantID)
-	}
+	query := middleware.ApplyAdminTenantScope(c, h.db.Preload("Tenant"), "tenant_id")
 	if err := query.First(&role, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.role.notFound"))
@@ -490,9 +551,15 @@ func (h *AdminRoleHandler) UpdateRole(c *gin.Context) {
 		return
 	}
 
+	// The changes below can also give the role to other administrators.
+	if !h.canGrant(c, parseAdminRolePermissionInput(role.Permissions)) {
+		return
+	}
+
+	original := role
 	// Update fields
-	if req.Name != "" {
-		role.Name = req.Name
+	if name := strings.TrimSpace(req.Name); name != "" {
+		role.Name = name
 	}
 	if middleware.IsAdminSuperAdmin(currentUser) {
 		role.TenantID = req.TenantID
@@ -514,7 +581,17 @@ func (h *AdminRoleHandler) UpdateRole(c *gin.Context) {
 		role.IsActive = *req.IsActive
 	}
 
-	if err := h.db.Save(&role).Error; err != nil {
+	// Its administrators would lose the role, or get another one of that name.
+	if role.Name != original.Name || !role.IsActive && original.IsActive || !reflect.DeepEqual(role.TenantID, original.TenantID) {
+		if h.refuseRoleInUse(c, &original) {
+			return
+		}
+	}
+
+	if err := h.writeRole(c, &role, (*gorm.DB).Save); err != nil {
+		if h.writeRoleNameConflict(c, err) {
+			return
+		}
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
@@ -527,14 +604,33 @@ func (h *AdminRoleHandler) UpdateRole(c *gin.Context) {
 	response.Success(c, h.toRoleResponse(&role))
 }
 
+// refuseRoleInUse answers the request itself when administrators have the role.
+// A global role counts in every workspace.
+func (h *AdminRoleHandler) refuseRoleInUse(c *gin.Context, role *models.AdminRole) bool {
+	query := h.db.WithContext(c.Request.Context()).Model(&models.AdminUser{}).Where("role = ?", role.Name)
+	if role.TenantID != nil {
+		query = query.Where("tenant_id = ?", *role.TenantID)
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return true
+	}
+	if count > 0 {
+		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.role.inUse"))
+		return true
+	}
+	return false
+}
+
 func (h *AdminRoleHandler) DeleteRole(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var role models.AdminRole
-	query := h.db
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Where("tenant_id = ?", *scope.TenantID)
-	}
+	query := middleware.ApplyAdminTenantScope(c, h.db, "tenant_id")
 	if err := query.First(&role, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.role.notFound"))
@@ -544,21 +640,7 @@ func (h *AdminRoleHandler) DeleteRole(c *gin.Context) {
 		return
 	}
 
-	// Check if role is in use by admin users
-	var userCount int64
-	userQuery := h.db.Model(&models.AdminUser{}).Where("role = ?", role.Name)
-	if role.TenantID == nil {
-		userQuery = userQuery.Where("tenant_id IS NULL")
-	} else {
-		userQuery = userQuery.Where("tenant_id = ?", *role.TenantID)
-	}
-	if err := userQuery.Count(&userCount).Error; err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	if userCount > 0 {
-		response.Error(c, http.StatusConflict, http.StatusConflict, h.t(c, "error.role.inUse"))
+	if h.refuseRoleInUse(c, &role) {
 		return
 	}
 

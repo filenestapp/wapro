@@ -131,6 +131,7 @@ class ActionSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -151,7 +152,7 @@ class ActionSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ actions: DbAction[] }>(`/user/sync/actions${sinceParam}`);
+      const response = await apiClient.request<{ actions: DbAction[] }>(`/user/sync/actions${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.actions ?? [];
       for (const item of items) {
         await this.applyRemoteAction(item);

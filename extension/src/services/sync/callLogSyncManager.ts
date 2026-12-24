@@ -200,6 +200,7 @@ class CallLogSyncManager {
       {
         method: 'POST',
         body: payload,
+        suppressErrorToast: true,
       }
     );
 
@@ -215,7 +216,7 @@ class CallLogSyncManager {
 
   private async pullChanges(lastSync?: Date) {
     const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-    const response = await apiClient.request<{ logs: SyncCallLogItem[] }>(`/user/sync/call-logs${sinceParam}`);
+    const response = await apiClient.request<{ logs: SyncCallLogItem[] }>(`/user/sync/call-logs${sinceParam}`, { suppressErrorToast: true });
     const items = response.data?.logs ?? [];
     for (const item of items) {
       await this.applyRemote(item);

@@ -237,3 +237,15 @@ DELETE FROM schema_migrations WHERE version = '20261223_002_chat_message_body_me
 ```
 
 After that the next run without `--dir` applies the file again.
+
+### Integration tables
+
+`20261223_003_integrations_mysql.sql` creates `integration_connections`, `integration_actions` and
+`integration_runs` for `/api/integrations`. It changes no existing table and can be run again.
+
+Run it before the first start of the server that has these routes. That server also needs
+`INTEGRATION_SECRET_KEYS` (see `.env.example`). Without it the routes answer `503` and the rest of the
+server works. An older server ignores the tables.
+
+To go back, run the older server and drop the three tables, `integration_connections` last. This deletes
+all connections, actions and runs. Then delete the row of this file from `schema_migrations`.

@@ -1,9 +1,10 @@
 import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
-import { apiClient, APIError } from '../apiClient';
+import { apiClient } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
+import { currentAccount, currentUser } from '../currentAccount';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { plannedHere, plannedInCloud } from '../todoDevice';
 import { inOrder, isUnsynced, nextStep, noteDeletion, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
@@ -20,34 +21,13 @@ const PRECISE_ANSWER_MS = 5_000;
 const RETRY_MS = 30_000;
 const MAX_RETRY_MS = 5 * 60_000;
 
-/** The workspace and user that to-dos in the cloud belong to. */
-export function currentAccount(): string {
-  const { userId, userAuth } = authService.getState();
-  return `${userAuth?.tenant?.id ?? 0}:${userId ?? 0}`;
-}
-
-/** To-dos in the cloud stay with the user, also in another workspace. */
-export const currentUser = (): string => String(authService.getState().userId ?? 0);
-
-/** Over WebSocket, apiClient returns the body of an error answer instead of throwing. */
-function assertAccepted(response: { code: number } | undefined) {
-  if (!response || response.code === 0) return;
-  const { code, message, data, feature, remaining, limit }: Record<string, any> = response;
-  const status = typeof code === 'number' ? code
-    : code === 'UPGRADE_REQUIRED' ? 402
-    : code === 'EMAIL_VERIFICATION_REQUIRED' ? 403 : 0;
-  const error = new APIError(message || 'The cloud refused the to-do request', status, code ?? 0,
-    { ...(data && typeof data === 'object' ? data : {}), feature, remaining, limit }, false);
-  // The paywall, as after an answer over HTTP.
-  error.dispatchErrorEvent({ includeApiError: false });
-  throw error;
-}
-
 /** What a sync, upload or deletion started with. It ends after a switch, so to-dos never reach another workspace or account. */
 interface Context {
   database: WAProDatabase;
   account: string;
   stop: AbortController;
+  /** The user is waiting for this change, so a plan without Cloud Sync opens the upgrade window. */
+  promptUpgrade: boolean;
 }
 
 const isCurrent = ({ database, account }: Context) => getCurrentDatabase() === database && currentAccount() === account;
@@ -202,8 +182,8 @@ class TodoSyncManager {
     return recent() ? 'synced' : 'failed';
   }
 
-  private open(): Context {
-    const context = { database: getCurrentDatabase(), account: currentAccount(), stop: new AbortController() };
+  private open(promptUpgrade = false): Context {
+    const context = { database: getCurrentDatabase(), account: currentAccount(), stop: new AbortController(), promptUpgrade };
     // The requests of a workspace or account that was left are of no use, and nothing waits for them.
     for (const other of this.contexts) if (!isCurrent(other)) other.stop.abort();
     this.contexts.add(context);
@@ -211,10 +191,10 @@ class TodoSyncManager {
   }
 
   /** A second call for the same workspace and account joins the sync that is running. */
-  async performSync(): Promise<ModuleSyncResult> {
+  async performSync(promptUpgrade = false): Promise<ModuleSyncResult> {
     let context: Context;
     try {
-      context = this.open();
+      context = this.open(promptUpgrade);
     } catch {
       return { status: 'failed' };
     }
@@ -262,9 +242,9 @@ class TodoSyncManager {
   /** Send these to-dos after an edit. The cloud refuses one that changed there, and this device takes or merges the change. */
   async upload(ids: string[]): Promise<void> {
     // The time of an edit needs the clock of the server.
-    if (!this.clock) await this.performSync();
+    if (!this.clock) await this.performSync(true);
     if (!this.clock) throw new Error('The cloud did not answer');
-    const context = this.open();
+    const context = this.open(true);
     try {
       for (let push = 0; await this.pushTodos(context, { ids }); push++) {
         if (push === 3) throw new Error('To-dos keep changing in the cloud');
@@ -300,12 +280,10 @@ class TodoSyncManager {
     });
     const timer = setTimeout(stop, REQUEST_LIMIT_MS);
     try {
-      const response = await Promise.race([
-        apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: true }),
+      return await Promise.race([
+        apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: context.promptUpgrade }),
         stopped,
       ]);
-      assertAccepted(response);
-      return response;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);

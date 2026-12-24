@@ -86,23 +86,6 @@ type AdminUserInfo struct {
 	CreatedAt    time.Time  `json:"createdAt"`
 }
 
-// CreateUserRequest represents create user request
-type CreateUserRequest struct {
-	Username    string `json:"username" binding:"required"`
-	Email       string `json:"email" binding:"required,email"`
-	Password    string `json:"password" binding:"required,min=6"`
-	DisplayName string `json:"displayName"`
-	Role        string `json:"role"`
-}
-
-// UpdateUserRequest represents update user request
-type UpdateUserRequest struct {
-	Email       string `json:"email" binding:"email"`
-	DisplayName string `json:"displayName"`
-	Role        string `json:"role"`
-	IsActive    *bool  `json:"isActive"`
-}
-
 // ChangePasswordRequest represents change password request
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword" binding:"required"`
@@ -338,6 +321,32 @@ func AuthorizeAdminWrite(ctx context.Context, user *models.AdminUser, key *model
 	}
 }
 
+// EnsureCanManageAdmin refuses an administrator account that has permissions
+// which the acting administrator or API key does not have. It reads the roles
+// under the transaction.
+func EnsureCanManageAdmin(ctx context.Context, tx *gorm.DB, actor repositories.AdminWriteCredential, account *models.AdminUser) error {
+	service := AdminAuthService{roleRepo: repositories.NewLockedAdminRoleRepository(tx)}
+	permissions, err := service.GetPermissionsForUser(ctx, account)
+	if err != nil {
+		return err
+	}
+	return service.ensureCanGrant(ctx, actor, permissions)
+}
+
+// EnsureCanGrant refuses permissions that the acting administrator or API key
+// does not have.
+func EnsureCanGrant(ctx context.Context, db *gorm.DB, actor repositories.AdminWriteCredential, permissions []string) error {
+	service := AdminAuthService{roleRepo: repositories.NewAdminRoleRepository(db)}
+	return service.ensureCanGrant(ctx, actor, permissions)
+}
+
+func (s *AdminAuthService) ensureCanGrant(ctx context.Context, actor repositories.AdminWriteCredential, permissions []string) error {
+	if err := s.ensureCanGrantPermissions(ctx, actor.User, permissions); err != nil {
+		return err
+	}
+	return s.ensureAPIKeyCanGrantPermissions(actor.APIKey, permissions)
+}
+
 func authorizeAPIKeyGrant(ctx context.Context, actor repositories.AdminWriteCredential, operation string, permissions []string) func(*gorm.DB) error {
 	checkRoute := AuthorizeAdminWrite(ctx, actor.User, actor.APIKey, operation)
 	return func(tx *gorm.DB) error {
@@ -348,10 +357,7 @@ func authorizeAPIKeyGrant(ctx context.Context, actor repositories.AdminWriteCred
 			return nil
 		}
 		service := AdminAuthService{roleRepo: repositories.NewLockedAdminRoleRepository(tx)}
-		if err := service.ensureCanGrantPermissions(ctx, actor.User, permissions); err != nil {
-			return err
-		}
-		return service.ensureAPIKeyCanGrantPermissions(actor.APIKey, permissions)
+		return service.ensureCanGrant(ctx, actor, permissions)
 	}
 }
 
@@ -480,39 +486,6 @@ func applyAPIKeyExpirationUpdate(apiKey *models.AdminAPIKey, req UpdateAdminAPIK
 	}
 }
 
-// CreateUser creates a new admin user
-func (s *AdminAuthService) CreateUser(ctx context.Context, req CreateUserRequest, createdBy uint) (*AdminUserInfo, error) {
-	// Check if username exists
-	if _, err := s.userRepo.FindByUsername(ctx, req.Username); err == nil {
-		return nil, ErrUserExists
-	}
-
-	// Check if email exists
-	if _, err := s.userRepo.FindByEmail(ctx, req.Email); err == nil {
-		return nil, ErrUserExists
-	}
-
-	// Create user
-	user := &models.AdminUser{
-		Username:    req.Username,
-		Email:       req.Email,
-		DisplayName: req.DisplayName,
-		Role:        req.Role,
-		IsActive:    true,
-		CreatedBy:   &createdBy,
-	}
-
-	if err := user.SetPassword(req.Password); err != nil {
-		return nil, err
-	}
-
-	if err := s.userRepo.Create(ctx, user); err != nil {
-		return nil, err
-	}
-
-	return s.toUserInfoPtr(user), nil
-}
-
 // GetUser gets user by ID
 func (s *AdminAuthService) GetUser(ctx context.Context, id uint) (*AdminUserInfo, error) {
 	user, err := s.userRepo.FindByID(ctx, id)
@@ -520,39 +493,6 @@ func (s *AdminAuthService) GetUser(ctx context.Context, id uint) (*AdminUserInfo
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
 		}
-		return nil, err
-	}
-
-	return s.toUserInfoPtr(user), nil
-}
-
-// UpdateUser updates user information
-func (s *AdminAuthService) UpdateUser(ctx context.Context, id uint, req UpdateUserRequest, updatedBy uint) (*AdminUserInfo, error) {
-	user, err := s.userRepo.FindByID(ctx, id)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrUserNotFound
-		}
-		return nil, err
-	}
-
-	original := *user
-	// Update fields
-	if req.Email != "" {
-		user.Email = req.Email
-	}
-	if req.DisplayName != "" {
-		user.DisplayName = req.DisplayName
-	}
-	if req.Role != "" {
-		user.Role = req.Role
-	}
-	if req.IsActive != nil {
-		user.IsActive = *req.IsActive
-	}
-	user.UpdatedBy = &updatedBy
-
-	if err := s.userRepo.ApplyAdminEdit(ctx, original, user); err != nil {
 		return nil, err
 	}
 
@@ -572,22 +512,6 @@ func (s *AdminAuthService) ChangePassword(ctx context.Context, actor repositorie
 		return err
 	}
 	return s.userRepo.ReplaceAuthenticatedPassword(ctx, actor, user.PasswordHash)
-}
-
-// ListUsers lists all users with pagination
-func (s *AdminAuthService) ListUsers(ctx context.Context, page, pageSize int) ([]AdminUserInfo, int64, error) {
-	offset := (page - 1) * pageSize
-	users, total, err := s.userRepo.List(ctx, offset, pageSize)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	userInfos := make([]AdminUserInfo, len(users))
-	for i, user := range users {
-		userInfos[i] = s.toUserInfo(&user)
-	}
-
-	return userInfos, total, nil
 }
 
 // DeleteUser soft deletes a user
@@ -877,13 +801,14 @@ func (s *AdminAuthService) getDefaultPermissions(role string) []string {
 			"campaigns:list", "campaigns:get", "campaigns:delete",
 			"time_based_replies:list", "time_based_replies:get", "time_based_replies:delete",
 			"custom_tags:list", "custom_tags:get", "custom_tags:delete",
-			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone", "chat_messages:update",
+			"chat_messages:list", "chat_messages:list_chats", "chat_messages:get_chat", "chat_messages:get_group_chat", "chat_messages:search_group_messages", "chat_messages:get_contact_messages", "chat_messages:get_by_phone", "chat_messages:get_by_contact_phone",
 			"permissions:list", "permissions:get",
 			"roles:list", "roles:get", "roles:create", "roles:update", "roles:delete",
 			"sessions:list", "sessions:get", "sessions:deactivate", "sessions:delete", "sessions:cleanup", "sessions:deactivate_user",
 			"api_keys:list", "api_keys:get", "api_keys:create", "api_keys:update", "api_keys:delete",
 			"swagger:get",
 			"actions:list", "actions:get", "actions:create", "actions:update", "actions:delete",
+			"cloud_actions:list", "cloud_actions:get", "cloud_actions:create", "cloud_actions:update", "cloud_actions:delete",
 			"settings:list", "settings:get",
 			"whatsapp_roles:list", "whatsapp_roles:get", "whatsapp_roles:create", "whatsapp_roles:update", "whatsapp_roles:delete", "whatsapp_roles:get_permissions", "whatsapp_roles:update_permissions", "whatsapp_roles:get_actions", "whatsapp_roles:update_actions",
 		}
@@ -909,6 +834,7 @@ func (s *AdminAuthService) getDefaultPermissions(role string) []string {
 			"api_keys:list", "api_keys:get",
 			"swagger:get",
 			"actions:list", "actions:get",
+			"cloud_actions:list", "cloud_actions:get",
 			"settings:list", "settings:get",
 			"whatsapp_roles:list", "whatsapp_roles:get", "whatsapp_roles:get_permissions", "whatsapp_roles:get_actions",
 		}

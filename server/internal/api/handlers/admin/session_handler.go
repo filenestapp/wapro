@@ -31,6 +31,15 @@ func (h *AdminSessionHandler) t(c *gin.Context, key string) string {
 	return h.translator.T(locale, key, nil)
 }
 
+// scoped limits a query on admin sessions to the administrators in scope.
+func (h *AdminSessionHandler) scoped(c *gin.Context, query *gorm.DB) *gorm.DB {
+	if scope, ok := middleware.GetAdminScope(c); ok && scope.IsSuperAdmin {
+		return query
+	}
+	return query.Where("admin_user_id IN (?)",
+		middleware.ApplyAdminTenantScope(c, h.db.Model(&models.AdminUser{}).Select("id"), "tenant_id"))
+}
+
 func (h *AdminSessionHandler) ListSessions(c *gin.Context) {
 	pageStr := c.DefaultQuery("page", "1")
 	pageSizeStr := c.DefaultQuery("pageSize", "20")
@@ -49,11 +58,7 @@ func (h *AdminSessionHandler) ListSessions(c *gin.Context) {
 	var sessions []models.AdminSession
 	var total int64
 
-	query := h.db.Model(&models.AdminSession{}).Preload("AdminUser")
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Joins("JOIN admin_users ON admin_users.id = admin_sessions.admin_user_id").
-			Where("admin_users.tenant_id = ?", *scope.TenantID)
-	}
+	query := h.scoped(c, h.db.Model(&models.AdminSession{}).Preload("AdminUser"))
 
 	// Filter by admin user if specified
 	if adminUserIDStr != "" {
@@ -80,14 +85,13 @@ func (h *AdminSessionHandler) ListSessions(c *gin.Context) {
 }
 
 func (h *AdminSessionHandler) GetSession(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var session models.AdminSession
-	query := h.db.Preload("AdminUser")
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Joins("JOIN admin_users ON admin_users.id = admin_sessions.admin_user_id").
-			Where("admin_users.tenant_id = ?", *scope.TenantID)
-	}
+	query := h.scoped(c, h.db.Preload("AdminUser"))
 	if err := query.First(&session, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.session.notFound"))
@@ -101,14 +105,13 @@ func (h *AdminSessionHandler) GetSession(c *gin.Context) {
 }
 
 func (h *AdminSessionHandler) DeactivateSession(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var session models.AdminSession
-	query := h.db
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Joins("JOIN admin_users ON admin_users.id = admin_sessions.admin_user_id").
-			Where("admin_users.tenant_id = ?", *scope.TenantID)
-	}
+	query := h.scoped(c, h.db)
 	if err := query.First(&session, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.session.notFound"))
@@ -129,14 +132,13 @@ func (h *AdminSessionHandler) DeactivateSession(c *gin.Context) {
 }
 
 func (h *AdminSessionHandler) DeleteSession(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var session models.AdminSession
-	query := h.db
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		query = query.Joins("JOIN admin_users ON admin_users.id = admin_sessions.admin_user_id").
-			Where("admin_users.tenant_id = ?", *scope.TenantID)
-	}
+	query := h.scoped(c, h.db)
 	if err := query.First(&session, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			response.NotFoundError(c, h.t(c, "error.session.notFound"))
@@ -156,23 +158,9 @@ func (h *AdminSessionHandler) DeleteSession(c *gin.Context) {
 }
 
 func (h *AdminSessionHandler) CleanupExpiredSessions(c *gin.Context) {
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		tenantAdminUsers := h.db.Model(&models.AdminUser{}).
-			Select("id").
-			Where("tenant_id = ?", *scope.TenantID)
-		if err := h.db.Unscoped().
-			Where("admin_user_id IN (?) AND expires_at < ?", tenantAdminUsers, time.Now()).
-			Delete(&models.AdminSession{}).Error; err != nil {
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-			return
-		}
-
-		response.Ok(c)
-		return
-	}
-
-	// Delete expired sessions
-	if err := h.db.Unscoped().Where("expires_at < ?", time.Now()).Delete(&models.AdminSession{}).Error; err != nil {
+	if err := h.scoped(c, h.db.Unscoped()).
+		Where("expires_at < ?", time.Now()).
+		Delete(&models.AdminSession{}).Error; err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
@@ -183,21 +171,19 @@ func (h *AdminSessionHandler) CleanupExpiredSessions(c *gin.Context) {
 func (h *AdminSessionHandler) DeactivateUserSessions(c *gin.Context) {
 	adminUserID := c.Param("adminUserId")
 
-	if scope, ok := middleware.GetAdminScope(c); ok && !scope.IsSuperAdmin && scope.TenantID != nil {
-		var adminUser models.AdminUser
-		if err := h.db.Where("id = ? AND tenant_id = ?", adminUserID, *scope.TenantID).First(&adminUser).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				response.NotFoundError(c, h.t(c, "error.user.notFound"))
-				return
-			}
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
+	var adminUser models.AdminUser
+	if err := middleware.ApplyAdminTenantScope(c, h.db, "tenant_id").Where("id = ?", adminUserID).First(&adminUser).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			response.NotFoundError(c, h.t(c, "error.user.notFound"))
 			return
 		}
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
 	}
 
 	// Deactivate all sessions for the specified admin user
 	if err := h.db.Model(&models.AdminSession{}).
-		Where("admin_user_id = ? AND is_active = ?", adminUserID, true).
+		Where("admin_user_id = ? AND is_active = ?", adminUser.ID, true).
 		Update("is_active", false).Error; err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

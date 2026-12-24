@@ -98,7 +98,10 @@ func (h *AdminPermissionHandler) ListPermissions(c *gin.Context) {
 }
 
 func (h *AdminPermissionHandler) GetPermission(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var permission models.AdminPermission
 	if err := h.db.First(&permission, id).Error; err != nil {
@@ -144,7 +147,10 @@ func (h *AdminPermissionHandler) CreatePermission(c *gin.Context) {
 }
 
 func (h *AdminPermissionHandler) UpdatePermission(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var permission models.AdminPermission
 	if err := h.db.First(&permission, id).Error; err != nil {
@@ -188,7 +194,10 @@ func (h *AdminPermissionHandler) UpdatePermission(c *gin.Context) {
 }
 
 func (h *AdminPermissionHandler) DeletePermission(c *gin.Context) {
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var permission models.AdminPermission
 	if err := h.db.First(&permission, id).Error; err != nil {

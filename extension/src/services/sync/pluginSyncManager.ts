@@ -127,6 +127,7 @@ class PluginSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -147,7 +148,7 @@ class PluginSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ plugins: DbPlugin[] }>(`/user/sync/plugins${sinceParam}`);
+      const response = await apiClient.request<{ plugins: DbPlugin[] }>(`/user/sync/plugins${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.plugins ?? [];
       for (const item of items) {
         await this.applyRemotePlugin(item);

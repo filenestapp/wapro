@@ -4,14 +4,11 @@ import {
   Button,
   Spin,
   message,
-  Tooltip,
-  Space,
   Image,
   Modal,
 } from 'antd';
 import {
   ArrowLeftOutlined,
-  ReloadOutlined,
   UserOutlined,
   PhoneOutlined,
   FileImageOutlined,
@@ -107,13 +104,10 @@ const ChatView: React.FC = () => {
 
   const queryParams = new URLSearchParams(location.search);
   const contactName = queryParams.get('contactName') || externalId;
-  const previewTimestamp = Number(queryParams.get('previewTimestamp') || 0);
-  const previewMessageId = queryParams.get('previewMessageId') || '';
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [rebuilding, setRebuilding] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [scrolledToTop, setScrolledToTop] = useState(false);
@@ -669,8 +663,6 @@ const ChatView: React.FC = () => {
         externalId,
         page,
         20,
-        page === 1 && previewTimestamp > 0 ? previewTimestamp : undefined,
-        page === 1 ? previewMessageId : undefined,
       );
 
       if (response.data && response.data.length > 0) {
@@ -708,7 +700,7 @@ const ChatView: React.FC = () => {
       if (isLoadMore) setLoadingMore(false);
       else if (page === 1) setLoading(false);
     }
-  }, [userId, externalId, previewTimestamp, previewMessageId, scheduleScrollToLatestMessage]);
+  }, [userId, externalId, scheduleScrollToLatestMessage]);
 
   useEffect(() => {
     if (!externalId || !userId) return;
@@ -736,21 +728,6 @@ const ChatView: React.FC = () => {
 
     return () => controller.abort();
   }, [messages, resolvedBodyKinds]);
-
-  const handleRebuildChatList = async () => {
-    try {
-      setRebuilding(true);
-      await apiService.rebuildChatList(userId, externalId);
-      message.success('Chat list rebuilt successfully');
-      setCurrentPage(1);
-      hasMoreRef.current = true;
-      loadMessages(1, false);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to rebuild chat list');
-    } finally {
-      setRebuilding(false);
-    }
-  };
 
   const handleScroll = useCallback(() => {
     if (!containerRef.current || loadingRef.current || !hasMoreRef.current) return;
@@ -806,17 +783,6 @@ const ChatView: React.FC = () => {
             </div>
           </div>
         </div>
-        <Space>
-          <Tooltip title="Rebuild Chat List">
-            <Button
-              type="text"
-              icon={<ReloadOutlined />}
-              onClick={handleRebuildChatList}
-              loading={rebuilding}
-              style={{ color: '#FFFFFF' }}
-            />
-          </Tooltip>
-        </Space>
       </div>
 
       {/* Messages Container */}

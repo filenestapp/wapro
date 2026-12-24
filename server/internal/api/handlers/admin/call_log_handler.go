@@ -108,7 +108,11 @@ func (h *AdminCallLogHandler) ListByParticipants(c *gin.Context) {
 
 func (h *AdminCallLogHandler) Get(c *gin.Context) {
 	id := c.Param("id")
-	record, err := h.service.Get(c.Request.Context(), id)
+	tenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	record, err := h.service.Get(c.Request.Context(), id, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -125,7 +129,11 @@ func (h *AdminCallLogHandler) Get(c *gin.Context) {
 
 func (h *AdminCallLogHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
-	record, err := h.service.Get(c.Request.Context(), id)
+	tenantID, ok := resolveScopedTenantID(c, c.Query("tenantId"))
+	if !ok {
+		return
+	}
+	record, err := h.service.Get(c.Request.Context(), id, tenantID)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
@@ -138,7 +146,7 @@ func (h *AdminCallLogHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.Delete(c.Request.Context(), id); err != nil {
+	if err := h.service.Delete(c.Request.Context(), id, record.TenantID); err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}

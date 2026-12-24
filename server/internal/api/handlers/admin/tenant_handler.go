@@ -68,9 +68,13 @@ func (h *AdminTenantHandler) ListTenants(c *gin.Context) {
 	var tenants []models.Tenant
 	var total int64
 
-	if scope, exists := middleware.GetAdminScope(c); exists && !scope.IsSuperAdmin && scope.TenantID != nil {
+	scopedTenantID, ok := resolveScopedTenantID(c, "")
+	if !ok {
+		return
+	}
+	if scopedTenantID != nil {
 		var tenant models.Tenant
-		if err := h.db.First(&tenant, *scope.TenantID).Error; err != nil {
+		if err := h.db.First(&tenant, *scopedTenantID).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				response.SuccessWithPagination(c, []models.Tenant{}, page, pageSize, 0)
 				return
@@ -99,13 +103,11 @@ func (h *AdminTenantHandler) ListTenants(c *gin.Context) {
 }
 
 func (h *AdminTenantHandler) GetTenant(c *gin.Context) {
-	id := c.Param("id")
-	tenantID, err := strconv.ParseUint(id, 10, 64)
-	if err != nil {
-		response.BadRequestError(c, h.t(c, "error.invalid.id"))
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
 		return
 	}
-	if !ensureTenantAccess(c, uint(tenantID)) {
+	if !ensureTenantAccess(c, id) {
 		return
 	}
 
@@ -171,13 +173,11 @@ func (h *AdminTenantHandler) CreateTenant(c *gin.Context) {
 }
 
 func (h *AdminTenantHandler) UpdateTenant(c *gin.Context) {
-	id := c.Param("id")
-	tenantID, err := strconv.ParseUint(id, 10, 64)
-	if err != nil {
-		response.BadRequestError(c, h.t(c, "error.invalid.id"))
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
 		return
 	}
-	if !ensureTenantAccess(c, uint(tenantID)) {
+	if !ensureTenantAccess(c, id) {
 		return
 	}
 
@@ -232,7 +232,10 @@ func (h *AdminTenantHandler) DeleteTenant(c *gin.Context) {
 		return
 	}
 
-	id := c.Param("id")
+	id, ok := idParam(c, h.t(c, "error.invalid.id"))
+	if !ok {
+		return
+	}
 
 	var tenant models.Tenant
 	if err := h.db.First(&tenant, id).Error; err != nil {

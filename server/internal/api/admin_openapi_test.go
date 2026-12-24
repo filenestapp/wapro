@@ -284,7 +284,6 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"GET /admin/chat-messages/by-phone",
 		"GET /admin/chat-messages/by-contact-phone",
 		"GET /admin/chat-messages/test-contact-messages",
-		"POST /admin/chat-messages/rebuild-chat-list",
 		"GET /admin/custom-tags",
 		"GET /admin/custom-tags/:id",
 		"DELETE /admin/custom-tags/:id",

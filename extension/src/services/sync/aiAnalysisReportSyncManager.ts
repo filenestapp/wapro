@@ -142,6 +142,7 @@ class AIAnalysisReportSyncManager {
         {
           method: 'POST',
           body: payload,
+          suppressErrorToast: true,
         }
       );
 
@@ -165,7 +166,7 @@ class AIAnalysisReportSyncManager {
   private async pullChanges(lastSync?: Date) {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
-      const response = await apiClient.request<{ reports: SyncAIAnalysisReportItem[] }>(`/user/sync/ai-reports${sinceParam}`);
+      const response = await apiClient.request<{ reports: SyncAIAnalysisReportItem[] }>(`/user/sync/ai-reports${sinceParam}`, { suppressErrorToast: true });
       const items = response.data?.reports ?? [];
       for (const item of items) {
         await this.applyRemoteReport(item);
