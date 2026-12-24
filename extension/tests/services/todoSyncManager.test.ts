@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../../src/services/apiClient'
+import { authService } from '../../src/services/authService'
 // The real database, because its table hooks change times and versions.
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 import { todoService } from '../../src/services/todoService'
@@ -196,5 +197,59 @@ describe('to-do sync', () => {
     request.mockRejectedValue(new Error('offline'))
     expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
     expect(await lastSync()).toBeUndefined()
+  })
+
+  it('does not send a to-do that the server cannot store again until it changes', async () => {
+    await given({ ...planned, id: 'empty', title: '' })
+    await given(planned)
+    request.mockImplementation((async (_path: string, options?: any) => ({ code: 0, data: options?.method === 'POST'
+      ? { synced: options.body.todos.filter((row: any) => row.payload.title), conflicts: null,
+        skipped: options.body.todos.filter((row: any) => !row.payload.title).map((row: any) => row.id) }
+      : { todos: [], serverTime: new Date().toISOString() } })) as any)
+    expect(await todoSyncManager.performSync()).toEqual({ status: 'succeeded' })
+    expect(pushes()).toHaveLength(1)
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(1)
+    expect(await todo('empty')).toMatchObject({ id: 'empty', title: '' })
+
+    await db.todos.update('empty', { title: 'Call back' })
+    await todoSyncManager.performSync()
+    expect(pushes().slice(1).map(rows => rows.map((row: any) => row.id))).toEqual([['empty']])
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(2)
+  })
+
+  it('sends a to-do again that the answer does not mention', async () => {
+    await given(planned)
+    pushed = { synced: null, conflicts: null }
+    await todoSyncManager.performSync()
+    pushed = { synced: null, conflicts: null, skipped: [] }
+    await todoSyncManager.performSync()
+    pushed = undefined
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(3)
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(3)
+  })
+
+  it('cancels a running request when another account signs in, and gives every request a time limit', async () => {
+    const state = authService.getState()
+    let userId = 1
+    const signedIn = vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId }) as any)
+    try {
+      let signal: AbortSignal | undefined
+      request.mockImplementation(((_path: string, options: any) => { signal = options.signal; return new Promise(() => undefined) }) as any)
+      const result = todoSyncManager.performSync()
+      await vi.waitFor(() => expect(signal).toBeDefined())
+      expect(request.mock.calls[0][1]).toMatchObject({ timeout: 60_000 })
+      window.dispatchEvent(new CustomEvent('auth:session-changed'))
+      expect(signal!.aborted).toBe(false)
+      userId = 2
+      window.dispatchEvent(new CustomEvent('auth:session-changed'))
+      expect(signal!.aborted).toBe(true)
+      expect(await result).toEqual({ status: 'failed' })
+    } finally {
+      signedIn.mockRestore()
+    }
   })
 })

@@ -62,6 +62,8 @@ type SyncPushPayload = {
 interface SyncResponseData {
   synced: Array<SyncTodoItem> | null;
   conflicts: Array<SyncTodoItem> | null;
+  /** The IDs of the to-dos that the server can never store as they are. A server without this field leaves it out. */
+  skipped?: string[] | null;
 }
 
 interface SyncTodoFields {
@@ -98,6 +100,8 @@ class TodoSyncManager {
   private retryDelay = RETRY_MS;
   private cancelledRetries = 0;
   private intervalId: number | null = null;
+  /** To-dos that the server cannot store, in the form that was sent. They are not sent again until they change or the panel starts again. */
+  private readonly skipped = new Map<string, string>();
 
   private get module(): SyncModule {
     return getModuleByKey('todos') || {
@@ -276,18 +280,22 @@ class TodoSyncManager {
     const stop = () => request.abort();
     const { signal } = context.stop;
     signal.addEventListener('abort', stop);
+    // request() can send it again over HTTP. It must not do so for the next account.
+    const onSessionChange = () => { if (currentAccount() !== context.account) stop(); };
+    window.addEventListener('auth:session-changed', onSessionChange);
     const stopped = new Promise<never>((_, reject) => {
       request.signal.addEventListener('abort', () => reject(new Error('The to-do request was stopped')), { once: true });
     });
     const timer = setTimeout(stop, REQUEST_LIMIT_MS);
     try {
       return await Promise.race([
-        apiClient.request<TResponse>(path, { ...options, signal: request.signal, suppressErrorToast: true, keepPaywallEvent: context.promptUpgrade }),
+        apiClient.request<TResponse>(path, { ...options, signal: request.signal, timeout: REQUEST_LIMIT_MS, suppressErrorToast: true, keepPaywallEvent: context.promptUpgrade }),
         stopped,
       ]);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
+      window.removeEventListener('auth:session-changed', onSessionChange);
     }
   }
 
@@ -307,12 +315,17 @@ class TodoSyncManager {
     this.clock = { offset, took };
   }
 
+  private readonly formOf = ({ version, updatedAt }: DbTodo) => `${version}/${updatedAt ? new Date(updatedAt).getTime() : 0}`;
+
+  private readonly skippedKey = ({ database, account }: Context, id: string) => JSON.stringify([database.name, account, id]);
+
   /** Push what the cloud does not have. Returns whether a to-do met a change in the cloud and must be pushed again. */
   private async pushTodos(context: Context, { ids, all = false }: { ids?: string[]; all?: boolean } = {}): Promise<boolean> {
     const { todos } = context.database;
     const read = async (keys?: string[]) => (keys ? await todos.bulkGet(keys) : await todos.toArray()).filter((todo): todo is DbTodo =>
       // A to-do of another account on this number stays here.
-      !!todo && (all || isUnsynced(todo)) && (!todo.syncedBy || todo.syncedBy === context.account));
+      !!todo && (all || isUnsynced(todo)) && (!todo.syncedBy || todo.syncedBy === context.account)
+      && this.skipped.get(this.skippedKey(context, String(todo.id))) !== this.formOf(todo));
     const wanted = (await read(ids)).map(todo => String(todo.id));
     if (wanted.length === 0) return false;
 
@@ -330,6 +343,12 @@ class TodoSyncManager {
 
       if (!data) throw new Error('The cloud did not say what it did with the to-dos');
       for (const item of data.synced ?? []) await this.applyRemoteTodo(context, item, asked);
+      for (const todo of rows) {
+        const id = String(todo.id);
+        if (!data.skipped?.includes(id)) continue;
+        this.skipped.set(this.skippedKey(context, id), this.formOf(todo));
+        debugLogger.warn('The server cannot store this to-do, so it stays on this device:', id);
+      }
       let again = false;
       for (const item of data.conflicts ?? []) {
         await this.applyRemoteTodo(context, item, asked);

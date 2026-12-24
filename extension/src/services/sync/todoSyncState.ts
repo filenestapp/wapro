@@ -39,17 +39,22 @@ export const storeSynced = (database: WAProDatabase, todo: DbTodo, account: stri
 // The order of requests and deletions on this device. An answer that was asked for before a deletion ended can
 // still hold the to-do. Counted, because clocks change.
 let step = 0;
-const deletions = new Map<string, number>();
+/** When a deletion ended: its step, and the time by a clock that never jumps. */
+const deletions = new Map<string, { step: number; at: number }>();
+// Far longer than any request takes, so no answer can still hold the record.
+const KEEP_DELETIONS_MS = 60 * 60_000;
 
 export const nextStep = (): number => ++step;
 
 /** Call the returned function when the deletion ended. */
 export function noteDeletion(id: string): () => void {
-  deletions.set(id, Infinity);
-  return () => { deletions.set(id, nextStep()); };
+  const now = performance.now();
+  for (const [key, { at }] of deletions) if (now - at > KEEP_DELETIONS_MS) deletions.delete(key);
+  deletions.set(id, { step: Infinity, at: Infinity });
+  return () => { deletions.set(id, { step: nextStep(), at: performance.now() }); };
 }
 
-export const wasDeletedAfter = (id: string, asked: number): boolean => (deletions.get(id) ?? 0) > asked;
+export const wasDeletedAfter = (id: string, asked: number): boolean => (deletions.get(id)?.step ?? 0) > asked;
 
 /** Requests that write the same to-do run one after the other, or a deletion could overtake its creation. */
 const lanes = new Map<string, Promise<unknown>>();

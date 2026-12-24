@@ -35,6 +35,8 @@ type CloudTodoUpsert struct {
 type CloudTodoSyncResult struct {
 	Synced    []CloudTodoDTO `json:"synced"`
 	Conflicts []CloudTodoDTO `json:"conflicts"`
+	// Skipped has the IDs that can never be stored as they were sent. An ID that is in no list can be sent again.
+	Skipped []string `json:"skipped"`
 }
 
 type TodoInput struct {
@@ -99,10 +101,11 @@ func NewCloudTodoService(repo repositories.CloudTodoRepository) CloudTodoService
 
 // PushByUser only reads and writes to-dos of this user, as the pull does.
 func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, inputs []CloudTodoUpsert) (CloudTodoSyncResult, error) {
-	result := CloudTodoSyncResult{}
+	result := CloudTodoSyncResult{Skipped: []string{}}
 
 	for _, input := range inputs {
 		if strings.TrimSpace(input.ID) == "" {
+			result.Skipped = append(result.Skipped, input.ID)
 			continue
 		}
 
@@ -120,6 +123,7 @@ func (s *cloudTodoService) PushByUser(ctx context.Context, user *models.User, in
 		if existing == nil || errors.Is(err, gorm.ErrRecordNotFound) {
 			if !input.Deleted && payload.Title == "" {
 				// Ignore empty payloads for new records when not a delete operation.
+				result.Skipped = append(result.Skipped, input.ID)
 				continue
 			}
 
