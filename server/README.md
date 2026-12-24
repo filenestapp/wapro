@@ -7,7 +7,7 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
 - Multi-tenant routing with tenant discovery middleware (default header `X-Tenant-ID`).
 - In-memory i18n manager with English and Chinese defaults.
 - Modular domain structure (config, db, repositories, services, handlers).
-- REST endpoints for contacts (`GET /api/contacts`, `POST /api/contacts`).
+- REST endpoints for the records of the signed-in user (`/api/user/*`).
 - Authenticated desktop release publishing with direct Cloudflare R2 uploads.
 - Public `electron-updater` feeds and installer download redirects.
 - SQL migrations in `migrations`, applied with `scripts/run-migrations.sh`.
@@ -27,7 +27,7 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
    Continue only if it names the same database and prints `Created the platform administrator` or, on a repeated run, `A platform administrator already exists`.
 5. Run `unset DATABASE_DSN` and `go run .`. A value left in the shell would replace the one in `.env`.
    `make dev`, `make run` and `make restart` also read `.env.local`, when it exists. Its values win over those in `.env`, and values set in the shell win over both files. A malformed `.env.local` stops the start. Other commands do not read it. `make sql-migrate` and `cmd/migrate` use `.env`, so keep `DATABASE_DSN` there. Otherwise the server and the migrations use different databases.
-6. Issue requests with the tenant header, e.g. `curl -H "X-Tenant-ID: demo" http://localhost:8080/api/contacts`.
+6. Sign in, then issue requests with the token, e.g. `curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/user/contacts`.
 
 ## Environment Variables
 

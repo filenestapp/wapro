@@ -10,7 +10,6 @@ import (
 )
 
 type CloudCampaignRepository interface {
-	FindByTenantAndUser(ctx context.Context, tenantID, userID uint) ([]*models.CloudCampaign, error)
 	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudCampaign, error)
 	Create(ctx context.Context, campaign *models.CloudCampaign) error
 	Update(ctx context.Context, campaign *models.CloudCampaign) error
@@ -29,22 +28,6 @@ type cloudCampaignRepository struct {
 
 func NewCloudCampaignRepository(db *gorm.DB) CloudCampaignRepository {
 	return &cloudCampaignRepository{db: db}
-}
-
-func (r *cloudCampaignRepository) FindByTenantAndUser(ctx context.Context, tenantID, userID uint) ([]*models.CloudCampaign, error) {
-	var campaigns []*models.CloudCampaign
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ?", tenantID, false).
-		Order("data_updated_at DESC")
-
-	if userID != 0 {
-		query = query.Where("user_id = ?", userID)
-	}
-
-	if err := query.Find(&campaigns).Error; err != nil {
-		return nil, err
-	}
-	return campaigns, nil
 }
 
 func (r *cloudCampaignRepository) FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudCampaign, error) {

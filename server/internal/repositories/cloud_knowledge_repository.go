@@ -10,8 +10,6 @@ import (
 )
 
 type CloudKnowledgeRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudKnowledgeEntry, error)
-	FindByEntryID(ctx context.Context, tenantID uint, entryID string) (*models.CloudKnowledgeEntry, error)
 	Create(ctx context.Context, entry *models.CloudKnowledgeEntry) error
 	Update(ctx context.Context, entry *models.CloudKnowledgeEntry) error
 
@@ -26,28 +24,6 @@ type cloudKnowledgeRepository struct {
 
 func NewCloudKnowledgeRepository(db *gorm.DB) CloudKnowledgeRepository {
 	return &cloudKnowledgeRepository{db: db}
-}
-
-func (r *cloudKnowledgeRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudKnowledgeEntry, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var entries []models.CloudKnowledgeEntry
-	if err := query.Find(&entries).Error; err != nil {
-		return nil, err
-	}
-	return entries, nil
-}
-
-func (r *cloudKnowledgeRepository) FindByEntryID(ctx context.Context, tenantID uint, entryID string) (*models.CloudKnowledgeEntry, error) {
-	var entry models.CloudKnowledgeEntry
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND entry_id = ?", tenantID, entryID).
-		First(&entry).Error; err != nil {
-		return nil, err
-	}
-	return &entry, nil
 }
 
 func (r *cloudKnowledgeRepository) Create(ctx context.Context, entry *models.CloudKnowledgeEntry) error {

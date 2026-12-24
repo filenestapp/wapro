@@ -10,9 +10,6 @@ import (
 )
 
 type CloudTodoRepository interface {
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudTodo, error)
-	ListAll(ctx context.Context, tenantID uint) ([]models.CloudTodo, error)
-	FindByTodoID(ctx context.Context, tenantID uint, todoID string) (*models.CloudTodo, error)
 	Create(ctx context.Context, todo *models.CloudTodo) error
 	Update(ctx context.Context, todo *models.CloudTodo) error
 
@@ -28,39 +25,6 @@ type cloudTodoRepository struct {
 
 func NewCloudTodoRepository(db *gorm.DB) CloudTodoRepository {
 	return &cloudTodoRepository{db: db}
-}
-
-func (r *cloudTodoRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudTodo, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var todos []models.CloudTodo
-	if err := query.Find(&todos).Error; err != nil {
-		return nil, err
-	}
-	return todos, nil
-}
-
-func (r *cloudTodoRepository) ListAll(ctx context.Context, tenantID uint) ([]models.CloudTodo, error) {
-	var todos []models.CloudTodo
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ?", tenantID).
-		Order("data_updated_at DESC").
-		Find(&todos).Error; err != nil {
-		return nil, err
-	}
-	return todos, nil
-}
-
-func (r *cloudTodoRepository) FindByTodoID(ctx context.Context, tenantID uint, todoID string) (*models.CloudTodo, error) {
-	var todo models.CloudTodo
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND todo_id = ?", tenantID, todoID).
-		First(&todo).Error; err != nil {
-		return nil, err
-	}
-	return &todo, nil
 }
 
 func (r *cloudTodoRepository) Create(ctx context.Context, todo *models.CloudTodo) error {

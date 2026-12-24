@@ -10,14 +10,12 @@ import (
 )
 
 type CloudMediaTagService interface {
-	Sync(ctx context.Context, tenant *models.Tenant, user *models.User, tags []CloudMediaTagDTO) ([]CloudMediaTagDTO, error)
+	Sync(ctx context.Context, user *models.User, tags []CloudMediaTagDTO) ([]CloudMediaTagDTO, error)
 	ListByUser(ctx context.Context, user *models.User) ([]CloudMediaTagDTO, error)
 	CreateByUser(ctx context.Context, user *models.User, tag CloudMediaTagDTO) error
 	UpdateByUser(ctx context.Context, user *models.User, tag CloudMediaTagDTO) error
 	DeleteByUser(ctx context.Context, user *models.User, tagID string) error
 
-	// Sync methods for extension handlers
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudMediaTagDTO, error)
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaTagUpsert) (*CloudMediaTagSyncResult, error)
 	ListMediaTagsByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudMediaTagDTO, error)
 }
@@ -57,17 +55,9 @@ type CloudMediaTagSyncResult struct {
 	Errors  int `json:"errors"`
 }
 
-func (s *cloudMediaTagService) Sync(ctx context.Context, tenant *models.Tenant, user *models.User, tags []CloudMediaTagDTO) ([]CloudMediaTagDTO, error) {
+func (s *cloudMediaTagService) Sync(ctx context.Context, user *models.User, tags []CloudMediaTagDTO) ([]CloudMediaTagDTO, error) {
 	// Fetch changes from server
-	var serverTags []models.CloudMediaTag
-	var err error
-
-	if tenant != nil {
-		serverTags, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		serverTags, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	serverTags, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -118,13 +108,7 @@ func (s *cloudMediaTagService) Sync(ctx context.Context, tenant *models.Tenant, 
 	}
 
 	// Fetch all current server tags to return
-	var allServerTags []models.CloudMediaTag
-	if tenant != nil {
-		allServerTags, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		allServerTags, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	allServerTags, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -225,28 +209,6 @@ func (s *cloudMediaTagService) DeleteByUser(ctx context.Context, user *models.Us
 	}
 
 	return s.repo.Delete(ctx, existingTag.ID)
-}
-
-func (s *cloudMediaTagService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudMediaTagDTO, error) {
-	tags, err := s.repo.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, err
-	}
-
-	var result []CloudMediaTagDTO
-	for _, tag := range tags {
-		result = append(result, CloudMediaTagDTO{
-			ID:         tag.TagID,
-			Name:       tag.Name,
-			Color:      tag.Color,
-			UsageCount: tag.UsageCount,
-			Version:    tag.Version,
-			UpdatedAt:  tag.DataUpdatedAt,
-			IsDeleted:  tag.IsDeleted,
-		})
-	}
-
-	return result, nil
 }
 
 func (s *cloudMediaTagService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaTagUpsert) (*CloudMediaTagSyncResult, error) {

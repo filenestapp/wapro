@@ -26,29 +26,6 @@ type customTagSyncPayload struct {
 	Tags []services.CloudCustomTagDTO `json:"tags" binding:"required"`
 }
 
-func (h *CustomTagSyncHandler) Sync(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	user := h.mustUser(c)
-	if tenant == nil || user == nil {
-		return
-	}
-
-	var payload customTagSyncPayload
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	// Sync tags with server
-	result, err := h.service.Sync(c.Request.Context(), tenant, user, payload.Tags)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, gin.H{"tags": result})
-}
-
 func (h *CustomTagSyncHandler) SyncByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -62,7 +39,7 @@ func (h *CustomTagSyncHandler) SyncByUser(c *gin.Context) {
 	}
 
 	// Sync tags with server (user-based, no tenant)
-	result, err := h.service.Sync(c.Request.Context(), nil, user, payload.Tags)
+	result, err := h.service.Sync(c.Request.Context(), user, payload.Tags)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

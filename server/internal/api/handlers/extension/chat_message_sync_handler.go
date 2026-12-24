@@ -73,67 +73,6 @@ type chatMessageSyncItem struct {
 	Broadcast        bool              `json:"broadcast,omitempty"`
 }
 
-func (h *ChatMessageSyncHandler) Pull(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	var query chatMessageSyncPullQuery
-	if err := c.ShouldBindQuery(&query); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	since, err := parseTimeSinceParam(query.Since)
-	if err != nil {
-		response.BadRequestError(c, "Invalid 'since' parameter format")
-		return
-	}
-
-	messages, err := h.messages.Pull(c.Request.Context(), tenant, since)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, gin.H{"messages": messages})
-}
-
-func (h *ChatMessageSyncHandler) Push(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	upserts, refused, ok := h.readPushedMessages(c)
-	if !ok {
-		return
-	}
-
-	results, err := h.messages.Push(c.Request.Context(), tenant, user, upserts)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	for id, reason := range refused {
-		// A valid copy of the same message in this batch counts.
-		if _, stored := results[id]; !stored {
-			if results == nil {
-				results = make(map[string]string)
-			}
-			results[id] = reason
-		}
-	}
-	response.Success(c, results)
-}
-
 // readPushedMessages reads {"messages": [...]} or one bare message. A message of the list that cannot
 // be stored is returned in refused, by its ID or its position ("#0"), and does not stop the others.
 // It answers the request itself when ok is false. A quoted message is only linked by its ID: its copy

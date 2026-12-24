@@ -113,42 +113,8 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	billing.POST("/checkout-session", billingHandler.CreateCheckoutSession)
 	billing.POST("/portal-session", billingHandler.CreatePortalSession)
 
-	// Sync routes (tenant-scoped, gated by cloud_sync entitlement)
+	// Sync routes (records of the signed-in user, gated by cloud_sync entitlement)
 	cloudSyncGate := middleware.RequireFeature(deps.BillingService, "cloud_sync")
-	secured.GET("/sync/contacts", cloudSyncGate, contactSyncHandler.Pull)
-	secured.POST("/sync/contacts", cloudSyncGate, contactSyncHandler.Push)
-	secured.GET("/sync/messages", cloudSyncGate, messageSyncHandler.Pull)
-	secured.POST("/sync/messages", cloudSyncGate, messageSyncHandler.Push)
-	secured.GET("/sync/todos", cloudSyncGate, todoSyncHandler.Pull)
-	secured.POST("/sync/todos", cloudSyncGate, todoSyncHandler.Push)
-	secured.GET("/sync/knowledge", cloudSyncGate, knowledgeSyncHandler.Pull)
-	secured.POST("/sync/knowledge", cloudSyncGate, knowledgeSyncHandler.Push)
-	secured.GET("/sync/campaigns", cloudSyncGate, campaignSyncHandler.Pull)
-	secured.POST("/sync/campaigns", cloudSyncGate, campaignSyncHandler.Push)
-	secured.PUT("/sync/campaigns/:campaignId", cloudSyncGate, campaignSyncHandler.Push)
-	secured.POST("/sync/settings", cloudSyncGate, settingHandler.Sync)
-	secured.GET("/sync/timebased-replies", cloudSyncGate, timeBasedReplySyncHandler.Pull)
-	secured.POST("/sync/timebased-replies", cloudSyncGate, timeBasedReplySyncHandler.Push)
-	secured.GET("/sync/chat-messages", cloudSyncGate, chatMessageSyncHandler.Pull)
-	secured.POST("/sync/chat-messages", cloudSyncGate, chatMessageSyncHandler.Push)
-	secured.POST("/sync/custom-tags", cloudSyncGate, customTagSyncHandler.Sync)
-	secured.GET("/sync/media-tags", cloudSyncGate, mediaTagSyncHandler.Pull)
-	secured.POST("/sync/media-tags", cloudSyncGate, mediaTagSyncHandler.Push)
-	secured.POST("/sync/media-tags/sync", cloudSyncGate, mediaTagSyncHandler.Sync)
-	secured.GET("/sync/media", cloudSyncGate, mediaSyncHandler.Pull)
-	secured.POST("/sync/media", cloudSyncGate, mediaSyncHandler.Push)
-	secured.POST("/sync/media/sync", cloudSyncGate, mediaSyncHandler.Sync)
-	secured.GET("/sync/actions", cloudSyncGate, actionSyncHandler.Pull)
-	secured.POST("/sync/actions", cloudSyncGate, actionSyncHandler.Push)
-	secured.GET("/sync/ai-prompts", cloudSyncGate, aiPromptSyncHandler.Pull)
-	secured.POST("/sync/ai-prompts", cloudSyncGate, aiPromptSyncHandler.Push)
-	secured.GET("/sync/ai-reports", cloudSyncGate, aiAnalysisReportSyncHandler.Pull)
-	secured.POST("/sync/ai-reports", cloudSyncGate, aiAnalysisReportSyncHandler.Push)
-	secured.GET("/sync/call-logs", cloudSyncGate, callLogSyncHandler.Pull)
-	secured.POST("/sync/call-logs", cloudSyncGate, callLogSyncHandler.Push)
-	secured.PUT("/sync/call-logs/:callId", cloudSyncGate, callLogSyncHandler.Push)
-
-	// User-optimized sync routes (use user ID for better performance)
 	secured.GET("/user/sync/contacts", cloudSyncGate, contactSyncHandler.PullByUser)
 	secured.POST("/user/sync/contacts", cloudSyncGate, contactSyncHandler.PushByUser)
 	secured.GET("/user/sync/messages", cloudSyncGate, messageSyncHandler.PullByUser)
@@ -200,70 +166,9 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	cloudData := secured.Group("", middleware.ExceptMethod(http.MethodDelete, cloudSyncGate))
 
 	// Built-in action templates hold no workspace data.
-	secured.GET("/actions/defaults", actionHandler.GetDefaults)
 	secured.GET("/user/actions/defaults", actionHandler.GetDefaults)
 
-	// Knowledge routes
-	knowledge := cloudData.Group("/knowledge")
-	knowledge.GET("", knowledgeHandler.List)
-	knowledge.POST("", knowledgeHandler.Create)
-	knowledge.PATCH("/:entryId", knowledgeHandler.Update)
-	knowledge.DELETE("/:entryId", knowledgeHandler.Delete)
-
-	// Message routes
-	messages := cloudData.Group("/messages")
-	messages.GET("", messageHandler.List)
-	messages.POST("", messageHandler.Create)
-	messages.PATCH("/:messageId", messageHandler.Update)
-	messages.DELETE("/:messageId", messageHandler.Delete)
-
-	// Todo routes
-	todos := cloudData.Group("/todos")
-	todos.GET("", todoHandler.List)
-	todos.POST("", todoHandler.Create)
-	todos.PATCH("/:todoId", todoHandler.Update)
-	todos.DELETE("/:todoId", todoHandler.Delete)
-
-	// Contact routes
-	contacts := cloudData.Group("/contacts")
-	contacts.GET("", contactHandler.List)
-	contacts.GET("/:externalId", contactHandler.Get)
-	contacts.POST("", contactHandler.Create)
-	contacts.PATCH("/:externalId", contactHandler.Update)
-	contacts.DELETE("/:externalId", contactHandler.Delete)
-	contacts.POST("/sync", contactHandler.SyncByUser)
-
-	// Setting routes
-	settings := cloudData.Group("/settings")
-	settings.GET("", settingHandler.List)
-	settings.GET("/:key", settingHandler.Get)
-	settings.PUT("/:key", settingHandler.Set)
-	settings.DELETE("/:key", settingHandler.Delete)
-
-	// Campaign routes
-	campaigns := cloudData.Group("/campaigns")
-	campaigns.GET("", campaignHandler.List)
-	campaigns.GET("/:campaignId", campaignHandler.Get)
-	campaigns.POST("", campaignHandler.Create)
-	campaigns.PATCH("/:campaignId", campaignHandler.Update)
-	campaigns.DELETE("/:campaignId", campaignHandler.Delete)
-
-	// Action routes
-	actions := cloudData.Group("/actions")
-	actions.GET("", actionHandler.List)
-	actions.GET("/:actionId", actionHandler.Get)
-	actions.POST("", actionHandler.Create)
-	actions.PATCH("/:actionId", actionHandler.Update)
-	actions.DELETE("/:actionId", actionHandler.Delete)
-
-	// Time-based reply routes
-	timeBasedReplies := cloudData.Group("/timebased-replies")
-	timeBasedReplies.GET("", timeBasedReplyHandler.List)
-	timeBasedReplies.POST("", timeBasedReplyHandler.Create)
-	timeBasedReplies.PATCH("/:replyId", timeBasedReplyHandler.Update)
-	timeBasedReplies.DELETE("/:replyId", timeBasedReplyHandler.Delete)
-
-	// User-optimized API routes (use user ID for better performance)
+	// Records of the signed-in user
 	userKnowledge := cloudData.Group("/user/knowledge")
 	userKnowledge.GET("", knowledgeHandler.ListByUser)
 	userKnowledge.POST("", knowledgeHandler.CreateByUser)
@@ -405,20 +310,10 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	// Integration connections and actions (gated by plugins_webhooks)
 	extension.NewIntegrationHandler(deps.Integrations, deps.AuthService).Register(secured.Group("/integrations", pluginsGate))
 
-	// Call Log routes
-	callLogs := cloudData.Group("/call-logs")
-	callLogs.GET("", callLogHandler.List)
-	callLogs.GET("/:callId", callLogHandler.Get)
-	callLogs.POST("", callLogHandler.Create)
-	callLogs.PATCH("/:callId", callLogHandler.Update)
-	callLogs.DELETE("/:callId", callLogHandler.Delete)
-
 	// User-optimized Call Log routes
 	userCallLogs := cloudData.Group("/user/call-logs")
 	userCallLogs.GET("", callLogHandler.ListByUser)
 	userCallLogs.GET("/:callId", callLogHandler.GetByUser)
-	userCallLogs.POST("", callLogHandler.CreateByUser)
-	userCallLogs.PATCH("/:callId", callLogHandler.UpdateByUser)
 	userCallLogs.DELETE("/:callId", callLogHandler.DeleteByUser)
 
 	// WebSocket endpoint - pass gin.Engine to reuse existing HTTP routes.

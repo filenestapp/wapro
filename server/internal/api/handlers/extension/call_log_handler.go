@@ -12,19 +12,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
-// CallLogRequest represents a call log request body
-type CallLogRequest struct {
-	ID          string    `json:"id"`
-	PhoneNumber string    `json:"phoneNumber"`
-	Name        string    `json:"name"`
-	Duration    int       `json:"duration"`
-	Type        string    `json:"type"`        // incoming, outgoing, missed
-	Outcome     string    `json:"outcome"`     // answered, missed, rejected
-	Timestamp   string    `json:"timestamp"`
-	Notes       string    `json:"notes"`
-	ContactName string    `json:"contactName"`
-}
-
 type CallLogHandler struct {
 	callLogs   services.CloudCallLogService
 	translator *i18n.Manager
@@ -37,146 +24,6 @@ func NewCallLogHandler(service services.CloudCallLogService, translator *i18n.Ma
 		translator:      translator,
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
-}
-
-func (h *CallLogHandler) List(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	callLogs, err := h.callLogs.ListCallLogs(c.Request.Context(), tenant)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, gin.H{"call_logs": callLogs})
-}
-
-func (h *CallLogHandler) Get(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	callID := strings.TrimSpace(c.Param("callId"))
-	if callID == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	callLog, err := h.callLogs.GetCallLog(c.Request.Context(), tenant, callID)
-	if err != nil {
-		switch {
-		case errors.Is(err, services.ErrCallLogNotFound):
-			response.NotFoundError(c, h.t(c, "error.notFound"))
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
-		return
-	}
-
-	response.Success(c, callLog)
-}
-
-func (h *CallLogHandler) Create(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	if strings.TrimSpace(req.ID) == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = strings.TrimSpace(req.ID)
-
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	created, err := h.callLogs.UpsertCallLog(c.Request.Context(), tenant, user, dto)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, created)
-}
-
-func (h *CallLogHandler) Update(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	callID := strings.TrimSpace(c.Param("callId"))
-	if callID == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = callID
-
-	updated, err := h.callLogs.UpsertCallLog(c.Request.Context(), tenant, user, dto)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, updated)
-}
-
-func (h *CallLogHandler) Delete(c *gin.Context) {
-	tenant := h.mustTenant(c)
-	if tenant == nil {
-		return
-	}
-
-	callID := strings.TrimSpace(c.Param("callId"))
-	if callID == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	if err := h.callLogs.DeleteCallLog(c.Request.Context(), tenant, user, callID); err != nil {
-		switch {
-		case errors.Is(err, services.ErrCallLogNotFound):
-			response.NotFoundError(c, h.t(c, "error.notFound"))
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
-		return
-	}
-
-	response.Success(c, gin.H{"message": "Call log deleted successfully"})
 }
 
 func (h *CallLogHandler) ListByUser(c *gin.Context) {
@@ -243,65 +90,6 @@ func (h *CallLogHandler) GetByUser(c *gin.Context) {
 	response.Success(c, callLog)
 }
 
-func (h *CallLogHandler) CreateByUser(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	if strings.TrimSpace(req.ID) == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = strings.TrimSpace(req.ID)
-
-	created, err := h.callLogs.UpsertCallLog(c.Request.Context(), nil, user, dto) // tenant can be nil for user-scoped operations
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, created)
-}
-
-func (h *CallLogHandler) UpdateByUser(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	callID := strings.TrimSpace(c.Param("callId"))
-	if callID == "" {
-		response.BadRequestError(c, h.t(c, "error.validation.required"))
-		return
-	}
-
-	var req CallLogRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequestError(c, h.t(c, "error.validation.failed"))
-		return
-	}
-
-	dto := h.requestToDTO(req)
-	dto.ID = callID
-
-	updated, err := h.callLogs.UpsertCallLog(c.Request.Context(), nil, user, dto) // tenant can be nil for user-scoped operations
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	response.Success(c, updated)
-}
-
 func (h *CallLogHandler) DeleteByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
@@ -314,7 +102,7 @@ func (h *CallLogHandler) DeleteByUser(c *gin.Context) {
 		return
 	}
 
-	if err := h.callLogs.DeleteCallLog(c.Request.Context(), nil, user, callID); err != nil { // tenant can be nil for user-scoped operations
+	if err := h.callLogs.DeleteCallLog(c.Request.Context(), user, callID); err != nil {
 		switch {
 		case errors.Is(err, services.ErrCallLogNotFound):
 			response.NotFoundError(c, h.t(c, "error.notFound"))
@@ -325,18 +113,4 @@ func (h *CallLogHandler) DeleteByUser(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"message": "Call log deleted successfully"})
-}
-
-func (h *CallLogHandler) requestToDTO(req CallLogRequest) services.CallLogInput {
-	return services.CallLogInput{
-		ID:          req.ID,
-		PhoneNumber: req.PhoneNumber,
-		Name:        req.Name,
-		Duration:    req.Duration,
-		Type:        req.Type,
-		Outcome:     req.Outcome,
-		Timestamp:   req.Timestamp,
-		Notes:       req.Notes,
-		ContactName: req.ContactName,
-	}
 }

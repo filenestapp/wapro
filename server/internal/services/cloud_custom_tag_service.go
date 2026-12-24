@@ -9,7 +9,7 @@ import (
 )
 
 type CloudCustomTagService interface {
-	Sync(ctx context.Context, tenant *models.Tenant, user *models.User, tags []CloudCustomTagDTO) ([]CloudCustomTagDTO, error)
+	Sync(ctx context.Context, user *models.User, tags []CloudCustomTagDTO) ([]CloudCustomTagDTO, error)
 	ListByUser(ctx context.Context, user *models.User) ([]CloudCustomTagDTO, error)
 	CreateByUser(ctx context.Context, user *models.User, tag CloudCustomTagDTO) error
 	UpdateByUser(ctx context.Context, user *models.User, tag CloudCustomTagDTO) error
@@ -24,7 +24,7 @@ func NewCloudCustomTagService(repo repositories.CloudCustomTagRepository) CloudC
 	return &cloudCustomTagService{repo: repo}
 }
 
-func (s *cloudCustomTagService) Sync(ctx context.Context, tenant *models.Tenant, user *models.User, tags []CloudCustomTagDTO) ([]CloudCustomTagDTO, error) {
+func (s *cloudCustomTagService) Sync(ctx context.Context, user *models.User, tags []CloudCustomTagDTO) ([]CloudCustomTagDTO, error) {
 
 	// Find the earliest dataUpdatedAt from incoming tags
 	// var earliestUpdate time.Time
@@ -35,15 +35,7 @@ func (s *cloudCustomTagService) Sync(ctx context.Context, tenant *models.Tenant,
 	// }
 
 	// Fetch changes from server since the earliest update time
-	var serverTags []models.CloudCustomTag
-	var err error
-
-	if tenant != nil {
-		serverTags, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		serverTags, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	serverTags, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +85,7 @@ func (s *cloudCustomTagService) Sync(ctx context.Context, tenant *models.Tenant,
 	}
 
 	// Fetch all current server tags to return
-	var allServerTags []models.CloudCustomTag
-	if tenant != nil {
-		allServerTags, err = s.repo.ListSince(ctx, tenant.ID, time.Time{})
-	} else {
-		allServerTags, err = s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
-	}
-
+	allServerTags, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}

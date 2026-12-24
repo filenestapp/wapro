@@ -10,11 +10,6 @@ import (
 )
 
 type CloudCallLogRepository interface {
-	// Sync methods
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCallLog, error)
-
-	// Tenant-scoped CRUD methods
-	ListByTenantID(ctx context.Context, tenantID uint) ([]models.CloudCallLog, error)
 	FindByCallID(ctx context.Context, tenantID uint, callID string) (*models.CloudCallLog, error)
 	Create(ctx context.Context, log *models.CloudCallLog) error
 	Update(ctx context.Context, log *models.CloudCallLog) error
@@ -33,24 +28,6 @@ type cloudCallLogRepository struct {
 
 func NewCloudCallLogRepository(db *gorm.DB) CloudCallLogRepository {
 	return &cloudCallLogRepository{db: db}
-}
-
-func (r *cloudCallLogRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCallLog, error) {
-	var records []models.CloudCallLog
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC").
-		Find(&records).Error
-	return records, err
-}
-
-func (r *cloudCallLogRepository) ListByTenantID(ctx context.Context, tenantID uint) ([]models.CloudCallLog, error) {
-	var records []models.CloudCallLog
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ?", tenantID, false).
-		Order("data_updated_at DESC").
-		Find(&records).Error
-	return records, err
 }
 
 func (r *cloudCallLogRepository) FindByCallID(ctx context.Context, tenantID uint, callID string) (*models.CloudCallLog, error) {

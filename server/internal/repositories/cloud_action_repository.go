@@ -10,9 +10,6 @@ import (
 )
 
 type CloudActionRepository interface {
-	// Tenant-based methods
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAction, error)
-	FindByActionID(ctx context.Context, tenantID uint, actionID string) (*models.CloudAction, error)
 	Create(ctx context.Context, action *models.CloudAction) error
 	Update(ctx context.Context, action *models.CloudAction) error
 
@@ -32,28 +29,6 @@ type cloudActionRepository struct {
 
 func NewCloudActionRepository(db *gorm.DB) CloudActionRepository {
 	return &cloudActionRepository{db: db}
-}
-
-func (r *cloudActionRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAction, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var actions []models.CloudAction
-	if err := query.Find(&actions).Error; err != nil {
-		return nil, err
-	}
-	return actions, nil
-}
-
-func (r *cloudActionRepository) FindByActionID(ctx context.Context, tenantID uint, actionID string) (*models.CloudAction, error) {
-	var action models.CloudAction
-	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND action_id = ?", tenantID, actionID).
-		First(&action).Error; err != nil {
-		return nil, err
-	}
-	return &action, nil
 }
 
 func (r *cloudActionRepository) Create(ctx context.Context, action *models.CloudAction) error {

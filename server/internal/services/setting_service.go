@@ -32,14 +32,6 @@ func (s *SettingService) ListByUser(userID uint) ([]SettingDTO, error) {
 	return toSettingDTOs(settings), nil
 }
 
-func (s *SettingService) GetAllSettings(tenantID, userID uint) ([]SettingDTO, error) {
-	settings, err := s.settingRepo.FindAll(tenantID, userID)
-	if err != nil {
-		return nil, err
-	}
-	return toSettingDTOs(settings), nil
-}
-
 func (s *SettingService) GetSetting(tenantID, userID uint, key string) (*SettingDTO, error) {
 	setting, err := s.settingRepo.FindByKey(tenantID, userID, key)
 	if err != nil {

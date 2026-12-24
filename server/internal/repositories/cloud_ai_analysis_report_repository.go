@@ -15,7 +15,6 @@ type CloudAIAnalysisReportRepository interface {
 	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIAnalysisReport, error)
 	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudAIAnalysisReport, error)
 	ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIAnalysisReport, error)
-	ListByTenantIDSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAIAnalysisReport, error)
 	ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIAnalysisReport, error)
 	ListByUserIDSince(ctx context.Context, userID uint, since time.Time) ([]models.CloudAIAnalysisReport, error)
 	Delete(ctx context.Context, id uint) error
@@ -92,15 +91,6 @@ func (r *cloudAIAnalysisReportRepository) ListByUserIDSince(ctx context.Context,
 	err := r.db.WithContext(ctx).
 		Where("user_id = ? AND is_deleted = ? AND data_updated_at >= ?", userID, false, since).
 		Order("data_updated_at DESC").
-		Find(&reports).Error
-	return reports, err
-}
-
-func (r *cloudAIAnalysisReportRepository) ListByTenantIDSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudAIAnalysisReport, error) {
-	var reports []models.CloudAIAnalysisReport
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ? AND data_updated_at >= ?", tenantID, false, since).
-		Order("data_updated_at ASC").
 		Find(&reports).Error
 	return reports, err
 }

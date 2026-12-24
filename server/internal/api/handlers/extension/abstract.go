@@ -69,12 +69,6 @@ func (h *AbstractHandler) mustUser(c *gin.Context) *models.User {
 	return user
 }
 
-func (h *AbstractHandler) mustContext(c *gin.Context) (*models.Tenant, *models.User) {
-	tenant := h.mustTenant(c)
-	user := h.mustUser(c)
-	return tenant, user
-}
-
 // t translates a key using the locale from the context.
 func (h *AbstractHandler) t(c *gin.Context, key string) string {
 	locale := c.GetString(string(middleware.LocaleContextKey))

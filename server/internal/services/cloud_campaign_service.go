@@ -175,13 +175,6 @@ type CloudCampaignUpsert = CloudCampaignDTO
 
 type CloudCampaignService interface {
 	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudCampaignDTO, error)
-	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudCampaignUpsert) (map[string]string, error)
-	List(ctx context.Context, tenant *models.Tenant) ([]CloudCampaignDTO, error)
-	Get(ctx context.Context, tenant *models.Tenant, externalID string) (*CloudCampaignDTO, error)
-	Create(ctx context.Context, tenant *models.Tenant, user *models.User, dto CloudCampaignDTO) (*CloudCampaignDTO, error)
-	Update(ctx context.Context, tenant *models.Tenant, externalID string, dto CloudCampaignDTO) (*CloudCampaignDTO, error)
-	Delete(ctx context.Context, tenant *models.Tenant, externalID string) error
-	BulkUpsert(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudCampaignUpsert) (map[string]string, error)
 	// User-based methods
 	ListByUser(ctx context.Context, user *models.User) ([]CloudCampaignDTO, error)
 	GetByUser(ctx context.Context, user *models.User, externalID string) (*CloudCampaignDTO, error)
@@ -212,120 +205,6 @@ func (s *cloudCampaignService) Pull(ctx context.Context, tenant *models.Tenant, 
 		dtos = append(dtos, dto)
 	}
 	return dtos, nil
-}
-
-func (s *cloudCampaignService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudCampaignUpsert) (map[string]string, error) {
-	return s.BulkUpsert(ctx, tenant, user, inputs)
-}
-
-func (s *cloudCampaignService) List(ctx context.Context, tenant *models.Tenant) ([]CloudCampaignDTO, error) {
-	campaigns, err := s.repo.FindByTenantAndUser(ctx, tenant.ID, 0)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list campaigns: %w", err)
-	}
-
-	dtos := make([]CloudCampaignDTO, 0, len(campaigns))
-	for _, campaign := range campaigns {
-		dto := s.modelToDTO(campaign)
-		dtos = append(dtos, dto)
-	}
-	return dtos, nil
-}
-
-func (s *cloudCampaignService) Get(ctx context.Context, tenant *models.Tenant, externalID string) (*CloudCampaignDTO, error) {
-	campaign, err := s.repo.FindByExternalID(ctx, tenant.ID, externalID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to get campaign: %w", err)
-	}
-
-	dto := s.modelToDTO(campaign)
-	return &dto, nil
-}
-
-func (s *cloudCampaignService) Create(ctx context.Context, tenant *models.Tenant, user *models.User, dto CloudCampaignDTO) (*CloudCampaignDTO, error) {
-	record, err := s.dtoToModel(dto, tenant.ID, user.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := s.repo.Create(ctx, record); err != nil {
-		return nil, fmt.Errorf("failed to create campaign: %w", err)
-	}
-
-	created := s.modelToDTO(record)
-	return &created, nil
-}
-
-func (s *cloudCampaignService) Update(ctx context.Context, tenant *models.Tenant, externalID string, dto CloudCampaignDTO) (*CloudCampaignDTO, error) {
-	existing, err := s.repo.FindByExternalID(ctx, tenant.ID, externalID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to find campaign: %w", err)
-	}
-
-	updated, err := s.dtoToModel(dto, tenant.ID, existing.UserID)
-	if err != nil {
-		return nil, err
-	}
-	updated.ID = existing.ID
-
-	if err := s.repo.Update(ctx, updated); err != nil {
-		return nil, fmt.Errorf("failed to update campaign: %w", err)
-	}
-
-	dtoOut := s.modelToDTO(updated)
-	return &dtoOut, nil
-}
-
-func (s *cloudCampaignService) Delete(ctx context.Context, tenant *models.Tenant, externalID string) error {
-	existing, err := s.repo.FindByExternalID(ctx, tenant.ID, externalID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return fmt.Errorf("failed to find campaign: %w", err)
-	}
-
-	existing.IsDeleted = true
-	existing.DataUpdatedAt = time.Now().UTC()
-
-	if err := s.repo.Update(ctx, existing); err != nil {
-		return fmt.Errorf("failed to delete campaign: %w", err)
-	}
-	return nil
-}
-
-func (s *cloudCampaignService) BulkUpsert(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudCampaignUpsert) (map[string]string, error) {
-	results := make(map[string]string)
-
-	for _, upsert := range upserts {
-		record, err := s.dtoToModel(upsert, tenant.ID, user.ID)
-		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("invalid payload: %v", err)
-			continue
-		}
-		if record.Source == "" {
-			record.Source = "client"
-		}
-
-		saved, err := s.repo.Upsert(ctx, record)
-		if err != nil {
-			results[upsert.ID] = fmt.Sprintf("upsert failed: %v", err)
-			continue
-		}
-		if saved.IsDeleted {
-			results[upsert.ID] = "deleted"
-		} else {
-			results[upsert.ID] = "ok"
-		}
-	}
-
-	return results, nil
 }
 
 func (s *cloudCampaignService) modelToDTO(campaign *models.CloudCampaign) CloudCampaignDTO {

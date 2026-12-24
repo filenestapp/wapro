@@ -120,14 +120,25 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 	if err := db.Model(subscription).Updates(map[string]any{"trial_ends_at": ended, "current_period_end": ended}).Error; err != nil {
 		t.Fatal(err)
 	}
-	groups := []string{"knowledge", "messages", "todos", "contacts", "settings", "campaigns", "actions", "timebased-replies",
-		"custom-tags", "media-tags", "media", "ai-prompts", "ai-reports", "call-logs", "sync"}
+	// Outside /api/user/ only these groups are allowed; "events" is checked like the user routes.
+	others := []string{"auth", "billing", "desktop-updates", "integrations", "upload", "wapro", "webhooks", "ws"}
+	// These groups under /api/user/ have a plan rule of their own.
+	ownRule := []string{"ai", "plugins"}
 	checked := map[string]bool{}
 	for _, route := range router.Routes() {
-		path := strings.TrimPrefix(strings.TrimPrefix(route.Path, "/api/"), "user/")
-		group, rest, _ := strings.Cut(path, "/")
-		if !strings.HasPrefix(route.Path, "/api/") || !slices.Contains(groups, group) ||
-			route.Path == "/api/user/sync/public-config" || (group == "actions" && rest == "defaults") {
+		path, isAPI := strings.CutPrefix(route.Path, "/api/")
+		if !isAPI {
+			continue
+		}
+		path, isUser := strings.CutPrefix(path, "user/")
+		group, _, _ := strings.Cut(path, "/")
+		if !isUser && group != "events" {
+			if !slices.Contains(others, group) {
+				t.Errorf("%s %s is not a route of the signed-in user", route.Method, route.Path)
+			}
+			continue
+		}
+		if (isUser && slices.Contains(ownRule, group)) || path == "sync/public-config" || path == "actions/defaults" {
 			continue
 		}
 		if route.Method == http.MethodDelete {
@@ -142,8 +153,11 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 			t.Errorf("%s %s: got %d, want 402 for cloud_sync", route.Method, route.Path, rec.Code)
 		}
 	}
-	if len(checked) != len(groups) {
-		t.Errorf("checked only %v", checked)
+	for _, group := range []string{"knowledge", "messages", "todos", "contacts", "settings", "campaigns", "actions", "timebased-replies",
+		"custom-tags", "media-tags", "media", "ai-prompts", "ai-reports", "call-logs", "sync", "events"} {
+		if !checked[group] {
+			t.Errorf("no route of %s was checked", group)
+		}
 	}
 	expect(call("POST", "/api/user/knowledge", `{"id":"later","title":"t","answer":"a"}`), http.StatusPaymentRequired, refused)
 
