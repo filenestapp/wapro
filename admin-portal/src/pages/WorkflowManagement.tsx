@@ -59,10 +59,15 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
   // null: closed, 'new': create, otherwise the workflow being edited.
   const [editing, setEditing] = useState<UserWorkflow | 'new' | null>(null);
   const latestLoad = useRef(0);
+  // Which opening of the editor is on screen. An older save must not close or unlock it.
+  const editorRun = useRef(0);
 
   const loadWorkflows = useCallback(async () => {
     const current = ++latestLoad.current;
-    if (!filterUserId) return;
+    if (!filterUserId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const data = await apiService.getUserWorkflows(filterUserId);
@@ -77,6 +82,8 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
   useEffect(() => {
     // Do not show the workflows of the user before.
     setWorkflows([]);
+    editorRun.current += 1;
+    setSaving(false);
     setEditing(null);
   }, [filterUserId]);
 
@@ -90,6 +97,8 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
   reloadWorkflows.current = loadWorkflows;
 
   const openEditor = (workflow: UserWorkflow | 'new') => {
+    editorRun.current += 1;
+    setSaving(false);
     form.resetFields();
     if (workflow !== 'new') {
       form.setFieldsValue({
@@ -108,6 +117,7 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
 
   const handleSave = async (values: WorkflowFormValues) => {
     if (!filterUserId || !editing || saving) return;
+    const run = editorRun.current;
     setSaving(true);
     const data = {
       id: values.id,
@@ -123,12 +133,12 @@ const WorkflowManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
       if (editing === 'new') await apiService.createUserWorkflow(filterUserId, data);
       else await apiService.updateUserWorkflow(filterUserId, editing.id, { ...data, version: editing.version });
       message.success(t('common.saved'));
-      setEditing(null);
+      if (run === editorRun.current) setEditing(null);
       reloadWorkflows.current();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
-      setSaving(false);
+      if (run === editorRun.current) setSaving(false);
     }
   };
 

@@ -21,6 +21,7 @@ export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey 
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchTerm, setSearchTerm] = useState('');
@@ -45,10 +46,23 @@ export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey 
         page, pageSize, search: search || undefined, tenantId: tenantId || undefined,
       });
       if (current !== latest.current) return;
-      setRows(result.data || []);
-      setTotal(result.pagination?.total || 0);
+      const found = result.data || [];
+      const count = result.pagination?.total || 0;
+      setFailed(false);
+      setTotal(count);
+      if (found.length === 0 && count > 0 && page > 1) {
+        // The page has become empty, for example after a delete.
+        setPage(Math.min(page - 1, Math.ceil(count / pageSize)));
+        return;
+      }
+      setRows(found);
     } catch (error) {
-      if (current === latest.current) message.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      if (current !== latest.current) return;
+      // The records of the filters before must not stay under the new ones.
+      setRows([]);
+      setTotal(0);
+      setFailed(true);
+      message.error(error instanceof Error ? error.message : t('common.loadFailed'));
     } finally {
       if (current === latest.current) setLoading(false);
     }
@@ -74,6 +88,7 @@ export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey 
     rows,
     total,
     loading,
+    failed,
     page,
     pageSize,
     searchTerm,
@@ -83,11 +98,6 @@ export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey 
     reload: reloadNow,
     searchNow: () => setSearch(searchTerm.trim()),
     setPaging: (nextPage: number, nextSize: number) => { setPage(nextPage); setPageSize(nextSize); },
-    /** After a delete: leaves a page that has become empty. */
-    reloadAfterDelete: () => {
-      if (rows.length === 1 && page > 1) setPage(page - 1);
-      else reloadNow();
-    },
   };
 };
 

@@ -67,7 +67,7 @@ const RecordList = <T extends SyncedRecord>({
     try {
       await onDelete?.(record);
       message.success(t('common.deleted'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -146,6 +146,8 @@ const RecordList = <T extends SyncedRecord>({
         rowKey={rowKey}
         loading={list.loading}
         pagination={false}
+        emptyTitle={list.failed ? t('common.loadFailed') : undefined}
+        emptyDescription={list.failed ? '' : undefined}
         mobileCard={(record) => (
           <>
             <div className="portal-card-row">{renderName(record)}{status?.(record)}</div>

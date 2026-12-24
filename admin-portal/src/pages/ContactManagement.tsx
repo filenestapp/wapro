@@ -83,6 +83,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
   const format = useFormat();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   // null: closed, 'new': create, otherwise the contact being edited.
   const [editing, setEditing] = useState<Contact | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
@@ -117,10 +118,22 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         filterUserId || undefined,
       );
       if (current !== latestLoad.current) return;
+      const count = response.pagination.total;
+      setFailed(false);
+      setTotal(count);
+      if (response.data.length === 0 && count > 0 && page > 1) {
+        // The page has become empty, for example after a delete.
+        setPage(Math.min(page - 1, Math.ceil(count / pageSize)));
+        return;
+      }
       setContacts(response.data);
-      setTotal(response.pagination.total);
     } catch (error) {
-      if (current === latestLoad.current) message.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      if (current !== latestLoad.current) return;
+      // The contacts of the filters before must not stay under the new ones.
+      setContacts([]);
+      setTotal(0);
+      setFailed(true);
+      message.error(error instanceof Error ? error.message : t('common.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -192,8 +205,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
     try {
       await apiService.deleteContact(String(contact.id));
       message.success(t('common.deleted'));
-      if (contacts.length === 1 && page > 1) setPage(page - 1);
-      else reloadContacts.current();
+      reloadContacts.current();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -350,6 +362,8 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       <DataTableFrame
         columns={columns}
         dataSource={contacts}
+        emptyTitle={failed ? t('common.loadFailed') : undefined}
+        emptyDescription={failed ? '' : undefined}
         rowKey="id"
         loading={loading}
         pagination={false}

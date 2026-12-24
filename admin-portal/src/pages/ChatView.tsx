@@ -107,7 +107,8 @@ const ChatView: React.FC = () => {
   const contactName = new URLSearchParams(location.search).get('contactName') || numberOf(externalId);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  const known = Boolean(userId && externalId);
+  const [loading, setLoading] = useState(known);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [failed, setFailed] = useState(false);
   const [resolvedKinds, setResolvedKinds] = useState<Record<string, MessageBodyKind>>({});
@@ -123,12 +124,13 @@ const ChatView: React.FC = () => {
   const heightBelow = useRef<number | null>(null);
 
   const loadPage = useCallback(async () => {
-    if (!userId || !externalId || busy.current || !hasOlder.current) return;
+    if (!known || busy.current || !hasOlder.current) return;
     const current = run.current;
     const page = nextPage.current;
     busy.current = true;
     setFailed(false);
     if (page > 1) setLoadingOlder(true);
+    else setLoading(true);
     try {
       const { data } = await apiService.getMessagesByContactExternalId(userId, externalId, page, PAGE_SIZE);
       if (current !== run.current) return;
@@ -137,8 +139,8 @@ const ChatView: React.FC = () => {
       heightBelow.current = page > 1 && list ? list.scrollHeight - list.scrollTop : null;
       setMessages(previous => {
         // A message that arrived meanwhile moves the pages, so one can come twice.
-        const known = new Set(previous.map(item => item.id));
-        return [...older.filter(item => !known.has(item.id)), ...previous];
+        const shown = new Set(previous.map(item => item.id));
+        return [...older.filter(item => !shown.has(item.id)), ...previous];
       });
       hasOlder.current = older.length === PAGE_SIZE;
       nextPage.current = page + 1;
@@ -153,7 +155,7 @@ const ChatView: React.FC = () => {
         setLoadingOlder(false);
       }
     }
-  }, [externalId, t, toast, userId]);
+  }, [externalId, known, t, toast, userId]);
 
   useEffect(() => {
     run.current += 1;
@@ -161,8 +163,12 @@ const ChatView: React.FC = () => {
     nextPage.current = 1;
     hasOlder.current = true;
     atEnd.current = true;
+    lastTop.current = 0;
+    heightBelow.current = null;
     setMessages([]);
-    setLoading(true);
+    setFailed(false);
+    setLoadingOlder(false);
+    setLoading(known);
     loadPage();
     return () => { run.current += 1; };
     // A changed language must not load the chat again.
@@ -205,7 +211,8 @@ const ChatView: React.FC = () => {
     if (fromEnd < 80) atEnd.current = true;
     else if (list.scrollTop < lastTop.current) atEnd.current = false;
     lastTop.current = list.scrollTop;
-    if (list.scrollTop <= 100) loadPage();
+    // After a failure only the button tries again.
+    if (list.scrollTop <= 100 && !failed) loadPage();
   };
 
   useEffect(() => {
@@ -320,14 +327,18 @@ const ChatView: React.FC = () => {
         <span className="portal-badge portal-badge--default">{t('chat.readOnly')}</span>
       </header>
 
-      <div className="portal-chat__messages" ref={listRef} onScroll={handleScroll}>
+      <div className="portal-chat__messages" ref={listRef} onScroll={handleScroll} tabIndex={0} role="region" aria-label={t('chat.messages')}>
         <div ref={contentRef}>
           {(loading || loadingOlder) && <div className="portal-chat__loading"><Spin /></div>}
           {!loading && failed && (
             <div className="portal-chat__loading"><Button onClick={loadPage}>{t('common.retry')}</Button></div>
           )}
           {!loading && !failed && messages.length === 0 && (
-            <EmptyState variant="inline" title={t('contacts.noMessages')} description={t('chat.empty.help')} />
+            <EmptyState
+              variant="inline"
+              title={t(known ? 'contacts.noMessages' : 'chat.unknown')}
+              description={t(known ? 'chat.empty.help' : 'chat.unknown.help')}
+            />
           )}
           {messages.map((item, index) => {
             const date = dateOf(item);

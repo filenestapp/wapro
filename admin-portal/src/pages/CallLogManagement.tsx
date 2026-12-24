@@ -37,7 +37,8 @@ const OUTCOME_TONES: Record<string, React.ComponentProps<typeof StatusBadge>['to
   rejected: 'warning',
 };
 
-const contactOf = (record: CallLog) => (record.fromMe ? record.remoteContact : record.fromContact ?? record.remoteContact);
+// For an incoming call, remoteContact is the user of the workspace, never the caller.
+const contactOf = (record: CallLog) => (record.fromMe ? record.remoteContact : record.fromContact);
 const addressOf = (record: CallLog) => record.remote || (record.fromMe ? record.to : record.from);
 const numberOf = (address: string) => address.replace(/@(c\.us|s\.whatsapp\.net)$/, '');
 const phoneOf = (record: CallLog) => contactOf(record)?.phone || numberOf(addressOf(record) || '');
