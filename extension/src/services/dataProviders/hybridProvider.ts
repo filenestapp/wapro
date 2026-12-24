@@ -791,6 +791,11 @@ export class HybridDataProvider implements DataProvider {
     },
 
     bulkUpsert: async (actions: any[]) => {
+      actions.forEach(action => {
+        if (!action.id) {
+          action.id = authService.generateUniqueId('action');
+        }
+      });
       const { addedIds, updatedIds } = await localDataProvider.actions.bulkUpsert(actions);
 
       actions.forEach(action => {

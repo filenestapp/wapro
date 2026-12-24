@@ -486,6 +486,32 @@ describe('a change of the workspace while a change is being sent', () => {
     expect(await db.syncQueue.count()).toBe(0)
   })
 
+  it.each(['a refusal', 'a change of the workspace', 'an outage'])('imports three flows without an ID once each, also with %s', async what => {
+    const flows = ['One', 'Two', 'Three'].map(name => ({ ...record.actions, name }))
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    if (what === 'a refusal') {
+      request.mockImplementation((async (path: string, options: any = {}) => {
+        if (options.method === 'POST' && options.body.name === 'Two') fail.refusal()
+        return answer(path, options)
+      }) as any)
+    } else if (what === 'an outage') failure = fail.network
+    else leaveDuring(4)
+    await data.actions.bulkUpsert(flows)
+    await settle()
+    expect(rows.size).toBeLessThan(3)
+    request.mockImplementation(answer)
+    failure = null
+    tenant = 10
+    await restart()
+    await syncQueue.retryRefused()
+    const names = (list: any[]) => list.map(({ name }) => name).sort()
+    expect(names(await db.actions.toArray())).toEqual(['One', 'Three', 'Two'])
+    expect(names([...rows.values()])).toEqual(['One', 'Three', 'Two'])
+    expect(written.filter(({ request }) => request.startsWith('POST'))).toHaveLength(3)
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
   it('does not send a change when the workspace changes while the queue is read', async () => {
     await create('plugins')
     failure = fail.network
