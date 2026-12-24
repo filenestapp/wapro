@@ -807,3 +807,31 @@ it('deleting many items writes the notes once, and every account gets them again
   await apply()
   expect(await db.plugins.count()).toBe(20)
 })
+
+describe('a sync that the user starts', () => {
+  const sync = () => (appStartupManager as any).syncPublicConfig(true)
+
+  it('brings the shared content to another WhatsApp number, and nothing that was deleted comes back', async () => {
+    await user.messages.delete('m')
+    await user.plugins.delete('p')
+    expect(await sync()).toBe(true)
+    expect(await isThere()).toEqual([false, true, false, true])
+    await newDevice()
+    expect(await sync()).toBe(true)
+    expect(await isThere()).toEqual([true, true, true, true])
+  })
+
+  it('stops between two steps when the account changes', async () => {
+    await newDevice()
+    const knowledge = vi.spyOn(appStartupManager as any, 'upsertKnowledgeBase').mockImplementation(async () => { tenant = 11 })
+    const done = vi.fn()
+    window.addEventListener('sync:shared-content', done)
+    localStorage.clear()
+    expect(await sync()).toBe(false)
+    window.removeEventListener('sync:shared-content', done)
+    expect(knowledge).toHaveBeenCalledTimes(1)
+    expect(await isThere()).toEqual([true, false, false, false])
+    expect(done).not.toHaveBeenCalled()
+    expect(localStorage).toHaveLength(0)
+  })
+})

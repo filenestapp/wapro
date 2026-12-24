@@ -1,7 +1,7 @@
 import { db } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { dbUtils } from '../utils/database';
-import { appStartupManager } from './appStartupManager';
+import { appStartupManager, type ManualSyncResult } from './appStartupManager';
 import { planAllowsCloudSync } from './billingService';
 
 /**
@@ -225,16 +225,13 @@ export async function isCloudSyncEnabled(): Promise<boolean> {
 }
 
 /**
- * Set cloud sync enabled status
+ * Set cloud sync enabled status. Turning it on syncs at once and returns the result.
  */
-export async function setCloudSyncEnabled(enabled: boolean): Promise<void> {
+export async function setCloudSyncEnabled(enabled: boolean): Promise<ManualSyncResult | null> {
   try {
     await dbUtils.setSetting(CLOUD_SYNC_CONFIG_KEY, enabled);
     debugLogger.log(`Cloud sync ${enabled ? 'enabled' : 'disabled'}`);
-    if(enabled){
-      await appStartupManager.triggerSync();
-    }
-    // hybridDataProvider.setCloudSyncEnabled(enabled);
+    return enabled ? await appStartupManager.triggerSyncWithResult() : null;
   } catch (error) {
     debugLogger.error('Failed to set cloud sync status:', error);
     throw error;

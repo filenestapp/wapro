@@ -147,4 +147,14 @@ export default {
     cloudSyncEnabledDesc: 'Los datos se sincronizan con el servidor en la nube',
     cloudSyncDisabledDesc: 'Usando solo datos locales',
     syncToggleFailed: 'Fallo al alternar sincronización en la nube',
+
+  // Notice for members of a Business workspace
+    sharedContentOffTitle: 'El contenido compartido por tu equipo no puede llegar',
+    sharedContentOffBody: 'La sincronización en la nube está desactivada, así que los flujos, plugins, plantillas y entradas de conocimiento que comparte tu equipo no llegan a este dispositivo. Al activarla también se suben tus propios datos, como contactos y chats, al espacio de trabajo. Sus administradores pueden ver los chats sincronizados.',
+    sharedContentTurnOn: 'Activar la sincronización',
+    sharedContentTurningOn: 'Activando y sincronizando…',
+    sharedContentFailed: 'El contenido compartido no ha llegado. Comprueba la conexión e inténtalo de nuevo.',
+    sharedContentDone: 'La sincronización está activada y el contenido compartido está al día.',
+    sharedContentOn: 'La sincronización en la nube está activada',
+    sharedContentNotTurnedOn: 'No se pudo activar la sincronización en la nube. Inténtalo de nuevo.',
 };

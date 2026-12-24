@@ -134,4 +134,14 @@ export default {
     cloudSyncEnabledDesc: '数据与云端服务器同步',
     cloudSyncDisabledDesc: '仅使用本地数据',
     syncToggleFailed: '切换云端同步失败',
+
+  // Notice for members of a Business workspace
+    sharedContentOffTitle: '收不到团队共享的内容',
+    sharedContentOffBody: '云端同步已关闭，所以团队共享的流程、插件、消息模板和知识库不会出现在这台设备上。打开后，你自己的联系人、聊天等数据也会上传到团队，管理员可以看到已同步的聊天。',
+    sharedContentTurnOn: '打开云端同步',
+    sharedContentTurningOn: '正在打开并同步…',
+    sharedContentFailed: '没有收到共享内容。请检查网络后再试一次。',
+    sharedContentDone: '云端同步已打开，共享内容已是最新。',
+    sharedContentOn: '云端同步已打开',
+    sharedContentNotTurnedOn: '没能打开云端同步，请再试一次。',
 };

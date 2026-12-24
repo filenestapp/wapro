@@ -8,6 +8,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { useToast } from '../../hooks/useToast';
 import ToastContainer from '../../components/ui/ToastContainer';
 import Confirm from '../../components/ui/Confirm';
+import SharedContentNotice from '../../components/sync/SharedContentNotice';
 import PluginHeader from './components/PluginHeader';
 import PluginList from './components/PluginList';
 import PluginModal from './components/PluginModal';
@@ -55,7 +56,7 @@ const Plugins = () => {
   const [selectedImportFormat, setSelectedImportFormat] = useState('json');
   const importInputRef = useRef(null);
 
-  const { loading, plugins, createPlugin, updatePlugin, deletePlugin, togglePlugin } = pluginsHook;
+  const { loading, plugins, createPlugin, updatePlugin, deletePlugin, togglePlugin, fetchPlugins } = pluginsHook;
 
   const openCreateModal = () => {
     if (!canCreatePlugin) {
@@ -322,6 +323,8 @@ const Plugins = () => {
         onAddPlugin={openCreateModal}
         t={t}
       />
+
+      <div className="mb-6 empty:hidden"><SharedContentNotice onSynced={() => fetchPlugins({ quiet: true })} /></div>
 
       {/* Action Bar */}
       <div className="mb-6 flex items-center justify-between gap-4">

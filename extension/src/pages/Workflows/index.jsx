@@ -6,6 +6,7 @@ import { useToast } from '../../hooks/useToast';
 import { useIntegrationActions } from '../../hooks/useIntegrationActions';
 import ToastContainer from '../../components/ui/ToastContainer';
 import Confirm from '../../components/ui/Confirm';
+import SharedContentNotice from '../../components/sync/SharedContentNotice';
 import TransferFormatModal from '../../components/ui/TransferFormatModal';
 import { normalizeField, parseNumber, readCsvFile, readJsonFile } from '../../utils/configTransfer';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
@@ -50,7 +51,7 @@ const Workflows = () => {
   const access = useWorkflowAccess(pagePermissions);
   const { actions, problem: actionsProblem, actionName } = useIntegrationActions(t, access.integrations);
 
-  const { loading, workflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
+  const { loading, workflows, loadWorkflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
     useWorkflows(t, { success, error, warning });
   const [messageTemplates, setMessageTemplates] = useState([]);
   const [labels, setLabels] = useState([]);
@@ -384,6 +385,8 @@ const Workflows = () => {
               </button>
             )}
           </header>
+
+          <SharedContentNotice onSynced={() => loadWorkflows({ quiet: true })} />
 
           <input ref={importRef} type="file" accept={importFormat === 'csv' ? '.csv,text/csv' : '.json,application/json'} className="hidden" onChange={handleImportChange} />
 

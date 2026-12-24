@@ -86,7 +86,12 @@ export interface ManualSyncResult {
   failedModules: SyncModuleKey[];
   skippedModules: SyncModuleKey[];
   sessionChanged?: boolean;
+  /** Whether the content shared by the workspace was read. Only set after a sync that ran. */
+  sharedContentRead?: boolean;
 }
+
+/** The shared content was read. The detail tells whether something was stored: `{ changed: boolean }`. */
+export const SHARED_CONTENT_EVENT = 'sync:shared-content';
 
 interface AppStartupState {
   isInitialized: boolean;
@@ -126,7 +131,7 @@ class AppStartupManager {
   private pendingSeat?: PendingSeat;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
-  private publicConfigSyncInProgress = false;
+  private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
   private startupCleanupTasks: Array<() => void> = [];
   private lastSyncResult: ManualSyncResult | null = null;
 
@@ -404,8 +409,21 @@ class AppStartupManager {
     }
   }
 
+  // Returns whether the shared content was read. A call during another one waits for that one, but
+  // with force it is always applied, also when it did not change since the last time.
   private async syncPublicConfig(force = false): Promise<boolean> {
-    if (this.publicConfigSyncInProgress || this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
+    while (this.publicConfigSync) {
+      const { forced, read } = this.publicConfigSync;
+      if (forced || !force) return read;
+      await read;
+    }
+    const read = this.readPublicConfig(force).finally(() => { this.publicConfigSync = null; });
+    this.publicConfigSync = { forced: force, read };
+    return read;
+  }
+
+  private async readPublicConfig(force: boolean): Promise<boolean> {
+    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
       return false;
     }
 
@@ -420,55 +438,67 @@ class AppStartupManager {
       return false;
     }
 
-    this.publicConfigSyncInProgress = true;
-
+    const isCurrent = watchAccount();
+    const storageKey = this.getPublicConfigStorageKey();
+    const notify = (changed: boolean) => window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT, { detail: { changed } }));
     try {
       const response = await apiClient.request<PublicConfigSyncPayload>(
         '/user/sync/public-config',
         { skipWebSocket: true, suppressErrorToast: true }
       );
 
+      if (!isCurrent()) return false;
+
       const config = response.data;
       if (!config?.enabled) {
         debugLogger.log('AppStartupManager: Public config disabled or not applicable');
-        return false;
+        notify(false);
+        return true;
       }
 
-      const storageKey = this.getPublicConfigStorageKey();
       const updatedAt = config.updatedAt || '';
       const lastUpdatedAt = localStorage.getItem(storageKey) || '';
       if (!force && updatedAt && updatedAt === lastUpdatedAt) {
         debugLogger.log('AppStartupManager: Public config already up to date');
+        notify(false);
         return true;
       }
 
-      await this.applyPublicConfig(config);
+      await this.applyPublicConfig(config, isCurrent);
       if (updatedAt) {
         localStorage.setItem(storageKey, updatedAt);
       }
+      notify(true);
 
       debugLogger.log('AppStartupManager: Public config synced successfully');
       return true;
     } catch (error) {
       debugLogger.warn('AppStartupManager: Public config sync failed:', error);
       return false;
-    } finally {
-      this.publicConfigSyncInProgress = false;
     }
   }
 
-  private async applyPublicConfig(config: PublicConfigSyncPayload): Promise<void> {
+  private async applyPublicConfig(config: PublicConfigSyncPayload, isCurrent: () => boolean): Promise<void> {
     const messageTemplates = withOwnIds(this.normalizeMessageTemplates(this.toArray(config.messageTemplates)), item => item.template);
     const knowledgeBase = this.normalizeKnowledgeBase(this.toArray(config.knowledgeBase));
     const tasks = withOwnIds(this.normalizeTasks(this.toArray(config.tasks)), item => item.title);
     const flows = withOwnIds(this.normalizeFlows(this.toArray(config.flows)), item => item.name);
     const plugins = withOwnIds(this.normalizePlugins(this.toArray(config.plugins)), item => item.name);
 
-    await this.upsertMessageTemplates(messageTemplates);
-    await this.upsertKnowledgeBase(knowledgeBase);
-    await this.upsertTasks(tasks, config.updatedAt);
-    await this.upsertFlows(flows);
-    await this.upsertPlugins(plugins);
+    const steps = [
+      () => this.upsertMessageTemplates(messageTemplates),
+      () => this.upsertKnowledgeBase(knowledgeBase),
+      () => this.upsertTasks(tasks, config.updatedAt),
+      // Adds the built-in Flows first when there are none.
+      async () => { if (flows.length > 0) await localDataProvider.actions.list(); },
+      () => this.upsertFlows(flows),
+      () => this.upsertPlugins(plugins),
+    ];
+    for (const step of steps) {
+      if (!isCurrent()) throw new Error('The workspace or account changed while the shared content was applied');
+      await step();
+    }
+    if (!isCurrent()) throw new Error('The workspace or account changed while the shared content was applied');
 
     debugLogger.log('AppStartupManager: Public config applied', {
       messageTemplates: messageTemplates.length,
@@ -646,8 +676,6 @@ class AppStartupManager {
   }
 
   private async upsertFlows(items: any[]): Promise<void> {
-    // Adds the built-in Flows first when there are none.
-    if (items.length > 0) await localDataProvider.actions.list();
     await applyShared(sharedFlows, items, item => localDataProvider.actions.create(item), () => actionSyncManager.syncAll());
   }
 
@@ -1078,7 +1106,13 @@ class AppStartupManager {
       }
       chatListSyncManager.startInterval();
       callLogSyncManager.startInterval();
-      return result;
+      // Cloud Sync may have been off at startup, then nothing has read the shared content yet.
+      const sharedContentRead = await this.syncPublicConfig(true);
+      if (!this.isCurrentSession(generation)) {
+        return this.buildSyncResult(false, result?.modules ?? [], true);
+      }
+      this.startPublicConfigSync();
+      return { ...result, sharedContentRead };
     }
     debugLogger.warn('AppStartupManager: Cannot sync in offline mode');
     return this.buildSyncResult(false, []);

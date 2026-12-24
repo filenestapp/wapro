@@ -13,9 +13,10 @@ export const usePlugins = (t, toastCallbacks = {}) => {
   const [plugins, setPlugins] = useState([]);
 
   // Fetch all plugins
-  const fetchPlugins = useCallback(async () => {
+  // quiet: the page stays as it is meanwhile, with everything typed in it.
+  const fetchPlugins = useCallback(async ({ quiet = false } = {}) => {
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       const data = await pluginService.getPlugins();
       setPlugins(data);
     } catch (err) {
