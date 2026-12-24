@@ -41,6 +41,32 @@ describe('connection form', () => {
   });
 });
 
+describe('connection with renewed tokens', () => {
+  const auth = { type: 'oauth2', tokenUrl: 'https://accounts.example.com/token', clientId: 'client', scope: 'a.READ', scheme: 'Example', params: { org: '7', zone: 'x' } };
+  const crm = { ...CONNECTION, auth };
+
+  it('gives unchanged settings back and asks for the secret when any of them changed', () => {
+    const form = connectionForm(crm);
+    expect(connectionInput(form, crm).auth).toEqual(auth);
+    expect(needsSecret(form, crm)).toBe(false);
+    expect(needsSecret({ ...form, params: [...form.params].reverse() }, crm)).toBe(false);
+    for (const change of [{ tokenUrl: 'https://accounts.example.com/other' }, { clientId: 'x' }, { tokenScope: '' }, { scheme: '' }, { params: [] }]) {
+      expect(needsSecret({ ...form, ...change }, crm)).toBe(true);
+    }
+  });
+
+  it('finds mistakes and leaves out what is empty', () => {
+    const form = { ...connectionForm(), name: 'CRM', baseUrl: 'https://api.example.com', authType: 'oauth2', secret: 's', tokenUrl: ' https://accounts.example.com/token ', clientId: 'client' };
+    expect(connectionProblem(form)).toBe('');
+    expect(connectionInput(form).auth).toEqual({ type: 'oauth2', tokenUrl: 'https://accounts.example.com/token', clientId: 'client', scheme: 'Bearer' });
+    expect(connectionProblem({ ...form, tokenUrl: 'http://accounts.example.com' })).toBe('cnNeedTokenUrl');
+    expect(connectionProblem({ ...form, clientId: ' ' })).toBe('cnNeedClientId');
+    expect(connectionProblem({ ...form, params: [row('org', '')] })).toBe('cnNeedParamValue');
+    expect(connectionProblem({ ...form, params: [row('', '7')] })).toBe('cnNeedFieldName');
+    expect(connectionProblem({ ...form, secret: '' })).toBe('cnNeedSecret');
+  });
+});
+
 describe('action form', () => {
   it('gives an unchanged action back as it was', () => {
     const { id, scope, editable, inputs, ...stored } = ACTION;
@@ -121,6 +147,32 @@ describe('Connections page', () => {
     }, undefined);
     expect(screen.getByLabelText(en.cnSecret_api_key)).toHaveValue('');
     expect(JSON.stringify(localStorage)).not.toContain('synthetic-key');
+  });
+
+  it('creates a connection that renews its token, with the client secret only in the saved secret', async () => {
+    const save = vi.spyOn(integrationService, 'saveConnection').mockResolvedValue(CONNECTION);
+    await open({ connections: [], actions: [] });
+    fireEvent.click(await screen.findByRole('button', { name: en.cnNewConnection }));
+    type(en.cnName, 'CRM');
+    type(en.cnAddress, 'https://api.example.com/v1');
+    fireEvent.click(screen.getByRole('radio', { name: en.cnAuth_oauth2 }));
+    click(en.lbAdd);
+    expect(screen.getByRole('alert')).toHaveTextContent(en.cnNeedTokenUrl);
+    type(en.cnTokenUrl, 'https://accounts.example.com/token');
+    type('Client ID', 'client');
+    type(en.cnSecret_oauth2, 'synthetic-secret');
+    type(en.cnTokenScope, 'a.READ');
+    type(en.cnScheme, 'Example');
+    click(en.cnAddField);
+    const extra = within(screen.getByRole('group', { name: en.cnTokenParams }));
+    fireEvent.change(extra.getByLabelText(en.cnRowName), { target: { value: 'org' } });
+    fireEvent.change(extra.getByLabelText(en.cnRowValue), { target: { value: '7' } });
+    click(en.lbAdd);
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({
+      name: 'CRM', scope: 'personal', baseUrl: 'https://api.example.com/v1',
+      auth: { type: 'oauth2', tokenUrl: 'https://accounts.example.com/token', clientId: 'client', scope: 'a.READ', scheme: 'Example', params: { org: '7' } },
+      secret: { value: 'synthetic-secret' },
+    }, undefined));
   });
 
   it('offers team connections to the workspace owner only', async () => {

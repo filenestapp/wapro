@@ -278,6 +278,15 @@ subscription, and so no new workspace, without the column. An older server works
 To go back, run the older server, drop the column and delete the row of this file from
 `schema_migrations`.
 
+### Connections that renew their access token
+
+`20261224_005_integration_oauth2_mysql.sql` adds the column `auth_settings` to `integration_connections`. It
+changes no rows and can be run again. It needs `20261223_003_integrations_mysql.sql`.
+
+Run it before the server that comes with it, which cannot save connections without the column. An older
+server ignores it, but cannot run connections of type `oauth2`. To go back, delete those connections, run
+the older server and drop the column. Then delete the row of this file from `schema_migrations`.
+
 ### Keys of synced records
 
 `20261224_004_sync_record_user_keys_mysql.sql` makes the IDs in `cloud_messages`, `cloud_knowledge_entries`,

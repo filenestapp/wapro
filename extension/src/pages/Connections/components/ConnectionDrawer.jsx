@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { integrationErrorText, integrationService } from '../../../services/integrationService';
 import { AUTH_TYPES, connectionForm, connectionInput, connectionProblem, needsSecret } from '../utils/connectionForm';
-import { Drawer, DrawerButtons, Field, Section, Segmented, hintText, problemText, secondaryButton, useUnsaved } from './fields';
+import { Drawer, DrawerButtons, Field, Rows, Section, Segmented, hintText, problemText, secondaryButton, useUnsaved } from './fields';
 
 /** Creates or edits a connection. A typed key lives only in this form and leaves it only on Save. */
 const ConnectionDrawer = ({ connection, isOwner, onSaved, onChangedElsewhere, unsaved, onDelete, onClose, t }) => {
@@ -95,10 +95,33 @@ const ConnectionDrawer = ({ connection, isOwner, onSaved, onChangedElsewhere, un
             <input id="cn-username" autoComplete="off" spellCheck={false} value={form.username} onChange={(event) => change({ username: event.target.value })} className="input-field" />
           </Field>
         )}
+        {form.authType === 'oauth2' && (
+          <>
+            <Field label={t('cnTokenUrl')} hint={t('cnTokenUrlHint')} htmlFor="cn-token-url">
+              <input id="cn-token-url" type="text" inputMode="url" spellCheck={false} maxLength={500} value={form.tokenUrl} onChange={(event) => change({ tokenUrl: event.target.value })} placeholder="https://accounts.example.com/oauth/token" className="input-field" />
+            </Field>
+            <Field label="Client ID" htmlFor="cn-client-id">
+              <input id="cn-client-id" autoComplete="off" spellCheck={false} maxLength={255} value={form.clientId} onChange={(event) => change({ clientId: event.target.value })} className="input-field" />
+            </Field>
+          </>
+        )}
         {form.authType !== 'none' && (
           <Field label={t(`cnSecret_${form.authType}`)} hint={!secretNeeded ? t('cnSecretKept') : connection ? t('cnSecretAgain') : ''} htmlFor="cn-secret">
             <input id="cn-secret" type="password" autoComplete="new-password" value={form.secret} onChange={(event) => change({ secret: event.target.value })} placeholder={secretNeeded ? '' : '••••••••'} className="input-field" />
           </Field>
+        )}
+        {form.authType === 'oauth2' && (
+          <>
+            <Field label={t('cnTokenScope')} hint={t('cnTokenScopeHint')} htmlFor="cn-token-scope">
+              <input id="cn-token-scope" spellCheck={false} maxLength={1000} value={form.tokenScope} onChange={(event) => change({ tokenScope: event.target.value })} className="input-field" />
+            </Field>
+            <Field label={t('cnScheme')} hint={t('cnSchemeHint')} htmlFor="cn-scheme">
+              <input id="cn-scheme" spellCheck={false} maxLength={40} value={form.scheme} onChange={(event) => change({ scheme: event.target.value })} placeholder="Bearer" className="input-field" />
+            </Field>
+            <Field label={t('cnTokenParams')} hint={t('cnTokenParamsHint')}>
+              <Rows label={t('cnTokenParams')} rows={form.params} onChange={(params) => change({ params })} namePlaceholder={t('cnRowName')} valuePlaceholder={t('cnRowValue')} addLabel={t('cnAddField')} t={t} />
+            </Field>
+          </>
         )}
       </Section>
 

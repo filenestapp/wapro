@@ -38,12 +38,15 @@ var errRedirect = errors.New("redirect refused")
 
 type credentials struct {
 	authType, in, name, username, secret string
+	scheme                               string // word before an oauth2 token
 }
 
 func (c credentials) apply(req *http.Request) {
 	switch c.authType {
 	case AuthBearer:
 		req.Header.Set("Authorization", "Bearer "+c.secret)
+	case AuthOAuth2:
+		req.Header.Set("Authorization", c.scheme+" "+c.secret)
 	case AuthBasic:
 		req.SetBasicAuth(c.username, c.secret)
 	case AuthAPIKey:

@@ -159,4 +159,19 @@ export default {
   cnRun_redirect_refused: '对方系统跳转到了 WA Pro 不会跟随的地址。',
   cnRun_invalid_answer: 'WA Pro 读不懂对方系统的回应。',
   cnRun_sign_in_missing: '需要重新填写这个连接的密钥。',
+
+  // Sign-in with OAuth 2.0 client credentials
+  cnAuth_oauth2: '自动更新的令牌',
+  cnSecret_oauth2: 'Client Secret',
+  cnTokenUrl: '换取令牌的地址',
+  cnTokenUrlHint: '令牌到期后，WA Pro 会到这里换新的（OAuth 2.0 client credentials）。',
+  cnTokenScope: '权限范围（scope）',
+  cnTokenScopeHint: '按该系统的写法填，例如 contacts.read。',
+  cnScheme: '令牌前面的词',
+  cnSchemeHint: '一般是 Bearer，有些系统用自己的词。',
+  cnTokenParams: '换取令牌时的额外字段',
+  cnTokenParamsHint: '只有该系统要求时才填。不要在这里填密钥。',
+  cnNeedTokenUrl: '请填写以 https:// 开头的换取令牌的地址',
+  cnNeedClientId: '请填写 Client ID',
+  cnNeedParamValue: '请给每个额外字段填写内容',
 };

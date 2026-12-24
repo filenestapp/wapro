@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -31,6 +33,7 @@ const (
 	AuthAPIKey = "api_key"
 	AuthBearer = "bearer"
 	AuthBasic  = "basic"
+	AuthOAuth2 = "oauth2" // client credentials grant
 	InHeader   = "header"
 	InQuery    = "query"
 
@@ -94,6 +97,21 @@ type Auth struct {
 	In       string `json:"in,omitempty"`
 	Name     string `json:"name,omitempty"`
 	Username string `json:"username,omitempty"`
+
+	// Only of oauth2. Params are extra fields of the token request, visible to whoever can edit.
+	TokenURL string            `json:"tokenUrl,omitempty"`
+	ClientID string            `json:"clientId,omitempty"`
+	Scope    string            `json:"scope,omitempty"`
+	Scheme   string            `json:"scheme,omitempty"`
+	Params   map[string]string `json:"params,omitempty"`
+}
+
+// oauth2Settings are the parts of Auth that have no column of their own.
+type oauth2Settings struct {
+	TokenURL string            `json:"tokenUrl"`
+	Scope    string            `json:"scope,omitempty"`
+	Scheme   string            `json:"scheme"`
+	Params   map[string]string `json:"params,omitempty"`
 }
 
 type Secret struct {
@@ -166,11 +184,12 @@ type Service struct {
 	keys    *Keyring
 	client  *http.Client
 	limiter *limiter
+	tokens  *tokens
 }
 
 // NewService returns a service that answers ErrUnavailable to everything when keys is nil.
 func NewService(repo repositories.IntegrationRepository, keys *Keyring) *Service {
-	return &Service{repo: repo, keys: keys, client: newClient(publicTransport()), limiter: newLimiter()}
+	return &Service{repo: repo, keys: keys, client: newClient(publicTransport()), limiter: newLimiter(), tokens: newTokens()}
 }
 
 // Available reports whether the server can store sign-in data.
@@ -201,19 +220,22 @@ func checkName(name string) (string, error) {
 }
 
 func checkBaseURL(raw string) (string, error) {
-	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
+	return checkAddress("baseUrl", strings.TrimRight(strings.TrimSpace(raw), "/"))
+}
+
+func checkAddress(field, raw string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil ||
 		strings.ContainsAny(raw, "?#\\{}") || strings.ContainsFunc(raw, unicode.IsControl) || leavesPath(parsed.EscapedPath()) {
-		return "", invalid("baseUrl must be an https address without user info, query or fragment")
+		return "", invalid("%s must be an https address without user info, query or fragment", field)
 	}
 	if netguard.IsBlockedHost(parsed.Hostname()) {
-		return "", invalid("baseUrl must be a public address")
+		return "", invalid("%s must be a public address", field)
 	}
 	// Escaping can make it longer than what was sent, and the column holds 500 characters.
 	address := parsed.String()
 	if len(address) > maxBaseURL {
-		return "", invalid("baseUrl can have at most %d characters, with special ones escaped", maxBaseURL)
+		return "", invalid("%s can have at most %d characters, with special ones escaped", field, maxBaseURL)
 	}
 	return address, nil
 }
@@ -252,9 +274,54 @@ func checkAuth(auth Auth) (Auth, error) {
 			return Auth{}, invalid("auth.in must be header or query")
 		}
 		return Auth{Type: AuthAPIKey, In: auth.In, Name: name}, nil
+	case AuthOAuth2:
+		return checkOAuth2(auth)
 	default:
-		return Auth{}, invalid("auth.type must be none, api_key, bearer or basic")
+		return Auth{}, invalid("auth.type must be none, api_key, bearer, basic or oauth2")
 	}
+}
+
+var (
+	authScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,39}$`)
+	paramName  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+func checkOAuth2(auth Auth) (Auth, error) {
+	tokenURL, err := checkAddress("auth.tokenUrl", strings.TrimSpace(auth.TokenURL))
+	if err != nil {
+		return Auth{}, err
+	}
+	clientID, scope, scheme := strings.TrimSpace(auth.ClientID), strings.TrimSpace(auth.Scope), strings.TrimSpace(auth.Scheme)
+	if clientID == "" || len(clientID) > 255 || strings.ContainsFunc(clientID, unicode.IsControl) {
+		return Auth{}, invalid("auth.clientId is missing or not valid")
+	}
+	if len(scope) > 1000 || strings.ContainsFunc(scope, unicode.IsControl) {
+		return Auth{}, invalid("auth.scope is not valid")
+	}
+	if scheme == "" {
+		scheme = "Bearer"
+	}
+	if !authScheme.MatchString(scheme) {
+		return Auth{}, invalid("auth.scheme is not valid")
+	}
+	if len(auth.Params) > 10 {
+		return Auth{}, invalid("auth.params can have at most 10 fields")
+	}
+	var params map[string]string
+	for name, value := range auth.Params {
+		switch strings.ToLower(name) {
+		case "grant_type", "client_id", "client_secret", "scope":
+			return Auth{}, invalid("auth.params cannot set %s", strings.ToLower(name))
+		}
+		if !paramName.MatchString(name) || value == "" || len(value) > 500 || strings.ContainsFunc(value, unicode.IsControl) {
+			return Auth{}, invalid("auth.params has a name or value that is not valid")
+		}
+		if params == nil {
+			params = map[string]string{}
+		}
+		params[name] = value
+	}
+	return Auth{Type: AuthOAuth2, TokenURL: tokenURL, ClientID: clientID, Scope: scope, Scheme: scheme, Params: params}, nil
 }
 
 func checkSecret(auth Auth, secret *Secret) error {
@@ -275,7 +342,16 @@ func checkSecret(auth Auth, secret *Secret) error {
 }
 
 func authOf(c *models.IntegrationConnection) Auth {
-	return Auth{Type: c.AuthType, In: c.AuthIn, Name: c.AuthName, Username: c.AuthUsername}
+	if c.AuthType != AuthOAuth2 {
+		return Auth{Type: c.AuthType, In: c.AuthIn, Name: c.AuthName, Username: c.AuthUsername}
+	}
+	auth := Auth{Type: c.AuthType, ClientID: c.AuthUsername}
+	var settings oauth2Settings
+	// Damaged settings leave the address empty: the connection is shown and can be repaired.
+	if c.AuthSettings != nil && json.Unmarshal([]byte(*c.AuthSettings), &settings) == nil {
+		auth.TokenURL, auth.Scope, auth.Scheme, auth.Params = settings.TokenURL, settings.Scope, settings.Scheme, settings.Params
+	}
+	return auth
 }
 
 func (s *Service) connectionView(caller Caller, c *models.IntegrationConnection) Connection {
@@ -329,6 +405,15 @@ func describe(row *models.IntegrationConnection, input ConnectionInput) error {
 	}
 	row.Name, row.BaseURL = name, baseURL
 	row.AuthType, row.AuthIn, row.AuthName, row.AuthUsername = auth.Type, auth.In, auth.Name, auth.Username
+	row.AuthSettings = nil
+	if auth.Type == AuthOAuth2 {
+		settings, err := json.Marshal(oauth2Settings{TokenURL: auth.TokenURL, Scope: auth.Scope, Scheme: auth.Scheme, Params: auth.Params})
+		if err != nil {
+			return err
+		}
+		text := string(settings)
+		row.AuthUsername, row.AuthSettings = auth.ClientID, &text
+	}
 	return nil
 }
 
@@ -409,7 +494,7 @@ func (s *Service) UpdateConnection(ctx context.Context, caller Caller, id string
 		return nil, err
 	}
 	// The stored value stays only where it was meant for: another host or sign-in needs it again.
-	keeps := input.Secret == nil && authOf(row) == authOf(&before) && hostOf(row.BaseURL) == hostOf(before.BaseURL)
+	keeps := input.Secret == nil && reflect.DeepEqual(authOf(row), authOf(&before)) && hostOf(row.BaseURL) == hostOf(before.BaseURL)
 	if !keeps {
 		if err := s.setSecret(row, input.Secret); err != nil {
 			return nil, err
@@ -702,8 +787,7 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 		res = result{failure: FailNoSecret}
 	} else {
 		limited, cancel := context.WithTimeout(ctx, timeout)
-		res = call(limited, s.client, out, credentials{authType: connection.AuthType, in: connection.AuthIn,
-			name: connection.AuthName, username: connection.AuthUsername, secret: secret})
+		res = s.send(limited, connection, out, secret)
 		cancel()
 		if res.failure == "" {
 			if output, err = readOutput(res.body, res.contentType, action.Output); err != nil {
@@ -733,6 +817,39 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	return &RunResult{RunID: run.ID, Output: output, DurationMs: run.DurationMs}, nil
 }
 
+// send signs in and sends the request. With oauth2 it gets the access token first.
+func (s *Service) send(ctx context.Context, connection *models.IntegrationConnection, out *outgoing, secret string) result {
+	auth := authOf(connection)
+	if auth.Type != AuthOAuth2 {
+		return call(ctx, s.client, out, credentials{authType: auth.Type, in: auth.In, name: auth.Name, username: auth.Username, secret: secret})
+	}
+	// A change of the connection raises its version, so a token of the old sign-in is not used again.
+	key := fmt.Sprintf("%s:%d", connection.ID, connection.Version)
+	token, res := s.tokens.get(ctx, s.client, key, auth, secret, "")
+	if res.failure != "" {
+		return res
+	}
+	res = call(ctx, s.client, out, credentials{authType: AuthOAuth2, scheme: auth.Scheme, secret: token})
+	if res.status != http.StatusUnauthorized {
+		return res
+	}
+	// The external system ended the token early. Only a GET is sent again, a write fails and the next
+	// run gets a new token.
+	if out.method != http.MethodGet {
+		s.tokens.drop(ctx, key, token)
+		return res
+	}
+	fresh, failed := s.tokens.get(ctx, s.client, key, auth, secret, token)
+	if failed.failure != "" {
+		return failed
+	}
+	res = call(ctx, s.client, out, credentials{authType: AuthOAuth2, scheme: auth.Scheme, secret: fresh})
+	if res.status == http.StatusUnauthorized {
+		s.tokens.drop(ctx, key, fresh)
+	}
+	return res
+}
+
 // retryable reports whether another try can help without the risk of writing twice. A POST can write
 // even if it is marked as a read, so only a GET counts as safe.
 func retryable(failure, method string) bool {
@@ -759,11 +876,12 @@ func (s *Service) Runs(ctx context.Context, caller Caller, actionID, before stri
 	return runs, notFound(err)
 }
 
-// PurgeRuns deletes old runs now and then every hour until ctx ends.
+// PurgeRuns deletes old runs and ended access tokens now and then every hour until ctx ends.
 func (s *Service) PurgeRuns(ctx context.Context) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
+		s.tokens.purge(time.Now())
 		if err := s.repo.DeleteRunsBefore(ctx, time.Now().Add(-runRetention)); err != nil && ctx.Err() == nil {
 			logger.Warn("Integration: old runs could not be deleted", map[string]interface{}{"error": logger.SafeErrorText(err)})
 		}

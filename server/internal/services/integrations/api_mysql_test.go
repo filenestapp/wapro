@@ -77,19 +77,28 @@ func openDatabase(t *testing.T) *gorm.DB {
 		&models.Subscription{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	// The real migration, twice: it can be repeated.
-	migration, err := os.ReadFile("../../../migrations/20261223_003_integrations_mysql.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		for _, statement := range strings.Split(string(migration), ";\n") {
-			if strings.TrimSpace(statement) != "" {
-				if err := db.Exec(statement).Error; err != nil {
-					t.Fatal(err)
+	// The real migrations, twice: they can be repeated. They keep variables, so they need one connection.
+	err := db.Connection(func(tx *gorm.DB) error {
+		for _, name := range []string{"20261223_003_integrations", "20261224_005_integration_oauth2"} {
+			migration, err := os.ReadFile("../../../migrations/" + name + "_mysql.sql")
+			if err != nil {
+				return err
+			}
+			for range 2 {
+				for _, statement := range strings.Split(string(migration), ";\n") {
+					if strings.TrimSpace(statement) == "" {
+						continue
+					}
+					if err := tx.Exec(statement).Error; err != nil {
+						return err
+					}
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return db
 }
@@ -342,6 +351,63 @@ func TestIntegrationsMySQL(t *testing.T) {
 		if none["hasSecret"] != false {
 			t.Errorf("got %v", none)
 		}
+	})
+
+	t.Run("a connection gets its own access tokens", func(t *testing.T) {
+		answer := f.answer
+		defer func() { f.answer = answer }()
+		refuse := false
+		f.answer = func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Host == "accounts.example.com" && refuse:
+				io.WriteString(w, `{"error":"private text"}`)
+			case r.Host == "accounts.example.com" && r.FormValue("client_secret") == "top-secret" && r.FormValue("org") == "7":
+				io.WriteString(w, `{"access_token":"private-token","expires_in":3600}`)
+			case r.Header.Get("Authorization") == "Bearer private-token":
+				io.WriteString(w, `{"items":[{"no":"B-1"}]}`)
+			default:
+				w.WriteHeader(401)
+			}
+		}
+		body := func(tokenURL, extra string) string {
+			return `{"name":"CRM","scope":"team","baseUrl":"https://api.example.com/v1","auth":{"type":"oauth2","tokenUrl":"` + tokenURL +
+				`","clientId":"client","scope":"a.READ","params":{"org":"7"}}` + extra + `}`
+		}
+		const address = "https://accounts.example.com/token"
+		owner.want(400, 400, "POST", "/connections", body(address, ""))
+		owner.want(400, 400, "POST", "/connections", body("https://10.0.0.1/token", withSecret))
+		crm := owner.want(200, 0, "POST", "/connections", body(address, withSecret))
+		if got := fmt.Sprint(crm["auth"]); got != "map[clientId:client params:map[org:7] scheme:Bearer scope:a.READ tokenUrl:"+address+" type:oauth2]" {
+			t.Errorf("got %s", got)
+		}
+		path := fmt.Sprintf("/connections/%v", crm["id"])
+		find := owner.want(200, 0, "POST", "/actions", actionBody(crm["id"], ""))
+		runCRM := fmt.Sprintf("/actions/%v/run", find["id"])
+		if result := member.want(200, 0, "POST", runCRM, input); fmt.Sprint(result["output"]) != "map[no:B-1]" {
+			t.Errorf("got %v", result)
+		}
+		if text := member.call("GET", "/connections", "").text; strings.Contains(text, "accounts.example.com") {
+			t.Error(text)
+		}
+		// The secret stays with the address it was entered for.
+		owner.want(400, 400, "PUT", path, body("https://evil.example.com/token", `,"version":1`))
+		if kept := owner.want(200, 0, "PUT", path, body(address, `,"version":1`)); kept["hasSecret"] != true {
+			t.Errorf("got %v", kept)
+		}
+		refuse = true
+		got := owner.call("POST", runCRM, input)
+		if got.status != 502 || !strings.Contains(got.text, `"type":"auth_failed","upstreamStatus":null`) || strings.Contains(got.text, "private") {
+			t.Errorf("got %d %s", got.status, got.text)
+		}
+		var rows int64
+		if err := f.db.Table("integration_connections").Where("CONCAT_WS(' ', secret, auth_settings, auth_username) REGEXP 'private-token|top-secret'").Count(&rows).Error; err != nil || rows != 0 {
+			t.Errorf("%d rows hold a plain secret or token, %v", rows, err)
+		}
+		back := strings.Replace(connectionBody("team", withSecret+`,"version":2`), "Orders", "CRM", 1)
+		if plain := owner.want(200, 0, "PUT", path, back); fmt.Sprint(plain["auth"]) != "map[in:header name:X-Key type:api_key]" {
+			t.Errorf("got %v", plain)
+		}
+		owner.want(200, 0, "DELETE", path, "")
 	})
 
 	t.Run("a failed run names its kind and nothing else", func(t *testing.T) {

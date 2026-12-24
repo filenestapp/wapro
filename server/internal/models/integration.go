@@ -15,7 +15,8 @@ type IntegrationConnection struct {
 	AuthType     string
 	AuthIn       string
 	AuthName     string
-	AuthUsername string
+	AuthUsername string  // also the client ID of oauth2
+	AuthSettings *string // JSON, only of oauth2
 	Secret       *string `json:"-"`
 	Version      uint
 }
