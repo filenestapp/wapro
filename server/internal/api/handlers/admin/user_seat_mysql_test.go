@@ -26,6 +26,10 @@ type seatPlan struct {
 	seats int
 }
 
+func (p seatPlan) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*services.SubscriptionSnapshot, error) {
+	return p.GetSubscriptionSnapshot(ctx, user.TenantID)
+}
+
 func (p seatPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*services.SubscriptionSnapshot, error) {
 	return &services.SubscriptionSnapshot{TenantID: tenantID, SeatLimit: p.seats}, nil
 }

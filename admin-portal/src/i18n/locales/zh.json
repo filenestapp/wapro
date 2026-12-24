@@ -558,6 +558,7 @@
   "permission.module.messages": "消息模板",
   "permission.module.permissions": "权限清单",
   "permission.module.roles": "后台角色",
+  "permission.module.seats": "座席",
   "permission.module.sessions": "登录会话",
   "permission.module.settings": "插件设置",
   "permission.module.swagger": "API 文档",

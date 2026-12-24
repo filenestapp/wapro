@@ -7,6 +7,13 @@ import (
 	"gorm.io/gorm"
 )
 
+var (
+	// ErrWhatsAppMismatch means that a member account is used with a number of another seat.
+	ErrWhatsAppMismatch = errors.New("the account belongs to another WhatsApp number")
+	// ErrSeatDisabled means that the seat of the number is inactive.
+	ErrSeatDisabled = errors.New("the seat of this WhatsApp number is inactive")
+)
+
 // SeatPolicy says how many WhatsApp seats a workspace may use. Read it before a transaction,
 // because billing uses its own connection, and apply it under the seat locks.
 type SeatPolicy struct {

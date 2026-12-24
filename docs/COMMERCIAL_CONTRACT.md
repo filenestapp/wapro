@@ -43,6 +43,8 @@ Standard success responses wrap data as:
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
 | `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, or a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2) | Ask the person to contact the workspace owner or administrator |
+| `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace | Ask the person to contact the workspace administrator |
+| `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat (§4.1 item 4) | Ask the person to open WhatsApp with their own number |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
 Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED` and `INTEGRATION_UNAVAILABLE`.
@@ -143,6 +145,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
 4. **`POST /api/auth/bind-whatsapp`** (Bearer JWT required)
    - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "..." }`
    - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if the effective limit in item 10 would be exceeded. A new seat gets the default WhatsApp role of the workspace. The owner's own account has no role.
+   - The owner can bind more than one number. A member, an account with its own email that is not the owner, has one number: another number, or the number of another seat, answers `409 WHATSAPP_MISMATCH`. The number of an inactive seat answers `403 SEAT_DISABLED`.
 5. **`GET /api/auth/permissions`** (Bearer JWT required)
    - Response `data`: `{ "pages": Record<string, boolean>, "operations": Record<string, boolean> }` (role permissions intersected with plan entitlements).
    - If an assigned role cannot be read or either stored permission map is malformed, this response and sign-in, identification and binding permissions include `"roleUnavailable": true` and explicitly deny all role-controlled pages and operations. Retain sign-in, retry and sign-out. Do not lift the restriction from a plan, cached lease or failed retry. A successful fresh permissions read restores only the role and plan intersection. The field is omitted otherwise. Guests, unassigned users, a confirmed absent permission row and valid legacy roles retain their existing behavior. The admin role permissions editor receives HTTP 503 on an unreadable permission row and must retry before editing.
@@ -298,6 +301,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
        "entitlementExpiresAt": 1766000000
      }
      ```
+   - When more seats are in use than the plan includes, the owner's account keeps the plan first, then the other seats in the order they joined. The remaining seats can sign in, keep their data and have the functions of the Free plan, including AI from the shared credits. Their snapshot has `"seatOverLimit": true`, `effectivePlanCode` `free` and no `entitlementToken`, and routes of the paid plan answer them `402 UPGRADE_REQUIRED`. The field is left out for everyone else, and for every seat while the effective plan of the workspace is Free.
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
@@ -579,6 +583,13 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 10. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
    - The users with this role get the default role of the workspace, and their tokens become invalid. The owner gets no role.
    - Answers `409` and changes nothing for the default role, or when users still have the role and the workspace has no default role.
+11. **`GET /admin/seats?tenantId=<id>`** (Bearer Admin Token, permission `seats:list`)
+   - Lists the owner, then the other users of the workspace in the order they joined. Only super admins may name another workspace, and they have to name one.
+   - Response `data`: `{ "seatLimit": 3, "seatsUsed": 1, "seats": [{ "id": 12, "displayName": "...", "email": "...", "externalId": "6580001111@c.us", "phone": "...", "whatsappRoleId": 2, "status": "active", "isOwner": false, "usesSeat": true, "overLimit": false, "createdAt": "...", "lastLoginAt": null }] }`
+   - `externalId` is empty until the account has a WhatsApp number. `usesSeat` is `true` for an active user with a number. `overLimit` marks the seats that have only the Free functions (§4.2 item 2). Answers `503` when the subscription cannot be read.
+12. **`PATCH /admin/seats/:id`** (Bearer Admin Token, permission `seats:manage`)
+   - Request: `{ "displayName": "...", "whatsappRoleId": 2, "status": "active" | "inactive" }`, each field optional, the name at most 255 characters. Response `data`: the seat as in item 11, without `overLimit`.
+   - The rules and errors of item 8 apply. Deactivating frees the seat, invalidates the tokens of the user and deletes no data. The owner cannot be deactivated and has no role (`409`).
 
 ---
 

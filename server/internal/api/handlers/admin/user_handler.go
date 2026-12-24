@@ -393,10 +393,16 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 		response.BadRequestError(c, err.Error())
 		return
 	}
+	if user, saved := h.update(c, uint(id), req, "users:update"); saved {
+		response.Success(c, h.transformUserResponse(user))
+	}
+}
 
-	original, ok := h.userForEdit(c, uint(id))
+// update saves an edit and answers the request itself when that fails.
+func (h *AdminUsersHandler) update(c *gin.Context, id uint, req UpdateUserRequest, permission string) (*models.User, bool) {
+	original, ok := h.userForEdit(c, id)
 	if !ok {
-		return
+		return nil, false
 	}
 	user := original
 	changed := map[string]interface{}{}
@@ -411,7 +417,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 		externalID, err := services.NormalizeWhatsAppID(*req.ExternalID)
 		if err != nil {
 			response.BadRequestError(c, err.Error())
-			return
+			return nil, false
 		}
 		if externalID != user.ExternalID {
 			user.ExternalID = externalID
@@ -469,7 +475,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 		hash, err := bcrypt.GenerateFromPassword([]byte(*req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			response.BadRequestError(c, "Invalid password")
-			return
+			return nil, false
 		}
 		user.Password = string(hash)
 		changed["password"] = user.Password
@@ -526,7 +532,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 				return err
 			}
 		}
-		if err := h.authorizeWrite(tx, adminWriteCredential(c, "users:update")); err != nil {
+		if err := h.authorizeWrite(tx, adminWriteCredential(c, permission)); err != nil {
 			return err
 		}
 		// Phone and external ID bind WhatsApp proofs. Permission changes must
@@ -552,9 +558,7 @@ func (h *AdminUsersHandler) Update(c *gin.Context) {
 		}
 		return nil
 	})
-	if saved {
-		response.Success(c, h.transformUserResponse(&user))
-	}
+	return &user, saved
 }
 
 var (

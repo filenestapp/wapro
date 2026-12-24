@@ -11,7 +11,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
-// RequireFeature enforces that the authenticated user's tenant plan includes the requested feature.
+// RequireFeature enforces that the plan of the workspace includes the requested feature for this user.
 func RequireFeature(billing services.BillingService, featureKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if billing == nil || featureKey == "" {
@@ -46,7 +46,7 @@ func RequireFeature(billing services.BillingService, featureKey string) gin.Hand
 			return
 		}
 
-		err := billing.CheckFeature(c.Request.Context(), user.TenantID, featureKey)
+		err := billing.CheckUserFeature(c.Request.Context(), user, featureKey)
 		if err != nil {
 			if errors.Is(err, services.ErrUpgradeRequired) {
 				c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{

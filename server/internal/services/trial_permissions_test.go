@@ -714,6 +714,10 @@ type unavailablePlan struct {
 	err      error
 }
 
+func (b unavailablePlan) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
+	return b.GetSubscriptionSnapshot(ctx, user.TenantID)
+}
+
 func (b unavailablePlan) GetSubscriptionSnapshot(context.Context, uint) (*SubscriptionSnapshot, error) {
 	return b.snapshot, b.err
 }

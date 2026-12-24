@@ -558,6 +558,7 @@
   "permission.module.messages": "Templates",
   "permission.module.permissions": "Permissions",
   "permission.module.roles": "Portal roles",
+  "permission.module.seats": "Seats",
   "permission.module.sessions": "Sign-in sessions",
   "permission.module.settings": "Extension settings",
   "permission.module.swagger": "API documentation",

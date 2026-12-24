@@ -86,6 +86,9 @@ type SubscriptionSnapshot struct {
 	// EmailVerificationRequired: the workspace must verify its account email before it can use
 	// these entitlements; Features/Pages/Operations are Free and no lease is issued (issue #64).
 	EmailVerificationRequired bool `json:"emailVerificationRequired,omitempty"`
+	// SeatOverLimit: more seats are in use than the plan includes, and this user is not among those
+	// that keep the plan. Features/Pages/Operations are Free and no lease is issued.
+	SeatOverLimit bool `json:"seatOverLimit,omitempty"`
 }
 
 type CheckoutSessionRequest struct {
@@ -115,6 +118,9 @@ type BillingService interface {
 	NewSubscription(ctx context.Context, startTrial bool) *models.Subscription
 	GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error)
 	CheckFeature(ctx context.Context, tenantID uint, featureKey string) error
+	// The two methods for a user also apply the order of seats when too many are in use.
+	GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error)
+	CheckUserFeature(ctx context.Context, user *models.User, featureKey string) error
 	ConsumeAICredits(ctx context.Context, tenantID, userID uint, feature string, credits int) (remaining int, limit int, err error)
 	CreateCheckoutSession(ctx context.Context, tenantID uint, req CheckoutSessionRequest) (string, error)
 	CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error)
@@ -258,6 +264,12 @@ func (s *billingService) NewSubscription(ctx context.Context, startTrial bool) *
 }
 
 func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
+	snapshot, _, err := s.readSubscription(ctx, tenantID)
+	return snapshot, err
+}
+
+// readSubscription also returns why the seats in use could not be counted. The snapshot then has 0.
+func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_ *SubscriptionSnapshot, countErr, err error) {
 	now := s.nowFn()
 	periodKey := now.Format("2006-01")
 
@@ -280,13 +292,13 @@ func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID u
 			Features:           ent.Features,
 			Pages:              ent.Pages,
 			Operations:         ent.Operations,
-		}, nil
+		}, nil, nil
 	}
 
 	sub, err := s.repo.FindSubscriptionByTenantID(ctx, tenantID)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
+			return nil, nil, err
 		}
 		freePlan := s.findPlanOrDefault(ctx, PlanCodeFree)
 		sub = &models.Subscription{
@@ -321,14 +333,14 @@ func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID u
 
 	var seatsUsed int64
 	if s.userRepo != nil {
-		if count, countErr := s.userRepo.CountBoundWhatsAppSeatsByTenant(ctx, tenantID); countErr == nil {
-			seatsUsed = count
+		if seatsUsed, countErr = s.userRepo.CountBoundWhatsAppSeatsByTenant(ctx, tenantID); countErr != nil {
+			seatsUsed = 0
 		}
 	}
 
 	usage, err := s.repo.GetUsagePeriod(ctx, tenantID, periodKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	remaining := aiLimit - usage.AICreditsUsed
 	if remaining < 0 {
@@ -361,7 +373,7 @@ func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID u
 		Operations:           ent.Operations,
 		EntitlementToken:     tokenStr,
 		EntitlementExpiresAt: exp,
-	}, nil
+	}, countErr, nil
 }
 
 func (s *billingService) CheckFeature(ctx context.Context, tenantID uint, featureKey string) error {

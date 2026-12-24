@@ -49,7 +49,7 @@ func (h *BillingHandler) GetSubscription(c *gin.Context) {
 		response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Billing service unavailable")
 		return
 	}
-	snapshot, err := h.billing.GetSubscriptionSnapshot(c.Request.Context(), user.TenantID)
+	snapshot, err := h.billing.GetUserSubscriptionSnapshot(c.Request.Context(), user)
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

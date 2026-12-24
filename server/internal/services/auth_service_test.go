@@ -53,6 +53,14 @@ func (r *authTestUserRepo) ListByTenant(ctx context.Context, tenantID uint) ([]*
 	return []*models.User{r.user}, nil
 }
 
+func (r *authTestUserRepo) SeatHolderByExternalID(ctx context.Context, externalID string, tenantID uint) (*models.User, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (r *authTestUserRepo) CountSeatsBefore(ctx context.Context, user *models.User) (int64, error) {
+	return 0, nil
+}
+
 func (r *authTestUserRepo) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
 	return 1, nil
 }
@@ -246,6 +254,27 @@ func (r *multiSeatUserRepo) ListByTenant(ctx context.Context, tenantID uint) ([]
 		}
 	}
 	return out, nil
+}
+
+func (r *multiSeatUserRepo) SeatHolderByExternalID(ctx context.Context, externalID string, tenantID uint) (*models.User, error) {
+	for _, u := range r.users {
+		if u.ExternalID == externalID && u.TenantID == tenantID {
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (r *multiSeatUserRepo) CountSeatsBefore(ctx context.Context, user *models.User) (int64, error) {
+	var count int64
+	for _, u := range r.users {
+		if u.TenantID == user.TenantID && u.ID != user.ID && repositories.TakesWhatsAppSeat(u) &&
+			!models.IsAccountOwner(user) && (u.ID < user.ID || models.IsAccountOwner(u)) {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *multiSeatUserRepo) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
