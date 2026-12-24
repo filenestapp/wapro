@@ -142,4 +142,6 @@ export default {
     sharedContentTurningOn: '正在打开并同步…',
     sharedContentFailed: '没有收到共享内容。请检查网络后再试一次。',
     sharedContentDone: '云端同步已打开，共享内容已是最新。',
+    sharedContentOn: '云端同步已打开',
+    sharedContentNotTurnedOn: '没能打开云端同步，请再试一次。',
 };

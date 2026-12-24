@@ -15,20 +15,51 @@ const isBusinessMember = () => {
   return plan?.effectivePlanCode === 'business' && plan.tenantId === tenant?.id && plan.features?.cloud_sync === true;
 };
 
-// The sync goes on when the page is left, so the notice finds it again on the way back.
-let running = null;
-// The session whose last try failed: the switch is on then, but the notice is still needed.
-let failedSession = null;
+// What the last try gave is kept outside the page, which can be left and opened again meanwhile.
+let running = null; // { on, outcome }: whether Cloud Sync was on before, and the promise of the outcome
+let kept = null; // { status, session }: 'missing' or 'restart', until it is solved or closed
+
+window.addEventListener(SHARED_CONTENT_EVENT, () => { if (kept?.status === 'missing') kept = null; });
 
 const turnOnCloudSync = async () => {
   try {
     const result = await setCloudSyncEnabled(true);
     // Signed in or changed the account after this panel started: sync starts after a restart.
     if (result?.sessionChanged || appStartupManager.needsRestartForSync()) return 'restart';
-    return result?.ran && result.sharedContentRead ? 'done' : 'failed';
+    if (result?.ran && result.sharedContentRead) return 'done';
   } catch (error) {
     debugLogger.error('Failed to turn on cloud sync:', error);
-    return 'failed';
+  }
+  return (await isCloudSyncTurnedOn()) ? 'missing' : 'failed';
+};
+
+const start = (on) => {
+  const session = authService.getSessionGeneration();
+  const outcome = turnOnCloudSync().then((status) => {
+    running = null;
+    kept = status === 'missing' || status === 'restart' ? { status, session } : null;
+    return status;
+  });
+  running = { on, outcome };
+};
+
+const MESSAGES = {
+  running: 'sharedContentTurningOn',
+  retrying: 'syncing',
+  failed: 'sharedContentNotTurnedOn',
+  missing: 'sharedContentFailed',
+  restart: 'cloudSyncRestartRequired',
+  done: 'sharedContentDone',
+};
+
+/** Moves the focus to what follows an element that goes away. Hidden elements do not take it. */
+const focusAfter = (element) => {
+  const next = [...document.querySelectorAll('button, input, select, textarea, a[href]')].filter((candidate) => (
+    !element.contains(candidate) && element.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING
+  ));
+  for (const candidate of next) {
+    candidate.focus();
+    if (document.activeElement === candidate) return;
   }
 };
 
@@ -39,18 +70,18 @@ const turnOnCloudSync = async () => {
 const SharedContentNotice = ({ onSynced }) => {
   const { t } = useTranslation();
   const [member, setMember] = useState(isBusinessMember);
-  const [initial] = useState(() => {
-    if (running) return 'running';
-    return failedSession !== null && failedSession === authService.getSessionGeneration() ? 'failed' : '';
+  // '' (Cloud Sync is off), a key of MESSAGES, or null for nothing to say
+  const [status, setStatus] = useState(() => {
+    if (running) return running.on ? 'retrying' : 'running';
+    return kept?.session === authService.getSessionGeneration() ? kept.status : null;
   });
-  const [off, setOff] = useState(Boolean(initial));
-  const [status, setStatus] = useState(initial); // '' | 'running' | 'failed' | 'restart' | 'done'
   const mounted = useRef(true);
+  const section = useRef(null);
   const refresh = useRef(onSynced);
   refresh.current = onSynced;
 
   const follow = async () => {
-    const outcome = await running;
+    const outcome = await running.outcome;
     if (!mounted.current) return;
     setStatus(outcome);
     if (outcome === 'done') refresh.current();
@@ -59,15 +90,22 @@ const SharedContentNotice = ({ onSynced }) => {
   useEffect(() => {
     mounted.current = true;
     const update = () => setMember(isBusinessMember());
-    const arrived = () => {
-      failedSession = null;
-      setStatus((current) => (current === 'failed' ? 'done' : current));
-      refresh.current();
+    const arrived = ({ detail }) => {
+      setStatus((current) => (current === 'missing' ? 'done' : current));
+      if (detail?.changed) refresh.current();
     };
     window.addEventListener('billing:subscription-updated', update);
     window.addEventListener(SHARED_CONTENT_EVENT, arrived);
-    if (running) follow();
-    else if (!initial) isCloudSyncTurnedOn().then((on) => { if (mounted.current) setOff(!on); });
+    if (running) {
+      follow();
+    } else {
+      isCloudSyncTurnedOn().then((on) => {
+        // Turned off again in the settings: what was kept is no longer true.
+        if (!mounted.current || on || running) return;
+        kept = null;
+        setStatus('');
+      });
+    }
     return () => {
       mounted.current = false;
       window.removeEventListener('billing:subscription-updated', update);
@@ -77,44 +115,47 @@ const SharedContentNotice = ({ onSynced }) => {
 
   const turnOn = () => {
     if (running) return;
-    setStatus('running');
-    const session = authService.getSessionGeneration();
-    running = turnOnCloudSync().then((outcome) => {
-      running = null;
-      failedSession = outcome === 'failed' ? session : null;
-      return outcome;
-    });
+    const on = status === 'missing';
+    start(on);
+    setStatus(on ? 'retrying' : 'running');
     follow();
   };
 
-  if (!member || !off) return null;
+  const close = () => {
+    kept = null;
+    focusAfter(section.current);
+    setStatus(null);
+  };
 
+  if (!member || status === null) return null;
+
+  const on = ['retrying', 'missing', 'done'].includes(status);
+  const busy = status === 'running' || status === 'retrying';
   const ended = status === 'done' || status === 'restart';
-  const message = {
-    running: 'sharedContentTurningOn', failed: 'sharedContentFailed', restart: 'cloudSyncRestartRequired', done: 'sharedContentDone',
-  }[status];
-  const Icon = status === 'done' ? Cloud : CloudOff;
+  const failed = status === 'failed' || status === 'missing';
+  const Icon = on ? Cloud : CloudOff;
+  let action = 'sharedContentTurnOn';
+  if (ended) action = 'close';
+  else if (on) action = 'retry';
 
   return (
-    <section aria-labelledby="shared-content-notice" className="flex items-start gap-3 rounded-2xl bg-[#F3F0FF] p-4 text-sm text-[#16132B] dark:bg-[#7C63F7]/15 dark:text-gray-100">
+    <section ref={section} aria-labelledby="shared-content-notice" className="flex items-start gap-3 rounded-2xl bg-[#F3F0FF] p-4 text-sm text-[#16132B] dark:bg-[#7C63F7]/15 dark:text-gray-100">
       <Icon className="mt-0.5 h-5 w-5 shrink-0 text-wa-green dark:text-[#B9A8FF]" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        <h2 id="shared-content-notice" className={status === 'done' ? 'sr-only' : 'font-medium'}>{t(status === 'done' ? 'cloudSync' : 'sharedContentOffTitle')}</h2>
-        {!ended && <p className="mt-1 text-gray-600 dark:text-gray-300">{t('sharedContentOffBody')}</p>}
+        <h2 id="shared-content-notice" className={status === 'done' ? 'sr-only' : 'font-medium'}>{t(on ? 'sharedContentOn' : 'sharedContentOffTitle')}</h2>
+        {!on && !ended && <p className="mt-1 text-gray-600 dark:text-gray-300">{t('sharedContentOffBody')}</p>}
         {/* Always there, so that screen readers announce each change. */}
-        <p role="status" className={message ? `${status === 'done' ? '' : 'mt-2'} ${status === 'failed' ? 'text-[#B42318] dark:text-red-300' : ''}` : 'sr-only'}>
-          {message ? t(message) : ''}
+        <p role="status" className={status ? `${status === 'done' ? '' : 'mt-2'} ${failed ? 'text-[#B42318] dark:text-red-300' : ''}` : 'sr-only'}>
+          {status ? t(MESSAGES[status]) : ''}
         </p>
-        {status !== 'restart' && (
-          <button
-            type="button"
-            onClick={status === 'done' ? () => setOff(false) : turnOn}
-            aria-disabled={status === 'running'}
-            className={`mt-3 rounded-xl bg-wa-green px-4 py-2 font-medium text-white ${status === 'running' ? 'opacity-60' : ''}`}
-          >
-            {t(status === 'done' ? 'close' : 'sharedContentTurnOn')}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={ended ? close : turnOn}
+          aria-disabled={busy}
+          className={`mt-3 rounded-xl bg-wa-green px-4 py-2 font-medium text-white ${busy ? 'opacity-60' : ''}`}
+        >
+          {t(action)}
+        </button>
       </div>
     </section>
   );

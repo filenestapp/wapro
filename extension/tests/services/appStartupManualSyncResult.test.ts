@@ -43,6 +43,7 @@ import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager
 import { callLogSyncManager } from '../../src/services/sync/callLogSyncManager';
 import { pluginSyncManager } from '../../src/services/sync/pluginSyncManager';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
+import { closeAllDatabases, initializeDatabase } from '../../src/utils/database';
 
 const manager = appStartupManager as any;
 
@@ -337,19 +338,25 @@ describe('appStartupManager manual and automatic sync results', () => {
     const answer = { success: true, data: { enabled: true, updatedAt: '2026-12-24' } };
     let request: any;
     let apply: any;
+    let tenant: number;
     const arrived = vi.fn();
 
-    beforeEach(() => {
+    beforeEach(async () => {
       localStorage.clear();
+      tenant = 7;
+      await initializeDatabase('shared-content-result', { skipDefaults: true });
       arrived.mockReset();
       stubAllModuleSyncs('succeeded');
-      vi.spyOn(authService, 'getState').mockReturnValue({ userAuth: { token: 't', user: { id: 3 }, tenant: { id: 7 } } } as any);
+      vi.spyOn(authService, 'getState').mockImplementation(() => ({ userId: '3', userAuth: { token: 't', user: { id: 3 }, tenant: { id: tenant } } }) as any);
       vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
       request = vi.spyOn(apiClient, 'request').mockResolvedValue(answer as any);
       apply = vi.spyOn(manager, 'applyPublicConfig').mockResolvedValue(undefined);
       window.addEventListener(SHARED_CONTENT_EVENT, arrived);
     });
-    afterEach(() => window.removeEventListener(SHARED_CONTENT_EVENT, arrived));
+    afterEach(() => {
+      window.removeEventListener(SHARED_CONTENT_EVENT, arrived);
+      closeAllDatabases();
+    });
 
     it('is part of the result of a sync', async () => {
       await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ ran: true, sharedContentRead: true });
@@ -365,7 +372,7 @@ describe('appStartupManager manual and automatic sync results', () => {
     });
 
     it('keeps to the current session', async () => {
-      request.mockImplementationOnce(async () => { sessionGeneration += 1; return answer; });
+      request.mockImplementationOnce(async () => { sessionGeneration += 1; tenant = 8; return answer; });
       await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ ran: false, sessionChanged: true });
       expect(apply).not.toHaveBeenCalled();
       expect(arrived).not.toHaveBeenCalled();
@@ -375,8 +382,18 @@ describe('appStartupManager manual and automatic sync results', () => {
     it('asks once for two readers at the same time', async () => {
       await expect(Promise.all([manager.syncPublicConfig(true), manager.syncPublicConfig()])).resolves.toEqual([true, true]);
       expect(request).toHaveBeenCalledTimes(1);
-      await manager.syncPublicConfig(true);
-      expect(request).toHaveBeenCalledTimes(2);
+      expect(apply).toHaveBeenCalledTimes(1);
+    });
+
+    it('is applied by a sync although it did not change, also when the timer is reading it', async () => {
+      await manager.syncPublicConfig();
+      await manager.syncPublicConfig();
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(arrived.mock.calls.map(([event]) => event.detail.changed)).toEqual([true, false]);
+      const timer = manager.syncPublicConfig();
+      await expect(appStartupManager.triggerSyncWithResult()).resolves.toMatchObject({ sharedContentRead: true });
+      await timer;
+      expect(apply).toHaveBeenCalledTimes(2);
     });
   });
 

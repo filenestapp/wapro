@@ -155,4 +155,6 @@ export default {
     sharedContentTurningOn: 'Ativando e sincronizando…',
     sharedContentFailed: 'O conteúdo compartilhado não chegou. Verifique a conexão e tente novamente.',
     sharedContentDone: 'A sincronização está ativada e o conteúdo compartilhado está atualizado.',
+    sharedContentOn: 'A sincronização na nuvem está ativada',
+    sharedContentNotTurnedOn: 'Não foi possível ativar a sincronização na nuvem. Tente novamente.',
 };

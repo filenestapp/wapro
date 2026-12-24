@@ -159,4 +159,6 @@ export default {
     sharedContentTurningOn: 'Turning on and syncing…',
     sharedContentFailed: 'Shared content did not arrive. Check your connection and try again.',
     sharedContentDone: 'Cloud Sync is on and shared content is up to date.',
+    sharedContentOn: 'Cloud Sync is on',
+    sharedContentNotTurnedOn: 'Turning Cloud Sync on did not work. Please try again.',
 };

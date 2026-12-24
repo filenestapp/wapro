@@ -526,7 +526,7 @@ describe('shared content that arrives while the page is open', () => {
     let answer;
     const calls = hybridDataProvider.actions.list.mock.calls.length;
     hybridDataProvider.actions.list.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-    act(() => { window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT)); });
+    act(() => { window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT, { detail: { changed: true } })); });
     expect(hybridDataProvider.actions.list.mock.calls.length).toBe(calls + 1);
     expect(screen.getByDisplayValue('Not saved yet')).toBeInTheDocument();
     await act(async () => answer([messageFlow]));
