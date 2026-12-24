@@ -214,12 +214,12 @@ describe('desktop CDP polish fixes', () => {
       <TranslationProvider>
         <ThemeProvider>
           <Layout
-            currentPage="settings"
+            currentPage="contacts"
             onPageChange={() => {}}
             onClose={() => {}}
-            pagePermissions={{ settings: true, credentials: true, plugins: true }}
+            pagePermissions={{ settings: true, contacts: true, 'call-logs': true }}
           >
-            <div>Settings Content</div>
+            <div>Contacts Content</div>
           </Layout>
         </ThemeProvider>
       </TranslationProvider>,

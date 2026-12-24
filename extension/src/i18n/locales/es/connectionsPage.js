@@ -107,7 +107,7 @@ export default {
   cnChooseAction: 'Elige una acción',
   cnTeamActionName: '{name} (equipo)',
   cnActionMissing: 'Esta acción se eliminó o no puedes usarla. Elige otra.',
-  cnNoActionsYet: 'No hay ninguna acción para elegir. Añade una en Ajustes › Conectar otros sistemas.',
+  cnNoActionsYet: 'No hay ninguna acción para elegir. Añade una en Espacio de trabajo › Conectar otros sistemas.',
   cnInput_contact_id: 'ID del chat',
   cnInput_contact_phone: 'número de teléfono',
   cnInput_contact_name: 'nombre del cliente',

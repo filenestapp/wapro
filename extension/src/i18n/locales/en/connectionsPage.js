@@ -107,7 +107,7 @@ export default {
   cnChooseAction: 'Choose an action',
   cnTeamActionName: '{name} (team)',
   cnActionMissing: 'This action was deleted, or you cannot use it. Choose another one.',
-  cnNoActionsYet: 'There is no action to choose. Add one under Settings › Connect other systems.',
+  cnNoActionsYet: 'There is no action to choose. Add one under Workspace › Connect other systems.',
   cnInput_contact_id: 'chat ID',
   cnInput_contact_phone: 'phone number',
   cnInput_contact_name: 'customer name',

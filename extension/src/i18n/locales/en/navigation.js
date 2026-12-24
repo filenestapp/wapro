@@ -26,6 +26,7 @@ export default {
   navLibrary: "Replies",
   navAutomation: "Automation",
   navReports: "Reports",
+  navWorkspace: "Workspace",
   navSettings: "Settings",
   tabPeople: "People",
   tabCalls: "Calls",
@@ -39,6 +40,5 @@ export default {
   tabForwarding: "Auto-forward",
   tabMetrics: "Message metrics",
   tabChatAnalysis: "Chat analysis",
-  tabGeneral: "General",
   tabPlugins: "Plugins",
 };

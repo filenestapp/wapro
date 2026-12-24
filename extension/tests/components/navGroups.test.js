@@ -9,7 +9,7 @@ const ALL_PAGES = [
 ]
 
 describe('panel navigation groups', () => {
-  it('has six places plus settings', () => {
+  it('has six places on every plan', () => {
     expect(NAV_GROUPS.map((g) => g.id)).toEqual(['today', 'contacts', 'bulk', 'library', 'automation', 'reports'])
   })
 
@@ -20,7 +20,9 @@ describe('panel navigation groups', () => {
 
   it('finds the group of a page', () => {
     expect(findGroupForPage('call-logs')?.id).toBe('contacts')
-    expect(findGroupForPage('credentials')?.id).toBe('settings')
+    expect(findGroupForPage('credentials')?.id).toBe('workspace')
+    expect(findGroupForPage('plugins')?.id).toBe('workspace')
+    expect(findGroupForPage('settings')?.pages).toHaveLength(1)
     expect(findGroupForPage('nope')).toBeNull()
   })
 

@@ -9,6 +9,7 @@ import {
   BookOpen,
   Zap,
   BarChart3,
+  Building2,
   Settings,
   X,
   PanelLeftClose,
@@ -41,6 +42,7 @@ import { postMessageToHost } from '../utils/desktopPanelBridge';
 import {
   NAV_GROUPS,
   SETTINGS_GROUP,
+  WORKSPACE_GROUP,
   findGroupForPage,
   isPageAllowed,
   pickGroupPage,
@@ -53,6 +55,7 @@ const GROUP_ICONS = {
   library: BookOpen,
   automation: Zap,
   reports: BarChart3,
+  workspace: Building2,
 };
 
 function todoBadgeText({ pendingCount, overdueCount }) {
@@ -167,6 +170,16 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   useEffect(() => {
     if (activeGroup) lastVisitedRef.current[activeGroup.id] = currentPage;
   }, [activeGroup, currentPage]);
+
+  const onBusiness = isAuthenticated && account.effectivePlan === 'business';
+  const menuGroups = onBusiness ? [...NAV_GROUPS, WORKSPACE_GROUP] : NAV_GROUPS;
+  // Workspace pages have no place in the menu of another plan. While the plan of a
+  // signed-in account is still unknown, an open page stays, with what was typed in it.
+  const leavesWorkspace = activeGroup === WORKSPACE_GROUP && !onBusiness
+    && !(isAuthenticated && !account.effectivePlan);
+  useEffect(() => {
+    if (leavesWorkspace) onPageChange('dashboard');
+  }, [leavesWorkspace, onPageChange]);
 
   const isCurrentAllowed = isPageAllowed(pagePermissions, currentPage);
   const todoText = todoBadgeText(badgeCounts);
@@ -299,7 +312,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <ul className="flex-1 space-y-0.5 px-2 py-3">{NAV_GROUPS.map(renderNavItem)}</ul>
+          <ul className="flex-1 space-y-0.5 px-2 py-3">{menuGroups.map(renderNavItem)}</ul>
 
           <div className="px-2 py-1.5 border-t border-gray-200 dark:border-gray-700 space-y-2">
             {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (

@@ -91,9 +91,14 @@ async function setup(snapshot, current = 'settings', permissions = snapshot?.pag
 
 const tab = name => fireEvent.click(screen.getByRole('tab', { name }));
 
+const upgrade = feature => act(async () => {
+  window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: { code: 'UPGRADE_REQUIRED', feature, pageOnly: true } }));
+});
+const place = name => screen.queryByRole('button', { name });
+
 it('shows only Business for integrations, including on an active Pro trial', async () => {
   await setup(trial);
-  tab('tabPlugins');
+  await upgrade('plugins');
   await waitFor(() => expect(screen.getByText('accessBusiness')).toBeTruthy());
   expect(screen.getByText('billingSelectBusiness')).toBeTruthy();
   expect(screen.queryByText('billingSelectPro')).toBeNull();
@@ -120,10 +125,10 @@ it.each([
   [null, false, 'billingAuthSignInTab', 'billing:open-auth'],
   [{ ...free, emailVerificationRequired: true }, true, 'accountEmailVerifyCta', 'billing:open-account-email'],
 ])('routes a blocked tab to the existing account action', async (snapshot, signedIn, action, type) => {
-  await setup(snapshot, 'settings', free.pages, signedIn);
+  await setup(snapshot, 'auto-reply', free.pages, signedIn);
   const listener = vi.fn();
   window.addEventListener(type, listener, { once: true });
-  tab('spConnections');
+  tab('tabFlows');
   fireEvent.click(within(screen.getByRole('dialog')).getByText(action));
   expect(listener).toHaveBeenCalledOnce();
   expect(billingService.listPlans).not.toHaveBeenCalled();
@@ -152,7 +157,7 @@ it('does not advertise a new trial or promise a tier for an expired automation s
 
 it('offers only Business for a paid Pro member without integrations', async () => {
   await setup(paid);
-  tab('spConnections');
+  await upgrade('credentials');
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText('accessBusiness')).toBeTruthy();
   expect(dialog.getByText('billingSelectBusiness')).toBeTruthy();
@@ -164,7 +169,7 @@ it('offers only Business for a paid Pro member without integrations', async () =
 it('distinguishes missing Business data from a restricted Business role', async () => {
   expect(accessReason('plugins', { ...business, pages: free.pages }, true, state, true)).toBe('retry');
   expect(accessReason('plugins_webhooks', business, true, state, true)).toBe('permissions');
-  const { update, change } = await setup(business, 'settings', { ...business.pages, plugins: false });
+  const { update, change } = await setup(business, 'credentials', { ...business.pages, plugins: false });
   tab('tabPlugins');
   expect(screen.getByText('accessPermissions')).toBeTruthy();
   expect(billingService.listPlans).not.toHaveBeenCalled();
@@ -173,10 +178,8 @@ it('distinguishes missing Business data from a restricted Business role', async 
   expect(change).toHaveBeenCalledWith('plugins');
 });
 
-it.each([
-  ['settings', 'navSettings', 'tabGeneral', 'credentials'],
-  ['contacts', 'navContacts', 'tabPeople', 'call-logs'],
-])('uses distinct group and page titles for %s', async (id, group, tabKey, sibling) => {
+it('uses distinct group and page titles for contacts', async () => {
+  const [id, group, tabKey, sibling] = ['contacts', 'navContacts', 'tabPeople', 'call-logs'];
   const denied = { ...free.pages, [id]: false, [sibling]: false };
   const { update } = await setup(free, id, denied);
   fireEvent.click(screen.getByRole('button', { name: group }));
@@ -194,4 +197,62 @@ it('announces only the outcome of a failed retry, not the entire lock section', 
   await act(async () => { fireEvent.click(screen.getByText('accessRefresh')); });
   expect(screen.getByRole('status').textContent).toBe('accessStillLocked');
   expect(screen.getByRole('status').querySelector('button')).toBeNull();
+});
+
+describe('the Workspace menu', () => {
+  it('holds connections and plugins on Business, after the other places', async () => {
+    const { change } = await setup(business);
+    expect(screen.queryByRole('tab')).toBeNull();
+    const items = within(screen.getByRole('list')).getAllByRole('button');
+    expect(items.at(-1)).toBe(place('navWorkspace'));
+    fireEvent.click(place('navWorkspace'));
+    expect(change).toHaveBeenCalledWith('credentials');
+  });
+
+  it('shows both tabs, and stays open for a role that allows neither', async () => {
+    const { change } = await setup(business, 'plugins', { ...business.pages, credentials: false, plugins: false });
+    expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(['spConnections', 'tabPlugins']);
+    expect(place('navWorkspace').getAttribute('aria-description')).toBe('accessPermissions');
+    expect(screen.queryByText('Protected action')).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['free', free, true],
+    ['trial', trial, true],
+    ['paid Pro', paid, true],
+    ['unverified Business', { ...business, emailVerificationRequired: true }, true],
+    ['signed-out', null, false],
+  ])('is not there for a %s account, and an open page goes to Today', async (_, snapshot, signedIn) => {
+    const { change } = await setup(snapshot, 'plugins', free.pages, signedIn);
+    expect(place('navWorkspace')).toBeNull();
+    expect(change.mock.calls).toEqual([['dashboard']]);
+  });
+
+  it('appears after an upgrade and goes away with the plan', async () => {
+    const { change } = await setup(paid, 'credentials', business.pages);
+    change.mockClear();
+    const plan = detail => act(async () => {
+      window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail }));
+    });
+    await plan(business);
+    expect(place('navWorkspace')).toBeTruthy();
+    expect(change).not.toHaveBeenCalled();
+    await plan(paid);
+    expect(place('navWorkspace')).toBeNull();
+    expect(change).toHaveBeenCalledWith('dashboard');
+  });
+
+  it('keeps an open page while the plan is unknown', async () => {
+    const { change } = await setup(business, 'credentials');
+    await act(async () => { window.dispatchEvent(new CustomEvent('billing:subscription-updated')); });
+    expect(screen.getByText('Protected action')).toBeTruthy();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('has a name in every panel language', () => {
+    expect(['en', 'zh', 'es', 'pt'].map(lang => translations[lang].navWorkspace))
+      .toEqual(['Workspace', '工作空间', 'Espacio de trabajo', 'Espaço de trabalho']);
+    expect(JSON.stringify(translations.zh)).not.toContain('工作区');
+  });
 });

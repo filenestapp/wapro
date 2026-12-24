@@ -33,23 +33,7 @@ const Row = ({ label, hint, hintTone, children, id }) => (
   </li>
 );
 
-const LinkRow = ({ label, hint, onClick }) => (
-  <li>
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-gray-50 dark:hover:bg-gray-700/40"
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm text-[#16132B] dark:text-gray-100">{label}</span>
-        {hint && <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{hint}</span>}
-      </span>
-      <ChevronRight className="h-4 w-4 flex-none text-gray-400" aria-hidden="true" />
-    </button>
-  </li>
-);
-
-const Settings = ({ onPageChange }) => {
+const Settings = () => {
   const { t } = useTranslation();
   const { theme, changeTheme } = useTheme();
   const { showToast } = useNotification();
@@ -176,8 +160,6 @@ const Settings = ({ onPageChange }) => {
             </button>
             {advancedOpen && (
               <ul className="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700/70 dark:border-gray-700/70">
-                <LinkRow label={t('spConnections')} hint={t('spConnectionsHint')} onClick={() => onPageChange?.('credentials')} />
-                <LinkRow label={t('spPlugins')} hint={t('spPluginsHint')} onClick={() => onPageChange?.('plugins')} />
                 {canUpdate && (
                   <li>
                     <button

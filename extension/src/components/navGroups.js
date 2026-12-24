@@ -1,5 +1,6 @@
-// Panel navigation: six places plus Settings. Each place holds one or more
-// existing pages, shown as tabs at the top when there is more than one.
+// Panel navigation: six places plus Settings, and on the Business plan also
+// Workspace. Each place holds one or more existing pages, shown as tabs at the
+// top when there is more than one.
 
 export const NAV_GROUPS = [
   {
@@ -54,17 +55,25 @@ export const NAV_GROUPS = [
   },
 ];
 
-export const SETTINGS_GROUP = {
-  id: 'settings',
-  labelKey: 'navSettings',
+// What a team shares. Only in the menu on the Business plan.
+export const WORKSPACE_GROUP = {
+  id: 'workspace',
+  labelKey: 'navWorkspace',
   pages: [
-    { id: 'settings', labelKey: 'tabGeneral' },
     { id: 'credentials', labelKey: 'spConnections' },
     { id: 'plugins', labelKey: 'tabPlugins' },
   ],
 };
 
-export const ALL_NAV_GROUPS = [...NAV_GROUPS, SETTINGS_GROUP];
+export const SETTINGS_GROUP = {
+  id: 'settings',
+  labelKey: 'navSettings',
+  pages: [
+    { id: 'settings', labelKey: 'navSettings' },
+  ],
+};
+
+export const ALL_NAV_GROUPS = [...NAV_GROUPS, WORKSPACE_GROUP, SETTINGS_GROUP];
 
 export function findGroupForPage(pageId) {
   return ALL_NAV_GROUPS.find((group) => group.pages.some((page) => page.id === pageId)) || null;
