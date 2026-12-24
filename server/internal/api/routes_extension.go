@@ -45,7 +45,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	aiPromptSyncHandler := extension.NewAIPromptSyncHandler(deps.CloudAIPrompts, deps.Translator)
 	aiAnalysisReportHandler := extension.NewAIAnalysisReportHandler(deps.CloudAIAnalysisReports, deps.Translator)
 	aiAnalysisReportSyncHandler := extension.NewAIAnalysisReportSyncHandler(deps.CloudAIAnalysisReports, deps.Translator)
-	uploadHandler := extension.NewUploadHandler(deps.S3StorageService, deps.FileUploadService, deps.Translator)
+	uploadHandler := extension.NewUploadHandler(deps.FileUploadService, deps.Translator)
 	callLogSyncHandler := extension.NewCallLogSyncHandler(deps.CloudCallLogs, deps.Translator)
 	callLogHandler := extension.NewCallLogHandler(deps.CloudCallLogs, deps.Translator)
 	mediaTagSyncHandler := extension.NewMediaTagSyncHandler(deps.CloudMediaTags, deps.Translator)
@@ -57,7 +57,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	publicConfigSyncHandler := extension.NewPublicConfigSyncHandler(deps.Database, deps.BillingService, deps.Translator)
 	promptExecutorHandler := extension.NewPromptExecutorHandler(deps.PromptExecutorService, deps.Translator)
 	desktopUpdateHandler := extension.NewDesktopUpdateHandler(deps.DesktopUpdateService)
-	billingHandler := extension.NewBillingHandler(deps.BillingService, deps.Translator)
+	billingHandler := extension.NewBillingHandler(deps.BillingService, deps.FileUploadService, deps.Translator)
 
 	// Public auth & billing routes
 	auth := api.Group("/auth")
@@ -302,11 +302,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 	// Upload routes (gated by cloud_media entitlement)
 	upload := secured.Group("/upload")
 	upload.Use(middleware.RequireFeature(deps.BillingService, "cloud_media"))
-	upload.POST("", uploadHandler.UploadFile)
-	upload.POST("/multiple", uploadHandler.UploadMultipleFiles)
-	upload.DELETE("", uploadHandler.DeleteFile)
-	upload.POST("/presigned-url", uploadHandler.GetPresignedURL)
-	upload.POST("/checksum", uploadHandler.GetFileByChecksum)
+	upload.POST("", middleware.ExtendDeadline(extension.UploadBudget), uploadHandler.UploadFile)
 
 	// Integration connections and actions (gated by plugins_webhooks)
 	extension.NewIntegrationHandler(deps.Integrations, deps.AuthService).Register(secured.Group("/integrations", pluginsGate))

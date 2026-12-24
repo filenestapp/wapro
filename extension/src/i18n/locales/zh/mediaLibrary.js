@@ -5,7 +5,7 @@ export default {
 
   // Media Management
   mediaChooseFiles: "选择文件",
-  mediaUploadHint: "可选择多个文件，每个文件不超过 50 MB。点击「添加」后上传。",
+  mediaUploadHint: "可选择多个文件，每个文件不超过 20 MB。点击「添加」后上传。",
   mediaRemoveSelected: "移除 {name}",
   mediaUploadSummary: "已添加 {added} 个，重复 {duplicates} 个，失败 {failed} 个。",
   mediaSessionChanged: "账号已切换，请关闭窗口后重新选择文件。",
@@ -101,6 +101,7 @@ export default {
 
   // Errors
   fileTooLarge: '文件过大（最大 {maxSize}）',
+  uploadNeedsCloudSync: '请先开启云端同步，再添加文件',
   invalidFileType: '无效的文件类型',
   failedToLoadMedia: '加载媒体文件失败',
   failedToDeleteMedia: '删除媒体文件失败',
@@ -145,8 +146,8 @@ export default {
 
   // Confirmation Dialogs
   confirmDelete: '确认删除',
-  deleteMediaConfirmMessage: '您确定要删除这个媒体文件吗？此操作无法撤销。',
-  deleteMediasConfirmMessage: '您确定要删除 {count} 个媒体文件吗？此操作无法撤销。',
+  deleteMediaConfirmMessage: '您确定要删除这个媒体文件吗？使用该文件的聊天、模板和群发活动将无法再从云端打开它。此操作无法撤销。',
+  deleteMediasConfirmMessage: '您确定要删除 {count} 个媒体文件吗？使用这些文件的聊天、模板和群发活动将无法再从云端打开它们。此操作无法撤销。',
   confirmText: '删除',
   cancelText: '取消',
 

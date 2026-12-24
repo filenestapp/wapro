@@ -119,7 +119,11 @@ export class HybridDataProvider implements DataProvider {
   ): Promise<void> {
     // The account can change during the check and the request.
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
-    if (!(await this.mayWrite(operationType, entityType, entityId))) return;
+    const mayWrite = await this.mayWrite(operationType, entityType, entityId);
+    // The file of a deleted entry would take storage for good, so the deletion waits until Cloud Sync is on again.
+    const waitsForSync = !mayWrite && operationType === 'delete' && entityType === 'media' &&
+      authService.isAuthenticated() && !(await isCloudSyncTurnedOn());
+    if (!mayWrite && !waitsForSync) return;
     const change = { ...owner, operationType, entityType, entityId };
     const wait = (lastError: string, refused = false, rest = payload) => {
       const queued = queuedOperation({ operationType, entityType, payload: rest });
@@ -136,6 +140,8 @@ export class HybridDataProvider implements DataProvider {
         refused
       }, rest);
     };
+
+    if (waitsForSync) return wait('Cloud Sync is turned off');
 
     // An older change of the same record must arrive first, or it would replace this one later.
     const behindOlder = await syncQueue.mustWait(change);
@@ -1149,6 +1155,7 @@ export class HybridDataProvider implements DataProvider {
         tags: result?.tags,
         description: result?.description,
         thumbnailUrl: result?.thumbnailUrl,
+        ...(payload?.url ? { url: result.url } : {}),
         usedCount: result?.usedCount,
         version: result?.version
       };

@@ -5,7 +5,7 @@ export default {
 
   // Media Management
   mediaChooseFiles: "Escolher arquivos",
-  mediaUploadHint: "Escolha um ou mais arquivos de até 50 MB cada. Clique em Adicionar para enviar.",
+  mediaUploadHint: "Escolha um ou mais arquivos de até 20 MB cada. Clique em Adicionar para enviar.",
   mediaRemoveSelected: "Remover {name}",
   mediaUploadSummary: "Adicionados {added}, já existentes {duplicates}, falhas {failed}.",
   mediaSessionChanged: "A conta mudou. Feche esta janela e selecione os arquivos novamente.",
@@ -101,6 +101,7 @@ export default {
 
   // Errors
   fileTooLarge: 'Arquivo muito grande (máx {maxSize})',
+  uploadNeedsCloudSync: 'Ative a sincronização na nuvem para adicionar arquivos',
   invalidFileType: 'Tipo de arquivo inválido',
   failedToLoadMedia: 'Falha ao carregar arquivos de mídia',
   failedToDeleteMedia: 'Falha ao excluir arquivo de mídia',
@@ -145,8 +146,8 @@ export default {
 
   // Confirmation Dialogs
   confirmDelete: 'Confirmar Exclusão',
-  deleteMediaConfirmMessage: 'Tem certeza de que deseja excluir este arquivo de mídia? Esta ação não pode ser desfeita.',
-  deleteMediasConfirmMessage: 'Tem certeza de que deseja excluir {count} arquivos de mídia? Esta ação não pode ser desfeita.',
+  deleteMediaConfirmMessage: 'Tem certeza de que deseja excluir este arquivo de mídia? Conversas, modelos e campanhas que o usam não poderão mais abri-lo pela nuvem. Esta ação não pode ser desfeita.',
+  deleteMediasConfirmMessage: 'Tem certeza de que deseja excluir {count} arquivos de mídia? Conversas, modelos e campanhas que os usam não poderão mais abri-los pela nuvem. Esta ação não pode ser desfeita.',
   confirmText: 'Excluir',
   cancelText: 'Cancelar',
 

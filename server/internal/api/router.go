@@ -10,6 +10,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"gorm.io/gorm"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/handlers/extension"
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/config"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -61,7 +62,6 @@ type Dependencies struct {
 	AIAnalysisService               services.AIAnalysisService
 	AIAssistantService              services.AIAssistantService
 	PromptExecutorService           services.PromptExecutorService
-	S3StorageService                *services.S3StorageService
 	DesktopUpdateService            *services.DesktopUpdateService
 	FileUploadService               services.FileUploadService
 	AdminAuthService                *services.AdminAuthService
@@ -132,7 +132,13 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		}
 	}
 
-	router.Use(middleware.MaxBodySize(maxBodyBytes))
+	router.Use(func(c *gin.Context) {
+		limit := maxBodyBytes
+		if c.Request.Method == http.MethodPost && c.Request.URL.Path == "/api/upload" {
+			limit = extension.MaxUploadBody
+		}
+		middleware.MaxBodySize(limit)(c)
+	})
 
 	corsConfig := cors.DefaultConfig()
 	corsConfig.AllowOriginFunc = func(origin string) bool {

@@ -5,7 +5,7 @@ export default {
 
   // Media Management
   mediaChooseFiles: "Choose files",
-  mediaUploadHint: "Choose one or more files up to 50 MB each. Select Add to upload.",
+  mediaUploadHint: "Choose one or more files up to 20 MB each. Select Add to upload.",
   mediaRemoveSelected: "Remove {name}",
   mediaUploadSummary: "Added {added}, already in library {duplicates}, failed {failed}.",
   mediaSessionChanged: "The account changed. Close this window and select the files again.",
@@ -101,6 +101,7 @@ export default {
 
   // Errors
   fileTooLarge: 'File too large (max {maxSize})',
+  uploadNeedsCloudSync: 'Turn on Cloud Sync to add files',
   invalidFileType: 'Invalid file type',
   failedToLoadMedia: 'Failed to load media files',
   failedToDeleteMedia: 'Failed to delete media file',
@@ -145,8 +146,8 @@ export default {
 
   // Confirmation Dialogs
   confirmDelete: 'Confirm Delete',
-  deleteMediaConfirmMessage: 'Are you sure you want to delete this media file? This action cannot be undone.',
-  deleteMediasConfirmMessage: 'Are you sure you want to delete {count} media files? This action cannot be undone.',
+  deleteMediaConfirmMessage: 'Are you sure you want to delete this media file? Chats, templates and campaigns that use it can no longer open it from the cloud. This action cannot be undone.',
+  deleteMediasConfirmMessage: 'Are you sure you want to delete {count} media files? Chats, templates and campaigns that use them can no longer open them from the cloud. This action cannot be undone.',
   confirmText: 'Delete',
   cancelText: 'Cancel',
 

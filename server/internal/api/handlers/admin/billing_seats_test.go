@@ -124,7 +124,7 @@ func TestChangeSeatsAnswers(t *testing.T) {
 		engine.Use(func(c *gin.Context) {
 			c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{TenantID: &tenantID})
 		})
-		engine.POST("/seats", NewAdminBillingHandler(nil, billing, nil).ChangeSeats)
+		engine.POST("/seats", NewAdminBillingHandler(nil, billing, nil, nil).ChangeSeats)
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest("POST", "/seats", strings.NewReader(test.body)))
 		if w.Code != test.status || !strings.Contains(w.Body.String(), test.contains) || strings.Contains(w.Body.String(), "private detail") {

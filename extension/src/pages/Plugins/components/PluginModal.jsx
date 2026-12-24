@@ -8,7 +8,8 @@ import Modal from '../../../components/ui/Modal';
 import IconPicker from '../../../components/IconPicker';
 import ActionSelect from '../../../components/integrations/ActionSelect';
 import PluginIcon from './PluginIcon';
-import { uploadMediaFiles } from '../../../services/mediaService';
+import { uploadAndStoreMedia } from '../../../services/mediaService';
+import { uploadRefusalText } from '../../../utils/uploadErrors';
 import { debugLogger } from '../../../utils/debug';
 
 const PluginModal = ({
@@ -75,12 +76,12 @@ const PluginModal = ({
 
         try {
           // Upload to server using real upload API
-          const uploadedMedia = await uploadMediaFiles({
+          const [{ file: uploadedMedia }] = await uploadAndStoreMedia([{
             data: base64,
             type: file.type,
             name: `plugin-icon-${Date.now()}.${file.type.split('/')[1]}`,
             size: file.size
-          });
+          }]);
 
           // Set the uploaded file URL as the icon
           setPlugin({ ...plugin, icon: uploadedMedia.url });
@@ -88,7 +89,7 @@ const PluginModal = ({
           showToast.success(t('success'), 'Icon uploaded successfully');
         } catch (uploadError) {
           debugLogger.error('[PluginModal] Failed to upload icon:', uploadError);
-          showToast.error(t('error'), 'Failed to upload icon. Please try again.');
+          showToast.error(t('error'), uploadRefusalText(t, uploadError?.code) || 'Failed to upload icon. Please try again.');
         } finally {
           setIsUploading(false);
         }

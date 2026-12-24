@@ -90,9 +90,10 @@ const PAYWALL_ERROR_CODES = new Set([
   'UPGRADE_REQUIRED',
   'SEAT_LIMIT_REACHED',
   'AI_QUOTA_EXCEEDED',
+  'STORAGE_LIMIT_REACHED',
 ]);
 
-export function isPaywallErrorCode(code: unknown): code is 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED' {
+export function isPaywallErrorCode(code: unknown): code is 'UPGRADE_REQUIRED' | 'SEAT_LIMIT_REACHED' | 'AI_QUOTA_EXCEEDED' | 'STORAGE_LIMIT_REACHED' {
   return typeof code === 'string' && PAYWALL_ERROR_CODES.has(code);
 }
 
@@ -183,6 +184,8 @@ const CODE_STATUS: Record<string, number> = {
   SEAT_LIMIT_REACHED: 402,
   [EMAIL_VERIFICATION_REQUIRED]: 403,
   AI_QUOTA_EXCEEDED: 429,
+  STORAGE_LIMIT_REACHED: 402,
+  FILE_TOO_LARGE: 413,
 };
 
 /** The error for an answer whose code is not 0, the same for every transport. */
@@ -190,7 +193,7 @@ function errorFromAnswer(answer: Partial<ServerErrorResponse>, httpStatus?: numb
   const { code, message, data } = answer;
   const isStatus = typeof code === 'number' && code >= 100 && code < 600;
   const status = httpStatus ?? (isStatus ? code : CODE_STATUS[String(code)] ?? 500);
-  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'retryAfterSeconds'] as const)
+  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds'] as const)
     .filter(key => answer[key] !== undefined).map(key => [key, answer[key]]));
   return new APIError(message || 'Request failed', status, code || status,
     { ...(typeof data === 'object' && data !== null ? data : { rawData: data }), ...extra }, false);

@@ -60,7 +60,7 @@ func TestRegistrationCollisionResponses(t *testing.T) {
 	h := extension.NewAuthHandler(auth, nil)
 	r := gin.New()
 	r.POST("/api/auth/register", h.Register)
-	r.POST("/admin/register", admin.NewAdminBillingHandler(auth, nil, nil).Register)
+	r.POST("/admin/register", admin.NewAdminBillingHandler(auth, nil, nil, nil).Register)
 	r.POST("/api/auth/google", h.GoogleSignIn)
 	r.POST("/api/auth/google/exchange", h.GoogleExchange)
 	r.POST("/api/auth/email/send-code", h.SendEmailCode)

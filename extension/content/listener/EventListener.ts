@@ -430,9 +430,14 @@ export class EventListener {
           response = await this.WAPro.downloadMediaFromCache(payload.messageId, payload.options || {});
           break;
 
-        // Uploads the file of a media message and returns the message with the link as its body.
+        // Uploads the file of a media message and returns the message with the link as its body. A file over
+        // maxBytes is not fetched: only the ID and the size are returned.
         case 'GET_MESSAGE_WITH_MEDIA': {
           const mediaMessage = await this.WAPro.getMessageById(payload.messageId, false);
+          if (mediaMessage && (mediaMessage.filesize ?? 0) > (payload.maxBytes ?? Infinity)) {
+            response = { id: mediaMessage.id, filesize: mediaMessage.filesize };
+            break;
+          }
           response = mediaMessage && await MessageService.getInstance().setWAPro(this.WAPro).parseMessage(mediaMessage, false, true, payload.session);
           break;
         }

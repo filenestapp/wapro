@@ -58,6 +58,9 @@ func applyMigration(t *testing.T, db *gorm.DB, name string) error {
 func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 	db := newSeatDatabase(t)
 	createBaselineTables(t, db, "cloud_call_logs", "cloud_ai_prompts", "cloud_ai_analysis_reports", "cloud_media", "cloud_media_tags", "cloud_campaigns")
+	if err := db.AutoMigrate(&models.FileUpload{}); err != nil { // a deleted media entry releases its file
+		t.Fatal(err)
+	}
 	home := models.Tenant{Code: "home", ExternalID: "home", IsActive: true}
 	next := models.Tenant{Code: "next", ExternalID: "next", IsActive: true}
 	createCredentialFixtures(t, db, &home, &next)
@@ -168,12 +171,17 @@ func TestSyncRecordsBelongToOneSeatMySQL(t *testing.T) {
 			push(&home, &second, upload{text: "second again", version: 4})
 			want(&home, &second, "second again", 1, 1)
 
-			// After a move the seat starts a new record in the new workspace. The old one stays.
+			// After a move the seat starts a new record in the new workspace. The old one stays,
+			// but the media library shows only the current workspace.
+			records := 2
+			if kind.name == "media" {
+				records = 1
+			}
 			moved := first
 			moved.TenantID = next.ID
 			push(&next, &moved, upload{text: "after the move", version: 2})
-			want(&home, &moved, "first", 1, 2)
-			want(&next, &moved, "after the move", 1, 2)
+			want(&home, &moved, "first", 1, records)
+			want(&next, &moved, "after the move", 1, records)
 		})
 	}
 

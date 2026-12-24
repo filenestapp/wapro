@@ -261,7 +261,7 @@ func (app *App) initialize() {
 	}
 
 	// File Upload Service (depends on S3 Storage)
-	fileUploadService := services.NewFileUploadService(fileUploadRepo, s3StorageService)
+	fileUploadService := services.NewFileUploadService(fileUploadRepo, s3StorageService, billingService)
 	desktopUpdateService := services.NewDesktopUpdateService(
 		s3StorageService,
 		app.cfg.DesktopUpdates.Prefix,
@@ -332,6 +332,7 @@ func (app *App) initialize() {
 	whatsAppMessageTaskService.Start(workerCtx)
 	go purgeExpiredEmailState(workerCtx, app.database)
 	go integrationService.PurgeRuns(workerCtx)
+	go fileUploadService.DeleteReleasedFiles(workerCtx)
 
 	router := api.NewRouter(api.Dependencies{
 		Config:                          app.cfg,
@@ -360,7 +361,6 @@ func (app *App) initialize() {
 		AIAnalysisService:               aiAnalysisService,
 		AIAssistantService:              aiAssistantService,
 		PromptExecutorService:           promptExecutorService,
-		S3StorageService:                s3StorageService, // S3 Storage Service
 		DesktopUpdateService:            desktopUpdateService,
 		FileUploadService:               fileUploadService, // File Upload Service
 		AdminAuthService:                adminAuthService,

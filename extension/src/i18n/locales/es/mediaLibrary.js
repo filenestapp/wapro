@@ -5,7 +5,7 @@ export default {
 
   // Media Management
   mediaChooseFiles: "Elegir archivos",
-  mediaUploadHint: "Elige uno o más archivos de hasta 50 MB cada uno. Pulsa Añadir para subirlos.",
+  mediaUploadHint: "Elige uno o más archivos de hasta 20 MB cada uno. Pulsa Añadir para subirlos.",
   mediaRemoveSelected: "Quitar {name}",
   mediaUploadSummary: "Se añadieron {added}, ya existían {duplicates} y fallaron {failed}.",
   mediaSessionChanged: "La cuenta cambió. Cierra esta ventana y vuelve a elegir los archivos.",
@@ -101,6 +101,7 @@ export default {
 
   // Errors
   fileTooLarge: 'Archivo demasiado grande (máx {maxSize})',
+  uploadNeedsCloudSync: 'Activa la sincronización en la nube para añadir archivos',
   invalidFileType: 'Tipo de archivo no válido',
   failedToLoadMedia: 'Error al cargar archivos multimedia',
   failedToDeleteMedia: 'Error al eliminar archivo multimedia',
@@ -145,8 +146,8 @@ export default {
 
   // Confirmation Dialogs
   confirmDelete: 'Confirmar Eliminación',
-  deleteMediaConfirmMessage: '¿Está seguro de que desea eliminar este archivo multimedia? Esta acción no se puede deshacer.',
-  deleteMediasConfirmMessage: '¿Está seguro de que desea eliminar {count} archivos multimedia? Esta acción no se puede deshacer.',
+  deleteMediaConfirmMessage: '¿Está seguro de que desea eliminar este archivo multimedia? Los chats, plantillas y campañas que lo usan ya no podrán abrirlo desde la nube. Esta acción no se puede deshacer.',
+  deleteMediasConfirmMessage: '¿Está seguro de que desea eliminar {count} archivos multimedia? Los chats, plantillas y campañas que los usan ya no podrán abrirlos desde la nube. Esta acción no se puede deshacer.',
   confirmText: 'Eliminar',
   cancelText: 'Cancelar',
 

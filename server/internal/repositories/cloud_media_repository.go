@@ -15,14 +15,17 @@ type CloudMediaRepository interface {
 	Create(ctx context.Context, media *models.CloudMedia) error
 	Update(ctx context.Context, media *models.CloudMedia) error
 
-	// User-based methods (no tenant dependency)
-	ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudMedia, error)
-	FindByUserIDAndMediaID(ctx context.Context, userID uint, mediaID string) (*models.CloudMedia, error)
+	// User-based methods
+	// The entries of a user stay in the workspace when the user moves to another one.
+	ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudMedia, error)
+	FindByUserIDAndMediaID(ctx context.Context, tenantID, userID uint, mediaID string) (*models.CloudMedia, error)
 
 	// Admin methods
 	ListWithPagination(ctx context.Context, page, limit int, search, tenantID, mediaType string) ([]models.CloudMedia, int64, error)
 	FindByID(ctx context.Context, id uint) (*models.CloudMedia, error)
-	Delete(ctx context.Context, id uint) error
+	// Delete also deletes other entries of the user for the same file, which devices that sync at the same time can
+	// create, because the apps list the file once. It releases the file of the entry, see FileUploadRepository.ClaimReleased.
+	Delete(ctx context.Context, media *models.CloudMedia) error
 	GetMediaStats(ctx context.Context, tenantID string) (map[string]interface{}, error)
 	FindByChecksum(ctx context.Context, userID uint, checksum string) (*models.CloudMedia, error)
 	FindByChatID(ctx context.Context, chatID string) ([]models.CloudMedia, error)
@@ -57,9 +60,9 @@ func (r *cloudMediaRepository) Update(ctx context.Context, media *models.CloudMe
 	return r.db.WithContext(ctx).Save(media).Error
 }
 
-func (r *cloudMediaRepository) ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudMedia, error) {
+func (r *cloudMediaRepository) ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudMedia, error) {
 	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND data_updated_at > ? AND is_deleted = ?", userID, since, false).
+		Where("tenant_id = ? AND user_id = ? AND data_updated_at > ? AND is_deleted = ?", tenantID, userID, since, false).
 		Order("data_updated_at ASC")
 
 	var media []models.CloudMedia
@@ -69,10 +72,10 @@ func (r *cloudMediaRepository) ListSinceByUserID(ctx context.Context, userID uin
 	return media, nil
 }
 
-func (r *cloudMediaRepository) FindByUserIDAndMediaID(ctx context.Context, userID uint, mediaID string) (*models.CloudMedia, error) {
+func (r *cloudMediaRepository) FindByUserIDAndMediaID(ctx context.Context, tenantID, userID uint, mediaID string) (*models.CloudMedia, error) {
 	var media models.CloudMedia
 	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND media_id = ? AND is_deleted = ?", userID, mediaID, false).
+		Where("tenant_id = ? AND user_id = ? AND media_id = ? AND is_deleted = ?", tenantID, userID, mediaID, false).
 		First(&media).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -132,11 +135,20 @@ func (r *cloudMediaRepository) FindByID(ctx context.Context, id uint) (*models.C
 	return &media, nil
 }
 
-func (r *cloudMediaRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).
-		Model(&models.CloudMedia{}).
-		Where("id = ?", id).
-		Update("is_deleted", true).Error
+func (r *cloudMediaRepository) Delete(ctx context.Context, media *models.CloudMedia) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTenantFiles(tx, media.TenantID); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.CloudMedia{}).Where("id = ? OR (tenant_id = ? AND user_id = ? AND url = ? AND url <> '')", media.ID, media.TenantID, media.UserID, media.Url).
+			Where("is_deleted = ?", false).Update("is_deleted", true).Error; err != nil {
+			return err
+		}
+		// Nothing to release if the file was not uploaded by this workspace.
+		return tx.Model(&models.FileUpload{}).
+			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url).
+			Update("released_at", time.Now()).Error
+	})
 }
 
 func (r *cloudMediaRepository) GetMediaStats(ctx context.Context, tenantID string) (map[string]interface{}, error) {

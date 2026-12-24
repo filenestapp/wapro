@@ -15,13 +15,15 @@ import (
 
 type BillingHandler struct {
 	billing    services.BillingService
+	files      services.FileUploadService
 	translator *i18n.Manager
 	AbstractHandler
 }
 
-func NewBillingHandler(billing services.BillingService, translator *i18n.Manager) *BillingHandler {
+func NewBillingHandler(billing services.BillingService, files services.FileUploadService, translator *i18n.Manager) *BillingHandler {
 	return &BillingHandler{
 		billing:         billing,
+		files:           files,
 		translator:      translator,
 		AbstractHandler: *NewAbstractHandler(translator),
 	}
@@ -50,6 +52,9 @@ func (h *BillingHandler) GetSubscription(c *gin.Context) {
 		return
 	}
 	snapshot, err := h.billing.GetUserSubscriptionSnapshot(c.Request.Context(), user)
+	if err == nil {
+		snapshot, err = services.WithStorageUsed(c.Request.Context(), snapshot, h.files)
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

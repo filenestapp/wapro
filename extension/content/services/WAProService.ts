@@ -1715,7 +1715,7 @@ export class WAProService extends Singleton<WAProService> {
         mediaKey: message.mediaKey,
         mimetype: message.mimetype,
         filename: message.filename,
-        filesize: message.filesize || 0,
+        filesize: message.size || message.filesize || 0,
 
         // Location
         lat: message.lat,

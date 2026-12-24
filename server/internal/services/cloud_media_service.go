@@ -86,7 +86,7 @@ type CloudMediaSyncResult struct {
 
 func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaItems []CloudMediaDTO) ([]CloudMediaDTO, error) {
 	// Fetch changes from server
-	serverMedia, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
+	serverMedia, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +158,11 @@ func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaIt
 		} else {
 			// Media exists on server, check versions for conflict resolution
 			if incomingMedia.UpdatedAt.After(serverMediaItem.DataUpdatedAt) {
+				if incomingMedia.IsDeleted {
+					if err := s.repo.Delete(ctx, serverMediaItem); err != nil {
+						return nil, err
+					}
+				}
 				// Extension has newer version, update server
 				serverMediaItem.Name = incomingMedia.Name
 				serverMediaItem.OriginalName = incomingMedia.OriginalName
@@ -210,7 +215,7 @@ func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaIt
 	}
 
 	// Fetch all current server media to return
-	allServerMedia, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
+	allServerMedia, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +281,7 @@ func (s *cloudMediaService) Sync(ctx context.Context, user *models.User, mediaIt
 }
 
 func (s *cloudMediaService) ListByUser(ctx context.Context, user *models.User) ([]CloudMediaDTO, error) {
-	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.ID, time.Time{})
+	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +344,7 @@ func (s *cloudMediaService) CreateByUser(ctx context.Context, user *models.User,
 }
 
 func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User, media CloudMediaDTO) error {
-	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.ID, media.ID)
+	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.TenantID, user.ID, media.ID)
 	if err != nil {
 		return err
 	}
@@ -416,7 +421,7 @@ func (s *cloudMediaService) UpdateByUser(ctx context.Context, user *models.User,
 }
 
 func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User, mediaID string) error {
-	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.ID, mediaID)
+	existingMedia, err := s.repo.FindByUserIDAndMediaID(ctx, user.TenantID, user.ID, mediaID)
 	if err != nil {
 		return err
 	}
@@ -424,7 +429,7 @@ func (s *cloudMediaService) DeleteByUser(ctx context.Context, user *models.User,
 		return errors.New("media not found")
 	}
 
-	return s.repo.Delete(ctx, existingMedia.ID)
+	return s.repo.Delete(ctx, existingMedia)
 }
 
 func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, user *models.User, upserts []CloudMediaUpsert) (*CloudMediaSyncResult, error) {
@@ -494,6 +499,12 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 			}
 			result.Created++
 		} else {
+			if upsert.Deleted {
+				if err := s.repo.Delete(ctx, existingMedia); err != nil {
+					result.Errors++
+					continue
+				}
+			}
 			// Update existing media
 			existingMedia.Name = upsert.Name
 			existingMedia.OriginalName = upsert.OriginalName
@@ -550,7 +561,7 @@ func (s *cloudMediaService) Push(ctx context.Context, tenant *models.Tenant, use
 }
 
 func (s *cloudMediaService) ListMediaByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]CloudMediaDTO, error) {
-	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.ID, since)
+	mediaItems, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, since)
 	if err != nil {
 		return nil, err
 	}

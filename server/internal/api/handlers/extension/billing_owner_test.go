@@ -27,7 +27,7 @@ func (paymentPages) CreatePortalSession(context.Context, uint, string) (string, 
 }
 
 func TestOnlyTheOwnerOpensPaymentPages(t *testing.T) {
-	h := NewBillingHandler(paymentPages{}, i18n.NewManager("en"))
+	h := NewBillingHandler(paymentPages{}, nil, i18n.NewManager("en"))
 	for role, status := range map[string]int{"owner": http.StatusOK, "owner without email": http.StatusForbidden, "user": http.StatusForbidden, "admin": http.StatusForbidden, "": http.StatusForbidden} {
 		email := "a@example.test"
 		userRole, noEmail := strings.CutSuffix(role, " without email")

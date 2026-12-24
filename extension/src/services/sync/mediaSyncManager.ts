@@ -242,15 +242,11 @@ class MediaSyncManager {
       );
 
       const synced = response.data?.synced ?? [];
-      for (const item of synced) {
-        await this.applyRemoteMedia(item, deletedHere);
-      }
+      await this.applyRemoteMediaList(synced, deletedHere);
       const conflicts = response.data?.conflicts ?? [];
       if (conflicts.length > 0) {
         debugLogger.warn('Media sync conflicts detected:', conflicts.length);
-        for (const item of conflicts) {
-          await this.applyRemoteMedia(item, deletedHere);
-        }
+        await this.applyRemoteMediaList(conflicts, deletedHere);
       }
     } catch (error) {
       debugLogger.warn('Failed to push media changes:', error);
@@ -262,14 +258,30 @@ class MediaSyncManager {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
       const deletedHere = watchDeletions('media');
-      const response = await apiClient.request<{ tags: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
-      const items = response.data?.tags ?? [];
-      for (const item of items) {
-        await this.applyRemoteMedia(item, deletedHere);
-      }
+      const response = await apiClient.request<{ media: SyncMediaItem[] }>(`/user/sync/media${sinceParam}`, { suppressErrorToast: true });
+      const items = response.data?.media ?? [];
+      await this.applyRemoteMediaList(items, deletedHere);
     } catch (error) {
       debugLogger.warn('Failed to pull media changes:', error);
       throw error;
+    }
+  }
+
+  /**
+   * Two devices that upload the same file at the same time both create an entry for it. The file is listed once here,
+   * and the server deletes both entries together.
+   */
+  private async applyRemoteMediaList(items: SyncMediaItem[], deletedHere: DeletedHere) {
+    const localUrls = new Map((await db.media.toArray()).map(({ id, url }) => [url, id]));
+    const deletedUrls = new Set<string>();
+    for (const item of items) {
+      if (item.url && await deletedHere(item.id)) deletedUrls.add(item.url);
+    }
+    for (const item of items) {
+      const listedAs = item.url ? localUrls.get(item.url) : undefined;
+      if (item.url && !(await db.media.get(item.id)) && (listedAs || deletedUrls.has(item.url))) continue;
+      await this.applyRemoteMedia(item, deletedHere);
+      if (item.url && !item.deleted) localUrls.set(item.url, item.id);
     }
   }
 

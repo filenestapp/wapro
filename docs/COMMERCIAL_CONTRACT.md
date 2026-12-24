@@ -50,6 +50,8 @@ Standard success responses wrap data as:
 | `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat, or anyone binds the number of another account that has its own email (§4.1 item 4) | Ask the person to sign in with the account of this number or to open WhatsApp with their own number |
 | `409` | `SEAT_CHANGE_SCHEDULED` | A change of the subscription already waits for the end of the billing period (§4.2 item 3, §5 item 5) | Say so and offer the Stripe billing portal, where the customer can remove it |
 | `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
+| `402` | `STORAGE_LIMIT_REACHED` | An uploaded file does not fit into the cloud storage of the workspace (§4.5) | Stop uploading files, keep syncing text, tell the user once and offer the upgrade |
+| `413` | `FILE_TOO_LARGE` | An uploaded file has more than 20 MB (§4.5) | Do not try the file again |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
 Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED`, `INTEGRATION_UNAVAILABLE` and `INTEGRATION_STOPPING`.
@@ -86,6 +88,25 @@ Clients handle `402 SEAT_LIMIT_REACHED` by its status and code. The message iden
 ```
 
 A refused request changes nothing. The administrator of the workspace manages its capacity.
+
+Payload returned on `402 STORAGE_LIMIT_REACHED`:
+```json
+{
+  "code": "STORAGE_LIMIT_REACHED",
+  "usedBytes": 2147000000,
+  "limitBytes": 2147483648,
+  "message": "The cloud storage of your plan has no room for this file."
+}
+```
+
+Payload returned on `413 FILE_TOO_LARGE`:
+```json
+{
+  "code": "FILE_TOO_LARGE",
+  "limitBytes": 20971520,
+  "message": "A file can have at most 20 MB."
+}
+```
 
 Payload returned on `429 AI_QUOTA_EXCEEDED`:
 ```json
@@ -302,6 +323,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
        "aiCreditsUsed": 12,
        "aiCreditsRemaining": 1988,
        "storageLimitMb": 2048,
+       "storageUsedBytes": 734003200,
        "periodKey": "2026-12",
        "trialEndsAt": "2026-12-30T00:00:00Z",
        "currentPeriodEnd": null,
@@ -319,6 +341,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
    - When more seats are in use than the plan includes, the owner's account keeps the plan first, then the other seats in the order they joined. The remaining seats can sign in, keep their data and have the functions of the Free plan, including AI from the shared credits. Their snapshot has `"seatOverLimit": true`, `effectivePlanCode` `free` and no `entitlementToken`, and routes of the paid plan answer them `402 UPGRADE_REQUIRED`. The field is left out for everyone else, and for every seat while the effective plan of the workspace is Free.
    - `hasStripeSubscription` is `false` when Stripe has no running subscription, for example after a checkout that was not paid.
    - `hasOpenInvoice` is `true` while the newest Stripe invoice waits for its payment.
+   - `storageUsedBytes` is what the files of the whole workspace take (§4.5). It is only part of this answer and of `GET /admin/billing/subscription`. The snapshots in sign-in and registration answers do not have it. It can be larger than the limit after a change to a smaller plan.
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
@@ -568,6 +591,23 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 
 `type` is `auth_failed` (401, 403), `not_found` (404), `rate_limited` (429), `rejected` (other 4xx), `upstream_error` (5xx), `unreachable`, `timeout`, `blocked_address`, `redirect_refused`, `invalid_answer` or `sign_in_missing` (nothing was sent, because the sign-in data has to be entered again). `upstreamStatus` is `null` without an answer. The external system's own text is never returned, so it cannot reach a customer. `retryable` says whether another try can help without the risk of writing twice: `true` for `rate_limited`, and for `upstream_error`, `unreachable` and `timeout` of a `GET`, otherwise `false`. `data` is `null` in the other errors of the table. A Flow stops at a failed action and sends nothing from it.
 
+### 4.5 File Upload (`POST /api/upload`)
+
+Owner-approved for #282. Extension JWT, HTTP only, needs the `cloud_media` feature.
+
+- Request: `multipart/form-data` with `file` and an optional `folder`. The server works out the SHA-256 checksum itself.
+- Response `data`: the stored file with `fileKey`, `fileName`, `fileUrl`, `fileSize`, `checksum` and `contentType`.
+- **Size:** a file has at most 20 MB (20,971,520 bytes), otherwise `413 FILE_TOO_LARGE`.
+- **Storage:** all members of a workspace share the cloud storage of its plan (§2). It does not grow with the seats. A file that does not fit is refused with `402 STORAGE_LIMIT_REACHED`. The room is reserved before the file is stored, so uploads at the same time cannot exceed the limit together.
+- **Same content:** a file that the workspace already has is not stored or counted again, and is accepted while the storage is full. Workspaces do not share files.
+- **Deleting:** when the last entry of a file in the media library of the workspace is deleted, its storage is free at once. The server deletes the file itself about one hour later, because another member may have uploaded the same content and not saved the entry yet. It is kept if the same content is uploaded again or another entry uses it by then. If the file storage cannot delete it, the server keeps trying. Afterwards the link does not work any more, also in chats, templates and campaigns.
+- **Files without an entry:** a file stays and counts as long as nobody deletes it, because a message, template, Flow or plugin may use its link. If an app has not saved the entry in the media library 7 days after the last upload, the server adds it for the user who uploaded the file, or for the workspace owner if that user is no longer in the workspace. It can be deleted there like any other file.
+- **Cloud Sync turned off:** the extension uploads no files then. Bulk messages are sent with the files on the device. The deletion of an entry on the device in this time reaches the server when Cloud Sync is on again. Until then its file still counts.
+- **Plan changes:** no file is deleted when a plan ends or gets smaller. Above the limit only new files are refused.
+- This is the only upload route.
+
+Clients check the size before they fetch or send a file. They ask the server with an upload whether it still has a file, even if their local library lists it. They keep syncing text while the storage is full, and upload the waiting files once there is room.
+
 ---
 
 ## 5. Admin Portal API Contract (`/admin/*`)
@@ -595,7 +635,7 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
      }
      ```
 2. **`GET /admin/billing/subscription`** (Bearer Admin Token)
-   - Response `data`: `SubscriptionSnapshot` (tenant-scoped; super admins may pass `?tenantId=<id>`).
+   - Response `data`: `SubscriptionSnapshot` (tenant-scoped; super admins may pass `?tenantId=<id>`), with `storageUsedBytes` (§4.2).
 3. **`POST /admin/billing/checkout-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "..." }`
