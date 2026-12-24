@@ -797,6 +797,11 @@ var noPasswordHash = sync.OnceValue(func() []byte {
 	return hash
 })
 
+// compareNoPassword checks a password that no account has.
+func compareNoPassword(password string) {
+	_ = bcrypt.CompareHashAndPassword(noPasswordHash(), []byte(password))
+}
+
 // LoginWithEmail authenticates a workspace user via email & password.
 func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string) (*SelfServeAuthResult, error) {
 	normalized := strings.ToLower(strings.TrimSpace(email))
@@ -805,7 +810,7 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 	}
 	user, err := s.userRepo.FindForLogin(ctx, normalized)
 	if err != nil || user == nil || user.Password == "" {
-		_ = bcrypt.CompareHashAndPassword(noPasswordHash(), []byte(password))
+		compareNoPassword(password)
 		return nil, ErrInvalidCredentials
 	}
 	if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) != nil {

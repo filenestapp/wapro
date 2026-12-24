@@ -140,16 +140,25 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 	if tenantCode != "" {
 		loginTenant, err = s.resolveActiveTenantByCode(ctx, tenantCode)
 		if err != nil {
+			compareNoPassword(req.Password)
 			return nil, ErrInvalidCredentials
 		}
 	}
 
 	user, err = s.userRepo.FindForLogin(ctx, req.Username)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		compareNoPassword(req.Password)
 		return nil, ErrInvalidCredentials
 	}
 	if err != nil {
 		return nil, err
+	}
+	if user.PasswordHash == "" {
+		compareNoPassword(req.Password)
+		return nil, ErrInvalidCredentials
+	}
+	if !user.CheckPassword(req.Password) {
+		return nil, ErrInvalidCredentials
 	}
 
 	// Check if user is active
@@ -166,11 +175,6 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 		if loginTenant != nil && *user.TenantID != loginTenant.ID {
 			return nil, ErrInvalidCredentials
 		}
-	}
-
-	// Verify password
-	if !user.CheckPassword(req.Password) {
-		return nil, ErrInvalidCredentials
 	}
 
 	// Generate session token
