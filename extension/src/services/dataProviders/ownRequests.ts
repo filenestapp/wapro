@@ -1,16 +1,14 @@
-import { getCurrentDatabase } from '../../utils/database';
 import { APIError } from '../apiClient';
-import { currentAccount } from '../currentAccount';
+import { watchAccount } from '../currentAccount';
 
 /**
  * Call it before the first request or read of a change, and call the result before every write that follows. The
  * workspace can change in between, also with the same database, and the rest would be written to the other one.
  */
 export function sameAccount(): () => void {
-  const account = currentAccount();
-  const database = getCurrentDatabase();
+  const isSame = watchAccount();
   return () => {
-    if (currentAccount() !== account || getCurrentDatabase() !== database) throw new Error('The account changed');
+    if (!isSame()) throw new Error('The account changed');
   };
 }
 

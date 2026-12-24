@@ -19,6 +19,8 @@ import { syncUserSettings } from '../../src/services/sync/settingsSyncManager'
 import { timeBasedReplySyncManager } from '../../src/services/sync/timeBasedReplySyncManager'
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
 
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }))
+
 /** What the cloud holds, and the writes that it accepted. */
 let rows: Map<string, any>
 let written: Array<{ request: string; body: any }>

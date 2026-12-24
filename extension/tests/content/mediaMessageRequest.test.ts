@@ -1,7 +1,49 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventListener } from '../../content/listener/EventListener';
+import { ApiProxyService } from '../../content/services/ApiProxyService';
 import { MediaCacheService } from '../../content/services/mediaCacheService';
 import { MessageService } from '../../content/services/message/MessageService';
+
+describe('a new message', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const handle = async (blocked?: boolean, saved?: boolean | Error) => {
+    const download = vi.spyOn(MediaCacheService.getInstance(), 'downloadMedia').mockResolvedValue({ url: 'https://files/1' } as any);
+    const askPanel = vi.spyOn(ApiProxyService.getInstance(), 'sendToIframe').mockImplementation(async () => {
+      if (saved instanceof Error) throw saved;
+      return { payload: { contactInfo: { isContactBlocked: saved } } } as any;
+    });
+    const service = MessageService.getInstance();
+    const sendToIframe = vi.fn();
+    const mainUI = (service as any).mainUI;
+    (service as any).mainUI = { sendToIframe, currentUser: { id: 'me@c.us' }, getAutoReplyEnabled: () => false };
+    const message = { id: '1', type: 'image', isMedia: true, body: 'thumbnail', caption: 'hi', from: 'a@c.us', chatId: 'a@c.us' };
+    await service.handleNewMessage({ type: 'NEW_MESSAGE_EVENT', payload: { message, blocked } } as any);
+    (service as any).mainUI = mainUI;
+    const { payload } = sendToIframe.mock.calls[0][0];
+    return { blocked: payload.blocked, body: payload.message.body, uploads: download.mock.calls.length, panelRequests: askPanel.mock.calls.length };
+  };
+
+  it('goes to the panel with its uploaded file, then to the flows and replies', async () => {
+    expect(await handle(false)).toEqual({ blocked: false, body: 'https://files/1', uploads: 1, panelRequests: 1 });
+  });
+
+  it('of a blocked contact goes to the panel only, without an upload of its file', async () => {
+    expect(await handle(true)).toEqual({ blocked: true, body: 'hi', uploads: 0, panelRequests: 0 });
+  });
+
+  it('is treated as the panel has saved while WhatsApp does not say whether the contact is blocked', async () => {
+    expect(await handle(undefined, true)).toEqual({ blocked: true, body: 'hi', uploads: 0, panelRequests: 1 });
+    vi.restoreAllMocks();
+    expect(await handle(undefined, false)).toEqual({ blocked: false, body: 'https://files/1', uploads: 1, panelRequests: 2 });
+  });
+
+  it('has no upload of its file while nobody knows whether the contact is blocked', async () => {
+    expect(await handle()).toMatchObject({ blocked: undefined, body: 'hi', uploads: 0 });
+    vi.restoreAllMocks();
+    expect(await handle(undefined, new Error('Iframe not available'))).toMatchObject({ blocked: undefined, body: 'hi', uploads: 0 });
+  });
+});
 
 describe('GET_MESSAGE_WITH_MEDIA', () => {
   afterEach(() => {

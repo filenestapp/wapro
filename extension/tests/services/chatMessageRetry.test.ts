@@ -7,6 +7,7 @@ vi.mock('../../src/services/apiClient', async importOriginal => {
   actual.apiClient.request = mocks.apiRequest;
   return actual;
 });
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }));
 vi.mock('../../src/services/whatsapp', () => ({ default: {}, whatsappService: { request: mocks.waRequest } }));
 vi.mock('../../src/services/syncTimeManager', async importOriginal => ({
   ...await importOriginal<object>(),

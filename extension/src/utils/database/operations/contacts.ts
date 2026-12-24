@@ -126,14 +126,28 @@ export const createContactOps = ({ db, log }: Deps) => ({
     }
   },
 
-  /** Saves the preview of a message that has just arrived, unless the saved one is newer. */
-  async saveContactPreview(id: string, preview: { id: string; t: number; body: string; type: string }): Promise<void> {
+  /** Saves the preview of a message that has just arrived, unless the saved one is newer, and whether the contact is blocked, if known. */
+  async saveContactPreview(id: string, preview: { id: string; t: number; body: string; type: string }, isBlocked?: boolean): Promise<void> {
     await db.contacts.where('id').equals(id).modify(({ contactInfo }) => {
       contactInfo.hasChat = true;
+      if (isBlocked !== undefined) contactInfo.isContactBlocked = isBlocked;
       const known = contactInfo.preview;
       if (preview.t >= (known?.t || known?.timestamp || 0)) contactInfo.preview = preview;
     });
     invalidateContactCache();
+  },
+
+  async hasBlockedContacts(): Promise<boolean> {
+    return !!(await db.contacts.filter(({ contactInfo }) => !!contactInfo?.isContactBlocked).first());
+  },
+
+  /** Saves which contacts are blocked. A change also goes to the cloud with the next contact sync. */
+  async saveBlockedContacts(ids: string[]): Promise<void> {
+    const blocked = new Set(ids);
+    const changed = await db.contacts
+      .filter(({ id, contactInfo }) => !!contactInfo && !!contactInfo.isContactBlocked !== blocked.has(id))
+      .modify(({ id, contactInfo }) => { contactInfo.isContactBlocked = blocked.has(id); });
+    if (changed > 0) invalidateContactCache();
   },
 
   async upsertContactById(contactData: Omit<DbContact, 'createdAt' | 'updatedAt'>): Promise<string> {
@@ -322,11 +336,11 @@ export const createContactOps = ({ db, log }: Deps) => ({
 
       onProgress?.({ current: 0, total: whatsappContacts.length, phase: 'Loading existing contacts' });
 
-      const existingContactsMap = new Map<string, DbContact['customData']>();
+      const existingContactsMap = new Map<string, DbContact>();
       const existingContacts = await db.contacts.toArray();
 
       for (const contact of existingContacts) {
-        existingContactsMap.set(contact.id, contact.customData);
+        existingContactsMap.set(contact.id, contact);
       }
 
       onProgress?.({ current: 0, total: whatsappContacts.length, phase: 'Processing contacts' });
@@ -345,14 +359,16 @@ export const createContactOps = ({ db, log }: Deps) => ({
         for (const waContact of batch) {
           try {
             const id = waContact.id;
-            const existingCustomData = existingContactsMap.get(id);
+            const existingContact = existingContactsMap.get(id);
 
             // Remove profile picture if skipProfilePicture is true
             const contactInfo = options?.skipProfilePicture && waContact.profilePicThumb
               ? { ...waContact, profilePicThumb: undefined }
-              : waContact;
+              : { ...waContact };
+            // WhatsApp may not say yet whether the contact is blocked.
+            contactInfo.isContactBlocked ??= existingContact?.contactInfo?.isContactBlocked;
 
-            if (existingCustomData) {
+            if (existingContact?.customData) {
               contactsToUpdate.push({
                 id,
                 contactInfo: contactInfo,

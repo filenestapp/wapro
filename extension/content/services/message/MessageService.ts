@@ -61,6 +61,8 @@ function matchesDraft(editor: HTMLElement, reply: string): boolean {
   return normalize(copy.textContent ?? '') === expected;
 }
 
+const PANEL_ANSWER_WAIT_MS = 3_000;
+
 export class MessageService extends Singleton<MessageService> {
   private readonly pendingDrafts = new Set<string>();
   private mainUI: MainUI;
@@ -77,13 +79,46 @@ export class MessageService extends Singleton<MessageService> {
     this.WAPro = WAPro;
     return this;
   }
+  /** Whether the panel has saved a contact as blocked. Answers while WhatsApp itself does not say yet. */
+  private async isBlockedInPanel(chatId?: string): Promise<boolean | undefined> {
+    if (!chatId) return undefined;
+    let timer: number | undefined;
+    try {
+      const answer = await Promise.race([
+        ApiProxyService.getInstance().sendToIframe({
+          type: 'GET_CONTACT_DATA_REQUEST',
+          payload: { contactId: chatId.replace(/:\d+@/, '@'), startup: true },
+        }),
+        new Promise<null>(resolve => { timer = window.setTimeout(resolve, PANEL_ANSWER_WAIT_MS, null); }),
+      ]);
+      return answer?.payload?.contactInfo?.isContactBlocked;
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   public async handleNewMessage(message: PostMessage): Promise<void> {
     try {
       debugLogger.log('[handleNewMessage] Processing NEW_MESSAGE_EVENT', message);
 
-      const incomingMessage = await this.parseMessage(message.payload.message as ChatMessage);
+      const payload = message.payload as { message: ChatMessage; blocked?: boolean };
+      const newMessage = payload.message;
+      payload.blocked ??= await this.isBlockedInPanel(newMessage.chatId);
+      const { blocked } = payload;
+      // Files of blocked contacts are not uploaded. If nobody knows whether the contact is blocked, the chat sync
+      // uploads the file later. Without the file the body is only a thumbnail.
+      const mayUpload = blocked === false;
+      if (!mayUpload && newMessage.isMedia) newMessage.body = newMessage.caption || '';
+      const incomingMessage = await this.parseMessage(newMessage, true, mayUpload);
 
       this.mainUI.sendToIframe(message);
+
+      if (blocked) {
+        debugLogger.log('[handleNewMessage] The contact is blocked: no flow and no reply');
+        return;
+      }
 
       //0@c.us
       // Only process personal messages (not from groups)

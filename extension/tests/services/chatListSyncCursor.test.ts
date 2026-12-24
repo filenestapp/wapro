@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   tenant: 1,
   contacts: [] as any[],
   setSetting: vi.fn(),
+  refreshBlocked: vi.fn(),
+  syncContacts: vi.fn(),
 }));
 
 vi.mock('../../src/services/apiClient', async importOriginal => ({
@@ -34,6 +36,8 @@ vi.mock('../../src/services/dataProvider', () => {
   };
   return { hybridDataProvider: { contacts }, getDataProvider: () => ({ contacts }) };
 });
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: mocks.refreshBlocked }));
+vi.mock('../../src/services/sync/contactSyncManager', () => ({ contactSyncManager: { syncAll: mocks.syncContacts } }));
 vi.mock('../../src/services/messageStatsService', () => ({ default: { processContactMessages: vi.fn() } }));
 vi.mock('../../src/utils/database', async () => {
   const { createDatabase } = await vi.importActual<typeof import('../../src/utils/database/schema')>('../../src/utils/database/schema');
@@ -106,6 +110,7 @@ beforeEach(async () => {
   vi.useRealTimers();
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
   uploaded = [];
+  mocks.refreshBlocked.mockReset().mockResolvedValue(true);
   mocks.apiRequest.mockImplementation(storeAll);
   mocks.waRequest.mockImplementation(async (_type: string, { chatId, options }: any) => {
     const n = Number(options.id?.split('#')[1]);
@@ -990,6 +995,42 @@ describe('media files', () => {
     expect(await pending()).toEqual([]);
     expect(bodies()[2]).toEqual(['https://files/a@c.us#1']);
   });
+
+  it('of a live message without its file follow with the next run', async () => {
+    addChat('a@c.us', 1);
+    photos(photo);
+    await expect(chatListSyncManager.uploadMessage('a@c.us', { ...message('a@c.us', 1), isMedia: true, body: 'hi', caption: 'hi' })).resolves.toBe(true);
+    expect(await pending()).toEqual([{ messageId: 'a@c.us#1', failures: 0 }]);
+    await chatListSyncManager.syncAll();
+    await isIdle();
+    expect(await pending()).toEqual([]);
+  });
+
+  it('of a blocked contact wait without counting as failed, and follow as soon as the user unblocks it', async () => {
+    addChat('a@c.us', 5);
+    addChat('b@c.us', 1);
+    const fetchMedia = vi.fn((id: string): any => (id.startsWith('b') ? photo(id) : null));
+    photos(fetchMedia);
+    // The user blocks the contact after the text is uploaded, before its files are.
+    const setBlocked = (isBlocked: boolean) => { mocks.contacts[0].contactInfo.isContactBlocked = isBlocked; };
+    mocks.refreshBlocked.mockResolvedValueOnce(true).mockImplementationOnce(async () => { setBlocked(true); return true; });
+    await chatListSyncManager.syncAll();
+    await isIdle();
+    expect(fetchMedia.mock.calls).toEqual([['b@c.us#1']]);
+    const waiting = [1, 2, 3, 4, 5].map(n => ({ messageId: `a@c.us#${n}`, failures: 0 }));
+    expect(await pending()).toEqual(waiting);
+
+    fetchMedia.mockClear();
+    fetchMedia.mockImplementation(photo);
+    await chatListSyncManager.syncAll();
+    await isIdle();
+    expect(fetchMedia).not.toHaveBeenCalled();
+    setBlocked(false);
+    await chatListSyncManager.syncAll();
+    await isIdle();
+    expect(await pending()).toEqual([]);
+    expect(fetchMedia).toHaveBeenCalledTimes(5);
+  });
 });
 
 describe('reads of the chat history', () => {
@@ -1012,6 +1053,86 @@ describe('reads of the chat history', () => {
     await vi.waitFor(() => expect(active).toBe(0));
     expect(new Set(uploaded).size).toBe(12);
     expect(most).toBe(4);
+  });
+});
+
+describe('a blocked contact', () => {
+  const setBlocked = (isBlocked: boolean) => { mocks.contacts[0].contactInfo.isContactBlocked = isBlocked; };
+
+  it('has its whole history uploaded only after the user unblocks it', async () => {
+    addChat('a@c.us', 3);
+    mocks.contacts[0].contactInfo.spam = true; // a stranger: that alone keeps nothing back
+    setBlocked(true);
+    await chatListSyncManager.syncAll();
+    await chatListSyncManager.performSync();
+    await expect(chatListSyncManager.syncContactMessagesPaginated(mocks.contacts[0], { mode: 'full' })).resolves.toMatchObject({ success: true, messageCount: 0 });
+    expect(mocks.waRequest).not.toHaveBeenCalled();
+    expect(takeUploaded()).toEqual([]);
+    setBlocked(false);
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toHaveLength(3);
+  });
+
+  it('is known before a run uploads anything', async () => {
+    addChat('a@c.us', 3);
+    mocks.refreshBlocked.mockImplementationOnce(async () => { setBlocked(true); return true; });
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([]);
+  });
+
+  it('holds back a run, which is tried again soon, while nothing is known', async () => {
+    addChat('a@c.us', 3);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.refreshBlocked.mockResolvedValue(false);
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'skipped' });
+    expect(mocks.waRequest).not.toHaveBeenCalled();
+    mocks.refreshBlocked.mockResolvedValue(true);
+    mocks.syncContacts.mockImplementationOnce(async () => expect(uploaded).toEqual([])); // the contacts go first
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(uploaded).toHaveLength(3));
+    expect(mocks.syncContacts).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect((chatListSyncManager as any).syncing).toBe(false));
+
+    // Nothing runs any more after sync has stopped.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.refreshBlocked.mockResolvedValue(false);
+    await chatListSyncManager.syncAll();
+    chatListSyncManager.stopInterval();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['cloud sync is switched off', () => { mocks.cloudSyncOn = false; }],
+    ['the user signs out', () => { mocks.signedIn = false; }],
+    ['the account changes', () => { mocks.session++; }],
+  ])('the run that was held back sends nothing when %s meanwhile', async (_name, change) => {
+    addChat('a@c.us', 3);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.refreshBlocked.mockResolvedValue(false);
+    await chatListSyncManager.syncAll();
+    mocks.refreshBlocked.mockResolvedValue(true);
+    change();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    vi.useRealTimers();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(mocks.syncContacts).not.toHaveBeenCalled();
+    expect(uploaded).toEqual([]);
+  });
+
+  it('gets what it missed after the user unblocks it, late messages too', async () => {
+    addChat('a@c.us', 5);
+    await chatListSyncManager.syncAll();
+    takeUploaded();
+    setBlocked(true);
+    receive('a@c.us', 2);
+    await chatListSyncManager.noteMessage('a@c.us', message('a@c.us', 4));
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([]);
+    setBlocked(false);
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual(expect.arrayContaining([4, 5, 6, 7].map(n => `a@c.us#${n}`)));
   });
 });
 

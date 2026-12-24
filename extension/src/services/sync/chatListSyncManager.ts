@@ -9,6 +9,8 @@ import { hybridDataProvider } from '../dataProvider';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { whatsappService } from '../whatsapp';
 import { mediaSession } from '../mediaService';
+import { refreshBlockedContacts } from './blockedContacts';
+import { contactSyncManager } from './contactSyncManager';
 import { settingService } from '../settingService';
 import type { ModuleSyncResult } from '../appStartupManager';
 
@@ -25,6 +27,7 @@ const MAX_WAIT_HOURS = 6;
 const MAX_MEDIA_WAIT_HOURS = 7 * 24; // a file that WhatsApp no longer has never comes back
 const MAX_REFUSED_NOTED = 1000;
 const RETRY_MS = 30_000;
+const BLOCKED_RETRY_MS = 5 * 60_000; // while it is not known whom the user has blocked
 const MAX_RETRY_MS = 5 * 60_000;
 
 export interface UploadResult {
@@ -132,6 +135,7 @@ class ChatListSyncManager {
   private missedChats = new Map<string, MissedChat>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryDelay = RETRY_MS;
+  private laterRun: ReturnType<typeof setTimeout> | null = null;
   private isRetrying = false;
 
   constructor() {
@@ -164,6 +168,8 @@ class ChatListSyncManager {
   }
 
   stopInterval() {
+    if (this.laterRun !== null) clearTimeout(this.laterRun);
+    this.laterRun = null;
     if (this.intervalId !== null) {
       window.clearInterval(this.intervalId);
       this.intervalId = null;
@@ -290,19 +296,20 @@ class ChatListSyncManager {
   }
 
   /** Notes the files of uploaded messages that have no link yet. */
-  private async noteMissingMedia(database: WAProDatabase, account: string, messages: ChatMessage[]): Promise<void> {
+  private async noteMissingMedia(database: WAProDatabase, account: string, chatId: string, messages: ChatMessage[]): Promise<void> {
     const ids = messages.filter(message => message?.id && message.isMedia && !mediaLink(message)).map(({ id }) => id);
     if (ids.length === 0) return;
     await database.transaction('rw', database.chatMedia, async () => {
       const rows = await database.chatMedia.bulkGet(ids.map(id => [account, id]));
       await database.chatMedia.bulkPut(ids.filter((_id, index) => !rows[index])
-        .map(messageId => ({ account, messageId, retryAt: 0 })));
+        .map(messageId => ({ account, messageId, chatId, retryAt: 0 })));
     });
   }
 
   /**
    * Fetches the noted media files, a few at a time, and uploads each message again with its link.
    * A file that cannot be fetched stays noted. The more often that happens, the longer it waits.
+   * The files of blocked contacts stay noted as they are.
    */
   private async uploadPendingMedia(): Promise<void> {
     // During a run over all chats the text goes first. The run starts the media at its end.
@@ -310,11 +317,16 @@ class ChatListSyncManager {
     this.uploadingMedia = true;
     try {
       const sameAccount = this.watchAccount();
-      const { chatMedia } = getCurrentDatabase();
+      if (!(await this.canUploadMessages())) return;
+      const { chatMedia, contacts } = getCurrentDatabase();
       const account = currentAccount();
       const start = Date.now(); // A file that fails in this run gets a later retryAt.
+      const due = () => chatMedia.where('[account+retryAt]').between([account, 0], [account, start]);
+      if (await due().count() === 0) return;
+      if (!(await refreshBlockedContacts()) || !sameAccount()) return;
+      const blocked = new Set((await contacts.toArray()).filter(contact => contact.contactInfo?.isContactBlocked).map(({ id }) => id));
       while (await this.canUploadMessages() && sameAccount()) {
-        const pending = await chatMedia.where('[account+retryAt]').between([account, 0], [account, start])
+        const pending = await due().filter(({ chatId }) => !chatId || !blocked.has(chatId))
           .limit(MAX_MEDIA_UPLOADS).toArray();
         if (pending.length === 0) return;
         const messages = await Promise.all(pending.map(({ messageId }) => this.fetchMediaMessage(messageId)));
@@ -439,10 +451,22 @@ class ChatListSyncManager {
     try {
       const sameAccount = this.watchAccount();
       if (!(await this.canUploadMessages())) return { status: 'skipped' };
+      const isKnown = await refreshBlockedContacts();
+      if (!sameAccount()) return { status: 'skipped' };
+      if (!isKnown) {
+        this.laterRun ??= setTimeout(async () => {
+          this.laterRun = null;
+          if (!(await this.canUploadMessages()) || !sameAccount()) return;
+          // The contacts were held back for the same reason.
+          await contactSyncManager.syncAll();
+          await this.syncAll();
+        }, BLOCKED_RETRY_MS);
+        return { status: 'skipped' };
+      }
 
       const states = new Map((await db.chatUploads.where('account').equals(currentAccount()).toArray())
         .map(state => [state.chatId, state]));
-      const contacts = (await this.getContactsWitChats()).filter(contact => !contact.contactInfo.spam
+      const contacts = (await this.getContactsWitChats()).filter(contact => !contact.contactInfo.isContactBlocked
         && needsSync(contact, states.get(contact.id) ?? { account: currentAccount(), chatId: contact.id }));
       debugLogger.log(`${label} chat sync: ${contacts.length} chats`);
 
@@ -561,7 +585,12 @@ class ChatListSyncManager {
       .catch(error => debugLogger.error('Failed to note a late message:', error));
     try {
       const refused = await this.syncChatMessages([message], sameAccount);
-      return !!message.id && refused?.length === 0;
+      const isStored = !!message.id && refused?.length === 0;
+      if (isStored && sameAccount()) {
+        await this.noteMissingMedia(database, account, contactId, [message])
+          .catch(error => debugLogger.error('Failed to note a missing file:', error));
+      }
+      return isStored;
     } catch {
       const time = message.timestamp || Math.floor(Date.now() / 1000);
       const isNoted = await this.noteMissed(database, account, contactId, time).then(() => true, error => {
@@ -614,11 +643,12 @@ class ChatListSyncManager {
     if (!(await this.canUploadMessages()) || !sameAccount()) return true;
     const database = getCurrentDatabase();
     const contact = await database.contacts.get(contactId);
-    if (!contact?.contactInfo?.id || contact.contactInfo.spam) return true;
+    if (!contact?.contactInfo?.id) return true;
     if (missed.unnoted !== undefined) {
       await this.noteMissed(database, currentAccount(), contactId, missed.unnoted);
       missed.unnoted = undefined;
     }
+    if (contact.contactInfo.isContactBlocked) return true;
     // A chat without any upload is left to the runs over all chats, like in syncContactMessages().
     if (!(await this.readUploadState(database, currentAccount(), contactId)).cursorId) return true;
     if (!sameAccount()) return true;
@@ -655,7 +685,7 @@ class ChatListSyncManager {
     const batchSize = count > 0 ? count : CHAT_MESSAGE_SYNC_BATCH_SIZE;
     const unchanged = { success: true, isFirstSync, hasNewMessages: false, messageCount: 0, messages: [] as ChatMessage[], lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
 
-    if (contactInfo.spam) return unchanged;
+    if (contactInfo.isContactBlocked) return unchanged;
     if (state) {
       const upload = this.uploads.get(contact.id);
       const running = upload?.sameAccount() ? upload.result : undefined;
@@ -937,7 +967,7 @@ class ChatListSyncManager {
         isStopped = true;
         return null;
       }
-      if (sameAccount()) await this.noteMissingMedia(database, account, page);
+      if (sameAccount()) await this.noteMissingMedia(database, account, contactId, page);
       batchCount++;
       uploaded.messageCount += page.length - refused.length;
       uploaded.refusedCount += refused.length;
@@ -1088,6 +1118,7 @@ class ChatListSyncManager {
       }
       const contact = await database.contacts.get(contactId);
       if (!contact) return finish(false);
+      if (contact.contactInfo.isContactBlocked) return finish(true);
       await save(state => state); // from now on, noteMessage() finds it
       const state = await readState();
       if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && this.isNewsDue(contact, state))) {

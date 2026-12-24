@@ -363,6 +363,10 @@ export class EventListener {
           response = await this.WAPro.getAllContacts();
           break;
 
+        case 'GET_BLOCKED_CONTACTS':
+          response = await this.WAPro.getBlockedContacts();
+          break;
+
         case 'GET_PROFILE_PICTURE':
           response = await this.WAPro.getContactProfilePicture(payload.contactId);
           break;

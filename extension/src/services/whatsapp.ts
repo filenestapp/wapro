@@ -621,6 +621,8 @@ class WhatsAppService {
             }
           }
 
+          const { blocked } = (message as any).payload;
+          const isBlocked: boolean = blocked ?? existingContact?.contactInfo?.isContactBlocked ?? false;
           const lastMessage = {
             id: msg?.id,
             body: msg?.body,
@@ -635,12 +637,13 @@ class WhatsAppService {
             ? {
               ...existingContact.contactInfo,
               hasChat: true,
+              isContactBlocked: isBlocked,
               ...(shouldUpdatePreview ? { preview } : {}),
             }
             : undefined;
 
           // On this device only the preview is saved: the rest of existingContact may be out of date by now.
-          await dbUtils.saveContactPreview(contactId, preview)
+          await dbUtils.saveContactPreview(contactId, preview, blocked ?? undefined)
             .catch(saveError => debugLogger.error('Failed to save the chat preview:', saveError));
           // Update contact's last message data and contactInfo.preview together.
           await contactService.update(
@@ -658,9 +661,11 @@ class WhatsAppService {
             preview: shouldUpdatePreview ? preview : existingContact?.contactInfo?.preview,
           });
 
-          // Sync message to cloud
+          // Sync message to cloud. The messages of a blocked contact stay on this device until it is unblocked.
           try {
-            if (await chatListSyncManager.uploadMessage(contactId, msg)) {
+            if (isBlocked) {
+              await chatListSyncManager.noteMessage(contactId, msg);
+            } else if (await chatListSyncManager.uploadMessage(contactId, msg)) {
               debugLogger.log('Message synced to cloud:', msg.id);
               if (msg.timestamp) {
                 await dbUtils.excludeMessageIds.add(msg.id, msg.timestamp);

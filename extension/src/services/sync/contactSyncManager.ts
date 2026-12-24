@@ -2,7 +2,10 @@ import {dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbContact } from '../../types/whatsapp';
 import { DefaultCustomData } from '../../utils/functions';
+import { withoutBlockedText } from '../../utils/blockedContact';
 import { apiClient } from '../apiClient';
+import { watchAccount } from '../currentAccount';
+import { refreshBlockedContacts } from './blockedContacts';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { watchDeletions, type DeletedHere } from './deletedHere';
@@ -90,11 +93,15 @@ class ContactSyncManager {
     }
     this.syncing = true;
     try {
+      const isSame = watchAccount();
+      const mayPush = await refreshBlockedContacts();
+      if (!isSame()) return { status: 'skipped' };
       const lastSyncIso = (await dbUtils.getSetting(this.storageKey, null)) as string | null;
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
 
-      await this.pushChanges(lastSync);
+      if (mayPush) await this.pushChanges(lastSync);
       await this.pullChanges(lastSync);
+      if (!mayPush) return { status: 'skipped' };
 
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
       return { status: 'succeeded' };
@@ -128,11 +135,11 @@ class ContactSyncManager {
 
       const payload: SyncPushRequest['contacts'] = dirty.map(contact => ({
         id: contact.id,
-        payload: {
+        payload: withoutBlockedText({
           contactInfo: contact.contactInfo,
           customData: contact.customData ?? DefaultCustomData(),
           isActive: contact.isActive !== false,
-        },
+        }),
         updatedAt: (contact.updatedAt ?? new Date()).toISOString(),
         version: contact.version ?? 1,
         deleted: false,
@@ -213,13 +220,20 @@ class ContactSyncManager {
 
     if(localVersion === remoteVersion) return;
 
-    const contactInfo = item.payload?.contactInfo ?? existing?.contactInfo;
-    if (!contactInfo) {
+    const remoteInfo = item.payload?.contactInfo ?? existing?.contactInfo;
+    if (!remoteInfo) {
       return;
     }
+    // Another device may not know yet whom the user has blocked, and sends blocked contacts without their text.
+    const contactInfo = existing ? {
+      ...remoteInfo,
+      isContactBlocked: existing.contactInfo?.isContactBlocked ?? (remoteInfo.isContactBlocked || undefined),
+      ...(remoteInfo.preview ? { preview: withLocalText(remoteInfo.preview, existing.contactInfo?.preview) } : {}),
+    } : remoteInfo;
 
     const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
     const mergedCustom = mergeCustomData(item.payload?.customData, existing?.customData);
+    mergedCustom.lastMessage = withLocalText(mergedCustom.lastMessage, existing?.customData?.lastMessage);
 
     const record: DbContact = {
       id: item.id,
@@ -234,6 +248,10 @@ class ContactSyncManager {
     await dbUtils.putContact({ ...existing, ...record });
   }
 }
+
+/** Keeps the text of a message that came back from the cloud without it. */
+const withLocalText = <T extends { id?: string; body?: string } | undefined>(remote: T, local: T): T =>
+  (remote && !remote.body && local?.body && remote.id === local.id ? { ...remote, body: local.body } : remote);
 
 const mergeCustomData = (
   remote?: DbContact['customData'],

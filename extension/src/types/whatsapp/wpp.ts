@@ -4,6 +4,7 @@ import type { ChatMessage, messageSendResult } from './messages';
 export interface WPPConn {
   getMyUserId(): ContactId;
   msgFindQuery(type: string, params?: any): Promise<any[]>;
+  isMainReady?(): boolean;
 }
 
 export interface WPPContact {
@@ -197,6 +198,10 @@ export interface WPPEV {
   off(event: string, callback?: (...data: any) => void): void;
 }
 
+export interface WPPBlocklist {
+  all(): any[];
+}
+
 export interface WPPProfile {
   isBusiness(): boolean | undefined;
 }
@@ -208,6 +213,7 @@ export interface WPP {
   labels: WPPLabels;
   ev: WPPEV;
   profile?: WPPProfile;
+  blocklist?: WPPBlocklist;
   whatsapp?: {
     Cmd?: any;
     getQuotedMsgObj?: any;

@@ -16,6 +16,7 @@ vi.mock('../../src/services/authService', () => ({
 }));
 vi.mock('../../src/services/syncTimeManager', () => ({ getModuleByKey: () => undefined, isCloudSyncEnabled: async () => true }));
 vi.mock('../../src/services/settingService', () => ({ settingService: { setSetting: vi.fn() } }));
+vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }));
 vi.mock('../../src/services/whatsapp', () => ({ default: {}, whatsappService: { request: mocks.waRequest } }));
 vi.mock('../../src/services/dataProvider', () => ({ hybridDataProvider: {}, getDataProvider: () => ({}) }));
 
