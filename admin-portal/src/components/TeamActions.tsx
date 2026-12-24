@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Table, Tag, Typography } from 'antd';
 import { useIntl } from 'react-intl';
 import apiService, { ApiError, type TeamAction } from '../services/api';
 
@@ -22,6 +22,7 @@ const TeamActions: React.FC<TeamActionsProps> = ({ tenantId }) => {
   const [actions, setActions] = useState<TeamAction[]>([]);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -35,10 +36,19 @@ const TeamActions: React.FC<TeamActionsProps> = ({ tenantId }) => {
         .finally(() => { if (current) setLoading(false); });
     }
     return () => { current = false; };
-  }, [tenantId]);
+  }, [tenantId, attempt]);
 
   if (tenantId === 0) return <Alert type="info" showIcon message={text('teamActions.global')} />;
-  if (failure) return <Alert type="warning" showIcon message={text(failure)} />;
+  if (failure) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        message={text(failure)}
+        action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>{text('teamActions.retry')}</Button>}
+      />
+    );
+  }
 
   return (
     <div>

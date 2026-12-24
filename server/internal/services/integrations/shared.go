@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/logger"
@@ -256,6 +257,11 @@ func (r *settingsReader) read(name, path string) error {
 		next := member
 		if path != "" {
 			next = path + "." + member
+		}
+		for _, name := range []string{"actionId", "syncActionId"} {
+			if member != name && strings.EqualFold(member, name) {
+				return invalid("%s: %s must be written as %s", r.label, next, name)
+			}
 		}
 		if models.ReplacedByAction(member) {
 			return invalid("%s: %s is not allowed, name a team action with actionId instead", r.label, next)

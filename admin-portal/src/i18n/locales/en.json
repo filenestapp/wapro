@@ -231,7 +231,7 @@
   "accountEmail.bindNeedsAdmin": "This workspace has no account email yet. Ask a workspace admin to add one.",
   "accountEmail.statusFailed": "Verify the account email to keep using paid features. Its status could not be loaded.",
   "accountEmail.retry": "Try again",
-  "teamActions.help": "Shared Flows and plugins can only use these team actions. Copy an id into actionId. The workspace owner manages them on the Connections page of the WA Pro extension.",
+  "teamActions.help": "Shared Flows and plugins can only use these team actions. Copy an id into actionId. The workspace owner manages them on the Connections page of the WAPro extension.",
   "teamActions.global": "The global settings have no team actions. Share a Flow or plugin that uses an action in the settings of its workspace.",
   "teamActions.empty": "This workspace has no team actions yet.",
   "teamActions.upgrade": "Team actions need the Business plan. The plan of this workspace does not include them.",
@@ -243,5 +243,8 @@
   "teamActions.kind.read": "Reads",
   "teamActions.kind.write": "Writes",
   "teamActions.inputs": "Data it sends",
-  "teamActions.id": "Id"
+  "teamActions.id": "Id",
+  "teamActions.retry": "Try again",
+  "publicConfig.loadFailed": "The settings of this tenant could not be loaded, so they cannot be saved.",
+  "publicConfig.retry": "Try again"
 }
