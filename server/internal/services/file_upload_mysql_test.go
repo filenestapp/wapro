@@ -876,6 +876,69 @@ func TestLateDeletionKeepsALaterUploadMySQL(t *testing.T) {
 	}
 }
 
+// The user uploaded the file again, and a colleague deletes it before the entry is saved.
+func TestAnEntryComesBackAfterAColleagueDeletedTheFileMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	device, colleague := m[0], m[1]
+	url := device.url("same")
+	device.json("POST", "/user/media", mediaEntry("a", url)+"}")
+	colleague.json("POST", "/user/media", mediaEntry("c", colleague.url("same"))+"}")
+	device.json("DELETE", "/user/media/a", "")
+	device.url("same")
+	colleague.json("DELETE", "/user/media/c", "")
+	device.wantUsed(0)
+
+	// It needs room like any file that comes back.
+	colleague.json("POST", "/user/media", mediaEntry("big", colleague.url(strings.Repeat("b", 1024*1024)))+"}")
+	if status, _ := device.send("PATCH", "/user/media/a", "application/json", strings.NewReader(`{"name":"new"}`)); status != 402 {
+		t.Errorf("without room: %d", status)
+	}
+	colleague.json("DELETE", "/user/media/big", "")
+	device.json("PATCH", "/user/media/a", `{"name":"new"}`)
+	if changes, _ := device.changes(""); changes["a"] != "new" {
+		t.Errorf("got %v", changes)
+	}
+	device.wantUsed(4)
+	f.later()
+	f.clean(1)
+}
+
+// An upload before the last deletion of the file does not count for any entry of the user.
+func TestAnUploadBeforeTheLastDeletionBringsNothingBackMySQL(t *testing.T) {
+	f := newStorageFixture(t)
+	m := f.workspace("one", 1, 2)
+	owner, user := m[0], m[1]
+	f.db.Model(&models.User{}).Where("id = ?", owner.id).Updates(map[string]any{"role": "owner", "email": "owner@example.test"})
+	deletions := map[string]func(){
+		"deleted": func() { user.json("DELETE", "/user/media/second", "") },
+		"moved": func() {
+			f.db.Model(&models.User{}).Where("id = ?", user.id).Update("status", "inactive")
+			if err := repositories.NewFileUploadRepository(f.db).MoveEntriesOfFormerUsers(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			f.db.Model(&models.User{}).Where("id = ?", user.id).Update("status", "active")
+		},
+	}
+	for name, remove := range deletions {
+		t.Run(name, func(t *testing.T) {
+			f.db.Exec("DELETE FROM cloud_media")
+			user.json("POST", "/user/media", mediaEntry("first", user.url(name))+"}")
+			user.json("DELETE", "/user/media/first", "")
+			url := user.url(name)
+			user.json("POST", "/user/media", mediaEntry("second", url)+"}")
+			remove()
+			user.json("POST", "/user/sync/media", `{"media":[`+strings.Replace(mediaEntry("first", url), `"version":1`, `"version":9`, 1)+`}]}`)
+			if status, _ := user.send("PATCH", "/user/media/first", "application/json", strings.NewReader(`{"name":"late"}`)); status != 404 {
+				t.Errorf("got %d", status)
+			}
+			if changes, _ := user.changes(""); changes["first"] != "deleted" || changes["second"] != "deleted" {
+				t.Errorf("got %v", changes)
+			}
+		})
+	}
+}
+
 // The app sends only what was changed, and then its next sync has the whole entry.
 func TestASyncWithTheVersionOfAChangeDoesNotReplaceItMySQL(t *testing.T) {
 	f := newStorageFixture(t)

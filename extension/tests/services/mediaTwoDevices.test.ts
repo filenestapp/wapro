@@ -54,7 +54,12 @@ const answer = (path: string, method: string, body: any) => {
   }
   if (method === 'POST') { save(body.id, body); return { data: body }; }
   if (!entries.has(id)) throw new APIError('Not found', 404, 404, null, false);
-  if (method === 'PATCH') { save(id, { updatedAt: new Date(), ...body }); return { data: body }; }
+  if (method === 'PATCH') {
+    // As the server: null, and empty text except in the description, mean unchanged. A change without a time is made now.
+    const given = Object.fromEntries(Object.entries(body).filter(([field, value]) => value !== null && (value !== '' || field === 'description')));
+    save(id, { updatedAt: new Date(), ...(body.version && { usedCount: 0 }), ...given });
+    return { data: body };
+  }
   if (method === 'DELETE') { if (!entries.get(id).deleted) remove(id, new URLSearchParams(query).get('deletedAgoMs')); return {}; }
   return { data: entries.get(id) };
 };

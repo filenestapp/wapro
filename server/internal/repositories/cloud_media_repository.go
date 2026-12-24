@@ -98,18 +98,19 @@ func keepFile(tx *gorm.DB, media *models.CloudMedia, stored models.CloudMedia, l
 	if err != nil {
 		return err
 	}
-	// Deleting an entry releases its file, and an upload takes it back.
-	uploaded := found && file.StoredAt != nil && file.ReleasedAt == nil && file.DeletingAt == nil
+	stays := found && file.StoredAt != nil && file.DeletingAt == nil
 	if stored.IsDeleted {
-		if uploaded {
-			uploaded, err = uploadedSince(tx, media, stored.RemovedAt)
+		if !stays {
+			return ErrMediaDeleted
 		}
-		if err == nil && !uploaded {
-			err = ErrMediaDeleted
+		if uploaded, err := uploadedSince(tx, media, stored.RemovedAt); err != nil {
+			return err
+		} else if !uploaded {
+			return ErrMediaDeleted
 		}
-		return err
 	}
-	if !found || uploaded {
+	// Deleting an entry releases its file, and an upload takes it back. A colleague can have deleted it after the upload.
+	if !found || stays && file.ReleasedAt == nil {
 		return nil
 	}
 	released, err := isReleased(tx, file.ID)
@@ -233,6 +234,9 @@ func (r *cloudMediaRepository) Delete(ctx context.Context, media *models.CloudMe
 			Where("is_deleted = ?", false).Updates(deletedEntry()).Error; err != nil {
 			return err
 		}
+		if err := deletedAgain(tx, media); err != nil {
+			return err
+		}
 		// Nothing to release if the file was not uploaded by this workspace.
 		return tx.Model(&models.FileUpload{}).
 			Where("tenant_id = ? AND file_url = ? AND stored_at IS NOT NULL AND deleting_at IS NULL", media.TenantID, media.Url).
@@ -302,6 +306,14 @@ func (r *cloudMediaRepository) FindByChatID(ctx context.Context, chatID string) 
 	}
 	return media, nil
 }
+
+// deletedAgain is for the entries of the user that were deleted before: an upload since then does not count any more.
+func deletedAgain(tx *gorm.DB, media *models.CloudMedia) error {
+	return tx.Model(&models.CloudMedia{}).
+		Where("tenant_id = ? AND user_id = ? AND url = ? AND url <> '' AND is_deleted = ?", media.TenantID, media.UserID, media.Url, true).
+		UpdateColumn("removed_at", time.Now()).Error
+}
+
 func deletedEntry() map[string]any {
 	return map[string]any{"is_deleted": true, "version": gorm.Expr("version + 1"), "data_updated_at": time.Now(), "removed_at": time.Now()}
 }

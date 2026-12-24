@@ -291,7 +291,10 @@ func (r *fileUploadRepository) MoveEntriesOfFormerUsers(ctx context.Context) err
 				return err
 			}
 			// Deleted for the user, whose devices would keep it otherwise if the user comes back.
-			if err := tx.Model(&models.CloudMedia{}).Where("id = ?", entry.ID).Updates(deletedEntry()).Error; err != nil || listed > 0 {
+			if err := tx.Model(&models.CloudMedia{}).Where("id = ?", entry.ID).Updates(deletedEntry()).Error; err != nil {
+				return err
+			}
+			if err := deletedAgain(tx, &entry); err != nil || listed > 0 {
 				return err
 			}
 			entry.BaseModel = models.BaseModel{}
