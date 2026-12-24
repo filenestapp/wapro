@@ -163,6 +163,8 @@ export interface DbChatUpload {
   /** Failures in a row. From the third on, the next try waits for retryAt. */
   failures?: number;
   retryAt?: number;
+  /** The chat preview when WhatsApp last showed no messages of the chat. Another preview ends the wait. */
+  emptyPreview?: string;
   /** The rest of the history: from oldestId back to the time until. */
   backfill?: { oldestId: string; until: number; failures?: number; retryAt?: number };
   /** A message from this time arrived late and may be missing before the cursor. */

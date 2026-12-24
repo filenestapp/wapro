@@ -511,11 +511,16 @@ class ChatListSyncManager {
 
   private shouldSyncCloudIncrementally(contact: DbContact, state: DbChatUpload): boolean {
     if (state.missedSince === undefined && !this.extractPreviewTimestamp(contact.contactInfo.preview)) return false;
-    return (this.hasNews(contact, state) && isDue(state)) || (!!state.backfill && isDue(state.backfill));
+    return (this.hasNews(contact, state) && this.isNewsDue(contact, state)) || (!!state.backfill && isDue(state.backfill));
   }
 
   private hasNews(contact: DbContact, state: DbChatUpload): boolean {
     return state.preview !== this.previewKey(contact) || state.missedSince !== undefined;
+  }
+
+  /** A chat that WhatsApp showed without messages does not wait once there is another new message. */
+  private isNewsDue(contact: DbContact, state: DbChatUpload): boolean {
+    return isDue(state) || (state.emptyPreview !== undefined && state.emptyPreview !== this.previewKey(contact));
   }
 
   /** Changes with every new message, also within one second. */
@@ -654,7 +659,7 @@ class ChatListSyncManager {
     if (state) {
       const upload = this.uploads.get(contact.id);
       const running = upload?.sameAccount() ? upload.result : undefined;
-      if (!running && (isFirstSync || !isDue(state) || !this.hasNews(contact, state))) return unchanged;
+      if (!running && (isFirstSync || !this.isNewsDue(contact, state) || !this.hasNews(contact, state))) return unchanged;
       const result = await (running
         ?? this.syncContactMessagesPaginated(contact, { mode: 'incremental', batchSize, parseQuoteMsg, newOnly: true }));
       return { ...unchanged, ...result, hasNewMessages: !isFirstSync && result.messageCount > 0 };
@@ -902,6 +907,7 @@ class ChatListSyncManager {
     let batchCount = 0;
     let isStopped = false;
     let isHistoryNew = false; // its start was read in this run, so it still exists
+    let isNewestEmpty = false;
     const refusedNow: string[] = [];
 
     const cancelled = () => options.signal?.aborted === true;
@@ -959,6 +965,7 @@ class ChatListSyncManager {
       if (!page) return false;
       const oldest = page[0];
       const latest = page[page.length - 1];
+      isNewestEmpty = !oldest;
       await save(current => {
         const { missedSince, missedCount } = current;
         const state: DbChatUpload = reset
@@ -1012,7 +1019,12 @@ class ChatListSyncManager {
           await save(current => ({ ...current, cursorId: latest.id, cursorTime: latest.timestamp }));
         }
       }
-      await save(({ failures: _failures, retryAt: _retryAt, ...current }) => {
+      if (isNewestEmpty) {
+        // WhatsApp shows no message of a chat that has news. What is noted stays for a later try.
+        await save(current => ({ ...withFailure(current), emptyPreview: this.previewKey(contact) }));
+        return true;
+      }
+      await save(({ failures: _failures, retryAt: _retryAt, emptyPreview: _emptyPreview, ...current }) => {
         // A message that arrived late during this run is still to come.
         if (current.missedCount === state.missedCount) {
           delete current.missedSince;
@@ -1045,6 +1057,11 @@ class ChatListSyncManager {
         if (!oldest && first && isResumed) {
           // The start of the history, or that message is gone. Going back from the newest one tells.
           if (!(await uploadNewest(until))) return false;
+          if (isNewestEmpty) {
+            // That tells nothing about the history, which stays noted for a later try.
+            await save(state => (state.backfill ? { ...state, backfill: withFailure(state.backfill) } : state));
+            return true;
+          }
           const next: DbChatUpload['backfill'] = (await readState()).backfill;
           if (next && next.oldestId !== oldestId) {
             backfill = next;
@@ -1073,7 +1090,7 @@ class ChatListSyncManager {
       if (!contact) return finish(false);
       await save(state => state); // from now on, noteMessage() finds it
       const state = await readState();
-      if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && isDue(state))) {
+      if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && this.isNewsDue(contact, state))) {
         if (!(await uploadNew(contact))) return finish(false);
       }
       failedPart = 'history';
@@ -1085,7 +1102,7 @@ class ChatListSyncManager {
       debugLogger.error('Paginated chat sync failed:', error);
       if (error instanceof ChatFailure) {
         await save(state => {
-          if (failedPart === 'new') return withFailure(state);
+          if (failedPart === 'new') return { ...withFailure(state), emptyPreview: undefined };
           return state.backfill ? { ...state, backfill: withFailure(state.backfill) } : state;
         });
       }
