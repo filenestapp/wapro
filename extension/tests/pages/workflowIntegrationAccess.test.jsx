@@ -323,6 +323,15 @@ describe('flow execution boundary', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
+  it('an action that a stopping server refuses does not ask to repeat the steps before it', async () => {
+    publish(BUSINESS);
+    runAction.mockRejectedValue(new APIError('server text', 503, 'INTEGRATION_STOPPING', null, false));
+    const result = await workflowService.executeWorkflow('flow-graph-mixed', { chatId: '', autoConfirm: true });
+    expect(result.message).toBe(translations.en.cnErrStoppingFlow);
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(runAction).toHaveBeenCalledOnce();
+  });
+
   it('an action that is gone or not chosen fails the flow', async () => {
     publish(BUSINESS);
     listActions.mockResolvedValue([]);

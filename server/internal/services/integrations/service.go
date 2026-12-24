@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -45,6 +46,10 @@ const (
 	maxRunsPage    = 100
 	maxBaseURL     = 500
 	runRetention   = 30 * 24 * time.Hour
+	recordTimeout  = 5 * time.Second
+
+	// resultUnknown is stored before the request is sent. It stays when the server stops during the run.
+	resultUnknown = "unknown"
 
 	defaultTimeout = 30
 	minTimeout     = 5
@@ -54,6 +59,7 @@ const (
 
 var (
 	ErrUnavailable = errors.New("integrations are not set up on this server")
+	ErrStopping    = errors.New("the server is stopping")
 	ErrNotFound    = errors.New("the connection or action does not exist")
 	ErrForbidden   = errors.New("you cannot change this connection or its actions")
 	ErrChanged     = errors.New("it was changed in the meantime")
@@ -185,11 +191,45 @@ type Service struct {
 	client  *http.Client
 	limiter *limiter
 	tokens  *tokens
+
+	mu       sync.Mutex
+	stopping bool
+	running  sync.WaitGroup
 }
 
 // NewService returns a service that answers ErrUnavailable to everything when keys is nil.
 func NewService(repo repositories.IntegrationRepository, keys *Keyring) *Service {
 	return &Service{repo: repo, keys: keys, client: newClient(publicTransport()), limiter: newLimiter(), tokens: newTokens()}
+}
+
+// begin reports whether a new run may start. Each one that may ends with running.Done.
+func (s *Service) begin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return false
+	}
+	s.running.Add(1)
+	return true
+}
+
+// Drain refuses new runs and waits until the started ones are recorded or ctx ends.
+// It reports whether all of them were recorded.
+func (s *Service) Drain(ctx context.Context) bool {
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // Available reports whether the server can store sign-in data.
@@ -763,6 +803,10 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	if err != nil {
 		return nil, err
 	}
+	if !s.begin() {
+		return nil, ErrStopping
+	}
+	defer s.running.Done()
 	wait, done := s.limiter.take(time.Now(), fmt.Sprintf("workspace:%d", caller.TenantID),
 		fmt.Sprintf("user:%d", caller.UserID), "connection:"+connection.ID)
 	if wait > 0 {
@@ -777,7 +821,9 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	// A client that disconnects does not stop the request, so its result is always recorded.
 	ctx = context.WithoutCancel(ctx)
 	run := &models.IntegrationRun{ID: newID("run_"), TenantID: caller.TenantID, UserID: caller.UserID,
-		ActionID: actionID, Team: connection.Team(), Test: actionID == nil, StartedAt: time.Now()}
+		ActionID: actionID, Team: connection.Team(), Test: actionID == nil, StartedAt: time.Now(), Result: resultUnknown}
+	s.record(ctx, run, s.repo.CreateRun)
+	began := time.Now()
 
 	var res result
 	var output any
@@ -796,7 +842,7 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 		}
 	}
 
-	run.DurationMs = time.Since(run.StartedAt).Milliseconds()
+	run.DurationMs = time.Since(began).Milliseconds()
 	run.Result = res.failure
 	if res.failure == "" {
 		run.Result = "ok"
@@ -804,17 +850,21 @@ func (s *Service) run(ctx context.Context, caller Caller, connection *models.Int
 	if res.status != 0 {
 		run.UpstreamStatus = &res.status
 	}
-	saving, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := s.repo.CreateRun(saving, run); err != nil {
-		// The external system has already acted, so its result counts more than the record.
-		logger.Error("Integration: run could not be recorded", map[string]interface{}{"runId": run.ID, "error": logger.SafeErrorText(err)})
-	}
+	s.record(ctx, run, s.repo.SaveRun)
 	if res.failure != "" {
 		return nil, &RunError{RunID: run.ID, Type: res.failure, UpstreamStatus: run.UpstreamStatus,
 			Retryable: retryable(res.failure, action.Request.Method)}
 	}
 	return &RunResult{RunID: run.ID, Output: output, DurationMs: run.DurationMs}, nil
+}
+
+// record writes the run. A failure is only logged: what the external system does counts more than the record.
+func (s *Service) record(ctx context.Context, run *models.IntegrationRun, write func(context.Context, *models.IntegrationRun) error) {
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
+	if err := write(ctx, run); err != nil {
+		logger.Error("Integration: run could not be recorded", map[string]interface{}{"runId": run.ID, "error": logger.SafeErrorText(err)})
+	}
 }
 
 // send signs in and sends the request. With oauth2 it gets the access token first.

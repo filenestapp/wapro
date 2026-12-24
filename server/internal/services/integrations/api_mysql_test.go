@@ -35,14 +35,15 @@ import (
 const testKeys = "a:MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE="
 
 type fixture struct {
-	t       *testing.T
-	db      *gorm.DB
-	repo    repositories.IntegrationRepository
-	service *integrations.Service
-	auth    *services.AuthService
-	router  func(*integrations.Service) http.Handler
-	handler http.Handler
-	answer  func(http.ResponseWriter, *http.Request) // of the external system
+	t         *testing.T
+	db        *gorm.DB
+	repo      repositories.IntegrationRepository
+	service   *integrations.Service
+	auth      *services.AuthService
+	router    func(*integrations.Service) http.Handler
+	handler   http.Handler
+	transport *http.Transport                          // to the external system
+	answer    func(http.ResponseWriter, *http.Request) // of the external system
 }
 
 func openDatabase(t *testing.T) *gorm.DB {
@@ -127,12 +128,13 @@ func newFixture(t *testing.T) *fixture {
 	external := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.answer(w, r) }))
 	t.Cleanup(external.Close)
 	f.service = f.newService(testKeys)
-	f.service.UseTransport(&http.Transport{
+	f.transport = &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // only this local server is ever reached
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, external.Listener.Addr().String())
 		},
-	})
+	}
+	f.service.UseTransport(f.transport)
 	f.handler = f.router(f.service)
 	return f
 }
@@ -484,6 +486,59 @@ func TestIntegrationsMySQL(t *testing.T) {
 		f.handler.ServeHTTP(httptest.NewRecorder(), req)
 		if runs := owner.list("/runs"); len(runs) != before+1 || runs[0]["result"] != "ok" {
 			t.Errorf("%d runs before, now %v", before, runs)
+		}
+	})
+
+	t.Run("a run that is still going when the server stops is recorded", func(t *testing.T) {
+		answer, current := f.answer, f.handler
+		defer func() { f.answer, f.handler = answer, current }()
+		service := f.newService(testKeys)
+		service.UseTransport(f.transport)
+		f.handler = f.router(service)
+		release, arrived := make(chan struct{}), make(chan struct{}, 10)
+		f.answer = func(w http.ResponseWriter, _ *http.Request) {
+			arrived <- struct{}{}
+			<-release
+			io.WriteString(w, `{}`)
+		}
+		ended := make(chan reply, 1)
+		go func() { ended <- owner.call("POST", run, input) }()
+		<-arrived
+		first := owner.list("/runs")[0]
+		if first["result"] != "unknown" || first["durationMs"] != 0.0 || first["upstreamStatus"] != nil {
+			t.Errorf("got %v during the run", first)
+		}
+
+		// The time is over before the run ends: its record stays as it is.
+		short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if service.Drain(short) {
+			t.Error("the running one was not waited for")
+		}
+		before := len(owner.list("/runs"))
+		owner.want(503, "INTEGRATION_STOPPING", "POST", run, input)
+		owner.want(503, "INTEGRATION_STOPPING", "POST", "/actions/test", `{"action":`+actionBody(team["id"], "")+`,"input":{"contact":{"phone":"7"}}}`)
+		if now := owner.list("/runs"); len(now) != before || len(arrived) != 0 || now[0]["runId"] != first["runId"] || now[0]["result"] != "unknown" {
+			t.Errorf("%d runs before, now %v", before, now)
+		}
+
+		close(release)
+		if !service.Drain(context.Background()) {
+			t.Error("the run did not end")
+		}
+		last := owner.list("/runs")[0]
+		if got := <-ended; got.status != 200 || last["runId"] != first["runId"] || last["result"] != "ok" || last["upstreamStatus"] != 200.0 || last["startedAt"] != first["startedAt"] {
+			t.Errorf("answered %d, recorded %v", got.status, last)
+		}
+	})
+
+	t.Run("a run is recorded at its end if that failed at its start", func(t *testing.T) {
+		row := models.IntegrationRun{ID: "run_" + uuid.NewString(), TenantID: company.ID, UserID: owner.id, StartedAt: time.Now(), Result: "ok"}
+		if err := f.repo.SaveRun(context.Background(), &row); err != nil {
+			t.Fatal(err)
+		}
+		if last := owner.list("/runs")[0]; last["runId"] != row.ID {
+			t.Errorf("got %v", last)
 		}
 	})
 
