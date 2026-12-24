@@ -238,7 +238,7 @@ const WhatsAppUserManagement: React.FC = () => {
     try {
       await apiService.deleteUser(String(user.id));
       message.success(t('common.deleted'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -337,6 +337,7 @@ const WhatsAppUserManagement: React.FC = () => {
         columns={columns}
         dataSource={list.rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(user: WhatsAppUser) => (
           <>
