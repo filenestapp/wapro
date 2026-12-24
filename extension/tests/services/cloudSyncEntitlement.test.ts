@@ -26,6 +26,7 @@ vi.mock('../../src/services/sync/todoSyncManager', () => ({
 vi.mock('../../src/services/dataProviders/remoteProvider', () => ({
   remoteDataProvider: {
     plugins: { delete: vi.fn(async () => undefined) },
+    chatMessages: { syncToCloud: vi.fn(async () => undefined) },
   },
 }));
 
@@ -139,6 +140,19 @@ describe('cloud sync follows the plan', () => {
     vi.mocked(todoSyncManager.upload).mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
     await provider.todos.create({ id: 't1' } as any);
     expect(todoSyncManager.syncSoon).toHaveBeenCalledTimes(1);
+    expect(syncQueue.getQueueSize()).toBe(0);
+  });
+
+  it('leaves missed chat messages to the chat sync', async () => {
+    plan(true);
+    const send = vi.mocked(remoteDataProvider.chatMessages.syncToCloud);
+    send.mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
+    await provider.chatMessages.syncToCloud({ id: 'm1' } as any);
+    provider.setOnlineStatus(false);
+    await provider.chatMessages.syncToCloud({ id: 'm2' } as any);
+    provider.setOnlineStatus(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(send).toHaveBeenCalledTimes(1);
     expect(syncQueue.getQueueSize()).toBe(0);
   });
 
