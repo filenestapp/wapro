@@ -229,6 +229,8 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"POST /admin/users",
 		"PUT /admin/users/:id",
 		"DELETE /admin/users/:id",
+		"GET /admin/seats",
+		"PATCH /admin/seats/:id",
 		"GET /admin/analytics/dashboard",
 		"GET /admin/analytics/tenant-growth",
 		"GET /admin/analytics/user-activity",

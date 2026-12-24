@@ -1,0 +1,128 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/config"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+)
+
+func seatFixture(t *testing.T, seats int, users ...*models.User) (*AuthService, BillingService, *multiSeatUserRepo) {
+	t.Helper()
+	tenants := &fakeTenantRepo{tenants: map[uint]*models.Tenant{3: {BaseModel: models.BaseModel{ID: 3}, IsActive: true}}}
+	repo := newMultiSeatUserRepo(users...)
+	plans := newFakeBillingRepo()
+	end := time.Now().Add(24 * time.Hour)
+	plans.subsByTenant[3] = &models.Subscription{TenantID: 3, PlanCode: PlanCodeBusiness, Status: "active", SeatLimit: seats, AICreditsLimit: 10000, StorageLimitMB: 10240, CurrentPeriodEnd: &end}
+	billing := NewBillingService(plans, tenants, repo, nil, &config.Config{})
+	if err := billing.SeedDefaultPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	auth := NewAuthService(repo, tenants, &authTestRoleRepo{}, t.Name(), time.Hour, time.Hour, 0)
+	auth.SetBillingService(billing)
+	return auth, billing, repo
+}
+
+func seatUser(id uint, externalID, role, email, status string) *models.User {
+	return &models.User{BaseModel: models.BaseModel{ID: id}, TenantID: 3, ExternalID: externalID, Role: role, Email: email, EmailVerified: true, Status: status}
+}
+
+func TestSeatsOverTheLimitHaveTheFreePlan(t *testing.T) {
+	ctx := context.Background()
+	early := seatUser(1, "6580000001@c.us", "user", "", "active")
+	member := seatUser(2, "6580000002@c.us", "user", "m@example.test", "active")
+	late := seatUser(3, "6580000003@c.us", "user", "", "active")
+	last := seatUser(4, "6580000004@c.us", "user", "", "active")
+	owner := seatUser(5, "6580000005@c.us", "owner", "o@example.test", "active")
+	auth, billing, repo := seatFixture(t, 3, early, member, late, last, owner)
+
+	for _, u := range []*models.User{early, member, late, last, owner} {
+		over := u == late || u == last
+		snapshot, err := billing.GetUserSubscriptionSnapshot(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.SeatOverLimit != over || snapshot.PlanCode != PlanCodeBusiness || (snapshot.EffectivePlanCode == PlanCodeFree) != over ||
+			(snapshot.EntitlementToken == "") != over || snapshot.Features["cloud_sync"] == over || !snapshot.Features["ai"] || snapshot.AICreditsLimit != 10000 {
+			t.Errorf("seat %d: %+v", u.ID, snapshot)
+		}
+		if err := billing.CheckUserFeature(ctx, u, "plugins_webhooks"); errors.Is(err, ErrUpgradeRequired) != over {
+			t.Errorf("seat %d: %v", u.ID, err)
+		}
+		_, fromAuth := auth.permissionsAndSubscription(ctx, u)
+		if fromAuth == nil || fromAuth.SeatOverLimit != over {
+			t.Errorf("seat %d: sign-in answers %+v", u.ID, fromAuth)
+		}
+	}
+
+	// A freed seat goes to the next one in order.
+	member.Status = "inactive"
+	_ = repo.Update(ctx, member)
+	for u, over := range map[*models.User]bool{late: false, last: true} {
+		if snapshot, err := billing.GetUserSubscriptionSnapshot(ctx, u); err != nil || snapshot.SeatOverLimit != over {
+			t.Errorf("seat %d after one was freed: %+v %v", u.ID, snapshot, err)
+		}
+	}
+}
+
+func TestBindNumbersOfAWorkspace(t *testing.T) {
+	ctx := context.Background()
+	const (
+		ownNumber = "6580000001@c.us"
+		taken     = "6580000002@c.us"
+		disabled  = "6580000003@c.us"
+		free      = "6580000004@c.us"
+	)
+	users := func() (owner, member, joined, extra *models.User, all []*models.User) {
+		owner = seatUser(1, "acct:1", "owner", "o@example.test", "active")
+		member = seatUser(2, ownNumber, "user", "m@example.test", "active")
+		joined = seatUser(3, "acct:3", "user", "j@example.test", "active")
+		extra = seatUser(4, taken, "user", "", "active")
+		return owner, member, joined, extra, []*models.User{owner, member, joined, extra, seatUser(5, disabled, "user", "", "inactive")}
+	}
+	for _, tc := range []struct {
+		name   string
+		who    string
+		number string
+		want   error
+		seat   uint // the user that has the number afterwards
+	}{
+		{"member, own number", "member", ownNumber, nil, 2},
+		{"member, second number", "member", free, ErrWhatsAppMismatch, 0},
+		{"member, number of another seat", "member", taken, ErrWhatsAppMismatch, 4},
+		{"member, number of an inactive seat", "member", disabled, ErrWhatsAppMismatch, 0},
+		{"new member, first number", "joined", free, nil, 3},
+		{"new member, number of another seat", "joined", taken, ErrWhatsAppMismatch, 4},
+		{"new member, number of an inactive seat", "joined", disabled, ErrSeatDisabled, 0},
+		{"owner, number of an extra seat", "owner", taken, nil, 4},
+		{"owner, number of an inactive seat", "owner", disabled, ErrSeatDisabled, 0},
+		{"extra seat, another number", "extra", free, nil, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, member, joined, extra, all := users()
+			auth, _, repo := seatFixture(t, 10, all...)
+			who := map[string]*models.User{"owner": owner, "member": member, "joined": joined, "extra": extra}[tc.who]
+			_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, who, BindWhatsAppRequest{ExternalID: tc.number})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			holder, _ := repo.FindByExternalIDAndTenant(ctx, tc.number, 3)
+			if id := holderID(holder); id != tc.seat {
+				t.Fatalf("user %d has the number, want %d", id, tc.seat)
+			}
+			if tc.want != nil && len(repo.users) != len(all) {
+				t.Fatal("a refused binding added a user")
+			}
+		})
+	}
+}
+
+func holderID(u *models.User) uint {
+	if u == nil {
+		return 0
+	}
+	return u.ID
+}

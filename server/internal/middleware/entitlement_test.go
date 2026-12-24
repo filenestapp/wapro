@@ -32,6 +32,12 @@ func (s *stubBillingService) NewSubscription(ctx context.Context, startTrial boo
 func (s *stubBillingService) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*services.SubscriptionSnapshot, error) {
 	return nil, nil
 }
+func (s *stubBillingService) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*services.SubscriptionSnapshot, error) {
+	return nil, nil
+}
+func (s *stubBillingService) CheckUserFeature(ctx context.Context, user *models.User, featureKey string) error {
+	return s.featureErr
+}
 func (s *stubBillingService) CheckFeature(ctx context.Context, tenantID uint, featureKey string) error {
 	return s.featureErr
 }

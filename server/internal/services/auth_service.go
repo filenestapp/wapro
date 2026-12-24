@@ -467,7 +467,7 @@ func (s *AuthService) permissionsAndSubscription(ctx context.Context, user *mode
 	}
 	var snapshot *SubscriptionSnapshot
 	if s.billingService != nil {
-		current, err := s.billingService.GetSubscriptionSnapshot(ctx, user.TenantID)
+		current, err := s.billingService.GetUserSubscriptionSnapshot(ctx, user)
 		if err == nil && current != nil && current.TenantID == user.TenantID &&
 			current.Pages != nil && current.Operations != nil {
 			snapshot = current
@@ -832,8 +832,21 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		member := isMember(current)
 		if existing != nil {
+			if member && existing.ID != current.ID {
+				return ErrWhatsAppMismatch
+			}
 			seat, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)
+			return err
+		}
+		bound := repositories.TakesWhatsAppSeat(current)
+		if member && bound {
+			return ErrWhatsAppMismatch
+		}
+		if _, err := repo.SeatHolderByExternalID(ctx, extID, current.TenantID); err == nil {
+			return ErrSeatDisabled
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
@@ -847,7 +860,7 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 			}
 		}
 
-		if current.ExternalID == "" || strings.HasPrefix(current.ExternalID, "acct:") {
+		if !bound {
 			first := patch
 			first.ClaimExternalID = extID
 			seat, err = repo.UpdateWhatsAppProfile(ctx, current, first)
@@ -866,6 +879,12 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 		return nil, err
 	}
 	return s.buildSelfServeAuthResult(ctx, seat, tenant)
+}
+
+// isMember reports whether u is the account of a member of the workspace. Such an account has one
+// number. A seat without an email belongs to the owner, who can add more numbers.
+func isMember(u *models.User) bool {
+	return u.Email != "" && !models.IsAccountOwner(u)
 }
 
 // Binding leaves unspecified or blank profile values intact.

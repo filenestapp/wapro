@@ -149,6 +149,10 @@ func TestVerifiedSeatConcurrentBindsMySQL(t *testing.T) {
 
 type seatTestPlan struct{ BillingService }
 
+func (b seatTestPlan) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
+	return b.GetSubscriptionSnapshot(ctx, user.TenantID)
+}
+
 func (seatTestPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	// Deliberately stale usage. The allocating transaction must count for itself.
 	return &SubscriptionSnapshot{TenantID: tenantID, PlanCode: PlanCodeBusiness, EffectivePlanCode: PlanCodeBusiness, SeatLimit: 3}, nil

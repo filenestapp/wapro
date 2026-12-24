@@ -1,6 +1,10 @@
 package services
 
-import "context"
+import (
+	"context"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+)
 
 // verifiedEmailBilling withholds paid entitlements from a workspace whose account email is not
 // verified while the server enforces verification (issue #64). The routes that report a
@@ -24,6 +28,15 @@ func WithVerifiedEmailEntitlements(billing BillingService, auth *AuthService) Bi
 
 func (b *verifiedEmailBilling) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	snapshot, err := b.BillingService.GetSubscriptionSnapshot(ctx, tenantID)
+	return b.restrict(ctx, tenantID, snapshot, err)
+}
+
+func (b *verifiedEmailBilling) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
+	snapshot, err := b.BillingService.GetUserSubscriptionSnapshot(ctx, user)
+	return b.restrict(ctx, user.TenantID, snapshot, err)
+}
+
+func (b *verifiedEmailBilling) restrict(ctx context.Context, tenantID uint, snapshot *SubscriptionSnapshot, err error) (*SubscriptionSnapshot, error) {
 	if tenantID == 0 || !b.auth.RequireVerifiedEmail() {
 		return snapshot, err
 	}
@@ -37,13 +50,7 @@ func (b *verifiedEmailBilling) GetSubscriptionSnapshot(ctx context.Context, tena
 	if err == nil && snapshot != nil {
 		restricted = *snapshot
 	}
-	free := entitlementsForPlanCode(PlanCodeFree)
-	restricted.EffectivePlanCode = PlanCodeFree
-	restricted.Features = free.Features
-	restricted.Pages = free.Pages
-	restricted.Operations = free.Operations
-	restricted.EntitlementToken = ""
-	restricted.EntitlementExpiresAt = 0
+	restricted.withholdPlan()
 	restricted.EmailVerificationRequired = true
 	return &restricted, nil
 }

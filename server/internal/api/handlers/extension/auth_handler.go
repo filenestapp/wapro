@@ -194,6 +194,16 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 				"code":    "SEAT_LIMIT_REACHED",
 				"message": "WhatsApp seat limit reached for your current plan. Please upgrade to add more accounts.",
 			})
+		case errors.Is(err, services.ErrWhatsAppMismatch):
+			c.JSON(http.StatusConflict, gin.H{
+				"code":    "WHATSAPP_MISMATCH",
+				"message": "This account belongs to another WhatsApp number. Please contact your administrator.",
+			})
+		case errors.Is(err, services.ErrSeatDisabled):
+			c.JSON(http.StatusForbidden, gin.H{
+				"code":    "SEAT_DISABLED",
+				"message": "The seat of this WhatsApp number is inactive. Please contact your administrator.",
+			})
 		case errors.Is(err, services.ErrTenantInactive):
 			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Workspace is inactive")
 		default:

@@ -386,6 +386,7 @@ func (s *permissionSyncService) getHardcodedPermissions() []models.AdminPermissi
 		"logs:list", "logs:get", "logs:error_statistics", "logs:cleanup",
 		"tenant_public_configs:get", "tenant_public_configs:update",
 		"billing:manage",
+		"seats:list", "seats:manage",
 		"desktop_updates:prepare", "desktop_updates:publish",
 	}
 

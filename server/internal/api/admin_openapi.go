@@ -655,6 +655,42 @@ func adminOpenAPISchemas() gin.H {
 				"updatedAt":       gin.H{"type": "string", "format": "date-time"},
 			},
 		},
+		"Seat": gin.H{
+			"type":        "object",
+			"description": "The owner or a member of a workspace.",
+			"properties": gin.H{
+				"id":             gin.H{"type": "integer", "example": 12},
+				"displayName":    gin.H{"type": "string", "example": "John Tan"},
+				"email":          gin.H{"type": "string", "example": "john@example.com"},
+				"externalId":     gin.H{"type": "string", "description": "Empty until the account has a WhatsApp number.", "example": "6586424504@c.us"},
+				"phone":          gin.H{"type": "string", "example": "6586424504"},
+				"whatsappRoleId": gin.H{"type": "integer", "nullable": true, "example": 2},
+				"status":         gin.H{"type": "string", "enum": []string{"active", "inactive"}, "example": "active"},
+				"isOwner":        gin.H{"type": "boolean", "example": false},
+				"usesSeat":       gin.H{"type": "boolean", "example": true},
+				"overLimit":      gin.H{"type": "boolean", "description": "The seat has only the functions of the Free plan, because more seats are in use than the plan includes.", "example": false},
+				"createdAt":      gin.H{"type": "string", "format": "date-time"},
+				"lastLoginAt":    gin.H{"type": "string", "format": "date-time", "nullable": true},
+			},
+		},
+		"SeatList": gin.H{
+			"type":        "object",
+			"description": "The seats of a workspace, the owner first, then in the order they joined.",
+			"properties": gin.H{
+				"seatLimit": gin.H{"type": "integer", "example": 3},
+				"seatsUsed": gin.H{"type": "integer", "example": 1},
+				"seats":     gin.H{"type": "array", "items": schemaRef("Seat")},
+			},
+		},
+		"SeatRequest": gin.H{
+			"type":        "object",
+			"description": "Change a seat. A field that is left out keeps its value.",
+			"properties": gin.H{
+				"displayName":    gin.H{"type": "string", "example": "John Tan"},
+				"whatsappRoleId": gin.H{"type": "integer", "nullable": true, "example": 2},
+				"status":         gin.H{"type": "string", "enum": []string{"active", "inactive"}, "example": "active"},
+			},
+		},
 		"UserRequest": gin.H{
 			"type":        "object",
 			"description": "Create or update a WhatsApp extension user.",
@@ -1068,6 +1104,10 @@ func operationResponses(method, path string) gin.H {
 	if (method == http.MethodPut || method == http.MethodDelete) && (path == "/admin/users/:id" || path == "/admin/admin-users/:id") {
 		responses["409"] = errorResponse("Conflict", "Protected owner or linked administrator identity, conflicting edit or duplicate identity.")
 	}
+	if method == http.MethodPatch && path == "/admin/seats/:id" {
+		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED).")
+		responses["409"] = errorResponse("Conflict", "Protected owner, conflicting edit or a disabled workspace.")
+	}
 	// Authentication and verification run before the GET method rejection.
 	if method == http.MethodGet && path == "/admin/mcp" {
 		return gin.H{
@@ -1378,6 +1418,8 @@ func queryParameters(method, path string) []gin.H {
 			queryParam("endTimestamp", "integer", "Optional end time as Unix seconds or milliseconds. endDate is also accepted for compatibility.", 1777602600),
 			queryParam("tenantId", "string", "Super admin only. Restrict data to a tenant. Tenant admins are automatically scoped to their tenant.", "3"),
 		)
+	case "/admin/seats":
+		params = append(params, queryParam("tenantId", "integer", "Super admin only. The workspace to list. Tenant admins are automatically scoped to their tenant.", 3))
 	case "/admin/whatsapp-roles", "/admin/actions":
 		params = append(params, queryParam("tenantId", "integer", "Tenant scope for workspace-level RBAC resources.", 3))
 	}
@@ -1428,6 +1470,10 @@ func schemaNameForPath(path string) string {
 	switch {
 	case path == "/admin/mcp":
 		return "AdminMCPResponse"
+	case path == "/admin/seats":
+		return "SeatList"
+	case strings.HasPrefix(path, "/admin/seats/"):
+		return "Seat"
 	case strings.HasPrefix(path, "/admin/users"):
 		return "User"
 	case strings.HasPrefix(path, "/admin/analytics"):
@@ -1531,6 +1577,8 @@ func requestSchemaName(method, path string) string {
 		return "AccountAttachConfirmRequest"
 	case strings.HasPrefix(path, "/admin/admin-users") && method == http.MethodPost:
 		return "CreateAdminUserRequest"
+	case strings.HasPrefix(path, "/admin/seats/"):
+		return "SeatRequest"
 	case strings.HasPrefix(path, "/admin/users"):
 		return "UserRequest"
 	case path == "/admin/register":
@@ -2043,6 +2091,12 @@ func requestExample(method, path string) gin.H {
 		return gin.H{"enabled": true, "allowedContactIds": []string{}, "allowedIps": []string{}, "messageTemplates": []gin.H{{"id": "welcome", "content": "Hello"}}, "knowledgeBase": []gin.H{}, "tasks": []gin.H{}, "flows": []gin.H{}, "plugins": []gin.H{}}
 	case "SendWhatsAppMessageRequest":
 		return gin.H{"phone": "+65 8084 4907", "message": "Your order has shipped. Reply here if you have any questions.", "userId": "12"}
+	case "Seat":
+		return gin.H{"id": 12, "displayName": "John Tan", "email": "john@example.com", "externalId": "6586424504@c.us", "phone": "6586424504", "whatsappRoleId": 2, "status": "active", "isOwner": false, "usesSeat": true, "overLimit": false, "createdAt": "2026-05-29T10:00:00Z", "lastLoginAt": nil}
+	case "SeatList":
+		return gin.H{"seatLimit": 3, "seatsUsed": 1, "seats": []gin.H{exampleForSchema("Seat")}}
+	case "SeatRequest":
+		return gin.H{"displayName": "John Tan", "whatsappRoleId": 2, "status": "active"}
 	case "UserRequest":
 		return gin.H{"tenantId": 3, "name": "John Tan", "email": "john@example.com", "phone": "6586424504", "whatsappId": "6586424504@c.us", "roleId": 2, "isActive": true}
 	case "TenantRequest":
@@ -2300,6 +2354,8 @@ func routeSummaries() map[string]string {
 		"POST /admin/auth/email/attach/confirm":             "Bind and verify the account email",
 		"GET /admin/openapi.json":                           "Get Admin OpenAPI JSON",
 		"GET /admin/swagger.json":                           "Get Admin Swagger JSON",
+		"GET /admin/seats":                                  "List the seats of a workspace",
+		"PATCH /admin/seats/:id":                            "Change a seat",
 		"GET /admin/analytics/dashboard":                    "Get tenant-scoped dashboard stats",
 		"GET /admin/analytics/tenant-growth":                "Get tenant growth analytics",
 		"GET /admin/analytics/user-activity":                "Get user activity analytics",
@@ -2354,6 +2410,8 @@ func adminRoutePermission(method, path string) string {
 		"POST /admin/users":                                 "users:create",
 		"PUT /admin/users/:id":                              "users:update",
 		"DELETE /admin/users/:id":                           "users:delete",
+		"GET /admin/seats":                                  "seats:list",
+		"PATCH /admin/seats/:id":                            "seats:manage",
 		"GET /admin/analytics/dashboard":                    "analytics:dashboard",
 		"GET /admin/analytics/tenant-growth":                "analytics:tenant_growth",
 		"GET /admin/analytics/user-activity":                "analytics:user_activity",

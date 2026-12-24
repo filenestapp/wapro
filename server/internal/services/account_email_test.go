@@ -323,6 +323,10 @@ func TestAccountOwnerCannotJoinAnotherWorkspace(t *testing.T) {
 
 type snapshotBilling struct{ BillingService }
 
+func (b snapshotBilling) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
+	return b.GetSubscriptionSnapshot(ctx, user.TenantID)
+}
+
 func (snapshotBilling) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	pro := entitlementsForPlanCode(PlanCodePro)
 	return &SubscriptionSnapshot{TenantID: tenantID, PlanCode: PlanCodePro, EffectivePlanCode: PlanCodePro, Status: "trialing",
@@ -358,6 +362,10 @@ func TestUnverifiedWorkspaceGetsNoPaidEntitlements(t *testing.T) {
 }
 
 type failingSnapshotBilling struct{ BillingService }
+
+func (b failingSnapshotBilling) GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error) {
+	return b.GetSubscriptionSnapshot(ctx, user.TenantID)
+}
 
 func (failingSnapshotBilling) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	return nil, errors.New("billing down")

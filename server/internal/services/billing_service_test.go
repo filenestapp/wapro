@@ -197,6 +197,12 @@ func (r *fakeUserRepo) Update(ctx context.Context, user *models.User) error { re
 func (r *fakeUserRepo) ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error) {
 	return nil, nil
 }
+func (r *fakeUserRepo) SeatHolderByExternalID(ctx context.Context, externalID string, tenantID uint) (*models.User, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+func (r *fakeUserRepo) CountSeatsBefore(ctx context.Context, user *models.User) (int64, error) {
+	return 0, nil
+}
 func (r *fakeUserRepo) CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error) {
 	return r.seatsByTenant[tenantID], nil
 }

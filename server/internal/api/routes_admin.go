@@ -111,6 +111,13 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				adminUsers.DELETE("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "admin_users:delete"), adminAdminUser.Delete)
 			}
 
+			// Seats of a workspace
+			seats := protected.Group("/seats")
+			{
+				seats.GET("", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:list"), adminUser.ListSeats)
+				seats.PATCH("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.UpdateSeat)
+			}
+
 			// User management routes (require users:* permissions) - WhatsApp users
 			users := protected.Group("/users")
 			{

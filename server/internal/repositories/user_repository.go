@@ -27,6 +27,8 @@ type UserRepository interface {
 	UpdateWhatsAppProfile(ctx context.Context, expected *models.User, patch WhatsAppProfileUpdate) (*models.User, error)
 	ListByTenant(ctx context.Context, tenantID uint) ([]*models.User, error)
 	CountBoundWhatsAppSeatsByTenant(ctx context.Context, tenantID uint) (int64, error)
+	SeatHolderByExternalID(ctx context.Context, externalID string, tenantID uint) (*models.User, error)
+	CountSeatsBefore(ctx context.Context, user *models.User) (int64, error)
 }
 
 type userRepository struct {
@@ -194,6 +196,32 @@ func (r *userRepository) CountBoundWhatsAppSeatsByTenant(ctx context.Context, te
 		return 0, err
 	}
 	return count, nil
+}
+
+// SeatHolderByExternalID finds the user of a number in a workspace, also when the seat is inactive.
+func (r *userRepository) SeatHolderByExternalID(ctx context.Context, externalID string, tenantID uint) (*models.User, error) {
+	var user models.User
+	if err := r.db.WithContext(ctx).Where("external_id = ? AND tenant_id = ?", externalID, tenantID).Take(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// CountSeatsBefore counts the seats that keep the plan before this user when a workspace uses
+// more seats than its plan includes: the owner first, then the seats in the order they joined.
+// services.OrderSeats applies the same order to a list.
+// Until users have a join time (issue #329) the ID stands for it. It differs only for a user that
+// was moved here from another workspace.
+func (r *userRepository) CountSeatsBefore(ctx context.Context, user *models.User) (int64, error) {
+	if models.IsAccountOwner(user) {
+		return 0, nil
+	}
+	var count int64
+	err := r.db.WithContext(ctx).Model(&models.User{}).
+		Where("tenant_id = ? AND id <> ? AND "+boundSeatCondition, user.TenantID, user.ID).
+		Where("id < ? OR ("+AccountOwnerCondition+")", user.ID).
+		Count(&count).Error
+	return count, err
 }
 
 // WithWhatsAppSeatLock serializes new allocations across processes. Lock users

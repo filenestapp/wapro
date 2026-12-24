@@ -86,6 +86,9 @@ type SubscriptionSnapshot struct {
 	// EmailVerificationRequired: the workspace must verify its account email before it can use
 	// these entitlements; Features/Pages/Operations are Free and no lease is issued (issue #64).
 	EmailVerificationRequired bool `json:"emailVerificationRequired,omitempty"`
+	// SeatOverLimit: more seats are in use than the plan includes, and this user is not among those
+	// that keep the plan. Features/Pages/Operations are Free and no lease is issued.
+	SeatOverLimit bool `json:"seatOverLimit,omitempty"`
 }
 
 type CheckoutSessionRequest struct {
@@ -115,6 +118,9 @@ type BillingService interface {
 	NewSubscription(ctx context.Context, startTrial bool) *models.Subscription
 	GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error)
 	CheckFeature(ctx context.Context, tenantID uint, featureKey string) error
+	// The two methods for a user also apply the order of seats when too many are in use.
+	GetUserSubscriptionSnapshot(ctx context.Context, user *models.User) (*SubscriptionSnapshot, error)
+	CheckUserFeature(ctx context.Context, user *models.User, featureKey string) error
 	ConsumeAICredits(ctx context.Context, tenantID, userID uint, feature string, credits int) (remaining int, limit int, err error)
 	CreateCheckoutSession(ctx context.Context, tenantID uint, req CheckoutSessionRequest) (string, error)
 	CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error)
