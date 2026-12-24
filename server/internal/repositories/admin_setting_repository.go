@@ -10,7 +10,6 @@ import (
 type AdminSettingRepository interface {
 	ListSettings(ctx context.Context, page, pageSize int, search, tenantID string) ([]models.Setting, int64, error)
 	GetSetting(ctx context.Context, key string) (*models.Setting, error)
-	DeleteSetting(ctx context.Context, key string) error
 }
 
 type adminSettingRepository struct {
@@ -54,8 +53,4 @@ func (r *adminSettingRepository) GetSetting(ctx context.Context, key string) (*m
 		return nil, err
 	}
 	return &setting, nil
-}
-
-func (r *adminSettingRepository) DeleteSetting(ctx context.Context, key string) error {
-	return r.db.WithContext(ctx).Model(&models.Setting{}).Where("key = ?", key).Update("is_deleted", true).Error
 }

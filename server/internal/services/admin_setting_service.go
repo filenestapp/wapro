@@ -10,7 +10,6 @@ import (
 type AdminSettingService interface {
 	ListSettings(ctx context.Context, page, pageSize int, search, tenantID string) ([]AdminSettingResponse, int64, error)
 	GetSetting(ctx context.Context, key string) (*AdminSettingResponse, error)
-	DeleteSetting(ctx context.Context, key string) error
 }
 
 type adminSettingService struct {
@@ -42,10 +41,6 @@ func (s *adminSettingService) GetSetting(ctx context.Context, key string) (*Admi
 	}
 	resp := s.toResponse(setting)
 	return &resp, nil
-}
-
-func (s *adminSettingService) DeleteSetting(ctx context.Context, key string) error {
-	return s.repo.DeleteSetting(ctx, key)
 }
 
 func (s *adminSettingService) toResponse(setting *models.Setting) AdminSettingResponse {

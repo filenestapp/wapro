@@ -301,7 +301,6 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 		"DELETE /admin/media/:id",
 		"GET /admin/settings",
 		"GET /admin/settings/:key",
-		"DELETE /admin/settings/:key",
 		"GET /admin/permissions",
 		"GET /admin/permissions/:id",
 		"POST /admin/permissions",

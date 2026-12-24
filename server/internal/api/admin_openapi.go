@@ -2410,7 +2410,6 @@ func adminRoutePermission(method, path string) string {
 		"DELETE /admin/media/:id":                           "media:delete",
 		"GET /admin/settings":                               "settings:list",
 		"GET /admin/settings/:key":                          "settings:get",
-		"DELETE /admin/settings/:key":                       "settings:delete",
 		"GET /admin/permissions":                            "permissions:list",
 		"GET /admin/permissions/:id":                        "permissions:get",
 		"POST /admin/permissions":                           "permissions:create",
