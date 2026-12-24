@@ -19,9 +19,13 @@ type invitePlan struct {
 	BillingService
 	code  string
 	seats int
+	err   error
 }
 
 func (p *invitePlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
 	return &SubscriptionSnapshot{TenantID: tenantID, PlanCode: p.code, EffectivePlanCode: p.code, SeatLimit: p.seats}, nil
 }
 
@@ -356,6 +360,7 @@ func TestInvitationEmailLeavesOutAWebAddress(t *testing.T) {
 	for name, want := range map[string]string{
 		"Acme Pte. Ltd.": "Acme Pte. Ltd.", "Tan & Co": "Tan & Co", "阿明贸易": "阿明贸易", "Ac\u202eme\u200b": "Acme", " \t": "",
 		"Pay at https://bad.example": "", "WWW.bad": "", "bad.example/pay": "", "bad.exa\u200bmple": "",
+		"bad。example": "", "bad．example": "", "नमस्ते.भारत": "", "...": "", "\u115f": "", "7": "7",
 	} {
 		if got := invitationWorkspaceName(name); got != want {
 			t.Errorf("%q becomes %q, want %q", name, got, want)
@@ -367,4 +372,16 @@ func TestInvitationEmailLeavesOutAWebAddress(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestInvitationIsNotAcceptedWithoutThePlan(t *testing.T) {
+	f := newInviteFixture(t, 3)
+	if _, err := f.invite("new@example.test", nil); err != nil {
+		t.Fatal(err)
+	}
+	token := f.token()
+	f.plan.err = errors.New("the plan cannot be read")
+	f.want("plan not readable", f.accept(token), f.plan.err)
+	f.plan.err = nil
+	f.want("plan readable again", f.accept(token), nil)
 }

@@ -51,6 +51,7 @@ func (b *verifiedEmailBilling) restrict(ctx context.Context, tenantID uint, snap
 		restricted = *snapshot
 	}
 	restricted.withholdPlan()
+	restricted.SeatOverLimit = false // Every seat has the Free functions now.
 	restricted.EmailVerificationRequired = true
 	return &restricted, nil
 }

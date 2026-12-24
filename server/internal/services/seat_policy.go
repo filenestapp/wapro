@@ -8,8 +8,8 @@ import (
 )
 
 var (
-	// ErrWhatsAppMismatch means that a member account is used with a number of another seat.
-	ErrWhatsAppMismatch = errors.New("the account belongs to another WhatsApp number")
+	// ErrWhatsAppMismatch means that an account is used with a number that it cannot sign in with.
+	ErrWhatsAppMismatch = errors.New("the account cannot be used with this WhatsApp number")
 	// ErrSeatDisabled means that the seat of the number is inactive.
 	ErrSeatDisabled = errors.New("the seat of this WhatsApp number is inactive")
 )
@@ -32,17 +32,24 @@ func (p SeatPolicy) Limit(ownerVerified bool) (int, bool) {
 
 // SeatPolicy is the one rule for every way to take a seat: binding and the admin portal.
 func (s *AuthService) SeatPolicy(ctx context.Context, tenantID uint) SeatPolicy {
+	policy, _ := s.readSeatPolicy(ctx, tenantID)
+	return policy
+}
+
+// readSeatPolicy also returns why the plan could not be read. The policy then has no limit of a plan.
+func (s *AuthService) readSeatPolicy(ctx context.Context, tenantID uint) (SeatPolicy, error) {
 	var snapshot *SubscriptionSnapshot
+	var err error
 	if s.billingService != nil {
-		snapshot, _ = s.billingService.GetSubscriptionSnapshot(ctx, tenantID)
+		snapshot, err = s.billingService.GetSubscriptionSnapshot(ctx, tenantID)
 	}
 	if s.RequireVerifiedEmail() {
-		return SeatPolicy{enforced: true, verified: verifiedSeatLimit(snapshot), unverified: 1}
+		return SeatPolicy{enforced: true, verified: verifiedSeatLimit(snapshot), unverified: 1}, err
 	}
 	if snapshot == nil {
-		return SeatPolicy{}
+		return SeatPolicy{}, err
 	}
-	return SeatPolicy{enforced: true, verified: snapshot.SeatLimit, unverified: snapshot.SeatLimit}
+	return SeatPolicy{enforced: true, verified: snapshot.SeatLimit, unverified: snapshot.SeatLimit}, err
 }
 
 // defaultSeatRoleID returns the default WhatsApp role of the workspace, or nil without one.

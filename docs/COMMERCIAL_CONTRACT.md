@@ -47,7 +47,7 @@ Standard success responses wrap data as:
 | `400` | `CONSENT_REQUIRED` | An invitation is accepted without the confirmation of §4.1 item 12 | Show the confirmation |
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2) | Ask the person to contact the workspace owner or administrator |
 | `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace | Ask the person to contact the workspace administrator |
-| `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat (§4.1 item 4) | Ask the person to open WhatsApp with their own number |
+| `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat, or anyone binds the number of another account that has its own email (§4.1 item 4) | Ask the person to sign in with the account of this number or to open WhatsApp with their own number |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
 Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED` and `INTEGRATION_UNAVAILABLE`.
@@ -140,7 +140,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
 4. **`POST /api/auth/bind-whatsapp`** (Bearer JWT required)
    - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "..." }`
    - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if the effective limit in item 10 would be exceeded. A new seat gets the default WhatsApp role of the workspace. The owner's own account has no role.
-   - The owner can bind more than one number. A member, an account with its own email that is not the owner, has one number: another number, or the number of another seat, answers `409 WHATSAPP_MISMATCH`. The number of an inactive seat answers `403 SEAT_DISABLED`.
+   - The owner can bind more than one number. A member, an account with its own email that is not the owner, has one number: another number, or the number of another seat, answers `409 WHATSAPP_MISMATCH`. The number of an account with its own email, the owner's included, answers the same to every other account of the workspace: its user signs in with that email. The number of an inactive seat answers `403 SEAT_DISABLED`.
 5. **`GET /api/auth/permissions`** (Bearer JWT required)
    - Response `data`: `{ "pages": Record<string, boolean>, "operations": Record<string, boolean> }` (role permissions intersected with plan entitlements).
    - If an assigned role cannot be read or either stored permission map is malformed, this response and sign-in, identification and binding permissions include `"roleUnavailable": true` and explicitly deny all role-controlled pages and operations. Retain sign-in, retry and sign-out. Do not lift the restriction from a plan, cached lease or failed retry. A successful fresh permissions read restores only the role and plan intersection. The field is omitted otherwise. Guests, unassigned users, a confirmed absent permission row and valid legacy roles retain their existing behavior. The admin role permissions editor receives HTTP 503 on an unreadable permission row and must retry before editing.
