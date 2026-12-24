@@ -9,18 +9,21 @@ LDFLAGS=-ldflags "-X main.Version=$(VERSION) -s -w"
 # run, restart and dev read this file, when it exists, before .env. Its values win over those in .env.
 LOCAL_ENV_FILE=.env.local
 
+# True if the PID file names a running server. The number alone may belong to another program by now.
+SERVER_RUNNING=ps -p "$$(cat $(PID_FILE) 2>/dev/null)" -o comm= 2>/dev/null | grep -qF "$(BINARY_NAME)"
+
 .PHONY: run dev build build-linux build-linux-arm64 build-all clean stop restart status log sync-permissions sql-migrate deploy deploy-prod deploy-staging deploy-dev deploy-helper
 
 # Run the built binary in background
 run: build
-	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
+	@if $(SERVER_RUNNING); then \
 		echo "Server already running (PID $$(cat $(PID_FILE))). Use 'make restart' to restart."; \
 		exit 1; \
 	fi
 	@echo "Starting server in background..."
 	@LOCAL_ENV_FILE=$(LOCAL_ENV_FILE) nohup $(BUILD_DIR)/$(BINARY_NAME) > $(LOG_FILE) 2>&1 & echo $$! > $(PID_FILE)
 	@sleep 0.5
-	@if kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
+	@if $(SERVER_RUNNING); then \
 		echo "Server started (PID $$(cat $(PID_FILE)), log: $(LOG_FILE))"; \
 	else \
 		echo "Server failed to start. Check $(LOG_FILE)"; \
@@ -76,21 +79,21 @@ clean: stop
 stop:
 	@if [ -f $(PID_FILE) ]; then \
 		PID=$$(cat $(PID_FILE)) && \
-		if kill -0 $$PID 2>/dev/null; then \
+		if $(SERVER_RUNNING); then \
 			echo "Stopping server (PID $$PID)..."; \
 			kill $$PID; \
 			tries=0; \
-			while kill -0 $$PID 2>/dev/null && [ $$tries -lt 175 ]; do \
+			while $(SERVER_RUNNING) && [ $$tries -lt 175 ]; do \
 				sleep 0.2; \
 				tries=$$((tries + 1)); \
 			done; \
-			if kill -0 $$PID 2>/dev/null; then \
+			if $(SERVER_RUNNING); then \
 				echo "Still running after 35 seconds. Force killing..."; \
 				kill -9 $$PID 2>/dev/null; \
 			fi; \
 			echo "Server stopped."; \
 		else \
-			echo "Process $$PID not running, cleaning stale PID file."; \
+			echo "Server not running, cleaning stale PID file."; \
 		fi; \
 		rm -f $(PID_FILE); \
 	else \
@@ -102,7 +105,7 @@ restart: build stop run
 
 # Show server status
 status:
-	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
+	@if $(SERVER_RUNNING); then \
 		echo "Server running (PID $$(cat $(PID_FILE)))"; \
 	else \
 		echo "Server not running"; \
