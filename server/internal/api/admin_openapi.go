@@ -1128,6 +1128,10 @@ func operationResponses(method, path string) gin.H {
 			codedErrorSchema("ErrorEnvelope", 500, "Unexpected server-side error."),
 		}})
 	}
+	if protected && !middleware.RouteExempt(method, path, adminTeamPortalExempt("/admin")) {
+		responses["402"] = jsonResponse("Payment Required. The plan of the workspace does not include this function.",
+			codedErrorSchema("AuthErrorEnvelope", "UPGRADE_REQUIRED", "This feature requires a paid plan upgrade"))
+	}
 	if path == "/admin/change-password" {
 		responses["403"] = jsonResponse("A signed-in administrator session is required.", adminMiddlewareError("forbidden"))
 		responses["409"] = errorResponse("Conflict", "The administrator changed before the password update completed.")
@@ -1136,7 +1140,7 @@ func operationResponses(method, path string) gin.H {
 		responses["409"] = errorResponse("Conflict", "Protected owner or linked administrator identity, conflicting edit or duplicate identity.")
 	}
 	if method == http.MethodPatch && path == "/admin/seats/:id" {
-		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED).")
+		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED) or the workspace has no Business plan (UPGRADE_REQUIRED).")
 		responses["409"] = errorResponse("Conflict", "Protected owner, conflicting edit or a disabled workspace.")
 	}
 	if method == http.MethodPost && strings.HasPrefix(path, "/admin/seats/") {
@@ -1145,10 +1149,14 @@ func operationResponses(method, path string) gin.H {
 		responses["429"] = errorResponse("Too Many Requests", "RESEND_COOLDOWN with retryAfterSeconds.")
 		responses["503"] = errorResponse("Service Unavailable", "Emails cannot be sent (EMAIL_CODE_UNAVAILABLE).")
 	}
+	if method == http.MethodPut && path == "/admin/users/:id" {
+		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED).")
+	}
 	// Authentication and verification run before the GET method rejection.
 	if method == http.MethodGet && path == "/admin/mcp" {
 		return gin.H{
 			"401": responses["401"],
+			"402": responses["402"],
 			"403": responses["403"],
 			"405": jsonResponse("Method Not Allowed. Use POST /admin/mcp for Streamable HTTP JSON-RPC requests.", adminMiddlewareError("method_not_allowed")),
 			"500": responses["500"],

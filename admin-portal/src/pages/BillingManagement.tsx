@@ -48,7 +48,12 @@ const formatStorageMb = (mb: number) => {
   return `${Math.round(mb)} MB`;
 };
 
-const BillingManagement: React.FC = () => {
+interface BillingManagementProps {
+  // Called with each plan read here, so the menu follows an upgrade.
+  onSubscription?: (subscription: SubscriptionSnapshot) => void;
+}
+
+const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription }) => {
   const { isSuperAdmin, user, hasPermission } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
@@ -77,14 +82,16 @@ const BillingManagement: React.FC = () => {
     setLoading(true);
     setLoadError(null);
     try {
-      setSubscription(await apiService.getBillingSubscription(isSuperAdmin ? tenantId : undefined));
+      const next = await apiService.getBillingSubscription(isSuperAdmin ? tenantId : undefined);
+      setSubscription(next);
+      onSubscription?.(next);
     } catch (err: any) {
       setSubscription(null);
       setLoadError(err?.message || 'Failed to load subscription');
     } finally {
       setLoading(false);
     }
-  }, [isSuperAdmin, tenantId]);
+  }, [isSuperAdmin, onSubscription, tenantId]);
 
   useEffect(() => {
     loadSubscription();

@@ -2,6 +2,15 @@ package admin
 
 import "testing"
 
+func TestDefaultAdminRoleCanRemoveAdministrators(t *testing.T) {
+	if !hasAdminRolePermission(defaultAdminRolePermissions("admin"), "admin_users:delete") {
+		t.Fatal("the admin role must include admin_users:delete")
+	}
+	if hasAdminRolePermission(defaultAdminRolePermissions("viewer"), "admin_users:delete") {
+		t.Fatal("the viewer role must not include admin_users:delete")
+	}
+}
+
 func TestDefaultAdminRolePermissionsIncludeChatMessagesGetByPhone(t *testing.T) {
 	for _, role := range []string{"admin", "viewer"} {
 		permissions := defaultAdminRolePermissions(role)

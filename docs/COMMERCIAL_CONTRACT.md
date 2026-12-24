@@ -18,8 +18,8 @@
 | Plan Code | Name | Monthly Price | Yearly Price | Base WhatsApp Seats | Monthly AI Credits | Cloud Storage | Key Features |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `free` | Free | `$0` | `$0` | `1` | `50` | `100 MB` | Local productivity (`dashboard`, `contacts`, `message-templates`, `settings`), basic AI (`50` credits/mo). `cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`. The page `bulk-message` and the operations `bulk-message:send` and `bulk-message:create` are on, within the limits of §4.1.2. |
-| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the integration connections and actions under `/api/integrations` (§4.4), also as steps inside Flows, stay Business-only and answer `402 UPGRADE_REQUIRED`. |
-| `business` | Business | `$49` | `$470` (`~20% off`) | `3`, each extra seat `$20` per month or `$192` per year | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, integration connections and actions (§4.4), and the plugins and Flow steps that run them). |
+| `pro` | Pro | `$19` | `$182` (`~20% off`) | `1` | `2,000` | `2,048 MB` (`2 GB`) | Includes `14`-day trial on new workspaces. Unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, plus ordinary Flows and Auto-forward for an active trial and paid Pro (#122): pages `workflow` and `message-forwarding`, operations `workflow:create`, `workflow:update`, `workflow:delete` and `message-forwarding:update`. `team_portal=false`. `plugins_webhooks=false`: pages `credentials` and `plugins`, operations `credentials:update` and `plugins:create`/`update`/`delete`, and the integration connections and actions under `/api/integrations` (§4.4), also as steps inside Flows, stay Business-only and answer `402 UPGRADE_REQUIRED`. |
+| `business` | Business | `$49` | `$470` (`~20% off`) | `3`, each extra seat `$20` per month or `$192` per year | `10,000` | `10,240 MB` (`10 GB`) | Everything in Pro (including `workflow` and `message-forwarding`), plus `plugins_webhooks` (`plugins`, `credentials`, integration connections and actions (§4.4), and the plugins and Flow steps that run them) and `team_portal` (the whole Admin Portal, §5 lists what every plan can use). |
 
 Plan entitlements (`features`, `pages`, `operations` and the entitlement lease) are computed from the effective plan code on every snapshot, so a plan rule change applies to stored subscriptions without a data change. Leases issued before such a change keep their old claims until they are refreshed (at most 24 hours). The plan catalog (`GET /api/billing/plans`) reads the stored plan rows, which the server rewrites from the code defaults at startup.
 
@@ -40,7 +40,7 @@ Standard success responses wrap data as:
 
 | HTTP Status | `code` Field | Trigger Condition | Required Client Action |
 | --- | --- | --- | --- |
-| `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
+| `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, `team_portal`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
 | `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8), or an invitation or its acceptance (§5 item 13, §4.1 item 12) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `409` | `INVITATION_EXISTS` | The address or the seat has an open invitation (§5 item 13) | Offer to send it again or withdraw it |
 | `400` | `INVITATION_INVALID` | An invitation link expired, was replaced, used or withdrawn (§4.1 item 12) | Ask the person to request a new one from the administrator |
@@ -273,7 +273,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
          "seatLimit": 1,
          "aiCreditsMonthly": 2000,
          "storageLimitMb": 2048,
-         "features": { "cloud_sync": true, "cloud_media": true, "bulk_campaigns": true, "ai": true, "plugins_webhooks": false, "team_portal": true },
+         "features": { "cloud_sync": true, "cloud_media": true, "bulk_campaigns": true, "ai": true, "plugins_webhooks": false, "team_portal": false },
          "stripeConfigured": true
        }
      ]
@@ -299,7 +299,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
        "currentPeriodEnd": null,
        "cancelAtPeriodEnd": false,
        "hasStripeCustomer": false,
-       "features": { "cloud_sync": true, "cloud_media": true, "bulk_campaigns": true, "ai": true, "plugins_webhooks": false, "team_portal": true },
+       "features": { "cloud_sync": true, "cloud_media": true, "bulk_campaigns": true, "ai": true, "plugins_webhooks": false, "team_portal": false },
        "pages": { ... },
        "operations": { ... },
        "entitlementToken": "<24h-HS256-jwt>",
@@ -545,6 +545,13 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 ---
 
 ## 5. Admin Portal API Contract (`/admin/*`)
+
+Without `team_portal` in the plan of the workspace, every authenticated route answers `402 UPGRADE_REQUIRED` with `"feature": "team_portal"`, except `/admin/logout`, `/admin/me`, `/admin/change-password`, `/admin/auth/email/*`, `/admin/billing/*` and the routes below. This also applies to API keys and to the calls of `POST /admin/mcp`. Stored data is kept. Platform super admins are not affected.
+
+- Every plan can view, change and delete its existing WhatsApp users: `GET /admin/users`, and `GET`, `PUT` and `DELETE /admin/users/:id`. The change covers all data of the user, including the number, email and password, and deactivating and activating again, within the seat limit (item 8). Creating a user needs `team_portal`.
+- Every plan can view and delete administrators, sessions and API keys: `GET` of `/admin/admin-users`, `/admin/sessions` and `/admin/api-keys`, and `GET` and `DELETE` of `/:id` below them.
+- When the plan cannot be read, the gated routes answer `500` and stay closed.
+- While the account email must be verified (§4.1.2), `403 EMAIL_VERIFICATION_REQUIRED` comes first, also on `/admin/billing/*`.
 
 1. **`POST /admin/register`** (Public, rate-limited `10/min`)
    - Request: `{ "email": "...", "password": "<>=8 chars>", "displayName": "...", "workspaceName": "...", "locale": "en", "code": "123456" }`

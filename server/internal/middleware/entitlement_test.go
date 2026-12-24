@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -118,5 +120,56 @@ func TestMeterAICreditsEnforcesQuotaAndSetsHeaders(t *testing.T) {
 	r2.ServeHTTP(w2, httptest.NewRequest(http.MethodPost, "/ai", nil))
 	if w2.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 for AI quota exceeded, got %d", w2.Code)
+	}
+}
+
+func TestAdminRequireFeatureByScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenant := uint(5)
+	owner := &models.AdminUser{TenantID: &tenant, Role: "admin"}
+	super := &models.AdminUser{IsSuperAdmin: true}
+	for _, tc := range []struct {
+		name string
+		user *models.AdminUser
+		key  *models.AdminAPIKey
+		err  error
+		path string
+		want int
+	}{
+		{"open method", owner, nil, services.ErrUpgradeRequired, "/admin/users", http.StatusOK},
+		{"plan with the feature", owner, nil, nil, "/admin/contacts", http.StatusOK},
+		{"plan without it", owner, nil, services.ErrUpgradeRequired, "/admin/contacts", http.StatusPaymentRequired},
+		{"billing stays open", owner, nil, services.ErrUpgradeRequired, "/admin/billing/subscription", http.StatusOK},
+		{"super admin", super, nil, services.ErrUpgradeRequired, "/admin/contacts", http.StatusOK},
+		{"workspace key of a super admin", super, &models.AdminAPIKey{TenantID: &tenant}, services.ErrUpgradeRequired, "/admin/contacts", http.StatusPaymentRequired},
+		{"plan cannot be read", owner, nil, errors.New("down"), "/admin/contacts", http.StatusInternalServerError},
+	} {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set(string(AdminUserContextKey), tc.user)
+			if tc.key != nil {
+				c.Set(string(AdminAPIKeyContextKey), tc.key)
+			}
+		}, AdminRequireFeature(&stubBillingService{featureErr: tc.err}, "team_portal", "/admin/billing/*", "GET /admin/users"))
+		ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+		r.GET("/admin/contacts", ok)
+		r.GET("/admin/users", ok)
+		r.POST("/admin/users", ok)
+		r.GET("/admin/billing/subscription", ok)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, w.Code, tc.want)
+		}
+		if w.Code == http.StatusPaymentRequired && !strings.Contains(w.Body.String(), `"feature":"team_portal"`) {
+			t.Errorf("%s: body %s", tc.name, w.Body.String())
+		}
+		if tc.err == services.ErrUpgradeRequired && tc.user != super {
+			w = httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/admin/users", nil))
+			if w.Code != http.StatusPaymentRequired {
+				t.Errorf("%s: another method got %d", tc.name, w.Code)
+			}
+		}
 	}
 }

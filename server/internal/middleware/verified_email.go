@@ -44,6 +44,23 @@ func VerifiedEmailExempt(path string, routes []string) bool {
 	return false
 }
 
+// RouteExempt is VerifiedEmailExempt for routes that may start with an HTTP method, for example
+// "DELETE /admin/users/:id". Such an entry covers only requests with that method.
+func RouteExempt(method, path string, routes []string) bool {
+	for _, r := range routes {
+		if m, pattern, ok := strings.Cut(r, " "); ok {
+			if m != method {
+				continue
+			}
+			r = pattern
+		}
+		if VerifiedEmailExempt(path, []string{r}) {
+			return true
+		}
+	}
+	return false
+}
+
 // RequireVerifiedEmail refuses extension JWT requests from workspaces whose account email is
 // not verified, while the server enforces verification. It runs after AuthResolver. Guests
 // (tenant 0) pass through to the existing entitlement checks (402 UPGRADE_REQUIRED). Exempt

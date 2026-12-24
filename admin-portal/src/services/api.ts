@@ -298,6 +298,12 @@ class ApiService {
           window.dispatchEvent(new CustomEvent('admin:email-verification-required'));
         }
 
+        // The plan changed and no longer includes the portal pages (contract §5).
+        if (error.response?.status === 402 && error.response?.data?.code === 'UPGRADE_REQUIRED' &&
+            error.response.data.feature === 'team_portal') {
+          window.dispatchEvent(new CustomEvent('admin:plan-changed'));
+        }
+
         // Handle server error responses
         if (error.response?.data) {
           const errorData = error.response.data as ApiErrorResponse;

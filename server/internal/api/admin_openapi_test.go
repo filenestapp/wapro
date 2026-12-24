@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 )
 
 func TestAdminOpenAPISpecDocumentsEveryAdminRoute(t *testing.T) {
@@ -373,6 +375,11 @@ func TestAdminOpenAPIEmailGateMatchesProtectedRoutes(t *testing.T) {
 			if strings.Contains(string(forbidden), "EMAIL_VERIFICATION_REQUIRED") != gated ||
 				(gated && !containsRef(responses["403"], "#/components/schemas/AuthErrorEnvelope")) {
 				t.Fatalf("%s %s has an incorrect gate response: %s", method, path, forbidden)
+			}
+			ginPath := strings.NewReplacer("{", ":", "}", "").Replace(path)
+			planGated := gated && !middleware.RouteExempt(strings.ToUpper(method), ginPath, adminTeamPortalExempt("/admin"))
+			if _, documented := responses["402"]; planGated && !documented {
+				t.Fatalf("%s %s must document the plan refusal", method, path)
 			}
 		}
 	}

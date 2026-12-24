@@ -834,6 +834,7 @@
   "users.role.help": "修改角色后，用户需要在插件里重新登录。",
   "users.role.default": "{name}（默认）",
   "users.noRole": "无角色（不受限制）",
+  "users.roleSet": "已设置角色",
   "users.owner": "工作区所有者",
   "users.owner.help": "这是工作区所有者，不能在这里修改邮箱、密码、状态、角色和所属工作区。",
   "users.pending": "待启用",

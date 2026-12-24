@@ -291,6 +291,17 @@ func TestAdminScopeMySQL(t *testing.T) {
 		expect(t, full, "PUT", fmt.Sprintf("/admin/admin-users/%d", boss.ID), `{"displayName":"x","role":"admin","tenantId":1}`, 200)
 		expect(t, full, "PUT", fmt.Sprintf("/admin/admin-users/%d", boss.ID), `{"tenantId":2}`, 403)
 		expect(t, full, "POST", "/admin/admin-users", `{"username":"peer","email":"peer@example.test","password":"fixture-123","role":"admin"}`, 200)
+		// The built-in role can remove an equal, but not itself.
+		var equal models.AdminUser
+		if err := db.Where("username = ?", "peer").Take(&equal).Error; err != nil {
+			t.Fatal(err)
+		}
+		expect(t, full, "DELETE", fmt.Sprintf("/admin/admin-users/%d", equal.ID), "", 200)
+		var self models.AdminUser
+		if err := db.Where("username = ?", "full").Take(&self).Error; err != nil {
+			t.Fatal(err)
+		}
+		expect(t, full, "DELETE", fmt.Sprintf("/admin/admin-users/%d", self.ID), "", 409)
 		expect(t, platform, "POST", "/admin/admin-users", `{"username":"root2","email":"root2@example.test","password":"fixture-123","isSuperAdmin":true}`, 200)
 	})
 

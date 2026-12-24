@@ -377,7 +377,7 @@ var (
 	proAutomationPages      = []string{"workflow", "message-forwarding"}
 	proAutomationOperations = []string{"workflow:create", "workflow:update", "workflow:delete", "message-forwarding:update"}
 	// Business integrations that must remain unavailable on Pro.
-	businessOnlyFeatures   = []string{"plugins_webhooks"}
+	businessOnlyFeatures   = []string{"plugins_webhooks", "team_portal"}
 	businessOnlyPages      = []string{"credentials", "plugins"}
 	businessOnlyOperations = []string{"credentials:update", "plugins:create", "plugins:update", "plugins:delete"}
 )

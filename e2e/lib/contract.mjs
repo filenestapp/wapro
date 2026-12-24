@@ -33,7 +33,7 @@ export const PLANS = Object.freeze({
       bulk_campaigns: true,
       ai: true,
       plugins_webhooks: false,
-      team_portal: true,
+      team_portal: false,
     }),
   }),
   business: Object.freeze({
