@@ -69,6 +69,8 @@ const SeatManagement: React.FC = () => {
   const [inviting, setInviting] = useState<Seat | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm<InviteForm>();
+  // State is one render late: a second click must not send twice.
+  const busyRef = useRef(false);
   const latestLoad = useRef(0);
 
   const load = useCallback(async () => {
@@ -86,6 +88,9 @@ const SeatManagement: React.FC = () => {
       if (current === latestLoad.current) setLoading(false);
     }
   }, [requestTenant, tenantId]);
+  // A change can end after another workspace was chosen: read the list of that one.
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useEffect(() => {
     setList(null);
@@ -116,6 +121,8 @@ const SeatManagement: React.FC = () => {
 
   // Runs one change, then reads the list again: seats in use and other rows can change too.
   const change = async (work: () => Promise<unknown>, done: string): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     try {
       await work();
@@ -125,8 +132,9 @@ const SeatManagement: React.FC = () => {
       message.error(errorText(error));
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
-      load();
+      loadRef.current();
     }
   };
 
@@ -142,7 +150,7 @@ const SeatManagement: React.FC = () => {
   };
 
   const sendInvitation = async (values: InviteForm) => {
-    if (!inviting || busy) return;
+    if (!inviting) return;
     const { whatsappRoleId, ...rest } = values;
     // Without the list of roles nobody chose one: the server takes the default or keeps the role.
     const data = roles ? { ...rest, whatsappRoleId: whatsappRoleId || null } : rest;
@@ -380,6 +388,10 @@ const SeatManagement: React.FC = () => {
         okText={t('seats.invite.send')}
         cancelText={t('common.cancel')}
         confirmLoading={busy}
+        cancelButtonProps={{ disabled: busy }}
+        closable={!busy}
+        maskClosable={!busy}
+        keyboard={!busy}
         forceRender
       >
         <Alert

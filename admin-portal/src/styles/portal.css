@@ -817,6 +817,11 @@ button.portal-record__title:hover {
   flex-wrap: wrap;
 }
 
+/* A long email address must not push the rest out of the card. */
+.portal-card-row .portal-record__text {
+  overflow-wrap: anywhere;
+}
+
 /* Dashboard */
 .portal-metric-grid {
   display: grid;
