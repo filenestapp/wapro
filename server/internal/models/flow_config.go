@@ -18,6 +18,9 @@ var replacedFlowFields = map[string]bool{
 	"webhookUrl": true, "method": true, "credentialId": true, "token": true, "manualToken": true,
 }
 
+// ReplacedByAction reports whether a field described a request that an integration action describes now.
+func ReplacedByAction(field string) bool { return replacedFlowFields[field] }
+
 // CleanFlowConfig returns a flow's settings without the fields that its integration action replaced,
 // and whether there were any. Everything else stays as it was written, and anything that is not such
 // a config is returned unchanged.

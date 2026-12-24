@@ -14,15 +14,17 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services/integrations"
 )
 
 type TenantPublicConfigHandler struct {
-	db         *gorm.DB
-	translator *i18n.Manager
+	db           *gorm.DB
+	integrations *integrations.Service
+	translator   *i18n.Manager
 }
 
-func NewTenantPublicConfigHandler(db *gorm.DB, translator *i18n.Manager) *TenantPublicConfigHandler {
-	return &TenantPublicConfigHandler{db: db, translator: translator}
+func NewTenantPublicConfigHandler(db *gorm.DB, service *integrations.Service, translator *i18n.Manager) *TenantPublicConfigHandler {
+	return &TenantPublicConfigHandler{db: db, integrations: service, translator: translator}
 }
 
 type tenantPublicConfigRequest struct {
@@ -101,6 +103,11 @@ func (h *TenantPublicConfigHandler) Update(c *gin.Context) {
 			response.InternalServerError(c, h.t(c, "error.internal"), err)
 			return
 		}
+	}
+
+	if err := h.integrations.CheckShared(c.Request.Context(), tenantID, req.Flows, req.Plugins); err != nil {
+		adminIntegrationFailure(c, err)
+		return
 	}
 
 	var config models.TenantPublicConfig

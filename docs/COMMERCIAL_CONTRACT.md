@@ -537,6 +537,13 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 4. **`POST /admin/billing/portal-session`** (Bearer Admin Token)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "..." }`
+5. **`GET /admin/integrations/actions?tenantId=<id>`** (Bearer Admin Token, permission `tenant_public_configs:get`)
+   - Lists the team actions of the workspace (§4.4). Only super admins may name another workspace, and they have to name one.
+   - Response `data`: `[{ "id": "act_...", "name": "Find order", "kind": "read", "connectionName": "Order system", "inputs": ["contact.phone"] }]`
+   - Like the routes of §4.4 it answers `402 UPGRADE_REQUIRED` when the plan of the workspace does not include `plugins_webhooks`, and `503 INTEGRATION_UNAVAILABLE`.
+6. **`PUT /admin/tenant-public-configs/:tenantId`** (Bearer Admin Token, permission `tenant_public_configs:update`)
+   - Accepts shared Flows and plugins only with team `actionId`s of that workspace. Anything else answers `400` with a message that names the Flow or plugin: another or unknown action, a missing `actionId`, or one of the fields that `actionId` replaced (§4.4).
+   - The global settings (`tenantId` 0) have no team actions, so a Flow or plugin with an action is refused there. Flows that only send messages can be shared.
 
 ---
 

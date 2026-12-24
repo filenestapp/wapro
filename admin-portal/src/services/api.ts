@@ -156,6 +156,15 @@ export class ApiError extends Error {
   }
 }
 
+/** A request of the workspace to an external system that shared Flows and plugins can name. */
+export interface TeamAction {
+  id: string;
+  name: string;
+  kind: 'read' | 'write';
+  connectionName: string;
+  inputs: string[];
+}
+
 // Client-side code for a success status whose body is not the expected API response.
 export const UNEXPECTED_RESPONSE = 'UNEXPECTED_RESPONSE';
 
@@ -1335,6 +1344,14 @@ class ApiService {
     return this.request<any>({
       method: 'GET',
       url: `/admin/tenant-public-configs/${tenantId}`,
+    });
+  }
+
+  async getTeamActions(tenantId: number) {
+    return this.request<TeamAction[]>({
+      method: 'GET',
+      url: '/admin/integrations/actions',
+      params: { tenantId },
     });
   }
 

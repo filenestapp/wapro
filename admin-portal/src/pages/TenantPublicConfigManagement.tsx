@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import { CloudSyncOutlined, SaveOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
+import TeamActions from '../components/TeamActions';
 import { useAuth } from '../contexts/AuthContext';
 
 const { TextArea } = Input;
@@ -41,12 +42,12 @@ const jsonFields = [
   {
     key: 'flows',
     label: 'Flows',
-    placeholder: '[{"id":"quote-flow","name":"Quote Flow","action":"{...}","label":"frontend"}]',
+    placeholder: '[{"id":"quote-flow","name":"Quote Flow","action":{"actionId":"act_...","contextCount":0},"label":"frontend"}]',
   },
   {
     key: 'plugins',
     label: 'Plugins',
-    placeholder: '[{"id":"crm","name":"CRM","webhookUrl":"https://example.com/webhook"}]',
+    placeholder: '[{"id":"crm","name":"CRM","actionId":"act_..."}]',
   },
 ];
 
@@ -299,6 +300,9 @@ const TenantPublicConfigManagement: React.FC = () => {
                       style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
                     />
                   </Form.Item>
+                  {(field.key === 'flows' || field.key === 'plugins') && selectedTenantId !== null && (
+                    <TeamActions tenantId={selectedTenantId} />
+                  )}
                 </Space>
               ),
             }))}

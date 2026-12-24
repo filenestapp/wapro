@@ -437,14 +437,14 @@ func adminOpenAPISchemas() gin.H {
 				"messageTemplates":  gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "welcome", "content": "Hello"}}},
 				"knowledgeBase":     gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "faq-hours", "title": "Business hours"}}},
 				"tasks":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "follow-up", "title": "Follow up customer"}}},
-				"flows":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "quote-flow", "name": "Quote Flow"}}},
-				"plugins":           gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "crm", "name": "CRM"}}},
+				"flows":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "quote-flow", "name": "Quote Flow", "action": gin.H{"actionId": "act_5f0c", "contextCount": 0}}}},
+				"plugins":           gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "crm", "name": "CRM", "actionId": "act_5f0c"}}},
 				"updatedAt":         gin.H{"type": "string", "format": "date-time"},
 			},
 		},
 		"TenantPublicConfigRequest": gin.H{
 			"type":        "object",
-			"description": "Update public extension configuration. Arrays must be JSON arrays. Path tenantId=0 updates the global config and is super-admin only.",
+			"description": "Update public extension configuration. Arrays must be JSON arrays. Path tenantId=0 updates the global config and is super-admin only. Flows and plugins may only name team actions of the workspace, and the global config has none.",
 			"properties": gin.H{
 				"enabled":           gin.H{"type": "boolean", "example": true},
 				"allowedContactIds": stringArrayExample([]string{"6580844907@c.us", "6580844908"}),
@@ -452,8 +452,8 @@ func adminOpenAPISchemas() gin.H {
 				"messageTemplates":  gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "welcome", "content": "Hello"}}},
 				"knowledgeBase":     gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "faq-hours", "title": "Business hours"}}},
 				"tasks":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "follow-up", "title": "Follow up customer"}}},
-				"flows":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "quote-flow", "name": "Quote Flow"}}},
-				"plugins":           gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "crm", "name": "CRM"}}},
+				"flows":             gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "quote-flow", "name": "Quote Flow", "action": gin.H{"actionId": "act_5f0c", "contextCount": 0}}}},
+				"plugins":           gin.H{"type": "array", "items": gin.H{"type": "object"}, "example": []gin.H{{"id": "crm", "name": "CRM", "actionId": "act_5f0c"}}},
 			},
 		},
 		"Contact": gin.H{
@@ -1175,6 +1175,17 @@ func operationSuccessResponse(method, path string) gin.H {
 			"type":  "array",
 			"items": schemaRef("Contact"),
 		}, listExampleForPath(path))
+	case "GET /admin/integrations/actions":
+		return successDataResponse("Team actions of the workspace.", gin.H{
+			"type": "array",
+			"items": gin.H{"type": "object", "properties": gin.H{
+				"id":             gin.H{"type": "string", "example": "act_5f0c"},
+				"name":           gin.H{"type": "string", "example": "Find order"},
+				"kind":           gin.H{"type": "string", "enum": []string{"read", "write"}},
+				"connectionName": gin.H{"type": "string", "example": "Order system"},
+				"inputs":         stringArrayExample([]string{"contact.phone"}),
+			}},
+		}, []gin.H{{"id": "act_5f0c", "name": "Find order", "kind": "read", "connectionName": "Order system", "inputs": []string{"contact.phone"}}})
 	case "POST /admin/auth/email/recovery/confirm", "POST /admin/auth/email/transfer/send-code", "POST /admin/auth/email/transfer/confirm":
 		stages := []string{"current", "new", "pending"}
 		if strings.HasSuffix(path, "/confirm") {
@@ -1274,6 +1285,10 @@ func queryParameters(method, path string) []gin.H {
 			queryParam("phone", "string", "Required WhatsApp user phone number. Accepts spaces, plus signs, or country-code variants.", "+65 8084 4907"),
 			queryParam("tenantId", "string", "Super admin only. Restrict data to a tenant. Tenant admins are automatically scoped to their tenant.", "3"),
 			queryParam("search", "string", "Free-text search within the matched user's contacts.", "john"),
+		)
+	case "/admin/integrations/actions":
+		params = append(params,
+			queryParam("tenantId", "string", "Workspace whose team actions are listed. Required for super admins. Tenant admins can only name their own.", "3"),
 		)
 	case "/admin/whatsapp/messages/send":
 		params = append(params,
@@ -2286,6 +2301,7 @@ func routeSummaries() map[string]string {
 		"POST /admin/api-keys":                              "Create admin API key",
 		"GET /admin/api-keys":                               "List admin API keys",
 		"GET /admin/tenant-public-configs/:tenantId":        "Get tenant or global public config",
+		"GET /admin/integrations/actions":                   "List the team actions of a workspace",
 		"PUT /admin/tenant-public-configs/:tenantId":        "Update tenant or global public config",
 	}
 }
@@ -2421,6 +2437,7 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/logs/statistics/errors":                 "logs:error_statistics",
 		"POST /admin/logs/cleanup":                          "logs:cleanup",
 		"GET /admin/tenant-public-configs/:tenantId":        "tenant_public_configs:get",
+		"GET /admin/integrations/actions":                   "tenant_public_configs:get",
 		"PUT /admin/tenant-public-configs/:tenantId":        "tenant_public_configs:update",
 	}
 	return permissions[method+" "+path]
