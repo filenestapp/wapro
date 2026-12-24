@@ -202,13 +202,13 @@ func (r *adminCallLogServiceTestRepo) FindUsersForLogs(ctx context.Context, logs
 	return r.users, nil
 }
 
-func (r *adminCallLogServiceTestRepo) Get(ctx context.Context, id string, tenantID *uint) (*models.CloudCallLog, error) {
+func (r *adminCallLogServiceTestRepo) Get(ctx context.Context, id string, tenantID *uint, userID uint) (*models.CloudCallLog, error) {
 	if len(r.records) == 0 {
 		return nil, errors.New("not found")
 	}
 	return &r.records[0], nil
 }
 
-func (r *adminCallLogServiceTestRepo) Delete(ctx context.Context, id string, tenantID uint) error {
+func (r *adminCallLogServiceTestRepo) Delete(ctx context.Context, id string, tenantID, userID uint) error {
 	return nil
 }

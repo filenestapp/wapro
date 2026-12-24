@@ -11,7 +11,7 @@ type CloudCallLog struct {
 	BaseModel
 	TenantID          uint           `gorm:"index" json:"tenantId"`
 	UserID            uint           `gorm:"index" json:"userId"`
-	CallID            string         `gorm:"size:191;uniqueIndex:idx_call_tenant" json:"callId"`
+	CallID            string         `gorm:"size:191;index" json:"callId"`
 	Remote            string         `gorm:"size:191" json:"remote"`
 	From              string         `gorm:"column:from_user;size:191" json:"from"`
 	To                string         `gorm:"column:to_user;size:191" json:"to"`

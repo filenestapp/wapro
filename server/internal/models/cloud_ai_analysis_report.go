@@ -59,7 +59,7 @@ type CloudAIAnalysisReport struct {
 	BaseModel
 	TenantID        uint           `gorm:"index" json:"tenantId"`
 	UserID          uint           `gorm:"index" json:"userId"`
-	ExternalID      string         `gorm:"size:191;uniqueIndex:idx_ai_report_tenant" json:"externalId"` // Unique ID from extension
+	ExternalID      string         `gorm:"size:191" json:"externalId"` // Unique ID from extension
 	Title           string         `gorm:"size:255;not null" json:"title"`
 	Description     string         `gorm:"type:text" json:"description"`
 	PromptID        string         `gorm:"size:191;index" json:"promptId"`

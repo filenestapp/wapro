@@ -15,12 +15,6 @@ import (
 type CloudAIPromptService interface {
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudAIPromptUpsert) (CloudAIPromptSyncResult, error)
 
-	// Tenant-based CRUD operations
-	ListAIPrompts(ctx context.Context, tenant *models.Tenant, includeInactive bool) ([]AIPromptDTO, error)
-	GetAIPrompt(ctx context.Context, tenant *models.Tenant, promptID string) (AIPromptDTO, error)
-	UpsertAIPrompt(ctx context.Context, tenant *models.Tenant, user *models.User, input AIPromptInput) (AIPromptDTO, error)
-	DeleteAIPrompt(ctx context.Context, tenant *models.Tenant, user *models.User, promptID string) error
-
 	// User-based operations (optimized for user queries)
 	ListAIPromptsByUser(ctx context.Context, user *models.User, includeInactive bool) ([]AIPromptDTO, error)
 	ListAIPromptsByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]AIPromptDTO, error)
@@ -163,7 +157,7 @@ func (s *cloudAIPromptService) Push(ctx context.Context, tenant *models.Tenant, 
 	}
 
 	for _, input := range inputs {
-		prompt, err := s.repo.FindByExternalID(ctx, tenant.ID, input.ID)
+		prompt, err := s.repo.FindByExternalID(ctx, tenant.ID, user.ID, input.ID)
 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			result.Rejected = append(result.Rejected, input.ID)
@@ -171,6 +165,10 @@ func (s *cloudAIPromptService) Push(ctx context.Context, tenant *models.Tenant, 
 		}
 
 		isNew := errors.Is(err, gorm.ErrRecordNotFound)
+		if isNew && input.Deleted {
+			result.Accepted = append(result.Accepted, input.ID)
+			continue
+		}
 
 		// Version-based conflict resolution
 		if !isNew && prompt.Version > input.Version {
@@ -189,7 +187,6 @@ func (s *cloudAIPromptService) Push(ctx context.Context, tenant *models.Tenant, 
 		} else {
 			newPrompt.ID = prompt.ID
 			newPrompt.CreatedAt = prompt.CreatedAt
-			newPrompt.DeletedAt = prompt.DeletedAt
 			// Always update DataUpdatedAt when modifying existing record
 			newPrompt.DataUpdatedAt = time.Now().UTC()
 
@@ -212,98 +209,6 @@ func (s *cloudAIPromptService) Push(ctx context.Context, tenant *models.Tenant, 
 	}
 
 	return result, nil
-}
-
-// ListAIPrompts retrieves all prompts for a tenant
-func (s *cloudAIPromptService) ListAIPrompts(ctx context.Context, tenant *models.Tenant, includeInactive bool) ([]AIPromptDTO, error) {
-	prompts, err := s.repo.ListByTenantID(ctx, tenant.ID, 0) // 0 limit means no limit
-	if err != nil {
-		return nil, fmt.Errorf("failed to list AI prompts: %w", err)
-	}
-
-	// Filter out inactive prompts if needed
-	if !includeInactive {
-		activePrompts := make([]models.CloudAIPrompt, 0)
-		for _, prompt := range prompts {
-			if prompt.IsActive {
-				activePrompts = append(activePrompts, prompt)
-			}
-		}
-		prompts = activePrompts
-	}
-
-	result := make([]AIPromptDTO, len(prompts))
-	for i, prompt := range prompts {
-		result[i] = modelToDTO(&prompt)
-	}
-
-	return result, nil
-}
-
-// GetAIPrompt retrieves a single prompt by ID
-func (s *cloudAIPromptService) GetAIPrompt(ctx context.Context, tenant *models.Tenant, promptID string) (AIPromptDTO, error) {
-	prompt, err := s.repo.FindByExternalID(ctx, tenant.ID, promptID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return AIPromptDTO{}, ErrAIPromptNotFound
-		}
-		return AIPromptDTO{}, fmt.Errorf("failed to get AI prompt: %w", err)
-	}
-
-	return modelToDTO(prompt), nil
-}
-
-// UpsertAIPrompt creates or updates a prompt
-func (s *cloudAIPromptService) UpsertAIPrompt(ctx context.Context, tenant *models.Tenant, user *models.User, input AIPromptInput) (AIPromptDTO, error) {
-	if input.ID == "" {
-		return AIPromptDTO{}, ErrAIPromptInvalidInput
-	}
-
-	prompt, err := s.repo.FindByExternalID(ctx, tenant.ID, input.ID)
-
-	isNew := errors.Is(err, gorm.ErrRecordNotFound)
-	if err != nil && !isNew {
-		return AIPromptDTO{}, fmt.Errorf("failed to check existing prompt: %w", err)
-	}
-
-	newPrompt := inputToModel(input, tenant.ID, user.ID)
-
-	if isNew {
-		newPrompt.CreatedAt = time.Now()
-		newPrompt.Version = 1
-		if err := s.repo.Create(ctx, newPrompt); err != nil {
-			return AIPromptDTO{}, fmt.Errorf("failed to create AI prompt: %w", err)
-		}
-	} else {
-		newPrompt.ID = prompt.ID
-		newPrompt.CreatedAt = prompt.CreatedAt
-		newPrompt.DeletedAt = prompt.DeletedAt
-		// newPrompt.Version = prompt.Version + 1
-		newPrompt.DataUpdatedAt = time.Now().UTC()
-		if err := s.repo.Update(ctx, newPrompt); err != nil {
-			return AIPromptDTO{}, fmt.Errorf("failed to update AI prompt: %w", err)
-		}
-	}
-
-	return modelToDTO(newPrompt), nil
-}
-
-// DeleteAIPrompt soft deletes a prompt
-func (s *cloudAIPromptService) DeleteAIPrompt(ctx context.Context, tenant *models.Tenant, user *models.User, promptID string) error {
-	prompt, err := s.repo.FindByExternalID(ctx, tenant.ID, promptID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrAIPromptNotFound
-		}
-		return fmt.Errorf("failed to find AI prompt: %w", err)
-	}
-
-	// Soft delete
-	prompt.DeletedAt = gorm.DeletedAt{Time: time.Now(), Valid: true}
-	prompt.Version++
-	prompt.DataUpdatedAt = time.Now().UTC()
-
-	return s.repo.Update(ctx, prompt)
 }
 
 // User-based operations

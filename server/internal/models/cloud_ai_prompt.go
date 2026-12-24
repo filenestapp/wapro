@@ -11,7 +11,7 @@ type CloudAIPrompt struct {
 	BaseModel
 	TenantID      uint           `gorm:"index" json:"tenantId"`
 	UserID        uint           `gorm:"index" json:"userId"`
-	ExternalID    string         `gorm:"size:191;uniqueIndex:idx_ai_prompt_tenant" json:"externalId"` // Unique ID from extension
+	ExternalID    string         `gorm:"size:191" json:"externalId"` // Unique ID from extension
 	Name          string         `gorm:"size:255;not null" json:"name"`
 	Content       string         `gorm:"type:text;not null" json:"content"`
 	Type          string         `gorm:"size:50;default:'custom'" json:"type"`

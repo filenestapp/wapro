@@ -10,7 +10,8 @@ import (
 )
 
 type CloudMediaRepository interface {
-	FindByMediaID(ctx context.Context, tenantID uint, mediaID string) (*models.CloudMedia, error)
+	// FindByMediaID also finds a deleted record of the user.
+	FindByMediaID(ctx context.Context, tenantID, userID uint, mediaID string) (*models.CloudMedia, error)
 	Create(ctx context.Context, media *models.CloudMedia) error
 	Update(ctx context.Context, media *models.CloudMedia) error
 
@@ -35,10 +36,10 @@ func NewCloudMediaRepository(db *gorm.DB) CloudMediaRepository {
 	return &cloudMediaRepository{db: db}
 }
 
-func (r *cloudMediaRepository) FindByMediaID(ctx context.Context, tenantID uint, mediaID string) (*models.CloudMedia, error) {
+func (r *cloudMediaRepository) FindByMediaID(ctx context.Context, tenantID, userID uint, mediaID string) (*models.CloudMedia, error) {
 	var media models.CloudMedia
 	if err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND media_id = ? AND is_deleted = ?", tenantID, mediaID, false).
+		Where("tenant_id = ? AND user_id = ? AND media_id = ?", tenantID, userID, mediaID).
 		First(&media).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil

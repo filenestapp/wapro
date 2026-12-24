@@ -16,12 +16,6 @@ import (
 type CloudAIAnalysisReportService interface {
 	Push(ctx context.Context, tenant *models.Tenant, user *models.User, inputs []CloudAIAnalysisReportUpsert) (CloudAIAnalysisReportSyncResult, error)
 
-	// Tenant-based CRUD operations
-	ListAIAnalysisReports(ctx context.Context, tenant *models.Tenant, limit int) ([]AIAnalysisReportDTO, error)
-	GetAIAnalysisReport(ctx context.Context, tenant *models.Tenant, reportID string) (AIAnalysisReportDTO, error)
-	UpsertAIAnalysisReport(ctx context.Context, tenant *models.Tenant, user *models.User, input AIAnalysisReportInput) (AIAnalysisReportDTO, error)
-	DeleteAIAnalysisReport(ctx context.Context, tenant *models.Tenant, user *models.User, reportID string) error
-
 	// User-based operations (optimized for user queries)
 	ListAIAnalysisReportsByUser(ctx context.Context, user *models.User, limit int) ([]AIAnalysisReportDTO, error)
 	ListAIAnalysisReportsByUserAndSince(ctx context.Context, user *models.User, since time.Time) ([]AIAnalysisReportDTO, error)
@@ -181,6 +175,10 @@ func analysisReportInputToModel(input AIAnalysisReportInput, tenantID, userID ui
 
 // analysisReportUpsertToModel converts CloudAIAnalysisReportUpsert to CloudAIAnalysisReport model
 func analysisReportUpsertToModel(input CloudAIAnalysisReportUpsert, tenantID, userID uint) (*models.CloudAIAnalysisReport, error) {
+	dataUpdatedAt := input.UpdatedAt
+	if dataUpdatedAt.IsZero() {
+		dataUpdatedAt = time.Now().UTC()
+	}
 	// Marshal JSONB fields
 	contactsJSON, _ := json.Marshal(input.Contacts)
 	resultsJSON, _ := json.Marshal(input.Results)
@@ -203,6 +201,7 @@ func analysisReportUpsertToModel(input CloudAIAnalysisReportUpsert, tenantID, us
 		Status:          input.Status,
 		Error:           input.Error,
 		Version:         input.Version,
+		DataUpdatedAt:   dataUpdatedAt,
 	}, nil
 }
 
@@ -214,7 +213,7 @@ func (s *cloudAIAnalysisReportService) Push(ctx context.Context, tenant *models.
 	}
 
 	for _, input := range inputs {
-		report, err := s.repo.FindByExternalID(ctx, tenant.ID, input.ID)
+		report, err := s.repo.FindByExternalID(ctx, tenant.ID, user.ID, input.ID)
 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			result.Rejected = append(result.Rejected, input.ID)
@@ -222,6 +221,10 @@ func (s *cloudAIAnalysisReportService) Push(ctx context.Context, tenant *models.
 		}
 
 		isNew := errors.Is(err, gorm.ErrRecordNotFound)
+		if isNew && input.Deleted {
+			result.Accepted = append(result.Accepted, input.ID)
+			continue
+		}
 
 		// Version-based conflict resolution
 		if !isNew && report.Version > input.Version {
@@ -244,7 +247,7 @@ func (s *cloudAIAnalysisReportService) Push(ctx context.Context, tenant *models.
 		} else {
 			newReport.ID = report.ID
 			newReport.CreatedAt = report.CreatedAt
-			newReport.DeletedAt = report.DeletedAt
+			newReport.DataUpdatedAt = time.Now().UTC()
 
 			if input.Deleted {
 				// Soft delete
@@ -265,95 +268,6 @@ func (s *cloudAIAnalysisReportService) Push(ctx context.Context, tenant *models.
 	}
 
 	return result, nil
-}
-
-// ListAIAnalysisReports retrieves all reports for a tenant
-func (s *cloudAIAnalysisReportService) ListAIAnalysisReports(ctx context.Context, tenant *models.Tenant, limit int) ([]AIAnalysisReportDTO, error) {
-	reports, err := s.repo.ListByTenantID(ctx, tenant.ID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list AI analysis reports: %w", err)
-	}
-
-	result := make([]AIAnalysisReportDTO, len(reports))
-	for i, report := range reports {
-		dto, err := analysisReportModelToDTO(&report)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert report to DTO: %w", err)
-		}
-		result[i] = dto
-	}
-
-	return result, nil
-}
-
-// GetAIAnalysisReport retrieves a single report by ID
-func (s *cloudAIAnalysisReportService) GetAIAnalysisReport(ctx context.Context, tenant *models.Tenant, reportID string) (AIAnalysisReportDTO, error) {
-	report, err := s.repo.FindByExternalID(ctx, tenant.ID, reportID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return AIAnalysisReportDTO{}, ErrAIAnalysisReportNotFound
-		}
-		return AIAnalysisReportDTO{}, fmt.Errorf("failed to get AI analysis report: %w", err)
-	}
-
-	return analysisReportModelToDTO(report)
-}
-
-// UpsertAIAnalysisReport creates or updates an analysis report
-func (s *cloudAIAnalysisReportService) UpsertAIAnalysisReport(ctx context.Context, tenant *models.Tenant, user *models.User, input AIAnalysisReportInput) (AIAnalysisReportDTO, error) {
-	if input.ID == "" {
-		return AIAnalysisReportDTO{}, ErrAIAnalysisReportInvalidInput
-	}
-
-	newReport, err := analysisReportInputToModel(input, tenant.ID, user.ID)
-	if err != nil {
-		return AIAnalysisReportDTO{}, fmt.Errorf("failed to convert input to model: %w", err)
-	}
-
-	report, err := s.repo.FindByExternalID(ctx, tenant.ID, input.ID)
-
-	isNew := errors.Is(err, gorm.ErrRecordNotFound)
-	if err != nil && !isNew {
-		return AIAnalysisReportDTO{}, fmt.Errorf("failed to check existing report: %w", err)
-	}
-
-	if isNew {
-		newReport.CreatedAt = time.Now()
-		newReport.Version = 1
-		if err := s.repo.Create(ctx, newReport); err != nil {
-			return AIAnalysisReportDTO{}, fmt.Errorf("failed to create AI analysis report: %w", err)
-		}
-	} else {
-		newReport.ID = report.ID
-		newReport.CreatedAt = report.CreatedAt
-		newReport.DeletedAt = report.DeletedAt
-		// newReport.Version = report.Version + 1
-		newReport.IsDeleted = false
-		newReport.DataUpdatedAt = time.Now().UTC()
-		if err := s.repo.Update(ctx, newReport); err != nil {
-			return AIAnalysisReportDTO{}, fmt.Errorf("failed to update AI analysis report: %w", err)
-		}
-	}
-
-	return analysisReportModelToDTO(newReport)
-}
-
-// DeleteAIAnalysisReport soft deletes an analysis report
-func (s *cloudAIAnalysisReportService) DeleteAIAnalysisReport(ctx context.Context, tenant *models.Tenant, user *models.User, reportID string) error {
-	report, err := s.repo.FindByExternalID(ctx, tenant.ID, reportID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrAIAnalysisReportNotFound
-		}
-		return fmt.Errorf("failed to find AI analysis report: %w", err)
-	}
-
-	// Soft delete
-	report.DeletedAt = gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}
-	report.Version++
-	report.IsDeleted = true
-	report.DataUpdatedAt = time.Now().UTC()
-	return s.repo.Update(ctx, report)
 }
 
 // User-based operations

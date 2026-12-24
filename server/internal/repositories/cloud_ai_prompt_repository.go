@@ -12,9 +12,9 @@ import (
 type CloudAIPromptRepository interface {
 	Create(ctx context.Context, prompt *models.CloudAIPrompt) error
 	Update(ctx context.Context, prompt *models.CloudAIPrompt) error
-	FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIPrompt, error)
+	// FindByExternalID also finds a deleted record of the user.
+	FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudAIPrompt, error)
 	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudAIPrompt, error)
-	ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIPrompt, error)
 	ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIPrompt, error)
 	ListByUserIDSince(ctx context.Context, userID uint, since time.Time) ([]models.CloudAIPrompt, error)
 	Delete(ctx context.Context, id uint) error
@@ -33,13 +33,13 @@ func (r *cloudAIPromptRepository) Create(ctx context.Context, prompt *models.Clo
 }
 
 func (r *cloudAIPromptRepository) Update(ctx context.Context, prompt *models.CloudAIPrompt) error {
-	return r.db.WithContext(ctx).Save(prompt).Error
+	return r.db.WithContext(ctx).Unscoped().Save(prompt).Error
 }
 
-func (r *cloudAIPromptRepository) FindByExternalID(ctx context.Context, tenantID uint, externalID string) (*models.CloudAIPrompt, error) {
+func (r *cloudAIPromptRepository) FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudAIPrompt, error) {
 	var prompt models.CloudAIPrompt
-	err := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND external_id = ? AND is_deleted = ?", tenantID, externalID, false).
+	err := r.db.WithContext(ctx).Unscoped().
+		Where("tenant_id = ? AND user_id = ? AND external_id = ?", tenantID, userID, externalID).
 		First(&prompt).Error
 	if err != nil {
 		return nil, err
@@ -56,20 +56,6 @@ func (r *cloudAIPromptRepository) FindByUserIDAndExternalID(ctx context.Context,
 		return nil, err
 	}
 	return &prompt, nil
-}
-
-func (r *cloudAIPromptRepository) ListByTenantID(ctx context.Context, tenantID uint, limit int) ([]models.CloudAIPrompt, error) {
-	var prompts []models.CloudAIPrompt
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND is_deleted = ?", tenantID, false).
-		Order("data_updated_at DESC")
-
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-
-	err := query.Find(&prompts).Error
-	return prompts, err
 }
 
 func (r *cloudAIPromptRepository) ListByUserID(ctx context.Context, userID uint, limit int) ([]models.CloudAIPrompt, error) {

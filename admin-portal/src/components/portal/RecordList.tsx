@@ -27,7 +27,7 @@ export interface SyncedRecord {
 
 interface RecordListProps<T extends SyncedRecord> {
   list: RecordListState<T>;
-  rowKey: keyof T & string;
+  rowKey: (keyof T & string) | ((record: T) => string);
   title: string;
   description: string;
   /** Leave out when the route has no search. */

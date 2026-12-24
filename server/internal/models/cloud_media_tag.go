@@ -7,7 +7,7 @@ type CloudMediaTag struct {
 	BaseModel
 	TenantID      uint      `gorm:"index" json:"tenantId"`
 	UserID        uint      `gorm:"index" json:"userId"`
-	TagID         string    `gorm:"size:191;uniqueIndex:idx_media_tag_tenant" json:"tagId"` // Unique ID from extension
+	TagID         string    `gorm:"size:191;index" json:"tagId"` // Unique ID from extension
 	Name          string    `gorm:"type:varchar(255);not null" json:"name"`
 	Color         string    `gorm:"size:20" json:"color"`
 	UsageCount    int       `gorm:"default:0" json:"usageCount"`
