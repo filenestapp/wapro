@@ -5,7 +5,7 @@ import {useLocale, useTranslations} from 'next-intl';
 import {useState} from 'react';
 import {Check, HardDrive, Minus, Sparkles, Users} from 'lucide-react';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
-import {EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
+import {EXTRA_SEAT_AMOUNTS, EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
 
 export default function PricingPlans() {
   const t = useTranslations('pricing');
@@ -76,8 +76,8 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
           })
         : t('limits.seats', {count: plan.seats}),
     },
-    {icon: Sparkles, text: t('limits.aiCredits', {count: plan.aiCreditsMonthly})},
-    {icon: HardDrive, text: t('limits.storage', {size: plan.storage})},
+    {icon: Sparkles, text: t(plan.extraSeat ? 'limits.aiCreditsExtra' : 'limits.aiCredits', {count: plan.aiCreditsMonthly, extra: EXTRA_SEAT_AMOUNTS.credits})},
+    {icon: HardDrive, text: t(plan.extraSeat ? 'limits.storageExtra' : 'limits.storage', {size: plan.storage, extra: EXTRA_SEAT_AMOUNTS.storage})},
   ];
 
   return (
@@ -197,13 +197,13 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
       label: tComp('rows.aiCredits'),
       free: {kind: 'text', text: '50 / mo'},
       pro: {kind: 'text', text: '2,000 / mo'},
-      business: {kind: 'text', text: '10,000 / mo'},
+      business: {kind: 'text', text: tComp('values.businessCredits', EXTRA_SEAT_AMOUNTS)},
     },
     {
       label: tComp('rows.storage'),
       free: {kind: 'text', text: '100 MB'},
       pro: {kind: 'text', text: '2 GB'},
-      business: {kind: 'text', text: '10 GB'},
+      business: {kind: 'text', text: tComp('values.businessStorage', EXTRA_SEAT_AMOUNTS)},
     },
     {
       label: tComp('rows.localProductivity'),
@@ -219,14 +219,14 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     },
     {
       label: tComp('rows.bulkCampaigns'),
-      free: {kind: 'bool', value: false},
+      free: {kind: 'text', text: tComp('values.freeBulk')},
       pro: {kind: 'bool', value: true},
       business: {kind: 'bool', value: true},
     },
     {
       label: tComp('rows.teamPortal'),
       free: {kind: 'bool', value: false},
-      pro: {kind: 'bool', value: true},
+      pro: {kind: 'bool', value: false},
       business: {kind: 'bool', value: true},
     },
     {

@@ -116,8 +116,8 @@ Aligned with [`docs/COMMERCIAL_CONTRACT.md`](./COMMERCIAL_CONTRACT.md):
    - Provide a direct action to upgrade or manage billing (Deep-link to `/billing` or Stripe Checkout).
 2. **Plan Copy Consistency (Locked to [`docs/COMMERCIAL_CONTRACT.md`](./COMMERCIAL_CONTRACT.md) §2)**:
    - **Free**: `$0`, `1` seat, `50` AI credits/month, `100 MB` cloud storage, local-first productivity (`cloud_sync=false`, `cloud_media=false`, `bulk_campaigns=false`, `plugins_webhooks=false`, `team_portal=false`).
-   - **Pro**: `$19/mo` or `$182/yr` (`~20% off`), includes `14`-day trial on new workspaces, `1` seat, `2,000` AI credits/month, `2,048 MB` (`2 GB`) cloud storage; unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai`, `team_portal` (`plugins_webhooks=false`).
-   - **Business**: `$49/mo` or `$470/yr` (`~20% off`), `3` seats (each extra seat `$20/mo` or `$192/yr`), `10,000` AI credits/month, `10,240 MB` (`10 GB`) cloud storage; unlocks all features including `plugins_webhooks`.
+   - **Pro**: `$19/mo` or `$182/yr` (`~20% off`), includes `14`-day trial on new workspaces, `1` seat, `2,000` AI credits/month, `2,048 MB` (`2 GB`) cloud storage; unlocks `cloud_sync`, `cloud_media`, `bulk_campaigns`, `ai` (`team_portal=false`, `plugins_webhooks=false`).
+   - **Business**: `$49/mo` or `$470/yr` (`~20% off`), `3` seats (each extra seat `$20/mo` or `$192/yr`), `10,000` AI credits/month, `10,240 MB` (`10 GB`) cloud storage, and `2,000` AI credits/month and `2,048 MB` (`2 GB`) more for each extra seat; unlocks all features including `plugins_webhooks` and `team_portal`.
 
 ---
 

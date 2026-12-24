@@ -48,6 +48,7 @@ describe('upgrade to Business', () => {
   it('shows what a trial user pays for the chosen seats and sends the total number of seats', async () => {
     const view = await show(trial);
     expect(valueOf(view, 'Due today')).toBe('$49');
+    expect(view.getByText(/Each extra seat adds 2,000 AI credits a month and 2 GB/)).toBeVisible();
     expect(view.getByText(/days left: 9/)).toBeVisible();
     expect(view.getByRole('button', { name: 'One seat less' })).toBeDisabled();
     fireEvent.click(view.getByRole('button', { name: 'One seat more' }));

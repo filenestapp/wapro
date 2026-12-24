@@ -44,6 +44,12 @@ const (
 // MaxBusinessSeats is the largest total that a customer can choose without contacting us.
 const MaxBusinessSeats = 100
 
+// What each Business seat above the included ones adds to the shared limits of the workspace.
+const (
+	extraSeatAICredits = 2000
+	extraSeatStorageMB = 2048
+)
+
 // PlanEntitlements captures both high-level backend features and client extension permissions.
 type PlanEntitlements struct {
 	Features   map[string]bool `json:"features"`
@@ -264,18 +270,14 @@ func (s *billingService) NewSubscription(ctx context.Context, startTrial bool) *
 		trialEndsAt = &tEnd
 	}
 
-	plan := s.findPlanOrDefault(ctx, targetCode)
-	return &models.Subscription{
-		PlanID:             plan.ID,
-		PlanCode:           plan.Code,
+	sub := &models.Subscription{
 		Status:             status,
 		BillingInterval:    "month",
-		SeatLimit:          plan.SeatLimit,
-		AICreditsLimit:     plan.AICreditsMonthly,
-		StorageLimitMB:     plan.StorageLimitMB,
 		CurrentPeriodStart: &now,
 		TrialEndsAt:        trialEndsAt,
 	}
+	setPlan(sub, s.findPlanOrDefault(ctx, targetCode), 1)
+	return sub
 }
 
 func (s *billingService) GetSubscriptionSnapshot(ctx context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
@@ -795,6 +797,17 @@ func seatsForQuantity(plan models.Plan, quantity int) int {
 	return plan.SeatLimit
 }
 
+// setPlan stores a plan with its limits. All seats of a workspace share the AI credits and the
+// storage, and each seat above the included ones adds to them.
+func setPlan(sub *models.Subscription, plan models.Plan, quantity int) {
+	sub.PlanID = plan.ID
+	sub.PlanCode = plan.Code
+	sub.SeatLimit = seatsForQuantity(plan, quantity)
+	extra := sub.SeatLimit - plan.SeatLimit
+	sub.AICreditsLimit = plan.AICreditsMonthly + extra*extraSeatAICredits
+	sub.StorageLimitMB = plan.StorageLimitMB + extra*extraSeatStorageMB
+}
+
 func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte, sigHeader string) error {
 	secret := ""
 	if s.cfg != nil {
@@ -1162,11 +1175,7 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		}
 	}
 	if resolvedPlan != nil {
-		sub.PlanID = resolvedPlan.ID
-		sub.PlanCode = resolvedPlan.Code
-		sub.SeatLimit = seatsForQuantity(*resolvedPlan, qty)
-		sub.AICreditsLimit = resolvedPlan.AICreditsMonthly
-		sub.StorageLimitMB = resolvedPlan.StorageLimitMB
+		setPlan(sub, *resolvedPlan, qty)
 	}
 
 	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {

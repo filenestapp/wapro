@@ -12,7 +12,7 @@ export type Plan = {
   priceMonthly: number;
   priceYearly: number;
   seats: number;
-  extraSeat: {priceMonthly: number; priceYearly: number} | null;
+  extraSeat: {priceMonthly: number; priceYearly: number; aiCreditsMonthly: number; storage: string} | null;
   aiCreditsMonthly: number;
   storage: string;
   trialDays: number;
@@ -22,10 +22,12 @@ export type Plan = {
 export const PLANS: readonly Plan[] = [
   {code: 'free', priceMonthly: 0, priceYearly: 0, seats: 1, extraSeat: null, aiCreditsMonthly: 50, storage: '100 MB', trialDays: 0, featured: false},
   {code: 'pro', priceMonthly: 19, priceYearly: 182, seats: 1, extraSeat: null, aiCreditsMonthly: 2000, storage: '2 GB', trialDays: 14, featured: true},
-  {code: 'business', priceMonthly: 49, priceYearly: 470, seats: 3, extraSeat: {priceMonthly: 20, priceYearly: 192}, aiCreditsMonthly: 10000, storage: '10 GB', trialDays: 0, featured: false},
+  {code: 'business', priceMonthly: 49, priceYearly: 470, seats: 3, extraSeat: {priceMonthly: 20, priceYearly: 192, aiCreditsMonthly: 2000, storage: '2 GB'}, aiCreditsMonthly: 10000, storage: '10 GB', trialDays: 0, featured: false},
 ];
 
 const extraSeat = PLANS.find((plan) => plan.code === 'business')?.extraSeat;
+/** What each extra seat adds to the shared amounts of the workspace. */
+export const EXTRA_SEAT_AMOUNTS = {credits: extraSeat?.aiCreditsMonthly ?? 0, storage: extraSeat?.storage ?? ''};
 export const EXTRA_SEAT_PRICES = {monthly: `$${extraSeat?.priceMonthly}`, yearly: `$${extraSeat?.priceYearly}`};
 
 /** Pro / Business CTA target, per docs/COMMERCIAL_CONTRACT.md §6. */

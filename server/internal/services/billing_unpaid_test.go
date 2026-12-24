@@ -33,7 +33,9 @@ func TestOnlyPaidChangesCount(t *testing.T) {
 		seats, credits, storage int
 	}
 	free, pro := limits{PlanCodeFree, 1, 50, 100}, limits{PlanCodePro, 1, 2000, 2048}
-	business := func(seats int) limits { return limits{PlanCodeBusiness, seats, 10000, 10240} }
+	business := func(seats int) limits {
+		return limits{PlanCodeBusiness, seats, 10000 + (seats-3)*2000, 10240 + (seats-3)*2048}
+	}
 
 	for _, test := range []struct {
 		name string
@@ -60,6 +62,10 @@ func TestOnlyPaidChangesCount(t *testing.T) {
 		{"more seats paid", ptr(remote("sub_7", "price_business", 3, "active", "paid", paidUntil)), remote("sub_7", "price_business", 9, "active", "paid", paidUntil), "active", business(9), business(9)},
 		// The Stripe page keeps the old seats in the subscription until the payment succeeds.
 		{"more seats declined on the Stripe page", ptr(remote("sub_7", "price_business", 3, "active", "paid", paidUntil)), remote("sub_7", "price_business", 3, "active", "open", paidUntil), "active", business(3), business(3)},
+		{"renewal with fewer seats", ptr(remote("sub_7", "price_business", 9, "active", "paid", paidUntil)), remote("sub_7", "price_business", 4, "active", "paid", nextPeriod), "active", business(4), business(4)},
+		{"renewal with fewer seats, not paid yet", ptr(remote("sub_7", "price_business", 9, "active", "paid", paidUntil)), remote("sub_7", "price_business", 4, "active", "open", nextPeriod), "active", business(9), business(9)},
+		{"renewal of extra seats declined", ptr(remote("sub_7", "price_business", 9, "active", "paid", paidUntil)), remote("sub_7", "price_business", 9, "past_due", "open", nextPeriod), "past_due", business(9), free},
+		{"renewal as Pro", ptr(remote("sub_7", "price_business", 9, "active", "paid", paidUntil)), remote("sub_7", "price_pro", 1, "active", "paid", nextPeriod), "active", pro, pro},
 		{"renewal declined", ptr(remote("sub_7", "price_business", 3, "active", "paid", paidUntil)), remote("sub_7", "price_business", 3, "past_due", "open", nextPeriod), "past_due", business(3), free},
 		{"renewal given up", ptr(remote("sub_7", "price_business", 3, "active", "paid", paidUntil)), remote("sub_7", "price_business", 3, "unpaid", "open", nextPeriod), "unpaid", business(3), free},
 		{"canceled after a declined change", ptr(remote("sub_7", "price_business", 3, "active", "paid", paidUntil)), remote("sub_7", "price_business", 9, "canceled", "open", nextPeriod), "canceled", business(3), free},

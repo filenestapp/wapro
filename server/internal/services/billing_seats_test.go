@@ -42,16 +42,18 @@ func remoteSeats(price string, quantity int) *StripeSubscriptionObject {
 func TestQuantityIsTheTotalNumberOfSeats(t *testing.T) {
 	ctx := context.Background()
 	for _, test := range []struct {
-		plan, price     string
-		quantity, seats int
+		plan, price      string
+		quantity, seats  int
+		credits, storage int
 	}{
-		{"business", "price_business", 0, 3},
-		{"business", "price_business", 1, 3},
-		{"business", "price_business", 3, 3},
-		{"business", "price_business", 4, 4},
-		{"business", "price_business", 10, 10},
-		{"pro", "price_pro", 0, 1},
-		{"pro", "price_pro", 5, 1},
+		{"business", "price_business", 0, 3, 10000, 10240},
+		{"business", "price_business", 1, 3, 10000, 10240},
+		{"business", "price_business", 3, 3, 10000, 10240},
+		{"business", "price_business", 4, 4, 12000, 12288},
+		{"business", "price_business", 10, 10, 24000, 24576},
+		{"business", "price_business", 100, 100, 204000, 208896},
+		{"pro", "price_pro", 0, 1, 2000, 2048},
+		{"pro", "price_pro", 5, 1, 2000, 2048},
 	} {
 		stripe := &fakeStripeClient{}
 		s, repo := seatBilling(t, stripe)
@@ -64,8 +66,8 @@ func TestQuantityIsTheTotalNumberOfSeats(t *testing.T) {
 		if err := s.applyStripeSubscriptionObject(ctx, 7, remoteSeats(test.price, test.quantity), false); err != nil {
 			t.Fatal(err)
 		}
-		if sub := repo.subsByTenant[7]; sub.SeatLimit != test.seats || sub.PlanCode != test.plan {
-			t.Errorf("%s x %d: stored %d seats of %s", test.plan, test.quantity, sub.SeatLimit, sub.PlanCode)
+		if sub := repo.subsByTenant[7]; sub.SeatLimit != test.seats || sub.PlanCode != test.plan || sub.AICreditsLimit != test.credits || sub.StorageLimitMB != test.storage {
+			t.Errorf("%s x %d: stored %d seats of %s with %d credits and %d MB", test.plan, test.quantity, sub.SeatLimit, sub.PlanCode, sub.AICreditsLimit, sub.StorageLimitMB)
 		}
 	}
 }

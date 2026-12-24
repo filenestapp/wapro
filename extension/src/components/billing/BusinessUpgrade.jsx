@@ -68,6 +68,7 @@ export default function BusinessUpgrade({ plan, pro, subscription, trialDays, in
           <button type="button" aria-label={t('upgradeMoreSeats')} disabled={seats === MAX_SEATS} onClick={() => change(1)} className={stepButton}><Plus size={14} aria-hidden="true" /></button>
         </div>
       </div>
+      <p className="text-xs text-gray-600 dark:text-gray-300">{t('upgradeExtraAmounts')}</p>
       <dl className="space-y-2">
         {paid ? (
           <>
