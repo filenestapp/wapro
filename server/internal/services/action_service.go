@@ -246,16 +246,6 @@ func (s *actionService) SeedDefaultActions(ctx context.Context) error {
 			Priority:    6,
 			IsActive:    true,
 		},
-		{
-			ActionCode:  "zoho",
-			Name:        "Zoho",
-			Action:      "",
-			Icon:        "ContactIcon",
-			Label:       "Zoho",
-			Description: "Enable Zoho functionality",
-			Priority:    7,
-			IsActive:    true,
-		},
 	}
 
 	for _, action := range defaultActions {
@@ -307,7 +297,7 @@ func (s *actionService) SeedDefaultRoles(ctx context.Context) error {
 	return s.repo.SeedRolesForEmptyTenants(ctx, defaultRoles, map[string][]string{
 		"basic":    {"copy", "translate"},
 		"standard": {"copy", "translate", "summarize", "todo"},
-		"premium":  {"copy", "translate", "summarize", "email", "todo", "zoho"},
-		"admin":    {"copy", "translate", "summarize", "email", "todo", "zoho"},
+		"premium":  {"copy", "translate", "summarize", "email", "todo"},
+		"admin":    {"copy", "translate", "summarize", "email", "todo"},
 	})
 }

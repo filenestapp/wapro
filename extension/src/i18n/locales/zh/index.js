@@ -21,6 +21,7 @@ import callsPage from './callsPage.js';
 import todosPage from './todosPage.js';
 import historyPage from './historyPage.js';
 import forwardingPage from './forwardingPage.js';
+import connectionsPage from './connectionsPage.js';
 import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
@@ -74,6 +75,7 @@ export default {
   ...todosPage,
   ...historyPage,
   ...forwardingPage,
+  ...connectionsPage,
   ...credentials,
   ...csv,
   ...dashboard,

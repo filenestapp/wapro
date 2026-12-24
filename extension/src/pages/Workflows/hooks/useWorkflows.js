@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { hybridDataProvider } from '../../../services/dataProviders/hybridProvider';
 import { exportRecords } from '../../../utils/configTransfer';
-import { importedFlowAction, withoutFlowAccess } from '../../../utils/actionSecrets';
 
 export const useWorkflows = (t, { success, error, warning }) => {
   const [workflows, setWorkflows] = useState([]);
@@ -98,7 +97,7 @@ export const useWorkflows = (t, { success, error, warning }) => {
         ({ id, name, action, checked, icon, label, description, priority, version }) => ({
           id,
           name,
-          action: withoutFlowAccess(action),
+          action,
           checked,
           icon,
           label,
@@ -108,7 +107,6 @@ export const useWorkflows = (t, { success, error, warning }) => {
           version,
         })
       );
-      const accessLeftOut = exportData.some(({ action }, index) => action !== customWorkflows[index].action);
       exportRecords({
         format,
         rows: exportData,
@@ -128,7 +126,6 @@ export const useWorkflows = (t, { success, error, warning }) => {
       });
 
       success(t('success'), t('workflowsExported'));
-      if (accessLeftOut) warning(t('warning'), t('fpExportWithoutTokens'));
     } catch (err) {
       debugLogger.error('Failed to export workflows:', err);
       error(t('error'), t('exportFailed'));
@@ -137,12 +134,7 @@ export const useWorkflows = (t, { success, error, warning }) => {
 
   const importWorkflows = useCallback(async (workflowsToImport) => {
     try {
-      // Files carry no keys or tokens, so a flow that is still here keeps its own.
-      const current = new Map((await hybridDataProvider.actions.list()).map((workflow) => [workflow.id, workflow.action]));
-      await hybridDataProvider.actions.bulkUpsert(workflowsToImport.map((workflow) => ({
-        ...workflow,
-        action: importedFlowAction(workflow.action, current.get(workflow.id)),
-      })));
+      await hybridDataProvider.actions.bulkUpsert(workflowsToImport);
       await loadWorkflows();
       success(
         t('success'),

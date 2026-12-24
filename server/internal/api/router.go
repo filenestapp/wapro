@@ -17,7 +17,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services/integrations"
-	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 )
 
@@ -82,7 +81,6 @@ type Dependencies struct {
 	WebSocketHandler                *websocket.Handler
 	Database                        *gorm.DB
 	Redis                           *redis.Client
-	ZohoService                     *zohoService.Service
 	Integrations                    *integrations.Service
 }
 
@@ -141,7 +139,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		return middleware.IsOriginAllowed(origin, allowedOrigins, env)
 	}
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Admin-API-Key", "MCP-Protocol-Version", "X-Zoho-Auth-Token", "X-Tenant-ID"}
+	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-Admin-API-Key", "MCP-Protocol-Version", "X-Tenant-ID"}
 	corsConfig.AllowCredentials = true
 	corsConfig.ExposeHeaders = []string{"Retry-After"}
 	router.Use(cors.New(corsConfig))

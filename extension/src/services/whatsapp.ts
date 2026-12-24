@@ -1,5 +1,5 @@
 import ActionsConfig from '../config/actionsConfig';
-import { flowListItem } from '../utils/actionSecrets';
+import { flowListItem } from '../utils/flowListItem';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -170,14 +170,14 @@ class WhatsAppService {
     }
 
     // Only handle messages from the parent window (content script) or self (postMessage within same window)
-    debugLogger.log('WhatsApp service received message event:', event);
+    debugLogger.log('WhatsApp service received message event:', event.data?.type);
     if (event.source !== window.parent && event.source !== window) return;
 
     if (!event.data || typeof event.data !== 'object') return;
 
     const message = event.data as PostMessage;
 
-    debugLogger.log('WhatsApp service received message:', message);
+    debugLogger.log('WhatsApp service received message:', message.type, message.requestId);
 
     switch (message.type) {
       case 'WA_INJECT_READY':
@@ -379,6 +379,7 @@ class WhatsAppService {
       case 'PLUGINS_REQUEST':
         // Content script is requesting enabled plugins for a chat
         try {
+          const asked = Date.now();
           const { chatId } = message.payload || {};
           debugLogger.log('[PLUGINS_REQUEST] Received request for plugins');
 
@@ -404,20 +405,8 @@ class WhatsAppService {
           debugLogger.log('[PLUGINS_REQUEST] Filtered enabled plugins:', enabledPlugins.length);
 
           // Fetch content for each enabled plugin
-          const pluginsWithContent = await Promise.all(enabledPlugins.map(async (plugin: any) => {
-            try {
-              // Call webhook silently during background chat plugin enrichment
-              const webhookResponse = await pluginService.callPluginWebhook(plugin, chatId, {
-                suppressErrorToast: true,
-              });
-
-              return pluginBadge(plugin, webhookResponse || null);
-            } catch (error) {
-              debugLogger.error(`[PLUGINS_REQUEST] Failed to fetch content for plugin ${plugin.name}:`, error);
-              // Return plugin without content on error
-              return pluginBadge(plugin, null);
-            }
-          }));
+          const cards = await pluginService.loadCards(enabledPlugins, chatId, () => this.getCurrentUser(), asked);
+          const pluginsWithContent = enabledPlugins.map((plugin: any, index: number) => pluginBadge(plugin, cards[index]));
 
           this.sendToContent(
             message.response || 'PLUGINS_RESPONSE',
@@ -492,14 +481,7 @@ class WhatsAppService {
           const { pluginId, chatId } = (message as any).payload || {};
           debugLogger.log('[SYNC_TO_PLUGIN] Received sync request, pluginId:', pluginId);
 
-          // Get contact info for the chatId
-          const contactInfo = await contactService.get(chatId);
-
-          // Get current user
-          const currentUser = await this.getCurrentUser();
-
-          // Sync data to plugin using pluginService
-          await pluginService.syncToPlugin(pluginId, contactInfo, currentUser);
+          await pluginService.syncContact(pluginId, chatId, () => this.getCurrentUser());
 
           // Send success response back to content
           this.sendToContent(
@@ -517,7 +499,7 @@ class WhatsAppService {
             'SYNC_TO_PLUGIN_RESPONSE',
             {
               success: false,
-              error: error?.message === 'error.auth.missingToken' ? 'Please sign in to WA Pro first.' : error?.message
+              error: error?.message
             },
             message.requestId
           );

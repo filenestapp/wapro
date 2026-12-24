@@ -45,3 +45,17 @@ it('runs the flow of the menu entry the customer picked', async () => {
   expect(executeWorkflow.mock.calls[0][0]).toBe('flow-1');
   expect(sendAutoReply).toHaveBeenCalledWith('111@c.us', expect.stringContaining('Hello'));
 });
+
+it.each([['a text', 'internal note'], ['other fields', { message: 'internal', text: 'internal' }], ['no text in reply', { reply: { id: 1 } }]])(
+  'sends the customer nothing from %s of the answer', async (_label, data) => {
+    const service = AutoReplyService.getInstance() as any;
+    vi.spyOn(iframeWorkflowService, 'executeWorkflowViaIframe').mockResolvedValue({ code: 0, data, message: '' } as any);
+    const sendAutoReply = vi.spyOn(service, 'sendAutoReply').mockResolvedValue(undefined);
+    await service.handleRootMenuState(
+      'message-1', '1', '111@c.us',
+      { state: ContextState.ROOT_MENU, language: 'en', workflowMessages: [] },
+      { knowledgeEntries: [{ answerType: 'workflow', workflowId: 'flow-1' }] }
+    );
+    expect(sendAutoReply).not.toHaveBeenCalled();
+  }
+);

@@ -715,13 +715,13 @@ class SyncManager {
 
   private normalizePlugins(items: any[]): any[] {
     return items
-      .filter(item => item && (item.id || item.pluginId || item.name) && item.webhookUrl)
+      .filter(item => item && (item.id || item.pluginId || item.name) && item.actionId)
       .map(item => ({
         id: item.id || item.pluginId || item.name,
         name: item.name || item.pluginId || 'Untitled plugin',
         icon: item.icon || 'plugin',
-        webhookUrl: item.webhookUrl,
-        credentialId: item.credentialId,
+        actionId: item.actionId,
+        syncActionId: item.syncActionId,
         scope: item.scope || 'all',
         position: item.position || 'right-of-name',
         enabled: item.enabled !== false,

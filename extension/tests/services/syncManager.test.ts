@@ -204,13 +204,13 @@ describe('Sync Data Normalization - normalizeFlows', () => {
 describe('Sync Data Normalization - normalizePlugins', () => {
   const normalizePlugins = (items: any[]): any[] => {
     return items
-      .filter(item => item && (item.id || item.pluginId || item.name) && item.webhookUrl)
+      .filter(item => item && (item.id || item.pluginId || item.name) && item.actionId)
       .map(item => ({
         id: item.id || item.pluginId || item.name,
         name: item.name || item.pluginId || 'Untitled plugin',
         icon: item.icon || 'plugin',
-        webhookUrl: item.webhookUrl,
-        credentialId: item.credentialId,
+        actionId: item.actionId,
+        syncActionId: item.syncActionId,
         scope: item.scope || 'all',
         position: item.position || 'right-of-name',
         enabled: item.enabled !== false,
@@ -218,18 +218,18 @@ describe('Sync Data Normalization - normalizePlugins', () => {
       }))
   }
 
-  it('filters out items without webhookUrl', () => {
+  it('filters out items without actionId', () => {
     expect(normalizePlugins([{ name: 'P1' }])).toHaveLength(0)
   })
 
-  it('normalizes plugin with webhookUrl', () => {
-    const result = normalizePlugins([{ id: 'p1', name: 'CRM', webhookUrl: 'https://crm.webhook' }])
+  it('normalizes plugin with actionId', () => {
+    const result = normalizePlugins([{ id: 'p1', name: 'CRM', actionId: 'act-1' }])
     expect(result[0]).toEqual({
       id: 'p1',
       name: 'CRM',
       icon: 'plugin',
-      webhookUrl: 'https://crm.webhook',
-      credentialId: undefined,
+      actionId: 'act-1',
+      syncActionId: undefined,
       scope: 'all',
       position: 'right-of-name',
       enabled: true,
@@ -238,7 +238,7 @@ describe('Sync Data Normalization - normalizePlugins', () => {
   })
 
   it('preserves enabled false', () => {
-    const result = normalizePlugins([{ name: 'P', webhookUrl: 'http://w', enabled: false }])
+    const result = normalizePlugins([{ name: 'P', actionId: 'act-1', enabled: false }])
     expect(result[0].enabled).toBe(false)
   })
 })

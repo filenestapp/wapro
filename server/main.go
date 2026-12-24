@@ -21,7 +21,6 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services/integrations"
-	zohoService "github.com/wa-plus/wa-plus-extension/server/internal/services/zoho"
 	"github.com/wa-plus/wa-plus-extension/server/internal/websocket"
 	"gorm.io/gorm"
 )
@@ -296,9 +295,6 @@ func (app *App) initialize() {
 		log.Printf("Failed to sync admin permissions: %s", logger.SafeErrorText(err))
 	}
 
-	// External API services
-	zohoSvc := zohoService.NewService()
-
 	integrationKeys, err := integrations.ParseKeyring(app.cfg.Integrations.SecretKeys)
 	if err != nil {
 		log.Fatalf("invalid INTEGRATION_SECRET_KEYS: %v", err)
@@ -383,7 +379,6 @@ func (app *App) initialize() {
 		AdminMediaService:               adminMediaService,
 		Database:                        app.database,
 		Redis:                           app.redis,
-		ZohoService:                     zohoSvc,
 		Integrations:                    integrationService,
 		WebSocketHandler:                wsHandler,
 	})

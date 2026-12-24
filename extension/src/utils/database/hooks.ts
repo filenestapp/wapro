@@ -173,18 +173,6 @@ export const registerHooks = (db: WAProDatabase) => {
     return modifications;
   });
 
-  db.credentials.hook('creating', (_primKey, obj) => {
-    obj.createdAt = new Date();
-    obj.updatedAt = new Date();
-    if (obj.version === undefined) obj.version = 1;
-    return obj;
-  });
-
-  db.credentials.hook('updating', (modifications, _primKey, existing) => {
-    ensureUpdatedAt(modifications);
-    return withVersionBump(modifications, existing);
-  });
-
   db.aiAnalysisReports.hook('creating', (_primKey, obj) => {
     obj.createdAt = new Date();
     obj.updatedAt = new Date();

@@ -7,7 +7,7 @@ import { authService, type IdentifyUserResponse } from '../../src/services/authS
 import { billingService, type SubscriptionSnapshot } from '../../src/services/billingService';
 import { apiClient } from '../../src/services/apiClient';
 import { websocketService } from '../../src/services/websocketService';
-import { webhookService } from '../../src/services/webhookService';
+import { integrationService } from '../../src/services/integrationService';
 import { contactService } from '../../src/services/contactService';
 import { messageService } from '../../src/services/messageService';
 import whatsappService from '../../src/services/whatsapp';
@@ -247,11 +247,8 @@ describe('workflowService session guard', () => {
       return { success: true };
     });
 
-    vi.spyOn(webhookService, 'callWebhook').mockResolvedValue({
-      code: 0,
-      data: { ok: true },
-      message: 'OK',
-    });
+    vi.spyOn(integrationService, 'getAction').mockResolvedValue({ id: 'act-1', inputs: ['user.id', 'user.name'] } as any);
+    vi.spyOn(integrationService, 'runAction').mockResolvedValue({ runId: 'run-1', output: { ok: true }, durationMs: 1 });
 
     // Accelerate real SendCampaignMessage pacing (10000..14999ms) and 2000ms Flow delays
     // without disturbing Dexie 0ms timers or apiClient 15000ms abort timeouts.
@@ -318,7 +315,7 @@ describe('workflowService session guard', () => {
     await seedAction(wsA, 'flow-switch', {
       workflowGraph: buildLinearGraph([
         { id: 'msg-1', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hi {name}' } },
-        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/after' } },
+        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
       ]),
     });
 
@@ -335,7 +332,7 @@ describe('workflowService session guard', () => {
 
     expect(result.code).toBe(-1);
     expect(sentTo).toEqual(['111@c.us']);
-    expect(webhookService.callWebhook).not.toHaveBeenCalled();
+    expect(integrationService.runAction).not.toHaveBeenCalled();
 
     const campaignsA = await getDatabaseForUser(wsA).campaigns.toArray();
     expect(campaignsA).toHaveLength(1);
@@ -391,7 +388,7 @@ describe('workflowService session guard', () => {
         { id: 'delay-1', type: WORKFLOW_NODE_TYPES.DELAY, data: { duration: 2, unit: 'seconds' } },
         { id: 'confirm-1', type: WORKFLOW_NODE_TYPES.CONFIRM, data: { title: 'Continue?' } },
         { id: 'msg-1', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'After delay' } },
-        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/hook' } },
+        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
       ]),
     });
 
@@ -407,7 +404,7 @@ describe('workflowService session guard', () => {
     expect(result.code).toBe(-1);
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(sentTo).toEqual([]);
-    expect(webhookService.callWebhook).not.toHaveBeenCalled();
+    expect(integrationService.runAction).not.toHaveBeenCalled();
     expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
   });
 
@@ -460,7 +457,7 @@ describe('workflowService session guard', () => {
     await seedAction(wsA, 'parent-flow', {
       workflowGraph: buildLinearGraph([
         { id: 'link-1', type: WORKFLOW_NODE_TYPES.WORKFLOW, data: { workflowId: 'child-flow' } },
-        { id: 'parent-hook', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/parent' } },
+        { id: 'parent-hook', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
       ]),
     });
 
@@ -475,7 +472,7 @@ describe('workflowService session guard', () => {
 
     expect(result.code).toBe(-1);
     expect(sentTo).toEqual([]);
-    expect(webhookService.callWebhook).not.toHaveBeenCalled();
+    expect(integrationService.runAction).not.toHaveBeenCalled();
     expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
   });
 
@@ -488,20 +485,20 @@ describe('workflowService session guard', () => {
     await seedAction(wsB, 'child-msg-flow', { customMessage: 'Nested send in B' });
     await seedAction(wsA, 'parent-pre-link', {
       workflowGraph: buildLinearGraph([
-        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/step1' } },
+        { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
         { id: 'link-1', type: WORKFLOW_NODE_TYPES.WORKFLOW, data: { workflowId: 'child-msg-flow' } },
       ]),
     });
 
     const me = { id: 'me@c.us', name: 'Me' };
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(me as any);
-    let webhookBody: Record<string, any> | undefined;
-    vi.spyOn(webhookService, 'callWebhook').mockImplementation(async (options) => {
-      webhookBody = options.body;
+    let sent: Record<string, any> | undefined;
+    vi.spyOn(integrationService, 'runAction').mockImplementation(async (_id, input) => {
+      sent = input;
       authService._applyAuthenticatedSession(makeSession(2, 20));
       switchUserDatabase(wsB);
       invalidateContactCache();
-      return { code: 0, data: { ok: true }, message: 'OK' };
+      return { runId: 'run-1', output: { ok: true }, durationMs: 1 };
     });
 
     const result = await workflowService.executeWorkflow('parent-pre-link', {
@@ -513,11 +510,8 @@ describe('workflowService session guard', () => {
     expect(sentTo).toEqual([]);
     expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
     expect(await getDatabaseForUser(wsB).campaigns.toArray()).toHaveLength(0);
-    expect(webhookBody).toBeDefined();
-    expect(webhookBody?.currentUser).toEqual(me);
-    expect(webhookBody).not.toHaveProperty('session');
-    expect(webhookBody).not.toHaveProperty('dispatchSession');
-    expect(webhookBody).not.toHaveProperty('assertCurrent');
+    // Only the values the action asks for are sent.
+    expect(sent).toEqual({ user: me });
 
     // Also verify a change while reading the linked Flow action itself is caught.
     authService._applyAuthenticatedSession(makeSession(1, 10));
@@ -1049,5 +1043,25 @@ describe('workflowService session guard', () => {
     expect(schedPaused?.pausedAt?.getTime()).toBe(existingPausedAt.getTime());
 
     expect(await getDatabaseForUser(wsB).campaigns.toArray()).toHaveLength(0);
+  });
+
+  it('a Flow started from a result window passes the original message to its action', async () => {
+    authService._applyAuthenticatedSession(makeSession(1, 10));
+    switchUserDatabase(wsA);
+    invalidateContactCache();
+    await seedAction(wsA, 'next-flow', { actionId: 'act-1' });
+    vi.spyOn(integrationService, 'getAction').mockResolvedValue({
+      id: 'act-1', inputs: ['message.id', 'message.text', 'message.at'],
+    } as any);
+
+    const result = await workflowService.executeWorkflow('next-flow', {
+      chatId: '111@c.us',
+      incomingMessage: 'Text edited in the window',
+      originalMessage: { id: 'm1', type: 'chat', body: 'Hello', timestamp: 1_700_000_000 },
+    });
+
+    expect(result.code).toBe(0);
+    const [, input] = vi.mocked(integrationService.runAction).mock.calls.at(-1)!;
+    expect(input).toEqual({ message: { id: 'm1', text: 'Hello', at: 1_700_000_000_000 } });
   });
 });

@@ -3,9 +3,39 @@
  */
 
 import { debugLogger } from '../utils/debug';
-import type { PluginFormData, DbPlugin, ApiResponse } from '../types/whatsapp';
+import type { PluginFormData, DbPlugin, WAContact } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
-import { webhookService} from './webhookService';
+import { APIError } from './apiClient';
+import { buildActionInput } from './integrationInput';
+import { integrationErrorText, integrationService } from './integrationService';
+
+/** The page waits 10 seconds for its cards. */
+const CARD_TIMEOUT_MS = 9_000;
+/** One less than the runs the server allows a user at once, so a Flow or Sync can still start. */
+const MAX_CARD_RUNS = 4;
+
+type GetUser = () => Promise<WAContact | null>;
+
+/** What the page shows for a plugin. */
+export interface PluginCard {
+  name: string;
+  content: unknown;
+  link: string;
+  sync: boolean;
+}
+
+/** Only web links are opened from a card. */
+const webLink = (value: unknown): string => (typeof value === 'string' && /^https?:\/\//i.test(value.trim()) ? value.trim() : '');
+
+/** Shows `name`, `data` and `link` of an answer. Without `data` the other fields are the content. */
+export function pluginCard(output: unknown, sync: boolean): PluginCard {
+  if (typeof output !== 'object' || output === null || Array.isArray(output)) {
+    return { name: '', content: output ?? '', link: '', sync };
+  }
+  const { name, link, ...rest } = output as Record<string, unknown>;
+  const content = 'data' in rest ? rest.data ?? '' : Object.keys(rest).length > 0 ? rest : '';
+  return { name: typeof name === 'string' || typeof name === 'number' ? String(name) : '', content, link: webLink(link), sync };
+}
 
 /**
  * Convert PluginFormData to create payload
@@ -14,8 +44,8 @@ function toCreatePayload(data: PluginFormData): any {
   return {
     name: data.name,
     icon: data.icon || 'Puzzle',
-    webhookUrl: data.webhookUrl,
-    credentialId: data.credentialId,
+    actionId: data.actionId,
+    syncActionId: data.syncActionId || '',
     scope: data.scope || 'all',
     position: data.position || 'right-of-name',
     enabled: data.enabled ?? true,
@@ -30,8 +60,8 @@ function toUpdatePayload(data: Partial<PluginFormData>): any {
 
   if (data.name !== undefined) payload.name = data.name;
   if (data.icon !== undefined) payload.icon = data.icon;
-  if (data.webhookUrl !== undefined) payload.webhookUrl = data.webhookUrl;
-  if (data.credentialId !== undefined) payload.credentialId = data.credentialId;
+  if (data.actionId !== undefined) payload.actionId = data.actionId;
+  if (data.syncActionId !== undefined) payload.syncActionId = data.syncActionId;
   if (data.scope !== undefined) payload.scope = data.scope;
   if (data.position !== undefined) payload.position = data.position;
   if (data.enabled !== undefined) payload.enabled = data.enabled;
@@ -40,6 +70,9 @@ function toUpdatePayload(data: Partial<PluginFormData>): any {
 }
 
 class PluginService {
+  private cardRuns = 0;
+  private waitingCards: (() => void)[] = [];
+
   /**
    * Get all plugins
    */
@@ -124,107 +157,70 @@ class PluginService {
     }
   }
 
-  /**
-   * Call plugin webhook to get content
-   * Uses the common webhook service for authentication and error handling
-   */
-  async callPluginWebhook(
-    plugin: DbPlugin,
-    contactId?: string,
-    options?: { suppressErrorToast?: boolean }
-  ): Promise<
-    {
-      name: string;
-      content: string;
-      link?: string;
-      sync?: any
+  private async runForChat(actionId: string, chatId: string, getUser: GetUser, card?: { late: boolean }): Promise<unknown> {
+    const { inputs, kind } = await integrationService.getAction(actionId);
+    if (card && kind !== 'read') throw new APIError('Not a read action', 400, 'CARD_ACTION_WRITES', null, false);
+    const input = await buildActionInput(inputs, {
+      chatId,
+      getContact: (id) => getDataProvider().contacts.get(id),
+      getSender: async () => null,
+      getUser,
+    });
+    if (card?.late) return null;
+    return (await integrationService.runAction(actionId, input)).output;
+  }
 
-    }> {
+  /** Starts a card's action once fewer than four run. One that is out of time by then is not started. */
+  private async runCard(plugin: DbPlugin, chatId: string, getUser: GetUser, card: { late: boolean }): Promise<unknown> {
+    if (this.cardRuns < MAX_CARD_RUNS) this.cardRuns++;
+    else await new Promise<void>((resolve) => this.waitingCards.push(resolve));
     try {
-      // Build URL with contactId as query parameter if provided
-      let url = plugin.webhookUrl;
-      if (contactId) {
-        const separator = url.includes('?') ? '&' : '?';
-        url = `${url}${separator}contactId=${encodeURIComponent(contactId)}`;
-        // A chat with a hidden number has no phone in its ID. Only WA Pro's own endpoints get the known one.
-        if (contactId.endsWith('@lid') && plugin.webhookUrl.startsWith('/')) {
-          const phone = (await getDataProvider().contacts.get(contactId).catch(() => null))?.contactInfo?.phone;
-          if (phone) url += `&phone=${encodeURIComponent(phone)}`;
-        }
-      }
-
-      // Call webhook using the common webhook service with GET method
-      const result: ApiResponse<any> = await webhookService.callWebhook({
-        url,
-        method: 'GET',
-        credentialId: plugin.credentialId,
-        suppressErrorToast: options?.suppressErrorToast,
-      });
-
-      if (result.code) {
-        throw new Error(result.message || 'Webhook call failed');
-      }
-
-      // Extract response data
-      return {
-        name: result.data.name || '',
-        content: result.data.data || '',
-        link: result.data.link,
-        sync: result.data.sync || null,
-      };
-    } catch (error) {
-      debugLogger.error('[Plugin Service] Failed to call webhook:', plugin.id, (error as { code?: unknown })?.code);
-      throw error;
+      return card.late ? null : await this.runForChat(plugin.actionId, chatId, getUser, card);
+    } finally {
+      // The next card takes over the place, otherwise it becomes free.
+      const next = this.waitingCards.shift();
+      if (next) next();
+      else this.cardRuns--;
     }
   }
 
   /**
-   * Sync contact and user data to plugin webhook
-   * @param pluginId - Plugin ID to sync to
-   * @param contactInfo - Contact information to sync
-   * @param currentUser - Current user information to sync
-   * @returns Promise with sync response
+   * The card of a plugin for a chat. If its action fails or takes too long, the card says why. It
+   * loads whenever the chat opens, so an action that changes something in the external system is not run.
    */
-  async syncToPlugin(
-    pluginId: string,
-    contactInfo: any,
-    currentUser: any
-  ): Promise<any> {
+  async loadCard(plugin: DbPlugin, chatId: string, getUser: GetUser, until = Date.now() + CARD_TIMEOUT_MS): Promise<PluginCard> {
+    const sync = Boolean(plugin.syncActionId);
+    const card = { late: false };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        card.late = true;
+        reject(new APIError('Card took too long', 408, 'CARD_TIMEOUT', null, false));
+      }, Math.max(0, until - Date.now()));
+    });
     try {
-      debugLogger.log('[Plugin Service] Syncing data to plugin, pluginId:', pluginId);
-
-      // Get plugin details
-      const plugin = await this.getPlugin(pluginId);
-      if (!plugin) {
-        throw new Error('Plugin not found');
-      }
-
-      // Prepare sync data
-      const syncData = {
-        type: 'sync',
-        contact: contactInfo,
-        user: currentUser,
-        timestamp: new Date().toISOString()
-      };
-
-      // POST to plugin webhook with sync data
-      const syncResponse = await webhookService.callWebhook({
-        url: plugin.webhookUrl,
-        method: 'POST',
-        credentialId: plugin.credentialId,
-        body: syncData,
-        suppressErrorToast: true, // the Sync button shows the reason
-      });
-      if (!syncResponse || syncResponse.code !== 0) {
-        throw new Error(syncResponse?.message || '');
-      }
-
-      debugLogger.log('[Plugin Service] Sync completed, pluginId:', pluginId);
-
-      return syncResponse;
+      return pluginCard(await Promise.race([this.runCard(plugin, chatId, getUser, card), tooLate]), sync);
     } catch (error) {
-      debugLogger.error('[Plugin Service] Failed to sync data to plugin:', pluginId, (error as { code?: unknown })?.code);
-      throw error;
+      debugLogger.error('[Plugin Service] Action failed:', plugin.id, (error as { code?: unknown })?.code);
+      return { name: '', content: integrationErrorText(error), link: '', sync };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The cards of several plugins. Each one is ready or says why not before the page stops waiting. */
+  loadCards(plugins: DbPlugin[], chatId: string, getUser: GetUser, asked = Date.now()): Promise<PluginCard[]> {
+    return Promise.all(plugins.map((plugin) => this.loadCard(plugin, chatId, getUser, asked + CARD_TIMEOUT_MS)));
+  }
+
+  /** Runs the action behind the Sync button. Rejects with a text for the user. */
+  async syncContact(pluginId: string, chatId: string, getUser: GetUser): Promise<void> {
+    const plugin = await this.getPlugin(pluginId);
+    try {
+      await this.runForChat(plugin?.syncActionId ?? '', chatId, getUser);
+    } catch (error) {
+      debugLogger.error('[Plugin Service] Sync failed:', pluginId, (error as { code?: unknown })?.code);
+      throw new Error(integrationErrorText(error));
     }
   }
 }

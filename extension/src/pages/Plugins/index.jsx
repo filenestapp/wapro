@@ -11,9 +11,8 @@ import Confirm from '../../components/ui/Confirm';
 import PluginHeader from './components/PluginHeader';
 import PluginList from './components/PluginList';
 import PluginModal from './components/PluginModal';
-import CredentialModal from '../Workflows/components/CredentialModal';
 import { usePlugins } from './hooks/usePlugins';
-import { useCredentialManager } from '../Workflows/hooks/useCredentialManager';
+import { useIntegrationActions } from '../../hooks/useIntegrationActions';
 import { Download, Upload } from 'lucide-react';
 import TransferFormatModal from '../../components/ui/TransferFormatModal';
 import {
@@ -34,7 +33,7 @@ const Plugins = () => {
   const canDeletePlugin = hasOperation('plugins:delete');
 
   const pluginsHook = usePlugins(t, { success, error, warning });
-  const credentialHook = useCredentialManager(t, { success, error, warning });
+  const { actions, problem: actionsProblem, actionName } = useIntegrationActions(t);
 
   const [confirmDialog, setConfirmDialog] = useState({
     isOpen: false,
@@ -58,16 +57,6 @@ const Plugins = () => {
 
   const { loading, plugins, createPlugin, updatePlugin, deletePlugin, togglePlugin } = pluginsHook;
 
-  const {
-    credentials,
-    showCredentialModal,
-    setShowCredentialModal,
-    credentialFormData,
-    setCredentialFormData,
-    createCredential,
-    resetCredentialForm,
-  } = credentialHook;
-
   const openCreateModal = () => {
     if (!canCreatePlugin) {
       warning(t('warning'), 'No permission');
@@ -77,8 +66,8 @@ const Plugins = () => {
     setCurrentPlugin({
       name: '',
       icon: 'Puzzle',
-      webhookUrl: '',
-      credentialId: '',
+      actionId: '',
+      syncActionId: '',
       scope: 'individual',
       position: 'below-name',
       enabled: true,
@@ -117,8 +106,8 @@ const Plugins = () => {
       const pluginData = {
         name: currentPlugin.name,
         icon: currentPlugin.icon,
-        webhookUrl: currentPlugin.webhookUrl,
-        credentialId: currentPlugin.credentialId,
+        actionId: currentPlugin.actionId,
+        syncActionId: currentPlugin.syncActionId || '',
         scope: currentPlugin.scope,
         position: currentPlugin.position,
         enabled: currentPlugin.enabled,
@@ -157,18 +146,6 @@ const Plugins = () => {
     });
   };
 
-  const handleCredentialModalClose = () => {
-    setShowCredentialModal(false);
-    resetCredentialForm();
-  };
-
-  const handleCredentialCreate = async () => {
-    const newCredential = await createCredential();
-    if (newCredential) {
-      setCurrentPlugin(prev => ({ ...prev, credentialId: newCredential.id }));
-    }
-  };
-
   // Export plugins
   const handleExportPlugins = async (format = 'json') => {
     try {
@@ -177,57 +154,24 @@ const Plugins = () => {
         return;
       }
 
-      // Include full credential information for each plugin
-      const pluginsWithCredentials = await Promise.all(
-        plugins.map(async (plugin) => {
-          let credentialData = null;
-
-          if (plugin.credentialId) {
-            // Find the credential from the credentials list
-            const credential = credentials.find(c => c.id === plugin.credentialId);
-            if (credential) {
-              credentialData = {
-                id: credential.id,
-                name: credential.name,
-                type: credential.type,
-                // Include sensitive data based on type
-                ...(credential.type === 'bearer' && { token: credential.token }),
-                ...(credential.type === 'basic' && {
-                  username: credential.username,
-                  password: credential.password
-                }),
-                ...(credential.type === 'apiKey' && {
-                  apiKeyName: credential.apiKeyName,
-                  apiKeyValue: credential.apiKeyValue,
-                  apiKeyLocation: credential.apiKeyLocation
-                }),
-              };
-            }
-          }
-
-          return {
-            id: plugin.id,
-            name: plugin.name,
-            icon: plugin.icon,
-            webhookUrl: plugin.webhookUrl,
-            credentialId: plugin.credentialId || '',
-            scope: plugin.scope,
-            position: plugin.position,
-            enabled: plugin.enabled,
-            credential: credentialData,
-          };
-        })
-      );
-
       exportRecords({
         format,
-        rows: pluginsWithCredentials,
+        rows: plugins.map((plugin) => ({
+          id: plugin.id,
+          name: plugin.name,
+          icon: plugin.icon,
+          actionId: plugin.actionId,
+          syncActionId: plugin.syncActionId || '',
+          scope: plugin.scope,
+          position: plugin.position,
+          enabled: plugin.enabled,
+        })),
         columns: [
           { key: 'id', header: 'id' },
           { key: 'name', header: 'name' },
           { key: 'icon', header: 'icon' },
-          { key: 'webhookUrl', header: 'webhookUrl' },
-          { key: 'credentialId', header: 'credentialId' },
+          { key: 'actionId', header: 'actionId' },
+          { key: 'syncActionId', header: 'syncActionId' },
           { key: 'scope', header: 'scope' },
           { key: 'position', header: 'position' },
           { key: 'enabled', header: 'enabled' },
@@ -267,17 +211,16 @@ const Plugins = () => {
 
       const normalizedPlugins = importedPlugins
         .map((plugin) => ({
-          ...plugin,
           id: normalizeField(plugin, ['id', 'ID']) || undefined,
           name: normalizeField(plugin, ['name', 'Name']) || '',
           icon: normalizeField(plugin, ['icon', 'Icon']) || 'Puzzle',
-          webhookUrl: normalizeField(plugin, ['webhookUrl', 'Webhook URL']) || '',
-          credentialId: normalizeField(plugin, ['credentialId', 'Credential ID']) || '',
+          actionId: normalizeField(plugin, ['actionId', 'Action ID']) || '',
+          syncActionId: normalizeField(plugin, ['syncActionId', 'Sync Action ID']) || '',
           scope: normalizeField(plugin, ['scope', 'Scope']) || 'individual',
           position: normalizeField(plugin, ['position', 'Position']) || 'below-name',
           enabled: parseBoolean(normalizeField(plugin, ['enabled', 'Enabled']), true),
         }))
-        .filter((plugin) => plugin.name && plugin.webhookUrl);
+        .filter((plugin) => plugin.name && plugin.actionId);
 
       if (normalizedPlugins.length === 0) {
         error(t('error'), t('invalidPluginFile'));
@@ -295,14 +238,13 @@ const Plugins = () => {
           setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
 
           let importedCount = 0;
-          let credentialCount = 0;
           let skippedCount = 0;
 
           for (const importedPlugin of normalizedPlugins) {
             try {
               const existingPlugin = plugins.find(
                 p => p.name === importedPlugin.name &&
-                      p.webhookUrl === importedPlugin.webhookUrl
+                      p.actionId === importedPlugin.actionId
               );
 
               if (existingPlugin) {
@@ -311,29 +253,11 @@ const Plugins = () => {
                 continue;
               }
 
-              let credentialId = importedPlugin.credentialId;
-
-              if (selectedImportFormat === 'json' && importedPlugin.credential) {
-                const existingCred = credentials.find(
-                  c => c.name === importedPlugin.credential.name
-                );
-
-                if (existingCred) {
-                  credentialId = existingCred.id;
-                } else {
-                  const newCred = await createCredentialFromImport(importedPlugin.credential);
-                  if (newCred) {
-                    credentialId = newCred.id;
-                    credentialCount++;
-                  }
-                }
-              }
-
               await createPlugin({
                 name: importedPlugin.name,
                 icon: importedPlugin.icon || 'Puzzle',
-                webhookUrl: importedPlugin.webhookUrl,
-                credentialId: credentialId || '',
+                actionId: importedPlugin.actionId,
+                syncActionId: importedPlugin.syncActionId,
                 scope: importedPlugin.scope || 'individual',
                 position: importedPlugin.position || 'below-name',
                 enabled: importedPlugin.enabled ?? true,
@@ -348,9 +272,6 @@ const Plugins = () => {
           success(t('success'), t('pluginsImported').replace('{count}', importedCount));
           if (skippedCount > 0) {
             warning(t('warning'), t('pluginsSkipped').replace('{count}', skippedCount));
-          }
-          if (credentialCount > 0) {
-            success(t('success'), t('credentialsImported').replace('{count}', credentialCount));
           }
         }
       });
@@ -381,33 +302,6 @@ const Plugins = () => {
     if (importInputRef.current) {
       importInputRef.current.value = '';
       importInputRef.current.click();
-    }
-  };
-
-  // Helper function to create credential from import
-  const createCredentialFromImport = async (credentialData) => {
-    try {
-      const credData = {
-        name: credentialData.name,
-        type: credentialData.type,
-      };
-
-      if (credentialData.type === 'bearer') {
-        credData.token = credentialData.token;
-      } else if (credentialData.type === 'basic') {
-        credData.username = credentialData.username;
-        credData.password = credentialData.password;
-      } else if (credentialData.type === 'apiKey') {
-        credData.apiKeyName = credentialData.apiKeyName;
-        credData.apiKeyValue = credentialData.apiKeyValue;
-        credData.apiKeyLocation = credentialData.apiKeyLocation || 'header';
-      }
-
-      const newCred = await createCredential(credData);
-      return newCred;
-    } catch (err) {
-      debugLogger.error('[Plugins] Failed to create credential from import:', err);
-      return null;
     }
   };
 
@@ -490,6 +384,7 @@ const Plugins = () => {
           t={t}
           plugins={plugins}
           searchTerm={searchTerm}
+          actionName={actionName}
           onEditPlugin={openEditModal}
           onDeletePlugin={handleDeletePlugin}
           onTogglePlugin={togglePlugin}
@@ -522,18 +417,9 @@ const Plugins = () => {
         isSubmitting={isSubmitting}
         showIconPicker={showIconPicker}
         setShowIconPicker={setShowIconPicker}
-        credentials={credentials}
-        onOpenCredentialModal={() => setShowCredentialModal(true)}
+        actions={actions}
+        actionsProblem={actionsProblem}
         showToast={{ success, error }}
-      />
-
-      <CredentialModal
-        t={t}
-        isOpen={showCredentialModal}
-        onClose={handleCredentialModalClose}
-        onSubmit={handleCredentialCreate}
-        credentialFormData={credentialFormData}
-        setCredentialFormData={setCredentialFormData}
       />
 
       <TransferFormatModal

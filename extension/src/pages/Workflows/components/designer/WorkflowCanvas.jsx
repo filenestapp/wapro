@@ -49,6 +49,7 @@ const WorkflowCanvas = ({
   renderNodePropertyPopover,
   readOnly = false,
   nodeTypes = null,
+  actions = null,
   t,
 }) => {
   const canvasRef = useRef(null);
@@ -322,7 +323,7 @@ const WorkflowCanvas = ({
                     {node.data?.label || getWorkflowNodeLabel(node.type, t)}
                   </div>
                   <div className="truncate text-xs text-gray-500 dark:text-gray-400">
-                    {getNodeSubtitle(node, t)}
+                    {getNodeSubtitle(node, t, actions)}
                   </div>
                 </div>
               </div>
@@ -355,7 +356,7 @@ const getNodePropertyPopoverStyle = (node) => {
 const getDefaultNodeData = (type) => {
   switch (type) {
     case WORKFLOW_NODE_TYPES.WEBHOOK:
-      return { method: 'POST', contextCount: 5, webhookUrl: '' };
+      return { actionId: '', contextCount: 5 };
     case WORKFLOW_NODE_TYPES.MESSAGE:
       return { messageTemplateId: '', customMessage: '', contactFilters: null };
     case WORKFLOW_NODE_TYPES.DELAY:
@@ -375,10 +376,11 @@ const getDefaultNodeData = (type) => {
   }
 };
 
-const getNodeSubtitle = (node, t) => {
+const getNodeSubtitle = (node, t, actions) => {
   switch (node.type) {
     case WORKFLOW_NODE_TYPES.WEBHOOK:
-      return node.data?.webhookUrl || t('externalRequest');
+      return actions?.find((action) => action.id === node.data?.actionId)?.name
+        || t(node.data?.actionId && actions ? 'fpUnknownAction' : 'externalRequest');
     case WORKFLOW_NODE_TYPES.MESSAGE:
       return node.data?.messageTemplateId ? t('templateMessage') : (node.data?.customMessage || t('customMessage'));
     case WORKFLOW_NODE_TYPES.DELAY:

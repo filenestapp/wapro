@@ -3,6 +3,7 @@ import { ChevronDown, Download, Loader, MoreHorizontal, Plus, Search, Upload, Wo
 import { debugLogger } from '../../utils/debug';
 import { useTranslation } from '../../hooks/useTranslation';
 import { useToast } from '../../hooks/useToast';
+import { useIntegrationActions } from '../../hooks/useIntegrationActions';
 import ToastContainer from '../../components/ui/ToastContainer';
 import Confirm from '../../components/ui/Confirm';
 import TransferFormatModal from '../../components/ui/TransferFormatModal';
@@ -12,12 +13,10 @@ import whatsappService from '../../services/whatsapp';
 import { customTagService } from '../../services/customTagService';
 import { messageService } from '../../services/messageService';
 import workflowSchedulerService from '../../services/workflowSchedulerService';
-import CredentialModal from './components/CredentialModal';
 import FlowEditor from './components/FlowEditor';
 import FlowRow from './components/FlowRow';
 import WorkflowDesigner from './components/designer/WorkflowDesigner';
 import { useWorkflows } from './hooks/useWorkflows';
-import { useCredentialManager } from './hooks/useCredentialManager';
 import { buildWorkflowPayload, initialWorkflowState, parseActionData } from './utils/workflowHelpers';
 import { getTerminalLinkedWorkflowId } from './utils/workflowGraph';
 import { actionBlockedFor, flowBlockedFor, graphBlockedFor, useWorkflowAccess } from './utils/workflowAccess';
@@ -31,15 +30,11 @@ const toForm = (workflow) => {
   return {
     ...workflow,
     actionType: flowType(workflow, action),
-    webhookUrl: action.webhookUrl || '',
-    credentialId: action.credentialId || '',
-    manualToken: action.token || '',
-    method: action.method || 'POST',
+    actionId: action.actionId || '',
     contextCount: action.contextCount ?? 0,
     messageTemplateId: action.messageTemplateId || '',
     customMessage: action.customMessage || '',
     contactFilters: action.contactFilters || null,
-    autoExecute: Boolean(action.autoExecute),
     nextWorkflowId: action.nextWorkflowId || '',
     schedule: action.schedule || { ...initialWorkflowState.schedule },
   };
@@ -48,24 +43,15 @@ const toForm = (workflow) => {
 const Workflows = () => {
   const { t } = useTranslation();
   const { toasts, hideToast, success, error, warning } = useToast();
-  const { hasOperation, pagePermissions, operationPermissions } = useExtensionPermissions();
+  const { hasOperation, pagePermissions } = useExtensionPermissions();
   const canCreate = hasOperation('workflow:create');
   const canUpdate = hasOperation('workflow:update');
   const canDelete = hasOperation('workflow:delete');
-  const access = useWorkflowAccess(pagePermissions, operationPermissions);
+  const access = useWorkflowAccess(pagePermissions);
+  const { actions, problem: actionsProblem, actionName } = useIntegrationActions(t, access.integrations);
 
   const { loading, workflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
     useWorkflows(t, { success, error, warning });
-  const {
-    credentials,
-    showCredentialModal,
-    setShowCredentialModal,
-    credentialFormData,
-    setCredentialFormData,
-    createCredential,
-    resetCredentialForm,
-  } = useCredentialManager(t, { success, error, warning }, { canRead: access.readCredentials, canCreate: access.createCredentials });
-
   const [messageTemplates, setMessageTemplates] = useState([]);
   const [labels, setLabels] = useState([]);
   const [tags, setTags] = useState([]);
@@ -137,12 +123,12 @@ const Workflows = () => {
     }
   };
 
-  // Without integration access a new flow starts as a message flow, never as an unusable web address form.
+  // Without integration access a new flow starts as a message flow, never as an unusable integration form.
   const openNew = () => setEditor({
     mode: 'create',
     form: {
       ...initialWorkflowState,
-      ...(access.webhooks ? {} : { actionType: 'message' }),
+      ...(access.integrations ? {} : { actionType: 'message' }),
       schedule: { ...initialWorkflowState.schedule },
     },
   });
@@ -193,12 +179,6 @@ const Workflows = () => {
     });
   };
 
-  const newCredential = async () => {
-    if (!access.createCredentials) return;
-    const created = await createCredential();
-    if (created) setForm((form) => ({ ...form, credentialId: created.id }));
-  };
-
   const handleImportChange = async (event) => {
     const file = event.target.files[0];
     event.target.value = '';
@@ -225,7 +205,7 @@ const Workflows = () => {
         }))
         .filter((workflow) => workflow.name || workflow.action);
       if (!normalized.length) throw new Error('empty');
-      // Flows that send to your system, or carry keys or tokens, are not imported without that access.
+      // Flows that run integration actions are not imported without that access.
       const allowed = normalized.filter((workflow) => !flowBlockedFor(access, workflow));
       const skipped = normalized.length - allowed.length;
       if (skipped) warning(t('warning'), t('fpIntegrationSkipped', { count: skipped }));
@@ -251,7 +231,7 @@ const Workflows = () => {
     const { mode } = transfer;
     setTransfer({ isOpen: false, mode: 'export' });
     if (mode === 'export') {
-      // Flows this plan and role cannot use (web address steps, or keys and tokens in them) stay out of the file.
+      // Flows this plan and role cannot use (steps that run integration actions) stay out of the file.
       const blocked = (workflow) => flowBlockedFor(access, workflow);
       const skipped = workflows.filter(blocked).length;
       if (skipped) warning(t('warning'), t('fpIntegrationSkipped', { count: skipped }));
@@ -315,7 +295,7 @@ const Workflows = () => {
   const renderRows = (list, { builtIn = false } = {}) => (
     <ul className="divide-y divide-gray-100 py-1 dark:divide-gray-700/70">
       {list.map((workflow, index) => {
-        const sentence = builtIn ? null : flowSentence(workflow, t, { templateName, labelName });
+        const sentence = builtIn ? null : flowSentence(workflow, t, { templateName, labelName, actionName });
         return (
           <FlowRow
             key={workflow.id}
@@ -415,9 +395,9 @@ const Workflows = () => {
               canCreate={canCreate}
               onSaveGraph={saveGraph}
               onCreateGraph={createGraph}
-              integrationsAllowed={access.webhooks}
-              credentialsAllowed={access.readCredentials}
-              credentials={access.readCredentials ? credentials : []}
+              integrationsAllowed={access.integrations}
+              actions={actions}
+              actionsProblem={actionsProblem}
               messageTemplates={messageTemplates}
               availableLabels={labels}
               availableCustomTags={tags}
@@ -498,14 +478,13 @@ const Workflows = () => {
               saving={saving}
               canUpdate={!editorLocked && (editor.mode === 'create' ? canCreate : canUpdate)}
               locked={editorLocked}
-              integrationsAllowed={access.webhooks}
-              credentialsAllowed={access.readCredentials}
+              integrationsAllowed={access.integrations}
               workflows={workflows}
               messageTemplates={messageTemplates}
               labels={labels}
               tags={tags}
-              credentials={access.readCredentials ? credentials : []}
-              onNewCredential={access.createCredentials ? () => setShowCredentialModal(true) : null}
+              actions={actions}
+              actionsProblem={actionsProblem}
               onOpenChart={() => {
                 setEditor(null);
                 setView('designer');
@@ -529,17 +508,6 @@ const Workflows = () => {
         confirmText={confirm.confirmText}
         cancelText={t('cancel')}
         type={confirm.type}
-      />
-      <CredentialModal
-        t={t}
-        isOpen={access.createCredentials && showCredentialModal}
-        onClose={() => {
-          setShowCredentialModal(false);
-          resetCredentialForm();
-        }}
-        onSubmit={newCredential}
-        credentialFormData={credentialFormData}
-        setCredentialFormData={setCredentialFormData}
       />
       <TransferFormatModal
         isOpen={transfer.isOpen}

@@ -25,7 +25,6 @@ const isSameChatId = (left: string, right: string): boolean => {
 }
 
 const resolveAutoReplyDecision = (input: {
-  workflowExecuted?: boolean
   aiAssistantEnabled?: boolean
   globalAutoReplyEnabled?: boolean
   canProcessChat?: boolean
@@ -33,7 +32,6 @@ const resolveAutoReplyDecision = (input: {
   fallbackMessage?: string
 } = {}) => {
   const {
-    workflowExecuted = false,
     aiAssistantEnabled = false,
     globalAutoReplyEnabled = false,
     canProcessChat = false,
@@ -41,9 +39,6 @@ const resolveAutoReplyDecision = (input: {
     fallbackMessage = '',
   } = input
 
-  if (workflowExecuted) {
-    return { shouldUseAIAssistant: false, reason: 'workflow-executed', fallback: null }
-  }
   if (!canProcessChat) {
     return { shouldUseAIAssistant: false, reason: 'chat-not-eligible', fallback: null }
   }
@@ -142,16 +137,6 @@ describe('isSameChatId', () => {
 })
 
 describe('resolveAutoReplyDecision', () => {
-  it('workflow execution suppresses auto replies', () => {
-    const result = resolveAutoReplyDecision({
-      workflowExecuted: true,
-      aiAssistantEnabled: true,
-      globalAutoReplyEnabled: true,
-      canProcessChat: true,
-    })
-    expect(result).toEqual({ shouldUseAIAssistant: false, reason: 'workflow-executed', fallback: null })
-  })
-
   it('chat-not-eligible blocks when canProcessChat is false', () => {
     const result = resolveAutoReplyDecision({ canProcessChat: false })
     expect(result).toEqual({ shouldUseAIAssistant: false, reason: 'chat-not-eligible', fallback: null })

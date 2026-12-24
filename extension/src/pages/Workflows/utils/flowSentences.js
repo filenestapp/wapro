@@ -2,40 +2,26 @@
 import { describeInterval } from '../../AutoReply/utils/ruleSentences';
 import { parseActionData } from './workflowHelpers';
 
-export const TRIGGERS = ['manual', 'auto', 'schedule', 'backend'];
+export const TRIGGERS = ['manual', 'schedule', 'backend'];
 
 /** When a flow runs, read from how it is stored. */
-export const flowTrigger = ({ label, autoExecute, schedule }) => {
+export const flowTrigger = ({ label, schedule }) => {
   if (schedule?.enabled) return 'schedule';
-  if (label === 'backend') return 'backend';
-  return autoExecute ? 'auto' : 'manual';
+  return label === 'backend' ? 'backend' : 'manual';
 };
 
 /** The stored fields for a chosen trigger. The schedule interval is kept as it is. */
 export const applyTrigger = (form, trigger) => ({
   ...form,
   label: trigger === 'backend' ? 'backend' : 'frontend',
-  autoExecute: trigger === 'auto',
   schedule: { ...(form.schedule || {}), enabled: trigger === 'schedule' },
 });
 
-/** What a flow does, decided the way it runs: flow chart, then message content, else a web address. */
+/** What a flow does, decided the way it runs: flow chart, then message content, else an integration action. */
 export const flowType = (workflow, action = parseActionData(workflow.action)) => {
   if (action.workflowGraph || workflow.actionType === 'workflowGraph') return 'workflowGraph';
   if (action.messageTemplateId || action.customMessage?.trim() || workflow.actionType === 'message') return 'message';
   return 'webhook';
-};
-
-/** Relative paths are called on the WA Pro server itself. */
-export const isWaproPath = (url) => Boolean(url?.trim().startsWith('/'));
-
-export const hostOf = (url) => {
-  if (!url?.trim()) return '';
-  try {
-    return new URL(url.trim()).host;
-  } catch {
-    return url.trim();
-  }
 };
 
 const clip = (text, max = 24) => {
@@ -68,7 +54,7 @@ export const describeWhen = (trigger, schedule, t) => (
 );
 
 /** "Then" half of the sentence. */
-export const describeAction = (workflow, action, t, { templateName, labelName } = {}) => {
+export const describeAction = (workflow, action, t, { templateName, labelName, actionName } = {}) => {
   const type = flowType(workflow, action);
   if (type === 'workflowGraph') {
     const steps = (action.workflowGraph?.nodes || []).filter((node) => !['start', 'end'].includes(node.type)).length;
@@ -82,16 +68,14 @@ export const describeAction = (workflow, action, t, { templateName, labelName } 
         : t('fpNothingYet');
     return t('fpDoMessage', { who: describeAudience(action.contactFilters, t, labelName), what });
   }
-  const host = isWaproPath(action.webhookUrl) ? t('fpWaproServer') : hostOf(action.webhookUrl);
-  if (!host) return t('fpDoNoAddress');
-  const count = Number(action.contextCount) || 0;
-  return count > 0 ? t('fpDoWebhook', { count, host }) : t('fpDoWebhookNoMessages', { host });
+  if (!action.actionId) return t('fpDoNoAction');
+  return t('fpDoAction', { action: t('fpQuoted', { text: actionName?.(action.actionId) || t('fpUnknownAction') }) });
 };
 
 /** Sentence parts for a stored flow row. */
 export const flowSentence = (workflow, t, helpers = {}) => {
   const action = parseActionData(workflow.action);
-  const trigger = flowTrigger({ label: workflow.label, autoExecute: action.autoExecute, schedule: action.schedule });
+  const trigger = flowTrigger({ label: workflow.label, schedule: action.schedule });
   return {
     trigger,
     when: describeWhen(trigger, action.schedule, t),
@@ -110,7 +94,7 @@ export const groupFlows = (workflows) => {
       return;
     }
     const action = parseActionData(workflow.action);
-    const trigger = flowTrigger({ label: workflow.label, autoExecute: action.autoExecute, schedule: action.schedule });
+    const trigger = flowTrigger({ label: workflow.label, schedule: action.schedule });
     if (trigger === 'schedule') groups.schedule.push(workflow);
     else if (trigger === 'backend') groups.backend.push(workflow);
     else groups.chat.push(workflow);

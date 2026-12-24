@@ -10,8 +10,6 @@ export default {
   deletePlugin: 'Excluir plugin',
   pluginName: 'Nome do plugin',
   pluginIcon: 'Ícone do plugin',
-  webhookUrl: 'URL do Webhook',
-  credential: 'Credencial',
   pluginScope: 'Escopo',
   pluginPosition: 'Posição',
   enabled: 'Ativado',
@@ -33,7 +31,6 @@ export default {
   save: 'Salvar',
   cancel: 'Cancelar',
   none: 'Nenhum',
-  createCredential: 'Criar credencial',
 
   // Scope
   scope_all: 'Todos',
@@ -62,7 +59,11 @@ export default {
   failedToExportPlugins: 'Não foi possível exportar os plugins',
   pluginsImported: '{count} plugins importados com sucesso',
   pluginsSkipped: '{count} plugins ignorados (já existem)',
-  credentialsImported: '{count} credenciais importadas com sucesso',
   invalidPluginFile: 'Formato de arquivo de plugins inválido',
   confirmImportPlugins: 'Importar {count} plugins? Plugins com o mesmo nome serão ignorados.',
+  pluginAction: 'Ação que o preenche',
+  pluginActionHint: 'É executada sempre que uma conversa é aberta, por isso só ações de consulta podem ser escolhidas. Mostra os campos name, data e link da resposta.',
+  pluginSyncAction: 'Ação do botão Sincronizar',
+  pluginSyncActionHint: 'É executada só quando alguém pressiona Sincronizar.',
+  pluginNoSync: 'Sem botão Sincronizar',
 };

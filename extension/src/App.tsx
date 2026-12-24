@@ -30,7 +30,7 @@ import LoadingScreen from './components/LoadingScreen';
 import { PostMessage } from './types/whatsapp';
 import { GetTodoBadgeCount } from './utils/functions';
 import Workflows from './pages/Workflows/index';
-import Credentials from './pages/Credentials/index';
+import Connections from './pages/Connections/index';
 import AIAnalysis from './pages/AIAnalysis/index';
 import MediaLibrary from './pages/MediaLibrary/index';
 import CallLogs from './pages/CallLogs/index';
@@ -527,7 +527,7 @@ function AppContent(): JSX.Element {
       case 'workflow':
         return <Workflows />;
       case 'credentials':
-        return <Credentials />;
+        return <Connections />;
       case 'ai-analysis':
         return <AIAnalysis />;
       case 'media-library':

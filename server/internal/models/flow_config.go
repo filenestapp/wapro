@@ -3,7 +3,6 @@ package models
 import (
 	"bytes"
 	"encoding/json"
-	"strconv"
 	"strings"
 )
 
@@ -14,10 +13,14 @@ type jsonMember struct {
 	value json.RawMessage
 }
 
-// CleanFlowConfig returns a flow's settings without the token fields that belong only on the device
-// where they were typed, and whether there were any. The panel does the same before an upload
-// (extension/src/utils/actionSecrets.ts). Everything else stays as it was written, and anything that
-// is not such a config is returned unchanged.
+// replacedFlowFields described a request inside a flow. A step names an integration action instead.
+var replacedFlowFields = map[string]bool{
+	"webhookUrl": true, "method": true, "credentialId": true, "token": true, "manualToken": true,
+}
+
+// CleanFlowConfig returns a flow's settings without the fields that its integration action replaced,
+// and whether there were any. Everything else stays as it was written, and anything that is not such
+// a config is returned unchanged.
 func CleanFlowConfig(config string) (string, bool) {
 	if !strings.HasPrefix(strings.TrimSpace(config), "{") || !json.Valid([]byte(config)) {
 		return config, false
@@ -36,36 +39,19 @@ func CleanFlowConfig(config string) (string, bool) {
 	return string(cleaned), true
 }
 
-// cleanSettings drops the device-only fields where they hold something. A name can be written more
-// than once, so all of its members go together.
+// cleanSettings drops the replaced fields from the settings of a flow or of one of its steps.
 func cleanSettings(settings json.RawMessage) (json.RawMessage, bool) {
 	members := objectMembers(settings)
-	filled := map[string]bool{}
+	kept := make([]jsonMember, 0, len(members))
 	for _, member := range members {
-		if (member.name == "token" || member.name == "manualToken") && !isEmptyJSON(member.value) {
-			filled[member.name] = true
-		}
-	}
-	if len(filled) == 0 {
-		return settings, false
-	}
-	kept := members[:0]
-	for _, member := range members {
-		if !filled[member.name] {
+		if !replacedFlowFields[member.name] {
 			kept = append(kept, member)
 		}
 	}
-	return joinMembers(kept), true
-}
-
-// isEmptyJSON reports the values that JavaScript, and so the panel, takes as not set.
-func isEmptyJSON(value json.RawMessage) bool {
-	switch string(value) {
-	case "null", "false", `""`:
-		return true
+	if len(kept) == len(members) {
+		return settings, false
 	}
-	number, err := strconv.ParseFloat(string(value), 64)
-	return err == nil && number == 0
+	return joinMembers(kept), true
 }
 
 type editJSON func(json.RawMessage) (json.RawMessage, bool)

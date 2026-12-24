@@ -8,15 +8,11 @@ export const initialWorkflowState = {
   isDefault: false,
   priority: 0,
   actionType: 'webhook',
-  webhookUrl: '',
-  credentialId: '',
-  manualToken: '',
-  method: 'POST',
+  actionId: '',
   contextCount: 5,
   messageTemplateId: '',
   customMessage: '',
   contactFilters: null,
-  autoExecute: false,
   schedule: {
     enabled: false,
     intervalDays: 0,
@@ -43,9 +39,7 @@ export const parseActionData = (action) => {
 };
 
 export const buildActionData = (workflow, currentAction = null) => {
-  const actionData = {
-    autoExecute: Boolean(workflow.autoExecute),
-  };
+  const actionData = {};
 
   // Handle action type specific configuration
   if (workflow.actionType === 'workflowGraph') {
@@ -65,16 +59,9 @@ export const buildActionData = (workflow, currentAction = null) => {
       actionData.contactFilters = workflow.contactFilters;
     }
   } else {
-    // Webhook type configuration (default)
-    actionData.webhookUrl = workflow.webhookUrl?.trim() || '';
-    actionData.method = workflow.method || 'POST';
+    // Integration action (default)
+    actionData.actionId = workflow.actionId || '';
     actionData.contextCount = parseInt(workflow.contextCount, 10) || 0;
-
-    if (workflow.credentialId) {
-      actionData.credentialId = workflow.credentialId;
-    } else if (workflow.manualToken) {
-      actionData.token = workflow.manualToken;
-    }
 
     // Add linked workflow
     if (workflow.nextWorkflowId) {
@@ -137,41 +124,14 @@ export const buildWorkflowPayload = (workflow, currentAction = null) => ({
   actionType: workflow.actionType || 'webhook',
 });
 
-export const formatActionData = (action, credentials) => {
-  const parsed = parseActionData(action);
-  if (!parsed || typeof parsed !== 'object') {
-    return typeof action === 'string' ? action : '';
-  }
-
-  const maskedAction = { ...parsed };
-  if (maskedAction.token) {
-    maskedAction.token = '********';
-  }
-
-  if (maskedAction.credentialId) {
-    const credential = credentials.find(c => c.id === maskedAction.credentialId);
-    if (credential) {
-      maskedAction.credential = credential.name;
-    }
-  }
-
-  return JSON.stringify(maskedAction, null, 2);
-};
-
-export const getAutoExecuteStatus = (workflow) => {
-  const action = parseActionData(workflow.action);
-  return Boolean(action.autoExecute);
-};
-
 export const validateWorkflowFields = (workflow, warning, t) => {
   if (!workflow?.name?.trim() || !workflow?.label?.trim()) {
     warning(t('warning'), t('workflowNameRequired'));
     return false;
   }
 
-  // Only validate webhookUrl for webhook action type
-  if (workflow?.actionType === 'webhook' && !workflow?.webhookUrl?.trim()) {
-    warning(t('warning'), t('webhookUrlRequired'));
+  if (workflow?.actionType === 'webhook' && !workflow?.actionId) {
+    warning(t('warning'), t('fpNeedAction'));
     return false;
   }
 

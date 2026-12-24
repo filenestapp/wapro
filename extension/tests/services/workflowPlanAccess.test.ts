@@ -9,7 +9,7 @@ import {
   type SubscriptionSnapshot,
 } from '../../src/services/billingService';
 import { websocketService } from '../../src/services/websocketService';
-import { webhookService } from '../../src/services/webhookService';
+import { integrationService } from '../../src/services/integrationService';
 import whatsappService from '../../src/services/whatsapp';
 import { useLocalDataProvider } from '../../src/services/dataProvider';
 import {
@@ -294,11 +294,8 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       return { success: true };
     });
 
-    vi.spyOn(webhookService, 'callWebhook').mockResolvedValue({
-      code: 0,
-      data: { ok: true },
-      message: 'OK',
-    });
+    vi.spyOn(integrationService, 'getAction').mockResolvedValue({ id: 'act-1', inputs: ['user.id', 'user.name'] } as any);
+    vi.spyOn(integrationService, 'runAction').mockResolvedValue({ runId: 'run-1', output: { ok: true }, durationMs: 1 });
 
     const realSetTimeout = globalThis.setTimeout.bind(globalThis);
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: any, ms?: number, ...args: any[]) => {
@@ -380,7 +377,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         await seedAction(wsA, 'flow-entry', {
           workflowGraph: buildLinearGraph([
             { id: 'msg-1', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hello {name}' } },
-            { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/hook' } },
+            { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
           ]),
           schedule: {
             enabled: true,
@@ -397,7 +394,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         expect(result.code).toBe(-1);
         expect(result.message).toBe(translations.en.authRequiredFlows);
         expect(sentTo).toEqual([]);
-        expect(webhookService.callWebhook).not.toHaveBeenCalled();
+        expect(integrationService.runAction).not.toHaveBeenCalled();
         expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
         expect(authPrompts).toHaveLength(1);
         expect(authPrompts[0]).toMatchObject({ mode: 'register', noticeKey: 'authRequiredFlows' });
@@ -410,7 +407,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         await seedAction(wsA, 'flow-entry', {
           workflowGraph: buildLinearGraph([
             { id: 'msg-1', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hello {name}' } },
-            { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { webhookUrl: 'https://example.com/hook' } },
+            { id: 'hook-1', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: { actionId: 'act-1' } },
           ]),
           schedule: {
             enabled: true,
@@ -427,7 +424,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         expect(result.code).toBe(-1);
         expect(result.message).toBe(translations.en.flowPlanUpgradeRequired);
         expect(sentTo).toEqual([]);
-        expect(webhookService.callWebhook).not.toHaveBeenCalled();
+        expect(integrationService.runAction).not.toHaveBeenCalled();
         expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
         expect(upgradePrompts).toHaveLength(1);
         expect(upgradePrompts[0]).toMatchObject({ code: 'UPGRADE_REQUIRED', feature: 'workflow' });
@@ -463,7 +460,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
     }
 
     it('allows webhook Flows on Business while keeping Business-only webhook gate on Pro', async () => {
-      await seedAction(wsA, 'flow-hook', { webhookUrl: 'https://example.com/order' });
+      await seedAction(wsA, 'flow-hook', { actionId: 'act-1' });
 
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       const proResult = await workflowService.executeWorkflow('flow-hook', {
@@ -471,7 +468,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         incomingMessage: null,
       });
       expect(proResult.code).toBe(-1);
-      expect(webhookService.callWebhook).not.toHaveBeenCalled();
+      expect(integrationService.runAction).not.toHaveBeenCalled();
       expect(upgradePrompts).toHaveLength(0);
 
       authService._applyAuthenticatedSession(makeSession(1, 10, 'business'));
@@ -480,7 +477,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         incomingMessage: null,
       });
       expect(businessResult.code).toBe(0);
-      expect(webhookService.callWebhook).toHaveBeenCalledTimes(1);
+      expect(integrationService.runAction).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -782,7 +779,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
 
       expect(getSubSpy).toHaveBeenCalledTimes(1);
       expect(sentTo).toEqual([]);
-      expect(webhookService.callWebhook).not.toHaveBeenCalled();
+      expect(integrationService.runAction).not.toHaveBeenCalled();
       expect(await getDatabaseForUser(wsA).campaigns.toArray()).toHaveLength(0);
       expect(authPrompts).toHaveLength(0);
       expect(upgradePrompts).toHaveLength(0);

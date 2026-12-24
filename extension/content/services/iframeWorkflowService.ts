@@ -54,7 +54,7 @@ class IframeWorkflowService {
         }
       });
 
-      debugLogger.log('IframeWorkflowService: Workflow execution response', response);
+      debugLogger.log('IframeWorkflowService: Workflow execution response', response?.payload?.code);
 
       return response.payload as ApiResponse<any>; 
   }

@@ -1,8 +1,10 @@
 import type { ApiResponse, DbAction, WorkflowContext } from '../../src/types/whatsapp';
 import type { CampaignContactRecord, DbCampaignContactResult } from '../types/whatsapp/database';
-import { webhookService } from './webhookService';
+import { buildActionInput } from './integrationInput';
+import { integrationErrorText, integrationService } from './integrationService';
 import { dbUtils } from '../utils/database';
 import debugLogger from '../utils/debug';
+import { t } from '../utils/translation';
 import { hybridDataProvider } from './dataProvider';
 import { contactService } from './contactService';
 import whatsappService from './whatsapp';
@@ -36,8 +38,6 @@ import {
   WORKFLOW_PLAN_UNKNOWN_CODE,
   WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
-
-const CURRENT_USER_WAIT_MS = 3000;
 
 /**
  * Workflow Service - Executes workflow actions
@@ -96,16 +96,16 @@ class WorkflowService {
 
       debugLogger.log('WorkflowService: Action config parsed', { functionId, actionType: actionConfig?.actionType });
 
-      // Refuse the whole run before any step if it, or a flow it links to, calls a web address
-      // or uses a saved key or token that the current plan and role do not allow.
+      // Refuse the whole run before any step if it, or a flow it links to, runs an integration
+      // action that the current plan and role do not allow.
       const access = getCurrentWorkflowAccess();
-      if ((!access.webhooks || !access.readCredentials)
+      if (!access.integrations
         && await this.isBlockedByIntegrationAccess(access, actionConfig, new Set([...visitedWorkflowIds, functionId]), session)) {
         throw new WorkflowIntegrationAccessError();
       }
       session.assertCurrent();
 
-      // Step 3: Execute the action using webhook service
+      // Step 3: Execute the action
       const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds, session);
 
       debugLogger.log('WorkflowService: Action executed', { functionId, code: result?.code });
@@ -201,8 +201,8 @@ class WorkflowService {
       if (actionConfig.customMessage || actionConfig.messageTemplateId) {
         result = await this.executeMessageAction(actionConfig, context, session);
       } else {
-        // Webhook type action (default behavior)
-        result = await this.executeWebhookAction(actionConfig, context, session);
+        // Anything else runs an integration action
+        result = await this.executeIntegrationAction(actionConfig, context, session);
       }
       session.assertCurrent();
       return result;
@@ -266,7 +266,7 @@ class WorkflowService {
 
     switch (node.type) {
       case WORKFLOW_NODE_TYPES.WEBHOOK:
-        return await this.executeWebhookAction(nodeConfig, context, session);
+        return await this.executeIntegrationAction(nodeConfig, context, session);
       case WORKFLOW_NODE_TYPES.MESSAGE:
         return await this.executeMessageAction(nodeConfig, context, session);
       case WORKFLOW_NODE_TYPES.DELAY: {
@@ -363,75 +363,45 @@ class WorkflowService {
   }
 
   /**
-   * Execute webhook type action
+   * Run the integration action a step names
    */
-  private async executeWebhookAction(actionConfig: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
+  private async executeIntegrationAction(actionConfig: any, context: WorkflowContext, session: DispatchSession): Promise<ApiResponse<any>> {
     session.assertCurrent();
     // Recheck right before use: access can change during a run (delays, confirmations, sign-out).
-    assertWorkflowIntegrationAccess(actionConfig);
+    assertWorkflowIntegrationAccess();
 
-    // Validate action configuration
-    if (!actionConfig.webhookUrl) {
-      throw new Error('Webhook URL is required');
+    if (!actionConfig.actionId) {
+      throw new Error(t('fpNeedAction'));
     }
 
-    // Get chatId from context
-    const chatId = context.chatId || '';
-    let contactInfo = null;
-
-    // Fetch complete contact data from contactService if chatId is available
-    if (chatId) {
-      try {
-        contactInfo = await contactService.get(chatId);
-        debugLogger.log('WorkflowService: Contact data fetched', { chatId, hasContact: !!contactInfo });
-      } catch (error) {
-        debugLogger.warn('WorkflowService: Failed to fetch contact data', error);
-        // Continue without contact data on failure
-      }
+    try {
+      const { inputs } = await integrationService.getAction(actionConfig.actionId);
       session.assertCurrent();
+      const contactIds = (context as { contactIds?: string[] }).contactIds ?? [];
+      const input = await buildActionInput(inputs, {
+        // A to-do names its contacts instead of a chat.
+        chatId: context.chatId || (contactIds.length === 1 ? contactIds[0] : ''),
+        // "Then run" passes the text of the result window; the message itself is the original one.
+        message: context.incomingMessage && typeof context.incomingMessage === 'object'
+          ? context.incomingMessage
+          : context.originalMessage,
+        messages: context.contextMessages,
+        getContact: (id) => contactService.get(id),
+        getSender: (id) => whatsappService.getContact(id),
+        getUser: () => whatsappService.getCurrentUser(),
+      });
+      // Access can change while the values are collected.
+      session.assertCurrent();
+      assertWorkflowIntegrationAccess();
+      const { output } = await integrationService.runAction(actionConfig.actionId, input);
+      session.assertCurrent();
+      return { code: 0, message: 'Integration action completed', data: output };
+    } catch (error) {
+      session.assertCurrent();
+      if (error instanceof WorkflowIntegrationAccessError) throw error;
+      // The caller stops the flow. The text is WA Pro's own, never the external system's.
+      throw new Error(integrationErrorText(error));
     }
-    let author = null;
-    // Safely check for group message author with defensive null checks
-    const incomingFrom = context.incomingMessage?.from;
-    if(context.incomingMessage?.isGroupMsg && incomingFrom) {
-       author = await whatsappService.getContact(incomingFrom);
-       session.assertCurrent();
-    } else {
-      const originalFrom = context.originalMessage?.from;
-      if(context.originalMessage?.isGroupMsg && originalFrom) {
-        author = await whatsappService.getContact(originalFrom);
-        session.assertCurrent();
-      }
-    }
-    session.assertCurrent();
-    // Extra information only: a page that doesn't answer must not hold the call back.
-    let waiting: ReturnType<typeof setTimeout> | undefined;
-    const currentUser = await Promise.race([
-      whatsappService.getCurrentUser().catch(() => null),
-      new Promise<null>((resolve) => { waiting = setTimeout(() => resolve(null), CURRENT_USER_WAIT_MS); }),
-    ]).finally(() => clearTimeout(waiting));
-    session.assertCurrent();
-    // Prepare request body with additional info
-    const requestBody = {
-      ...context,
-      contactInfo,
-      author,
-      currentUser,
-      timestamp: context.timestamp || Date.now()
-    };
-
-    // Call webhook using the common webhook service
-    const webhookResult = await webhookService.callWebhook({
-      url: actionConfig.webhookUrl,
-      method: (actionConfig.method || 'POST') as 'GET' | 'POST' | 'PUT' | 'DELETE',
-      credentialId: actionConfig.credentialId || '',
-      token: actionConfig.token || '',
-      body: requestBody,
-    });
-    session.assertCurrent();
-
-    // Transform WebhookResponse to WorkflowExecutionResult
-    return webhookResult;
   }
 
   /**

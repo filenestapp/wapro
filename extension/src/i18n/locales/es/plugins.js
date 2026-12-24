@@ -10,8 +10,6 @@ export default {
   deletePlugin: 'Eliminar plugin',
   pluginName: 'Nombre del plugin',
   pluginIcon: 'Icono del plugin',
-  webhookUrl: 'URL del Webhook',
-  credential: 'Credencial',
   pluginScope: 'Alcance',
   pluginPosition: 'Posición',
   enabled: 'Activado',
@@ -33,7 +31,6 @@ export default {
   save: 'Guardar',
   cancel: 'Cancelar',
   none: 'Ninguno',
-  createCredential: 'Crear credencial',
 
   // Scope
   scope_all: 'Todos',
@@ -62,7 +59,11 @@ export default {
   failedToExportPlugins: 'No se pudieron exportar los plugins',
   pluginsImported: '{count} plugins importados correctamente',
   pluginsSkipped: '{count} plugins omitidos (ya existen)',
-  credentialsImported: '{count} credenciales importadas correctamente',
   invalidPluginFile: 'Formato de archivo de plugins no válido',
   confirmImportPlugins: '¿Importar {count} plugins? Se omitirán los plugins que ya tengan el mismo nombre.',
+  pluginAction: 'Acción que lo rellena',
+  pluginActionHint: 'Se ejecuta cada vez que se abre un chat, por eso solo se pueden elegir acciones de consulta. Muestra los campos name, data y link de la respuesta.',
+  pluginSyncAction: 'Acción del botón Sincronizar',
+  pluginSyncActionHint: 'Se ejecuta solo cuando alguien pulsa Sincronizar.',
+  pluginNoSync: 'Sin botón Sincronizar',
 };

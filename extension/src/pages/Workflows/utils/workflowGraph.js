@@ -12,7 +12,7 @@ export const WORKFLOW_NODE_TYPES = {
 
 export const WORKFLOW_NODE_LABELS = {
   [WORKFLOW_NODE_TYPES.START]: 'Start',
-  [WORKFLOW_NODE_TYPES.WEBHOOK]: 'Webhook',
+  [WORKFLOW_NODE_TYPES.WEBHOOK]: 'Integration action',
   [WORKFLOW_NODE_TYPES.MESSAGE]: 'Send Message',
   [WORKFLOW_NODE_TYPES.DELAY]: 'Delay',
   [WORKFLOW_NODE_TYPES.CONFIRM]: 'Confirm',
@@ -110,12 +110,12 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
 
   const graph = createEmptyWorkflowGraph();
   const hasMessageAction = Boolean(actionConfig.customMessage || actionConfig.messageTemplateId);
-  const hasWebhookAction = Boolean(actionConfig.webhookUrl);
+  const hasIntegrationAction = Boolean(actionConfig.actionId);
 
   const linkedWorkflowNode = actionConfig.nextWorkflowId
     ? createWorkflowNode(
       WORKFLOW_NODE_TYPES.WORKFLOW,
-      { x: hasMessageAction || hasWebhookAction ? 480 : 280, y: 180 },
+      { x: hasMessageAction || hasIntegrationAction ? 480 : 280, y: 180 },
       {
         workflowId: actionConfig.nextWorkflowId,
         workflowName: actionConfig.nextWorkflowName || '',
@@ -123,11 +123,11 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
     )
     : null;
 
-  if (!hasMessageAction && !hasWebhookAction && !linkedWorkflowNode) {
+  if (!hasMessageAction && !hasIntegrationAction && !linkedWorkflowNode) {
     return graph;
   }
 
-  const actionNode = (hasMessageAction || hasWebhookAction)
+  const actionNode = (hasMessageAction || hasIntegrationAction)
     ? createWorkflowNode(
       hasMessageAction ? WORKFLOW_NODE_TYPES.MESSAGE : WORKFLOW_NODE_TYPES.WEBHOOK,
       { x: linkedWorkflowNode ? 260 : 280, y: 180 },
@@ -138,11 +138,8 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
           contactFilters: actionConfig.contactFilters || null,
         }
         : {
-          webhookUrl: actionConfig.webhookUrl || '',
-          method: actionConfig.method || 'POST',
+          actionId: actionConfig.actionId || '',
           contextCount: actionConfig.contextCount || 0,
-          credentialId: actionConfig.credentialId || '',
-          token: actionConfig.token || '',
         }
     )
     : null;
@@ -230,8 +227,8 @@ export const validateWorkflowGraph = (graph) => {
     const data = node.data || {};
     switch (node.type) {
       case WORKFLOW_NODE_TYPES.WEBHOOK:
-        if (!String(data.webhookUrl || '').trim()) {
-          errors.push(`Webhook node ${node.id} requires a URL`);
+        if (!String(data.actionId || '').trim()) {
+          errors.push(`Integration node ${node.id} requires an action`);
         }
         break;
       case WORKFLOW_NODE_TYPES.MESSAGE:

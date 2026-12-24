@@ -67,7 +67,7 @@ const PRO_NO_FLOWS = {
 };
 const FREE_ROLE = { pages: FREE.pages, operations: FREE.operations };
 
-const NONE = { integrations: false, webhooks: false, readCredentials: false, createCredentials: false };
+const NONE = { integrations: false };
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 const FUTURE = () => nowSec() + 3600;
@@ -232,7 +232,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     const nextRoleReply = observe();
     report(`restricted Business, ${label}`, { before, after, nextRoleReply });
 
-    const roleAccess = getWorkflowAccess(role.pages, role.operations, BUSINESS.features);
+    const roleAccess = getWorkflowAccess(role.pages, BUSINESS.features);
     // Sign-in publishes the plan first and the role last, so it starts on the role.
     expect(before.access).toEqual(roleAccess);
     expect(nextRoleReply.access).toEqual(roleAccess);
@@ -257,7 +257,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     const afterCycle = observe();
     report('restricted Business, scheduled refresh cycle', { before, afterCycle });
 
-    const roleAccess = getWorkflowAccess(role.pages, role.operations, BUSINESS.features);
+    const roleAccess = getWorkflowAccess(role.pages, BUSINESS.features);
     expect(calls).toEqual(['/auth/login', '/auth/permissions', '/billing/subscription']);
     expect(before.access).toEqual(roleAccess);
     expect(afterCycle.role).toEqual(before.role);
@@ -327,7 +327,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     const after = observe();
     report(label, { before, after });
 
-    const roleAccess = getWorkflowAccess(role.pages, role.operations, PRO.features);
+    const roleAccess = getWorkflowAccess(role.pages, PRO.features);
     expect(before.access).toEqual(roleAccess);
     // Pro has no integration to gain, so the plan half holds whatever was published.
     expect(after.access).toEqual(roleAccess);
@@ -360,7 +360,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     const paidRoleReply = observe();
     report('verification-required, server answer', { before, gatedAnswer, freeRoleReply, paidRoleReply });
 
-    expect(before.access).toEqual(getWorkflowAccess(role.pages, role.operations, BUSINESS.features));
+    expect(before.access).toEqual(getWorkflowAccess(role.pages, BUSINESS.features));
     expect(gatedAnswer.access).toEqual(NONE);
     expect(gatedAnswer.plan).toMatchObject({ effectivePlanCode: 'free', pluginsWebhooks: false, verificationRequired: true, lease: null });
     expect(freeRoleReply.access).toEqual(NONE);
@@ -386,7 +386,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     const afterReload = observe();
     report('verification-required, refused request', { before, atOnce, afterReload });
 
-    expect(before.access).toEqual(getWorkflowAccess(BUSINESS.pages, BUSINESS.operations, BUSINESS.features));
+    expect(before.access).toEqual(getWorkflowAccess(BUSINESS.pages, BUSINESS.features));
     expect(atOnce.access).toEqual(NONE);
     expect(atOnce.plan).toMatchObject({ effectivePlanCode: 'free', pluginsWebhooks: false, verificationRequired: true, lease: null });
     expect(afterReload.access).toEqual(NONE);

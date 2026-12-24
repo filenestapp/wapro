@@ -126,24 +126,30 @@ it('gives up after a while, and when the panel restarts', async () => {
   expect(alert()).toBe('Sync failed. WA Pro restarted. Please try again.');
 });
 
-it('stops waiting when the tooltip closes, is replaced, or the chat changes', () => {
-  vi.useFakeTimers();
+it('keeps a sync running when the tooltip closes, and shows it when opened again', async () => {
   const listeners = countListeners();
-  const closers = [
-    (tooltip: HTMLElement) => tooltip.dispatchEvent(new MouseEvent('mouseleave')),
-    () => openTooltip(),
-    () => manager.clearAllPlugins(),
-  ];
-  for (const close of closers) {
-    const { tooltip, button } = openTooltip();
-    const timers = vi.getTimerCount();
-    button.click();
-    expect(listeners()).toBe(1);
-    close(tooltip);
-    expect(listeners()).toBe(0);
-    expect(vi.getTimerCount()).toBe(timers);
-    expect(tooltip.isConnected).toBe(false);
-  }
+  const first = openTooltip();
+  first.button.click();
+  first.tooltip.dispatchEvent(new MouseEvent('mouseleave'));
+  expect(first.tooltip.isConnected).toBe(false);
+
+  const second = openTooltip();
+  expect(second.button.textContent).toBe('Syncing…');
+  expect(second.button.disabled).toBe(true);
+  second.button.click();
+  manager.clearAllPlugins();
+  const third = openTooltip();
+  expect(requests()).toHaveLength(1);
+  answer({ success: true });
+  await vi.waitFor(() => expect(third.button.textContent).toBe('✓ Synced!'));
+  expect(first.button.textContent).toBe('Syncing…');
+  expect(listeners()).toBe(0);
+
+  third.button.click();
+  expect(requests()).toHaveLength(2);
+  answer({ success: false, error: 'No' });
+  await vi.waitFor(() => expect(third.alert()).toBe('Sync failed. No'));
+  expect(openTooltip().button.textContent).toBe('🔄 Sync');
 });
 
 async function showBadge() {
@@ -165,19 +171,6 @@ async function showBadge() {
   };
   return { enter, leave };
 }
-
-it('stops waiting when the mouse leaves the badge', async () => {
-  const { enter, leave } = await showBadge();
-  vi.useFakeTimers();
-  const listeners = countListeners();
-  const tooltip = enter();
-  expect(listeners()).toBe(1);
-  leave();
-  vi.advanceTimersByTime(50);
-  expect(tooltip.isConnected).toBe(false);
-  expect(listeners()).toBe(0);
-  expect(vi.getTimerCount()).toBe(0);
-});
 
 it('keeps the tooltip and its sync when the mouse comes straight back to the badge', async () => {
   const { enter, leave } = await showBadge();
@@ -221,4 +214,18 @@ it('keeps two plugins apart, and the chat the tooltip was opened for', async () 
   expect(first.button.textContent).toBe('Syncing…');
   answer({ success: true }, one.requestId);
   await vi.waitFor(() => expect(first.button.textContent).toBe('✓ Synced!'));
+});
+
+it('shows the Sync button without a link, and an object as a list', () => {
+  const badge = document.body.appendChild(document.createElement('span'));
+  const show = (content: any) => {
+    manager.showPluginTooltip(badge, content, 'crm');
+    return document.getElementById('wa-plugin-tooltip-crm')!;
+  };
+  const card = show({ content: { status: 'open', open: 0 }, link: '', sync: true });
+  expect(card.textContent).toContain('Sync');
+  expect(card.querySelector('a')).toBeNull();
+  expect([...card.querySelectorAll('li')].map((item) => item.textContent)).toEqual([expect.stringContaining('status: open'), expect.stringContaining('open: 0')]);
+  expect(show({ content: '{"a":<b>1</b>}', sync: false }).textContent).toContain('{"a":<b>1</b>}');
+  expect(show({ content: 0, sync: false }).textContent).toContain('0');
 });

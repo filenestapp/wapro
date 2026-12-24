@@ -7,3 +7,4 @@ export * from './whatsapp/plugin';
 export * from './whatsapp/workflow';
 export *  from './whatsapp/apiClient';
 export * from './whatsapp/todos';
+export * from './whatsapp/integration';

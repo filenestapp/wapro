@@ -22,8 +22,8 @@ type CloudPluginDTO struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
 	Icon         string    `json:"icon"`
-	WebhookUrl   string    `json:"webhookUrl"`
-	CredentialID string    `json:"credentialId"`
+	ActionID     string    `json:"actionId"`
+	SyncActionID string    `json:"syncActionId"`
 	Scope        string    `json:"scope"`
 	Position     string    `json:"position"`
 	Enabled      bool      `json:"enabled"`
@@ -68,8 +68,8 @@ type CreatePluginInput struct {
 	PluginID     string
 	Name         string
 	Icon         string
-	WebhookUrl   string
-	CredentialID string
+	ActionID     string
+	SyncActionID string
 	Scope        string
 	Position     string
 	Enabled      bool
@@ -78,8 +78,8 @@ type CreatePluginInput struct {
 type UpdatePluginInput struct {
 	Name         *string
 	Icon         *string
-	WebhookUrl   *string
-	CredentialID *string
+	ActionID     *string
+	SyncActionID *string
 	Scope        *string
 	Position     *string
 	Enabled      *bool
@@ -99,8 +99,8 @@ func makePluginDTO(plugin *models.CloudPlugin) CloudPluginDTO {
 		ID:           plugin.PluginID,
 		Name:         plugin.Name,
 		Icon:         plugin.Icon,
-		WebhookUrl:   plugin.WebhookUrl,
-		CredentialID: plugin.CredentialID,
+		ActionID:     plugin.ActionID,
+		SyncActionID: plugin.SyncActionID,
 		Scope:        plugin.Scope,
 		Position:     plugin.Position,
 		Enabled:      plugin.Enabled,
@@ -155,8 +155,8 @@ func (s *cloudPluginService) Push(ctx context.Context, tenant *models.Tenant, us
 				PluginID:      input.ID,
 				Name:          input.Name,
 				Icon:          input.Icon,
-				WebhookUrl:    input.WebhookUrl,
-				CredentialID:  input.CredentialID,
+				ActionID:      input.ActionID,
+				SyncActionID:  input.SyncActionID,
 				Scope:         input.Scope,
 				Position:      input.Position,
 				Enabled:       input.Enabled,
@@ -181,8 +181,8 @@ func (s *cloudPluginService) Push(ctx context.Context, tenant *models.Tenant, us
 
 			existing.Name = input.Name
 			existing.Icon = input.Icon
-			existing.WebhookUrl = input.WebhookUrl
-			existing.CredentialID = input.CredentialID
+			existing.ActionID = input.ActionID
+			existing.SyncActionID = input.SyncActionID
 			existing.Scope = input.Scope
 			existing.Position = input.Position
 			existing.Enabled = input.Enabled
@@ -230,8 +230,8 @@ func (s *cloudPluginService) CreatePlugin(ctx context.Context, tenant *models.Te
 		PluginID:      input.PluginID,
 		Name:          input.Name,
 		Icon:          input.Icon,
-		WebhookUrl:    input.WebhookUrl,
-		CredentialID:  input.CredentialID,
+		ActionID:      input.ActionID,
+		SyncActionID:  input.SyncActionID,
 		Scope:         input.Scope,
 		Position:      input.Position,
 		Enabled:       input.Enabled,
@@ -260,11 +260,11 @@ func (s *cloudPluginService) UpdatePlugin(ctx context.Context, tenant *models.Te
 	if input.Icon != nil {
 		plugin.Icon = *input.Icon
 	}
-	if input.WebhookUrl != nil {
-		plugin.WebhookUrl = *input.WebhookUrl
+	if input.ActionID != nil {
+		plugin.ActionID = *input.ActionID
 	}
-	if input.CredentialID != nil {
-		plugin.CredentialID = *input.CredentialID
+	if input.SyncActionID != nil {
+		plugin.SyncActionID = *input.SyncActionID
 	}
 	if input.Scope != nil {
 		plugin.Scope = *input.Scope
@@ -322,8 +322,8 @@ func (s *cloudPluginService) CreatePluginByUser(ctx context.Context, user *model
 		PluginID:      input.PluginID,
 		Name:          input.Name,
 		Icon:          input.Icon,
-		WebhookUrl:    input.WebhookUrl,
-		CredentialID:  input.CredentialID,
+		ActionID:      input.ActionID,
+		SyncActionID:  input.SyncActionID,
 		Scope:         input.Scope,
 		Position:      input.Position,
 		Enabled:       input.Enabled,
@@ -352,11 +352,11 @@ func (s *cloudPluginService) UpdatePluginByUser(ctx context.Context, user *model
 	if input.Icon != nil {
 		plugin.Icon = *input.Icon
 	}
-	if input.WebhookUrl != nil {
-		plugin.WebhookUrl = *input.WebhookUrl
+	if input.ActionID != nil {
+		plugin.ActionID = *input.ActionID
 	}
-	if input.CredentialID != nil {
-		plugin.CredentialID = *input.CredentialID
+	if input.SyncActionID != nil {
+		plugin.SyncActionID = *input.SyncActionID
 	}
 	if input.Scope != nil {
 		plugin.Scope = *input.Scope
@@ -440,8 +440,8 @@ func (s *cloudPluginService) PushByUser(ctx context.Context, user *models.User, 
 				PluginID:      input.ID,
 				Name:          input.Name,
 				Icon:          input.Icon,
-				WebhookUrl:    input.WebhookUrl,
-				CredentialID:  input.CredentialID,
+				ActionID:      input.ActionID,
+				SyncActionID:  input.SyncActionID,
 				Scope:         input.Scope,
 				Position:      input.Position,
 				Enabled:       input.Enabled,
@@ -471,8 +471,8 @@ func (s *cloudPluginService) PushByUser(ctx context.Context, user *models.User, 
 
 			existing.Name = input.Name
 			existing.Icon = input.Icon
-			existing.WebhookUrl = input.WebhookUrl
-			existing.CredentialID = input.CredentialID
+			existing.ActionID = input.ActionID
+			existing.SyncActionID = input.SyncActionID
 			existing.Scope = input.Scope
 			existing.Position = input.Position
 			existing.Enabled = input.Enabled

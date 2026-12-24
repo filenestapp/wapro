@@ -21,8 +21,8 @@ func TestFlowConfigRulesOnSaveMySQL(t *testing.T) {
 	ctx := context.Background()
 	repo := repositories.NewCloudActionRepository(db)
 
-	const sent = `{"webhookUrl":"https://a.example/hook","token":"typed"}`
-	const want = `{"webhookUrl":"https://a.example/hook"}`
+	const sent = `{"actionId":"act_1","webhookUrl":"https://a.example/hook","method":"POST","credentialId":"c","token":"typed"}`
+	const want = `{"actionId":"act_1"}`
 	check := func(step string) {
 		t.Helper()
 		var stored string

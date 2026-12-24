@@ -1,7 +1,6 @@
 import { dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbAction } from '../../types/whatsapp';
-import { restoreFlowTokens, withoutFlowTokens } from '../../utils/actionSecrets';
 import { apiClient } from '../apiClient';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
@@ -112,7 +111,7 @@ class ActionSyncManager {
         actions: actions.map((action: DbAction) => ({
           id: action.id,
           name: action.name,
-          action: withoutFlowTokens(typeof action.action === 'string' ? action.action : JSON.stringify(action.action)),
+          action: typeof action.action === 'string' ? action.action : JSON.stringify(action.action),
           checked: action.checked,
           icon: action.icon,
           label: action.label,
@@ -192,7 +191,7 @@ class ActionSyncManager {
     const record: DbAction = {
       id: existing?.id ?? id,
       name: item.name ?? existing?.name ?? '',
-      action: item.action ? restoreFlowTokens(item.action, existing?.action) : item.action ?? existing?.action ?? '',
+      action: item.action ?? existing?.action ?? '',
       checked: item.checked ?? existing?.checked ?? 0,
       icon: item.icon ?? existing?.icon ?? '',
       label: item.label ?? existing?.label ?? '',

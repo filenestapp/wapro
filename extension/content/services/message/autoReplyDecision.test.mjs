@@ -25,23 +25,6 @@ assert.equal(
 
 assert.deepEqual(
   resolveAutoReplyDecision({
-    workflowExecuted: true,
-    aiAssistantEnabled: true,
-    globalAutoReplyEnabled: true,
-    canProcessChat: true,
-    fallbackSource: 'timeBased',
-    fallbackMessage: 'Office closed',
-  }),
-  {
-    shouldUseAIAssistant: false,
-    reason: 'workflow-executed',
-    fallback: null,
-  },
-  'workflow execution should suppress auto replies'
-);
-
-assert.deepEqual(
-  resolveAutoReplyDecision({
     aiAssistantEnabled: true,
     globalAutoReplyEnabled: false,
     canProcessChat: true,

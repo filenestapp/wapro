@@ -27,6 +27,7 @@ export interface PluginContent {
 }
 
 const SYNC_TIMEOUT_MS = 310000;
+const syncKey = (pluginId: string, chatId: string) => JSON.stringify([pluginId, chatId]);
 
 /**
  * PluginManager - Manages plugin display and functionality
@@ -42,6 +43,8 @@ export class PluginManager extends Singleton<PluginManager> {
   private chatId: string = '';
   private displayVersion = 0;
   private openTooltips = new Map<string, AbortController>();
+  /** Syncs without an answer yet, by plugin and chat. They go on when the tooltip closes. */
+  private runningSyncs = new Map<string, Promise<void>>();
   private iconManager: IconManager;
 
   constructor() {
@@ -90,20 +93,27 @@ export class PluginManager extends Singleton<PluginManager> {
 
   /**
    * Send a contact to a plugin through the panel. Rejects with the reason when the plugin did not
-   * accept it. `signal` stops waiting for the answer.
+   * accept it. A contact that is still being sent is not sent again.
    */
-  private syncToPlugin(pluginId: string, chatId: string, signal: AbortSignal): Promise<void> {
+  private syncToPlugin(pluginId: string, chatId: string): Promise<void> {
+    const key = syncKey(pluginId, chatId);
+    const running = this.runningSyncs.get(key);
+    if (running) return running;
+    const sync = this.requestSync(pluginId, chatId).finally(() => this.runningSyncs.delete(key));
+    this.runningSyncs.set(key, sync);
+    return sync;
+  }
+
+  private requestSync(pluginId: string, chatId: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const mainUI = MainUI.getInstance();
       let panelWasReady = mainUI.getAppReady();
       const finish = (error?: Error) => {
         clearTimeout(timeout);
         window.removeEventListener('message', handleMessage);
-        signal.removeEventListener('abort', handleAbort);
         if (error) reject(error);
         else resolve();
       };
-      const handleAbort = () => finish(new Error('Closed.'));
       const handleMessage = (event: MessageEvent) => {
         const desktop = document.documentElement.dataset.waProDesktop === 'true';
         const panel = desktop ? window : mainUI.iframe?.contentWindow;
@@ -120,7 +130,6 @@ export class PluginManager extends Singleton<PluginManager> {
       // The panel itself gives up on a plugin after 5 minutes.
       const timeout = setTimeout(() => finish(new Error('No answer.')), SYNC_TIMEOUT_MS);
       window.addEventListener('message', handleMessage);
-      signal.addEventListener('abort', handleAbort);
       const { requestId } = mainUI.sendToIframe({
         type: 'SYNC_TO_PLUGIN',
         payload: { pluginId, chatId }
@@ -129,7 +138,7 @@ export class PluginManager extends Singleton<PluginManager> {
   }
 
   /**
-   * Remove a plugin's tooltip and stop what its Sync button was waiting for
+   * Remove a plugin's tooltip. A running sync goes on, but no longer changes the tooltip
    */
   private closeTooltip(pluginId: string): void {
     this.openTooltips.get(pluginId)?.abort();
@@ -516,19 +525,12 @@ export class PluginManager extends Singleton<PluginManager> {
       `;
 
       // Handle content display
-      if (content && content.content) {
+      if (content && (content.content || content.content === 0 || content.content === false)) {
         let jsonData;
 
-        // Check if content is already an object
+        // An object is shown as a list. A text is shown as it is.
         if (typeof content.content === 'object') {
           jsonData = content.content;
-        } else if (typeof content.content === 'string' && content.content.trim() !== '') {
-          // Try to parse as JSON string
-          try {
-            jsonData = JSON.parse(content.content.trim());
-          } catch (e) {
-            debugLogger.error('[SmartReplyButtonsUI] Failed to parse content as JSON:', e);
-          }
         }
 
         // Process JSON data if available
@@ -647,18 +649,8 @@ export class PluginManager extends Singleton<PluginManager> {
 
           debugLogger.log(`[Plugins] Content parsed as JSON, displayed as list`);
         } else {
-          // Not JSON or empty, display as plain text only (security: no innerHTML to prevent XSS)
-          if (typeof content.content === 'string') {
-            const contentText = content.content;
-            // Always use textContent for security (prevents XSS attacks)
-            // This safely handles both plain text and HTML-like content
-            contentDiv.textContent = contentText;
-            debugLogger.log(`[Plugins] Content displayed as text (safe)`);
-          } else {
-            // content is not a string and not a valid object
-            contentDiv.textContent = 'Invalid content format';
-            debugLogger.log(`[Plugins] Invalid content format`);
-          }
+          // Plain text only, never HTML
+          contentDiv.textContent = String(content.content);
         }
       } else {
         // No content, show placeholder
@@ -668,8 +660,9 @@ export class PluginManager extends Singleton<PluginManager> {
 
       tooltip.appendChild(contentDiv);
 
-      // Add "View More" link if link is available (show even when no content available)
-      if (content && content.link && content.link.trim() !== '') {
+      // Link and Sync button, shown even when no content is available
+      const link = typeof content?.link === 'string' ? content.link.trim() : '';
+      if (link || content?.sync) {
         const linkContainer = document.createElement('div');
         linkContainer.style.cssText = `
           border-top: 1px solid ${isDarkMode ? '#3a3a3a' : '#e0e0e0'};
@@ -680,29 +673,31 @@ export class PluginManager extends Singleton<PluginManager> {
           gap: 12px;
         `;
 
-        const detailsLink = document.createElement('a');
-        detailsLink.textContent = `View More →`;
-        detailsLink.href = content.link;
-        detailsLink.target = '_blank';
-        detailsLink.rel = 'noopener noreferrer';
-        detailsLink.style.cssText = `
-          color: ${isDarkMode ? '#4AA3F0' : '#007AFF'};
-          text-decoration: none;
-          font-weight: 500;
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-        `;
+        if (link) {
+          const detailsLink = document.createElement('a');
+          detailsLink.textContent = `View More →`;
+          detailsLink.href = link;
+          detailsLink.target = '_blank';
+          detailsLink.rel = 'noopener noreferrer';
+          detailsLink.style.cssText = `
+            color: ${isDarkMode ? '#4AA3F0' : '#007AFF'};
+            text-decoration: none;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+          `;
 
-        detailsLink.addEventListener('mouseenter', () => {
-          detailsLink.style.textDecoration = 'underline';
-        });
+          detailsLink.addEventListener('mouseenter', () => {
+            detailsLink.style.textDecoration = 'underline';
+          });
 
-        detailsLink.addEventListener('mouseleave', () => {
-          detailsLink.style.textDecoration = 'none';
-        });
+          detailsLink.addEventListener('mouseleave', () => {
+            detailsLink.style.textDecoration = 'none';
+          });
 
-        linkContainer.appendChild(detailsLink);
+          linkContainer.appendChild(detailsLink);
+        }
 
         // Add copy button for text content (including "0")
         if (content.content && typeof content.content === 'string') {
@@ -787,12 +782,12 @@ export class PluginManager extends Singleton<PluginManager> {
           };
           closed.signal.addEventListener('abort', () => clearTimeout(resetTimer));
 
-          syncButton.addEventListener('click', async () => {
+          const sync = async () => {
             syncButton.disabled = true;
             showSyncButton('Syncing…');
             syncError.remove();
             try {
-              await this.syncToPlugin(pluginId, chatId, closed.signal);
+              await this.syncToPlugin(pluginId, chatId);
               if (closed.signal.aborted) return;
               showSyncButton('✓ Synced!', isDarkMode ? '#2d5a2d' : '#90EE90');
               resetTimer = setTimeout(() => showSyncButton('🔄 Sync'), 2000);
@@ -805,15 +800,16 @@ export class PluginManager extends Singleton<PluginManager> {
             } finally {
               syncButton.disabled = false;
             }
-          });
+          };
+          syncButton.addEventListener('click', sync);
+          // Opened again during a sync: show it and wait for the same answer.
+          if (this.runningSyncs.has(syncKey(pluginId, chatId))) void sync();
 
           linkContainer.appendChild(syncButton);
           debugLogger.log(`[Plugins] Added sync button for plugin ${pluginId}`);
         }
 
         tooltip.appendChild(linkContainer);
-
-        debugLogger.log(`[Plugins] Added "View More" link`);
       }
 
       // Append tooltip to document body

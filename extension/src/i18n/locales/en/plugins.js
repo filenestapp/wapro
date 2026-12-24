@@ -10,8 +10,6 @@ export default {
   deletePlugin: 'Delete Plugin',
   pluginName: 'Plugin Name',
   pluginIcon: 'Plugin Icon',
-  webhookUrl: 'Webhook URL',
-  credential: 'Credential',
   pluginScope: 'Scope',
   pluginPosition: 'Position',
   enabled: 'Enabled',
@@ -33,7 +31,6 @@ export default {
   save: 'Save',
   cancel: 'Cancel',
   none: 'None',
-  createCredential: 'Create credential',
 
   // Scope
   scope_all: 'All',
@@ -62,7 +59,11 @@ export default {
   failedToExportPlugins: 'Failed to export plugins',
   pluginsImported: '{count} plugins imported successfully',
   pluginsSkipped: '{count} plugins skipped (already exist)',
-  credentialsImported: '{count} credentials imported successfully',
   invalidPluginFile: 'Invalid plugin file format',
   confirmImportPlugins: 'Import {count} plugins? Existing plugins with the same name will be skipped.',
+  pluginAction: 'Action that fills it',
+  pluginActionHint: 'Runs whenever a chat is opened, so only actions that look things up can be chosen. It shows the fields name, data and link of the answer.',
+  pluginSyncAction: 'Action of the Sync button',
+  pluginSyncActionHint: 'Runs only when someone presses Sync.',
+  pluginNoSync: 'No Sync button',
 };

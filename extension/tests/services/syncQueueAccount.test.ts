@@ -60,7 +60,7 @@ afterEach(async () => {
 afterAll(() => closeAllDatabases())
 
 const kinds: Record<string, () => Promise<unknown>> = {
-  plugin: () => hybridDataProvider.plugins.create({ id: 'x1', name: 'One', webhookUrl: 'https://example.com/hook', scope: 'all', position: 'below-name' }),
+  plugin: () => hybridDataProvider.plugins.create({ id: 'x1', name: 'One', actionId: 'act-1', scope: 'all', position: 'below-name' }),
   action: () => hybridDataProvider.actions.create({ id: 'x1', name: 'One', action: '{}', label: 'frontend', description: '' }),
   contact: () => hybridDataProvider.contacts.create({ id: 'x1', contactInfo: { id: 'x1', name: 'One' } }),
 }

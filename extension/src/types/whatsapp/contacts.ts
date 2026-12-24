@@ -49,7 +49,6 @@ export interface CustomData {
   lastMessageTimestamp?: number;
   functions?: any[];
   birthday?: string;
-  workflow?: ContactWorkFlow;
   lastSyncMessageId?: string;
   lastSyncMessageTimestamp?: number;
   lastProfilePictureUpdate?: number;
@@ -68,14 +67,6 @@ export interface AIAssistantBotInfo {
   role: string; // Required: Bot's role/title (e.g., "Customer Service Representative", "Sales Assistant")
   workContent: string; // Required: Bot's work content/domain (e.g., "E-commerce customer support", "Product inquiries")
   additionalInfo?: string; // Optional: Additional constraints or information
-}
-
-export interface ContactWorkFlow {
-  id: string;
-  error?: string;
-  sentAt?: number;
-  messageTemplateId?: string;
-  messageId?: string;
 }
 
 export interface WAContact {

@@ -55,7 +55,7 @@ afterEach(async () => {
 afterAll(() => closeAllDatabases())
 
 const kinds = {
-  plugin: () => hybridDataProvider.plugins.create({ id: 'x1', name: 'One', webhookUrl: 'https://example.com/hook', scope: 'all', position: 'below-name' }),
+  plugin: () => hybridDataProvider.plugins.create({ id: 'x1', name: 'One', actionId: 'act-1', scope: 'all', position: 'below-name' }),
   // A flow needs no description.
   action: () => hybridDataProvider.actions.create({ id: 'x1', name: 'One', action: '{}', label: 'frontend', description: '' }),
 }

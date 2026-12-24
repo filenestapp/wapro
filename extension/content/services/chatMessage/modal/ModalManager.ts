@@ -37,10 +37,6 @@ export interface ModalDisplayOptions {
   cacheKey?: string;
   /** Callback to clear cache and re-execute */
   clearCacheAndReexecute?: () => Promise<void>;
-  /** Original function name (for cache updates) */
-  functionName?: string;
-  /** Original message text (for cache updates) */
-  messageText?: string;
 }
 
 /**
@@ -60,13 +56,13 @@ export interface ModalResult {
 /**
  * Function result response types
  */
-export type FunctionResponseType = 'autoSend' | 'tips' | 'modal' | 'display' | 'confirm' | 'default';
+export type FunctionResponseType = 'tips' | 'modal' | 'display' | 'confirm' | 'default';
 
 /**
  * ModalManager - Manages creation and display of modal dialogs
 
 Handles different types of modal displays for function results including
-auto-send messages, toast notifications, simple modals, and complex
+toast notifications, simple modals, and complex
 editable modals with tables and fields.
 */
 export class ModalManager extends Singleton<ModalManager> {
@@ -87,7 +83,6 @@ export class ModalManager extends Singleton<ModalManager> {
    * Show function result modal based on response type
    *
    * Routes to appropriate display method based on resultData.type:
-   * - autoSend: Directly sends message via WhatsApp
    * - tips: Shows toast notification
    * - modal: Shows simple modal without actions
    * - default/other: Shows editable modal with full options
@@ -116,10 +111,6 @@ export class ModalManager extends Singleton<ModalManager> {
       const responseType = this.detectResponseType(resultData);
 
       switch (responseType) {
-        case 'autoSend':
-          await this.handleAutoSend(resultData, currentChatId);
-          break;
-
         case 'tips':
           this.handleTips(resultData);
           break;
@@ -412,7 +403,7 @@ export class ModalManager extends Singleton<ModalManager> {
             resolve(result);
           } else if (result.actionType === 'workflow' && result.workflowId) {
             // Execute workflow
-            debugLogger.log('[ModalManager] Executing workflow:', result.workflowId, result.content);
+            debugLogger.log('[ModalManager] Executing workflow:', result.workflowId);
 
             try {
               // Build workflow context
@@ -432,7 +423,7 @@ export class ModalManager extends Singleton<ModalManager> {
 
               // Check execution result and route to appropriate UI
               if (workflowResult.code === 0) {
-                debugLogger.log('[ModalManager] Workflow executed successfully, routing UI:', workflowResult.data);
+                debugLogger.log('[ModalManager] Workflow executed successfully, routing UI');
 
                 if (this.isUnsuccessfulWorkflowResponse(workflowResult.data)) {
                   toast.error(this.getWorkflowResponseErrorMessage(workflowResult.data));
@@ -442,27 +433,15 @@ export class ModalManager extends Singleton<ModalManager> {
                 }
 
                 // Update cache if cacheKey is available
-                if (options?.cacheKey && options.functionName) {
-                  try {
-                    await this.cacheService.cacheFunctionResult(
-                      options.cacheKey,
-                      options.functionName,
-                      messageId,
-                      options.messageText || '',
-                      currentChatId,
-                      { data: workflowResult.data?.data || workflowResult.data }
-                    );
-                    debugLogger.log('[ModalManager] Function cache updated after workflow execution:', options.cacheKey);
-                  } catch (cacheError) {
-                    debugLogger.error('[ModalManager] Failed to update cache after workflow execution:', cacheError);
-                  }
+                if (options?.cacheKey) {
+                  this.cacheService.cacheFunctionResult(options.cacheKey, { data: workflowResult.data?.data || workflowResult.data });
                 }
 
                 // Close current modal before showing new UI
                 ModalUtils.closeModal(modal);
 
                 // Route to appropriate UI based on response type
-                // This supports autoSend, tips, modal, and default types
+                // This supports tips, modal, and default types
                 await this.showFunctionResultModal(
                   workflowResult.data,              // Workflow returned data
                   originalMessage,                  // Original WhatsApp message
@@ -475,7 +454,7 @@ export class ModalManager extends Singleton<ModalManager> {
                 resolve(result);
               } else {
                 toast.error(t('workflowExecutionFailed') + ': ' + (workflowResult.message || t('unknownError')));
-                debugLogger.error('[ModalManager] Workflow execution failed:', workflowResult);
+                debugLogger.error('[ModalManager] Workflow execution failed:', workflowResult.code);
                 ModalUtils.closeModal(modal);
                 resolve(result);
               }
@@ -594,32 +573,6 @@ export class ModalManager extends Singleton<ModalManager> {
   }
 
   /**
-   * Handle autoSend response type
-   */
-  private async handleAutoSend(resultData: any, currentChatId: string): Promise<void> {
-    const messageData = resultData?.data;
-
-    if (messageData?.message) {
-      if (messageData?.to) {
-        if (typeof messageData.to === 'string') {
-          // Send to single recipient
-          await this.sendWhatsAppMessage(messageData.to, messageData.message);
-        } else if (Array.isArray(messageData.to)) {
-          // Send to multiple recipients
-          for (const recipient of messageData.to) {
-            await this.sendWhatsAppMessage(recipient, messageData.message);
-          }
-        }
-      } else {
-        // Send to current chat
-        await this.sendWhatsAppMessage(currentChatId, messageData.message);
-      }
-
-      toast.success('Message sent successfully');
-    }
-  }
-
-  /**
    * Handle tips response type
    */
   private handleTips(resultData: any): void {
@@ -637,16 +590,6 @@ export class ModalManager extends Singleton<ModalManager> {
    */
   private async handleDisplay(resultData: any, messageId?: string, currentChatId?: string): Promise<void> {
     const data = resultData?.data?.data || resultData?.data;
-
-    debugLogger.log('[ModalManager] handleDisplay data check:', {
-      'resultData': resultData,
-      'resultData?.data': resultData?.data,
-      'resultData?.data?.data': resultData?.data?.data,
-      'final data': data,
-      'data type': typeof data,
-      'data keys': data ? Object.keys(data) : 'N/A',
-      '!data': !data
-    });
 
     if (!data) {
       toast.error('No data to display');
@@ -797,7 +740,7 @@ export class ModalManager extends Singleton<ModalManager> {
           payload
         });
 
-        debugLogger.log('[ModalManager] OPEN_TODO_LIST_WITH_CREATE sent successfully:', payload);
+        debugLogger.log('[ModalManager] OPEN_TODO_LIST_WITH_CREATE sent successfully');
         toast.success(t('addedToTodo') || 'Added to TODO');
 
         // Close the modal after successful addition
@@ -1481,7 +1424,7 @@ export class ModalManager extends Singleton<ModalManager> {
         await this.waPro.sendMessage(chatId, message);
       }
 
-      debugLogger.log('[ModalManager] WhatsApp message sent:', { chatId, message, quotedMessage });
+      debugLogger.log('[ModalManager] WhatsApp message sent:', chatId);
     } catch (error) {
       debugLogger.error('[ModalManager] Failed to send WhatsApp message:', error);
       throw error;

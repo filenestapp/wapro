@@ -978,8 +978,8 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 	case PlanCodePro:
 		// Pro (active trial or paid) includes ordinary Flows (workflow) and Auto-forward
 		// (message-forwarding). Business integrations stay Business-only: plugins_webhooks,
-		// credentials and plugins remain false, so Flow steps that call webhooks, plugins,
-		// Zoho or an external proxy are still unavailable on Pro.
+		// credentials and plugins remain false, so plugins and
+		// Flow steps that run an integration action are still unavailable on Pro.
 		return PlanEntitlements{
 			Features: map[string]bool{
 				"cloud_sync":       true,

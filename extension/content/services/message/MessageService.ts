@@ -150,32 +150,6 @@ export class MessageService extends Singleton<MessageService> {
       const contactData = responseData?.payload?.contactData;
       const userLanguage = contactData?.language || 'en';
 
-      // Check if contact has workflow and if it should be executed
-      const workflow = contactData?.workflow;
-      let workflowExecuted = false;
-
-      if (workflow?.id && workflow?.sentAt && chatId) {
-        const currentTime = Date.now();
-        const timeDiff = currentTime - workflow.sentAt;
-        const thirtyMinutesInMs = 30 * 60 * 1000; // 30 minutes in milliseconds
-
-        debugLogger.log('[handleNewMessage] Workflow check:', {
-          workflowId: workflow.id,
-          sentAt: new Date(workflow.sentAt),
-          currentTime: new Date(currentTime),
-          timeDiffMinutes: Math.floor(timeDiff / (60 * 1000))
-        });
-
-        if (timeDiff <= thirtyMinutesInMs) {
-          debugLogger.log('[handleNewMessage] Executing workflow for contact:', chatId, 'workflowId:', workflow.id);
-
-          workflowExecuted = await this.executeFunction(workflow, incomingMessage, chatId, contactData);
-
-        } else {
-          debugLogger.log('[handleNewMessage] Workflow sendAt is too old, falling back to auto-reply');
-        }
-      }
-
       // Check if AI Assistant is enabled for this specific contact
       const aiAssistantEnabled = contactData?.aiAssistantEnabled || false;
       debugLogger.log('[handleNewMessage] AI Assistant enabled for this contact:', aiAssistantEnabled);
@@ -206,7 +180,6 @@ export class MessageService extends Singleton<MessageService> {
       }
 
       const replyDecision = resolveAutoReplyDecision({
-        workflowExecuted,
         aiAssistantEnabled,
         globalAutoReplyEnabled: autoReplyEnabled,
         canProcessChat,
@@ -617,76 +590,12 @@ export class MessageService extends Singleton<MessageService> {
 
       const result = await iframeWorkflowService.executeWorkflowViaIframe(workflowId, workflowContext);
 
-      debugLogger.log('[AI Assistant] Workflow execution result', result);
+      debugLogger.log('[AI Assistant] Workflow execution result', result?.code);
       return result.code === 0 ? result.data : null;
     } catch (error) {
       debugLogger.error('[AI Assistant] Error executing workflow:', error);
       return null;
     }
-  }
-
-  private async executeFunction(func: any, incomingMessage: ChatMessage, chatId: string, _contactData: any) {
-    try {
-      incomingMessage = await this.hydrateQuotedMessage(incomingMessage);
-
-      // Get context messages if needed
-      let contextMessages: any[] | undefined = undefined;
-      if (func.contextCount > 0) {
-        contextMessages = await TranslateService.getInstance().getFormattedChatContext(
-          chatId,
-          incomingMessage.id,
-          func.contextCount
-        );
-      }
-
-      // Execute workflow via iframe workflow service
-      const workflowContext: WorkflowContext = {
-        incomingMessage,
-        chatId,
-        contextMessages
-      };
-
-      const result = await iframeWorkflowService.executeWorkflowViaIframe(func.id, workflowContext);
-
-      debugLogger.log('MessageService: Workflow execution result', result);
-
-      if (result.code === 0 && result.data) {
-        debugLogger.log('Workflow executed successfully:', result.data);
-        if (result.data.type === 'sendMessage' && result.data.message) {
-          if (result.data.to && typeof result.data.to === 'object') {
-            result.data.to.forEach((to: string) => {
-              this.WAPro?.sendMessage(to, result.data.message);
-            });
-          } else {
-            this.WAPro?.sendMessage(chatId, result.data.message);
-          }
-        }
-        return true;
-      } else {
-        debugLogger.error('Workflow execution failed:', result);
-        return false;
-      }
-    } catch (error) {
-      debugLogger.error('Error executing workflow:', error);
-      return false;
-    }
-  }
-
-  private async hydrateQuotedMessage(message: ChatMessage): Promise<ChatMessage> {
-    if (!message?.quotedMsgId || message.quotedMsg || !this.WAPro) {
-      return message;
-    }
-
-    const quotedMsg = await this.WAPro.getMessageById(message.quotedMsgId, false);
-    if (!quotedMsg) {
-      debugLogger.warn('[MessageService] quoted message not found before workflow execution', {
-        messageId: message.id,
-        quotedMsgId: message.quotedMsgId,
-      });
-      return message;
-    }
-
-    return { ...message, quotedMsg };
   }
 
   /**

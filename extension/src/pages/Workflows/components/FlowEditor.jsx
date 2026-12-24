@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, GitBranch, Trash2, X } from 'lucide-react';
 import { AVAILABLE_ICONS, getIcon } from '../../../config/iconConfig';
-import { TRIGGERS, applyTrigger, describeAudience, flowTrigger, isWaproPath } from '../utils/flowSentences';
+import ActionSelect from '../../../components/integrations/ActionSelect';
+import { sendsMessages } from '../../../components/integrations/actionInputs';
+import { TRIGGERS, applyTrigger, describeAudience, flowTrigger } from '../utils/flowSentences';
 
 const EMPTY_FILTERS = {
   birthdayFilter: '',
@@ -155,13 +157,12 @@ const FlowEditor = ({
   canUpdate,
   locked = false,
   integrationsAllowed = false,
-  credentialsAllowed = false,
   workflows,
   messageTemplates,
   labels,
   tags,
-  credentials,
-  onNewCredential,
+  actions,
+  actionsProblem,
   onOpenChart,
   onSave,
   onDelete,
@@ -203,7 +204,7 @@ const FlowEditor = ({
     if (type === form.actionType) return;
     if (type === 'webhook' && !integrationsAllowed) return;
     change(type === 'message'
-      ? { actionType: 'message', webhookUrl: '', credentialId: '', manualToken: '', method: 'POST', nextWorkflowId: '', contactFilters: form.contactFilters || { ...EMPTY_FILTERS } }
+      ? { actionType: 'message', actionId: '', nextWorkflowId: '', contactFilters: form.contactFilters || { ...EMPTY_FILTERS } }
       : { actionType: 'webhook', messageTemplateId: '', customMessage: '', contactFilters: null });
   };
 
@@ -215,8 +216,7 @@ const FlowEditor = ({
   const validate = (draft) => {
     if (!draft.name?.trim()) return t('fpNeedName');
     if (draft.actionType === 'webhook' && !integrationsAllowed) return t('fpIntegrationLocked');
-    if (draft.actionType === 'webhook' && !credentialsAllowed && (draft.credentialId || draft.manualToken)) return t('fpIntegrationLocked');
-    if (draft.actionType === 'webhook' && !draft.webhookUrl?.trim()) return t('fpNeedAddress');
+    if (draft.actionType === 'webhook' && !draft.actionId) return t('fpNeedAction');
     if (draft.actionType === 'message' && !draft.messageTemplateId && !draft.customMessage?.trim()) return t('fpNeedMessage');
     if (trigger === 'schedule') {
       const s = draft.schedule || {};
@@ -236,8 +236,7 @@ const FlowEditor = ({
   };
 
   const s = form.schedule || {};
-  const waproPath = isWaproPath(form.webhookUrl);
-  const missingKey = Boolean(form.credentialId) && !credentials.some((credential) => credential.id === form.credentialId);
+  const action = actions?.find((item) => item.id === form.actionId);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -317,15 +316,17 @@ const FlowEditor = ({
 
               {form.actionType !== 'message' ? (
                 <>
-                  <Field label={t('fpAddress')} hint={t('fpAddressHint')} htmlFor="fp-url">
-                    <input id="fp-url" type="text" inputMode="url" spellCheck={false} value={form.webhookUrl || ''} onChange={(e) => change({ webhookUrl: e.target.value })} placeholder="https://" className="input-field" />
+                  <Field label={t('fpAction')} hint={t('fpActionHint')} htmlFor="fp-action">
+                    <ActionSelect id="fp-action" value={form.actionId} onChange={(actionId) => change({ actionId })} actions={actions} problem={actionsProblem} t={t} />
                   </Field>
-                  <Field label={t('fpContext')} htmlFor="fp-context">
-                    <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-                      <NumberInput id="fp-context" max={100} value={form.contextCount} onChange={(v) => change({ contextCount: v })} />
-                      <span>{t('fpContextUnit')}</span>
-                    </div>
-                  </Field>
+                  {sendsMessages(action) && (
+                    <Field label={t('fpContext')} htmlFor="fp-context">
+                      <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                        <NumberInput id="fp-context" max={100} value={form.contextCount} onChange={(v) => change({ contextCount: v })} />
+                        <span>{t('fpContextUnit')}</span>
+                      </div>
+                    </Field>
+                  )}
                   <Field label={t('fpNext')} hint={t('fpNextHint')} htmlFor="fp-next">
                     <select id="fp-next" value={form.nextWorkflowId || ''} onChange={(e) => change({ nextWorkflowId: e.target.value })} className="input-field">
                       <option value="">{t('fpNoNext')}</option>
@@ -416,42 +417,9 @@ const FlowEditor = ({
             </button>
             {advancedOpen && (
               <div className="space-y-4 border-t border-gray-100 px-4 py-4 dark:border-gray-700">
-                {waproPath ? (
-                  <p className="text-sm text-gray-600 dark:text-gray-300">{t('fpWaproSignIn')}</p>
-                ) : credentialsAllowed && (
-                <>
-                <Field label={t('fpSignIn')} hint={t('fpSignInHint')} htmlFor="fp-cred">
-                  <div className="flex gap-2">
-                    <select id="fp-cred" value={form.credentialId || ''} onChange={(e) => change({ credentialId: e.target.value })} className="input-field">
-                      <option value="">{t('fpNoSavedKey')}</option>
-                      {missingKey && <option value={form.credentialId}>{t('fpMissingKey')}</option>}
-                      {credentials.map((credential) => <option key={credential.id} value={credential.id}>{credential.name}</option>)}
-                    </select>
-                    {onNewCredential && (
-                      <button type="button" onClick={onNewCredential} className="h-10 whitespace-nowrap rounded-xl border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">
-                        {t('fpNewKey')}
-                      </button>
-                    )}
-                  </div>
+                <Field label={t('fpPriority')} htmlFor="fp-priority">
+                  <NumberInput id="fp-priority" value={form.priority ?? 0} onChange={(v) => change({ priority: Number(v) || 0 })} />
                 </Field>
-                {!form.credentialId && (
-                  <Field label={t('fpToken')} hint={t('fpTokenHint')} htmlFor="fp-token">
-                    <input id="fp-token" type="password" autoComplete="off" value={form.manualToken || ''} onChange={(e) => change({ manualToken: e.target.value })} className="input-field" />
-                  </Field>
-                )}
-                {missingKey && <p className="text-xs text-[#B42318] dark:text-red-400">{t('fpMissingKeyHint')}</p>}
-                </>
-                )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label={t('fpMethod')} htmlFor="fp-method">
-                    <select id="fp-method" value={form.method || 'POST'} onChange={(e) => change({ method: e.target.value })} className="input-field">
-                      {['POST', 'GET', 'PUT', 'PATCH', 'DELETE'].map((m) => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  </Field>
-                  <Field label={t('fpPriority')} htmlFor="fp-priority">
-                    <NumberInput id="fp-priority" value={form.priority ?? 0} onChange={(v) => change({ priority: Number(v) || 0 })} className="w-full" />
-                  </Field>
-                </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400">{t('fpPriorityHint')}</p>
               </div>
             )}

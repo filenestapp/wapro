@@ -29,8 +29,8 @@ type pluginSyncPushPayload struct {
 		ID           string `json:"id" binding:"required"`
 		Name         string `json:"name" binding:"required"`
 		Icon         string `json:"icon" binding:"required"`
-		WebhookUrl   string `json:"webhookUrl" binding:"required"`
-		CredentialID string `json:"credentialId"`
+		ActionID     string `json:"actionId" binding:"required,max=40"`
+		SyncActionID string `json:"syncActionId" binding:"max=40"`
 		Scope        string `json:"scope" binding:"required"`
 		Position     string `json:"position" binding:"required"`
 		Enabled      bool   `json:"enabled"`
@@ -91,8 +91,8 @@ func (h *PluginSyncHandler) Push(c *gin.Context) {
 			ID:           item.ID,
 			Name:         item.Name,
 			Icon:         item.Icon,
-			WebhookUrl:   item.WebhookUrl,
-			CredentialID: item.CredentialID,
+			ActionID:     item.ActionID,
+			SyncActionID: item.SyncActionID,
 			Scope:        item.Scope,
 			Position:     item.Position,
 			Enabled:      item.Enabled,
@@ -164,8 +164,8 @@ func (h *PluginSyncHandler) PushByUser(c *gin.Context) {
 			ID:           item.ID,
 			Name:         item.Name,
 			Icon:         item.Icon,
-			WebhookUrl:   item.WebhookUrl,
-			CredentialID: item.CredentialID,
+			ActionID:     item.ActionID,
+			SyncActionID: item.SyncActionID,
 			Scope:        item.Scope,
 			Position:     item.Position,
 			Enabled:      item.Enabled,
