@@ -2,7 +2,8 @@ import type { DataProvider } from './types';
 import { debugLogger } from '../../utils/debug';
 import { localDataProvider } from './localProvider';
 import { remoteDataProvider } from './remoteProvider';
-import { syncQueue } from './syncQueue';
+import { errorText, isRefused, isSettled, syncQueue } from './syncQueue';
+import { queuedOperation } from './queuedOperation';
 import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
@@ -94,45 +95,50 @@ export class HybridDataProvider implements DataProvider {
     operationType: string,
     entityType: string,
     entityId?: any,
-    payload?: any,
-    /** Sent by the queue instead, when a second identical operation is not harmless. */
-    retry: () => Promise<unknown> = operation
+    /** What `queuedOperation` needs to send the change later. */
+    payload?: any
   ): Promise<void> {
     // The account can change during the check and the request.
     const owner = { account: currentAccount(), database: getCurrentDatabase() };
     if (!(await this.mayWrite(operationType, entityType, entityId))) return;
-    const id = authService.generateUniqueId('syncQueue');
+    const change = { ...owner, operationType, entityType, entityId };
+    const wait = (lastError: string, refused = false) => {
+      const queued = queuedOperation({ operationType, entityType, payload });
+      if (!queued) {
+        debugLogger.warn('Not queued:', operationType, entityType);
+        return;
+      }
+      return syncQueue.addToQueue({
+        ...change,
+        id: authService.generateUniqueId('syncQueue'),
+        operation: queued,
+        timestamp: Date.now(),
+        lastError,
+        refused
+      }, payload);
+    };
+
     const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
     if (changed || !this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      await syncQueue.addToQueue({
-        ...owner,
-        id: id,
-        operation: retry,
-        operationType: operationType,
-        entityType: entityType,
-        entityId: entityId,
-        timestamp: Date.now(),
-        lastError: changed ? 'The account changed' : 'Offline or sync disabled'
-      }, payload);
+      await wait(changed ? 'The account changed' : 'Offline or sync disabled');
+      return;
+    }
+    // An older change of the same record must arrive first, or it would replace this one later.
+    if (await syncQueue.mustWait(change)) {
+      await wait('An older change is waiting');
+      void syncQueue.processQueue(true);
       return;
     }
 
     try {
       await operation();
+      if (operationType === 'delete') await syncQueue.dropOlder(change);
     } catch (error) {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
-      if (await isCloudSyncRefusal(error)) return;
+      if (await isCloudSyncRefusal(error) || isSettled(operationType, error)) return;
       // 同步失败，加入队列（包含payload用于恢复）
-      await syncQueue.addToQueue({
-        ...owner,
-        id: id,
-        operation: retry,
-        operationType,
-        entityType,
-        entityId,
-        timestamp: Date.now()
-      }, payload);
+      await wait(errorText(error), isRefused(error));
     }
   }
 
@@ -212,7 +218,8 @@ export class HybridDataProvider implements DataProvider {
         'sync',
         'contacts',
         `contacts:${Array.isArray(contacts) ? contacts.length : 0}`,
-        { contacts, options }
+        // The progress callback cannot be stored.
+        { contacts, options: { batchSize: options?.batchSize } }
       ).catch(error => {
         debugLogger.warn('[HybridProvider] Background remote sync failed:', error);
       });
@@ -245,20 +252,21 @@ export class HybridDataProvider implements DataProvider {
       const result = await localDataProvider.knowledge.update(id, payload);
 
       if (!result) return result;
+      const body = {
+        title: result?.title,
+        answer: result?.answer,
+        answerType: result?.answerType,
+        workflowId: result?.workflowId,
+        tags: result?.tags,
+        updatedAt: result?.updatedAt?.toISOString(),
+        version: result?.version
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.knowledge.update(id, {
-          title: result?.title,
-          answer: result?.answer,
-          answerType: result?.answerType,
-          workflowId: result?.workflowId,
-          tags: result?.tags,
-          updatedAt: result?.updatedAt?.toISOString(),
-          version: result?.version
-        }),
+        () => remoteDataProvider.knowledge.update(id, body),
         'update',
         'knowledge',
         id,
-        { id, payload }
+        { id, payload: body }
       );
 
       return result;
@@ -655,20 +663,21 @@ export class HybridDataProvider implements DataProvider {
         throw new Error('Failed to update time-based reply');
       }
 
+      const body = {
+        name: result?.name,
+        startTime: result?.startTime,
+        endTime: result?.endTime,
+        message: result?.message,
+        daysOfWeek: result?.daysOfWeek,
+        enabled: result?.enabled,
+        version: result?.version
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.timeBasedReplies.update(id, {
-          name: result?.name,
-          startTime: result?.startTime,
-          endTime: result?.endTime,
-          message: result?.message,
-          daysOfWeek: result?.daysOfWeek,
-          enabled: result?.enabled,
-          version: result?.version
-        }),
+        () => remoteDataProvider.timeBasedReplies.update(id, body),
         'update',
         'timeBasedReply',
         id,
-        { id, payload }
+        { id, payload: body }
       );
 
       return result;
@@ -732,8 +741,7 @@ export class HybridDataProvider implements DataProvider {
         'create',
         'action',
         result.id,
-        result,
-        () => remoteDataProvider.actions.createOnce(result.id)
+        result
       );
 
       return result;
@@ -742,22 +750,23 @@ export class HybridDataProvider implements DataProvider {
     update: async (id: string, payload: any) => {
       const result = await localDataProvider.actions.update(id, payload);
 
+      const body = {
+        name: result?.name,
+        action: result?.action,
+        checked: result?.checked,
+        icon: result?.icon,
+        label: result?.label,
+        description: result?.description,
+        priority: result?.priority,
+        version: result?.version,
+        updatedAt: result?.updatedAt?.toISOString(),
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.actions.update(id, {
-          name: result?.name,
-          action: result?.action,
-          checked: result?.checked,
-          icon: result?.icon,
-          label: result?.label,
-          description: result?.description,
-          priority: result?.priority,
-          version: result?.version,
-          updatedAt: result?.updatedAt?.toISOString(),
-        }),
+        () => remoteDataProvider.actions.update(id, body),
         'update',
         'action',
         id,
-        result
+        { id, payload: body }
       );
 
       return result;
@@ -821,18 +830,19 @@ export class HybridDataProvider implements DataProvider {
     update: async (id: string, payload: any) => {
       const result = await localDataProvider.customTags.update(id, payload);
       const newTag = await localDataProvider.customTags.get(id);
+      const body = {
+        id: newTag?.id,
+        name: newTag?.name,
+        color: newTag?.color,
+        version: newTag?.version || 1,
+        updatedAt: newTag?.updatedAt?.toISOString() || new Date().toISOString(),
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.customTags.update(id, {
-          id: newTag?.id,
-          name: newTag?.name,
-          color: newTag?.color,
-          version: newTag?.version || 1,
-          updatedAt: newTag?.updatedAt?.toISOString() || new Date().toISOString(),
-        }),
+        () => remoteDataProvider.customTags.update(id, body),
         'update',
         'customTag',
         id,
-        { id, payload }
+        { id, payload: body }
       );
       return result;
     },
@@ -892,20 +902,21 @@ export class HybridDataProvider implements DataProvider {
     update: async (id: string, payload: any) => {
       await localDataProvider.aiAnalysisReports.update(id, payload);
       const report = await localDataProvider.aiAnalysisReports.get(id);
+      const body = {
+        title: report?.title,
+        description: report?.description,
+        status: report?.status,
+        error: report?.error,
+        results: report?.results,
+        contactDetails: report?.contactDetails,
+        version: report?.version || 1,
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.aiAnalysisReports.update(id, {
-          title: report?.title,
-          description: report?.description,
-          status: report?.status,
-          error: report?.error,
-          results: report?.results,
-          contactDetails: report?.contactDetails,
-          version: report?.version || 1,
-        }),
+        () => remoteDataProvider.aiAnalysisReports.update(id, body),
         'update',
         'aiAnalysisReport',
         id,
-        { id, payload }
+        { id, payload: body }
       );
     },
     delete: async (id: string) => {
@@ -962,20 +973,21 @@ export class HybridDataProvider implements DataProvider {
     update: async (id: string, payload: any) => {
       await localDataProvider.aiPrompts.update(id, payload);
       const prompt = await localDataProvider.aiPrompts.get(id);
+      const body = {
+        name: prompt?.name,
+        content: prompt?.content,
+        type: prompt?.type,
+        description: prompt?.description,
+        isActive: prompt?.isActive,
+        version: prompt?.version || 1,
+        updatedAt: prompt?.updatedAt?.toISOString() || new Date().toISOString(),
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.aiPrompts.update(id, {
-          name: prompt?.name,
-          content: prompt?.content,
-          type: prompt?.type,
-          description: prompt?.description,
-          isActive: prompt?.isActive,
-          version: prompt?.version || 1,
-          updatedAt: prompt?.updatedAt?.toISOString() || new Date().toISOString(),
-        }),
+        () => remoteDataProvider.aiPrompts.update(id, body),
         'update',
         'aiPrompt',
         id,
-        { id, payload }
+        { id, payload: body }
       );
     },
     delete: async (id: string) => {
@@ -1066,19 +1078,20 @@ export class HybridDataProvider implements DataProvider {
       if (!result) return result;
 
       // 异步同步到远程
+      const body = {
+        name: result?.name,
+        tags: result?.tags,
+        description: result?.description,
+        thumbnailUrl: result?.thumbnailUrl,
+        usedCount: result?.usedCount,
+        version: result?.version
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.media.update(id, {
-          name: result?.name,
-          tags: result?.tags,
-          description: result?.description,
-          thumbnailUrl: result?.thumbnailUrl,
-          usedCount: result?.usedCount,
-          version: result?.version
-        }),
+        () => remoteDataProvider.media.update(id, body),
         'update',
         'media',
         id,
-        { id, payload }
+        { id, payload: body }
       );
 
       return result;
@@ -1110,7 +1123,7 @@ export class HybridDataProvider implements DataProvider {
           'incrementUsageCount',
           'media',
           id,
-          { id, usedCount: mediaFile.usedCount }
+          { id, usedCount: mediaFile.usedCount, version: mediaFile.version }
         );
       }
     },
@@ -1184,17 +1197,18 @@ export class HybridDataProvider implements DataProvider {
       const updatedTag = await localDataProvider.mediaTags.get(id);
 
       // 异步同步到远程
+      const body = {
+        name: updatedTag?.name,
+        color: updatedTag?.color,
+        usageCount: updatedTag?.usageCount,
+        version: updatedTag?.version
+      };
       await this.syncToRemote(
-        () => remoteDataProvider.mediaTags.update(id, {
-          name: updatedTag?.name,
-          color: updatedTag?.color,
-          usageCount: updatedTag?.usageCount,
-          version: updatedTag?.version
-        }),
+        () => remoteDataProvider.mediaTags.update(id, body),
         'update',
         'mediaTag',
         id,
-        { id, payload }
+        { id, payload: body }
       );
 
       return result;
@@ -1214,11 +1228,11 @@ export class HybridDataProvider implements DataProvider {
 
       // 异步同步到远程
       await this.syncToRemote(
-        () => remoteDataProvider.mediaTags.upsert(id, result),
+        () => existingTag ? remoteDataProvider.mediaTags.upsert(id, result) : remoteDataProvider.mediaTags.create(result),
         existingTag ? 'update' : 'create',
         'mediaTag',
         id,
-        { id, payload, finalTag: result }
+        existingTag ? { id, payload: result } : result
       );
 
       return result;
@@ -1250,7 +1264,7 @@ export class HybridDataProvider implements DataProvider {
           'incrementUsage',
           'mediaTag',
           id,
-          { id, usageCount: tag.usageCount }
+          { id, usageCount: tag.usageCount, version: tag.version }
         );
       }
     },
@@ -1297,7 +1311,7 @@ export class HybridDataProvider implements DataProvider {
           'bulkUpsert',
           'callLogs',
           undefined,
-          result.needSyncLogs
+          { logs: result.needSyncLogs }
         );
       }
       return result;
@@ -1331,8 +1345,7 @@ export class HybridDataProvider implements DataProvider {
         'create',
         'plugin',
         result.id,
-        result,
-        () => remoteDataProvider.plugins.createOnce(result.id)
+        result
       );
       return result;
     },
@@ -1345,7 +1358,7 @@ export class HybridDataProvider implements DataProvider {
           'update',
           'plugin',
           id,
-          payload
+          { id, payload }
         );
       }
       return result;

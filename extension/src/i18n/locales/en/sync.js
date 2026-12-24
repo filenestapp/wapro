@@ -138,6 +138,12 @@ export default {
     syncModuleChatList: 'Chat Messages',
     syncModuleTimeBasedReplies: 'Time-Based Replies',
     syncModuleSettings: 'Settings',
+    syncWaitingChanges: 'Changes that still wait to be synced: {count}. WAPro keeps trying.',
+    syncRefusedTitle: 'Some changes were not synced',
+    syncRefusedDesc: 'The cloud did not accept them. They are saved on this device. Edit the record or try again.',
+    syncRefusedRetry: 'Try again',
+    syncRefusedDismiss: 'Stop syncing these changes',
+    syncRefusedDismissConfirm: 'WAPro will not send these changes to the cloud any more. A record that you deleted here can stay in the cloud. This cannot be undone.',
 
 
   // Cloud Sync Toggle

@@ -2,11 +2,20 @@ import { DbSyncQueue } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { getCurrentDatabase } from '../../utils/database';
 import type { WAProDatabase } from '../../utils/database/schema';
+import { APIError, EMAIL_VERIFICATION_REQUIRED } from '../apiClient';
 import { authService } from '../authService';
 import { currentAccount, currentUser, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
+import { isCloudSyncTurnedOn } from '../syncTimeManager';
+import { moduleOf, queuedOperation, recordType } from './queuedOperation';
 
-/** Failed sync operations are retried by the periodic queue worker. */
+const RETRY_MS = 30_000;
+const MAX_RETRY_MS = 5 * 60_000;
+/** After so many failures the user is told that a change still waits. */
+const TELL_AFTER = 3;
+export const SYNC_QUEUE_EVENT = 'sync:queue-changed';
+
+/** Changes that did not reach the cloud. They wait here until they do, or until the server refuses them. */
 interface QueueItem {
   id: string;
   operation: () => Promise<any>;
@@ -16,6 +25,11 @@ interface QueueItem {
   timestamp: number;
   retryCount: number;
   lastError?: string;
+  payload?: any;
+  /** Only sent again when the user asks for it, or changes the record. */
+  refused?: boolean;
+  /** The periodic worker does not send it before. */
+  nextTry?: number;
   /** Only this user can send it. For to-dos. */
   user?: string;
   /** Everything else is only sent by this workspace and user, with the database it was saved in. */
@@ -23,6 +37,7 @@ interface QueueItem {
   database: WAProDatabase;
 }
 
+type Change = Pick<QueueItem, 'operationType' | 'entityType' | 'entityId' | 'account' | 'database' | 'user'>;
 type NewQueueItem = Omit<QueueItem, 'retryCount' | 'account' | 'database'> & Partial<Pick<QueueItem, 'account' | 'database'>>;
 
 const userOf = (entityType: string, payload: any): string | undefined => entityType === 'todo' ? payload?.user : undefined;
@@ -32,11 +47,50 @@ const mayBeSentNow = (item: QueueItem): boolean => item.entityType === 'todo'
   ? item.user === undefined || item.user === currentUser()
   : item.account === currentAccount() && item.database === getCurrentDatabase();
 
+export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+/** The server answered that it does not accept the change, so the same request would fail again. */
+export function isRefused(error: unknown): boolean {
+  if (!(error instanceof APIError) || error.code === EMAIL_VERIFICATION_REQUIRED) return false;
+  // Sign-in expired, timeout, too early, too many requests.
+  return error.status >= 400 && error.status < 500 && ![401, 408, 425, 429].includes(error.status);
+}
+
+/** The cloud has no such record. It is deleted already, or the sync of its type uploads it as it is now. */
+export const isSettled = (operationType: string, error: unknown): boolean =>
+  error instanceof APIError && error.status === 404 && operationType !== 'create';
+
+/** Changes several records, so the order matters for all records of the type. */
+const isWide = ({ operationType, entityId }: Change) => operationType === 'bulkUpsert' || operationType === 'sync' || entityId === undefined;
+const sameOwner = (a: Change, b: Change) => recordType(a.entityType) === recordType(b.entityType)
+  && (a.entityType === 'todo' ? a.user === b.user : a.account === b.account) && a.database === b.database;
+const sameRecord = (a: Change, b: Change) => sameOwner(a, b) && !isWide(a) && !isWide(b) && a.entityId === b.entityId;
+const mustKeepOrder = (a: Change, b: Change) => sameRecord(a, b) || (sameOwner(a, b) && (isWide(a) || isWide(b)));
+
+/** The later one of these replaces the one before it. */
+const REPLACED = ['set', 'toggle', 'incrementUsageCount', 'incrementUsage', 'sync'];
+function joined(older: QueueItem, newer: Change, payload: any): any {
+  if (older.operationType !== newer.operationType) return null;
+  if (REPLACED.includes(newer.operationType)) return payload;
+  if (newer.operationType !== 'update') return null;
+  // An undefined field means unchanged.
+  const changed = Object.fromEntries(Object.entries(payload?.payload ?? {}).filter(([, value]) => value !== undefined));
+  return {
+    ...older.payload, ...payload,
+    payload: { ...older.payload?.payload, ...changed },
+    ...(older.payload?.contactInfo && { contactInfo: payload?.contactInfo ?? older.payload.contactInfo }),
+  };
+}
+
 class SyncQueueManager {
   private queue: QueueItem[] = [];
-  private processing: boolean = false;
-  private readonly retryPolicy = { maxRetries: 3, retryDelay: 5000 };
-  private processInterval: number = 30000; // 30秒
+  private processing: Promise<void> | null = null;
+  /** Asked for while a pass was running, which can have gone past the new item. */
+  private askedAgain: 'due' | 'all' | null = null;
+  private sending: QueueItem | null = null;
+  private loaded = new WeakSet<WAProDatabase>();
+  private lastTimestamp = 0;
+  private processInterval: number = RETRY_MS;
   private intervalId: NodeJS.Timeout | null = null;
 
   constructor() {
@@ -47,14 +101,18 @@ class SyncQueueManager {
    * 添加项目到队列
    */
   async addToQueue(item: NewQueueItem, payload?: any) {
+    // Items are sent in the order of their time, also after a restart.
+    this.lastTimestamp = Math.max(item.timestamp || Date.now(), this.lastTimestamp + 1);
     const queueItem: QueueItem = {
       id: item.id,
       operation: item.operation,
       operationType: item.operationType,
       entityType: item.entityType,
       entityId: item.entityId,
-      timestamp: item.timestamp || Date.now(),
+      timestamp: this.lastTimestamp,
       lastError: item.lastError,
+      payload,
+      refused: item.refused || undefined,
       user: userOf(item.entityType, payload),
       account: item.account ?? currentAccount(),
       database: item.database ?? getCurrentDatabase(),
@@ -65,97 +123,187 @@ class SyncQueueManager {
 
     // 保存到数据库并获取生成的 ID
     try {
+      if (await this.joinWithLast(queueItem)) return;
       await this.saveQueueToDatabase(queueItem, payload);
-      // A rebuild in between has read it from the database.
+      // Loaded from the database in between.
       if (!this.queue.some(({ id }) => id === queueItem.id)) this.queue.push(queueItem);
+      if (queueItem.operationType === 'delete') await this.dropOlder(queueItem);
       debugLogger.log(`Added ${item.operationType} ${item.entityType} to sync queue with ID: ${queueItem.id}`);
+      if (queueItem.refused) this.announce();
     } catch (error) {
       debugLogger.error('Failed to save queue item to database:', error);
     }
   }
 
+  /** A long time without a connection must not fill the database with changes of the same record. */
+  private async joinWithLast(item: QueueItem): Promise<boolean> {
+    if (item.refused) return false;
+    const last = this.queue.filter(other => mustKeepOrder(other, item)).at(-1);
+    if (!last || last.refused || last === this.sending) return false;
+    const payload = joined(last, item, item.payload);
+    const operation = payload && queuedOperation({ ...last, payload });
+    if (!operation) return false;
+    // Before the write, so that a request that starts meanwhile already sends both.
+    last.payload = payload;
+    last.operation = operation;
+    await last.database.syncQueue.update(last.id, { payload });
+    return true;
+  }
+
+  /**
+   * Whether a new change has to go through the queue, because an older one of the same record has not arrived.
+   * A refused one is sent again before it: the user may have corrected the record.
+   */
+  async mustWait(change: Change): Promise<boolean> {
+    await this.load();
+    if (this.sending && mustKeepOrder(this.sending, change)) return true;
+    // A deletion needs none of the older changes.
+    const single = change.operationType === 'delete' && !isWide(change);
+    if (this.queue.some(item => !item.refused && mustKeepOrder(item, change) && !(single && sameRecord(item, change)))) return true;
+    if (single) return false;
+    const refused = this.queue.filter(item => item.refused && sameRecord(item, change));
+    await this.resume(refused);
+    return refused.length > 0;
+  }
+
+  /** After a deletion the older changes of the record are not needed any more. */
+  async dropOlder(deletion: Change & { id?: string }): Promise<void> {
+    const older = this.queue.filter(item => item.id !== deletion.id && item !== this.sending && sameRecord(item, deletion));
+    for (const item of older) await this.remove(item);
+    if (older.length) this.announce();
+  }
+
+  private async resume(items: QueueItem[]): Promise<void> {
+    for (const item of items) {
+      item.refused = false;
+      item.nextTry = 0;
+      await this.saveState(item);
+    }
+    if (items.length) this.announce();
+  }
+
   /**
    * 处理队列中的所有项目
    */
-  async processQueue(): Promise<void> {
-    if (this.processing || this.queue.length === 0) {
-      return;
+  async processQueue(onlyDue = false): Promise<void> {
+    if (this.processing) {
+      this.askedAgain = onlyDue ? this.askedAgain ?? 'due' : 'all';
+      return this.processing;
     }
     if (!authService.isAuthenticated()) {
       debugLogger.log('User is not authenticated, skipping sync queue processing');
       return;
     }
-    const state = await authService.getState();
-    if (state.isOnline === false) {
-      debugLogger.warn('Network is offline, skipping queue processing');
-      return;
-    }
 
-    this.processing = true;
-    debugLogger.log(`Processing sync queue with ${this.queue.length} items`);
+    this.processing = this.runPasses(onlyDue).finally(() => {
+      this.processing = null;
+      this.announce();
+    });
+    return this.processing;
+  }
 
-    const itemsToProcess = [...this.queue];
-    const successfulItems: string[] = [];
+  private async runPasses(onlyDue: boolean): Promise<void> {
+    await this.load();
+    do {
+      this.askedAgain = null;
+      if (this.queue.length === 0 || !(await isCloudSyncTurnedOn())) return;
+      debugLogger.log(`Processing sync queue with ${this.queue.length} items`);
+      await this.sendItems(onlyDue);
+      onlyDue = this.askedAgain === 'due';
+    } while (this.askedAgain);
+    debugLogger.log(`Queue processing completed. ${this.queue.length} items remaining`);
+  }
 
-    for (const item of itemsToProcess) {
-      if (!mayBeSentNow(item)) continue;
-      // The change is saved locally. Keeping it here could overwrite newer data after an upgrade.
-      if (!planAllowsCloudWrite(item.operationType, item.entityType)) {
-        if (!isAccountEmailUnverified()) successfulItems.push(item.id);
+  private async sendItems(onlyDue: boolean): Promise<void> {
+    const waiting: QueueItem[] = [];
+    for (const item of [...this.queue]) {
+      if (item.refused || !this.queue.includes(item) || !mayBeSentNow(item)) continue;
+      if (waiting.some(older => mustKeepOrder(older, item))) continue;
+      if (onlyDue && (item.nextTry ?? 0) > Date.now()) {
+        waiting.push(item);
         continue;
       }
+      // The change is saved locally. Keeping it here could overwrite newer data after an upgrade.
+      if (!planAllowsCloudWrite(item.operationType, item.entityType)) {
+        if (!isAccountEmailUnverified()) await this.remove(item);
+        continue;
+      }
+      this.sending = item;
       try {
-        await this.processItem(item);
-        successfulItems.push(item.id!);
+        // Another tab can have sent it.
+        if (!(await item.database.syncQueue.get(item.id))) {
+          this.queue = this.queue.filter(other => other !== item);
+          continue;
+        }
+        await item.operation();
+        await this.remove(item);
         debugLogger.log(`Successfully synced ${item.operationType} ${item.entityType}`);
       } catch (error) {
         // The account changed during the request.
         if (!mayBeSentNow(item)) continue;
-        if (await isCloudSyncRefusal(error)) {
-          successfulItems.push(item.id);
+        if (await isCloudSyncRefusal(error) || isSettled(item.operationType, error)) {
+          await this.remove(item);
           continue;
         }
-        item.lastError = error as string;
+        item.lastError = errorText(error);
         item.retryCount++;
-
-        // 更新数据库中的重试次数
-        await this.updateRetryCountInDatabase(item).catch(err => {
-          debugLogger.error('Failed to update retry count:', err);
-        });
-
-        // Without its queue entry a deleted to-do would come back from the cloud and could be sent.
-        const keep = item.entityType === 'todo' && item.operationType === 'delete';
-        if (item.retryCount >= this.retryPolicy.maxRetries && !keep) {
-          debugLogger.error(`Max retries reached for ${item.operationType} ${item.entityType}:`, error);
-          successfulItems.push(item.id!); // 移除达到最大重试次数的项目
-        } else {
-          debugLogger.warn(`Retry ${item.retryCount}/${this.retryPolicy.maxRetries} for ${item.operationType} ${item.entityType}:`, error);
-        }
+        item.refused = isRefused(error);
+        item.nextTry = Date.now() + Math.min(RETRY_MS * 2 ** (item.retryCount - 1), MAX_RETRY_MS);
+        await this.saveState(item);
+        // A change of many records that keeps failing must not hold up all others.
+        if (!item.refused && !(isWide(item) && item.retryCount >= TELL_AFTER)) waiting.push(item);
+        debugLogger.warn(`${item.refused ? 'Refused' : `Try ${item.retryCount} failed`}: ${item.operationType} ${item.entityType}:`, error);
+      } finally {
+        this.sending = null;
       }
     }
+  }
 
-    // 从数据库中删除成功处理的项目
-    // First, or a rebuild in between would read them again.
-    await this.removeItemsFromDatabase(successfulItems);
-
-    // 移除成功处理的项目
-    this.queue = this.queue.filter(item => !successfulItems.includes(item.id));
-
-    this.processing = false;
-    debugLogger.log(`Queue processing completed. ${this.queue.length} items remaining`);
+  private async remove(item: QueueItem): Promise<void> {
+    // First from the database, or it would be loaded again.
+    try {
+      await item.database.syncQueue.delete(item.id);
+    } catch (error) {
+      // The database of one item can be closed.
+      debugLogger.error('Failed to remove an item from the database:', error);
+    }
+    this.queue = this.queue.filter(other => other !== item);
   }
 
   /** Remove an item that was sent outside the queue. */
   async removeFromQueue(id: string): Promise<void> {
-    await this.removeItemsFromDatabase([id]);
-    this.queue = this.queue.filter(item => item.id !== id);
+    const item = this.queue.find(other => other.id === id);
+    if (item) await this.remove(item);
   }
 
-  /**
-   * 处理单个队列项目
-   */
-  private async processItem(item: QueueItem): Promise<void> {
-    await item.operation();
+  /** What the user should know about, for the current workspace and user. */
+  async getUnsynced(): Promise<{ waiting: number; refused: Array<{ module: string; count: number }> }> {
+    await this.load();
+    const mine = this.queue.filter(mayBeSentNow);
+    const refused = new Map<string, number>();
+    for (const item of mine.filter(({ refused }) => refused)) {
+      const module = moduleOf(recordType(item.entityType));
+      refused.set(module, (refused.get(module) ?? 0) + 1);
+    }
+    return {
+      waiting: mine.filter(item => !item.refused && item.retryCount >= TELL_AFTER).length,
+      refused: [...refused].map(([module, count]) => ({ module, count })),
+    };
+  }
+
+  async retryRefused(): Promise<void> {
+    await this.resume(this.queue.filter(item => item.refused && mayBeSentNow(item)));
+    await this.processQueue();
+  }
+
+  /** The changes stay on this device only. */
+  async dismissRefused(): Promise<void> {
+    for (const item of this.queue.filter(item => item.refused && mayBeSentNow(item))) await this.remove(item);
+    this.announce();
+  }
+
+  private announce() {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SYNC_QUEUE_EVENT));
   }
 
   /**
@@ -167,7 +315,7 @@ class SyncQueueManager {
     }
 
     this.intervalId = setInterval(() => {
-      this.processQueue().catch(error => {
+      this.processQueue(true).catch(error => {
         debugLogger.error('Error during periodic queue processing:', error);
       });
     }, this.processInterval);
@@ -246,115 +394,73 @@ class SyncQueueManager {
       retryCount: item.retryCount,
       lastError: item.lastError,
       payload: payload,
-      account: item.account
+      account: item.account,
+      refused: item.refused
     };
 
     const id = await item.database.syncQueue.add(serializedItem);
     return id as string;
   }
 
-  /**
-   * 更新数据库中队列项的重试次数
-   */
-  private async updateRetryCountInDatabase(item: QueueItem): Promise<void> {
+  private async saveState({ database, id, retryCount, lastError, refused }: QueueItem): Promise<void> {
     try {
-      if (item.id) {
-        await item.database.syncQueue.update(item.id, {
-          retryCount: item.retryCount,
-          lastError: item.lastError
-        });
-      }
+      await database.syncQueue.update(id, { retryCount, lastError, refused });
     } catch (error) {
-      debugLogger.error('Failed to update retry count in database:', error);
+      debugLogger.error('Failed to update a queue item in the database:', error);
     }
   }
 
-  /**
-   * 从数据库中删除队列项
-   */
-  private async removeItemsFromDatabase(items: string[]): Promise<void> {
-    for (const item of items) {
-      try {
-        const database = this.queue.find(({ id }) => id === item)?.database ?? getCurrentDatabase();
-        await database.syncQueue.delete(item);
-      } catch (error) {
-        // The database of one item can be closed.
-        debugLogger.error('Failed to remove an item from the database:', error);
-      }
+  /** The items of the current database. Once, unless a start or a reconnection asks for it. */
+  private async load(again = false): Promise<void> {
+    const database = getCurrentDatabase();
+    if (!again && this.loaded.has(database)) return;
+    let items: DbSyncQueue[];
+    try {
+      items = await database.syncQueue.toArray();
+    } catch (error) {
+      // Not open yet. The next call tries again.
+      debugLogger.warn('Failed to read the sync queue:', error);
+      return;
     }
+
+    // Nothing is awaited in this loop, or an item that was sent meanwhile would be added again.
+    const unusable: string[] = [];
+    for (const item of items) {
+      if (this.queue.some(({ id, database: own }) => id === item.id && own === database)) continue;
+      // Without an account nobody may send it.
+      const operation = item.entityType === 'todo' || isAccount(item.account) ? queuedOperation(item) : null;
+      if (!operation) {
+        debugLogger.warn(`Could not rebuild operation for ${item.operationType} ${item.entityType}`);
+        unusable.push(item.id);
+        continue;
+      }
+      // Without the one from a closed connection to the same database.
+      this.queue = [...this.queue.filter(({ id }) => id !== item.id), {
+        ...item,
+        operation,
+        user: userOf(item.entityType, item.payload),
+        account: item.account ?? '',
+        database
+      }];
+    }
+    this.queue.sort((a, b) => a.timestamp - b.timestamp);
+    this.loaded.add(database);
+    // 删除无法重建的项目
+    await database.syncQueue.bulkDelete(unusable);
   }
 
   /**
    * 重新构建队列项的操作函数
    * 在 APP 初始化时调用，从数据库恢复队列并重建操作
    */
-  async rebuildOperationsFromDatabase(
-    operationBuilder: (item: DbSyncQueue) => (() => Promise<any>) | null
-  ): Promise<void> {
+  async rebuildOperationsFromDatabase(): Promise<void> {
     try {
-      const database = getCurrentDatabase();
-      const items = await database.syncQueue.toArray();
-
-      if (items.length === 0) {
-        return;
-      }
-
-      debugLogger.log(`Rebuilding operations for ${items.length} queue items...`);
-
-      // Nothing is awaited in this loop, or an item that was sent meanwhile would be added again.
-      const unusable: string[] = [];
-      for (const item of items) {
-        // This also runs after a reconnection, when the queue is still in memory.
-        if (this.queue.some(({ id, database: own }) => id === item.id && own === database)) continue;
-        // Without an account nobody may send it.
-        const operation = item.entityType === 'todo' || isAccount(item.account) ? operationBuilder(item) : null;
-
-        if (operation) {
-          const queueItem: QueueItem = {
-            id: item.id,
-            operation,
-            operationType: item.operationType,
-            entityType: item.entityType,
-            entityId: item.entityId,
-            timestamp: item.timestamp,
-            retryCount: item.retryCount,
-            lastError: item.lastError || '',
-            user: userOf(item.entityType, item.payload),
-            account: item.account ?? '',
-            database
-          };
-
-          // Without the one from a closed connection to the same database.
-          this.queue = [...this.queue.filter(({ id }) => id !== item.id), queueItem];
-        } else {
-          debugLogger.warn(`Could not rebuild operation for ${item.operationType} ${item.entityType}`);
-          unusable.push(item.id);
-        }
-      }
-      // 删除无法重建的项目
-      await database.syncQueue.bulkDelete(unusable);
-
-      debugLogger.log(`Successfully rebuilt ${this.queue.length} queue operations`);
-
+      await this.load(true);
       // 立即处理一次队列
       await this.processQueue();
     } catch (error) {
       debugLogger.error('Failed to rebuild operations from database:', error);
     }
-  }
-
-  /**
-   * 设置最大重试次数
-   */
-  setMaxRetries(maxRetries: number) {
-    this.retryPolicy.maxRetries = maxRetries;
-  }
-
-  /**
-   * Keep the configured retry delay for compatibility. Processing uses the periodic interval.
-   */
-  setRetryDelay(retryDelay: number) {
-    this.retryPolicy.retryDelay = retryDelay;
   }
 
   /**

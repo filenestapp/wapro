@@ -812,6 +812,12 @@ class RemoteCampaignProvider implements CampaignDataProvider {
     return toDbCampaign(dto);
   }
 
+  /** Send a new campaign that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/campaigns/${encodeURIComponent(id)}`, () => localDataProvider.campaigns.get(id),
+      campaign => this.create(campaign));
+  }
+
   async update(id: string, payload: CampaignUpdatePayload): Promise<DbCampaign | null> {
     try {
       const response = await cloud.request<CampaignDto, CampaignUpdatePayload>(
@@ -1788,6 +1794,12 @@ class RemoteMediaProvider implements MediaDataProvider {
     }
   }
 
+  /** Send a new file that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/media/${encodeURIComponent(id)}`, () => localDataProvider.media.get(id),
+      media => this.create(media));
+  }
+
   async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {
     try {
       const response = await cloud.request<{ data: DbMedia }>(`/user/media/${id}`, {
@@ -1926,6 +1938,12 @@ class RemoteMediaTagProvider implements MediaTagDataProvider {
       debugLogger.error('Failed to create media tag:', error);
       throw error;
     }
+  }
+
+  /** Send a new tag that waited in the queue. */
+  createOnce(id: string): Promise<void> {
+    return createIfMissing(`/user/media-tags/${encodeURIComponent(id)}`, () => localDataProvider.mediaTags.get(id),
+      tag => this.create(tag));
   }
 
   async update(id: string, payload: MediaTagUpdatePayload): Promise<DbMediaTag | null> {
