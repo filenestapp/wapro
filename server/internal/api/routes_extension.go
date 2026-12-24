@@ -99,6 +99,7 @@ func SetupExtensionRoutes(api *gin.RouterGroup, engine *gin.Engine, deps Depende
 
 	// Auth routes
 	secured.GET("/auth/permissions", authHandler.Permissions)
+	secured.PUT("/auth/profile", authHandler.UpdateProfile)
 	secured.POST("/auth/bind-whatsapp", authHandler.BindWhatsApp)
 	secured.POST("/auth/refresh-token", authHandler.RefreshToken)
 	secured.GET("/auth/email/verification", authHandler.AccountEmailStatus)

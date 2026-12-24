@@ -200,7 +200,7 @@ func (app *App) initialize() {
 		emailCodeService = services.NewEmailCodeService(authIdentityRepo, mailer, app.cfg.Auth.EmailCodeSecret)
 		emailCodeService.SetRecoveryPortalOrigin(app.cfg.Auth.RecoveryPortalOrigin)
 	} else if app.cfg.Auth.EmailCodeRequired {
-		log.Printf("Warning: AUTH_EMAIL_CODE_REQUIRED=true but no mail transport; registration returns EMAIL_CODE_UNAVAILABLE")
+		log.Printf("Warning: sign-up needs an email code but there is no mail transport; registration returns EMAIL_CODE_UNAVAILABLE. Set RESEND_API_KEY, or MAIL_LOG_ONLY=true for local work")
 	}
 	app.emailCodes = emailCodeService
 	authService.SetEmailCodeService(emailCodeService, app.cfg.Auth.EmailCodeRequired)

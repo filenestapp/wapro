@@ -49,7 +49,7 @@ export const planCatalog: PlanCatalogEntry[] = [
     seatsLabel: `${BUSINESS_SEATS} WhatsApp seats, each extra seat $${EXTRA_SEAT_PRICE.month}/mo or $${EXTRA_SEAT_PRICE.year}/yr`,
     aiCreditsMonthly: 10000,
     storageLabel: '10 GB storage',
-    highlights: ['Everything in Pro', 'Team portal', 'Plugins, webhooks and workflows', 'Credentials and message forwarding'],
+    highlights: ['Every Pro feature', 'Team portal', 'Plugins, webhooks and workflows', 'Credentials and message forwarding', 'No trial, paid from the start'],
   },
 ];
 

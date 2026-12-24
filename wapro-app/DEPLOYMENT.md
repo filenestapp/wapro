@@ -28,7 +28,7 @@ Also needed:
 - The API must allow the app's origin in CORS, and answer the auth endpoints directly (sign-in requests do not follow redirects).
 - Email codes need the server's mail settings (`RESEND_API_KEY`, `MAIL_FROM`).
 - An account reaches WhatsApp only through the first WhatsApp number connected to it in the WAPro extension. An account without one is asked to connect WhatsApp first and is not signed in.
-- Rollout: while the server runs with `AUTH_EMAIL_CODE_REQUIRED=false`, existing accounts with an unverified email can still sign in here. Requiring a verified email for them is server work (#64).
+- Rollout: the server asks for the email code at sign-up by default (`AUTH_EMAIL_CODE_REQUIRED`). Existing accounts with an unverified email can still sign in here. Requiring a verified email for them is server work (#64).
 
 ## Quick Start
 

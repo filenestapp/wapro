@@ -41,7 +41,7 @@ it.each(['Escape', 'seat refusal'])('returns to the same CSV preview after %s cl
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: 'seat@c.us' })
     const bind = vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue({ code: 'SEAT_LIMIT_REACHED' })
     fireEvent.click(screen.getByText('Sign In'))
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'qa@example.invalid' } })
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'qa@example.invalid' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'synthetic-password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }))
     await waitFor(() => expect(bind).toHaveBeenCalledOnce())

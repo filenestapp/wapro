@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Col, InputNumber, Progress, Row, Segmented, Select, Skeleton, Space, Tag, Typography } from 'antd';
 import { CheckOutlined, CreditCardOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import apiService, { type BillingInterval, type PaidPlanCode, type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import PageHeader from '../components/portal/PageHeader';
@@ -56,6 +56,8 @@ interface BillingManagementProps {
 const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription }) => {
   const { isSuperAdmin, user, hasPermission } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const checkoutState = searchParams.get('checkout');
   const requestedPlanCode = searchParams.get('plan');
+  const requestedInterval = parseBillingInterval(searchParams.get('interval'));
   const requestedPlan = isPaidPlanCode(requestedPlanCode) ? requestedPlanCode : null;
   // Super admins can inspect any tenant's subscription but cannot purchase on its behalf.
   const readOnly = isSuperAdmin || !hasPermission('billing:manage');
@@ -106,6 +109,15 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
       .catch((err: any) => setLoadError(err?.message || 'Failed to load tenants'));
   }, [canListTenants]);
 
+  // Back from the Stripe page: the browser may restore this page with its button still loading.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setPendingAction(null);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
   const clearParams = (...keys: string[]) => {
     const next = new URLSearchParams(searchParams);
     keys.forEach(key => next.delete(key));
@@ -114,14 +126,14 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const billingUrl = (query = '') => `${window.location.origin}/billing${query}`;
 
-  const startCheckout = async (planCode: PaidPlanCode) => {
+  const startCheckout = async (planCode: PaidPlanCode, interval: BillingInterval = billingInterval) => {
     setActionError(null);
     setPendingAction(`checkout:${planCode}`);
     const quantity = planCode === 'business' ? BUSINESS_SEATS + businessExtraSeats : 1;
     try {
       const { checkoutUrl } = await apiService.createBillingCheckoutSession({
         planCode,
-        interval: billingInterval,
+        interval,
         quantity,
         successUrl: billingUrl('?checkout=success'),
         cancelUrl: billingUrl('?checkout=canceled'),
@@ -163,6 +175,17 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const daysLeft = subscription?.status === 'trialing' ? trialDaysLeft(subscription.trialEndsAt) : null;
   const status = subscription ? statusPresentation[subscription.status] || { color: 'default', label: subscription.status } : null;
   const requestedPlanEntry = requestedPlan ? findPlan(requestedPlan) : undefined;
+
+  const offerRequestedPlan = !readOnly && !!requestedPlanEntry && !checkoutState && currentPlanCode !== requestedPlanEntry.code && !manageViaPortal;
+
+  // Sign-up with Business goes straight on to the payment. The request is router state, not part
+  // of the URL, and is dropped at once, so a link or a return from Stripe cannot repeat it.
+  const checkoutRequested = !!(location.state as { startCheckout?: boolean } | null)?.startCheckout;
+  useEffect(() => {
+    if (!subscription || !checkoutRequested) return;
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    if (offerRequestedPlan && requestedPlanEntry) startCheckout(requestedPlanEntry.code as PaidPlanCode, requestedInterval);
+  }, [subscription, checkoutRequested]);
 
   const storageLimitMb = subscription?.storageLimitMb ?? 0;
   const storageUsedMb = typeof subscription?.storageUsedMb === 'number'
@@ -340,18 +363,18 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
             description="No payment was taken and your plan has not changed."
           />
         )}
-        {!readOnly && requestedPlanEntry && !checkoutState && currentPlanCode !== requestedPlanEntry.code && !manageViaPortal && (
+        {offerRequestedPlan && requestedPlanEntry && (
           <Alert
             type="info"
             showIcon
             closable
             onClose={() => clearParams('plan', 'interval')}
-            message={`You picked ${requestedPlanEntry.name} (${billingInterval === 'year' ? 'yearly' : 'monthly'})`}
+            message={`You picked ${requestedPlanEntry.name} (${requestedInterval === 'year' ? 'yearly' : 'monthly'})`}
             description="Your workspace is ready. Continue to secure checkout to activate the plan."
             action={
               <Button
                 type="primary"
-                onClick={() => startCheckout(requestedPlanEntry.code as PaidPlanCode)}
+                onClick={() => startCheckout(requestedPlanEntry.code as PaidPlanCode, requestedInterval)}
                 loading={pendingAction === `checkout:${requestedPlanEntry.code}`}
                 disabled={!!pendingAction}
               >

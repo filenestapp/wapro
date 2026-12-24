@@ -410,6 +410,30 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
+  // Changes the names of the signed-in owner and of the workspace (contract §4.1 item 13).
+  async updateProfile(names: { displayName?: string; workspaceName?: string }): Promise<{ displayName: string; workspaceName: string }> {
+    const generation = this._sessionGeneration;
+    const response = await apiClient.request<Pick<IdentifyUserResponse, 'user' | 'tenant'>, typeof names>('/auth/profile', {
+      method: 'PUT',
+      body: names,
+      skipWebSocket: true,
+      // The account panel shows these errors itself.
+      suppressErrorToast: true,
+    });
+    const displayName = response.data?.user?.displayName;
+    const workspaceName = response.data?.tenant?.name;
+    if (!displayName || !workspaceName) throw new Error('Unexpected profile response');
+    if (generation !== this._sessionGeneration) throw new StaleSignInError();
+    // Changed in place: the grants of a session belong to this object.
+    const session = this._state.userAuth;
+    if (session?.user && session.tenant) {
+      session.user.displayName = displayName;
+      session.tenant.name = workspaceName;
+      persistSession(session);
+    }
+    return { displayName, workspaceName };
+  },
+
   // Emails a verification code (contract §4.1 item 6). The answer is the same whether or not the
   // address is registered.
   async sendEmailCode(payload: { email: string; purpose: EmailCodePurpose; locale?: string }): Promise<SendEmailCodeResponse> {

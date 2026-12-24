@@ -9,6 +9,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
@@ -216,27 +217,61 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 	response.Success(c, formatSelfServeAuthResponse(res))
 }
 
-func formatSelfServeAuthResponse(res *services.SelfServeAuthResult) gin.H {
-	payload := gin.H{
+// UpdateProfile handles PUT /api/auth/profile.
+func (h *AuthHandler) UpdateProfile(c *gin.Context) {
+	user := h.mustUser(c)
+	if user == nil {
+		return
+	}
+	var req services.UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	owner, tenant, err := h.auth.UpdateOwnerProfile(c.Request.Context(), user, req)
+	if err != nil {
+		switch {
+		case writeAuthContractError(c, err):
+		case errors.Is(err, services.ErrOwnerRequired):
+			c.JSON(http.StatusForbidden, gin.H{
+				"code":    "OWNER_REQUIRED",
+				"message": "Only the workspace owner can change these names.",
+			})
+		case errors.Is(err, services.ErrNameRequired):
+			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
+		}
+		return
+	}
+	response.Success(c, accountIdentity(owner, tenant))
+}
+
+func accountIdentity(user *models.User, tenant *models.Tenant) gin.H {
+	return gin.H{
 		"user": gin.H{
-			"id":            res.User.ID,
-			"externalId":    res.User.ExternalID,
-			"email":         res.User.Email,
-			"displayName":   res.User.DisplayName,
-			"phone":         res.User.Phone,
-			"locale":        res.User.Locale,
-			"role":          res.User.Role,
-			"emailVerified": res.User.EmailVerified,
+			"id":            user.ID,
+			"externalId":    user.ExternalID,
+			"email":         user.Email,
+			"displayName":   user.DisplayName,
+			"phone":         user.Phone,
+			"locale":        user.Locale,
+			"role":          user.Role,
+			"emailVerified": user.EmailVerified,
 		},
 		"tenant": tenantResponse{
-			ID:   res.Tenant.ID,
-			Code: res.Tenant.Code,
-			Name: res.Tenant.Name,
+			ID:   tenant.ID,
+			Code: tenant.Code,
+			Name: tenant.Name,
 		},
-		"token":        res.Token,
-		"refreshToken": res.RefreshToken,
-		"expiresAt":    res.ExpiresAt,
 	}
+}
+
+func formatSelfServeAuthResponse(res *services.SelfServeAuthResult) gin.H {
+	payload := accountIdentity(res.User, res.Tenant)
+	payload["token"] = res.Token
+	payload["refreshToken"] = res.RefreshToken
+	payload["expiresAt"] = res.ExpiresAt
 	if res.AdminToken != "" {
 		payload["adminToken"] = res.AdminToken
 	}

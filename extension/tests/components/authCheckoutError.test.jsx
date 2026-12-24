@@ -55,6 +55,15 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     return {};
   });
 
+  it('mentions the trial at sign-in unless Business was chosen', async () => {
+    renderBillingModals();
+    for (const [planCode, shown] of [['pro', 1], ['business', 0]]) {
+      dispatchEvent('billing:open-auth', { mode: 'login', pendingUpgrade: { planCode, interval: 'month' } });
+      const dialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
+      expect(within(dialog).queryAllByText(translations.en.billingAuthSubtitle)).toHaveLength(shown);
+    }
+  });
+
   it('opens Stripe checkout once on success after a signed-out user picks a plan and signs in', async () => {
     signInSucceeds('login');
     const checkout = vi.spyOn(billingService, 'createCheckoutSession')
@@ -73,7 +82,9 @@ describe('AuthModal post-sign-in checkout continuation', () => {
 
       const authDialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
       fireEvent.click(within(authDialog).getByRole('radio', { name: 'Sign In' }));
-      fireEvent.change(within(authDialog).getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      // Business is charged at once, so its way to the payment promises no trial.
+      expect(within(authDialog).queryByText(translations.en.billingAuthSubtitle)).toBeNull();
+      fireEvent.change(within(authDialog).getByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(within(authDialog).getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -104,7 +115,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       mode: 'login',
       pendingUpgrade: { planCode: 'pro', interval: 'year' },
     });
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
 
     vi.useFakeTimers();
@@ -145,7 +156,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
 
       const authDialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
       fireEvent.click(within(authDialog).getByRole('radio', { name: 'Sign In' }));
-      fireEvent.change(within(authDialog).getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(within(authDialog).getByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(within(authDialog).getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -181,6 +192,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
 
   it('handles checkout failure after registration without treating it as a sign-in error', async () => {
     signInSucceeds('register');
+    vi.spyOn(authService, 'sendEmailCode').mockResolvedValue({ sent: true, expiresInSeconds: 600, resendAfterSeconds: 60 });
     const checkout = vi.spyOn(billingService, 'createCheckoutSession')
       .mockRejectedValue(new APIError('gateway down', 502, 502, null, false));
     const events = [];
@@ -197,10 +209,10 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       });
 
       const authDialog = await screen.findByRole('dialog', { name: 'WAPro Account' });
-      fireEvent.change(within(authDialog).getByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
-      fireEvent.change(within(authDialog).getByLabelText('Verification code'), { target: { value: '123456' } });
+      fireEvent.change(within(authDialog).getByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(within(authDialog).getByLabelText('Password'), { target: { value: 'longpassword' } });
-      fireEvent.click(within(authDialog).getByRole('button', { name: 'Create Workspace & Start Trial' }));
+      fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign up and pay' }));
+      fireEvent.change(await screen.findByLabelText(/Enter the 6-digit code/), { target: { value: '123456' } });
 
       const reopened = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
       expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
@@ -285,7 +297,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       pendingUpgrade: { planCode: 'pro', interval: 'year' },
     });
 
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -314,7 +326,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
         pendingUpgrade: { planCode: 'pro', interval: 'year' },
       });
 
-      fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -346,7 +358,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       pendingUpgrade: { planCode: 'business', interval: 'month' },
     });
 
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -376,7 +388,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
           pendingUpgrade: { planCode: 'pro', interval: 'year' },
         });
 
-        fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+        fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
         fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
         fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -425,7 +437,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
         pendingUpgrade: { planCode: 'pro', interval: 'year' },
       });
 
-      fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
@@ -462,7 +474,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
         pendingUpgrade: { planCode: 'pro', interval: 'year' },
       });
 
-      fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
       fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 

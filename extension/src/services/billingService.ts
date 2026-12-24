@@ -102,6 +102,8 @@ type VerificationMarker = ExtensionPermissionSet & {
   entitlementToken?: never;
   entitlementExpiresAt?: never;
   planCode?: never;
+  status?: never;
+  trialEndsAt?: never;
 };
 type CachedSubscription = SubscriptionSnapshot | VerificationMarker;
 
@@ -173,6 +175,18 @@ export function planAllowsCloudSync(): boolean {
   const scope = verificationScope();
   if (scope && 'tenantId' in snapshot && !scope.startsWith(`${snapshot.tenantId}:`)) return true;
   return snapshot.features.cloud_sync === true;
+}
+
+/** A plan that is running and paid for, also while its last payment is late. A trial is not. */
+export function hasPaidPlan(snapshot: CachedSubscription | null = getCachedSubscriptionSnapshot()): boolean {
+  return ['pro', 'business'].includes(String(snapshot?.planCode))
+    && ['active', 'past_due', 'unpaid'].includes(String(snapshot?.status));
+}
+
+/** A trial that still runs. */
+export function isOnTrial(snapshot: CachedSubscription | null = getCachedSubscriptionSnapshot()): boolean {
+  return snapshot?.status === 'trialing'
+    && !(snapshot.trialEndsAt && Date.parse(snapshot.trialEndsAt) <= Date.now());
 }
 
 /**

@@ -22,7 +22,7 @@ Environment Variables:
 
 Checks Covered:
   1. Website (${URL_CONVENTIONS.pricingPath}): Monthly/Yearly billing toggle & Pro/Business /register?plan=... CTAs
-  2. Admin Portal (${URL_CONVENTIONS.registerPath}?plan=pro&interval=month): Workspace registration & selected plan badge
+  2. Admin Portal (${URL_CONVENTIONS.registerPath}?plan=pro&interval=month): Sign-up form with the plan preselected
   3. Admin Portal (${URL_CONVENTIONS.loginPath}): Login form & link to /register
   4. Admin Portal (${URL_CONVENTIONS.billingPath}): Billing route render / unauthenticated redirect without page errors
 `);
@@ -83,8 +83,8 @@ async function checkAdminPortalRoutes(page, adminPortalUrl) {
   const registerUrl = `${adminPortalUrl}${URL_CONVENTIONS.registerPath}?plan=pro&interval=month`;
   console.log(`[smoke] Checking admin-portal register: ${registerUrl}`);
   await page.goto(registerUrl, { waitUntil: 'networkidle' });
-  await page.getByText('Create your WAPro workspace').waitFor();
-  await page.getByText(/Selected plan: Pro \(monthly\)/i).waitFor();
+  await page.getByRole('heading', { name: 'Create your WA Pro account' }).waitFor();
+  await page.getByRole('radio', { name: /^Pro/ }).and(page.locator(':checked')).waitFor();
   await assertNoDisallowedBranding(page, 'admin-portal /register');
 
   // 2. /login

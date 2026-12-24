@@ -23,6 +23,8 @@ var (
 	ErrGoogleEmailCodeRequired = errors.New("email code required to create an account with this google address")
 	ErrPasswordTooLong         = errors.New("password must be at most 72 bytes")
 	ErrEmailTooLong            = errors.New("email must be at most 191 characters")
+	ErrNameRequired            = errors.New("a name must not be blank")
+	ErrOwnerRequired           = errors.New("only the workspace owner can do this")
 	ErrNameTooLong             = errors.New("display and workspace names must be at most 255 characters")
 )
 

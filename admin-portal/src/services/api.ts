@@ -86,8 +86,6 @@ export interface SubscriptionSnapshot {
 export interface RegisterWorkspaceRequest {
   email: string;
   password: string;
-  displayName: string;
-  workspaceName: string;
   locale: string;
   // `register` code from POST /api/auth/email/send-code (contract §4.1 item 2).
   code: string;
@@ -104,7 +102,6 @@ export interface SendEmailCodeResponse {
 export interface GoogleSignInRequest {
   idToken: string;
   emailCode?: string;
-  workspaceName?: string;
   locale: string;
 }
 

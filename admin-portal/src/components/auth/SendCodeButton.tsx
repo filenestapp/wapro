@@ -7,7 +7,35 @@ import { authErrorCode, authErrorMessage, resendWaitLabel, retryAfterSeconds } f
 // Resend deadlines per address, shared by every button on the page (the server's cooldown is per
 // email across purposes).
 const deadlines = new Map<string, number>();
+// When the latest code sent from this page stops working, per purpose and address.
+const sentCodes = new Map<string, number>();
 const keyFor = (email: string) => email.trim().toLowerCase();
+const codeWorks = (email: string, purpose: EmailCodePurpose) =>
+  (sentCodes.get(`${purpose}:${keyFor(email)}`) ?? 0) > Date.now();
+
+// Emails a code and remembers how long it works and when the next one can be requested.
+const sendCode = async (email: string, purpose: EmailCodePurpose, locale: string) => {
+  try {
+    const res = await apiService.sendEmailCode({ email, purpose, locale: locale.startsWith('zh') ? 'zh' : 'en' });
+    deadlines.set(keyFor(email), Date.now() + Math.ceil(res.resendAfterSeconds) * 1000);
+    sentCodes.set(`${purpose}:${keyFor(email)}`, Date.now() + res.expiresInSeconds * 1000);
+  } catch (err) {
+    const wait = authErrorCode(err) === 'RESEND_COOLDOWN' ? retryAfterSeconds(err) : undefined;
+    if (wait) deadlines.set(keyFor(email), Date.now() + wait * 1000);
+    throw err;
+  }
+};
+
+// Makes sure that the address has a sign-up code. While the next code has to wait, a code sent
+// from this page still works, so going back and forth sends no second email.
+export const requestSignUpCode = async (email: string, locale: string) => {
+  if (codeWorks(email, 'register') && (deadlines.get(keyFor(email)) ?? 0) > Date.now()) return;
+  try {
+    await sendCode(email, 'register', locale);
+  } catch (err) {
+    if (authErrorCode(err) !== 'RESEND_COOLDOWN' || !codeWorks(email, 'register')) throw err;
+  }
+};
 
 interface SendCodeButtonProps {
   purpose: EmailCodePurpose;
@@ -24,7 +52,6 @@ const SendCodeButton: React.FC<SendCodeButtonProps> = ({ purpose, locale, email,
   const intl = useIntl();
   const [sending, setSending] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [sentTo, setSentTo] = useState<Set<string>>(() => new Set());
 
   const key = email ? keyFor(email) : '';
   // The address in the field now, read after an await.
@@ -56,18 +83,12 @@ const SendCodeButton: React.FC<SendCodeButtonProps> = ({ purpose, locale, email,
     setSending(true);
     onError?.(null);
     try {
-      const res = await apiService.sendEmailCode({ email: target, purpose, locale: locale.startsWith('zh') ? 'zh' : 'en' });
-      deadlines.set(targetKey, Date.now() + Math.ceil(res.resendAfterSeconds) * 1000);
+      await sendCode(target, purpose, locale);
       if (!mounted.current) return;
-      setSentTo((prev) => new Set(prev).add(targetKey));
       // Feedback is only for the address still in the field.
       if (currentKey.current !== targetKey) return;
       message.success(intl.formatMessage({ id: 'auth.code.sent', defaultMessage: 'If the address can receive it, a code is on its way. Check your inbox.' }));
     } catch (err) {
-      const wait = authErrorCode(err) === 'RESEND_COOLDOWN' ? retryAfterSeconds(err) : undefined;
-      if (wait) {
-        deadlines.set(targetKey, Date.now() + wait * 1000);
-      }
       // An answer about an address the user has since changed is not shown next to the new one.
       if (!mounted.current || currentKey.current !== targetKey) return;
       onError?.(authErrorMessage(intl, err, intl.formatMessage({ id: 'auth.code.sendFailed', defaultMessage: 'Could not send the code. Please try again.' })));
@@ -83,7 +104,7 @@ const SendCodeButton: React.FC<SendCodeButtonProps> = ({ purpose, locale, email,
     <Button size="large" onClick={send} loading={sending} disabled={remaining > 0} data-testid="send-code">
       {remaining > 0
         ? resendWaitLabel(intl, remaining)
-        : sentTo.has(key)
+        : codeWorks(key, purpose)
           ? intl.formatMessage({ id: 'auth.code.resend', defaultMessage: 'Resend code' })
           : intl.formatMessage({ id: 'auth.code.send', defaultMessage: 'Send code' })}
     </Button>

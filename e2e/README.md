@@ -36,6 +36,8 @@ node api-commercial-lifecycle.mjs --dry-run
 
 ### Live Server Run
 
+Start the server with `AUTH_EMAIL_CODE_REQUIRED=false`. The test creates an account and cannot read the emailed code.
+
 ```bash
 API_BASE_URL=http://localhost:8080 \
 STRIPE_WEBHOOK_SECRET=whsec_your_server_secret \

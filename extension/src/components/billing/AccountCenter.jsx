@@ -49,9 +49,98 @@ function accessReason(snapshot, effective, expired, offline) {
   return 'accountCenterLimited';
 }
 
+// A name that the workspace owner can change in place.
+function NameRow({ label, editLabel, value, field, session, rename }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef(null);
+  const edit = useRef(null);
+  const id = 'account-center-' + field;
+  const editing = draft !== null;
+  const wasEditing = useRef(false);
+  const failed = useRef(false);
+
+  useLayoutEffect(() => {
+    if (editing) {
+      input.current.focus();
+      input.current.select();
+    } else if (wasEditing.current) edit.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+
+  // The field is disabled while saving, which drops its focus.
+  useLayoutEffect(() => {
+    if (saving || !failed.current) return;
+    failed.current = false;
+    input.current?.focus();
+  }, [saving]);
+
+  const stop = () => { setDraft(null); setError(''); };
+  const save = async event => {
+    event.preventDefault();
+    if (saving) return;
+    const name = draft.trim();
+    if (!name) return setError('accountCenterNameRequired');
+    if (name === value) return stop();
+    setSaving(true);
+    setError('');
+    try {
+      const names = await authService.updateProfile({ [field]: name });
+      rename(names);
+      stop();
+    } catch (failure) {
+      failed.current = true;
+      setError({ NAME_TOO_LONG: 'authErrorNameTooLong', OWNER_REQUIRED: 'accountCenterOwnerOnly' }[failure?.code]
+        || 'accountCenterNameFailed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <Row label={label}>
+        <span dir="auto">{value || t('accountCenterUnavailable')}</span>
+        {session.role === 'owner' && (
+          <button type="button" ref={edit} aria-label={editLabel} onClick={() => setDraft(value || '')}
+            className="ml-2 text-xs font-semibold text-wa-green-dark underline dark:text-[#B9A8FF]">
+            {t('accountCenterEdit')}
+          </button>
+        )}
+      </Row>
+    );
+  }
+  return (
+    <div>
+      <dt className={muted}><label htmlFor={id}>{label}</label></dt>
+      <dd className="mt-1">
+        <form onSubmit={save} noValidate>
+          <input
+            id={id} ref={input} type="text" dir="auto" value={draft} maxLength={255} disabled={saving}
+            onChange={event => { setDraft(event.target.value); setError(''); }}
+            onKeyDown={event => {
+              // Escape leaves the field, not the whole panel.
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); stop(); }
+            }}
+            aria-invalid={error ? true : undefined} aria-describedby={error ? id + '-error' : undefined}
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 focus:border-[#5B3BEA] focus:outline-none focus:ring-2 focus:ring-[#5B3BEA]/20 dark:border-gray-600 dark:bg-gray-900"
+          />
+          {error && <p id={id + '-error'} role="alert" className="mt-1 text-xs text-[#B42318] dark:text-red-300">{t(error)}</p>}
+          <div className="mt-1 flex justify-end gap-1">
+            <button type="button" className={secondary} disabled={saving} onClick={stop}>{t('accountCenterCancel')}</button>
+            <button type="submit" className={secondary} disabled={saving}>{t('accountCenterSave')}</button>
+          </div>
+        </form>
+      </dd>
+    </div>
+  );
+}
+
 export default function AccountCenter({ account, onPlan }) {
   const { t, currentLanguage } = useTranslation();
-  const { session, close, offline, refresh } = account;
+  const { session, close, offline, refresh, rename } = account;
   const dialog = useRef(null);
   const refreshButton = useRef(null);
   const email = useEmail(account);
@@ -131,7 +220,13 @@ export default function AccountCenter({ account, onPlan }) {
             }}>{t(email?.missing ? 'accountEmailBindTitle' : 'accountEmailVerifyCta')}</button>}
           </div>
           <dl className="space-y-1 border-t border-wa-green/20 pt-2">
-            <Row label={t('accountCenterWorkspace')}>{session.workspace || unknown}</Row>
+            <NameRow label={t('accountCenterWorkspace')} editLabel={t('accountCenterEditWorkspace')} field="workspaceName"
+              value={session.workspace} session={session} rename={rename} />
+            {/* A seat's name is its WhatsApp alias, not an account name. */}
+            {session.role === 'owner' && (
+              <NameRow label={t('accountCenterName')} editLabel={t('accountCenterEditName')} field="displayName"
+                value={session.name} session={session} rename={rename} />
+            )}
             <Row label={t('accountCenterRole')}>{Object.hasOwn(roles, session.role) ? t(roles[session.role]) : session.role || unknown}</Row>
           </dl>
         </section>

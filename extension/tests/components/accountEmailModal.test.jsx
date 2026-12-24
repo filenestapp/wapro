@@ -55,15 +55,15 @@ describe('AccountEmailModal (contract §4.1 item 10)', () => {
     renderModal();
     fire('billing:open-account-email');
 
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: ' Boss@Example.com ' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: ' Boss@Example.com ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith('Boss@Example.com', 'en'));
     fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '654321' } });
 
     // Changing the address after the code was sent needs a new code.
-    fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'other@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'other@example.com' } });
     expect(screen.getByRole('button', { name: 'Add and verify email' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Work Email'), { target: { value: 'boss@example.com' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'boss@example.com' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add and verify email' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('boss@example.com', '654321'));
@@ -75,7 +75,7 @@ describe('AccountEmailModal (contract §4.1 item 10)', () => {
     vi.spyOn(authService, 'sendAttachEmailCode').mockRejectedValue(new APIError('server text', 403, 'ATTACH_REQUIRES_ADMIN', null, false));
     renderModal();
     fire('billing:open-account-email');
-    fireEvent.change(await screen.findByLabelText('Work Email'), { target: { value: 'boss@example.com' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'boss@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send code' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Ask your workspace admin');
   });

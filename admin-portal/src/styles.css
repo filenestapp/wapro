@@ -131,6 +131,80 @@ body {
   }
 }
 
+.auth-plan {
+  min-width: 0;
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.auth-page .auth-plan legend {
+  margin-bottom: 8px;
+  padding: 0;
+  border: 0;
+  color: var(--portal-text);
+  font-size: 14px;
+}
+
+.auth-plan__cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.auth-plan__card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--portal-border);
+  border-radius: var(--portal-radius-sm);
+  color: var(--portal-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.auth-plan__card strong {
+  color: var(--portal-text);
+  font-size: 14px;
+}
+
+.auth-plan__card input {
+  position: absolute;
+  opacity: 0;
+}
+
+.auth-plan__card:has(input:checked) {
+  border-color: var(--portal-primary);
+  box-shadow: inset 0 0 0 1px var(--portal-primary);
+}
+
+.auth-plan__card:has(input:focus-visible) {
+  outline: 2px solid var(--portal-primary);
+  outline-offset: 2px;
+}
+
+.auth-plan__interval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#register .ant-form-item-extra {
+  margin-bottom: 12px;
+}
+
+.auth-plan__hint {
+  margin-top: 8px;
+  color: var(--portal-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .auth-page__google {
   display: flex;
   justify-content: center;
