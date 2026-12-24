@@ -687,5 +687,15 @@
   "users.permissions": "此用户的单独权限（JSON）",
   "users.permissions.help": "通常留空，由插件角色决定能使用哪些功能。",
   "users.permissions.invalid": "请输入值为 true 或 false 的 JSON 对象，例如 {example}",
-  "users.seatLimit": "这个工作区的座席已用完。请停用一个 WhatsApp 用户，或在“套餐与账单”里增加座席。"
+  "users.seatLimit": "这个工作区的座席已用完。请停用一个 WhatsApp 用户，或在“套餐与账单”里增加座席。",
+  "error.forbidden": "你没有这个操作的权限。",
+  "error.notFound": "这条记录已不存在，请刷新页面。",
+  "error.conflict": "记录已被修改或已存在，请刷新后重试。",
+  "error.input": "有内容未填写或格式不正确，请检查后重试。",
+  "error.server": "服务器出现问题，请稍后再试。",
+  "error.roleInUse": "还有管理员在使用这个角色，请先给他们换一个角色。",
+  "error.timeout": "服务器响应超时，请重试。",
+  "campaigns.reason.guestLimit": "未登录时的群发数量已达上限。",
+  "campaigns.reason.csv": "从文件导入的收件人不在这台设备上，无法继续发送。",
+  "campaigns.reason.failureRate": "已自动暂停：前 {count} 条消息中有 {percent}% 发送失败。"
 }

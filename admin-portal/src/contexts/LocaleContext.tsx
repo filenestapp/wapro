@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useMemo, useState } from 'react';
 
 interface LocaleContextValue {
   locale: string;
@@ -23,7 +23,8 @@ const LocaleContext = createContext<LocaleContextValue | undefined>(undefined);
 export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [locale, setLocale] = useState(initialLocale);
 
-  useEffect(() => {
+  // Before the first requests of the pages, which send this language to the server.
+  useLayoutEffect(() => {
     document.documentElement.lang = locale;
     try {
       localStorage.setItem(LOCALE_KEY, locale);

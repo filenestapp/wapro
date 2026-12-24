@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import { useT } from '../../i18n/useT';
+import { useErrorText } from '../../i18n/errorText';
 
 export interface RecordQuery {
   page: number;
@@ -17,6 +18,7 @@ type LoadRecords<T> = (query: RecordQuery) => Promise<{ data?: T[]; pagination?:
  */
 export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey = '') => {
   const t = useT();
+  const errorText = useErrorText();
   const { message } = App.useApp();
   const [rows, setRows] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
@@ -62,12 +64,12 @@ export const useRecordList = <T extends object>(load: LoadRecords<T>, filterKey 
       setRows([]);
       setTotal(0);
       setFailed(true);
-      message.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      message.error(errorText(error, 'common.loadFailed'));
     } finally {
       if (current === latest.current) setLoading(false);
     }
     // filterKey stands for the values that load reads.
-  }, [filterKey, message, page, pageSize, search, t, tenantId]);
+  }, [errorText, filterKey, message, page, pageSize, search, tenantId]);
 
   useEffect(() => {
     reload();

@@ -14,6 +14,7 @@ import {
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -83,6 +84,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
   const { message } = App.useApp();
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
@@ -136,11 +138,11 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       setContacts([]);
       setTotal(0);
       setFailed(true);
-      message.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      message.error(errorText(error, 'common.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
-  }, [filterUserId, message, page, pageSize, search, t, tenantFilter]);
+  }, [errorText, filterUserId, message, page, pageSize, search, tenantFilter]);
 
   useEffect(() => {
     loadContacts();
@@ -198,7 +200,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       setEditing(null);
       reloadContacts.current();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -210,7 +212,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       message.success(t('common.deleted'));
       reloadContacts.current();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 
@@ -310,7 +312,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
         {nameOf(contact).slice(0, 1).toUpperCase()}
       </Avatar>
       <span className="portal-record__text">
-        <button type="button" className="portal-record__title" onClick={() => setViewing(contact)}>{nameOf(contact)}</button>
+        <button type="button" className="portal-record__title portal-clamp" title={nameOf(contact)} onClick={() => setViewing(contact)}>{nameOf(contact)}</button>
         <span className="portal-record__meta">{contact.phoneNumber || contact.externalId}</span>
       </span>
     </div>

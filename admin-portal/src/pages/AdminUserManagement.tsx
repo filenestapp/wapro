@@ -6,6 +6,7 @@ import apiService from '../services/api';
 import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -54,6 +55,7 @@ const nameOf = (admin: AdminUser) => admin.displayName || admin.username;
 const AdminUserManagement: React.FC = () => {
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
   const t = useT();
+  const errorText = useErrorText();
   const format = useFormat();
   const { message } = App.useApp();
   const list = useRecordList<AdminUser>(({ page, pageSize }) => apiService.getAdminUsers(page, pageSize));
@@ -139,7 +141,7 @@ const AdminUserManagement: React.FC = () => {
       setEditing(null);
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -151,7 +153,7 @@ const AdminUserManagement: React.FC = () => {
       message.success(t('common.deleted'));
       list.reload();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 

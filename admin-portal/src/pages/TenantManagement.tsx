@@ -6,6 +6,7 @@ import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { defaultExtensionOperations, defaultExtensionPages } from '../config/extensionPermissionCatalog';
 import { localeName, localeOptions } from '../config/locales';
 import { useFormat, useT } from '../i18n/useT';
+import { useErrorText, useServerText } from '../i18n/errorText';
 import { loadRoleForm, mergeRoleChanges, type RoleSnapshot, type RoleValues } from './tenantRoleConfig';
 import apiService from '../services/api';
 import { loadAll } from '../services/loadAll';
@@ -138,6 +139,8 @@ const SwitchFields: React.FC<{ title: string; names: readonly string[] }> = ({ t
 const TenantManagement: React.FC = () => {
   const { message } = App.useApp();
   const t = useT();
+  const errorText = useErrorText();
+  const serverText = useServerText();
   const format = useFormat();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
@@ -183,7 +186,7 @@ const TenantManagement: React.FC = () => {
     try {
       setAdminUsers(await loadAll<AdminUser>((page, pageSize) => apiService.getAdminUsers(page, pageSize)));
     } catch (error: any) {
-      message.error(error.message || t('admins.loadFailed'));
+      message.error(errorText(error, 'admins.loadFailed'));
     }
   };
 
@@ -210,7 +213,7 @@ const TenantManagement: React.FC = () => {
       setTenants([]);
       setPagination(prev => ({ ...prev, total: 0 }));
       setFailed(true);
-      message.error(error.message || t('tenants.loadFailed'));
+      message.error(errorText(error, 'tenants.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -228,7 +231,7 @@ const TenantManagement: React.FC = () => {
     try {
       await send();
     } catch (error: any) {
-      message.error(error.message || t('common.saveFailed'));
+      message.error(errorText(error, 'common.saveFailed'));
     } finally {
       saving.current = false;
       setSubmitting(false);
@@ -264,7 +267,7 @@ const TenantManagement: React.FC = () => {
       message.success(t('common.deleted'));
       reloadTenants.current();
     } catch (error: any) {
-      message.error(error.message || t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 
@@ -311,7 +314,7 @@ const TenantManagement: React.FC = () => {
       const response = await apiService.getWhatsAppRoles(tenantId);
       if (activeTenant.current === tenantId) setRoles(response.roles || []);
     } catch (error: any) {
-      message.error(error.message || t('roles.loadFailed'));
+      message.error(errorText(error, 'roles.loadFailed'));
     } finally {
       if (activeTenant.current === tenantId) setRolesLoading(false);
     }
@@ -347,7 +350,7 @@ const TenantManagement: React.FC = () => {
       message.success(t('common.deleted'));
       loadRoles(selectedTenant.id);
     } catch (error: any) {
-      message.error(error.message || t('common.deleteFailed'));
+      message.error(errorText(error, 'common.deleteFailed'));
     }
   };
 
@@ -476,7 +479,7 @@ const TenantManagement: React.FC = () => {
           <span className="portal-record__title">
             {role.name} {role.isDefault && <StatusBadge label={t('roles.default')} tone="info" />}
           </span>
-          {role.description && <span className="portal-record__meta">{role.description}</span>}
+          {role.description && <span className="portal-record__meta">{serverText(role.description)}</span>}
         </span>
       ),
     },
@@ -718,8 +721,8 @@ const TenantManagement: React.FC = () => {
                             <Col span={12} key={action.id}>
                               <Checkbox value={action.id}>
                                 <span className="portal-record__text">
-                                  <span>{action.name} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
-                                  {action.description && <span className="portal-record__meta">{action.description}</span>}
+                                  <span>{serverText(action.name)} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
+                                  {action.description && <span className="portal-record__meta">{serverText(action.description)}</span>}
                                 </span>
                               </Checkbox>
                             </Col>

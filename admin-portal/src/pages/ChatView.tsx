@@ -19,6 +19,7 @@ import { useIntl } from 'react-intl';
 import apiService from '../services/api';
 import EmptyState from '../components/portal/EmptyState';
 import { useT } from '../i18n/useT';
+import { useErrorText } from '../i18n/errorText';
 import {
   type MessageBodyKind,
   getImageSourceFromBody,
@@ -80,6 +81,7 @@ const mediaUrlOf = (body: string) => (
 
 const ChatView: React.FC = () => {
   const t = useT();
+  const errorText = useErrorText();
   const intl = useIntl();
   const { message: toast } = App.useApp();
   const navigate = useNavigate();
@@ -130,7 +132,7 @@ const ChatView: React.FC = () => {
     } catch (error) {
       if (current !== run.current) return;
       setFailed(true);
-      toast.error(error instanceof Error ? error.message : t('common.loadFailed'));
+      toast.error(errorText(error, 'common.loadFailed'));
     } finally {
       if (current === run.current) {
         busy.current = false;
@@ -138,7 +140,7 @@ const ChatView: React.FC = () => {
         setLoadingOlder(false);
       }
     }
-  }, [externalId, known, t, toast, userId]);
+  }, [errorText, externalId, known, toast, userId]);
 
   useEffect(() => {
     run.current += 1;

@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { Progress, Select } from 'antd';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useServerText } from '../i18n/errorText';
 import { useFormat, useT } from '../i18n/useT';
 import RecordList, { type SyncedRecord } from '../components/portal/RecordList';
 import StatusBadge from '../components/portal/StatusBadge';
 import { useRecordList } from '../components/portal/useRecordList';
+import { campaignReason } from './campaignReason';
 
 interface Campaign extends SyncedRecord {
   id: number;
@@ -38,6 +40,7 @@ const nameOf = (record: Campaign) => record.name || record.campaignId;
 
 const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
   const t = useT();
+  const serverText = useServerText();
   const format = useFormat();
   const { hasPermission } = useAuth();
   const [status, setStatus] = useState<string | null>(null);
@@ -48,6 +51,10 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
     `${status ?? ''}|${filterUserId ?? ''}`,
   );
 
+  const failureText = (reason: string) => {
+    const known = campaignReason(reason);
+    return known ? t(known.id, known.values) : serverText(reason);
+  };
   const statusLabel = (value: string) => (value in STATUS_TONES ? t(`campaigns.status.${value}`) : value || '-');
 
   const renderProgress = (record: Campaign) => {
@@ -101,7 +108,7 @@ const CampaignManagement: React.FC<{ filterUserId?: string | null }> = ({ filter
       details={(record) => [
         { key: 'progress', label: t('campaigns.sending'), children: renderProgress(record) },
         ...(record.failureReason
-          ? [{ key: 'reason', label: t('campaigns.failureReason'), children: record.failureReason }]
+          ? [{ key: 'reason', label: t('campaigns.failureReason'), children: failureText(record.failureReason) }]
           : []),
         { key: 'content', label: t('common.content'), children: <span className="portal-pre">{record.messageContent || '-'}</span> },
         { key: 'scheduled', label: t('campaigns.scheduledAt'), children: format.dateTime(record.scheduledAt) },
