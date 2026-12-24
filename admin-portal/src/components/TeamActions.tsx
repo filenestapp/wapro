@@ -1,12 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Table, Tag, Typography } from 'antd';
-import { useIntl } from 'react-intl';
+import { useT } from '../i18n/useT';
 import apiService, { ApiError, type TeamAction } from '../services/api';
-
-interface TeamActionsProps {
-  /** 0 stands for the global settings, which have no team actions. */
-  tenantId: number;
-}
 
 const failureText = (error: unknown): string => {
   const code = error instanceof ApiError ? error.code : '';
@@ -15,63 +10,75 @@ const failureText = (error: unknown): string => {
   return 'teamActions.failed';
 };
 
-/** The team actions that shared Flows and plugins of a workspace can name. */
-const TeamActions: React.FC<TeamActionsProps> = ({ tenantId }) => {
-  const intl = useIntl();
-  const text = (id: string) => intl.formatMessage({ id });
-  const [actions, setActions] = useState<TeamAction[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState('');
+export interface TeamActionList {
+  actions: TeamAction[];
+  loading: boolean;
+  /** The ID of the text that says why there are no actions. */
+  failure: string;
+  retry: () => void;
+}
+
+/** The team actions of a workspace. The settings of all workspaces (0) have none. */
+export const useTeamActions = (tenantId: number | undefined): TeamActionList => {
+  const [state, setState] = useState<Omit<TeamActionList, 'retry'>>({ actions: [], loading: false, failure: '' });
   const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(previous => previous + 1), []);
 
   useEffect(() => {
     let current = true;
-    setActions([]);
-    setFailure('');
-    setLoading(tenantId !== 0);
-    if (tenantId !== 0) {
+    setState({ actions: [], loading: Boolean(tenantId), failure: '' });
+    if (tenantId) {
       apiService.getTeamActions(tenantId)
-        .then(list => { if (current) setActions(list); })
-        .catch(error => { if (current) setFailure(failureText(error)); })
-        .finally(() => { if (current) setLoading(false); });
+        .then(actions => { if (current) setState({ actions, loading: false, failure: '' }); })
+        .catch(error => { if (current) setState({ actions: [], loading: false, failure: failureText(error) }); });
     }
     return () => { current = false; };
   }, [tenantId, attempt]);
 
-  if (tenantId === 0) return <Alert type="info" showIcon message={text('teamActions.global')} />;
-  if (failure) {
+  return { ...state, retry };
+};
+
+/** Says why shared flows and plugins cannot use team actions now. Empty when they can. */
+export const TeamActionsNotice: React.FC<{ tenantId: number; list: TeamActionList }> = ({ tenantId, list }) => {
+  const t = useT();
+  if (tenantId === 0) return <Alert type="info" showIcon message={t('teamActions.global')} />;
+  if (list.failure) {
     return (
       <Alert
         type="warning"
         showIcon
-        message={text(failure)}
-        action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>{text('teamActions.retry')}</Button>}
+        message={t(list.failure)}
+        action={<Button size="small" onClick={list.retry}>{t('common.retry')}</Button>}
       />
     );
   }
+  if (!list.loading && list.actions.length === 0) return <Alert type="info" showIcon message={t('teamActions.empty')} />;
+  return null;
+};
 
+/** The IDs of the team actions, for editing flows and plugins as JSON. */
+const TeamActions: React.FC<{ list: TeamActionList }> = ({ list }) => {
+  const t = useT();
   return (
     <div>
-      <Typography.Paragraph type="secondary">{text('teamActions.help')}</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t('teamActions.help')}</Typography.Paragraph>
       <Table<TeamAction>
         size="small"
         rowKey="id"
-        loading={loading}
-        dataSource={actions}
-        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        loading={list.loading}
+        dataSource={list.actions}
+        pagination={{ pageSize: 5, hideOnSinglePage: true }}
         scroll={{ x: 'max-content' }}
-        locale={{ emptyText: text('teamActions.empty') }}
         columns={[
-          { title: text('teamActions.name'), dataIndex: 'name' },
-          { title: text('teamActions.connection'), dataIndex: 'connectionName' },
+          { title: t('teamActions.name'), dataIndex: 'name' },
+          { title: t('teamActions.connection'), dataIndex: 'connectionName' },
           {
-            title: text('teamActions.kind'),
+            title: t('teamActions.kind'),
             dataIndex: 'kind',
-            render: (kind: TeamAction['kind']) => <Tag>{text(`teamActions.kind.${kind}`)}</Tag>,
+            render: (kind: TeamAction['kind']) => <Tag>{t(`teamActions.kind.${kind}`)}</Tag>,
           },
-          { title: text('teamActions.inputs'), dataIndex: 'inputs', render: (inputs: string[]) => inputs.join(', ') || '-' },
           {
-            title: text('teamActions.id'),
+            title: t('teamActions.id'),
             dataIndex: 'id',
             render: (id: string) => <Typography.Text code copyable={{ text: id }}>{id}</Typography.Text>,
           },
