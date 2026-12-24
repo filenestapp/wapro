@@ -328,6 +328,7 @@
       "values": {
         "trial14": "14-day free trial",
         "businessSeats": "3 included, extra seat {monthly}/mo or {yearly}/yr",
+        "credits": "{credits, number} / mo",
         "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
         "businessStorage": "10 GB, {storage} more per extra seat",
         "freeBulk": "20 recipients, 3 sends a day"

@@ -72,6 +72,61 @@ func TestQuantityIsTheTotalNumberOfSeats(t *testing.T) {
 	}
 }
 
+func TestUsedAICreditsCountAgainstTheNewNumberOfSeats(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct{ before, used, after, left int }{
+		{4, 10001, 3, 0},
+		{3, 9500, 5, 4500},
+	} {
+		s, _ := seatBilling(t, &fakeStripeClient{})
+		seats := func(quantity int) {
+			if err := s.applyStripeSubscriptionObject(ctx, 7, remoteSeats("price_business", quantity), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seats(test.before)
+		if _, _, err := s.ConsumeAICredits(ctx, 7, 1, "ai.translator", test.used); err != nil {
+			t.Fatalf("%d credits with %d seats: %v", test.used, test.before, err)
+		}
+		seats(test.after)
+		snapshot, err := s.GetSubscriptionSnapshot(ctx, 7)
+		if err != nil || snapshot.AICreditsRemaining != test.left {
+			t.Fatalf("%d to %d seats: %d credits left, want %d (%v)", test.before, test.after, snapshot.AICreditsRemaining, test.left, err)
+		}
+		if test.left > 0 {
+			if _, _, err := s.ConsumeAICredits(ctx, 7, 1, "ai.translator", test.left); err != nil {
+				t.Errorf("the credits that are left: %v", err)
+			}
+		}
+		if _, _, err := s.ConsumeAICredits(ctx, 7, 1, "ai.translator", 1); !errors.Is(err, ErrAIQuotaExceeded) {
+			t.Errorf("%d to %d seats, one credit too many: %v", test.before, test.after, err)
+		}
+	}
+}
+
+func TestExtraSeatsRaiseTheUploadLimit(t *testing.T) {
+	ctx := context.Background()
+	s, _ := seatBilling(t, &fakeStripeClient{})
+	if err := s.applyStripeSubscriptionObject(ctx, 7, remoteSeats("price_business", 4), false); err != nil {
+		t.Fatal(err)
+	}
+	if limit, err := NewStorageLimit(s)(ctx, 7); err != nil || limit != 12<<30 {
+		t.Errorf("4 seats: %d bytes %v", limit, err)
+	}
+}
+
+func TestSeatsOfAPlanThatOnlyTheMetadataNames(t *testing.T) {
+	s, repo := seatBilling(t, &fakeStripeClient{})
+	remote := remoteSeats("price_unknown", 9)
+	remote.Metadata = map[string]string{"plan_code": "business"}
+	if err := s.applyStripeSubscriptionObject(context.Background(), 7, remote, false); err != nil {
+		t.Fatal(err)
+	}
+	if sub := repo.subsByTenant[7]; sub.PlanCode != "business" || sub.SeatLimit != 9 || sub.AICreditsLimit != 22000 || sub.StorageLimitMB != 22528 {
+		t.Errorf("%s with %d seats, %d credits and %d MB", sub.PlanCode, sub.SeatLimit, sub.AICreditsLimit, sub.StorageLimitMB)
+	}
+}
+
 func TestChangingTheSeatsOfABusinessPlan(t *testing.T) {
 	ctx := context.Background()
 	stripe := &fakeStripeClient{portalURL: "https://confirm.example.test", remoteSub: remoteSeats("price_business", 4)}

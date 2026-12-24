@@ -195,8 +195,8 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     },
     {
       label: tComp('rows.aiCredits'),
-      free: {kind: 'text', text: '50 / mo'},
-      pro: {kind: 'text', text: '2,000 / mo'},
+      free: {kind: 'text', text: tComp('values.credits', {credits: 50})},
+      pro: {kind: 'text', text: tComp('values.credits', {credits: 2000})},
       business: {kind: 'text', text: tComp('values.businessCredits', EXTRA_SEAT_AMOUNTS)},
     },
     {

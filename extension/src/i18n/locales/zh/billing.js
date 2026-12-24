@@ -220,7 +220,7 @@ export default {
   upgradeMoreSeats: "增加一个座席",
   upgradeBase: "基本费用，含 {seats} 个座席",
   upgradeExtra: "加 {count} 个座席，每个 {price}",
-  upgradeExtraAmounts: "每个加购的座席为整个工作空间每月增加 2,000 AI 额度和 2 GB 存储。",
+  upgradeExtraAmounts: "每个加购的座席为整个工作空间每月增加 {credits} AI 额度和 {storage} 存储。",
   upgradeToday: "今天付款",
   upgradeThenMonth: "之后每月",
   upgradeThenYear: "之后每年",

@@ -328,6 +328,7 @@
       "values": {
         "trial14": "14 天免费试用",
         "businessSeats": "含 3 个，加购每个每月 {monthly} 或每年 {yearly}",
+        "credits": "每月 {credits, number}",
         "businessCredits": "每月 10,000，每个加购席位多 {credits, number}",
         "businessStorage": "10 GB，每个加购席位多 {storage}",
         "freeBulk": "每次 20 人，每天 3 次"
