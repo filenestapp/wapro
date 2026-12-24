@@ -33,19 +33,36 @@ check 'unknown top-level path' "$ALL" new-module/index.ts
 check 'unknown workflow' "$ALL" .github/workflows/new.yml
 check 'CI workflow' "$ALL" .github/workflows/ci.yml
 check 'selection script' "$ALL" scripts/ci-affected.sh
-check 'server' 'server' server/internal/api/router.go
-check 'plan definitions' 'server extension' server/internal/services/billing_service.go
+check 'server code' 'server admin-portal' server/internal/api/router.go
+check 'server tests' 'server' server/internal/api/nginx_routes_test.go
+check 'server outside internal' 'server' server/go.mod server/migrations/a.sql server/cmd/migrate/main.go
+check 'plan definitions' 'server extension admin-portal' server/internal/services/billing_service.go
 check 'deployment templates' 'server' deployment/templates/nginx-admin-portal.conf
 check 'extension' 'extension desktop' extension/src/App.tsx
+check 'campaign sending' 'extension desktop admin-portal' extension/src/services/sendCampaignMessage.ts
+check 'flow editor' 'extension desktop admin-portal' extension/src/pages/Workflows/components/FlowEditor.jsx
 check 'desktop' 'desktop' desktop/src/main.cjs
 check 'desktop build workflow' 'desktop' .github/workflows/desktop-build.yml
 check 'admin portal' 'admin-portal' admin-portal/src/main.tsx
+check 'permission list' 'server admin-portal' admin-portal/src/config/extensionPermissionCatalog.ts
 check 'website' 'website' website/package.json
 check 'customer app' 'wapro-app' wapro-app/package.json
 check 'e2e' 'e2e' e2e/contract.test.mjs
 check 'docs and governance' '' docs/TASK_HANDOFF.md AGENTS.md CLAUDE.md README.md .github/PULL_REQUEST_TEMPLATE.md scripts/dispatch-agent.sh
 check 'several modules' 'server admin-portal wapro-app' server/a.go admin-portal/b.ts wapro-app/c.ts docs/d.md
 check 'path with spaces' 'website' 'website/public/a file.png'
+
+# Admin portal tests read files of other modules. A change to such a file must run those tests.
+while IFS= read -r path; do
+  # A folder stands for the Go files in it.
+  [[ "$path" != */ ]] || path+='any.go'
+  if printf '%s\n' "$path" | bash scripts/ci-affected.sh | grep -q '^frontend=.*"admin-portal"'; then
+    echo "ok: an admin portal test reads $path"
+  else
+    echo "FAIL: an admin portal test reads $path, but a change to it does not run the admin-portal job"
+    failures=$((failures + 1))
+  fi
+done < <(grep -ohE "\.\./\.\./(server|extension)/[^'\"\`]*" admin-portal/tests/*.test.mjs | sed 's|^\.\./\.\./||' | sort -u)
 
 # Paths without a rule run every job. That is safe but slow, so name them without failing.
 while IFS= read -r path; do

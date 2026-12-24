@@ -19,14 +19,22 @@ else
     seen=true
     case "$path" in
       .github/workflows/ci.yml | scripts/ci-affected*) select_all ;;
-      # An extension test reads the plan definitions in this file.
-      server/internal/services/billing_service.go) server=true extension=true ;;
+      # An extension test also reads the plan definitions in this file.
+      server/internal/services/billing_service.go) server=true extension=true admin=true ;;
+      server/internal/*_test.go) server=true ;;
+      # Admin portal tests read the routes and the error texts in the server code.
+      server/internal/*.go) server=true admin=true ;;
       # A server test reads the nginx templates.
       server/* | deployment/*) server=true ;;
+      # Admin portal tests read these two files.
+      extension/src/services/sendCampaignMessage.ts | extension/src/pages/Workflows/components/FlowEditor.jsx)
+        extension=true desktop=true admin=true ;;
       # The desktop app bundles the extension, and a desktop test reads its content script.
       extension/*) extension=true desktop=true ;;
       # A desktop test reads the desktop build workflow.
       desktop/* | .github/workflows/desktop-*.yml) desktop=true ;;
+      # A server test reads the permission list in this file.
+      admin-portal/src/config/extensionPermissionCatalog.ts) admin=true server=true ;;
       admin-portal/*) admin=true ;;
       website/*) website=true ;;
       wapro-app/*) app=true ;;
