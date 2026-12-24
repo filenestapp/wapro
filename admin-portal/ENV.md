@@ -212,6 +212,6 @@ rsync dist/ remote-server:/var/www/...
 
 Sign-in, registration codes and password reset call the server's public `/api/auth/*` endpoints as well as `/admin/*`.
 
-- `npm run dev` proxies both `/admin` and `/api/` to `http://localhost:8080` (see `vite.config.ts`).
+- `npm run dev` proxies both `/admin` and `/api/` to `VITE_API_URL` (see `vite.config.ts`), or to `http://localhost:8080`, the default port of `server/`, when it is not set. For a server on another port, set it in `.env.development.local`, for example `VITE_API_URL=http://localhost:8088`, and restart `npm run dev`.
 - The container serves only the SPA. Set `VITE_API_URL` on the container to the API origin (for example `https://api.wapro.ai`), or put a reverse proxy in front that forwards `/admin` and `/api/` to the server. An empty `VITE_API_URL` means "same origin" and only works behind such a proxy.
 - The API URL is read from `runtime-config.js` first. The shipped `public/runtime-config.js` sets it to empty, which overrides a build-time `VITE_API_URL`. A static deployment without the container's start script must therefore either edit `runtime-config.js` to the API origin or serve the SPA behind a proxy for `/admin` and `/api/`.
