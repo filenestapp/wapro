@@ -6,6 +6,9 @@ LOG_FILE=$(BUILD_DIR)/$(BINARY_NAME).log
 VERSION=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 LDFLAGS=-ldflags "-X main.Version=$(VERSION) -s -w"
 
+# run, restart and dev read this file, when it exists, before .env. Its values win over those in .env.
+LOCAL_ENV_FILE=.env.local
+
 .PHONY: run dev build build-linux build-linux-arm64 build-all clean stop restart status log sync-permissions sql-migrate deploy deploy-prod deploy-staging deploy-dev deploy-helper
 
 # Run the built binary in background
@@ -15,7 +18,7 @@ run: build
 		exit 1; \
 	fi
 	@echo "Starting server in background..."
-	@nohup $(BUILD_DIR)/$(BINARY_NAME) > $(LOG_FILE) 2>&1 & echo $$! > $(PID_FILE)
+	@LOCAL_ENV_FILE=$(LOCAL_ENV_FILE) nohup $(BUILD_DIR)/$(BINARY_NAME) > $(LOG_FILE) 2>&1 & echo $$! > $(PID_FILE)
 	@sleep 0.5
 	@if kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
 		echo "Server started (PID $$(cat $(PID_FILE)), log: $(LOG_FILE))"; \
@@ -28,7 +31,7 @@ run: build
 # Run with go run (foreground, for development)
 dev:
 	@echo "Starting server in dev mode..."
-	@go run main.go
+	@LOCAL_ENV_FILE=$(LOCAL_ENV_FILE) go run main.go
 
 # Build the application for the current OS
 build:
@@ -69,16 +72,20 @@ clean: stop
 	@rm -rf $(BUILD_DIR)
 	@echo "Clean complete"
 
-# Stop the application
+# Stop the server that this directory started. Its normal shutdown takes up to 30 seconds (main.go)
 stop:
 	@if [ -f $(PID_FILE) ]; then \
 		PID=$$(cat $(PID_FILE)) && \
 		if kill -0 $$PID 2>/dev/null; then \
 			echo "Stopping server (PID $$PID)..."; \
 			kill $$PID; \
-			sleep 0.5; \
+			tries=0; \
+			while kill -0 $$PID 2>/dev/null && [ $$tries -lt 175 ]; do \
+				sleep 0.2; \
+				tries=$$((tries + 1)); \
+			done; \
 			if kill -0 $$PID 2>/dev/null; then \
-				echo "Force killing..."; \
+				echo "Still running after 35 seconds. Force killing..."; \
 				kill -9 $$PID 2>/dev/null; \
 			fi; \
 			echo "Server stopped."; \
@@ -87,11 +94,11 @@ stop:
 		fi; \
 		rm -f $(PID_FILE); \
 	else \
-		pkill -f "$(BINARY_NAME)" 2>/dev/null && echo "Stopped orphan server." || echo "Server not running."; \
+		echo "No server started from this directory (no $(PID_FILE))."; \
 	fi
 
-# Restart: stop (best effort) then run
-restart: stop run
+# Restart: build first, so that a failed build leaves the running server alone
+restart: build stop run
 
 # Show server status
 status:

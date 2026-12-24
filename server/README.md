@@ -26,6 +26,7 @@ This folder hosts the Gin-based backend service that replaces the local IndexedD
 
    Continue only if it names the same database and prints `Created the platform administrator` or, on a repeated run, `A platform administrator already exists`.
 5. Run `unset DATABASE_DSN` and `go run .`. A value left in the shell would replace the one in `.env`.
+   `make dev`, `make run` and `make restart` also read `.env.local`, when it exists. Its values win over those in `.env`. Other commands, such as `go run .`, do not read it.
 6. Issue requests with the tenant header, e.g. `curl -H "X-Tenant-ID: demo" http://localhost:8080/api/contacts`.
 
 ## Environment Variables
