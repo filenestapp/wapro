@@ -9,10 +9,10 @@ import { authService } from '../authService';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { todoSyncManager } from '../sync/todoSyncManager';
-import { currentAccount, currentUser } from '../currentAccount';
+import { currentAccount, currentUser, userOfAccount } from '../currentAccount';
 import { getCurrentDatabase } from '../../utils/database';
 import { deletionStarts } from '../sync/deletedHere';
-import { noteDeletion } from '../sync/todoSyncState';
+import { noteDeletion, ownerOf } from '../sync/todoSyncState';
 import type { DbContact, WAContact } from '../../types/whatsapp';
 
 /**
@@ -419,10 +419,16 @@ export class HybridDataProvider implements DataProvider {
     delete: async (id: string) => {
       const ended = noteDeletion(id);
       // The account can change during the check.
-      const user = currentUser();
+      const signedIn = currentUser();
       const database = getCurrentDatabase();
       try {
-        if (!(await this.mayWrite('delete', 'todo', id))) {
+        const mayWrite = await this.mayWrite('delete', 'todo', id);
+        const owner = ownerOf(await database.todos.get(id));
+        const user = owner ? userOfAccount(owner) : signedIn;
+        // Signed out, without Cloud Sync, or a to-do of another user on this number.
+        const later = !mayWrite || user !== signedIn;
+        if (later && !owner) {
+          // The cloud never had it.
           await localDataProvider.todos.delete(id);
           return;
         }
@@ -434,7 +440,7 @@ export class HybridDataProvider implements DataProvider {
           { id, user }
         );
         await localDataProvider.todos.delete(id);
-        if (!this.syncEnabled || !this.isOnline) return;
+        if (later || !this.syncEnabled || !this.isOnline) return;
         try {
           await operation();
         } catch (error) {

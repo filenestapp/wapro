@@ -221,6 +221,8 @@ export interface DbTodo {
   syncedTime?: number;
   syncedVersion?: number;
   syncedBy?: string;
+  // Local only: the account that the to-do was last sent for. The cloud can have it, also when its answer was lost.
+  sentBy?: string;
 }
 
 export interface DbKnowledgeEntry {

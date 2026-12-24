@@ -7,7 +7,7 @@ import { isCloudSyncRefusal } from '../billingService';
 import { currentAccount, currentUser } from '../currentAccount';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { plannedHere, plannedInCloud } from '../todoDevice';
-import { inOrder, isUnsynced, nextStep, noteDeletion, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
+import { inOrder, isNoted, isUnsynced, nextStep, noteDeletion, noteSending, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
 import type { WAProDatabase } from '../../utils/database/schema';
 import type { ModuleSyncResult } from '../appStartupManager';
 
@@ -315,7 +315,11 @@ class TodoSyncManager {
 
     return inOrder(wanted, async () => {
       // As they are now: a request before this one can have changed or synced them.
-      const rows = await read(wanted);
+      let rows = await read(wanted);
+      if (rows.some(todo => !isNoted(todo, context.account))) {
+        await noteSending(context.database, rows, context.account);
+        rows = await read(wanted);
+      }
       if (rows.length === 0) return false;
       const body: SyncPushPayload = { todos: rows.map(todo => this.toItem(todo)) };
       const asked = nextStep();

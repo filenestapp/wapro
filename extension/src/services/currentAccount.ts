@@ -13,6 +13,9 @@ export const isAccount = (account?: string): account is string => !!account && !
 /** To-dos in the cloud stay with the user, also in another workspace. */
 export const currentUser = (): string => String(authService.getState().userId ?? 0);
 
+/** The user of an account, see currentAccount. */
+export const userOfAccount = (account: string): string => account.slice(account.indexOf(':') + 1);
+
 /** Tells later whether the workspace, the user and the WhatsApp account are still the same. */
 export function watchAccount(): () => boolean {
   const account = currentAccount();
