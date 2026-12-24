@@ -1,6 +1,8 @@
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createDevelopmentManifest } from './development-manifest.mjs';
+import { loadBuildEnv, resolveEndpoints } from './endpoint-config.mjs';
 import { resolveWaJsSource, syncFallbackWaJsBundle } from './wa-js-source.mjs';
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
@@ -12,8 +14,13 @@ const developmentManifestPath = resolve(distributionDirectory, 'manifest.json');
 
 const source = resolveWaJsSource();
 const fallbackUpdated = syncFallbackWaJsBundle(source);
-rmSync(developmentManifestPath, { force: true });
-copyFileSync(resolve(extensionDirectory, 'manifest.json'), developmentManifestPath);
+const readManifest = (name) => JSON.parse(readFileSync(resolve(extensionDirectory, name), 'utf8'));
+const developmentManifest = createDevelopmentManifest(
+  readManifest('manifest.json'),
+  readManifest('manifest.desktop.json'),
+  resolveEndpoints(loadBuildEnv('development', extensionDirectory), true)
+);
+writeFileSync(developmentManifestPath, `${JSON.stringify(developmentManifest, null, 2)}\n`, 'utf8');
 
 mkdirSync(developmentWaJsDirectory, { recursive: true });
 copyFileSync(source.bundlePath, developmentBundlePath);
