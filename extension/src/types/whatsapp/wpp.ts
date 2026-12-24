@@ -35,6 +35,8 @@ export interface uploadMetadata {
   chatId: string;
   caption?: string;
   filehash?: string;
+  /** The media session that asked for the file. The panel refuses the upload in any other one. */
+  session?: string;
 }
 
 export interface SendMessageOptions {

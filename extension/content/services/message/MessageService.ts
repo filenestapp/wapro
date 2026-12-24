@@ -693,7 +693,7 @@ export class MessageService extends Singleton<MessageService> {
    * Parse WhatsApp message and upload media if present
    * @see https://wppconnect.io/wa-js/classes/whatsapp.MsgModel.html
    */
-  public async parseMessage(message: ChatMessage, parseQuoteMsg: boolean = true, download: boolean = true): Promise<ChatMessage> {
+  public async parseMessage(message: ChatMessage, parseQuoteMsg: boolean = true, download: boolean = true, session?: string): Promise<ChatMessage> {
     if (parseQuoteMsg && message.quotedMsg && message.quotedMsg.mediaKey) {
       message.quotedMsg = await this.parseMessage(message.quotedMsg, parseQuoteMsg, download);
     }
@@ -706,7 +706,8 @@ export class MessageService extends Singleton<MessageService> {
         const mediaResult = await MediaCacheService.getInstance().setWAProService(this.WAPro!).downloadMedia(message, {
           blob: true,
           imageCompress: false,
-          caption: false
+          caption: false,
+          session
         });
         const mediaBody = mediaResult.url;
 
