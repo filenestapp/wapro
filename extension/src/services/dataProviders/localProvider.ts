@@ -510,6 +510,7 @@ class LocalTimeBasedRepliesProvider implements TimeBasedRepliesDataProvider {
       ...(payload.message !== undefined ? { message: payload.message } : {}),
       ...(payload.daysOfWeek !== undefined ? { daysOfWeek: payload.daysOfWeek } : {}),
       ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+      ...(payload.version !== undefined ? { version: payload.version } : {}),
     };
 
     await dbUtils.updateTimeBasedReply(id, updates);

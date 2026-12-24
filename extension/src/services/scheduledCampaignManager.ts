@@ -2,6 +2,7 @@ import { DbCampaign } from "../types/whatsapp";
 import { debugLogger } from '../utils/debug';
 import { campaignService } from "./campaignService";
 import { createSendCampaignMessage } from "./sendCampaignMessage";
+import { removeIfDeletedInCloud } from "./deletedCampaign";
 import { authService } from "./authService";
 import { getCurrentDatabase } from '../utils/database';
 import { getDataProvider, localDataProvider, hybridDataProvider } from './dataProvider';
@@ -108,6 +109,16 @@ class ScheduledCampaignManager {
                     await campaignService.update(id, { status: 'paused', pausedAt: new Date(), failureReason: CSV_RECOVERY_BLOCKED });
                     return;
                 }
+                try {
+                    if (await removeIfDeletedInCloud(campaign)) return;
+                } catch (error) {
+                    // It may be deleted. A late campaign can still be sent, a sent one cannot be taken back.
+                    debugLogger.warn(`Scheduled campaign ${id} waits until the cloud answers:`, error);
+                    return;
+                }
+                // The answer can take a while. Somebody may have cancelled, moved or started it since.
+                const latest = await campaignService.get(id).catch(() => null);
+                if (!session.current() || latest?.status !== 'scheduled' || latest.version !== campaign.version) return;
                 debugLogger.log(`Processing scheduled campaign ${campaign.name} with ${campaign.contactIds?.length || 0} contacts`);
 
                 // Option A: a guest campaign is charged to the guest allowance when it runs. Over

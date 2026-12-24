@@ -262,6 +262,9 @@ export interface TimeBasedReplyUpdatePayload {
   version?: number;
 }
 
+/** A reply of the cloud, which also lists the deleted ones. */
+export type RemoteTimeBasedReply = DbTimeBasedReply & { deleted?: boolean };
+
 export interface TimeBasedRepliesDataProvider {
   list(): Promise<DbTimeBasedReply[]>;
   get(id: string): Promise<DbTimeBasedReply | null>;

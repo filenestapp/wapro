@@ -36,6 +36,9 @@ export interface CampaignConflict {
   conflictType: 'version' | 'timestamp' | 'status';
 }
 
+/** The cloud also sends the deleted campaigns. */
+type RemoteCampaign = DbCampaign & { deleted?: boolean };
+
 class CampaignSyncManager {
   private issyncing = false;
   private intervalId: ReturnType<typeof setInterval> | null = null;
@@ -127,10 +130,18 @@ class CampaignSyncManager {
       });
 
       const deletedHere = watchDeletions('campaign');
-      const remoteCampaigns = await this.fetchRemoteCampaignsSince(lastSyncTime);
+      const changedCampaigns = await this.fetchRemoteCampaignsSince(lastSyncTime);
+
+      // A deleted campaign must not be sent any more, and must not go back to the cloud, whatever changed here.
+      const deletedIds = new Set(changedCampaigns.filter(campaign => campaign.deleted).map(campaign => campaign.id!));
+      const removed = await this.removeDeletedCampaigns(deletedIds, result.errors);
+      const remoteCampaigns = changedCampaigns.filter(campaign => !campaign.deleted);
 
       // 3. 分析冲突和差异
-      const { toUpload, toDownload, conflicts } = this.analyzeDifferences(localCampaigns, remoteCampaigns);
+      const { toUpload, toDownload, conflicts } = this.analyzeDifferences(
+        localCampaigns.filter(campaign => !deletedIds.has(campaign.id!)),
+        remoteCampaigns
+      );
       debugLogger.log('toUpload', toUpload);
       debugLogger.log('toDownload', toDownload);
       debugLogger.log('conflicts', conflicts);
@@ -157,6 +168,8 @@ class CampaignSyncManager {
 
         result.downloaded = await this.downloadCampaigns(toDownload, deletedHere, options, result.errors);
       }
+
+      result.downloaded += removed;
 
       // 6. 处理冲突
       if (conflicts.length > 0) {
@@ -227,7 +240,7 @@ class CampaignSyncManager {
   /**
    * 获取远程campaigns数据（增量）
    */
-  private async fetchRemoteCampaignsSince(since: Date | null): Promise<DbCampaign[]> {
+  private async fetchRemoteCampaignsSince(since: Date | null): Promise<RemoteCampaign[]> {
     try {
       const url = since
         ? `/user/sync/campaigns?since=${since.toISOString()}`
@@ -239,6 +252,22 @@ class CampaignSyncManager {
       debugLogger.error('Failed to fetch remote campaigns:', error);
       throw error;
     }
+  }
+
+  /** Only here: the cloud has deleted them already. */
+  private async removeDeletedCampaigns(ids: Set<string>, errors: string[]): Promise<number> {
+    let removed = 0;
+    for (const id of ids) {
+      try {
+        if (!(await localDataProvider.campaigns.get(id))) continue;
+        await localDataProvider.campaigns.delete(id);
+        removed++;
+      } catch (error) {
+        debugLogger.error(`Failed to remove deleted campaign ${id}:`, error);
+        errors.push(error instanceof Error ? error.message : 'Failed to remove deleted campaign');
+      }
+    }
+    return removed;
   }
 
   /**

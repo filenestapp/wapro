@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { App, Button, Form, Input, Modal, Tag } from 'antd';
+import React, { useCallback, useState } from 'react';
+import { App, Button, Form, Input, Modal, Select, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
 import RecordList, { type SyncedRecord } from '../components/portal/RecordList';
-import TenantSelect from '../components/portal/TenantSelect';
+import PagedSelect from '../components/portal/PagedSelect';
+import { loadUserOptions } from '../components/UserSubPageLayout';
 import { useRecordList } from '../components/portal/useRecordList';
 
 interface KnowledgeEntry extends SyncedRecord {
@@ -16,9 +17,10 @@ interface KnowledgeEntry extends SyncedRecord {
 }
 
 interface KnowledgeFormValues {
-  tenantId?: string;
+  userId?: string;
   title: string;
   answer: string;
+  tags?: string[];
 }
 
 const nameOf = (record: KnowledgeEntry) => record.title || `#${record.id}`;
@@ -27,7 +29,7 @@ const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserI
   const t = useT();
   const format = useFormat();
   const { message } = App.useApp();
-  const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
+  const { hasPermission } = useAuth();
   const [form] = Form.useForm<KnowledgeFormValues>();
   // null: closed, 'new': create, otherwise the entry being edited.
   const [editing, setEditing] = useState<KnowledgeEntry | 'new' | null>(null);
@@ -37,21 +39,23 @@ const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserI
     filterUserId || '',
   );
 
+  const { tenantId } = list;
+  const loadUsers = useCallback((page: number) => loadUserOptions(page, tenantId || undefined), [tenantId]);
+
   const openEditor = (entry: KnowledgeEntry | 'new') => {
     form.resetFields();
-    if (entry !== 'new') form.setFieldsValue({ title: entry.title, answer: entry.answer });
-    else if (list.tenantId) form.setFieldsValue({ tenantId: list.tenantId });
+    if (entry !== 'new') form.setFieldsValue({ title: entry.title, answer: entry.answer, tags: entry.tags || [] });
     setEditing(entry);
   };
 
-  const handleSave = async ({ tenantId, title, answer }: KnowledgeFormValues) => {
+  const handleSave = async ({ userId, title, answer, tags = [] }: KnowledgeFormValues) => {
     if (!editing || saving) return;
     setSaving(true);
     try {
       if (editing === 'new') {
-        await apiService.createKnowledgeEntry({ tenantId: isSuperAdmin ? Number(tenantId) : tenantScopeId, title, answer });
+        await apiService.createKnowledgeEntry({ userId: Number(filterUserId || userId), title, answer, tags });
       } else {
-        await apiService.updateKnowledgeEntry(String(editing.id), { title, answer });
+        await apiService.updateKnowledgeEntry(String(editing.id), { title, answer, tags });
       }
       message.success(t('common.saved'));
       setEditing(null);
@@ -101,9 +105,14 @@ const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserI
         forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSave}>
-          {editing === 'new' && isSuperAdmin && (
-            <Form.Item name="tenantId" label={t('common.workspace')} rules={[{ required: true, message: t('common.required') }]}>
-              <TenantSelect placeholder={t('common.chooseWorkspace')} />
+          {editing === 'new' && !filterUserId && (
+            <Form.Item
+              name="userId"
+              label={t('common.whatsappUser')}
+              extra={t('knowledge.user.help')}
+              rules={[{ required: true, message: t('common.required') }]}
+            >
+              <PagedSelect loadPage={loadUsers} placeholder={t('userFilter.choose')} />
             </Form.Item>
           )}
           <Form.Item name="title" label={t('knowledge.question')} rules={[{ required: true, whitespace: true, message: t('common.required') }]}>
@@ -111,6 +120,9 @@ const KnowledgePage: React.FC<{ filterUserId?: string | null }> = ({ filterUserI
           </Form.Item>
           <Form.Item name="answer" label={t('knowledge.answer')} rules={[{ required: true, whitespace: true, message: t('common.required') }]}>
             <Input.TextArea rows={5} />
+          </Form.Item>
+          <Form.Item name="tags" label={t('nav.user-customTags')} extra={t('knowledge.tags.help')}>
+            <Select mode="tags" open={false} suffixIcon={null} tokenSeparators={[',', '，']} />
           </Form.Item>
         </Form>
       </Modal>

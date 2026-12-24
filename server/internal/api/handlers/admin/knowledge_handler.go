@@ -2,14 +2,17 @@ package admin
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
 type AdminKnowledgeHandler struct {
@@ -24,17 +27,24 @@ func NewAdminKnowledgeHandler(db *gorm.DB, translator *i18n.Manager) *AdminKnowl
 	}
 }
 
-type CreateKnowledgeRequest struct {
-	TenantID uint     `json:"tenantId" binding:"required"`
-	Title    string   `json:"title" binding:"required"`
-	Answer   string   `json:"answer" binding:"required"`
-	Tags     []string `json:"tags"`
+// syncedNow is the time of a change for devices, in the precision of the database.
+func syncedNow() time.Time {
+	return time.Now().UTC().Truncate(time.Millisecond)
 }
 
-type UpdateKnowledgeRequest struct {
-	Title  string   `json:"title"`
-	Answer string   `json:"answer"`
+type CreateKnowledgeRequest struct {
+	// The WhatsApp user who gets the entry. It also decides the workspace.
+	UserID uint     `json:"userId" binding:"required"`
+	Title  string   `json:"title" binding:"required"`
+	Answer string   `json:"answer" binding:"required"`
 	Tags   []string `json:"tags"`
+}
+
+// UpdateKnowledgeRequest holds the fields to change. An empty tag list removes all tags, a missing one keeps them.
+type UpdateKnowledgeRequest struct {
+	Title  string    `json:"title"`
+	Answer string    `json:"answer"`
+	Tags   *[]string `json:"tags"`
 }
 
 // t translates a key using the locale from the context.
@@ -119,30 +129,28 @@ func (h *AdminKnowledgeHandler) CreateKnowledgeEntry(c *gin.Context) {
 		return
 	}
 
-	tenantID, ok := requireScopedTenantID(c, strconv.FormatUint(uint64(req.TenantID), 10))
-	if !ok {
+	var user models.User
+	err := h.db.First(&user, req.UserID).Error
+	if err != nil && err != gorm.ErrRecordNotFound {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
-	req.TenantID = tenantID
-
-	// Check if tenant exists
-	var tenant models.Tenant
-	if err := h.db.First(&tenant, req.TenantID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			response.BadRequestError(c, h.t(c, "error.tenant.notFound"))
-			return
-		}
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	if err != nil || !middleware.CanAdminAccessTenant(c, user.TenantID) {
+		response.BadRequestError(c, h.t(c, "error.user.notFound"))
 		return
 	}
 
 	entry := models.CloudKnowledgeEntry{
-		TenantID: req.TenantID,
-		Title:    req.Title,
-		Answer:   req.Answer,
-		// Tags:     req.Tags, // TODO: Need to handle JSON conversion
-		Version:   1,
-		IsDeleted: false,
+		TenantID:      user.TenantID,
+		UserID:        user.ID,
+		EntryID:       uuid.NewString(),
+		Title:         req.Title,
+		Answer:        req.Answer,
+		Tags:          services.EncodeTags(req.Tags),
+		AnswerType:    "text",
+		Version:       1,
+		DataUpdatedAt: syncedNow(),
+		Source:        "admin",
 	}
 
 	if err := h.db.Create(&entry).Error; err != nil {
@@ -186,12 +194,13 @@ func (h *AdminKnowledgeHandler) UpdateKnowledgeEntry(c *gin.Context) {
 	if req.Answer != "" {
 		entry.Answer = req.Answer
 	}
-	// if len(req.Tags) > 0 {
-	//     entry.Tags = req.Tags // TODO: Need to handle JSON conversion
-	// }
+	if req.Tags != nil {
+		entry.Tags = services.EncodeTags(*req.Tags)
+	}
 
-	// Increment version
+	// Devices take over a record with a newer time and version.
 	entry.Version++
+	entry.DataUpdatedAt = syncedNow()
 
 	if err := h.db.Save(&entry).Error; err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
@@ -223,6 +232,8 @@ func (h *AdminKnowledgeHandler) DeleteKnowledgeEntry(c *gin.Context) {
 
 	// Soft delete by setting is_deleted flag
 	entry.IsDeleted = true
+	entry.Version++
+	entry.DataUpdatedAt = syncedNow()
 	if err := h.db.Save(&entry).Error; err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

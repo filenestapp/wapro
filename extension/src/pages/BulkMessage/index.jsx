@@ -1221,9 +1221,11 @@ const BulkMessage = () => {
 
   const handlePauseClick = async () => {
     if (isSending && senderRef.current) {
-      handlePause();
       const pauseResult = await senderRef.current.pause();
       debugLogger.log('Pause result:', pauseResult);
+      // It was deleted or has just ended, and the page shows that already.
+      if (pauseResult.status !== 'paused') return;
+      handlePause();
       setPausedCampaign(pauseResult);
       setCanResume(true);
       setIsSending(false);

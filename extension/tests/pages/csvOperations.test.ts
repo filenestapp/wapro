@@ -2,10 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { useCsvOperations } from '../../src/pages/BulkMessage/hooks/useCsvOperations'
 import { campaignService } from '../../src/services/campaignService'
+import { watchCampaignDeletion } from '../../src/services/deletedCampaign'
 import type { DbContact } from '../../src/types/whatsapp'
 import { replacePlaceholders } from '../../src/utils/functions'
 
 vi.mock('../../src/services/contactService', () => ({ contactService: {} }))
+vi.mock('../../src/services/deletedCampaign', () => ({ watchCampaignDeletion: vi.fn(() => async () => false) }))
 vi.mock('../../src/services/campaignService', () => ({
   campaignService: {
     addCampaign: vi.fn(async () => ({ id: 'csv-campaign' })),
@@ -95,6 +97,28 @@ async function openCsvConfirmation(messageConfig: { messageContent: string; rand
 
   return { result, showAlert, messages }
 }
+
+describe('a CSV campaign that is deleted while it is sent', () => {
+  it('stops before the next message and says why', async () => {
+    const { result, showAlert, messages } = await openCsvConfirmation({ messageContent: '', randomTexts: ['Hi {message}'] })
+    vi.mocked(watchCampaignDeletion).mockReturnValueOnce(async () => messages.length === 1)
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        const sending = result.current.confirmCsvSend()
+        await vi.runAllTimersAsync()
+        await sending
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(watchCampaignDeletion).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'csv-campaign' }))
+    expect(messages).toEqual(['Hi First'])
+    expect(showAlert).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'campaignDeletedStopped' }))
+    expect(campaignService.updateCampaign).not.toHaveBeenCalledWith('csv-campaign', expect.objectContaining({ status: 'completed' }))
+    expect(result.current.csvSending).toBe(false)
+  })
+})
 
 describe('CSV confirmation in random text mode', () => {
   it('selects a nonblank variant for each row and fills it from that row', async () => {

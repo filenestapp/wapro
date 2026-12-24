@@ -125,24 +125,33 @@ func (s *cloudPluginService) CreatePluginByUser(ctx context.Context, user *model
 		return nil, ErrPluginInvalidInput
 	}
 
-	plugin := &models.CloudPlugin{
-		TenantID:      user.TenantID,
-		UserID:        user.ID,
-		PluginID:      input.PluginID,
-		Name:          input.Name,
-		Icon:          input.Icon,
-		ActionID:      input.ActionID,
-		SyncActionID:  input.SyncActionID,
-		Scope:         input.Scope,
-		Position:      input.Position,
-		Enabled:       input.Enabled,
-		Version:       1,
-		DataUpdatedAt: time.Now().UTC(),
-		Source:        "extension",
-		IsDeleted:     false,
+	plugin, err := s.plugins.FindByUserIDAndPluginID(ctx, user.ID, input.PluginID)
+	exists := err == nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		plugin = &models.CloudPlugin{TenantID: user.TenantID, UserID: user.ID, PluginID: input.PluginID}
+	} else if err != nil {
+		return nil, err
 	}
 
-	if err := s.plugins.Create(ctx, plugin); err != nil {
+	// An existing row was deleted before, or this request is a repeated one. A second row with
+	// the same ID could not be opened, changed or deleted.
+	plugin.Name = input.Name
+	plugin.Icon = input.Icon
+	plugin.ActionID = input.ActionID
+	plugin.SyncActionID = input.SyncActionID
+	plugin.Scope = input.Scope
+	plugin.Position = input.Position
+	plugin.Enabled = input.Enabled
+	plugin.Version++
+	plugin.DataUpdatedAt = time.Now().UTC()
+	plugin.Source = "extension"
+	plugin.IsDeleted = false
+
+	save := s.plugins.Create
+	if exists {
+		save = s.plugins.Update
+	}
+	if err := save(ctx, plugin); err != nil {
 		return nil, err
 	}
 

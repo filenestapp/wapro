@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -58,7 +60,7 @@ func (h *AdminCloudCustomTagHandler) GetCustomTag(c *gin.Context) {
 	id := c.Param("id")
 
 	tag, err := h.service.GetCustomTag(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.customTag.getFailed"), err)
 		return
 	}
@@ -79,7 +81,7 @@ func (h *AdminCloudCustomTagHandler) DeleteCustomTag(c *gin.Context) {
 	id := c.Param("id")
 
 	tag, err := h.service.GetCustomTag(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.customTag.getFailed"), err)
 		return
 	}

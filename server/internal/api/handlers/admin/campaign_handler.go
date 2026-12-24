@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -59,7 +61,7 @@ func (h *AdminCampaignHandler) GetCampaign(c *gin.Context) {
 	id := c.Param("id")
 
 	campaign, err := h.service.GetCampaign(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.campaign.getFailed"), err)
 		return
 	}
@@ -80,7 +82,7 @@ func (h *AdminCampaignHandler) DeleteCampaign(c *gin.Context) {
 	id := c.Param("id")
 
 	campaign, err := h.service.GetCampaign(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.campaign.getFailed"), err)
 		return
 	}

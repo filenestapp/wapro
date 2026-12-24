@@ -127,6 +127,18 @@ func adminCallLogSearchCondition(search string, remoteMatches []adminCallLogRemo
 	return "(" + strings.Join(conditions, " OR ") + ")", args
 }
 
+func adminCallLogPartialNumberCondition(search string) (string, []any) {
+	like := "%" + adminCallLogDigitsOnly(search) + "%"
+	columns := []string{"remote", "from_user", "to_user", "self_phone", "remote_phone", "caller_phone", "callee_phone"}
+	conditions := make([]string, 0, len(columns))
+	args := make([]any, 0, len(columns))
+	for _, column := range columns {
+		conditions = append(conditions, column+" LIKE ?")
+		args = append(args, like)
+	}
+	return "(" + strings.Join(conditions, " OR ") + ")", args
+}
+
 func adminCallLogContactExactPredicate(alias string, tokens []string) (string, []any) {
 	return "(" + alias + ".lookup_value IN ? OR " + alias + ".phone IN ? OR " + alias + ".contact_external_id IN ?)", []any{tokens, tokens, tokens}
 }
@@ -286,14 +298,26 @@ func (r *adminCallLogRepository) List(ctx context.Context, page, limit int, sear
 	if len(conditions) > 0 {
 		query = query.Where(strings.Join(conditions, " AND "), args...)
 	}
+	query = query.Session(&gorm.Session{})
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if total == 0 && adminCallLogIsPhoneLikeSearch(search) {
+		// No whole number matches: look for calls with a number that contains these digits.
+		conditions, args := adminCallLogListConditions("", tenantID, userID, startTimestamp, endTimestamp, nil, nil)
+		partial, partialArgs := adminCallLogPartialNumberCondition(search)
+		query = r.db.WithContext(ctx).Model(&models.CloudCallLog{}).
+			Where(strings.Join(append(conditions, partial), " AND "), append(args, partialArgs...)...).
+			Session(&gorm.Session{})
+		if err := query.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+	}
 
 	var records []models.CloudCallLog
-	if err := query.Order("id DESC").Limit(limit).Offset(offset).Find(&records).Error; err != nil {
+	if err := query.Order("timestamp DESC, id DESC").Limit(limit).Offset(offset).Find(&records).Error; err != nil {
 		return nil, 0, err
 	}
 	return records, total, nil

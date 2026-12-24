@@ -5,6 +5,7 @@ import { campaignService } from '../../../services/campaignService';
 import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
 import { parseContent, selectRandomText } from '../../../utils/functions';
+import { watchCampaignDeletion } from '../../../services/deletedCampaign';
 import { captureBulkSession, checkpointCsvAttempt } from '../../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
@@ -456,6 +457,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
 
       const campaignId = newCampaign.id;
       session.assertCurrent();
+      const wasDeleted = watchCampaignDeletion(newCampaign);
       let sentCount = 0;
       let errorCount = 0;
 
@@ -468,6 +470,14 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
           // Skip invalid phone numbers
           errorCount++;
           continue;
+        }
+
+        const deleted = await wasDeleted();
+        session.assertCurrent();
+        if (deleted) {
+          showAlert({ title: t('warning'), message: t('campaignDeletedStopped'), type: 'warning' });
+          if (onCampaignComplete) await onCampaignComplete();
+          return;
         }
 
         await checkpointCsvAttempt(contactResults, i, t('csvUnconfirmed'),

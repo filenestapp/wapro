@@ -107,6 +107,9 @@ func (s *cloudActionService) GetActionByUser(ctx context.Context, user *models.U
 		}
 		return nil, err
 	}
+	if action.IsDeleted {
+		return nil, ErrCloudActionNotFound
+	}
 	return action, nil
 }
 
@@ -115,24 +118,33 @@ func (s *cloudActionService) CreateActionByUser(ctx context.Context, user *model
 		return nil, ErrActionInvalidInput
 	}
 
-	action := &models.CloudAction{
-		TenantID:      user.TenantID,
-		UserID:        user.ID,
-		ActionID:      input.ActionID,
-		Name:          input.Name,
-		Action:        input.Action,
-		Checked:       input.Checked,
-		Icon:          input.Icon,
-		Label:         input.Label,
-		Description:   input.Description,
-		Priority:      input.Priority,
-		Version:       1,
-		DataUpdatedAt: time.Now().UTC(),
-		Source:        "extension",
-		IsDeleted:     false,
+	action, err := s.actions.FindByUserIDAndActionID(ctx, user.ID, input.ActionID)
+	exists := err == nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		action = &models.CloudAction{TenantID: user.TenantID, UserID: user.ID, ActionID: input.ActionID}
+	} else if err != nil {
+		return nil, err
 	}
 
-	if err := s.actions.Create(ctx, action); err != nil {
+	// An existing row was deleted before, or this request is a repeated one. A second row with
+	// the same ID could not be opened, changed or deleted.
+	action.Name = input.Name
+	action.Action = input.Action
+	action.Checked = input.Checked
+	action.Icon = input.Icon
+	action.Label = input.Label
+	action.Description = input.Description
+	action.Priority = input.Priority
+	action.Version++
+	action.DataUpdatedAt = time.Now().UTC()
+	action.Source = "extension"
+	action.IsDeleted = false
+
+	save := s.actions.Create
+	if exists {
+		save = s.actions.Update
+	}
+	if err := save(ctx, action); err != nil {
 		return nil, err
 	}
 

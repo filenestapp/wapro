@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -13,6 +14,7 @@ type CloudCampaignRepository interface {
 	// FindByExternalID also finds a deleted record of the user.
 	FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error)
 	Create(ctx context.Context, campaign *models.CloudCampaign) error
+	// Update changes nothing in a deleted record, and answers gorm.ErrRecordNotFound for it.
 	Update(ctx context.Context, campaign *models.CloudCampaign) error
 	Upsert(ctx context.Context, campaign *models.CloudCampaign) (*models.CloudCampaign, error)
 	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCampaign, error)
@@ -102,7 +104,14 @@ func (r *cloudCampaignRepository) Update(ctx context.Context, campaign *models.C
 	updates["source"] = campaign.Source
 	updates["is_deleted"] = campaign.IsDeleted
 
-	return r.db.WithContext(ctx).Model(&models.CloudCampaign{}).Where("id = ?", campaign.ID).Updates(updates).Error
+	// The campaign can be deleted between reading and writing it.
+	live := r.db.WithContext(ctx).Model(&models.CloudCampaign{}).Where("id = ? AND is_deleted = ?", campaign.ID, false).Session(&gorm.Session{})
+	result := live.Updates(updates)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	// MySQL also reports no rows when the values are the same as before.
+	return live.Select("id").Take(&models.CloudCampaign{}).Error
 }
 
 func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.CloudCampaign) (*models.CloudCampaign, error) {
@@ -116,6 +125,10 @@ func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.C
 	}
 
 	if existing != nil {
+		// A device that has not seen the deletion yet must not bring the campaign back: it would be sent.
+		if existing.IsDeleted {
+			return existing, nil
+		}
 		existing.Name = campaign.Name
 		existing.MessageID = campaign.MessageID
 		existing.ContactIDs = campaign.ContactIDs
@@ -139,6 +152,9 @@ func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.C
 		existing.LegacyPayload = campaign.LegacyPayload
 
 		if err := r.Update(ctx, existing); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return r.FindByExternalID(ctx, campaign.TenantID, campaign.UserID, campaign.CampaignID)
+			}
 			return nil, err
 		}
 		return existing, nil

@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
@@ -58,7 +60,7 @@ func (h *AdminMessageHandler) GetMessage(c *gin.Context) {
 	id := c.Param("id")
 
 	message, err := h.service.GetMessage(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.message.getFailed"), err)
 		return
 	}
@@ -79,7 +81,7 @@ func (h *AdminMessageHandler) DeleteMessage(c *gin.Context) {
 	id := c.Param("id")
 
 	message, err := h.service.GetMessage(c.Request.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		response.InternalServerError(c, h.t(c, "error.message.getFailed"), err)
 		return
 	}

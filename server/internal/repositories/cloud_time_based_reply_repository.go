@@ -73,10 +73,11 @@ func (r *cloudTimeBasedReplyRepository) ListWithPagination(ctx context.Context, 
 
 	query := r.db.WithContext(ctx).Model(&models.CloudTimeBasedReply{}).
 		Joins("LEFT JOIN tenants ON cloud_time_based_replies.tenant_id = tenants.id").
-		Joins("LEFT JOIN users ON cloud_time_based_replies.user_id = users.id")
+		Joins("LEFT JOIN users ON cloud_time_based_replies.user_id = users.id").
+		Where("cloud_time_based_replies.is_deleted = ?", false)
 
 	if search != "" {
-		query = query.Where("cloud_time_based_replies.name ILIKE ? OR cloud_time_based_replies.message ILIKE ?",
+		query = query.Where("cloud_time_based_replies.name LIKE ? OR cloud_time_based_replies.message LIKE ?",
 			"%"+search+"%", "%"+search+"%")
 	}
 
@@ -109,7 +110,7 @@ func (r *cloudTimeBasedReplyRepository) FindByID(ctx context.Context, id uint) (
 		Model(&models.CloudTimeBasedReply{}).
 		Joins("LEFT JOIN tenants ON cloud_time_based_replies.tenant_id = tenants.id").
 		Joins("LEFT JOIN users ON cloud_time_based_replies.user_id = users.id").
-		Where("cloud_time_based_replies.id = ?", id).
+		Where("cloud_time_based_replies.id = ? AND cloud_time_based_replies.is_deleted = ?", id, false).
 		First(&reply).Error; err != nil {
 		return nil, err
 	}
@@ -117,5 +118,5 @@ func (r *cloudTimeBasedReplyRepository) FindByID(ctx context.Context, id uint) (
 }
 
 func (r *cloudTimeBasedReplyRepository) Delete(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Delete(&models.CloudTimeBasedReply{}, id).Error
+	return deleteSyncedRecord(r.db.WithContext(ctx).Model(&models.CloudTimeBasedReply{}), id)
 }

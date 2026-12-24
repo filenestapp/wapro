@@ -78,7 +78,7 @@ func (r *adminCampaignRepository) GetCampaign(ctx context.Context, id string) (*
 }
 
 func (r *adminCampaignRepository) DeleteCampaign(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Model(&models.CloudCampaign{}).Where("id = ?", id).Update("is_deleted", true).Error
+	return deleteSyncedRecord(r.db.WithContext(ctx).Model(&models.CloudCampaign{}), id)
 }
 
 func (r *adminCampaignRepository) applyListFilters(query *gorm.DB, search, tenantID, status, userID string) *gorm.DB {

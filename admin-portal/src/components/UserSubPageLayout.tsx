@@ -14,8 +14,9 @@ interface UserItem {
   whatsappExtensionConnections?: number;
 }
 
-const loadUsers = async (page: number): Promise<OptionPage> => {
-  const { data } = await apiService.getUsers(page, PAGE_SIZE);
+/** One page of WhatsApp users to choose from, by name. */
+export const loadUserOptions = async (page: number, tenantId?: string): Promise<OptionPage> => {
+  const { data } = await apiService.getUsers(page, PAGE_SIZE, tenantId);
   return {
     options: ((data || []) as UserItem[]).map(user => ({
       value: String(user.id),
@@ -26,6 +27,8 @@ const loadUsers = async (page: number): Promise<OptionPage> => {
     hasMore: (data || []).length >= PAGE_SIZE,
   };
 };
+
+const loadUsers = (page: number) => loadUserOptions(page);
 
 const UserFilterContext = createContext<ReactNode>(null);
 

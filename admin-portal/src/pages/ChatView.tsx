@@ -27,6 +27,8 @@ import {
   getUrlDisplayLabel,
   getUrlFileName,
   normalizeMessageBody,
+  type MessageKind,
+  messageTypeKind,
   resolveMessageBodyKind,
 } from '../utils/messageBody';
 
@@ -43,26 +45,7 @@ interface ChatMessage {
   quotedMessageId?: string;
 }
 
-type MessageKind =
-  | 'text' | 'image' | 'video' | 'audio' | 'document' | 'url' | 'contact' | 'location' | 'deleted' | 'encrypted';
-
 const PAGE_SIZE = 20;
-
-const TYPE_KINDS: Record<string, MessageKind> = {
-  image: 'image',
-  picture: 'image',
-  sticker: 'image',
-  video: 'video',
-  audio: 'audio',
-  ptt: 'audio',
-  document: 'document',
-  pdf: 'document',
-  vcard: 'contact',
-  contacts: 'contact',
-  location: 'location',
-  revoked: 'deleted',
-  ciphertext: 'encrypted',
-};
 
 const KIND_ICONS: Partial<Record<MessageKind, React.ReactNode>> = {
   image: <FileImageOutlined />,
@@ -233,7 +216,7 @@ const ChatView: React.FC = () => {
 
   const kindOf = (item: ChatMessage): MessageKind => {
     if (item.deleted) return 'deleted';
-    const byType = TYPE_KINDS[(item.type || '').toLowerCase()];
+    const byType = messageTypeKind(item.type);
     if (byType) return byType;
     const body = normalizeMessageBody(item.body);
     const kind = resolvedKinds[body] || getMessageBodyKind(body);

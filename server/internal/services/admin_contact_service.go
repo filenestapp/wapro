@@ -36,6 +36,7 @@ type AdminContactContact struct {
 	UpdatedAt        time.Time `json:"updatedAt"`
 	Avatar           string    `json:"avatar"`
 	LastMessage      string    `json:"lastMessage"`
+	LastMessageType  string    `json:"lastMessageType,omitempty"` // of a message without text, such as an image
 	LastMessageTime  *string   `json:"lastMessageTime"`
 	PreviewMessageID string    `json:"previewMessageId,omitempty"`
 	PreviewTimestamp int64     `json:"previewTimestamp,omitempty"`
@@ -84,13 +85,14 @@ type CreateAdminContactInput struct {
 	IsActive     *bool          `json:"isActive"`
 }
 
+// UpdateAdminContactInput holds the fields to change. An empty email, tag list or note clears the field.
 type UpdateAdminContactInput struct {
 	DisplayName  string         `json:"displayName"`
 	PhoneNumber  string         `json:"phoneNumber"`
-	Email        string         `json:"email"`
-	Tags         string         `json:"tags"`
+	Email        *string        `json:"email"`
+	Tags         *string        `json:"tags"`
 	Locale       string         `json:"locale"`
-	Notes        string         `json:"notes"`
+	Notes        *string        `json:"notes"`
 	ContactInfo  map[string]any `json:"contactInfo"`
 	CustomFields map[string]any `json:"customFields"`
 	IsActive     *bool          `json:"isActive"`
@@ -456,17 +458,8 @@ func (s *adminContactService) CreateContact(ctx context.Context, input CreateAdm
 	if input.PhoneNumber != "" {
 		contactInfo["phoneNumber"] = input.PhoneNumber
 	}
-	if input.Email != "" {
-		contactInfo["email"] = input.Email
-	}
-	if input.Tags != "" {
-		contactInfo["tags"] = input.Tags
-	}
 	if input.Locale != "" {
 		contactInfo["locale"] = input.Locale
-	}
-	if input.Notes != "" {
-		contactInfo["notes"] = input.Notes
 	}
 
 	// Extract server from contactInfo or set default
@@ -487,6 +480,15 @@ func (s *adminContactService) CreateContact(ctx context.Context, input CreateAdm
 	customData := input.CustomFields
 	if customData == nil {
 		customData = make(map[string]any)
+	}
+	if input.Email != "" {
+		customData[contactEmailKey] = input.Email
+	}
+	if input.Tags != "" {
+		customData[contactTagsKey] = splitContactTags(input.Tags)
+	}
+	if input.Notes != "" {
+		customData[contactNotesKey] = input.Notes
 	}
 	customDataJSON, err := json.Marshal(customData)
 	if err != nil {
@@ -557,17 +559,8 @@ func (s *adminContactService) UpdateContact(ctx context.Context, id uint, input 
 	if input.PhoneNumber != "" {
 		contactInfo["phoneNumber"] = input.PhoneNumber
 	}
-	if input.Email != "" {
-		contactInfo["email"] = input.Email
-	}
-	if input.Tags != "" {
-		contactInfo["tags"] = input.Tags
-	}
 	if input.Locale != "" {
 		contactInfo["locale"] = input.Locale
-	}
-	if input.Notes != "" {
-		contactInfo["notes"] = input.Notes
 	}
 
 	// Extract server from contactInfo if it exists in the update
@@ -588,6 +581,16 @@ func (s *adminContactService) UpdateContact(ctx context.Context, id uint, input 
 		for k, v := range input.CustomFields {
 			customData[k] = v
 		}
+	}
+	if input.Email != nil {
+		customData[contactEmailKey] = *input.Email
+		delete(contactInfo, "email")
+	}
+	if input.Tags != nil {
+		customData[contactTagsKey] = splitContactTags(*input.Tags)
+	}
+	if input.Notes != nil {
+		customData[contactNotesKey] = *input.Notes
 	}
 
 	// Convert back to JSON
@@ -684,14 +687,8 @@ func (s *adminContactService) transformContactResponse(contact *models.CloudCont
 			if email, ok := contactInfo["email"].(string); ok {
 				response.Email = email
 			}
-			if tags, ok := contactInfo["tags"].(string); ok {
-				response.Tags = tags
-			}
 			if locale, ok := contactInfo["locale"].(string); ok {
 				response.Locale = locale
-			}
-			if notes, ok := contactInfo["notes"].(string); ok {
-				response.Notes = notes
 			}
 			if lastSeenAt, ok := contactInfo["lastSeenAt"].(string); ok && lastSeenAt != "" {
 				response.LastSeenAt = &lastSeenAt
@@ -708,8 +705,11 @@ func (s *adminContactService) transformContactResponse(contact *models.CloudCont
 
 	var customData map[string]any
 	if len(contact.CustomData) > 0 {
-		if err := json.Unmarshal(contact.CustomData, &customData); err == nil && response.Avatar == "" {
-			response.Avatar = extractContactAvatar(customData)
+		if err := json.Unmarshal(contact.CustomData, &customData); err == nil {
+			if response.Avatar == "" {
+				response.Avatar = extractContactAvatar(customData)
+			}
+			applyContactCustomData(&response, customData)
 		}
 	}
 
@@ -751,14 +751,8 @@ func (s *adminContactService) transformContactResponseWithExtras(contact *models
 			if email, ok := contactInfo["email"].(string); ok {
 				response.Email = email
 			}
-			if tags, ok := contactInfo["tags"].(string); ok {
-				response.Tags = tags
-			}
 			if locale, ok := contactInfo["locale"].(string); ok {
 				response.Locale = locale
-			}
-			if notes, ok := contactInfo["notes"].(string); ok {
-				response.Notes = notes
 			}
 			if lastSeenAt, ok := contactInfo["lastSeenAt"].(string); ok && lastSeenAt != "" {
 				response.LastSeenAt = &lastSeenAt
@@ -777,7 +771,7 @@ func (s *adminContactService) transformContactResponseWithExtras(contact *models
 		}
 	}
 
-	// Parse CustomData JSON to extract email and last message
+	// Parse CustomData JSON to extract email, tags, notes and last message
 	var customData map[string]any
 	if len(contact.CustomData) > 0 {
 		if err := json.Unmarshal(contact.CustomData, &customData); err == nil {
@@ -785,17 +779,12 @@ func (s *adminContactService) transformContactResponseWithExtras(contact *models
 				response.Avatar = extractContactAvatar(customData)
 			}
 
-			// Extract email from custom_data if not already set
-			if response.Email == "" {
-				if email, ok := customData["email"].(string); ok {
-					response.Email = email
-				}
-			}
+			applyContactCustomData(&response, customData)
 
 			// Extract last message preview from custom_data. Newer extension payloads
 			// store this as an object: { id, body, type }.
-			if lastMsg, ok := customData["lastMessage"]; ok && response.LastMessage == "" {
-				response.LastMessage = formatContactPreviewMessage(lastMsg)
+			if lastMsg, ok := customData["lastMessage"]; ok && response.LastMessage == "" && response.LastMessageType == "" {
+				response.LastMessage, response.LastMessageType = formatContactPreviewMessage(lastMsg)
 			}
 
 			// Extract last message time from custom_data
@@ -814,6 +803,33 @@ func (s *adminContactService) transformContactResponseWithExtras(contact *models
 	}
 
 	return response
+}
+
+// Where devices keep the email, the tags and the notes of a contact, in its custom data.
+const (
+	contactEmailKey = "email"
+	contactTagsKey  = "customTags"
+	contactNotesKey = "notes"
+)
+
+func applyContactCustomData(response *AdminContactContact, customData map[string]any) {
+	if email, ok := customData[contactEmailKey].(string); ok {
+		response.Email = email
+	}
+	switch tags := customData[contactTagsKey].(type) {
+	case []any:
+		response.Tags = strings.Join(normalizeTags(stringSliceFromAny(tags)), ", ")
+	case string:
+		response.Tags = strings.Join(splitContactTags(tags), ", ")
+	}
+	if notes, ok := customData[contactNotesKey].(string); ok {
+		response.Notes = notes
+	}
+}
+
+// splitContactTags reads tags that are separated by commas.
+func splitContactTags(tags string) []string {
+	return normalizeTags(strings.Split(tags, ","))
 }
 
 func extractContactAvatar(contactInfo map[string]any) string {
@@ -856,7 +872,7 @@ func applyContactInfoPreview(response *AdminContactContact, preview map[string]a
 		response.LastMessageTime = formatContactPreviewUnixTimestamp(previewTimestamp)
 	}
 	if response.LastMessage == "" {
-		response.LastMessage = formatContactPreviewMessage(preview)
+		response.LastMessage, response.LastMessageType = formatContactPreviewMessage(preview)
 	}
 }
 
@@ -875,25 +891,23 @@ func formatContactPreviewMessageID(value any) string {
 	return ""
 }
 
-func formatContactPreviewMessage(value any) string {
+// formatContactPreviewMessage returns the text of a message, or the type of a message without text.
+func formatContactPreviewMessage(value any) (text, messageType string) {
 	switch typed := value.(type) {
 	case string:
-		return typed
+		return typed, ""
 	case map[string]any:
-		if body, ok := typed["body"].(string); ok {
-			return body
+		for _, key := range []string{"body", "message", "text"} {
+			if text, ok := typed[key].(string); ok && text != "" {
+				return text, ""
+			}
 		}
-		if message, ok := typed["message"].(string); ok {
-			return message
-		}
-		if text, ok := typed["text"].(string); ok {
-			return text
-		}
-		if messageType, ok := typed["type"].(string); ok && messageType != "" {
-			return messageType
+		// "chat" is a text message.
+		if messageType, ok := typed["type"].(string); ok && messageType != "chat" {
+			return "", messageType
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func formatContactPreviewTime(value any) *string {
