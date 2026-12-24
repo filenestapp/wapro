@@ -1,42 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Button,
-  Checkbox,
-  Col,
-  Collapse,
-  Divider,
-  Form,
-  Input,
-  Modal,
-  Pagination,
-  Popconfirm,
-  Row,
-  Select,
-  Space,
-  Switch,
-  Tag,
-  Tooltip,
-  message,
-} from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-
+import React, { useState } from 'react';
+import { App, Button, Descriptions, Form, Input, Modal, Select, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import PermissionPicker from '../components/portal/PermissionPicker';
+import PermissionSummary from '../components/portal/PermissionSummary';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
-
-const { Panel } = Collapse;
-
-interface Permission {
-  id: number;
-  name: string;
-  displayName: string;
-  resource: string;
-  action: string;
-  description: string;
-}
+import TenantSelect from '../components/portal/TenantSelect';
+import { useRecordList } from '../components/portal/useRecordList';
 
 interface Role {
   id: number;
@@ -52,585 +32,265 @@ interface Role {
   updatedAt: string;
 }
 
-interface PermissionGroup {
-  resource: string;
-  displayName: string;
-  permissions: Permission[];
-}
-
-interface TenantOption {
-  id: number;
+interface RoleFormValues {
+  tenantId?: string;
   name: string;
-  code: string;
+  displayName: string;
+  description?: string;
+  permissions?: string[];
+  isActive?: boolean;
 }
 
-const resourceLabels: Record<string, string> = {
-  admin_users: 'Admin Users',
-  api_keys: 'API Keys',
-  users: 'WhatsApp Users',
-  analytics: 'Analytics',
-  call_logs: 'Call Logs',
-  tenants: 'Tenants',
-  tenant_public_configs: 'Tenant Public Configs',
-  billing: 'Billing',
-  contacts: 'Contacts',
-  knowledge: 'Knowledge',
-  messages: 'Message Templates',
-  todos: 'Todos',
-  campaigns: 'Campaigns',
-  time_based_replies: 'Time Rules',
-  custom_tags: 'Custom Tags',
-  chat_messages: 'Chat Messages',
-  logs: 'Logs',
-  media: 'Media',
-  media_tags: 'Media Tags',
-  settings: 'Settings',
-  permissions: 'Permissions',
-  roles: 'Roles',
-  sessions: 'Sessions',
-  swagger: 'Swagger',
-  actions: 'Workspace Actions',
-  cloud_actions: 'Cloud Actions',
-  whatsapp_roles: 'WhatsApp Roles',
-};
-
-const getActionColor = (action: string) => {
-  switch (action.toLowerCase()) {
-    case 'create':
-      return 'green';
-    case 'read':
-      return 'blue';
-    case 'update':
-      return 'orange';
-    case 'delete':
-      return 'red';
-    default:
-      return 'default';
-  }
-};
-
-const parseRolePermissions = (raw: string) => {
+const parseRolePermissions = (raw: string): string[] => {
   const trimmed = (raw || '').trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];
-    } catch (error) {
-      return [];
-    }
+  if (!trimmed.startsWith('[')) return trimmed.split(',').map(item => item.trim()).filter(Boolean);
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string') : [];
+  } catch {
+    return [];
   }
-  return trimmed.split(',').map((item) => item.trim()).filter(Boolean);
 };
 
-const groupPermissionsByResource = (permissions: Permission[]): PermissionGroup[] => {
-  const map = new Map<string, Permission[]>();
-
-  permissions.forEach((permission) => {
-    const current = map.get(permission.resource) || [];
-    current.push(permission);
-    map.set(permission.resource, current);
-  });
-
-  return Array.from(map.entries())
-    .map(([resource, items]) => ({
-      resource,
-      displayName: resourceLabels[resource] || resource,
-      permissions: items.sort((left, right) => left.action.localeCompare(right.action)),
-    }))
-    .sort((left, right) => left.displayName.localeCompare(right.displayName));
-};
+const nameOf = (role: Role) => role.displayName || role.name;
 
 const RoleManagement: React.FC = () => {
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
-  const [roles, setRoles] = useState<Role[]>([]);
-  const [permissions, setPermissions] = useState<Permission[]>([]);
-  const [tenants, setTenants] = useState<TenantOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [permissionsLoading, setPermissionsLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<Role | null>(null);
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const canCreateRole = hasPermission('roles:create');
-  const canUpdateRole = hasPermission('roles:update');
-  const canDeleteRole = hasPermission('roles:delete');
+  const t = useT();
+  const format = useFormat();
+  const { message } = App.useApp();
+  const list = useRecordList<Role>(({ page, pageSize }) => apiService.getRoles(page, pageSize));
+  // null: closed, 'new': create, otherwise the role being edited.
+  const [editing, setEditing] = useState<Role | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState<Role | null>(null);
+  const [form] = Form.useForm<RoleFormValues>();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
 
-  const permissionGroups = useMemo(() => groupPermissionsByResource(permissions), [permissions]);
-  const tenantOptions = useMemo(() => tenants.map((tenant) => ({
-    label: `${tenant.name || tenant.code} (${tenant.code})`,
-    value: tenant.id,
-  })), [tenants]);
-
-  useEffect(() => {
-    loadRoles();
-    loadPermissions();
-  }, [pagination.page, pagination.pageSize]);
-
-  useEffect(() => {
-    if (isSuperAdmin) {
-      loadTenants();
-    }
-  }, [isSuperAdmin]);
-
-  const loadRoles = async () => {
-    setLoading(true);
-    try {
-      const response = await apiService.getRoles(pagination.page, pagination.pageSize);
-      setRoles(response.data || []);
-      setPagination((previous) => ({ ...previous, total: response.pagination.total }));
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load roles');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadPermissions = async () => {
-    setPermissionsLoading(true);
-    try {
-      const pageSize = 100;
-      let page = 1;
-      let totalPages = 1;
-      const allPermissions: Permission[] = [];
-
-      do {
-        const response = await apiService.getPermissions(page, pageSize);
-        allPermissions.push(...(response.data || []));
-        totalPages = response.pagination.totalPages || 1;
-        page += 1;
-      } while (page <= totalPages);
-
-      setPermissions(allPermissions);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load permissions');
-    } finally {
-      setPermissionsLoading(false);
-    }
-  };
-
-  const loadTenants = async () => {
-    try {
-      const response = await apiService.getTenants(1, 200);
-      setTenants(response.data || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load tenants');
-    }
-  };
-
-  const handleSelectAllInGroup = (group: PermissionGroup, form: any) => {
-    const currentPermissions = form.getFieldValue('permissions') || [];
-    const groupPermissionNames = group.permissions.map((item) => item.name);
-    const allSelected = groupPermissionNames.every((name) => currentPermissions.includes(name));
-
-    const nextPermissions = allSelected
-      ? currentPermissions.filter((name: string) => !groupPermissionNames.includes(name))
-      : Array.from(new Set([...currentPermissions, ...groupPermissionNames]));
-
-    form.setFieldsValue({ permissions: nextPermissions });
-  };
-
-  const renderPermissionSelector = (form: any) => {
-    if (permissionsLoading) {
-      return <div>Loading permissions...</div>;
-    }
-
-    return (
-      <>
-        <Form.Item name="permissions" noStyle>
-          <Input type="hidden" />
-        </Form.Item>
-        <Form.Item noStyle shouldUpdate={(previous, current) => previous.permissions !== current.permissions}>
-          {({ getFieldValue }) => {
-            const selectedPermissions = getFieldValue('permissions') || [];
-
-            return (
-              <Collapse size="small" ghost>
-                {permissionGroups.map((group) => {
-                  const groupPermissionNames = group.permissions.map((item) => item.name);
-                  const allSelected = groupPermissionNames.every((name) => selectedPermissions.includes(name));
-
-                  return (
-                    <Panel
-                      key={group.resource}
-                      header={(
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontWeight: 500 }}>{group.displayName}</span>
-                          <Space onClick={(event) => event.stopPropagation()}>
-                            <Tag color="blue">{group.permissions.length}</Tag>
-                            <Button size="small" type={allSelected ? 'default' : 'primary'} onClick={() => handleSelectAllInGroup(group, form)}>
-                              {allSelected ? 'Deselect All' : 'Select All'}
-                            </Button>
-                          </Space>
-                        </div>
-                      )}
-                    >
-                      <Row gutter={[16, 8]}>
-                        {group.permissions.map((permission) => {
-                          const checked = selectedPermissions.includes(permission.name);
-
-                          return (
-                            <Col xs={24} md={12} key={permission.name}>
-                              <Checkbox
-                                checked={checked}
-                                onChange={(event) => {
-                                  const current = form.getFieldValue('permissions') || [];
-                                  const next = event.target.checked
-                                    ? [...current, permission.name]
-                                    : current.filter((item: string) => item !== permission.name);
-                                  form.setFieldsValue({ permissions: Array.from(new Set(next)) });
-                                }}
-                              >
-                                <div>
-                                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                    <Tag color={getActionColor(permission.action)}>{permission.action.toUpperCase()}</Tag>
-                                    <span>{permission.displayName}</span>
-                                  </div>
-                                  {permission.description && (
-                                    <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>{permission.description}</div>
-                                  )}
-                                </div>
-                              </Checkbox>
-                            </Col>
-                          );
-                        })}
-                      </Row>
-                    </Panel>
-                  );
-                })}
-              </Collapse>
-            );
-          }}
-        </Form.Item>
-      </>
-    );
-  };
-
-  const handleCreateRole = async (values: any) => {
-    try {
-      await apiService.createRole({
-        ...values,
-        tenantId: isSuperAdmin ? values.tenantId : tenantScopeId,
-        permissions: (values.permissions || []).join(','),
+  const openEditor = (role: Role | 'new') => {
+    form.resetFields();
+    if (role !== 'new') {
+      form.setFieldsValue({
+        tenantId: role.tenantId ? String(role.tenantId) : undefined,
+        name: role.name,
+        displayName: role.displayName,
+        description: role.description,
+        permissions: parseRolePermissions(role.permissions),
+        isActive: role.isActive,
       });
-      message.success('Role created successfully');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to create role');
     }
+    setEditing(role);
   };
 
-  const handleUpdateRole = async (values: any) => {
-    if (!selectedRole) return;
-
+  const handleSave = async (values: RoleFormValues) => {
+    if (!editing || saving) return;
+    setSaving(true);
+    const chosenTenant = values.tenantId ? Number(values.tenantId) : undefined;
+    const ownTenant = editing === 'new' ? tenantScopeId : editing.tenantId;
+    const data = {
+      name: values.name,
+      displayName: values.displayName,
+      description: values.description || '',
+      isActive: values.isActive !== false,
+      permissions: (values.permissions || []).join(','),
+      tenantId: isSuperAdmin ? chosenTenant : ownTenant,
+    };
     try {
-      await apiService.updateRole(String(selectedRole.id), {
-        ...values,
-        tenantId: isSuperAdmin ? values.tenantId : selectedRole.tenantId,
-        permissions: (values.permissions || []).join(','),
-      });
-      message.success('Role updated successfully');
-      setEditModalVisible(false);
-      setSelectedRole(null);
-      editForm.resetFields();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update role');
+      if (editing === 'new') await apiService.createRole(data);
+      else await apiService.updateRole(String(editing.id), data);
+      message.success(t('common.saved'));
+      setEditing(null);
+      list.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDeleteRole = async (roleId: number) => {
+  const handleDelete = async (role: Role) => {
     try {
-      await apiService.deleteRole(String(roleId));
-      message.success('Role deleted successfully');
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete role');
+      await apiService.deleteRole(String(role.id));
+      message.success(t('common.deleted'));
+      list.reloadAfterDelete();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
-  const openCreateModal = () => {
-    createForm.setFieldsValue({
-      tenantId: isSuperAdmin ? undefined : tenantScopeId,
-      permissions: [],
-      isActive: true,
-    });
-    setCreateModalVisible(true);
-  };
+  // The route has no search, so these filters work on the page shown.
+  const query = search.trim().toLowerCase();
+  const rows = list.rows.filter(role => (status === 'all' || role.isActive === (status === 'active'))
+    && [role.name, role.displayName, role.description, role.permissions, role.tenantName, role.tenantCode]
+      .some(field => (field || '').toLowerCase().includes(query)));
 
-  const openEditModal = (role: Role) => {
-    setSelectedRole(role);
-    editForm.setFieldsValue({
-      tenantId: role.tenantId,
-      name: role.name,
-      displayName: role.displayName,
-      description: role.description,
-      permissions: parseRolePermissions(role.permissions),
-      isActive: role.isActive,
-    });
-    setEditModalVisible(true);
-  };
+  const workspaceOf = (role: Role) => (role.tenantId
+    ? role.tenantName || role.tenantCode || `#${role.tenantId}`
+    : t('common.allWorkspaces'));
 
-  const renderScope = (record: Role) => (
-    record.tenantId
-      ? <Tag color="blue">{record.tenantCode || record.tenantName || `Tenant #${record.tenantId}`}</Tag>
-      : <Tag color="gold">Global</Tag>
+  const renderName = (role: Role) => (
+    <span className="portal-record__text">
+      <button type="button" className="portal-record__title" onClick={() => setViewing(role)}>{nameOf(role)}</button>
+      <span className="portal-record__meta">{role.description || role.name}</span>
+    </span>
   );
 
-  const renderPermissionSummary = (value: string) => {
-    const items = parseRolePermissions(value);
-    const preview = items.slice(0, 3);
-    const extra = items.length - preview.length;
-
-    return (
-      <Space size={[4, 8]} wrap>
-        {preview.map((item) => (
-          <Tag key={item}>{item}</Tag>
-        ))}
-        {extra > 0 && <Tag>+{extra} more</Tag>}
-        {items.length === 0 && <Tag>No permissions</Tag>}
-      </Space>
-    );
-  };
-
-  const renderRoleActions = (record: Role) => (
-    <Space>
-      {canUpdateRole && (
-        <Tooltip title="Edit Role">
-          <Button type="text" icon={<EditOutlined />} aria-label={`Edit ${record.name}`} onClick={() => openEditModal(record)} />
-        </Tooltip>
-      )}
-      {canDeleteRole && (
-        <Popconfirm title="Delete this role?" onConfirm={() => handleDeleteRole(record.id)}>
-          <Button type="text" icon={<DeleteOutlined />} aria-label={`Delete ${record.name}`} danger />
-        </Popconfirm>
-      )}
-    </Space>
+  const renderStatus = (role: Role) => (
+    <StatusBadge label={t(role.isActive ? 'common.active' : 'common.inactive')} tone={role.isActive ? 'success' : 'default'} />
   );
 
-  const filteredRoles = useMemo(() => {
-    const query = searchText.trim().toLowerCase();
-    return roles.filter((role) => {
-      if (statusFilter === 'active' && !role.isActive) return false;
-      if (statusFilter === 'inactive' && role.isActive) return false;
-      if (!query) return true;
-      return [role.name, role.displayName, role.description, role.permissions, role.tenantName, role.tenantCode]
-        .some((field) => String(field || '').toLowerCase().includes(query));
-    });
-  }, [roles, searchText, statusFilter]);
+  const renderCount = (role: Role) => t('permissions.count', { count: parseRolePermissions(role.permissions).length });
 
-  const filterControls = (
-    <>
-      <Input
-        prefix={<SearchOutlined />}
-        placeholder="Search role name or permission..."
-        value={searchText}
-        onChange={(e) => setSearchText(e.target.value)}
-        style={{ width: 260 }}
-        allowClear
-      />
-      <Select
-        value={statusFilter}
-        onChange={setStatusFilter}
-        style={{ width: 140 }}
-        options={[
-          { label: 'All statuses', value: 'all' },
-          { label: 'Active', value: 'active' },
-          { label: 'Inactive', value: 'inactive' },
-        ]}
-      />
-    </>
+  // A workspace admin sees the shared roles, but only a platform admin changes them.
+  const canChange = (role: Role, action: string) => hasPermission(`roles:${action}`) && (isSuperAdmin || !!role.tenantId);
+
+  const renderActions = (role: Role) => (
+    <RowActions
+      name={nameOf(role)}
+      actions={[
+        canChange(role, 'update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(role) },
+        { key: 'view', label: t('common.details'), onClick: () => setViewing(role) },
+        canChange(role, 'delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('roles.delete.title', { name: nameOf(role) }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(role),
+        },
+      ]}
+    />
   );
 
-  const columns = [
-    {
-      title: 'Scope',
-      key: 'scope',
-      render: (_: unknown, record: Role) => renderScope(record),
-    },
-    {
-      title: 'Name',
-      dataIndex: 'name',
-      key: 'name',
-      render: (value: string) => <Tag color="geekblue">{value}</Tag>,
-    },
-    {
-      title: 'Display Name',
-      dataIndex: 'displayName',
-      key: 'displayName',
-    },
-    {
-      title: 'Permissions',
-      dataIndex: 'permissions',
-      key: 'permissions',
-      render: renderPermissionSummary,
-    },
-    {
-      title: 'Status',
-      dataIndex: 'isActive',
-      key: 'isActive',
-      render: (value: boolean) => (
-        <StatusBadge label={value ? 'Active' : 'Inactive'} tone={value ? 'success' : 'danger'} />
-      ),
-    },
-    {
-      title: 'Created At',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      render: (value: string) => new Date(value).toLocaleString(),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right' as const,
-      width: 110,
-      render: (_: unknown, record: Role) => renderRoleActions(record),
-    },
+  const columns: ColumnsType<Role> = [
+    { title: t('admins.role'), key: 'name', render: (_, role) => renderName(role) },
+    { title: t('roles.tab.permissions'), key: 'permissions', render: (_, role) => renderCount(role) },
+    { title: t('roles.usedIn'), key: 'workspace', render: (_, role) => workspaceOf(role) },
+    { title: t('common.status'), key: 'status', render: (_, role) => renderStatus(role) },
+    { title: t('common.updatedAt'), key: 'updatedAt', render: (_, role) => format.date(role.updatedAt) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 140, render: (_, role) => renderActions(role) },
   ];
+
+  const edited = editing !== null && editing !== 'new' ? editing : null;
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="People & Access"
-        title="Roles"
-        description="Build roles from business modules and inspect effective permissions."
-        actions={(
-          canCreateRole && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-              Create Role
-            </Button>
-          )
+        title={t('nav.roles')}
+        description={t('roles.portal.help')}
+        actions={hasPermission('roles:create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('roles.create')}</Button>
         )}
       />
       <FilterToolbar
-        controls={filterControls}
-        mobileControls={filterControls}
-        actions={<Button icon={<ReloadOutlined />} onClick={loadRoles} loading={loading}>Refresh</Button>}
+        controls={(
+          <>
+            <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('common.searchPage')}
+              aria-label={t('common.searchPage')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              allowClear
+            />
+            <Select
+              className="portal-filter-toolbar__select"
+              value={status}
+              onChange={setStatus}
+              aria-label={t('common.status')}
+              options={[
+                { label: t('common.allStatuses'), value: 'all' },
+                { label: t('common.active'), value: 'active' },
+                { label: t('common.inactive'), value: 'inactive' },
+              ]}
+            />
+          </>
+        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
       />
       <DataTableFrame
         rowKey="id"
         columns={columns}
-        dataSource={filteredRoles}
-        loading={loading}
+        dataSource={rows}
+        loading={list.loading}
         pagination={false}
-        mobileCard={(record: Role) => {
-          const permissionCount = parseRolePermissions(record.permissions).length;
-          return (
-            <>
-              <strong>{record.displayName || record.name}</strong>
-              <Tag color="geekblue">{record.name}</Tag>
-              <div>{renderScope(record)}</div>
-              <div>Permissions: {permissionCount}</div>
-              <StatusBadge label={record.isActive ? 'Active' : 'Inactive'} tone={record.isActive ? 'success' : 'danger'} />
-              {renderRoleActions(record)}
-            </>
-          );
-        }}
+        mobileCard={(role: Role) => (
+          <>
+            <div className="portal-card-row">{renderName(role)}{renderStatus(role)}</div>
+            <div className="portal-card-row">
+              <span className="portal-record__meta">{workspaceOf(role)} · {renderCount(role)}</span>
+              {renderActions(role)}
+            </div>
+          </>
+        )}
       />
-      <div className="portal-pagination-footer">
-        <span>Showing {roles.length ? ((pagination.page - 1) * pagination.pageSize) + 1 : 0}-{Math.min(pagination.page * pagination.pageSize, pagination.total)} of {pagination.total} roles</span>
-        <Pagination
-          current={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          responsive
-          showSizeChanger
-          showQuickJumper
-          showTotal={(total) => `Total ${total} roles`}
-          onChange={(page, pageSize) => setPagination((previous) => ({ ...previous, page, pageSize: pageSize || 20 }))}
-        />
-      </div>
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
-      {canCreateRole && (
-        <Modal
-          title="Create Role"
-          open={createModalVisible}
-          onCancel={() => {
-            setCreateModalVisible(false);
-            createForm.resetFields();
-          }}
-          onOk={() => createForm.submit()}
-          width={860}
-          style={{ top: 20 }}
-        >
-          <Form form={createForm} layout="vertical" onFinish={handleCreateRole}>
+      <Modal
+        title={t(editing === 'new' ? 'roles.create' : 'roles.edit')}
+        open={editing !== null}
+        onCancel={() => setEditing(null)}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        width={720}
+        forceRender
+      >
+        <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ isActive: true, permissions: [] }}>
+          <div className="portal-form-columns">
+            <Form.Item name="displayName" label={t('common.name')} rules={[{ required: true, message: t('common.required') }]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="name" label={t('roles.code')} extra={t('roles.code.help')} rules={[{ required: true, message: t('common.required') }]}>
+              <Input />
+            </Form.Item>
+          </div>
+          <Form.Item name="description" label={t('common.description')}>
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <div className="portal-form-columns">
             {isSuperAdmin && (
-              <Form.Item name="tenantId" label="Tenant Scope">
-                <Select allowClear options={tenantOptions} placeholder="Leave empty for global role" />
+              <Form.Item name="tenantId" label={t('roles.usedIn')}>
+                <TenantSelect known={edited?.tenantId ? { value: String(edited.tenantId), label: workspaceOf(edited) } : undefined} />
               </Form.Item>
             )}
-            <Row gutter={16}>
-              <Col xs={24} md={12}>
-                <Form.Item name="name" label="Role Name" rules={[{ required: true, message: 'Please enter role name' }]}>
-                  <Input />
-                </Form.Item>
-              </Col>
-              <Col xs={24} md={12}>
-                <Form.Item name="displayName" label="Display Name" rules={[{ required: true, message: 'Please enter display name' }]}>
-                  <Input />
-                </Form.Item>
-              </Col>
-            </Row>
-            <Form.Item name="description" label="Description">
-              <Input.TextArea rows={3} />
+            <Form.Item name="isActive" label={t('common.status')}>
+              <Select options={[{ value: true, label: t('common.active') }, { value: false, label: t('common.inactive') }]} />
             </Form.Item>
-            <Divider>Permissions</Divider>
-            {renderPermissionSelector(createForm)}
-            <Form.Item name="isActive" label="Active" valuePropName="checked">
-              <Switch />
+          </div>
+          {editing !== null && (
+            <Form.Item
+              name="permissions"
+              label={t('roles.tab.permissions')}
+              // The server ignores an empty list, so it would keep the old permissions.
+              rules={[{ required: true, type: 'array', min: 1, message: t('permissions.required') }]}
+            >
+              <PermissionPicker />
             </Form.Item>
-          </Form>
-        </Modal>
-      )}
+          )}
+        </Form>
+      </Modal>
 
-      {canUpdateRole && (
-        <Modal
-          title="Edit Role"
-          open={editModalVisible}
-          onCancel={() => {
-            setEditModalVisible(false);
-            setSelectedRole(null);
-            editForm.resetFields();
-          }}
-          onOk={() => editForm.submit()}
-          width={860}
-          style={{ top: 20 }}
-        >
-          <Form form={editForm} layout="vertical" onFinish={handleUpdateRole}>
-            {isSuperAdmin && (
-              <Form.Item name="tenantId" label="Tenant Scope">
-                <Select allowClear options={tenantOptions} placeholder="Leave empty for global role" />
-              </Form.Item>
-            )}
-            <Row gutter={16}>
-              <Col xs={24} md={12}>
-                <Form.Item name="name" label="Role Name" rules={[{ required: true, message: 'Please enter role name' }]}>
-                  <Input />
-                </Form.Item>
-              </Col>
-              <Col xs={24} md={12}>
-                <Form.Item name="displayName" label="Display Name" rules={[{ required: true, message: 'Please enter display name' }]}>
-                  <Input />
-                </Form.Item>
-              </Col>
-            </Row>
-            <Form.Item name="description" label="Description">
-              <Input.TextArea rows={3} />
-            </Form.Item>
-            <Divider>Permissions</Divider>
-            {renderPermissionSelector(editForm)}
-            <Form.Item name="isActive" label="Active" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Form>
-        </Modal>
-      )}
+      <InspectorDrawer title={viewing ? nameOf(viewing) : ''} open={viewing !== null} onClose={() => setViewing(null)}>
+        {viewing && (
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'status', label: t('common.status'), children: renderStatus(viewing) },
+              { key: 'code', label: t('roles.code'), children: <Tag className="portal-code">{viewing.name}</Tag> },
+              { key: 'description', label: t('common.description'), children: viewing.description || '-' },
+              { key: 'workspace', label: t('roles.usedIn'), children: workspaceOf(viewing) },
+              { key: 'created', label: t('common.createdAt'), children: format.dateTime(viewing.createdAt) },
+              { key: 'updated', label: t('common.updatedAt'), children: format.dateTime(viewing.updatedAt) },
+              { key: 'permissions', label: t('roles.tab.permissions'), children: <PermissionSummary names={parseRolePermissions(viewing.permissions)} /> },
+            ]}
+          />
+        )}
+      </InspectorDrawer>
     </div>
   );
 };

@@ -8,6 +8,7 @@ import { localeName, localeOptions } from '../config/locales';
 import { useFormat, useT } from '../i18n/useT';
 import { loadRoleForm, mergeRoleChanges, type RoleSnapshot, type RoleValues } from './tenantRoleConfig';
 import apiService from '../services/api';
+import { loadAll } from '../services/loadAll';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
@@ -179,8 +180,7 @@ const TenantManagement: React.FC = () => {
 
   const loadAdminUsers = async () => {
     try {
-      const response = await apiService.getAdminUsers(1, 100); // Load all admin users
-      setAdminUsers(response.data || []);
+      setAdminUsers(await loadAll<AdminUser>((page, pageSize) => apiService.getAdminUsers(page, pageSize)));
     } catch (error: any) {
       message.error(error.message || t('admins.loadFailed'));
     }
@@ -477,11 +477,12 @@ const TenantManagement: React.FC = () => {
           actions={[
             { key: 'configure', label: t('roles.configure'), onClick: () => openConfigModal(role) },
             { key: 'edit', label: t('common.edit'), onClick: () => openEditRoleModal(role) },
-            {
+            // The server keeps the default role.
+            !role.isDefault && {
               key: 'delete',
               label: t('common.delete'),
               danger: true,
-              confirm: { title: t('roles.delete.title', { name: role.name }), description: t('common.cannotUndo') },
+              confirm: { title: t('roles.delete.title', { name: role.name }), description: t('roles.delete.extension') },
               onClick: () => handleDeleteRole(role.id),
             },
           ]}
@@ -517,8 +518,8 @@ const TenantManagement: React.FC = () => {
             <Input
               className="portal-filter-toolbar__search"
               prefix={<SearchOutlined />}
-              placeholder={t('tenants.search')}
-              aria-label={t('tenants.search')}
+              placeholder={t('common.searchPage')}
+              aria-label={t('common.searchPage')}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               allowClear

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Result, Typography } from 'antd';
+import { Alert, Button, Form, Input, Result } from 'antd';
 import { useIntl } from 'react-intl';
+import AuthPage from '../components/auth/AuthPage';
 import { getApiBaseUrl } from '../services/api';
 
 type Proof = { email: string; code: string };
@@ -38,28 +39,23 @@ export default function RecoveryPage({ token }: { token: string }) {
     }
   };
   return (
-    <main style={{ maxWidth: 500, margin: '4vh auto', padding: 12, overflowWrap: 'anywhere' }}>
-      <Card>
-        <Typography.Text type="secondary">WAPro</Typography.Text>
-        <Typography.Title level={2}>{t('recipient')}</Typography.Title>
-        {!valid ? <Alert type="warning" message={t('missingLink')} /> : completed ? (
-          <Result status="success" title={t('done')} subTitle={t('doneText', { email: completed })}
-            extra={<Button type="primary" href="/forgot-password">{t('reset')}</Button>} />
-        ) : (
-          <Form layout="vertical" onFinish={submit} disabled={busy} requiredMark={false}>
-            <Typography.Paragraph>{t('recipientHelp')}</Typography.Paragraph>
-            <Form.Item name="email" label={t('target')} rules={[{ required: true, type: 'email', message: t('emailInvalid') }]}>
-              <Input type="email" autoComplete="email" maxLength={191} />
-            </Form.Item>
-            <Form.Item name="code" label={t('newCode')} rules={[{ required: true, pattern: /^[0-9]{6}$/, message: t('codeInvalid') }]}>
-              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-            </Form.Item>
-            <Alert message={t('impact')} type="warning" showIcon />
-            {error && <Alert role="alert" type="error" message={error} style={{ marginTop: 12 }} />}
-            <Button type="primary" block htmlType="submit" loading={busy} style={{ marginTop: 18 }}>{t('confirm')}</Button>
-          </Form>
-        )}
-      </Card>
-    </main>
+    <AuthPage title={t('recipient')} subtitle={valid && !completed ? t('recipientHelp') : undefined}>
+      {!valid ? <Alert type="warning" message={t('missingLink')} /> : completed ? (
+        <Result status="success" title={t('done')} subTitle={t('doneText', { email: completed })}
+          extra={<Button type="primary" href="/forgot-password">{t('reset')}</Button>} />
+      ) : (
+        <Form layout="vertical" onFinish={submit} disabled={busy} requiredMark={false}>
+          <Form.Item name="email" label={t('target')} rules={[{ required: true, type: 'email', message: t('emailInvalid') }]}>
+            <Input type="email" autoComplete="email" maxLength={191} />
+          </Form.Item>
+          <Form.Item name="code" label={t('newCode')} rules={[{ required: true, pattern: /^[0-9]{6}$/, message: t('codeInvalid') }]}>
+            <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
+          </Form.Item>
+          <Alert message={t('impact')} type="warning" showIcon />
+          {error && <Alert role="alert" type="error" message={error} style={{ marginTop: 12 }} />}
+          <Button type="primary" block htmlType="submit" loading={busy} style={{ marginTop: 18 }}>{t('confirm')}</Button>
+        </Form>
+      )}
+    </AuthPage>
   );
 }

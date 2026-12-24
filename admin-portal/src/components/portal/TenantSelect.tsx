@@ -1,7 +1,7 @@
 import React from 'react';
 import apiService from '../../services/api';
 import { useT } from '../../i18n/useT';
-import PagedSelect, { type OptionPage } from './PagedSelect';
+import PagedSelect, { type OptionPage, type PagedOption } from './PagedSelect';
 
 const PAGE_SIZE = 100;
 
@@ -19,11 +19,13 @@ const loadTenants = async (page: number): Promise<OptionPage> => {
 
 interface TenantSelectProps {
   value?: string | null;
-  onChange?: (value: string | null) => void;
+  onChange?: (value: string | null, option?: PagedOption) => void;
   /** Text without a choice. Default: all workspaces. */
   placeholder?: string;
   allowClear?: boolean;
   id?: string;
+  /** The saved workspace, shown by name before the list is loaded. */
+  known?: PagedOption;
 }
 
 /** Choose a workspace by name. Only platform admins see more than their own workspace. */

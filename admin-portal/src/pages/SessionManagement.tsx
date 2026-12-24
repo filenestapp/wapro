@@ -1,411 +1,187 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Button,
-  Tag,
-  message,
-  Space,
-  Pagination,
-  Tooltip,
-  Popconfirm,
-  Input,
-} from 'antd';
-import { PoweroffOutlined, DeleteOutlined, ReloadOutlined, CloseCircleOutlined } from '@ant-design/icons';
-import { useIntl } from 'react-intl';
+import React, { useState } from 'react';
+import { App, Button, Descriptions } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
 import FilterToolbar from '../components/portal/FilterToolbar';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import PagedSelect, { type OptionPage } from '../components/portal/PagedSelect';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
-
-interface AdminUser {
-  id: number;
-  username: string;
-  email: string;
-}
+import { useRecordList } from '../components/portal/useRecordList';
+import { deviceName } from '../utils/device';
 
 interface Session {
   id: number;
   adminUserId: number;
-  tenantId?: number;
-  tenantCode?: string;
-  tenantName?: string;
   ipAddress?: string;
-  ip?: string;
-  sessionToken: string;
+  userAgent?: string;
   expiresAt: string;
   isActive: boolean;
-  lastAccessedAt: string;
   createdAt: string;
-  updatedAt: string;
-  adminUser: AdminUser;
+  adminUser?: { username: string; displayName?: string; email: string };
 }
 
-const maskSessionToken = (token?: string) => {
-  if (!token) return 'No token';
-  if (token.length <= 12) return `••••${token.slice(-4)}`;
-  return `${token.slice(0, 6)}••••${token.slice(-4)}`;
+const loadAdmins = async (page: number): Promise<OptionPage> => {
+  const { data } = await apiService.getAdminUsers(page, 100);
+  return {
+    options: (data || []).map((admin: { id: number; username: string; displayName?: string; email: string }) => ({
+      value: String(admin.id),
+      label: admin.displayName || admin.username,
+      detail: admin.email,
+    })),
+    hasMore: (data || []).length >= 100,
+  };
 };
 
+const nameOf = (session: Session) =>
+  session.adminUser?.displayName || session.adminUser?.username || `#${session.adminUserId}`;
+
 const SessionManagement: React.FC = () => {
-  const intl = useIntl();
   const { hasPermission } = useAuth();
-  const canDeactivateSession = hasPermission('sessions:deactivate');
-  const canDeactivateUserSessions = hasPermission('sessions:deactivate_user');
-  const canDeleteSessions = hasPermission('sessions:delete');
-  const canCleanupSessions = hasPermission('sessions:cleanup');
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [cleanupLoading, setCleanupLoading] = useState(false);
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [filterAdminUserId, setFilterAdminUserId] = useState<string>('');
+  const t = useT();
+  const format = useFormat();
+  const { message, modal } = App.useApp();
+  const [adminId, setAdminId] = useState<string | null>(null);
+  const list = useRecordList<Session>(
+    ({ page, pageSize }) => apiService.getSessions(page, pageSize, adminId || undefined),
+    adminId || '',
+  );
+  const [viewing, setViewing] = useState<Session | null>(null);
 
-  useEffect(() => {
-    loadSessions();
-  }, [pagination.page, pagination.pageSize, filterAdminUserId]);
-
-  const loadSessions = async () => {
-    setLoading(true);
+  const run = async (change: () => Promise<unknown>, done: string, reload: () => unknown = list.reload) => {
     try {
-      const params: any = {
-        page: pagination.page,
-        pageSize: pagination.pageSize,
-      };
-
-      if (filterAdminUserId) {
-        params.adminUserId = filterAdminUserId;
-      }
-
-      const response = await apiService.getSessions(params.page, params.pageSize, params.adminUserId);
-      setSessions(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load sessions');
-      console.error('Load sessions error:', error);
-    } finally {
-      setLoading(false);
+      await change();
+      message.success(done);
+      reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     }
   };
 
-  const handleDeactivateSession = async (sessionId: number) => {
-    try {
-      await apiService.deactivateSession(sessionId.toString());
-      message.success('Session deactivated successfully');
-      loadSessions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to deactivate session');
-    }
+  const askCleanup = () => modal.confirm({
+    title: t('sessions.cleanup.title'),
+    content: t('sessions.cleanup.help'),
+    okText: t('sessions.cleanup'),
+    cancelText: t('common.cancel'),
+    onOk: () => run(() => apiService.cleanupExpiredSessions(), t('common.deleted')),
+  });
+
+  const isExpired = (session: Session) => new Date(session.expiresAt).getTime() < Date.now();
+
+  const renderStatus = (session: Session) => {
+    if (!session.isActive) return <StatusBadge label={t('sessions.ended')} />;
+    return isExpired(session)
+      ? <StatusBadge label={t('sessions.expired')} tone="warning" />
+      : <StatusBadge label={t('sessions.signedIn')} tone="success" />;
   };
 
-  const handleDeleteSession = async (sessionId: number) => {
-    try {
-      await apiService.deleteSession(sessionId.toString());
-      message.success('Session deleted successfully');
-      loadSessions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete session');
-    }
-  };
-
-  const handleDeactivateUserSessions = async (adminUserId: number) => {
-    try {
-      await apiService.deactivateUserSessions(adminUserId.toString());
-      message.success('All user sessions deactivated successfully');
-      loadSessions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to deactivate user sessions');
-    }
-  };
-
-  const handleCleanupExpiredSessions = async () => {
-    setCleanupLoading(true);
-    try {
-      await apiService.cleanupExpiredSessions();
-      message.success('Expired sessions cleaned up successfully');
-      loadSessions();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to cleanup expired sessions');
-    } finally {
-      setCleanupLoading(false);
-    }
-  };
-
-  const getStatusText = (session: Session) => {
-    if (!session.isActive) return 'Inactive';
-    const now = new Date();
-    const expiresAt = new Date(session.expiresAt);
-    if (expiresAt < now) return 'Expired';
-    return 'Active';
-  };
-
-  const getStatusTone = (session: Session) => {
-    const status = getStatusText(session);
-    if (status === 'Active') return 'success';
-    if (status === 'Expired') return 'warning';
-    return 'danger';
-  };
-
-  const getTenantScope = (session: Session) => {
-    if (session.tenantName || session.tenantCode) {
-      return `${session.tenantName || session.tenantCode}${session.tenantCode && session.tenantName ? ` (${session.tenantCode})` : ''}`;
-    }
-    return session.tenantId ? `Tenant #${session.tenantId}` : 'Global';
-  };
-
-  const getSessionIp = (session: Session) => session.ipAddress || session.ip || '-';
-
-  const renderSessionActions = (record: Session) => (
-    <Space>
-      {record.isActive && canDeactivateSession && (
-        <Tooltip title="Deactivate Session">
-          <Popconfirm
-            title="Are you sure you want to deactivate this session?"
-            onConfirm={() => handleDeactivateSession(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Button
-              type="text"
-              icon={<PoweroffOutlined />}
-              aria-label={`Deactivate session ${record.id}`}
-              danger
-            />
-          </Popconfirm>
-        </Tooltip>
-      )}
-      {canDeactivateUserSessions && (
-        <Tooltip title="Deactivate All User Sessions">
-          <Popconfirm
-            title={`Are you sure you want to deactivate all sessions for user ${record.adminUser?.username}?`}
-            onConfirm={() => handleDeactivateUserSessions(record.adminUserId)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Button
-              type="text"
-              icon={<CloseCircleOutlined />}
-              aria-label={`Deactivate all sessions for ${record.adminUser?.username || record.adminUserId}`}
-              danger
-            />
-          </Popconfirm>
-        </Tooltip>
-      )}
-      {canDeleteSessions && (
-        <Tooltip title="Delete Session">
-          <Popconfirm
-            title="Are you sure you want to permanently delete this session?"
-            onConfirm={() => handleDeleteSession(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Button
-              type="text"
-              icon={<DeleteOutlined />}
-              aria-label={`Delete session ${record.id}`}
-              danger
-            />
-          </Popconfirm>
-        </Tooltip>
-      )}
-    </Space>
+  const renderName = (session: Session) => (
+    <span className="portal-record__text">
+      <button type="button" className="portal-record__title" onClick={() => setViewing(session)}>{nameOf(session)}</button>
+      <span className="portal-record__meta">{session.adminUser?.email}</span>
+    </span>
   );
 
-  const columns = [
-    {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 80,
-    },
-    {
-      title: 'Admin User',
-      key: 'adminUser',
-      render: (record: Session) => (
-        <div>
-          <div><strong>{record.adminUser?.username || 'Unknown'}</strong></div>
-          <div style={{ fontSize: '12px', color: 'var(--portal-muted)' }}>
-            {record.adminUser?.email || 'No email'}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: 'Session Token',
-      dataIndex: 'sessionToken',
-      key: 'sessionToken',
-      ellipsis: {
-        showTitle: false,
-      },
-      render: (token: string) => (
-        <Tooltip placement="topLeft" title="Masked for security">
-          <Tag color="purple" className="portal-code">{maskSessionToken(token)}</Tag>
-        </Tooltip>
-      ),
-    },
-    {
-      title: 'Status',
-      key: 'status',
-      render: (_: unknown, record: Session) => (
-        <StatusBadge label={getStatusText(record)} tone={getStatusTone(record)} />
-      ),
-    },
-    {
-      title: 'Tenant Scope',
-      key: 'tenantScope',
-      render: (_: unknown, record: Session) => getTenantScope(record),
-    },
-    {
-      title: 'IP',
-      key: 'ip',
-      render: (_: unknown, record: Session) => getSessionIp(record),
-    },
-    {
-      title: 'Expires At',
-      dataIndex: 'expiresAt',
-      key: 'expiresAt',
-      render: (date: string) => {
-        const expiresAt = new Date(date);
-        const now = new Date();
-        const isExpired = expiresAt < now;
-        return (
-          <div style={{ color: isExpired ? 'var(--portal-danger)' : 'inherit' }}>
-            {expiresAt.toLocaleString()}
-          </div>
-        );
-      },
-    },
-    {
-      title: 'Last Accessed',
-      dataIndex: 'lastAccessedAt',
-      key: 'lastAccessedAt',
-      render: (date: string) => (
-        <div>
-          {date ? new Date(date).toLocaleString() : 'Never'}
-        </div>
-      ),
-    },
-    {
-      title: 'Created At',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      render: (date: string) => (
-        <div>
-          {new Date(date).toLocaleString()}
-        </div>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right' as const,
-      width: 140,
-      render: (_: unknown, record: Session) => renderSessionActions(record),
-    },
+  const deviceOf = (session: Session) => deviceName(session.userAgent) || t('sessions.unknownDevice');
+
+  const renderActions = (session: Session) => (
+    <RowActions
+      name={nameOf(session)}
+      actions={[
+        session.isActive && !isExpired(session) && hasPermission('sessions:deactivate') && {
+          key: 'end',
+          label: t('sessions.end'),
+          danger: true,
+          confirm: { title: t('sessions.end.title', { name: nameOf(session) }), description: t('sessions.end.help') },
+          onClick: () => run(() => apiService.deactivateSession(String(session.id)), t('common.saved')),
+        },
+        { key: 'view', label: t('common.details'), onClick: () => setViewing(session) },
+        hasPermission('sessions:deactivate_user') && {
+          key: 'end-all',
+          label: t('sessions.endAll'),
+          danger: true,
+          confirm: { title: t('sessions.endAll.title', { name: nameOf(session) }), description: t('sessions.endAll.help') },
+          onClick: () => run(() => apiService.deactivateUserSessions(String(session.adminUserId)), t('common.saved')),
+        },
+        hasPermission('sessions:delete') && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('sessions.delete.title', { name: nameOf(session) }), description: t('common.cannotUndo') },
+          onClick: () => run(() => apiService.deleteSession(String(session.id)), t('common.deleted'), list.reloadAfterDelete),
+        },
+      ]}
+    />
+  );
+
+  const columns: ColumnsType<Session> = [
+    { title: t('admins.admin'), key: 'admin', render: (_, session) => renderName(session) },
+    { title: t('sessions.device'), key: 'device', render: (_, session) => deviceOf(session) },
+    { title: t('sessions.ip'), key: 'ip', render: (_, session) => session.ipAddress || '-' },
+    { title: t('sessions.signedInAt'), key: 'createdAt', render: (_, session) => format.dateTime(session.createdAt) },
+    { title: t('sessions.expiresAt'), key: 'expiresAt', render: (_, session) => format.dateTime(session.expiresAt) },
+    { title: t('common.status'), key: 'status', render: (_, session) => renderStatus(session) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 160, render: (_, session) => renderActions(session) },
   ];
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="People & Access"
-        title="Sessions"
-        description="Inspect active admin sessions, last activity, origin IP, and terminate risky access."
+        title={t('nav.sessions')}
+        description={t('sessions.help')}
+        actions={hasPermission('sessions:cleanup') && <Button onClick={askCleanup}>{t('sessions.cleanup')}</Button>}
       />
       <FilterToolbar
-        controls={(
-          <Space>
-            <span>Filter by Admin User ID:</span>
-            <Input
-              placeholder="Enter admin user ID"
-              value={filterAdminUserId}
-              onChange={(e) => setFilterAdminUserId(e.target.value)}
-              style={{ width: 200 }}
-              allowClear
-            />
-          </Space>
+        controls={hasPermission('admin_users:list') && (
+          <PagedSelect loadPage={loadAdmins} value={adminId} onChange={value => setAdminId(value)} placeholder={t('sessions.allAdmins')} />
         )}
-        mobileControls={(
-          <>
-            <span>Filter by Admin User ID:</span>
-            <Input
-              placeholder="Enter admin user ID"
-              value={filterAdminUserId}
-              onChange={(e) => setFilterAdminUserId(e.target.value)}
-              allowClear
-            />
-          </>
-        )}
-        actions={(
-          <>
-            {canCleanupSessions && (
-              <Button
-                type="primary"
-                icon={<DeleteOutlined />}
-                onClick={handleCleanupExpiredSessions}
-                loading={cleanupLoading}
-                danger
-              >
-                Cleanup Expired
-              </Button>
-            )}
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={loadSessions}
-              loading={loading}
-            >
-              Refresh
-            </Button>
-          </>
-        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
       />
       <DataTableFrame
-        columns={columns}
-        dataSource={sessions}
         rowKey="id"
-        loading={loading}
+        columns={columns}
+        dataSource={list.rows}
+        loading={list.loading}
         pagination={false}
-        rowClassName={(record) => {
-          if (!record.isActive) return 'row-inactive';
-          const now = new Date();
-          const expiresAt = new Date(record.expiresAt);
-          if (expiresAt < now) return 'row-expired';
-          return '';
-        }}
-        mobileCard={(record: Session) => (
+        mobileCard={(session: Session) => (
           <>
-            <strong>{record.adminUser?.username || 'Unknown'}</strong>
-            <div style={{ color: 'var(--portal-muted)' }}>{record.adminUser?.email || 'No email'}</div>
-            <div>Tenant: {getTenantScope(record)}</div>
-            <div>Last activity: {record.lastAccessedAt ? new Date(record.lastAccessedAt).toLocaleString() : 'Never'}</div>
-            <div>IP: {getSessionIp(record)}</div>
-            <StatusBadge label={getStatusText(record)} tone={getStatusTone(record)} />
-            {renderSessionActions(record)}
+            <div className="portal-card-row">{renderName(session)}{renderStatus(session)}</div>
+            <div className="portal-card-row">
+              <span className="portal-record__text">
+                <span className="portal-record__meta">{deviceOf(session)} · {session.ipAddress || '-'}</span>
+                <span className="portal-record__meta">{format.dateTime(session.createdAt)}</span>
+              </span>
+              {renderActions(session)}
+            </div>
           </>
         )}
       />
-      <div className="portal-pagination-footer">
-        <span>Showing {sessions.length ? ((pagination.page - 1) * pagination.pageSize) + 1 : 0}-{Math.min(pagination.page * pagination.pageSize, pagination.total)} of {pagination.total} sessions</span>
-        <Pagination
-          current={pagination.page}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          responsive
-          showSizeChanger
-          showQuickJumper
-          showTotal={(total) => `Total ${total} sessions`}
-          onChange={(page, pageSize) => {
-            setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }));
-          }}
-        />
-      </div>
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
-      <style>{`
-        .row-inactive {
-          background-color: var(--portal-row-danger-bg) !important;
-        }
-        .row-expired {
-          background-color: var(--portal-row-warning-bg) !important;
-        }
-      `}</style>
+      <InspectorDrawer title={viewing ? nameOf(viewing) : ''} open={viewing !== null} onClose={() => setViewing(null)}>
+        {viewing && (
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'status', label: t('common.status'), children: renderStatus(viewing) },
+              { key: 'email', label: t('common.email'), children: viewing.adminUser?.email || '-' },
+              { key: 'device', label: t('sessions.device'), children: deviceOf(viewing) },
+              { key: 'ip', label: t('sessions.ip'), children: viewing.ipAddress || '-' },
+              { key: 'created', label: t('sessions.signedInAt'), children: format.dateTime(viewing.createdAt) },
+              { key: 'expires', label: t('sessions.expiresAt'), children: format.dateTime(viewing.expiresAt) },
+              { key: 'agent', label: t('sessions.browserInfo'), children: <span className="portal-pre">{viewing.userAgent || '-'}</span> },
+            ]}
+          />
+        )}
+      </InspectorDrawer>
     </div>
   );
 };

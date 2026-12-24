@@ -1,195 +1,119 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Input, Modal, Select, Space, Table, Typography } from 'antd';
+import React, { useState } from 'react';
+import { Descriptions, Input } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { EyeOutlined, ReloadOutlined } from '@ant-design/icons';
+import { SearchOutlined } from '@ant-design/icons';
 import apiService, { type AdminSetting } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFormat, useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
+import FilterToolbar from '../components/portal/FilterToolbar';
+import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
+import TenantSelect from '../components/portal/TenantSelect';
+import { useRecordList } from '../components/portal/useRecordList';
 
-const { Text } = Typography;
-
-const formatValue = (value: unknown) => {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  return JSON.stringify(value);
-};
-
-const formatValuePretty = (value: unknown) => {
-  if (typeof value === 'string') return value;
-  return JSON.stringify(value, null, 2);
+const valueText = (value: unknown, indent?: number) => {
+  if (value === null || value === undefined) return '-';
+  return typeof value === 'string' ? value : JSON.stringify(value, null, indent);
 };
 
 // Settings are written by the WAPro extension (per WhatsApp user) and synced to the server.
 // The admin API exposes them read-only: GET /admin/settings (paginated, tenant-scoped).
 const SettingsManagement: React.FC = () => {
   const { isSuperAdmin, hasPermission } = useAuth();
-  const [settings, setSettings] = useState<AdminSetting[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
-  const [tenantId, setTenantId] = useState<number | undefined>(undefined);
-  const [tenants, setTenants] = useState<{ id: number; name: string }[]>([]);
+  const t = useT();
+  const format = useFormat();
+  const list = useRecordList<AdminSetting>(({ page, pageSize, search, tenantId }) =>
+    apiService.getAdminSettings(page, pageSize, { search, tenantId: tenantId ? Number(tenantId) : undefined }));
   const [viewing, setViewing] = useState<AdminSetting | null>(null);
 
-  const canFilterTenants = isSuperAdmin && hasPermission('tenants:list');
+  const workspaceOf = (setting: AdminSetting) => setting.tenantName || `#${setting.tenantId}`;
+  const userOf = (setting: AdminSetting) => setting.userEmail || `#${setting.userId}`;
 
-  const loadSettings = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await apiService.getAdminSettings(pagination.page, pagination.pageSize, { search, tenantId });
-      setSettings(response.data || []);
-      setPagination(prev => (prev.total === response.pagination.total ? prev : { ...prev, total: response.pagination.total }));
-    } catch (err: any) {
-      setSettings([]);
-      setError(err?.message || 'Failed to load settings');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.pageSize, search, tenantId]);
+  const renderKey = (setting: AdminSetting) => (
+    <button type="button" className="portal-record__title portal-code" onClick={() => setViewing(setting)}>{setting.key}</button>
+  );
 
-  useEffect(() => {
-    loadSettings();
-  }, [loadSettings]);
+  const renderValue = (setting: AdminSetting) => (
+    <span className="portal-record__meta portal-clamp">{valueText(setting.value).slice(0, 200)}</span>
+  );
 
-  useEffect(() => {
-    if (!canFilterTenants) return;
-    apiService
-      .getTenants(1, 100)
-      .then(response => setTenants((response.data || []).map((tenant: any) => ({ id: tenant.id, name: tenant.name }))))
-      .catch((err: any) => setError(err?.message || 'Failed to load tenants'));
-  }, [canFilterTenants]);
-
-  const tenantLabel = (record: AdminSetting) =>
-    record.tenantName || tenants.find(t => t.id === record.tenantId)?.name || `Tenant #${record.tenantId}`;
+  const renderActions = (setting: AdminSetting) => (
+    <RowActions name={setting.key} actions={[{ key: 'view', label: t('common.details'), onClick: () => setViewing(setting) }]} />
+  );
 
   const columns: ColumnsType<AdminSetting> = [
-    { title: 'Key', dataIndex: 'key', key: 'key', width: '24%', render: (key: string) => <Text code>{key}</Text> },
+    { title: t('settings.key'), key: 'key', render: (_, setting) => renderKey(setting) },
+    { title: t('settings.value'), key: 'value', render: (_, setting) => renderValue(setting) },
     {
-      title: 'Value',
-      dataIndex: 'value',
-      key: 'value',
-      ellipsis: true,
-      render: (value: unknown) => <Text style={{ fontFamily: 'monospace', fontSize: 12 }}>{formatValue(value)}</Text>,
+      title: t(isSuperAdmin ? 'common.workspace' : 'common.whatsappUser'),
+      key: 'owner',
+      render: (_, setting) => (isSuperAdmin ? (
+        <span className="portal-record__text">
+          <span>{workspaceOf(setting)}</span>
+          <span className="portal-record__meta">{userOf(setting)}</span>
+        </span>
+      ) : userOf(setting)),
     },
-    ...(isSuperAdmin
-      ? [{ title: 'Tenant', key: 'tenant', width: '14%', render: (_: unknown, record: AdminSetting) => tenantLabel(record) }]
-      : []),
-    {
-      title: 'WhatsApp user',
-      key: 'user',
-      width: '16%',
-      render: (_: unknown, record: AdminSetting) => record.userEmail || `User #${record.userId}`,
-    },
-    { title: 'Updated', dataIndex: 'updatedAt', key: 'updatedAt', width: '16%' },
-    {
-      title: '',
-      key: 'actions',
-      width: 64,
-      render: (_: unknown, record: AdminSetting) => (
-        <Button type="text" icon={<EyeOutlined />} aria-label={`View ${record.key}`} onClick={() => setViewing(record)} />
-      ),
-    },
+    { title: t('common.updatedAt'), key: 'updatedAt', render: (_, setting) => format.dateTime(setting.updatedAt) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 100, render: (_, setting) => renderActions(setting) },
   ];
 
   return (
     <div className="portal-responsive-page">
-      <PageHeader
-        eyebrow="System"
-        title="Settings"
-        description="Settings synced from the WAPro extension. Users change them in the extension; this view is read-only."
-        actions={
+      <PageHeader title={t('nav.settings')} description={t('settings.help')} />
+      <FilterToolbar
+        controls={(
           <>
-            <Input.Search
+            <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('settings.search')}
+              aria-label={t('settings.search')}
+              value={list.searchTerm}
+              onChange={(event) => list.setSearchTerm(event.target.value)}
+              onPressEnter={list.searchNow}
               allowClear
-              placeholder="Search by key"
-              style={{ width: 220 }}
-              value={searchInput}
-              onChange={event => {
-                setSearchInput(event.target.value);
-                if (!event.target.value) {
-                  setSearch('');
-                  setPagination(prev => ({ ...prev, page: 1 }));
-                }
-              }}
-              onSearch={value => {
-                setSearch(value.trim());
-                setPagination(prev => ({ ...prev, page: 1 }));
-              }}
             />
-            {canFilterTenants && (
-              <Select
-                allowClear
-                placeholder="All tenants"
-                style={{ width: 200 }}
-                value={tenantId}
-                onChange={value => {
-                  setTenantId(value);
-                  setPagination(prev => ({ ...prev, page: 1 }));
-                }}
-                options={tenants.map(tenant => ({ value: tenant.id, label: tenant.name }))}
-                showSearch
-                optionFilterProp="label"
-              />
-            )}
-            <Button icon={<ReloadOutlined />} onClick={loadSettings} loading={loading}>
-              Refresh
-            </Button>
+            {isSuperAdmin && hasPermission('tenants:list') && <TenantSelect value={list.tenantId} onChange={list.setTenantId} />}
           </>
-        }
+        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
       />
-
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            message="Could not load settings"
-            description={error}
-            action={<Button size="small" onClick={loadSettings}>Retry</Button>}
-          />
+      <DataTableFrame
+        rowKey={(setting) => `${setting.tenantId}:${setting.userId}:${setting.key}`}
+        columns={columns}
+        dataSource={list.rows}
+        loading={list.loading}
+        pagination={false}
+        mobileCard={(setting: AdminSetting) => (
+          <>
+            {renderKey(setting)}
+            {renderValue(setting)}
+            <span className="portal-record__meta">{isSuperAdmin ? `${workspaceOf(setting)} · ` : ''}{userOf(setting)}</span>
+          </>
         )}
+      />
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
-        <Card className="portal-card">
-          <Table<AdminSetting>
-            columns={columns}
-            dataSource={settings}
-            rowKey={record => `${record.tenantId}:${record.userId}:${record.key}`}
-            loading={loading}
-            locale={{ emptyText: search ? 'No settings match this key.' : 'No settings have been synced yet.' }}
-            pagination={{
-              current: pagination.page,
-              pageSize: pagination.pageSize,
-              total: pagination.total,
-              showSizeChanger: true,
-              showTotal: total => `Total ${total} settings`,
-              onChange: (page, pageSize) => setPagination(prev => ({ ...prev, page, pageSize: pageSize || prev.pageSize })),
-            }}
-          />
-        </Card>
-      </Space>
-
-      <Modal
-        title={viewing ? <Text code>{viewing.key}</Text> : null}
-        open={!!viewing}
-        onCancel={() => setViewing(null)}
-        footer={<Button onClick={() => setViewing(null)}>Close</Button>}
-        width={640}
-      >
+      <InspectorDrawer title={viewing?.key || ''} open={viewing !== null} onClose={() => setViewing(null)}>
         {viewing && (
-          <Space direction="vertical" style={{ width: '100%' }}>
-            <Text type="secondary">
-              {isSuperAdmin ? `${tenantLabel(viewing)} · ` : ''}
-              {viewing.userEmail || `User #${viewing.userId}`} · updated {viewing.updatedAt}
-            </Text>
-            <pre style={{ maxHeight: 420, overflow: 'auto', margin: 0, padding: 12, borderRadius: 8, background: 'rgba(127,127,127,0.08)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-              {formatValuePretty(viewing.value)}
-            </pre>
-          </Space>
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'workspace', label: t('common.workspace'), children: workspaceOf(viewing) },
+              { key: 'user', label: t('common.whatsappUser'), children: userOf(viewing) },
+              { key: 'updated', label: t('common.updatedAt'), children: format.dateTime(viewing.updatedAt) },
+              { key: 'value', label: t('settings.value'), children: <span className="portal-pre portal-code">{valueText(viewing.value, 2)}</span> },
+            ]}
+          />
         )}
-      </Modal>
+      </InspectorDrawer>
     </div>
   );
 };

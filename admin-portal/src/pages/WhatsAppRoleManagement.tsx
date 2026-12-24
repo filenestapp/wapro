@@ -1,29 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useIntl } from 'react-intl';
-import {
-  Table,
-  Card,
-  Button,
-  Tag,
-  Modal,
-  Form,
-  message,
-  Space,
-  Input,
-  Select,
-  Tooltip,
-  Popconfirm,
-  Switch,
-  Checkbox,
-  Row,
-  Col,
-  Divider,
-  Tabs,
-} from 'antd';
-import { EditOutlined, DeleteOutlined, PlusOutlined, AppstoreOutlined, SafetyOutlined, SettingOutlined, ReloadOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { App, Button, Checkbox, Form, Input, Modal, Select, Switch, Tabs, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined } from '@ant-design/icons';
 import apiService from '../services/api';
+import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
+import { useT } from '../i18n/useT';
 import PageHeader from '../components/portal/PageHeader';
+import FilterToolbar from '../components/portal/FilterToolbar';
+import DataTableFrame from '../components/portal/DataTableFrame';
+import EmptyState from '../components/portal/EmptyState';
+import type { PagedOption } from '../components/portal/PagedSelect';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
+import StatusBadge from '../components/portal/StatusBadge';
+import TenantSelect from '../components/portal/TenantSelect';
 import {
   defaultExtensionOperations,
   defaultExtensionPages,
@@ -33,664 +24,389 @@ import {
   resolveRolePermissionMap,
 } from '../config/extensionPermissionCatalog';
 
-interface RolePermission {
-  smartReply: boolean;
-  translate: boolean;
-  screenshot: boolean;
-  quickReply: boolean;
-  messageFunctions: boolean;
-  pages: Record<string, boolean>;
-  operations: Record<string, boolean>;
+type Flags = Record<string, boolean>;
+
+interface RolePermissions {
+  smartReply?: boolean;
+  translate?: boolean;
+  screenshot?: boolean;
+  quickReply?: boolean;
+  messageFunctions?: boolean;
+  pages: Flags;
+  operations: Flags;
+  roleUnavailable?: boolean;
 }
 
 interface Action {
   id: number;
-  actionId: string;
   name: string;
-  description: string;
+  description?: string;
   isActive: boolean;
-  priority: number;
 }
 
 interface WhatsAppRole {
   id: number;
-  tenantId: number;
   name: string;
-  description: string;
+  description?: string;
   isActive: boolean;
   isDefault: boolean;
-  createdAt: string;
-  updatedAt: string;
-  actions?: Action[];
 }
 
-interface RoleActionAssignment {
-  actionId: number;
-  actionCode?: string;
-  name?: string;
-  icon?: string;
-  label?: string;
-  description?: string;
-  checked: number;
-}
-
-interface TenantOption {
-  id: number;
+interface RoleFormValues {
   name: string;
-  code?: string;
+  description?: string;
+  isActive: boolean;
+  isDefault: boolean;
 }
+
+interface ConfigValues {
+  pages: Flags;
+  operations: Flags;
+  actionIds?: number[];
+}
+
+interface RoleConfig {
+  role: WhatsAppRole;
+  permissions: RolePermissions;
+  /** IDs of the AI actions the role has now. */
+  assigned: number[];
+  actions: Action[];
+}
+
+const validMap = (map: unknown): map is Flags => !!map && typeof map === 'object' && !Array.isArray(map)
+  && Object.keys(map).length > 0 && Object.values(map).every(value => typeof value === 'boolean');
 
 const WhatsAppRoleManagement: React.FC = () => {
-  const { isSuperAdmin, tenantScopeId, user } = useAuth();
+  const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
+  const t = useT();
+  const { message } = App.useApp();
+  const [workspace, setWorkspace] = useState<PagedOption | null>(null);
+  const tenantId = isSuperAdmin ? Number(workspace?.value) || undefined : tenantScopeId;
   const [roles, setRoles] = useState<WhatsAppRole[]>([]);
-  const configRequest = useRef(0);
-  const { locale } = useIntl();
-  const [tenants, setTenants] = useState<TenantOption[]>([]);
-  const [actions, setActions] = useState<Action[]>([]);
   const [loading, setLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [configModalVisible, setConfigModalVisible] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<WhatsAppRole | null>(null);
-  const [selectedRoleActions, setSelectedRoleActions] = useState<RoleActionAssignment[]>([]);
-  const [selectedRolePermissions, setSelectedRolePermissions] = useState<RolePermission | null>(null);
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
-  const [configForm] = Form.useForm();
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-  const [tenantId, setTenantId] = useState<number | undefined>(tenantScopeId);
+  // null: closed, 'new': create, otherwise the role being edited.
+  const [editing, setEditing] = useState<WhatsAppRole | 'new' | null>(null);
+  const [config, setConfig] = useState<RoleConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [form] = Form.useForm<RoleFormValues>();
+  const [configForm] = Form.useForm<ConfigValues>();
+  const latestLoad = useRef(0);
+  const configRequest = useRef(0);
 
+  const showError = useCallback((error: unknown, fallback: string) => {
+    message.error(error instanceof Error ? error.message : t(fallback));
+  }, [message, t]);
+
+  // A platform admin starts with the first workspace, because roles belong to one workspace.
   useEffect(() => {
-    setConfigModalVisible(false);
-    setSelectedRolePermissions(null);
-    return () => { configRequest.current += 1; };
-  }, [tenantId]);
+    if (!isSuperAdmin) return undefined;
+    let current = true;
+    apiService.getTenants(1, 1)
+      .then(({ data }) => {
+        const first = data?.[0];
+        if (current && first) setWorkspace(chosen => chosen ?? { value: String(first.id), label: first.name || first.code });
+      })
+      .catch(error => { if (current) showError(error, 'tenants.loadFailed'); });
+    return () => { current = false; };
+  }, [isSuperAdmin, showError]);
 
-  useEffect(() => {
-    if (isSuperAdmin) {
-      loadTenants();
-    } else if (tenantScopeId) {
-      setTenantId(tenantScopeId);
-    }
-  }, [isSuperAdmin, tenantScopeId]);
-
-  useEffect(() => {
-    if (!tenantId) return;
-    loadRoles();
-    loadActions();
-  }, [pagination.page, pagination.pageSize, tenantId]);
-
-  const loadTenants = async () => {
-    try {
-      const response = await apiService.getTenants(1, 100);
-      const tenantList = response.data || [];
-      setTenants(tenantList);
-      if (!tenantId && tenantList.length > 0) {
-        setTenantId(tenantList[0].id);
-      }
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load tenants');
-    }
-  };
-
-  const loadRoles = async () => {
+  const loadRoles = useCallback(async () => {
+    const current = ++latestLoad.current;
     if (!tenantId) return;
     setLoading(true);
     try {
       const response = await apiService.getWhatsAppRoles(tenantId);
-      const rolesData = response.roles || [];
-      setRoles(rolesData);
-      setPagination(prev => ({ ...prev, total: rolesData.length }));
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load WhatsApp roles');
+      if (current === latestLoad.current) setRoles(response.roles || []);
+    } catch (error) {
+      if (current === latestLoad.current) showError(error, 'roles.loadFailed');
     } finally {
-      setLoading(false);
+      if (current === latestLoad.current) setLoading(false);
     }
-  };
+  }, [showError, tenantId]);
 
-  const loadActions = async () => {
-    if (!tenantId) return;
-    try {
-      const response = await apiService.getActions(tenantId, 1, 100);
-      setActions(response.data || response);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load actions');
-      console.error('Load actions error:', error);
-    }
-  };
+  useEffect(() => {
+    setRoles([]);
+    setEditing(null);
+    setConfig(null);
+    loadRoles();
+    return () => {
+      latestLoad.current += 1;
+      configRequest.current += 1;
+    };
+  }, [loadRoles]);
 
-  const loadRoleActions = async (roleId: number) => {
-    if (!tenantId) return;
-    try {
-      const response = await apiService.getRoleActions(tenantId, roleId);
-      setSelectedRoleActions(response.actions || []);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load role actions');
-      console.error('Load role actions error:', error);
-    }
-  };
+  // After a save or delete, read the workspace that is chosen then.
+  const reloadRoles = useRef(loadRoles);
+  reloadRoles.current = loadRoles;
 
-  const loadRolePermissions = async (roleId: number) => {
-    if (!tenantId) return;
-    try {
-      const response = await apiService.getRolePermissions(tenantId, roleId);
-      setSelectedRolePermissions(response.permissions);
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load role permissions');
-      console.error('Load role permissions error:', error);
-    }
-  };
-
-  const handleCreateRole = async (values: any) => {
-    if (!tenantId) return;
-    try {
-      await apiService.createWhatsAppRole(tenantId, values);
-      message.success('WhatsApp role created successfully');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to create WhatsApp role');
-    }
-  };
-
-  const handleUpdateRole = async (values: any) => {
-    if (!selectedRole || !tenantId) return;
-
-    try {
-      await apiService.updateWhatsAppRole(tenantId, selectedRole.id, values);
-      message.success('WhatsApp role updated successfully');
-      setEditModalVisible(false);
-      setSelectedRole(null);
-      editForm.resetFields();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update WhatsApp role');
-    }
-  };
-
-  const handleDeleteRole = async (roleId: number) => {
-    if (!tenantId) return;
-    try {
-      await apiService.deleteWhatsAppRole(tenantId, roleId);
-      message.success('WhatsApp role deleted successfully');
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete WhatsApp role');
-    }
-  };
-
-  const handleUpdateRoleConfig = async (values: any) => {
-    if (!selectedRole || !tenantId || !selectedRolePermissions || !configModalVisible) return;
-
-    try {
-      const operations = resolveRolePermissionMap(values.operations, defaultExtensionOperations, optInExtensionOperationKeys);
-      // Update permissions
-      const permissionsData = {
-        smartReply: !!operations.smartReply,
-        translate: !!operations.translate,
-        screenshot: !!operations.screenshot,
-        quickReply: !!operations.quickReply,
-        messageFunctions: !!operations.messageFunctions,
-        pages: resolveRolePermissionMap(values.pages, defaultExtensionPages, optInExtensionPageKeys),
-        operations,
-      };
-      await apiService.updateRolePermissions(tenantId, selectedRole.id, permissionsData);
-
-      // Update actions
-      const actionIds = values.actionIds || [];
-      const checked = actionIds.map(() => 1);
-      await apiService.updateRoleActions(tenantId, selectedRole.id, {
-        actionIds,
-        checked,
-      });
-
-      message.success('Role configuration updated successfully');
-      setConfigModalVisible(false);
-      setSelectedRole(null);
-      setSelectedRoleActions([]);
-      setSelectedRolePermissions(null);
-      configForm.resetFields();
-      loadRoles();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update role configuration');
-    }
-  };
-
-  const openEditModal = (role: WhatsAppRole) => {
+  const openEditor = (role: WhatsAppRole | 'new') => {
     configRequest.current += 1;
-    setSelectedRole(role);
-    editForm.setFieldsValue({
-      name: role.name,
-      description: role.description,
-      isActive: role.isActive,
-      isDefault: role.isDefault,
-    });
-    setEditModalVisible(true);
+    form.resetFields();
+    if (role !== 'new') {
+      form.setFieldsValue({
+        name: role.name, description: role.description, isActive: role.isActive, isDefault: role.isDefault,
+      });
+    }
+    setEditing(role);
   };
 
-  const openConfigModal = async (role: WhatsAppRole) => {
+  const handleSave = async (values: RoleFormValues) => {
+    if (!editing || !tenantId || saving) return;
+    setSaving(true);
+    try {
+      if (editing === 'new') await apiService.createWhatsAppRole(tenantId, values);
+      else await apiService.updateWhatsAppRole(tenantId, editing.id, values);
+      message.success(t('common.saved'));
+      setEditing(null);
+      reloadRoles.current();
+    } catch (error) {
+      showError(error, 'common.saveFailed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (role: WhatsAppRole) => {
+    if (!tenantId) return;
+    try {
+      await apiService.deleteWhatsAppRole(tenantId, role.id);
+      message.success(t('common.deleted'));
+      reloadRoles.current();
+    } catch (error) {
+      showError(error, 'common.deleteFailed');
+    }
+  };
+
+  const openConfig = async (role: WhatsAppRole) => {
     if (!tenantId) return;
     const request = ++configRequest.current;
     const result = await Promise.all([
-      apiService.getRoleActions(tenantId, role.id),
       apiService.getRolePermissions(tenantId, role.id),
+      apiService.getRoleActions(tenantId, role.id),
+      loadAll<Action>((page, pageSize) => apiService.getActions(tenantId, page, pageSize)),
     ]).catch(() => null);
     if (request !== configRequest.current) return;
 
-    const roleActionsData = result?.[0]?.actions;
-    const permissionsData = result?.[1]?.permissions;
-    const validMap = (map: unknown) => map && typeof map === 'object' && !Array.isArray(map)
-      && Object.keys(map).length > 0 && Object.values(map).every(value => typeof value === 'boolean');
-    if (!Array.isArray(roleActionsData) || permissionsData?.roleUnavailable
-        || !validMap(permissionsData?.pages) || !validMap(permissionsData?.operations)) {
-      message.error(locale === 'zh'
-        ? '暂时无法读取角色权限。请重新点击配置按钮重试。'
-        : 'Role permissions are unavailable. Select Configure again to retry.');
+    const permissions: RolePermissions | undefined = result?.[0]?.permissions;
+    const assignments: { actionId: number; checked: number }[] | undefined = result?.[1]?.actions;
+    if (!result || !permissions || permissions.roleUnavailable || !Array.isArray(assignments)
+        || !validMap(permissions.pages) || !validMap(permissions.operations)) {
+      message.error(t('roles.readFailed'));
       return;
     }
-
-    setSelectedRole(role);
-    setSelectedRoleActions(roleActionsData);
-    setSelectedRolePermissions(permissionsData);
-
-    // Get checked action IDs directly from the response
-    // Note: ra.actionId is the Action table's ID, ra.action.id is also the Action's ID
-    // The checkbox uses action.id (Action's ID), so we need to map to that
-    const checkedActionIds = roleActionsData
-      .filter(ra => ra.checked === 1)
-      .map(ra => ra.actionId);
-
-    // Set form values immediately with the loaded data
+    const assigned = assignments.filter(item => item.checked === 1).map(item => item.actionId);
     configForm.setFieldsValue({
-      pages: resolveRolePermissionMap(permissionsData.pages, defaultExtensionPages, optInExtensionPageKeys),
+      pages: resolveRolePermissionMap(permissions.pages, defaultExtensionPages, optInExtensionPageKeys),
       operations: {
-        ...resolveRolePermissionMap(permissionsData.operations, defaultExtensionOperations, optInExtensionOperationKeys),
-        smartReply: permissionsData.smartReply ?? true,
-        translate: permissionsData.translate ?? true,
-        screenshot: permissionsData.screenshot ?? true,
-        quickReply: permissionsData.quickReply ?? true,
-        messageFunctions: permissionsData.messageFunctions ?? true,
-        ...(permissionsData.operations || {}),
+        ...resolveRolePermissionMap(permissions.operations, defaultExtensionOperations, optInExtensionOperationKeys),
+        smartReply: permissions.smartReply ?? true,
+        translate: permissions.translate ?? true,
+        screenshot: permissions.screenshot ?? true,
+        quickReply: permissions.quickReply ?? true,
+        messageFunctions: permissions.messageFunctions ?? true,
+        ...permissions.operations,
       },
-      // Actions
-      actionIds: checkedActionIds,
+      actionIds: assigned,
     });
-
-    setConfigModalVisible(true);
+    setConfig({ role, permissions, assigned, actions: result[2] });
   };
 
-  const columns = [
-    {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 80,
-    },
-    {
-      title: 'Name',
-      dataIndex: 'name',
-      key: 'name',
-      render: (name: string) => (
-        <Tag color="blue">{name}</Tag>
-      ),
-    },
-    {
-      title: 'Description',
-      dataIndex: 'description',
-      key: 'description',
-      ellipsis: {
-        showTitle: false,
-      },
-      render: (description: string) => (
-        <Tooltip placement="topLeft" title={description}>
-          {description}
-        </Tooltip>
-      ),
-    },
-    {
-      title: 'Status',
-      dataIndex: 'isActive',
-      key: 'isActive',
-      render: (isActive: boolean, record: WhatsAppRole) => (
-        <Space>
-          <Tag color={isActive ? 'green' : 'red'}>
-            {isActive ? 'Active' : 'Inactive'}
-          </Tag>
-          {record.isDefault && (
-            <Tag color="gold">Default</Tag>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: 'Created At',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      render: (date: string) => (
-        <div>
-          {new Date(date).toLocaleString()}
-        </div>
-      ),
-    },
-    {
-      title: 'Operations',
-      key: 'operations',
-      fixed: 'right' as const,
-      width: 140,
-      render: (record: WhatsAppRole) => (
-        <Space>
-          <Tooltip title="Configure Permissions & Actions">
-            <Button
-              type="text"
-              icon={<SettingOutlined />}
-              onClick={() => openConfigModal(record)}
-            />
-          </Tooltip>
-          <Tooltip title="Edit Role">
-            <Button
-              type="text"
-              icon={<EditOutlined />}
-              onClick={() => openEditModal(record)}
-            />
-          </Tooltip>
-          <Popconfirm
-            title="Delete this WhatsApp role?"
-            description="Its users get the default role and sign in again."
-            onConfirm={() => handleDeleteRole(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Tooltip title="Delete Role">
-              <Button
-                type="text"
-                icon={<DeleteOutlined />}
-                danger
-              />
-            </Tooltip>
-          </Popconfirm>
-        </Space>
-      ),
-    },
+  const handleSaveConfig = async (values: ConfigValues) => {
+    if (!config || !tenantId || saving) return;
+    setSaving(true);
+    const { role, permissions, assigned, actions } = config;
+    try {
+      if (hasPermission('whatsapp_roles:update_permissions')) {
+        // Saved keys that this dialog does not show keep their value.
+        const operations = {
+          ...permissions.operations,
+          ...resolveRolePermissionMap(values.operations, defaultExtensionOperations, optInExtensionOperationKeys),
+        };
+        await apiService.updateRolePermissions(tenantId, role.id, {
+          smartReply: !!operations.smartReply,
+          translate: !!operations.translate,
+          screenshot: !!operations.screenshot,
+          quickReply: !!operations.quickReply,
+          messageFunctions: !!operations.messageFunctions,
+          pages: {
+            ...permissions.pages,
+            ...resolveRolePermissionMap(values.pages, defaultExtensionPages, optInExtensionPageKeys),
+          },
+          operations,
+        });
+      }
+      if (hasPermission('whatsapp_roles:update_actions')) {
+        // The route replaces the whole list, so assigned actions that are not listed are sent again.
+        const hidden = assigned.filter(id => !actions.some(action => action.id === id));
+        const actionIds = Array.from(new Set([...hidden, ...(values.actionIds || [])]));
+        await apiService.updateRoleActions(tenantId, role.id, { actionIds, checked: actionIds.map(() => 1) });
+      }
+      message.success(t('common.saved'));
+      setConfig(null);
+      reloadRoles.current();
+    } catch (error) {
+      showError(error, 'roles.saveUnconfirmed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canConfigure = hasPermission('whatsapp_roles:get_permissions') && hasPermission('whatsapp_roles:get_actions')
+    && (hasPermission('whatsapp_roles:update_permissions') || hasPermission('whatsapp_roles:update_actions'));
+
+  const renderName = (role: WhatsAppRole) => (
+    <span className="portal-record__text">
+      <span>{role.name} {role.isDefault && <StatusBadge label={t('roles.default')} tone="info" />}</span>
+      {role.description && <span className="portal-record__meta">{role.description}</span>}
+    </span>
+  );
+
+  const renderStatus = (role: WhatsAppRole) => (
+    <StatusBadge label={t(role.isActive ? 'common.active' : 'common.inactive')} tone={role.isActive ? 'success' : 'default'} />
+  );
+
+  const renderActions = (role: WhatsAppRole) => (
+    <RowActions
+      name={role.name}
+      visible={2}
+      actions={[
+        canConfigure && { key: 'configure', label: t('roles.configure'), onClick: () => openConfig(role) },
+        hasPermission('whatsapp_roles:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(role) },
+        // The server keeps the default role.
+        hasPermission('whatsapp_roles:delete') && !role.isDefault && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('roles.delete.title', { name: role.name }), description: t('roles.delete.extension') },
+          onClick: () => handleDelete(role),
+        },
+      ]}
+    />
+  );
+
+  const columns: ColumnsType<WhatsAppRole> = [
+    { title: t('admins.role'), key: 'name', render: (_, role) => renderName(role) },
+    { title: t('common.status'), key: 'status', render: (_, role) => renderStatus(role) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 200, render: (_, role) => renderActions(role) },
   ];
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="Extension Access"
-        title="WhatsApp Roles"
-        description="Configure which extension pages and in-page operations each WhatsApp user role can access."
-        scopeLabel={tenantId ? (isSuperAdmin ? `Tenant #${tenantId}` : user?.tenantName || user?.tenantCode || `Tenant #${tenantId}`) : 'Select tenant'}
-        actions={
-          <Space wrap>
-            {isSuperAdmin && (
-              <Select
-                placeholder="Select tenant"
-                style={{ width: 220 }}
-                value={tenantId}
-                onChange={setTenantId}
-                options={tenants.map((tenant) => ({
-                  label: tenant.code ? `${tenant.name} (${tenant.code})` : tenant.name,
-                  value: tenant.id,
-                }))}
-              />
-            )}
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              disabled={!tenantId}
-              onClick={() => setCreateModalVisible(true)}
-            >
-              Create WhatsApp Role
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={loadRoles} loading={loading} disabled={!tenantId}>
-              Refresh
-            </Button>
-          </Space>
-        }
+        title={t('nav.whatsapp-roles')}
+        description={t('roles.extension.help')}
+        actions={hasPermission('whatsapp_roles:create') && (
+          <Button type="primary" icon={<PlusOutlined />} disabled={!tenantId} onClick={() => openEditor('new')}>{t('roles.create')}</Button>
+        )}
+      />
+      <FilterToolbar
+        controls={isSuperAdmin && (
+          <TenantSelect
+            value={workspace?.value}
+            known={workspace || undefined}
+            allowClear={false}
+            placeholder={t('common.chooseWorkspace')}
+            onChange={(_, option) => { if (option) setWorkspace(option); }}
+          />
+        )}
+        actions={<RefreshButton onClick={loadRoles} loading={loading} />}
+      />
+      <DataTableFrame
+        rowKey="id"
+        columns={columns}
+        dataSource={roles}
+        loading={loading}
+        pagination={false}
+        emptyDescription={t('roles.empty')}
+        mobileCard={(role: WhatsAppRole) => (
+          <>
+            <div className="portal-card-row">{renderName(role)}{renderStatus(role)}</div>
+            {renderActions(role)}
+          </>
+        )}
       />
 
-      <Card className="portal-card">
-        <Table
-          columns={columns}
-          dataSource={roles}
-          rowKey="id"
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          sticky
-          pagination={{
-            current: pagination.page,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `Total ${total} roles`,
-            onChange: (page, pageSize) => {
-              setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }));
-            },
-          }}
-        />
-      </Card>
-
-      {/* Create Role Modal */}
       <Modal
-        title="Create WhatsApp Role"
-        open={createModalVisible}
-        onCancel={() => {
-          setCreateModalVisible(false);
-          createForm.resetFields();
-        }}
-        onOk={() => createForm.submit()}
-        width={600}
+        title={t(editing === 'new' ? 'roles.create' : 'roles.edit')}
+        open={editing !== null}
+        onCancel={() => setEditing(null)}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        forceRender
       >
-        <Form
-          form={createForm}
-          layout="vertical"
-          onFinish={handleCreateRole}
-        >
-          <Form.Item
-            name="name"
-            label="Role Name"
-            rules={[{ required: true, message: 'Please enter role name' }]}
-          >
-            <Input placeholder="e.g., admin, user, moderator" />
+        <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ isActive: true, isDefault: false }}>
+          <Form.Item name="name" label={t('common.name')} rules={[{ required: true, message: t('common.required') }]}>
+            <Input />
           </Form.Item>
-
-          <Form.Item
-            name="description"
-            label="Description"
-          >
-            <Input.TextArea placeholder="Description of this role" rows={3} />
+          <Form.Item name="description" label={t('common.description')}>
+            <Input.TextArea rows={2} />
           </Form.Item>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="isActive"
-                label="Active"
-                valuePropName="checked"
-                initialValue={true}
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                name="isDefault"
-                label="Default Role"
-                valuePropName="checked"
-                initialValue={false}
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-          </Row>
+          <Form.Item name="isActive" label={t('common.status')}>
+            <Select options={[{ value: true, label: t('common.active') }, { value: false, label: t('common.inactive') }]} />
+          </Form.Item>
+          <Form.Item name="isDefault" label={t('roles.default')} extra={t('roles.default.help')} valuePropName="checked">
+            <Switch />
+          </Form.Item>
         </Form>
       </Modal>
 
-      {/* Edit Role Modal */}
       <Modal
-        title="Edit WhatsApp Role"
-        open={editModalVisible}
-        onCancel={() => {
-          setEditModalVisible(false);
-          setSelectedRole(null);
-          editForm.resetFields();
-        }}
-        onOk={() => editForm.submit()}
-        width={600}
-      >
-        <Form
-          form={editForm}
-          layout="vertical"
-          onFinish={handleUpdateRole}
-        >
-          <Form.Item
-            name="name"
-            label="Role Name"
-            rules={[{ required: true, message: 'Please enter role name' }]}
-          >
-            <Input placeholder="e.g., admin, user, moderator" />
-          </Form.Item>
-
-          <Form.Item
-            name="description"
-            label="Description"
-          >
-            <Input.TextArea placeholder="Description of this role" rows={3} />
-          </Form.Item>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="isActive"
-                label="Active"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                name="isDefault"
-                label="Default Role"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
-      </Modal>
-
-      {/* Configure Permissions & Actions Modal */}
-      <Modal
-        title={`Configure Permissions & Actions - ${selectedRole?.name}`}
-        open={configModalVisible}
-        onCancel={() => {
-          setConfigModalVisible(false);
-          setSelectedRole(null);
-          setSelectedRoleActions([]);
-          setSelectedRolePermissions(null);
-          configForm.resetFields();
-        }}
+        title={t('roles.configureOf', { name: config?.role.name || '' })}
+        open={config !== null}
+        onCancel={() => setConfig(null)}
         onOk={() => configForm.submit()}
-        width={900}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        confirmLoading={saving}
+        width={760}
+        forceRender
       >
-        <Form
-          form={configForm}
-          layout="vertical"
-          onFinish={handleUpdateRoleConfig}
-        >
+        <Form form={configForm} layout="vertical" onFinish={handleSaveConfig}>
           <Tabs
             items={[
               {
                 key: 'permissions',
-                label: (
-                  <span>
-                    <SafetyOutlined /> Permissions
-                  </span>
-                ),
-                children: (
-                  <div>
-                    {extensionPermissionModules.map(module => (
-                      <div key={module.key}>
-                        <Divider orientation="left">{module.label}</Divider>
-                        {module.pages.length > 0 && (
-                          <>
-                            <div style={{ marginBottom: 8, fontWeight: 600 }}>Pages</div>
-                            <Row gutter={[16, 8]}>
-                              {module.pages.map(page => (
-                                <Col xs={24} md={12} lg={8} key={page.key}>
-                                  <Form.Item
-                                    name={['pages', page.key]}
-                                    label={<Tooltip title={page.description}>{page.label}</Tooltip>}
-                                    valuePropName="checked"
-                                  >
-                                    <Switch />
-                                  </Form.Item>
-                                </Col>
-                              ))}
-                            </Row>
-                          </>
-                        )}
-                        {module.operations.length > 0 && (
-                          <>
-                            <div style={{ margin: '8px 0', fontWeight: 600 }}>Operations</div>
-                            <Row gutter={[16, 8]}>
-                              {module.operations.map(operation => (
-                                <Col xs={24} md={12} lg={8} key={operation.key}>
-                                  <Form.Item
-                                    name={['operations', operation.key]}
-                                    label={<Tooltip title={operation.description}>{operation.label}</Tooltip>}
-                                    valuePropName="checked"
-                                  >
-                                    <Switch />
-                                  </Form.Item>
-                                </Col>
-                              ))}
-                            </Row>
-                          </>
-                        )}
+                label: t('roles.tab.permissions'),
+                forceRender: true,
+                disabled: !hasPermission('whatsapp_roles:update_permissions'),
+                children: extensionPermissionModules.map(module => (
+                  <section key={module.key}>
+                    <h3 className="portal-form-section">{t(`extension.module.${module.key}`)}</h3>
+                    {([['pages', module.pages], ['operations', module.operations]] as const).map(([group, items]) => items.length > 0 && (
+                      <div className="portal-check-group" key={group}>
+                        <span className="portal-record__meta">{t(`roles.${group}`)}</span>
+                        <div className="portal-check-grid">
+                          {items.map(item => (
+                            <Form.Item key={item.key} name={[group, item.key]} valuePropName="checked" noStyle>
+                              <Checkbox>{t(`extension.${group}.${item.key}`)}</Checkbox>
+                            </Form.Item>
+                          ))}
+                        </div>
                       </div>
                     ))}
-                  </div>
-                ),
+                  </section>
+                )),
               },
               {
                 key: 'actions',
-                label: (
-                  <span>
-                    <AppstoreOutlined /> Actions
-                  </span>
-                ),
-                children: (
-                  <Form.Item
-                    name="actionIds"
-                    label="Available Actions"
-                  >
-                    <Checkbox.Group style={{ width: '100%' }}>
-                      <Row gutter={[16, 8]}>
-                        {actions.map(action => (
-                          <Col span={12} key={action.id}>
-                            <Checkbox value={action.id}>
-                              <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                  <Tag color={action.isActive ? 'green' : 'red'}>
-                                    {action.isActive ? 'Active' : 'Inactive'}
-                                  </Tag>
-                                  <span style={{ fontWeight: 500 }}>{action.name}</span>
-                                </div>
-                                {action.description && (
-                                  <div style={{ fontSize: '12px', color: '#666', marginTop: 2 }}>
-                                    {action.description}
-                                  </div>
-                                )}
-                              </div>
-                            </Checkbox>
-                          </Col>
-                        ))}
-                      </Row>
+                label: t('roles.tab.actions'),
+                forceRender: true,
+                disabled: !hasPermission('whatsapp_roles:update_actions'),
+                children: config?.actions.length === 0 ? (
+                  <EmptyState variant="inline" title={t('common.empty')} description={t('roles.actions.empty')} />
+                ) : (
+                  <Form.Item name="actionIds" noStyle>
+                    <Checkbox.Group className="portal-check-grid">
+                      {config?.actions.map(action => (
+                        <Checkbox key={action.id} value={action.id}>
+                          <span className="portal-record__text">
+                            <span>{action.name} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
+                            {action.description && <span className="portal-record__meta">{action.description}</span>}
+                          </span>
+                        </Checkbox>
+                      ))}
                     </Checkbox.Group>
                   </Form.Item>
                 ),
