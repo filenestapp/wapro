@@ -381,13 +381,13 @@ describe('selected private chat bridge',()=>{
     expect(api.chat.getMessages).not.toHaveBeenCalled()
   })
 
-  it('enumerates metadata only and reads at most 20 without media, read receipts or sends',async()=>{
+  it('enumerates metadata only and reads at most 60 without media, read receipts or sends',async()=>{
     const {api}=fixture()
     expect(await handleFollowUp({owner,op:'list'},api)).toEqual([{chatId,name:'Test contact'}])
     expect(api.chat.getMessages).not.toHaveBeenCalled()
     const value=await handleFollowUp({owner,op:'read',chatId},api)
     expect(value).toMatchObject({status:'found',item:{id:'source',kind:'promise',chatId}})
-    expect(api.chat.getMessages).toHaveBeenCalledWith(chatId,{count:20})
+    expect(api.chat.getMessages).toHaveBeenCalledWith(chatId,{count:60})
     expect(api.chat.markIsRead).not.toHaveBeenCalled()
     expect(api.chat.sendTextMessage).not.toHaveBeenCalled()
     await expect(handleFollowUp({owner,op:'read',chatId:'321@g.us'},api)).rejects.toThrow('unavailable')
@@ -404,13 +404,40 @@ describe('selected private chat bridge',()=>{
     expect((await inspectChat({...chat,previewMessage:{t:t+1}},[message])).status).toBe('unavailable')
   })
 
+  it.each([15,20,45])('keeps the question before a series of %i pictures',async count=>{
+    const {api,t}=fixture()
+    const text=(i:number,body:string,extra={})=>({t:t-100+i,body,type:'chat',id:{_serialized:'m'+i,fromMe:false},...extra})
+    const questions=Array.from({length:8},(_,i)=>text(i,'Question '+i))
+    const pictures=Array.from({length:count},(_,i)=>text(10+i,'',{type:'image'}))
+    api.chat.getMessages.mockResolvedValue([...questions,...pictures] as any)
+    const result=await handleFollowUp({owner,op:'read',chatId,texts:true},api) as any
+    expect(result.status).toBe('clear')
+    expect(result.lines.map((l:any)=>l.media||l.text)).toEqual([...questions.map(q=>q.body),'image'])
+    expect(result.lines.at(-1).id).toBe('m'+(9+count))
+  })
+  it('joins only the same media from the same side, and shares at most twenty messages',async()=>{
+    const {api,t}=fixture()
+    const msg=(i:number,type:string,fromMe:boolean,body='')=>({t:t-100+i,body,type,id:{_serialized:'m'+i,fromMe}})
+    api.chat.getMessages.mockResolvedValue([msg(0,'chat',false,'Which one?'),msg(1,'image',false),msg(2,'image',true),
+      msg(3,'image',true),msg(4,'ptt',true),msg(5,'chat',true,'These'),msg(6,'ptt',true)] as any)
+    const read=async()=>(await handleFollowUp({owner,op:'read',chatId,texts:true},api) as any).lines
+    expect((await read()).map((l:any)=>l.id)).toEqual(['m0','m1','m3','m4','m5','m6'])
+    api.chat.getMessages.mockResolvedValue(Array.from({length:40},(_,i)=>msg(i,'chat',false,'Line '+i)) as any)
+    expect((await read()).map((l:any)=>l.id)).toEqual(Array.from({length:20},(_,i)=>'m'+(20+i)))
+    // An opt-out before the latest twenty messages also keeps the chat from the AI.
+    api.chat.getMessages.mockResolvedValue([msg(0,'chat',false,'Stop messaging me'),
+      ...Array.from({length:30},(_,i)=>msg(i+1,'chat',false,'Line '+i))] as any)
+    expect(await read()).toBeUndefined()
+  })
+
   it('shares the readable texts only when the scan asks, and never after an opt-out',async()=>{
     const {api,t}=fixture()
     const text=(id:string,body:string,extra={})=>({t,body,type:'chat',id:{_serialized:id,fromMe:false},...extra})
-    api.chat.getMessages.mockResolvedValue([text('a','Can I collect it?'),text('b','photo',{type:'image'}),text('c','I want a refund')] as any)
+    api.chat.getMessages.mockResolvedValue([text('a','Can I collect it?'),text('b','photo',{type:'image',caption:'red one'}),text('v','',{type:'ptt'}),text('s','',{type:'sticker'}),text('g','',{type:'image',isGroupMsg:true}),text('c','I want a refund')] as any)
     expect(await handleFollowUp({owner,op:'read',chatId},api)).toEqual({status:'pause'})
     expect(await handleFollowUp({owner,op:'read',chatId,texts:true},api)).toEqual({status:'pause',lines:[
-      {id:'a',mine:false,at:t*1000,text:'Can I collect it?'},{id:'c',mine:false,at:t*1000,text:'I want a refund'}]})
+      {id:'a',mine:false,at:t*1000,text:'Can I collect it?'},{id:'b',mine:false,at:t*1000,text:'',media:'image'},
+      {id:'v',mine:false,at:t*1000,text:'',media:'audio'},{id:'c',mine:false,at:t*1000,text:'I want a refund'}]})
     api.chat.getMessages.mockResolvedValue([text('a','Can I collect it?'),text('b','Stop messaging me')] as any)
     expect(await handleFollowUp({owner,op:'read',chatId,texts:true},api)).toEqual({status:'blocked'})
   })

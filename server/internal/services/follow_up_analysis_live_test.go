@@ -44,7 +44,7 @@ func TestFollowUpLive(t *testing.T) {
 	for _, locale := range []string{"zh", "en", "es", "pt"} {
 		t.Run(locale, func(t *testing.T) {
 			text := texts[locale]
-			req := FollowUpRequest{Location: loc, Locale: locale}
+			req := FollowUpRequest{Now: sent.Add(time.Hour), Location: loc, Locale: locale}
 			for i := range followUpMaxChats {
 				chat := FollowUpChat{Ref: fmt.Sprint("c", i+1)}
 				add := func(mine bool, body string) {
@@ -98,6 +98,68 @@ func TestFollowUpLive(t *testing.T) {
 			t.Logf("%s: %v, ok %d/10, pickups %d/10 (right time %d), promises %d/10", locale, time.Since(start).Round(100*time.Millisecond), ok, pickups, dated, promises)
 			if ok != 10 || pickups < 9 || dated < 9 {
 				t.Error("too many items were missed")
+			}
+		})
+	}
+}
+
+// Measures what the current time and the media markers change. It logs each chat and fails only
+// when a clear case is wrong. The chats are synthetic.
+func TestFollowUpLiveContext(t *testing.T) {
+	if os.Getenv("FOLLOW_UP_LIVE") != "1" {
+		t.Skip("set FOLLOW_UP_LIVE=1 to call the AI service")
+	}
+	logger.Initialize(logger.Config{Level: "INFO"})
+	loc, err := time.LoadLocation("Asia/Singapore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewFollowUpAnalysisService(os.Getenv("OPENAI_API_KEY"), os.Getenv("OPENAI_BASE_URL"), os.Getenv("OPENAI_MODEL"))
+	texts := map[string]struct{ quote, stock, call, talk, invoice string }{
+		"zh": {"请把10把椅子的报价单发给我。", "这款还有货吗？我要两件。", "请明天下午3点给我打电话。", "刚才电话里说得很清楚，谢谢，没有别的问题了。", "发票我明天发给你。"},
+		"en": {"Please send me the quote for 10 chairs.", "Is this one in stock? I need two.", "Please call me tomorrow at 3 pm.", "Everything was clear on the phone just now, thanks, no more questions.", "I will send you the invoice tomorrow."},
+		"es": {"Envíame el presupuesto de 10 sillas, por favor.", "¿Tienen este en stock? Necesito dos.", "Llámame mañana a las 15:00, por favor.", "Todo quedó claro por teléfono, gracias, no tengo más preguntas.", "Mañana te envío la factura."},
+		"pt": {"Me envie o orçamento de 10 cadeiras, por favor.", "Tem este em estoque? Preciso de dois.", "Me ligue amanhã às 15:00, por favor.", "Ficou tudo claro no telefone agora, obrigado, sem mais perguntas.", "Amanhã eu envio a nota fiscal."},
+	}
+	// Monday 10:00. The analysis runs on Thursday 10:00.
+	sent := time.Date(2026, 3, 9, 10, 0, 0, 0, loc)
+	for _, locale := range []string{"zh", "en", "es", "pt"} {
+		t.Run(locale, func(t *testing.T) {
+			text := texts[locale]
+			req := FollowUpRequest{Now: sent.Add(72 * time.Hour), Location: loc, Locale: locale}
+			var names []string
+			var want []int
+			add := func(name string, items int, messages ...FollowUpMessage) {
+				for i := range messages {
+					messages[i].Ref = fmt.Sprint("m", i+1)
+					if messages[i].At.IsZero() {
+						messages[i].At = sent.Add(time.Duration(i) * time.Minute)
+					}
+				}
+				names, want = append(names, name), append(want, items)
+				req.Chats = append(req.Chats, FollowUpChat{Ref: fmt.Sprint("c", len(names)), Messages: messages})
+			}
+			add("quote sent as a document", 0, FollowUpMessage{Text: text.quote}, FollowUpMessage{FromMe: true, Media: "document"})
+			add("quote not sent", 1, FollowUpMessage{Text: text.quote})
+			add("customer picture with a question", 1, FollowUpMessage{Media: "image"}, FollowUpMessage{Text: text.stock})
+			add("customer voice message after the request", 1, FollowUpMessage{Text: text.quote}, FollowUpMessage{Media: "audio"})
+			add("past call, settled", 0, FollowUpMessage{Text: text.call}, FollowUpMessage{Text: text.talk, At: sent.Add(30 * time.Hour)})
+			add("overdue promise", 1, FollowUpMessage{FromMe: true, Text: text.invoice})
+			results, err := service.Analyze(context.Background(), req)
+			if err != nil {
+				t.Fatal(AIErrorMessage(err))
+			}
+			right := 0
+			for i, chat := range results {
+				if chat.Status == "ok" && len(chat.Suggestions) == want[i] {
+					right++
+					continue
+				}
+				t.Logf("%s: %s: %s with %d items, want %d", locale, names[i], chat.Status, len(chat.Suggestions), want[i])
+			}
+			t.Logf("%s: %d/%d right", locale, right, len(results))
+			if right < len(results)-1 {
+				t.Error("too many chats were judged wrong")
 			}
 		})
 	}

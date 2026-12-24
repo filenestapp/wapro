@@ -1,10 +1,10 @@
 import { serializeMessageKey } from '../../utils/messageKey'
-import { callbackHold, recognize, WEEK, type Candidate, type Line } from '../../utils/smartFollowUp'
+import { callbackHold, isOptOut, recognize, WEEK, type Candidate, type Line, type Media } from '../../utils/smartFollowUp'
 
 export interface ChatRef { chatId: string; name: string }
 export interface FollowUp extends ChatRef, Candidate { revision: string }
 export type ScanResult = ({ status: 'blocked' | 'pause' | 'unavailable' | 'clear' } | { status: 'found'; item: FollowUp }) & {
-  /** The readable texts, only for a scan that can continue with an AI analysis. */
+  /** The readable texts and the types of media messages, only for a scan that can continue with an AI analysis. */
   lines?: Line[]
 }
 export type ScanRequest = {
@@ -58,16 +58,34 @@ const chatRef = (chat: any): ChatRef => ({
 const stamp = (m: any) => Number(m?.t || m?.timestamp || 0) * 1000
 const weekStart = () => Date.now() - WEEK
 
+const MEDIA = new Map<string, Media>([
+  ['image', 'image'], ['audio', 'audio'], ['ptt', 'audio'], ['video', 'video'], ['gif', 'video'], ['ptv', 'video'], ['document', 'document'],
+])
+
+// The local rules and an analysis use up to 20 messages. More are read, because a series of
+// pictures would otherwise push the question before it out of the analysis.
+const RECENT = 20
+const READ = 60
+
+/** What an analysis may get: texts and media types. A series of the same media from one side counts once. */
+function shareable(lines: Line[]): Line[] {
+  return lines.filter(line => line.text || line.media).filter((line, i, all) => {
+    const next = all[i + 1]
+    return !line.media || next?.media !== line.media || next.mine !== line.mine
+  }).slice(-RECENT)
+}
+
 // Keep raw models inside the host. The panel receives the evidence for a matched item,
 // and the texts only when the scan asks for them.
 export async function inspectChat(chat: any, messages: any[], texts = false): Promise<ScanResult> {
   if (!Array.isArray(messages) || !messages.length) return { status: 'unavailable' }
-  const ordered = [...messages].sort((a,b) => stamp(a) - stamp(b)).slice(-20)
+  const ordered = [...messages].sort((a,b) => stamp(a) - stamp(b)).slice(-READ)
   const last = ordered[ordered.length - 1]
   if (!stamp(last) || stamp(chat.previewMessage) > stamp(last)) return { status: 'unavailable' }
+  const all: Line[] = []
   const lines: Line[] = []
   let usable = false
-  for (const msg of ordered) {
+  for (const [i, msg] of ordered.entries()) {
     if (!stamp(msg)) return { status: 'unavailable' }
     if (stamp(msg) < weekStart()) continue
     const mine = msg.id?.fromMe ?? msg.fromMe
@@ -81,12 +99,17 @@ export async function inspectChat(chat: any, messages: any[], texts = false): Pr
       typeof msg.body === 'string' && !/^\s*(?:>|[“"]|forwarded message)/i.test(msg.body)
     const text = valid ? msg.body.trim() : ''
     if (text) usable = true
-    lines.push({ id, mine: mine === true, at: stamp(msg), text })
+    const media = id && typeof mine === 'boolean' && !msg.broadcast && !msg.isGroupMsg
+      ? MEDIA.get(msg.type) : undefined
+    const line: Line = { id, mine: mine === true, at: stamp(msg), text, ...(media && { media }) }
+    all.push(line)
+    if (i >= ordered.length - RECENT) lines.push(line)
   }
   if (!usable) return { status: 'unavailable' }
   const candidate = recognize(lines)
   // A customer who asked for no contact is never analysed.
-  const shared = texts && candidate !== 'blocked' ? { lines: lines.filter(line => line.text) } : {}
+  const optedOut = candidate === 'blocked' || all.some(line => !line.mine && isOptOut(line.text))
+  const shared = texts && !optedOut ? { lines: shareable(all) } : {}
   if (!candidate) return { status: 'clear', ...shared }
   if (typeof candidate === 'string') return { status: candidate, ...shared }
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(lines)))
@@ -117,7 +140,7 @@ export async function handleFollowUp(req: ScanRequest, wpp: any = window.WPP) {
   const chat = await wpp.chat.get(id)
   if (!sameAccount()) throw new Error('account')
   if (!eligible(chat, req.owner) || idOf(chat.id) !== id) throw new Error('unavailable')
-  const messages = await wpp.chat.getMessages(id, { count: 20 })
+  const messages = await wpp.chat.getMessages(id, { count: READ })
   const result = await inspectChat(chat, messages, req.op === 'read' && req.texts === true)
   if (!sameAccount()) throw new Error('account')
   if (req.op === 'read') return result

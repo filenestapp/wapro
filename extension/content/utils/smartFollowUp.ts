@@ -1,6 +1,8 @@
 // Only facts supported by the selected conversation. Dates are in the device's local zone.
 export type Signal = 'promise' | 'callback' | 'quote'
-export type Line = { id: string; at: number; mine: boolean; text: string }
+/** `media` names the type of a message without a text. Its content is never read. */
+export type Media = 'image' | 'audio' | 'video' | 'document'
+export type Line = { id: string; at: number; mine: boolean; text: string; media?: Media }
 export type Candidate = Line & { kind: Signal; due?: number; exact: boolean; dateOnly?: boolean }
 export const WEEK = 7 * 86400000
 

@@ -46,6 +46,9 @@ func TestParseFollowUpRequest(t *testing.T) {
 		return "[" + followUpChatJSON("c1", many(n, func(i int) string { return followUpMessageJSON(fmt.Sprint("m", i), followUpNow, text) })) + "]"
 	}
 	one := "[" + followUpChatJSON("c1", msg("m1")) + "]"
+	withMedia := func(content string) string {
+		return followUpBody("[" + followUpChatJSON("c1", msg("m1"), fmt.Sprintf(`{"ref":"m2","fromMe":true,"at":%d%s}`, followUpNow.UnixMilli(), content)) + "]")
+	}
 	at := func(at time.Time) string {
 		return followUpBody("[" + followUpChatJSON("c1", followUpMessageJSON("m1", at, "x")) + "]")
 	}
@@ -86,6 +89,19 @@ func TestParseFollowUpRequest(t *testing.T) {
 		{"unknown message field", strings.Replace(followUpBody(one), `"text"`, `"phone":"1","text"`, 1), false},
 		{"no direction", strings.Replace(followUpBody(one), `"fromMe":false,`, "", 1), false},
 		{"null direction", strings.Replace(followUpBody(one), `"fromMe":false`, `"fromMe":null`, 1), false},
+		{"image", withMedia(`,"media":"image"`), true},
+		{"audio", withMedia(`,"media":"audio"`), true},
+		{"video", withMedia(`,"media":"video"`), true},
+		{"document", withMedia(`,"media":"document"`), true},
+		{"other media", withMedia(`,"media":"sticker"`), false},
+		{"null media", withMedia(`,"media":null`), false},
+		{"text and media", withMedia(`,"media":"image","text":"x"`), false},
+		{"null text and media", withMedia(`,"media":"image","text":null`), false},
+		{"text and null media", withMedia(`,"media":null,"text":"x"`), false},
+		{"neither text nor media", withMedia(""), false},
+		{"null text", withMedia(`,"text":null`), false},
+		{"number as text", withMedia(`,"text":1`), false},
+		{"only media", followUpBody("[" + followUpChatJSON("c1", fmt.Sprintf(`{"ref":"m1","fromMe":true,"at":%d,"media":"image"}`, followUpNow.UnixMilli())) + "]"), false},
 		{"trailing value", followUpBody(one) + "{}", false},
 		{"trailing bracket", followUpBody(one) + "]", false},
 		{"not JSON", "hello", false},
@@ -97,6 +113,12 @@ func TestParseFollowUpRequest(t *testing.T) {
 			}
 			if err != nil && err != ErrFollowUpRequest {
 				t.Fatalf("the error can carry request text: %v", err)
+			}
+			if err == nil && !req.Now.Equal(followUpNow) {
+				t.Fatalf("now %v", req.Now)
+			}
+			if tc.name == "image" && !reflect.DeepEqual(req.Chats[0].Messages[1], FollowUpMessage{Ref: "m2", FromMe: true, At: time.UnixMilli(followUpNow.UnixMilli()), Media: "image"}) {
+				t.Fatalf("message %+v", req.Chats[0].Messages[1])
 			}
 			if tc.name == "no locale" && req.Locale != "en" {
 				t.Fatalf("locale %q", req.Locale)
@@ -225,7 +247,7 @@ func (f *fakeFollowUpAI) service(t *testing.T) FollowUpAnalysisService {
 
 func followUpChats(n int) FollowUpRequest {
 	loc, _ := time.LoadLocation("Asia/Singapore")
-	req := FollowUpRequest{Location: loc, Locale: "en"}
+	req := FollowUpRequest{Now: followUpNow.Add(26 * time.Hour), Location: loc, Locale: "en"}
 	for i := range n {
 		req.Chats = append(req.Chats, FollowUpChat{Ref: fmt.Sprint("c", i+1), Messages: []FollowUpMessage{
 			{Ref: "m1", At: followUpNow, Text: fmt.Sprintf("order %d", i+1)},
@@ -297,6 +319,17 @@ func TestFollowUpAnalysisLimitsSuggestions(t *testing.T) {
 	}
 }
 
+func TestFollowUpAnalysisCitesOnlyTexts(t *testing.T) {
+	req := followUpChats(1)
+	req.Chats[0].Messages[1] = FollowUpMessage{Ref: "m2", At: followUpNow, Media: "image"}
+	ai := &fakeFollowUpAI{replies: []followUpReply{{content: followUpAnswer(followUpEntry("c1",
+		followUpItem("request", "One", "m2"), followUpItem("request", "Two", "m1")))}}}
+	got, err := ai.service(t).Analyze(context.Background(), req)
+	if err != nil || len(got[0].Suggestions) != 1 || got[0].Suggestions[0].SourceRef != "m1" {
+		t.Fatalf("got %+v, error %v", got, err)
+	}
+}
+
 func TestFollowUpAnalysisRetriesOnce(t *testing.T) {
 	defer func(d time.Duration) { followUpCallLimit = d }(followUpCallLimit)
 	followUpCallLimit = 300 * time.Millisecond
@@ -364,13 +397,16 @@ func TestFollowUpAnalysisRetriesOnce(t *testing.T) {
 
 func TestFollowUpAnalysisSendsLocalTimes(t *testing.T) {
 	ai := &fakeFollowUpAI{replies: []followUpReply{{content: followUpAnswer(followUpEntry("c1"))}}}
-	if _, err := ai.service(t).Analyze(context.Background(), followUpChats(1)); err != nil {
+	req := followUpChats(1)
+	req.Chats[0].Messages = append(req.Chats[0].Messages, FollowUpMessage{Ref: "m4", At: followUpNow, FromMe: true, Media: "document"})
+	if _, err := ai.service(t).Analyze(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"timeZone":"Asia/Singapore","chats":[{"ref":"c1","messages":[` +
+	want := `{"timeZone":"Asia/Singapore","now":"2026-03-12 Thursday 17:00","chats":[{"ref":"c1","messages":[` +
 		`{"ref":"m1","from":"customer","time":"2026-03-11 Wednesday 15:00","text":"order 1"},` +
 		`{"ref":"m2","from":"seller","time":"2026-03-11 Wednesday 15:00","text":"ok"},` +
-		`{"ref":"m3","from":"customer","time":"2026-03-11 Wednesday 15:00","text":"thanks"}]}]}`
+		`{"ref":"m3","from":"customer","time":"2026-03-11 Wednesday 15:00","text":"thanks"},` +
+		`{"ref":"m4","from":"seller","time":"2026-03-11 Wednesday 15:00","media":"document"}]}]}`
 	if ai.bodies[0] != want {
 		t.Fatalf("sent %s", ai.bodies[0])
 	}

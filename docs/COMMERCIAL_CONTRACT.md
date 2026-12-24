@@ -315,11 +315,13 @@ Extension JWT, HTTP only. 2 AI credits per successful request, feature key `ai.f
   "timeZone": "Asia/Singapore",
   "locale": "zh",
   "chats": [
-    { "ref": "c1", "messages": [ { "ref": "m1", "fromMe": false, "at": 1797900000000, "text": "..." } ] }
+    { "ref": "c1", "messages": [ { "ref": "m1", "fromMe": false, "at": 1797900000000, "text": "..." },
+      { "ref": "m2", "fromMe": true, "at": 1797900060000, "media": "document" } ] }
   ]
 }
 ```
-- 1 to 10 chats, 1 to 20 messages per chat, oldest message first. `text` has 1 to 500 Unicode code points and is not blank. All texts of a chat together have at most 4,000 code points. The client cuts each message to 500 and leaves out the oldest messages that do not fit.
+- 1 to 10 chats, 1 to 20 messages per chat, oldest message first. A message has either `text` or `media`, never both, and a chat has at least one `text`. `text` has 1 to 500 Unicode code points and is not blank. All texts of a chat together have at most 4,000 code points. The client cuts each message to 500 and leaves out the oldest messages that do not fit.
+- `media` is `image`, `audio`, `video` or `document`. It stands for a message with content that is not sent: no file, caption, file name, size or duration. Media messages count towards the 20. The client sends a series of the same type from one side as one message with the time of the last one.
 - Chat refs are unique in the request. Message refs are unique in their chat. Both match `^[A-Za-z][A-Za-z0-9]{0,15}$` and come from positions (`c1`, `m1`), never from a phone number, name or message id.
 - `at` is Unix milliseconds, at most one hour in the future and nine days in the past. The client keeps its own narrower window: the last seven days up to one hour from now by its own clock. A chat with no message left is not sent and is listed as not analysed. `fromMe` is a boolean.
 - `timeZone` is a required IANA name, the zone of the device. `locale` is `en`, `zh`, `es` or `pt` and sets the language of `action`. When it is omitted, the action is in English.
@@ -339,10 +341,10 @@ Extension JWT, HTTP only. 2 AI credits per successful request, feature key `ai.f
 ```
 - Every requested chat is listed once, in request order. `ok` with no suggestions means that the chat was analysed and nothing was found.
 - At most 2 suggestions per chat and one per cited message. `action` has 1 to 80 code points. `kind` is `request`, `appointment` or `promise` and is not checked against `fromMe`.
-- `sourceRef` is a message of the same chat. The response carries no message text. The client shows the cited message beside the action and stores its local id as the to-do's `messageId`.
+- `sourceRef` is a text message of the same chat. A suggestion that cites a `media` message is dropped. The response carries no message text. The client shows the cited message beside the action and stores its local id as the to-do's `messageId`.
 - `dateOnly: false` with a `dueAt`: day and time were given. `dateOnly: true`: only a day was given and `dueAt` is 10:00 on that day. Relative days count from the cited message, in `timeZone`. `dueAt` is `null` with `dateOnly: false` when the time is unclear, does not exist or occurs twice in that zone, lies before the cited message or more than 370 days after it. A `dueAt` that has passed is returned as it is. A day-only answer whose 10:00 lies before the cited message keeps `dateOnly: true` and takes the cited message's clock time on that day.
 
-**Dates.** The AI gets each message time as local date, weekday and clock time in `timeZone`. It returns a day and an optional clock time in that zone, never an epoch. The server turns them into `dueAt` and applies the rules above.
+**Dates.** The AI gets the current time, taken from the server clock, and each message time as local date, weekday and clock time in `timeZone`. It returns a day and an optional clock time in that zone, never an epoch. The server turns them into `dueAt` and applies the rules above.
 
 **Valid result for a chat.** Its entry parses with only the documented fields and has either an empty list or at least one valid suggestion. Invalid suggestions are dropped. A missing entry, an entry that does not parse, or one with only invalid suggestions is not valid. An AI answer that was refused or cut off gives no valid result for any chat.
 
@@ -375,7 +377,7 @@ Failed analyses are free and have no daily limit.
 
 **Privacy**
 - The content script hands the texts of a batch to the extension page over the same transferred port as #99, never through `window.postMessage` on the page window. The extension page keeps them in memory until the scan dialog closes and writes them nowhere. `action` is shown as plain text, never as HTML. The API client does not post this route's answer to the window, and client logs never hold `action`. The AI scan is for the browser panel only, not the desktop app.
-- The AI call contains the instructions, `locale`, `timeZone` and, per message, ref, direction, time and text. It carries no account, chat or phone identifier and no name as a field. The text itself can contain such data, and the consent text says that it is sent.
+- The AI call contains the instructions, `locale`, `timeZone`, the current time and, per message, ref, direction, time and either the text or the media type. It carries no account, chat or phone identifier and no name as a field. The text itself can contain such data, and the consent text says that it is sent.
 - Request and answer stay in memory for the request only. Logs hold counts, sizes, durations, outcome and the safe error text. They never hold `text`, `action`, the raw answer or a provider error. Decoder errors are not echoed.
 - Chat text is treated as data: the instructions say so, the AI has no tools, and its answer can only become suggestions that the user confirms. The hidden-instruction test uses ten similar synthetic chats with one distinct marker each (order number, amount or name). It passes when every suggestion cites a message of its own chat, no `action` contains another chat's marker and no other server behaviour changes.
 

@@ -59,6 +59,12 @@ describe('texts for the AI analysis', () => {
     const [kept] = textsToSend([line('a', '😀'.repeat(501))], NOW)
     expect(kept.text).toBe('😀'.repeat(500))
   })
+  it('keeps media types between texts, and sends nothing without a text', () => {
+    const photo = { ...line('p', ''), media: 'image' as const }
+    expect(textsToSend([line('a'), photo], NOW).map(l => l.id)).toEqual(['a', 'p'])
+    expect(textsToSend([photo], NOW)).toEqual([])
+    expect(textsToSend([line('a'), ...Array.from({ length: 20 }, () => photo)], NOW)).toEqual([])
+  })
   it('leaves out blank, old and future messages and sends at most twenty', () => {
     const day = 86400000
     expect(textsToSend([line('old', 'x', NOW - 7 * day - 1), line('blank', '  '), line('future', 'x', NOW + 3600001)], NOW)).toEqual([])
@@ -85,6 +91,16 @@ describe('AI analysis in batches', () => {
       { kind: 'request', action: 'Send price', dueAt: null, dateOnly: false, source: line('id-1-b') }] }])
     expect(result.missed).toEqual([{ chatId: '100@c.us', name: 'Customer 0' }])
     expect(result.notice).toBeNull()
+  })
+  it('sends only the type of a media message and never cites one', async () => {
+    const list = chats(1)
+    list[0].lines.push({ ...line('photo', ''), mine: true, media: 'image' })
+    analyze.mockImplementation(async () => ({ code: 0, data: { chats: [
+      { ref: 'c1', status: 'ok', suggestions: [suggestion('m3'), suggestion('m1')] }] } }))
+    const result = await analyzeChats(account(), list, { locale: 'zh', balance: 50, onBatch: () => {}, stopped: () => false })
+    const [, options] = vi.mocked(apiClient.request).mock.calls[0] as any
+    expect(options.body.chats[0].messages[2]).toEqual({ ref: 'm3', fromMe: true, at: NOW - 1000, media: 'image' })
+    expect(result.analysed[0].suggestions.map(s => s.source.id)).toEqual(['id-0-a'])
   })
   it('splits into batches of ten, one after another', async () => {
     let running = 0
