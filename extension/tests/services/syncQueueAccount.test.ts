@@ -6,7 +6,7 @@ import { billingService } from '../../src/services/billingService'
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider'
 import { syncQueue } from '../../src/services/dataProviders/syncQueue'
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
-import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
+import { closeAllDatabases, db, getCurrentDatabase, initializeDatabase } from '../../src/utils/database'
 
 const HOME = '15550000005@c.us'
 let user: number
@@ -34,7 +34,7 @@ beforeEach(async () => {
   hybridDataProvider.setOnlineStatus(true)
   hybridDataProvider.setSyncEnabled(true)
   const state = authService.getState()
-  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: user, isOnline: true, userAuth: { tenant: { id: tenant } } }) as any)
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: user, isOnline: true, userAuth: { tenant: { id: tenant }, user: { id: user, externalId: getCurrentDatabase().name.replace('WAProDatabase-', '') } } }) as any)
   vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true)
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
   vi.spyOn(apiClient, 'request').mockImplementation((async (path: string, { method = 'GET', body }: any = {}) => {
@@ -147,7 +147,8 @@ describe.each(Object.entries(kinds))('a %s that waits in the queue', (_kind, cre
     expect(stored).toEqual(mine)
   })
 
-  it('is not kept without a signed-in user', async () => {
+  it('is not kept when nobody was ever signed in', async () => {
+    await db.settings.delete('lastAccount')
     tenant = 0
     user = 0
     await create()

@@ -5,12 +5,15 @@ import { withoutBlockedText } from '../../utils/blockedContact';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { dbUtils } from '../../utils/database';
+import { isFilled, personFields } from '../../utils/database/hooks';
+import { waitingChanges, waitingFields } from '../sync/deletedHere';
 import { localDataProvider } from './localProvider';
 import { sameAccount, sendEach } from './ownRequests';
 import type {
   ContactDataProvider,
   ContactFilter,
   ContactSyncOptions,
+  ContactUpdateOptions,
   KnowledgeDataProvider,
   KnowledgeEntryCreatePayload,
   KnowledgeEntryUpdatePayload,
@@ -105,6 +108,8 @@ async function createIfMissing<T>(path: string, read: () => Promise<T | null | u
 type RemoteContactResponse = Omit<DbContact, 'createdAt' | 'updatedAt'> & {
   createdAt?: string | null;
   updatedAt?: string | null;
+  /** The contact was deleted in the cloud, and this edit brought it back with the new content only. */
+  restored?: boolean;
 };
 
 type SyncContactPayload = {
@@ -393,6 +398,12 @@ const isBlockedHere = async (id: string, contactInfo?: WAContact): Promise<boole
   return contact?.contactInfo?.isContactBlocked ?? contactInfo?.isContactBlocked;
 };
 
+const sorted = (_: string, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+  : value);
+/** The database of the server gives the keys of an object back in another order. */
+const isSameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+
 class RemoteContactProvider implements ContactDataProvider {
   async list(filter: ContactFilter = {}): Promise<DbContact[]> {
     const searchParams = new URLSearchParams();
@@ -433,7 +444,8 @@ class RemoteContactProvider implements ContactDataProvider {
     }
   }
 
-  async create(contact: Partial<DbContact>): Promise<DbContact> {
+  /** `own`: the change waited, and the contact here has other content by now. */
+  async create({ own, ...contact }: Partial<DbContact> & { own?: boolean }): Promise<DbContact> {
     if (!contact.id || !contact.contactInfo) {
       throw new Error('Remote provider requires contact.id and contact.contactInfo');
     }
@@ -445,29 +457,90 @@ class RemoteContactProvider implements ContactDataProvider {
       isActive: contact.isActive ?? true,
     }, await isBlockedHere(contact.id, contact.contactInfo));
 
-    const response = await cloud.request<RemoteContactResponse, typeof payload>(
-      '/user/contacts',
-      {
-        method: 'POST',
-        body: payload,
-      }
-    );
+    const still = sameAccount();
+    const before = own && await localDataProvider.contacts.get(contact.id);
+    still();
+    try {
+      const response = await cloud.request<RemoteContactResponse, typeof payload>(
+        '/user/contacts',
+        {
+          method: 'POST',
+          body: payload,
+        }
+      );
 
-    return deserializeContact(response.data!);
+      const saved = response.data!;
+      if (contact.contactInfo.isManual) await this.addTyped(contact, saved);
+      if (own && saved.version) {
+        still();
+        await this.takeOver(contact.id, saved, before);
+      }
+      return deserializeContact(saved);
+    } catch (error) {
+      // Deleted in the cloud, and a new message is no reason to add it again. An edit of the user or the next sync
+      // decides what becomes of it.
+      if (error instanceof APIError && error.status === 404) return contact as DbContact;
+      throw error;
+    }
   }
 
-  async update(id: string, payload: Partial<DbContact['customData']>, contactInfo?: WAContact): Promise<void> {
+  /** The cloud leaves a contact as it is that it already has. So what the user typed is sent as an edit of it. */
+  private async addTyped(contact: Partial<DbContact>, saved: RemoteContactResponse): Promise<void> {
+    const differs = (from: any, to: any) => (field: string) => {
+      const value = from?.[field];
+      return isFilled(value) && !isSameValue(value, to?.[field]);
+    };
+    const pick = (from: any, fields: string[]) => Object.fromEntries(fields.map(field => [field, from[field]]));
+    const fields = personFields(contact.customData).filter(differs(contact.customData, saved.customData));
+    // A number that was pasted without a name has the number as its name.
+    const names = ['name', 'formattedName'].filter(field => /[^\d\s()+.-]/.test(contact.contactInfo?.[field as 'name'] ?? '')).filter(differs(contact.contactInfo, saved.contactInfo));
+    if (fields.length + names.length === 0) return;
+    await this.update(contact.id!, pick(contact.customData, fields), names.length ? pick(contact.contactInfo, names) as WAContact : undefined,
+      { former: { version: 0, customTags: [] } });
+  }
+
+  /** The contact here had other content than the change that was sent. The next sync also brings its name. */
+  private async takeOver(id: string, { customData, version = 0 }: RemoteContactResponse, before?: DbContact | null | false): Promise<void> {
+    await dbUtils.replaceContactContent(id, customData, version, before ? before.customData : undefined, await waitingFields(id));
+    await dbUtils.setContactVersion(id, version - 1);
+  }
+
+  /** `former` is what this device had before the first of the changes. */
+  async update(
+    id: string,
+    payload: Partial<DbContact['customData']>,
+    contactInfo?: WAContact,
+    { former, keepDeleted, own }: ContactUpdateOptions & { former?: { version: number; customTags: string[] }; own?: boolean } = {}
+  ): Promise<void> {
     const body = withoutBlockedText({
       ...(payload ? { customData: payload } : {}),
       ...(contactInfo ? { contactInfo } : {}),
+      // The cloud adds and removes only the difference. Its tags can have changed meanwhile.
+      ...(payload?.customTags && former ? { formerTags: former.customTags } : {}),
+      ...(keepDeleted ? { keepDeleted } : {}),
     }, contactInfo || payload?.lastMessage ? await isBlockedHere(id, contactInfo) : undefined);
-    await cloud.request<RemoteContactResponse, Record<string, any>>(
+    const still = sameAccount();
+    const sent = await localDataProvider.contacts.get(id);
+    still();
+    const { data: saved } = await cloud.request<RemoteContactResponse, typeof body>(
       `/user/contacts/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
         body,
       }
     );
+    if (!saved?.version || personFields(payload).length === 0) return;
+    still();
+    if (own) {
+      await this.takeOver(id, saved, sent);
+    } else if (saved.restored) {
+      // Otherwise the next sync would send the former tags and notes that this device still has.
+      await dbUtils.replaceContactContent(id, saved.customData, saved.version, sent?.customData, await waitingFields(id, payload));
+    } else if ((former?.version ?? 0) < saved.version) {
+      // Every edit raised the version here, but the cloud counts them once, so the next sync would replace what others
+      // changed there. One less than the cloud has: the sync takes that over.
+      await dbUtils.setContactVersion(id, saved.version - 1);
+    }
   }
 
   async delete(id: string): Promise<void> {
@@ -491,8 +564,11 @@ class RemoteContactProvider implements ContactDataProvider {
 
     const still = sameAccount();
     const prepared: SyncContactPayload[] = [];
+    // A change that waits is sent by itself. The whole contact would replace what others changed in the cloud.
+    const waits = await waitingChanges('contact');
     for (let i = 0; i < contacts.length; i++) {
       const contact = contacts[i];
+      if (waits(contact.id)) continue;
       const localContact = await localDataProvider.contacts.get(contact.id);
       const baseCustomData = localContact?.customData;
       const merged = mergeWithDefaults(baseCustomData);

@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { reconcileCsvDownload } from '../../services/csvCampaignRecovery';
 import type { WAProDatabase } from './schema';
 import { normalizeDateValue, normalizeKnowledgeTags } from './normalizers';
@@ -24,6 +25,31 @@ const withVersionBump = <T extends VersionedEntity>(modifications: Partial<T>, e
   return { ...modifications, version: prev + 1 };
 };
 
+/** What this device writes to a contact by itself, for example with every message. The server has the same list. */
+export const AUTOMATIC_CONTACT_FIELDS = new Set([
+  'lastMessage', 'lastMessageTimestamp', 'lastSyncMessageId', 'lastSyncMessageTimestamp', 'lastSyncedMessageId', 'lastSyncedMessageTimestamp',
+  'lastSyncedCloudMessageId', 'lastSyncedCloudMessageTimestamp', 'lastProfilePictureUpdate', 'profilePicThumb', 'lastStatsMessageId',
+]);
+
+/** The changed fields that only a person changes. */
+export const personFields = (customData?: object): string[] =>
+  Object.entries(customData ?? {}).filter(([field, value]) => value !== undefined && !AUTOMATIC_CONTACT_FIELDS.has(field)).map(([field]) => field);
+
+export const isFilled = (value: unknown): boolean =>
+  value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
+
+/** How far this device has got with the messages of a contact. Another device can be further or less far. */
+export const isMessagePosition = (field: string) => AUTOMATIC_CONTACT_FIELDS.has(field) && /^last(Sync|Stats)/.test(field);
+
+/** Whether a person can have made the change. The contactInfo comes from WhatsApp. */
+const isContactEdit = (modifications: Record<string, any>, existing: any) => Object.entries(modifications).some(([path, value]) => {
+  const [part, field] = path.split('.');
+  if (part === 'contactInfo' || part === 'updatedAt' || part === 'createdAt') return false;
+  if (part === 'customData' && AUTOMATIC_CONTACT_FIELDS.has(field)) return false;
+  // Dexie also reports a list that was replaced by an equal one.
+  return JSON.stringify(Dexie.getByKeyPath(existing, path)) !== JSON.stringify(value);
+});
+
 export const registerHooks = (db: WAProDatabase) => {
   db.contacts.hook('creating', (_primKey, obj) => {
     obj.createdAt = new Date();
@@ -34,6 +60,8 @@ export const registerHooks = (db: WAProDatabase) => {
 
   db.contacts.hook('updating', (modifications, _primKey, existing) => {
     ensureUpdatedAt(modifications);
+    // A new version would replace an edit in the cloud. The new time is enough to upload the rest.
+    if (!('version' in modifications) && !isContactEdit(modifications, existing)) return { ...modifications };
     return withVersionBump(modifications, existing);
   });
 

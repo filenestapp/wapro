@@ -5,13 +5,13 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import Modal from '../../../components/ui/Modal';
 import LanguageSelector from '../../../components/ui/LanguageSelector';
 import ActionsSelector from '../../../components/ui/ActionsSelector';
+import { changedFields, editContact, editTags } from '../utils/editContact';
 
 /**
  * ContactModal Component
  * Modal for adding new contacts or editing existing contact custom data
  *
  * @param {Object} contact - Contact object to edit (null for new contact)
- * @param {Array} contacts - All contacts (for duplicate checking)
  * @param {Array} customTags - Available custom tags
  * @param {Array} whatsappLabels - Available WhatsApp labels
  * @param {Object} contactService - Contact service for API calls
@@ -23,7 +23,6 @@ import ActionsSelector from '../../../components/ui/ActionsSelector';
  */
 const ContactModal = ({
   contact,
-  contacts,
   customTags,
   whatsappLabels,
   contactService,
@@ -160,10 +159,10 @@ const ContactModal = ({
         const server = 'c.us';
         const contactId = `${cleanPhone}@${server}`;
 
-        // Check if contact already exists (use current contacts state)
-        const existingContact = contacts.find(c => c.id === contactId);
+        // It can be deleted in the admin portal and still be here, for example because of a new message.
+        if (await contactService.get(contactId)) await contactService.refresh(contactId);
 
-        if (existingContact) {
+        if (await contactService.get(contactId)) {
           showAlert({
             title: t('error'),
             message: t('contactAlreadyExists'),
@@ -203,16 +202,23 @@ const ContactModal = ({
         await contactService.create(contactData);
       } else {
         // Update existing contact - only customData
-        const customData = {
+        const { customTags: tags, ...changes } = changedFields(contact.customData, {
           email: formData.email.trim(),
           linkId: formData.linkId.trim(),
           customTags: formData.customTags.split(',').map(tag => tag.trim()).filter(Boolean),
           notes: formData.notes.trim(),
           language: formData.language,
           functions: formData.functions,
-          birthday: formData.birthday || undefined
-        };
-        await contactService.updateCustomData(contact.id, customData);
+          birthday: formData.birthday
+        });
+        if (Object.keys(changes).length > 0) await editContact(contactService, contact, changes);
+        if (tags) {
+          const opened = contact.customData?.customTags || [];
+          await editTags(contactService, contact, stored => [
+            ...stored.filter(tag => tags.includes(tag) || !opened.includes(tag)),
+            ...tags.filter(tag => !opened.includes(tag)),
+          ]);
+        }
 
         // Handle WhatsApp labels assignment for WhatsApp contacts
         if (isWhatsAppContact && onAssignLabels) {

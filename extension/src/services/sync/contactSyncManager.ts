@@ -5,21 +5,25 @@ import { DefaultCustomData } from '../../utils/functions';
 import { withoutBlockedText } from '../../utils/blockedContact';
 import { apiClient } from '../apiClient';
 import { watchAccount } from '../currentAccount';
+import { rememberAccount } from '../lastAccount';
+import { syncQueue } from '../dataProviders/syncQueue';
+import { AUTOMATIC_CONTACT_FIELDS, isMessagePosition } from '../../utils/database/hooks';
 import { refreshBlockedContacts } from './blockedContacts';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
-import { watchDeletions, type DeletedHere } from './deletedHere';
+import { changeWaits, waitingChanges, watchDeletions, type DeletedHere } from './deletedHere';
 
+const LEFT_OUT_KEY = 'cloudContactsLeftOut';
+export const CONTACTS_CHANGED_EVENT = 'contacts:changed';
 // const LAST_SYNC_KEY = 'cloudContactsLastSync';
 // const SYNC_INTERVAL_MS = 5 * 60_000;
 
+/** The server takes the content of a contact in `payload`, but answers without it. */
 interface SyncResponseItem {
   id: string;
-  payload?: {
-    contactInfo?: DbContact['contactInfo'];
-    customData?: DbContact['customData'];
-    isActive?: boolean;
-  };
+  contactInfo?: DbContact['contactInfo'];
+  customData?: DbContact['customData'];
+  isActive?: boolean;
   updatedAt?: string;
   version?: number;
   deleted?: boolean;
@@ -46,6 +50,9 @@ interface SyncPushResponse {
 
 class ContactSyncManager {
   private syncing = false;
+  /** Contacts that wait for a change of this device. The next sync uploads them, and gets what the cloud has. */
+  private leftOut = new Set<string>();
+  private changedHere = false;
   private intervalId: number | null = null;
 
   private get module(): SyncModule {
@@ -94,15 +101,22 @@ class ContactSyncManager {
     this.syncing = true;
     try {
       const isSame = watchAccount();
+      await rememberAccount();
       const mayPush = await refreshBlockedContacts();
       if (!isSame()) return { status: 'skipped' };
       const lastSyncIso = (await dbUtils.getSetting(this.storageKey, null)) as string | null;
       const lastSync = lastSyncIso ? new Date(lastSyncIso) : undefined;
 
-      if (mayPush) await this.pushChanges(lastSync);
+      // Also the edits that were made while Cloud Sync was off.
+      if (mayPush) await syncQueue.processQueue();
+      if (!isSame()) return { status: 'skipped' };
+      const leftOut = new Set((await dbUtils.getSetting(LEFT_OUT_KEY, null)) as string[] | null);
+      this.leftOut = new Set();
+      if (mayPush) await this.pushChanges(lastSync, leftOut);
       await this.pullChanges(lastSync);
       if (!mayPush) return { status: 'skipped' };
 
+      if (leftOut.size || this.leftOut.size) await dbUtils.setSetting(LEFT_OUT_KEY, [...this.leftOut]);
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
       return { status: 'succeeded' };
     } catch (error) {
@@ -110,13 +124,43 @@ class ContactSyncManager {
       return { status: 'failed' };
     } finally {
       this.syncing = false;
+      this.announce();
     }
   }
 
-  private async pushChanges(lastSync?: Date) {
+  /** So that an open page shows it. */
+  private announce() {
+    if (this.changedHere) window.dispatchEvent(new CustomEvent(CONTACTS_CHANGED_EVENT));
+    this.changedHere = false;
+  }
+
+  /** One contact, without waiting for the next sync. */
+  async syncContact(id: string): Promise<void> {
     try {
+      const isSame = watchAccount();
+      if (!(await refreshBlockedContacts()) || !isSame()) return;
+      const contact = !(await changeWaits('contact', id)) && await dbUtils.getContact(id, false);
+      if (contact && isSame()) await this.push([contact]);
+    } catch (error) {
+      debugLogger.warn('Failed to sync a contact:', error);
+    } finally {
+      this.announce();
+    }
+  }
+
+  private async pushChanges(lastSync: Date | undefined, leftOut: Set<string>) {
+    try {
+      // A change that waits is sent by itself. The whole contact would replace what others changed in the cloud.
+      const waits = await waitingChanges('contact');
       const contacts = await dbUtils.getContacts();
       const dirty = contacts.filter(contact => {
+        if (waits(contact.id)) {
+          this.leftOut.add(contact.id);
+          return false;
+        }
+        if (leftOut.has(contact.id)) {
+          return true;
+        }
         if (contact.version == null && contact.updatedAt == null) {
           return true;
         }
@@ -129,44 +173,44 @@ class ContactSyncManager {
         return contact.updatedAt > lastSync;
       });
 
-      if (dirty.length === 0) {
-        return;
-      }
-
-      const payload: SyncPushRequest['contacts'] = dirty.map(contact => ({
-        id: contact.id,
-        payload: withoutBlockedText({
-          contactInfo: contact.contactInfo,
-          customData: contact.customData ?? DefaultCustomData(),
-          isActive: contact.isActive !== false,
-        }),
-        updatedAt: (contact.updatedAt ?? new Date()).toISOString(),
-        version: contact.version ?? 1,
-        deleted: false,
-      }));
-
-      const deletedHere = watchDeletions('contact');
-      const response = await apiClient.request<SyncPushResponse, SyncPushRequest>(
-        '/user/sync/contacts',
-        {
-          method: 'POST',
-          body: { contacts: payload },
-          suppressErrorToast: true,
-          skipWebSocket:true
-        },
-      );
-
-      const synced = response.data?.synced ?? [];
-      await Promise.all(synced.map(item => this.applyRemoteContact(item, deletedHere)));
-
-      const conflicts = response.data?.conflicts ?? [];
-      if (conflicts.length > 0) {
-        debugLogger.warn('Contact sync conflicts detected:', conflicts.length);
-        await Promise.all(conflicts.map(item => this.applyRemoteContact(item, deletedHere)));
-      }
+      if (dirty.length > 0) await this.push(dirty);
     } catch (error) {
       debugLogger.warn('Failed to push contact changes:', error);
       throw error;
+    }
+  }
+
+  private async push(contacts: DbContact[]) {
+    const payload: SyncPushRequest['contacts'] = contacts.map(contact => ({
+      id: contact.id,
+      payload: withoutBlockedText({
+        contactInfo: contact.contactInfo,
+        customData: contact.customData ?? DefaultCustomData(),
+        isActive: contact.isActive !== false,
+      }),
+      updatedAt: (contact.updatedAt ?? new Date()).toISOString(),
+      version: contact.version ?? 1,
+      deleted: false,
+    }));
+
+    const deletedHere = watchDeletions('contact');
+    const response = await apiClient.request<SyncPushResponse, SyncPushRequest>(
+      '/user/sync/contacts',
+      {
+        method: 'POST',
+        body: { contacts: payload },
+        suppressErrorToast: true,
+        skipWebSocket:true
+      },
+    );
+
+    const synced = response.data?.synced ?? [];
+    await Promise.all(synced.map(item => this.applyRemoteContact(item, deletedHere)));
+
+    const conflicts = response.data?.conflicts ?? [];
+    if (conflicts.length > 0) {
+      debugLogger.warn('Contact sync conflicts detected:', conflicts.length);
+      await Promise.all(conflicts.map(item => this.applyRemoteContact(item, deletedHere)));
     }
   }
 
@@ -209,9 +253,17 @@ class ContactSyncManager {
       return;
     }
 
+    // An edit of this device still has to reach the cloud.
+    if (existing && await changeWaits('contact', item.id)) {
+      this.leftOut.add(item.id);
+      return;
+    }
+
+    if (existing) await syncQueue.keepWaitingValues(item.id);
     if (item.deleted) {
       if (existing) {
         await dbUtils.deleteContact(item.id);
+        this.changedHere = true;
       }
       return;
     }
@@ -220,7 +272,7 @@ class ContactSyncManager {
 
     if(localVersion === remoteVersion) return;
 
-    const remoteInfo = item.payload?.contactInfo ?? existing?.contactInfo;
+    const remoteInfo = item.contactInfo ?? existing?.contactInfo;
     if (!remoteInfo) {
       return;
     }
@@ -228,12 +280,22 @@ class ContactSyncManager {
     const contactInfo = existing ? {
       ...remoteInfo,
       isContactBlocked: existing.contactInfo?.isContactBlocked ?? (remoteInfo.isContactBlocked || undefined),
-      ...(remoteInfo.preview ? { preview: withLocalText(remoteInfo.preview, existing.contactInfo?.preview) } : {}),
+      ...(remoteInfo.preview ? { preview: newerPreview(remoteInfo.preview, existing.contactInfo?.preview) } : {}),
     } : remoteInfo;
 
     const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
-    const mergedCustom = mergeCustomData(item.payload?.customData, existing?.customData);
-    mergedCustom.lastMessage = withLocalText(mergedCustom.lastMessage, existing?.customData?.lastMessage);
+    const mergedCustom = mergeCustomData(item.customData, existing?.customData);
+    const local = existing?.customData;
+    if (existing) {
+      // The statistics of this device go on from here.
+      for (const field of [...AUTOMATIC_CONTACT_FIELDS].filter(isMessagePosition)) (mergedCustom as any)[field] = (local as any)?.[field];
+    }
+    if ((local?.lastMessageTimestamp ?? 0) > (mergedCustom.lastMessageTimestamp ?? 0)) {
+      mergedCustom.lastMessage = local!.lastMessage;
+      mergedCustom.lastMessageTimestamp = local!.lastMessageTimestamp;
+    } else {
+      mergedCustom.lastMessage = withLocalText(mergedCustom.lastMessage, local?.lastMessage);
+    }
 
     const record: DbContact = {
       id: item.id,
@@ -241,17 +303,22 @@ class ContactSyncManager {
       customData: mergedCustom,
       createdAt: existing?.createdAt ?? remoteUpdatedAt ?? new Date(),
       updatedAt: remoteUpdatedAt ?? new Date(),
-      isActive: item.payload?.isActive ?? existing?.isActive ?? true,
+      isActive: item.isActive ?? existing?.isActive ?? true,
       version: remoteVersion,
     };
 
     await dbUtils.putContact({ ...existing, ...record });
+    this.changedHere = true;
   }
 }
 
 /** Keeps the text of a message that came back from the cloud without it. */
 const withLocalText = <T extends { id?: string; body?: string } | undefined>(remote: T, local: T): T =>
   (remote && !remote.body && local?.body && remote.id === local.id ? { ...remote, body: local.body } : remote);
+
+/** The cloud may not have the newest message yet. */
+const newerPreview = (remote: any, local: any) =>
+  ((local?.t ?? 0) > (remote?.t ?? 0) ? local : withLocalText(remote, local));
 
 const mergeCustomData = (
   remote?: DbContact['customData'],

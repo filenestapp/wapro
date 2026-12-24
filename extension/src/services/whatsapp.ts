@@ -275,19 +275,19 @@ class WhatsAppService {
       }
       case 'OPEN_CONTACT_SETTINGS': {
         try {
-          const { contactId, customData } = (message as any).payload || {};
-          debugLogger.log('[whatsapp.ts] OPEN_CONTACT_SETTINGS received:', { contactId, customData });
+          const { contactId } = (message as any).payload || {};
+          debugLogger.log('[whatsapp.ts] OPEN_CONTACT_SETTINGS received:', { contactId });
           if (contactId) {
             // First, dispatch event to navigate to contacts page
             debugLogger.log('[whatsapp.ts] Dispatching navigateToContact event');
             window.dispatchEvent(new CustomEvent('navigateToContact', {
-              detail: { contactId, customData }
+              detail: { contactId }
             }));
 
             // Then dispatch event to open the modal (for when contacts page is active)
             debugLogger.log('[whatsapp.ts] Dispatching openContactSettings event');
             window.dispatchEvent(new CustomEvent('openContactSettings', {
-              detail: { contactId, customData }
+              detail: { contactId }
             }));
           } else {
             debugLogger.warn('[whatsapp.ts] No contactId in payload');
@@ -597,11 +597,11 @@ class WhatsAppService {
                     }
                     if(!exist) {
                       existingContact.contactInfo.duplicateIds.push(contactId);
-                      await contactService.update(newContactId, existingContact.customData, existingContact.contactInfo);
+                      await contactService.update(newContactId, {}, existingContact.contactInfo);
                     }
                   } else {
                     existingContact.contactInfo.duplicateIds = [contactId];
-                    await contactService.update(newContactId, existingContact.customData, existingContact.contactInfo);
+                    await contactService.update(newContactId, {}, existingContact.contactInfo);
                   }
                   contactId = newContactId;
                 }
@@ -1369,7 +1369,7 @@ class WhatsAppService {
 
             const existContact = await contactService.get(contactId);
             if (existContact) {
-              await contactService.update(contactId, existContact.customData, chat);
+              await contactService.update(contactId, {}, chat);
             } else {
               await contactService.create({
                 id: contactId,
@@ -1401,7 +1401,7 @@ class WhatsAppService {
           if (contact && isOnline !== contact?.contactInfo?.online) {
             let contactInfo = contact.contactInfo;
             contactInfo.online = isOnline;
-            await contactService.update(contactId, contact.customData, contactInfo);
+            await contactService.update(contactId, {}, contactInfo);
           }
         }
         break;

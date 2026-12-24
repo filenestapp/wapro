@@ -1,6 +1,6 @@
 import type { DbContact, WAContact } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
-import type { ContactFilter, ContactSyncOptions } from './dataProviders/types';
+import type { ContactFilter, ContactSyncOptions, ContactUpdateOptions } from './dataProviders/types';
 import whatsappService from './whatsapp';
 import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
@@ -201,12 +201,16 @@ export const contactService = {
     return getDataProvider().contacts.get(id);
   },
 
+  async refresh(id: string): Promise<void> {
+    await getDataProvider().contacts.refresh?.(id);
+  },
+
   async create(contact: Partial<DbContact>): Promise<DbContact> {
     return getDataProvider().contacts.create(contact);
   },
 
-  async updateCustomData(id: string, payload: Partial<DbContact['customData']>): Promise<void> {
-    return getDataProvider().contacts.update(id, payload);
+  async updateCustomData(id: string, payload: Partial<DbContact['customData']>, options?: ContactUpdateOptions): Promise<void> {
+    return getDataProvider().contacts.update(id, payload, undefined, options);
   },
 
   async update(id: string, payload: Partial<DbContact['customData']>, contactInfo?: WAContact): Promise<void> {

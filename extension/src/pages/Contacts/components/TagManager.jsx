@@ -5,6 +5,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { useNotification } from '../../../contexts/NotificationContext';
 import { customTagService } from '../../../services/customTagService';
 import { contactService } from '../../../services/contactService';
+import { replaceTag } from '../utils/editContact';
 
 /**
  * TagManager Component
@@ -19,7 +20,6 @@ import { contactService } from '../../../services/contactService';
  * @param {string} editingTag - Tag currently being edited
  * @param {Object} contactsByServer - Contacts organized by server
  * @param {string} activeTab - Currently active tab
- * @param {Array} contacts - All contacts
  * @param {Function} onAddTag - Handler for adding a tag
  * @param {Function} onRenameTag - Handler for renaming a tag
  * @param {Function} onSetTagColor - Handler for setting tag color
@@ -43,7 +43,6 @@ const TagManager = ({
   editingTag,
   contactsByServer,
   activeTab,
-  contacts,
   onAddTag,
   onRenameTag,
   onSetTagColor,
@@ -110,26 +109,7 @@ const TagManager = ({
       }
 
       // Remove tag from all contacts
-      const updatedContacts = (contacts || []).map(contact => {
-        if (contact.customData?.customTags?.includes(tagToDelete)) {
-          const updatedCustomTags = contact.customData.customTags.filter(tag => tag !== tagToDelete);
-          return {
-            ...contact,
-            customData: {
-              ...contact.customData,
-              customTags: updatedCustomTags
-            }
-          };
-        }
-        return contact;
-      });
-
-      // Update contacts in database
-      for (const contact of updatedContacts) {
-        if (contact.customData?.customTags !== (contacts || []).find(c => c.id === contact.id)?.customData?.customTags) {
-          await contactService.updateCustomData(contact.id, contact.customData || {});
-        }
-      }
+      const update = await replaceTag(contactService, tagToDelete);
 
       // Delete tag from database
       await customTagService.delete(tag.id);
@@ -148,7 +128,7 @@ const TagManager = ({
       }
 
       // Update local contacts state
-      setContacts(updatedContacts);
+      setContacts(update);
 
       // Clean up editing values
       setEditingValues(prev => {

@@ -7,6 +7,7 @@ import type { DbContact, WAContact } from '../../../types/whatsapp';
 import type { WAProDatabase } from '../schema';
 import type { LogFn } from '../logger';
 import { contactCache, getCacheKey, invalidateContactCache } from '../contactCache';
+import { AUTOMATIC_CONTACT_FIELDS, isMessagePosition } from '../hooks';
 
 type Deps = { db: WAProDatabase; log: LogFn };
 
@@ -98,23 +99,21 @@ export const createContactOps = ({ db, log }: Deps) => ({
 
   async updateContactCustomData(id: string, updateDatas: { [key: string]: any }, contactInfo?: WAContact): Promise<boolean> {
     try {
-      const existingContact = await db.contacts.get(id);
-      if (!existingContact) {
+      // In one step, or a message that arrives meanwhile would undo an edit.
+      const found = await db.transaction('rw', db.contacts, async () => {
+        const existingContact = await db.contacts.get(id);
+        if (existingContact) {
+          await db.contacts.update(id, {
+            ...(contactInfo ? { contactInfo } : {}),
+            customData: { ...existingContact.customData, ...updateDatas },
+            updatedAt: new Date(),
+          });
+        }
+        return !!existingContact;
+      });
+      if (!found) {
         await log('error', `Contact not found: ${id}`);
         return false;
-      }
-      const customData = { ...existingContact.customData, ...updateDatas };
-      if (contactInfo) {
-        await db.contacts.update(id, {
-          contactInfo: contactInfo,
-          customData: customData,
-          updatedAt: new Date(),
-        });
-      } else {
-        await db.contacts.update(id, {
-          customData: customData,
-          updatedAt: new Date(),
-        });
       }
 
       invalidateContactCache();
@@ -124,6 +123,27 @@ export const createContactOps = ({ db, log }: Deps) => ({
       await log('error', `Failed to update contact: ${id}`, { error: error.message });
       throw error;
     }
+  },
+
+  /** Takes over what the cloud has. Only what arrived with messages, and what was changed since `sent` or is in `waiting`, stays. */
+  async replaceContactContent(id: string, customData: DbContact['customData'], version: number, sent?: DbContact['customData'], waiting: string[] = []): Promise<void> {
+    await db.transaction('rw', db.contacts, async () => {
+      await db.contacts.where('id').equals(id).modify(contact => {
+        const own = Object.fromEntries(Object.entries(contact.customData ?? {}).filter(([field, value]) =>
+          AUTOMATIC_CONTACT_FIELDS.has(field) || waiting.includes(field) || (sent && JSON.stringify(value) !== JSON.stringify((sent as any)[field]))));
+        // How far another device has got with the messages says nothing about this one.
+        const content = Object.fromEntries(Object.entries(customData ?? {}).filter(([field]) => !isMessagePosition(field)));
+        contact.customData = { ...DefaultCustomData(), ...content, ...own };
+      });
+      // By itself: it can be the present one, and then the change above counted as an edit.
+      await db.contacts.update(id, { version });
+    });
+    invalidateContactCache();
+  },
+
+  async setContactVersion(id: string, version: number): Promise<void> {
+    await db.contacts.update(id, { version });
+    invalidateContactCache();
   },
 
   /** Saves the preview of a message that has just arrived, unless the saved one is newer, and whether the contact is blocked, if known. */

@@ -42,11 +42,18 @@ export interface ContactSyncOptions {
   skipProfilePicture?: boolean;
 }
 
+export interface ContactUpdateOptions {
+  /** For a change that is not about this one contact: it does not bring a contact back that was deleted in the cloud. */
+  keepDeleted?: boolean;
+}
+
 export interface ContactDataProvider {
   list(filter?: ContactFilter): Promise<DbContact[]>;
   get(id: string): Promise<DbContact | null>;
+  /** Exchanges this contact with the cloud now, if that is possible. */
+  refresh?(id: string): Promise<void>;
   create(contact: Partial<DbContact>): Promise<DbContact>;
-  update(id: string, payload: Partial<DbContact['customData']>, contactInfo?:WAContact): Promise<void>;
+  update(id: string, payload: Partial<DbContact['customData']>, contactInfo?: WAContact, options?: ContactUpdateOptions): Promise<void>;
   delete(id: string): Promise<void>;
   syncWhatsAppContacts(
     contacts: WAContact[],

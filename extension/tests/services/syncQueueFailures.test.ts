@@ -398,6 +398,7 @@ describe('a change of many records that arrives late', () => {
   it('leaves out contacts and call logs that were deleted meanwhile', async () => {
     failure = fail.network
     await data.contacts.syncWhatsAppContacts([{ id: 'c1', name: 'One' }, { id: 'c2', name: 'Two' }])
+    await vi.waitFor(async () => expect(await db.syncQueue.count()).toBe(1))
     await data.callLogs.bulkUpsert([{ id: 'l1', peerJid: 'c1', timestamp: 1 }, { id: 'l2', peerJid: 'c1', timestamp: 1 }] as any)
     await vi.waitFor(async () => expect(await db.syncQueue.count()).toBe(2))
     await db.contacts.delete('c1')

@@ -75,6 +75,8 @@ const sync = async () => {
   pass(10 * 60_000);
   expect((await mediaSyncManager.performSync()).status).toBe('succeeded');
 };
+/** The changes of files that wait. */
+const waiting = () => db.syncQueue.filter(({ entityType }) => entityType === 'media').toArray();
 const names = async () => (await db.media.toArray()).map(({ name }) => name).sort();
 /** Uploads a file, as the media library or the sync of a chat does. */
 const upload = (content: string, id: string, name = content) => {
@@ -348,4 +350,44 @@ it('an entry from the cloud is not sent back, and a reset asks for all of them',
   await resetModuleSyncTime(getModuleByKey('media')!);
   await sync();
   expect(await names()).toEqual(['photo']);
+});
+
+it('a new name is kept when the file is deleted while the name is sent in vain, and added again', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  offline = false;
+  let fail: (() => void) | undefined;
+  const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+  vi.mocked(apiClient.request).mockImplementation(((path: string, options: any) => options?.method !== 'PATCH' ? cloud(path, options)
+    : new Promise((_resolve, reject) => { fail = () => reject(new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false)); })) as any);
+  const sending = syncQueue.processQueue();
+  await vi.waitFor(() => expect(fail).toBeDefined());
+  data.setOnlineStatus(false);
+  await mediaService.delete('m1');
+  fail!();
+  await sending;
+  vi.mocked(apiClient.request).mockImplementation(cloud);
+  expect((await waiting()).map(({ operationType, payload }) => [operationType, payload.unsent])).toEqual([['delete', ['name']]]);
+  await upload('photo', 'again');
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
+  expect(await names()).toEqual(['renamed']);
+});
+
+it('while Cloud Sync is off, the deletion of a file waits and its earlier change does not', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  offline = true;
+  await mediaService.update('m1', { name: 'renamed' });
+  offline = false;
+  await db.settings.put({ key: 'cloudSyncEnabled', value: false } as any);
+  await mediaService.delete('m1');
+  expect((await waiting()).map(({ operationType, payload }) => [operationType, payload.unsent])).toEqual([['delete', ['name']]]);
+  await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
+  await syncQueue.processQueue();
+  expect(entries.get('m1').deleted).toBe(true);
+  expect(await waiting()).toEqual([]);
 });

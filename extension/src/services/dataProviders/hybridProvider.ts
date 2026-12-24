@@ -3,18 +3,37 @@ import { debugLogger } from '../../utils/debug';
 import { localDataProvider } from './localProvider';
 import { remoteDataProvider } from './remoteProvider';
 import { errorText, isRefused, isSettled, syncQueue } from './syncQueue';
-import { onlyRefused } from './ownRequests';
+import { onlyRefused, sameAccount } from './ownRequests';
 import { queuedOperation } from './queuedOperation';
 import { authService } from '../authService';
 import { flowState, pluginState, templateState, watchChoices } from '../sync/sharedNotes';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { todoSyncManager } from '../sync/todoSyncManager';
-import { currentAccount, currentUser, userOfAccount } from '../currentAccount';
+import { currentAccount, currentUser, isAccount, userOfAccount } from '../currentAccount';
+import { lastAccount, rememberAccount } from '../lastAccount';
 import { getCurrentDatabase } from '../../utils/database';
-import { deletionStarts } from '../sync/deletedHere';
+import { personFields } from '../../utils/database/hooks';
+import { changeStarts, changeWaits, deletionStarts, noteDeletedHere, watchDeletion } from '../sync/deletedHere';
 import { noteDeletion, ownerOf } from '../sync/todoSyncState';
+import { contactSyncManager } from '../sync/contactSyncManager';
+import type { ContactUpdateOptions } from './types';
 import type { DbContact, WAContact } from '../../types/whatsapp';
+
+interface SendOptions {
+  /** Who made the change, and where it was saved. The account can change during the check and the request. */
+  owner?: { account: string; database: ReturnType<typeof getCurrentDatabase> };
+  /** What waits until Cloud Sync is on or in the plan again. Without it the change stays on this device only. */
+  whenOff?: any;
+}
+const presentOwner = () => ({ account: currentAccount(), database: getCurrentDatabase() });
+/** Edits of a contact that are made while signed out wait for the one who was signed in. */
+const ownerOfEdit = async () => {
+  const owner = presentOwner();
+  if (!isAccount(owner.account)) return { ...owner, account: await lastAccount() ?? owner.account };
+  void rememberAccount();
+  return owner;
+};
 
 /**
  * 混合数据提供者 - 实现本地优先，远程同步的策略
@@ -99,12 +118,14 @@ export class HybridDataProvider implements DataProvider {
     entityType: string,
     entityId?: any,
     /** What `queuedOperation` needs to send the change later. */
-    payload?: any
+    payload?: any,
+    options?: SendOptions
   ): Promise<void> {
     // At once, or a sync that runs already could add the record again.
     const deletionEnds = operationType === 'delete' ? deletionStarts(currentAccount(), entityType, entityId) : undefined;
+    if (operationType === 'delete') noteDeletedHere(options?.owner?.account ?? currentAccount(), entityType, entityId);
     try {
-      await this.sendOrQueue(operation, operationType, entityType, entityId, payload);
+      await this.sendOrQueue(operation, operationType, entityType, entityId, payload, options);
     } finally {
       deletionEnds?.();
     }
@@ -115,17 +136,14 @@ export class HybridDataProvider implements DataProvider {
     operationType: string,
     entityType: string,
     entityId?: any,
-    payload?: any
+    payload?: any,
+    { owner = presentOwner(), whenOff }: SendOptions = {}
   ): Promise<void> {
-    // The account can change during the check and the request.
-    const owner = { account: currentAccount(), database: getCurrentDatabase() };
-    const mayWrite = await this.mayWrite(operationType, entityType, entityId);
-    // The file of a deleted entry would take storage for good, so the deletion waits until Cloud Sync is on again.
-    const waitsForSync = !mayWrite && operationType === 'delete' && entityType === 'media' &&
-      authService.isAuthenticated() && !(await isCloudSyncTurnedOn());
-    if (!mayWrite && !waitsForSync) return;
     const change = { ...owner, operationType, entityType, entityId };
+    const wasDeleted = watchDeletion(owner.account, entityType, entityId);
     const wait = (lastError: string, refused = false, rest = payload) => {
+      // The record can be here again, for example from WhatsApp. The change is not about that one.
+      if (operationType !== 'delete' && wasDeleted()) return;
       const queued = queuedOperation({ operationType, entityType, payload: rest });
       if (!queued) {
         debugLogger.warn('Not queued:', operationType, entityType);
@@ -141,14 +159,26 @@ export class HybridDataProvider implements DataProvider {
       }, rest);
     };
 
-    if (waitsForSync) return wait('Cloud Sync is turned off');
+    if (!(await this.mayWrite(operationType, entityType, entityId))) {
+      // The file of a deleted entry would take storage for good, so the deletion waits until Cloud Sync is on again.
+      if (operationType === 'delete' && entityType === 'media' && authService.isAuthenticated() && !(await isCloudSyncTurnedOn())) {
+        return wait('Cloud Sync is off');
+      }
+      if (whenOff) await wait('Cloud Sync is off', false, whenOff);
+      // The older changes would be sent later with what a new record of the same ID has.
+      // A deletion that waits still has to reach the cloud, which knows nothing of this one.
+      if (operationType === 'delete') await syncQueue.dropOlder(change, true);
+      return;
+    }
 
     // An older change of the same record must arrive first, or it would replace this one later.
     const behindOlder = await syncQueue.mustWait(change);
     const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
     if (changed || !this.syncEnabled || !this.isOnline) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      await wait(changed ? 'The account changed' : 'Offline or sync disabled');
+      // The contact here can change before the change is sent.
+      const rest = changed && entityType === 'contact' && operationType !== 'delete' ? { ...payload, own: true } : payload;
+      await wait(changed ? 'The account changed' : 'Offline or sync disabled', false, rest);
       return;
     }
     if (behindOlder) {
@@ -162,7 +192,10 @@ export class HybridDataProvider implements DataProvider {
       if (operationType === 'delete') await syncQueue.dropOlder(change);
     } catch (error) {
       debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
-      if (await isCloudSyncRefusal(error)) return;
+      if (await isCloudSyncRefusal(error)) {
+        if (whenOff) await wait('Cloud Sync is off', false, whenOff);
+        return;
+      }
       if (isSettled(operationType, error)) {
         if (operationType === 'delete') await syncQueue.dropOlder(change);
         return;
@@ -204,34 +237,60 @@ export class HybridDataProvider implements DataProvider {
       return localDataProvider.contacts.get(id);
     },
 
-    create: async (contact: any) => {
-      const result = await localDataProvider.contacts.create(contact);
-      // 异步同步到远程
-      await this.syncToRemote(
-        () => remoteDataProvider.contacts.create(contact),
-        'create',
-        'contact',
-        result.id,
-        result
-      );
-
-      return result;
+    /** Afterwards the contact is not here any more if it was deleted in the cloud. */
+    refresh: async (id: string): Promise<void> => {
+      if (!this.syncEnabled || !this.isOnline || !(await this.mayWrite('sync', 'contacts', id)) || await changeWaits('contact', id)) return;
+      await contactSyncManager.syncContact(id);
     },
 
-    update: async (id: string, payload: any, contactInfo?: WAContact): Promise<any> => {
-      const result = await localDataProvider.contacts.update(id, payload);
-      if (!result) {
-        return null;
-      }
+    create: async (contact: any) => {
+      const owner = await ownerOfEdit();
+      const ends = changeStarts(owner.account, 'contact', contact.id);
+      try {
+        const result = await localDataProvider.contacts.create(contact);
+        // 异步同步到远程
+        await this.syncToRemote(
+          () => remoteDataProvider.contacts.create(contact),
+          'create',
+          'contact',
+          result.id,
+          result,
+          { owner, whenOff: contact.contactInfo?.isManual && result }
+        );
 
-      // 异步同步到远程
-      return await this.syncToRemote(
-        () => remoteDataProvider.contacts.update(id, payload, contactInfo),
-        'update',
-        'contact',
-        id,
-        { id, payload, contactInfo }
-      );
+        return result;
+      } finally {
+        ends();
+      }
+    },
+
+    update: async (id: string, payload: any, contactInfo?: WAContact, { keepDeleted }: ContactUpdateOptions = {}): Promise<any> => {
+      const still = sameAccount();
+      const owner = await ownerOfEdit();
+      const ends = changeStarts(owner.account, 'contact', id);
+      try {
+        await syncQueue.keepWaitingValues(id, owner.account);
+        const before = await localDataProvider.contacts.get(id);
+        still();
+        const former = { version: before?.version ?? 0, customTags: before?.customData?.customTags ?? [] };
+        const result = await localDataProvider.contacts.update(id, payload);
+        if (!result) {
+          return null;
+        }
+
+        // 异步同步到远程
+        const fields = personFields(payload).filter(field => JSON.stringify(payload[field]) !== JSON.stringify((before?.customData as any)?.[field]));
+        await this.syncToRemote(
+          () => remoteDataProvider.contacts.update(id, payload, contactInfo, { former, keepDeleted }),
+          'update',
+          'contact',
+          id,
+          { id, payload, contactInfo, former, keepDeleted },
+          { owner, whenOff: fields.length > 0 && { id, payload: Object.fromEntries(fields.map(field => [field, payload[field]])), former, keepDeleted } }
+        );
+      } finally {
+        ends();
+      }
     },
 
     delete: async (id: string) => {
@@ -239,6 +298,8 @@ export class HybridDataProvider implements DataProvider {
       if(!existing) {
         return;
       }
+      const owner = await ownerOfEdit();
+      await syncQueue.keepWaitingValues(id, owner.account);
       await localDataProvider.contacts.delete(id);
 
       // 异步同步到远程
@@ -247,7 +308,8 @@ export class HybridDataProvider implements DataProvider {
         'delete',
         'contact',
         id,
-        { id }
+        { id },
+        { owner }
       );
     },
 

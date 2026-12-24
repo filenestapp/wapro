@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -48,7 +50,8 @@ type CloudContactService interface {
 	ListContactsByUser(ctx context.Context, user *models.User, filter ContactFilter) ([]models.CloudContact, error)
 	GetContactByUser(ctx context.Context, user *models.User, externalID string) (*models.CloudContact, error)
 	CreateContactByUser(ctx context.Context, user *models.User, input CreateContactInput) (*models.CloudContact, error)
-	UpdateContactByUser(ctx context.Context, user *models.User, externalID string, input UpdateContactInput) (*models.CloudContact, error)
+	// The second result tells whether the contact was deleted and is back because of this edit.
+	UpdateContactByUser(ctx context.Context, user *models.User, externalID string, input UpdateContactInput) (*models.CloudContact, bool, error)
 	DeleteContactByUser(ctx context.Context, user *models.User, externalID string) error
 
 	// Sync operations for contact management (using user - optimized)
@@ -69,6 +72,11 @@ type UpdateContactInput struct {
 	ContactInfo map[string]any
 	CustomData  map[string]any
 	IsActive    *bool
+	// FormerTags are the tags that the device had before the edit. Then only the difference to the new ones is applied,
+	// because the tags can have changed in the cloud meanwhile. Nil replaces all tags.
+	FormerTags []string
+	// KeepDeleted is for changes that are not about this one contact, like renaming a tag everywhere.
+	KeepDeleted bool
 }
 
 type ContactFilter struct {
@@ -326,9 +334,7 @@ func (s *cloudContactService) CreateContactByUser(ctx context.Context, user *mod
 		if !input.AllowRestore {
 			return ErrCloudContactNotFound
 		}
-		c.IsDeleted = false
-		c.Source = "extension"
-		return updateContact(tx, c, UpdateContactInput{ContactInfo: input.ContactInfo, CustomData: input.CustomData, IsActive: &input.IsActive})
+		return restoreContact(tx, c, UpdateContactInput{ContactInfo: input.ContactInfo, CustomData: input.CustomData, IsActive: &input.IsActive})
 	})
 	if err != nil {
 		return nil, err
@@ -364,6 +370,191 @@ func mergeContactFields(c *models.CloudContact, info, custom map[string]any) err
 	return nil
 }
 
+// automaticContactFields are the parts of the custom data that devices write by themselves, for example with every
+// message. They do not count as an edit, and neither does the contactInfo, which comes from WhatsApp.
+var automaticContactFields = map[string]bool{
+	"lastMessage": true, "lastMessageTimestamp": true, "lastSyncMessageId": true, "lastSyncMessageTimestamp": true,
+	"lastSyncedMessageId": true, "lastSyncedMessageTimestamp": true, "lastSyncedCloudMessageId": true, "lastSyncedCloudMessageTimestamp": true,
+	"lastProfilePictureUpdate": true, "profilePicThumb": true, "lastStatsMessageId": true,
+}
+
+func emptyContactField(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
+func contactFields(custom map[string]any) (map[string]any, error) {
+	raw, err := mapToJSON(custom)
+	if err != nil {
+		return nil, err
+	}
+	return jsonToMap(raw)
+}
+
+// editsContact tells whether a partial update changes what a person can edit.
+func editsContact(c *models.CloudContact, input UpdateContactInput) (bool, error) {
+	saved, err := jsonToMap(c.CustomData)
+	if err != nil {
+		return false, err
+	}
+	fields, err := contactFields(input.CustomData)
+	if err != nil {
+		return false, err
+	}
+	for key, value := range fields {
+		if !automaticContactFields[key] && !reflect.DeepEqual(value, saved[key]) && !(emptyContactField(value) && emptyContactField(saved[key])) {
+			return true, nil
+		}
+	}
+	return input.IsActive != nil && *input.IsActive != c.IsActive, nil
+}
+
+// sameEdits tells whether a device has what the cloud has. A field that the cloud never had is no difference.
+func sameEdits(c *models.CloudContact, input CloudContactUpsert) (bool, error) {
+	saved, err := jsonToMap(c.CustomData)
+	if err != nil {
+		return false, err
+	}
+	fields, err := contactFields(input.CustomData)
+	if err != nil {
+		return false, err
+	}
+	for key, value := range saved {
+		if !automaticContactFields[key] && !reflect.DeepEqual(value, fields[key]) && !(emptyContactField(value) && emptyContactField(fields[key])) {
+			return false, nil
+		}
+	}
+	return input.IsActive == c.IsActive, nil
+}
+
+// restoreContact brings a deleted contact back as if it was added again: without the tags, notes and the like that it
+// had before. They stay in it as empty fields, because a device keeps its own value of a field that it does not get.
+func restoreContact(tx repositories.ContactWriter, c *models.CloudContact, input UpdateContactInput) error {
+	saved, err := jsonToMap(c.CustomData)
+	if err != nil {
+		return err
+	}
+	for key, value := range saved {
+		if automaticContactFields[key] {
+			continue
+		}
+		switch value.(type) {
+		case string:
+			saved[key] = ""
+		case []any:
+			saved[key] = []any{}
+		default:
+			saved[key] = nil
+		}
+	}
+	// Devices have defaults for these two, which an empty field would switch off.
+	delete(saved, "functions")
+	delete(saved, "isActive")
+	if c.CustomData, err = mapToJSON(saved); err != nil {
+		return err
+	}
+	c.IsDeleted = false
+	c.Source = "extension"
+	return updateContact(tx, c, input)
+}
+
+// personEdits tells whether a partial update has fields that only a person changes.
+func personEdits(custom map[string]any) bool {
+	for key := range custom {
+		if !automaticContactFields[key] {
+			return true
+		}
+	}
+	return false
+}
+
+// withTagChange replaces the tags of the device by the tags of the cloud with the same change.
+func withTagChange(c *models.CloudContact, input UpdateContactInput) (map[string]any, error) {
+	if _, ok := input.CustomData["customTags"]; !ok || input.FormerTags == nil {
+		return input.CustomData, nil
+	}
+	fields, err := contactFields(input.CustomData)
+	if err != nil {
+		return nil, err
+	}
+	var saved map[string]any
+	// A deleted contact comes back without its former tags.
+	if !c.IsDeleted {
+		if saved, err = jsonToMap(c.CustomData); err != nil {
+			return nil, err
+		}
+	}
+	list := func(value any) []any { tags, _ := value.([]any); return tags }
+	wanted, tags := list(fields["customTags"]), []any{}
+	for _, tag := range list(saved["customTags"]) {
+		name, _ := tag.(string)
+		if slices.Contains(wanted, tag) || !slices.Contains(input.FormerTags, name) {
+			tags = append(tags, tag)
+		}
+	}
+	for _, tag := range wanted {
+		name, _ := tag.(string)
+		if !slices.Contains(tags, tag) && !slices.Contains(input.FormerTags, name) {
+			tags = append(tags, tag)
+		}
+	}
+	fields["customTags"] = tags
+	return fields, nil
+}
+
+func numberIn(fields map[string]any, key string) float64 {
+	number, _ := fields[key].(float64)
+	return number
+}
+
+// mergeAutomaticFields stores the chat preview and the like of a device that has the same version. It reports whether
+// anything changed.
+func mergeAutomaticFields(c *models.CloudContact, input CloudContactUpsert) (bool, error) {
+	oldInfo, err := jsonToMap(c.ContactInfo)
+	if err != nil {
+		return false, err
+	}
+	oldCustom, err := jsonToMap(c.CustomData)
+	if err != nil {
+		return false, err
+	}
+	info, err := contactFields(input.ContactInfo)
+	if err != nil {
+		return false, err
+	}
+	custom, err := contactFields(input.CustomData)
+	if err != nil {
+		return false, err
+	}
+	// Another device can have seen a newer message.
+	oldPreview, _ := oldInfo["preview"].(map[string]any)
+	if preview, _ := info["preview"].(map[string]any); numberIn(preview, "t") < numberIn(oldPreview, "t") {
+		delete(info, "preview")
+	}
+	if numberIn(custom, "lastMessageTimestamp") < numberIn(oldCustom, "lastMessageTimestamp") {
+		delete(custom, "lastMessage")
+		delete(custom, "lastMessageTimestamp")
+	}
+	if err := mergeContactFields(c, info, custom); err != nil {
+		return false, err
+	}
+	newInfo, err := jsonToMap(c.ContactInfo)
+	if err != nil {
+		return false, err
+	}
+	newCustom, err := jsonToMap(c.CustomData)
+	return !reflect.DeepEqual(oldInfo, newInfo) || !reflect.DeepEqual(oldCustom, newCustom), err
+}
+
 func updateContact(tx repositories.ContactWriter, c *models.CloudContact, input UpdateContactInput) error {
 	if err := mergeContactFields(c, input.ContactInfo, input.CustomData); err != nil {
 		return err
@@ -376,20 +567,46 @@ func updateContact(tx repositories.ContactWriter, c *models.CloudContact, input 
 	return tx.Update(c)
 }
 
-func (s *cloudContactService) UpdateContactByUser(ctx context.Context, user *models.User, externalID string, input UpdateContactInput) (*models.CloudContact, error) {
+func (s *cloudContactService) UpdateContactByUser(ctx context.Context, user *models.User, externalID string, input UpdateContactInput) (*models.CloudContact, bool, error) {
 	var c *models.CloudContact
+	restored := false
 	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
 		var err error
-		c, err = activeContact(tx.Find(externalID))
+		c, err = tx.Find(externalID)
+		if err == nil {
+			if input.CustomData, err = withTagChange(c, input); err != nil {
+				return err
+			}
+		}
+		if err == nil && c.IsDeleted && !input.KeepDeleted && personEdits(input.CustomData) {
+			// The user goes on with a contact that was deleted elsewhere, for example after a new message.
+			active := true
+			input.IsActive = &active
+			restored = true
+			return restoreContact(tx, c, input)
+		}
+		c, err = activeContact(c, err)
 		if err != nil {
 			return err
+		}
+		edited, err := editsContact(c, input)
+		if err != nil {
+			return err
+		}
+		if !edited {
+			// Every message comes this way. A new version would look like an edit to the devices.
+			if err := mergeContactFields(c, input.ContactInfo, input.CustomData); err != nil {
+				return err
+			}
+			c.DataUpdatedAt = time.Now().UTC()
+			return tx.Update(c)
 		}
 		return updateContact(tx, c, input)
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return c, nil
+	return c, restored, nil
 }
 
 func (s *cloudContactService) DeleteContactByUser(ctx context.Context, user *models.User, externalID string) error {
@@ -451,8 +668,39 @@ func (s *cloudContactService) PushByUser(ctx context.Context, user *models.User,
 				// Automatic imports can increment both version and timestamp.
 				// Only a deliberate individual add may restore the original row.
 				conflict = !input.Deleted
+				if conflict && input.Version >= c.Version {
+					// A device ignores what is not newer than its own copy.
+					c.Version = input.Version + 1
+					if err = tx.Update(c); err != nil {
+						return err
+					}
+				}
 			case input.Version < c.Version:
 				conflict = true
+			case input.Version == c.Version && !input.Deleted:
+				same, err := sameEdits(c, input)
+				if err != nil {
+					return err
+				}
+				if same {
+					changed, err := mergeAutomaticFields(c, input)
+					if err != nil {
+						return err
+					}
+					if changed {
+						c.DataUpdatedAt = time.Now().UTC()
+						if err := tx.Update(c); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+				// Both were edited since they were the same. The device takes over what is in the cloud.
+				conflict = true
+				c.Version++
+				if err := tx.Update(c); err != nil {
+					return err
+				}
 			case input.Version == c.Version:
 				continue
 			default:

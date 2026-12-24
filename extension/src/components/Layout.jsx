@@ -106,10 +106,10 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     // Listen for navigateToContact event
     const handleNavigateToContact = (event) => {
       debugLogger.log('[Layout] navigateToContact event received:', event.detail);
-      const { contactId, customData } = event.detail || {};
+      const { contactId } = event.detail || {};
       if (contactId && onPageChange) {
         // Store pending contact data for Contacts page to pick up
-        window.__pendingContactSettings = { contactId, customData };
+        window.__pendingContactSettings = { contactId };
         onPageChange('contacts');
       }
     };

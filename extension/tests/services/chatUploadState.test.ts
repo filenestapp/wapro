@@ -82,7 +82,7 @@ describe('the upload state of a chat', () => {
     cloudContacts = [{
       id: chatId,
       version: 99,
-      payload: { contactInfo: { id: chatId, hasChat: true, preview: { t: 2 } }, customData: { notes: 'from another device' } },
+      contactInfo: { id: chatId, hasChat: true, preview: { t: 2 } }, customData: { notes: 'from another device' },
     }];
     await contactSyncManager.performSync();
     expect((await db.contacts.get(chatId))?.customData.notes).toBe('from another device');
