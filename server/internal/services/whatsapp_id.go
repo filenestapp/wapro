@@ -11,24 +11,18 @@ var ErrInvalidWhatsAppID = errors.New("Enter the WhatsApp number with its countr
 
 var (
 	whatsAppNumber     = regexp.MustCompile(`^[1-9][0-9]{6,14}$`)
-	whatsAppLinkedID   = regexp.MustCompile(`^[0-9]+$`)
 	whatsAppSeparators = strings.NewReplacer(" ", "", "\u00a0", "", "-", "", "(", "", ")", "", ".", "")
 )
 
 // NormalizeWhatsAppID turns a typed phone number or WhatsApp ID into the ID that the extension
-// sends when it binds the account, so both name the same seat.
+// sends when it binds the account, so both name the same seat. A hidden ID (@lid) does not
+// show the number, so an administrator cannot add a seat with it.
 func NormalizeWhatsAppID(raw string) (string, error) {
 	user, server, hasServer := strings.Cut(strings.TrimSpace(raw), "@")
 	server = strings.ToLower(server)
 	if hasServer {
 		// A device suffix (6580001111:12) belongs to a linked device, not to the account.
 		user, _, _ = strings.Cut(user, ":")
-	}
-	if server == "lid" {
-		if !whatsAppLinkedID.MatchString(user) {
-			return "", ErrInvalidWhatsAppID
-		}
-		return user + "@lid", nil
 	}
 	if hasServer && server != "c.us" && server != "s.whatsapp.net" {
 		return "", ErrInvalidWhatsAppID
