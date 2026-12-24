@@ -124,6 +124,18 @@ describe('whether a contact is blocked', () => {
     expect(await isBlocked()).toBeUndefined();
   });
 
+  it('does not count as read for an account that is opened while it is saved', async () => {
+    blockedIds = [id];
+    const onSave = () => { vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any); };
+    db.contacts.hook('updating', onSave);
+    const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+    expect(await refreshBlockedContacts()).toBe(false);
+    db.contacts.hook('updating').unsubscribe(onSave);
+    expect(await isBlocked()).toBe(true);
+    expect(await dbUtils.getSetting('blockedContactsRead', null)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('holds back uploads until it is read once, but not longer than an hour', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
@@ -180,14 +192,29 @@ describe('whether a contact is blocked', () => {
     expect(await sent()).toEqual([patch]);
     expect(await sent()).toEqual([patch]);
     expect(await sent()).toEqual([]);
+    // The cloud has a newer version than this device after that, so the text also comes back this way.
+    const back = ['PATCH', patch[1], {
+      contactInfo: { isContactBlocked: false, preview: { id: 'm20', t: 20, body: 'text 20' } }, customData: { lastMessage: { id: 'm20', body: 'text 20' } },
+    }];
     blockedIds = [];
-    await sent();
+    request.mockRejectedValueOnce(new APIError('down', 503, 503, undefined, false));
+    expect(await sent()).toEqual([back]);
+    expect(await sent()).toEqual([back]);
+    expect(await sent()).toEqual([]);
+    blockedIds = [id];
+    request.mockRejectedValueOnce(new APIError('no answer', 0, 0, undefined, false)); // the cloud may have it
+    expect(await sent()).toEqual([patch]);
+    blockedIds = [];
+    expect(await sent()).toEqual([back]);
     blockedIds = [id];
     request.mockRejectedValueOnce(new APIError('not there', 404, 404, undefined, false));
     expect(await sent()).toEqual([patch]);
     expect(await sent()).toEqual([]);
-    vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any); // another account has its own copy
+    const state = vi.spyOn(authService, 'getState').mockReturnValue({ userId: 99 } as any); // another account has its own copy
     expect(await sent()).toEqual([patch]);
+    expect(await sent()).toEqual([]);
+    state.mockRestore();
+    expect(await sent()).toEqual([]);
     expect((await contactInfo()).preview.body).toBe('text 20');
   });
 

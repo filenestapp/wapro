@@ -454,10 +454,12 @@ class ChatListSyncManager {
       const isKnown = await refreshBlockedContacts();
       if (!sameAccount()) return { status: 'skipped' };
       if (!isKnown) {
-        this.laterRun ??= setTimeout(() => {
+        this.laterRun ??= setTimeout(async () => {
           this.laterRun = null;
+          if (!(await this.canUploadMessages()) || !sameAccount()) return;
           // The contacts were held back for the same reason.
-          void contactSyncManager.syncAll().then(() => this.syncAll());
+          await contactSyncManager.syncAll();
+          await this.syncAll();
         }, BLOCKED_RETRY_MS);
         return { status: 'skipped' };
       }

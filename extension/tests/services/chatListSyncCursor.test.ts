@@ -1103,6 +1103,24 @@ describe('a blocked contact', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    ['cloud sync is switched off', () => { mocks.cloudSyncOn = false; }],
+    ['the user signs out', () => { mocks.signedIn = false; }],
+    ['the account changes', () => { mocks.session++; }],
+  ])('the run that was held back sends nothing when %s meanwhile', async (_name, change) => {
+    addChat('a@c.us', 3);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mocks.refreshBlocked.mockResolvedValue(false);
+    await chatListSyncManager.syncAll();
+    mocks.refreshBlocked.mockResolvedValue(true);
+    change();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    vi.useRealTimers();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(mocks.syncContacts).not.toHaveBeenCalled();
+    expect(uploaded).toEqual([]);
+  });
+
   it('gets what it missed after the user unblocks it, late messages too', async () => {
     addChat('a@c.us', 5);
     await chatListSyncManager.syncAll();
