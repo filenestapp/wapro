@@ -4,12 +4,12 @@ import type { BillingInterval, PaidPlanCode, PlanCode } from '../services/api';
 export interface PlanCatalogEntry {
   code: PlanCode;
   name: string;
-  tagline: string;
   priceMonthly: number;
   priceYearly: number;
-  seatsLabel: string;
+  seats: number;
   aiCreditsMonthly: number;
-  storageLabel: string;
+  storageMb: number;
+  /** Message IDs. The one-line summary is `billing.plan.<code>`. */
   highlights: string[];
 }
 
@@ -21,35 +21,32 @@ export const planCatalog: PlanCatalogEntry[] = [
   {
     code: 'free',
     name: 'Free',
-    tagline: 'Local productivity for one WhatsApp account.',
     priceMonthly: 0,
     priceYearly: 0,
-    seatsLabel: '1 WhatsApp seat',
+    seats: 1,
     aiCreditsMonthly: 50,
-    storageLabel: '100 MB storage',
-    highlights: ['Dashboard, contacts and message templates', 'Basic AI assistance'],
+    storageMb: 100,
+    highlights: ['billing.feature.basics', 'billing.feature.basicAi'],
   },
   {
     code: 'pro',
     name: 'Pro',
-    tagline: 'Cloud sync and campaigns for one person.',
     priceMonthly: 19,
     priceYearly: 182,
-    seatsLabel: '1 WhatsApp seat',
+    seats: 1,
     aiCreditsMonthly: 2000,
-    storageLabel: '2 GB storage',
-    highlights: ['Cloud sync and cloud media', 'Bulk campaigns', '14-day trial on new workspaces'],
+    storageMb: 2048,
+    highlights: ['billing.feature.cloud', 'billing.feature.campaigns', 'billing.feature.trial'],
   },
   {
     code: 'business',
     name: 'Business',
-    tagline: 'Every feature, plus integrations and extra seats.',
     priceMonthly: 49,
     priceYearly: 470,
-    seatsLabel: `${BUSINESS_SEATS} WhatsApp seats, each extra seat $${EXTRA_SEAT_PRICE.month}/mo or $${EXTRA_SEAT_PRICE.year}/yr`,
+    seats: BUSINESS_SEATS,
     aiCreditsMonthly: 10000,
-    storageLabel: '10 GB storage',
-    highlights: ['Every Pro feature', 'Team portal', 'Plugins, webhooks and workflows', 'Credentials and message forwarding', 'No trial, paid from the start'],
+    storageMb: 10240,
+    highlights: ['billing.feature.allPro', 'billing.feature.portal', 'billing.feature.plugins', 'billing.feature.credentials', 'billing.feature.noTrial'],
   },
 ];
 
@@ -62,16 +59,26 @@ export const parseBillingInterval = (value: string | null | undefined): BillingI
 export const findPlan = (code: string | null | undefined) =>
   planCatalog.find(plan => plan.code === code);
 
-export const formatPlanPrice = (plan: PlanCatalogEntry, interval: BillingInterval) => {
-  const amount = interval === 'year' ? plan.priceYearly : plan.priceMonthly;
-  return { amount: `$${amount}`, suffix: interval === 'year' ? '/yr' : '/mo' };
-};
+/** Price in US dollars of a plan for one month or year. */
+export const planPrice = (plan: PlanCatalogEntry, interval: BillingInterval) =>
+  (interval === 'year' ? plan.priceYearly : plan.priceMonthly);
 
-export const formatBusinessPrice = (seats: number, interval: BillingInterval) => {
-  const business = findPlan('business')!;
-  const base = interval === 'year' ? business.priceYearly : business.priceMonthly;
-  const total = base + Math.max(0, seats - BUSINESS_SEATS) * EXTRA_SEAT_PRICE[interval];
-  return `$${total.toLocaleString('en-US')}${interval === 'year' ? '/yr' : '/mo'}`;
+/** Price in US dollars of Business with this total number of seats. */
+export const businessPrice = (seats: number, interval: BillingInterval) =>
+  planPrice(findPlan('business')!, interval) + Math.max(0, seats - BUSINESS_SEATS) * EXTRA_SEAT_PRICE[interval];
+
+/**
+ * The seats for the price next to an input. It is empty (null) while the customer types another
+ * number, and nothing can be bought until then.
+ */
+export const seatsToBuy = (input: number | null) => input ?? BUSINESS_SEATS;
+
+export const canCheckout = (planCode: PlanCode, seatInput: number | null) => planCode !== 'business' || seatInput !== null;
+
+/** The new total of seats. Undefined: the customer has not touched the input. Null: it is empty. */
+export const seatChange = (input: number | null | undefined, current: number) => {
+  const seats = input ?? current;
+  return { shown: input === undefined ? current : input, seats, changed: seats !== current };
 };
 
 /**
@@ -82,3 +89,110 @@ export const planChange = (subscription?: { planCode: string; status: string; ha
   const portal = !!subscription?.hasStripeSubscription;
   return { portal, upgrade: portal && subscription!.planCode === 'pro' && ['active', 'trialing'].includes(subscription!.status) };
 };
+
+interface PaymentState {
+  status: string;
+  hasOpenInvoice: boolean;
+  currentPeriodEnd?: string | null;
+}
+
+interface PlanState extends PaymentState {
+  planCode: string;
+  effectivePlanCode?: string;
+  billingInterval?: string;
+  trialEndsAt?: string | null;
+  cancelAtPeriodEnd: boolean;
+}
+
+/** A text of the page. The page writes `date` in the current language. */
+export interface BillingText {
+  id: string;
+  date?: string;
+  days?: number;
+}
+
+const statusTones = {
+  active: 'success',
+  trialing: 'info',
+  past_due: 'warning',
+  unpaid: 'danger',
+  canceled: 'default',
+  incomplete: 'warning',
+  incomplete_expired: 'default',
+  paused: 'warning',
+} as const;
+
+/** The badge next to the plan. Free has none. A status without an `id` is shown as it is. */
+export const statusBadge = (status: string) => {
+  if (status === 'free') return null;
+  return status in statusTones
+    ? { id: `billing.status.${status}`, tone: statusTones[status as keyof typeof statusTones] }
+    : { id: null, tone: 'default' as const };
+};
+
+/** The end of the paid period, unless that is over. */
+export const paidUntil = ({ currentPeriodEnd }: Pick<PaymentState, 'currentPeriodEnd'>, now = Date.now()) =>
+  (Date.parse(currentPeriodEnd || '') > now ? currentPeriodEnd! : null);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What the customer should know about the time of the plan. */
+export const planFacts = (plan: PlanState, now = Date.now()): BillingText[] => {
+  const facts: BillingText[] = [];
+  const trialEnd = plan.status === 'trialing' ? Date.parse(plan.trialEndsAt || '') : NaN;
+  if (!Number.isNaN(trialEnd)) {
+    const days = Math.max(0, Math.ceil((trialEnd - now) / DAY_MS));
+    facts.push({ id: days === 0 ? 'billing.trial.today' : 'billing.trial.left', days, date: plan.trialEndsAt! });
+  }
+  if (plan.billingInterval && plan.planCode !== 'free') {
+    facts.push({ id: plan.billingInterval === 'year' ? 'billing.billedYearly' : 'billing.billedMonthly' });
+  }
+  const isOwing = ['past_due', 'unpaid'].includes(plan.status);
+  const periodEnd = paidUntil(plan, now);
+  if (periodEnd) {
+    const id = isOwing || plan.status === 'canceled' ? 'billing.paidUntil'
+      : plan.cancelAtPeriodEnd ? 'billing.endsOn' : 'billing.renewsOn';
+    facts.push({ id, date: periodEnd });
+  }
+  if (isOwing && plan.cancelAtPeriodEnd) facts.push({ id: 'billing.cancelsAtEnd' });
+  return facts;
+};
+
+/** What the customer should know about a payment that is missing. */
+export const missingPayment = ({ status, hasOpenInvoice }: PaymentState): 'pastDue' | 'unpaid' | 'openInvoice' | null => {
+  if (status === 'unpaid' && !hasOpenInvoice) return 'unpaid';
+  if (status === 'past_due' || status === 'unpaid') return 'pastDue';
+  return hasOpenInvoice ? 'openInvoice' : null;
+};
+
+/** The notice about a missing payment. Only those who can pay are told what to do. */
+export const paymentNotice = (plan: PlanState, canPay: boolean, now = Date.now()) => {
+  const missing = missingPayment(plan);
+  if (!missing) return null;
+  const title: BillingText = { id: `billing.${missing}` };
+  if (missing === 'openInvoice') return { title, details: [], action: canPay ? 'billing.openInvoice.pay' : null };
+
+  const details: BillingText[] = [];
+  const paidDate = paidUntil(plan, now);
+  if (paidDate) details.push({ id: 'billing.pastDue.until', date: paidDate });
+  else if ((plan.effectivePlanCode || plan.planCode) === 'free') details.push({ id: `billing.${missing}.over` });
+
+  if (missing === 'pastDue') {
+    if (canPay) details.unshift({ id: 'billing.pastDue.help' });
+    return { title, details, action: canPay ? 'billing.openInvoice.pay' : null };
+  }
+  // The subscription ends by itself, so there is nothing to do in Stripe.
+  const waits = plan.cancelAtPeriodEnd;
+  if (canPay) details.push({ id: waits ? 'billing.unpaid.ending' : 'billing.unpaid.help' });
+  return { title, details, action: canPay && !waits ? 'billing.unpaid.open' : null };
+};
+
+// Refusals that name what the customer has to do first (contract §3.2).
+const refusals: Record<string, string> = {
+  SEAT_CHANGE_SCHEDULED: 'billing.error.changeScheduled',
+  SUBSCRIPTION_PAYMENT_DUE: 'billing.error.paymentDue',
+};
+
+/** The text for a refused payment step, if the page has its own. */
+export const refusalText = (cause: unknown): string | undefined =>
+  refusals[String((cause as { code?: unknown } | null | undefined)?.code)];

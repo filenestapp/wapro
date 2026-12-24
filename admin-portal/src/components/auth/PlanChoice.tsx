@@ -2,7 +2,7 @@ import React from 'react';
 import { Segmented } from 'antd';
 import { useIntl } from 'react-intl';
 import type { BillingInterval, PaidPlanCode } from '../../services/api';
-import { findPlan, formatPlanPrice } from '../../config/billingPlans';
+import { findPlan, planPrice } from '../../config/billingPlans';
 
 export interface SignUpPlan {
   code: PaidPlanCode;
@@ -21,7 +21,7 @@ const PlanChoice: React.FC<PlanChoiceProps> = ({ value, onChange, disabled }) =>
   const text = (id: string) => intl.formatMessage({ id });
   const business = findPlan('business')!;
   const price = (interval: BillingInterval) =>
-    intl.formatMessage({ id: `register.price.${interval}` }, { price: formatPlanPrice(business, interval).amount });
+    intl.formatMessage({ id: `register.price.${interval}` }, { price: `$${planPrice(business, interval)}` });
 
   const card = (code: PaidPlanCode, title: string, lines: string[]) => (
     <label className="auth-plan__card">

@@ -4,9 +4,6 @@ interface PageHeaderProps {
   title: string;
   description?: string;
   actions?: React.ReactNode;
-  /** Not shown any more. Pages that still pass these are converted in a later step. */
-  eyebrow?: string;
-  scopeLabel?: string;
 }
 
 const PageHeader: React.FC<PageHeaderProps> = ({ title, description, actions }) => (
