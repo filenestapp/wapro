@@ -79,8 +79,8 @@ func (r *authTestRoleRepo) Create(ctx context.Context, role *models.WhatsAppRole
 	return nil
 }
 
-func (r *authTestRoleRepo) Update(ctx context.Context, role *models.WhatsAppRole) error {
-	return nil
+func (r *authTestRoleRepo) Update(ctx context.Context, tenantID, roleID uint, changes repositories.WhatsAppRoleChanges) (*models.WhatsAppRole, error) {
+	return nil, nil
 }
 
 func (r *authTestRoleRepo) Delete(ctx context.Context, tenantID, roleID uint) error {

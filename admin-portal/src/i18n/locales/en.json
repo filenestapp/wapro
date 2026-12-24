@@ -313,6 +313,7 @@
   "roles.edit": "Edit role",
   "roles.default": "Default role",
   "roles.default.help": "New WhatsApp users get this role.",
+  "roles.default.keep": "To change the default role, make another role the default.",
   "roles.configure": "Permissions",
   "roles.configureOf": "Permissions of {name}",
   "roles.delete.title": "Delete role {name}?",

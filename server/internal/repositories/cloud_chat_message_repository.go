@@ -626,6 +626,11 @@ func isMySQLError(err error, number uint16) bool {
 	return errors.As(err, &mysqlErr) && mysqlErr.Number == number
 }
 
+// IsMissingReference reports whether a write names a row through this column that does not exist.
+func IsMissingReference(err error, column string) bool {
+	return isMySQLError(err, 1452) && strings.Contains(err.Error(), "(`"+column+"`)")
+}
+
 func isDuplicateEntryError(err error) bool {
 	var mysqlErr *mysql.MySQLError
 	if errors.As(err, &mysqlErr) {

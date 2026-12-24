@@ -147,6 +147,8 @@ func TestAdminUserSeatsAndRolesMySQL(t *testing.T) {
 	ownerURL := fmt.Sprintf("/users/%d", owner.ID)
 	code, body, _ = send("PUT", ownerURL, fmt.Sprintf(`{"whatsappRoleId":%d}`, support.ID))
 	want("role for the owner", 409, code, body, "cannot have a WhatsApp role")
+	code, body, _ = send("PUT", ownerURL, `{"whatsappRoleId":0}`)
+	want("0 for the owner", 200, code, body, `"whatsappRoleId":null`)
 	code, body, _ = send("PUT", ownerURL, `{"whatsappRoleId":null,"displayName":"Boss"}`)
 	want("owner without role", 200, code, body, "Boss")
 	if stored(owner.ID).WhatsAppRoleID != nil {
@@ -333,5 +335,111 @@ func TestDeletingAWhatsAppRoleMySQL(t *testing.T) {
 	}
 	if code := remove(2, foreign.ID); code != http.StatusOK {
 		t.Fatalf("unused role: got %d", code)
+	}
+}
+
+func TestDefaultWhatsAppRoleMySQL(t *testing.T) {
+	db := openScopeTestDB(t)
+	if err := db.AutoMigrate(&models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.WhatsAppRoleAction{}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewWhatsAppRoleHandler(services.NewWhatsAppRoleService(repositories.NewWhatsAppRoleRepository(db)), i18n.NewManager("en"))
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set(string(middleware.TenantContextKey), &models.Tenant{BaseModel: models.BaseModel{ID: 1}})
+	})
+	engine.POST("/roles", h.CreateRole)
+	engine.PUT("/roles/:roleId", h.UpdateRole)
+	send := func(method, path, body string) (int, string) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	foreign := models.WhatsAppRole{TenantID: 2, Name: "Foreign", IsDefault: true}
+	if err := db.Create(&foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	// defaults returns the names of the default roles of both workspaces.
+	defaults := func() string {
+		t.Helper()
+		var names []string
+		if err := db.Model(&models.WhatsAppRole{}).Where("is_default").Order("tenant_id, id").Pluck("name", &names).Error; err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(names, ",")
+	}
+	ids := map[string]uint{}
+	create := func(name string, isDefault bool) {
+		t.Helper()
+		if code, body := send("POST", "/roles", fmt.Sprintf(`{"name":%q,"isDefault":%t}`, name, isDefault)); code >= 300 {
+			t.Fatal(name, code, body)
+		}
+		var role models.WhatsAppRole
+		if err := db.Where("tenant_id = 1 AND name = ?", name).Take(&role).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = role.ID
+	}
+	update := func(name, body, wantDefaults string, wantCode int) {
+		t.Helper()
+		code, answer := send("PUT", fmt.Sprintf("/roles/%d", ids[name]), body)
+		if got := defaults(); code != wantCode || got != wantDefaults {
+			t.Fatalf("%s %s: status %d, defaults %s, body %s", name, body, code, got, answer)
+		}
+	}
+
+	create("Basic", true)
+	create("Support", false)
+	update("Basic", `{"isDefault":false,"name":"Renamed"}`, "Basic,Foreign", http.StatusConflict)
+	update("Support", `{"isDefault":false}`, "Basic,Foreign", http.StatusOK)
+	update("Basic", `{"isDefault":true,"description":"for new users"}`, "Basic,Foreign", http.StatusOK)
+	update("Support", `{"isDefault":true}`, "Support,Foreign", http.StatusOK)
+	create("Sales", true)
+	if got := defaults(); got != "Sales,Foreign" {
+		t.Fatal(got)
+	}
+	ids["Foreign"] = foreign.ID
+	update("Foreign", `{"isDefault":false}`, "Sales,Foreign", http.StatusNotFound)
+
+	// Two changes at once leave one default role.
+	for round := 0; round < 5; round++ {
+		var wg sync.WaitGroup
+		for _, name := range []string{"Basic", "Support"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if code, body := send("PUT", fmt.Sprintf("/roles/%d", ids[name]), `{"isDefault":true}`); code != http.StatusOK {
+					t.Error(name, code, body)
+				}
+			}()
+		}
+		wg.Wait()
+		if got := defaults(); got != "Basic,Foreign" && got != "Support,Foreign" {
+			t.Fatal(got)
+		}
+	}
+}
+
+// A role that is deleted after the check is refused by the key of the users table.
+func TestRoleDeletedWhileItIsGivenMySQL(t *testing.T) {
+	db := openScopeTestDB(t)
+	if err := db.AutoMigrate(&models.User{}, &models.WhatsAppRole{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("ALTER TABLE users ADD CONSTRAINT fk_users_whats_app_role FOREIGN KEY (whats_app_role_id) REFERENCES whatsapp_roles (id)").Error; err != nil {
+		t.Fatal(err)
+	}
+	gone := uint(99)
+	err := db.Create(&models.User{TenantID: 1, ExternalID: "1@c.us", WhatsAppRoleID: &gone}).Error
+	if !repositories.IsMissingReference(err, "whats_app_role_id") || repositories.IsMissingReference(err, "tenant_id") {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	h := &AdminUsersHandler{translator: i18n.NewManager("en")}
+	if h.userWriteSucceeded(c, err) || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), errEditRoleNotFound.Error()) {
+		t.Fatal(w.Code, w.Body)
 	}
 }

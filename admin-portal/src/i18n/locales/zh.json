@@ -313,6 +313,7 @@
   "roles.edit": "编辑角色",
   "roles.default": "默认角色",
   "roles.default.help": "新的 WhatsApp 用户会自动使用此角色。",
+  "roles.default.keep": "要更换默认角色，请把另一个角色设为默认。",
   "roles.configure": "设置权限",
   "roles.configureOf": "{name} 的权限",
   "roles.delete.title": "删除角色 {name}？",
