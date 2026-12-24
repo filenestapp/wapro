@@ -6,6 +6,7 @@ import { errorText, isRefused, isSettled, syncQueue } from './syncQueue';
 import { onlyRefused } from './ownRequests';
 import { queuedOperation } from './queuedOperation';
 import { authService } from '../authService';
+import { flowState, pluginState, templateState, watchChoices } from '../sync/sharedNotes';
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { todoSyncManager } from '../sync/todoSyncManager';
@@ -163,6 +164,19 @@ export class HybridDataProvider implements DataProvider {
       // 同步失败，加入队列（包含payload用于恢复）
       await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
     }
+  }
+
+  /**
+   * Call before the user changes shared templates, Flows or plugins, and the result after it: it notes what the user
+   * turned on or off (see sharedNotes.ts).
+   */
+  private async watchChoices(kind: Parameters<typeof watchChoices>[0], ids: unknown[]): Promise<() => Promise<void>> {
+    const failed = (error: unknown) => { debugLogger.warn('The choice for a shared item was not saved:', error); };
+    const choices = await watchChoices(kind, ids).catch(failed);
+    return async () => {
+      if (!choices) return;
+      await choices().then(settings => Promise.all(settings.map(({ key, value }) => this.settings.set(key, value)))).catch(failed);
+    };
   }
 
   /**
@@ -352,7 +366,9 @@ export class HybridDataProvider implements DataProvider {
     },
 
     update: async (id: string, payload: any) => {
+      const noteChoices = await this.watchChoices(templateState, [id]);
       const result = await localDataProvider.messages.update(id, payload);
+      const noted = noteChoices();
 
       await this.syncToRemote(
         () => remoteDataProvider.messages.update(id, payload),
@@ -361,12 +377,15 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id, payload }
       );
+      await noted;
 
       return result;
     },
 
     delete: async (id: string) => {
+      const noteChoices = await this.watchChoices(templateState, [id]);
       await localDataProvider.messages.delete(id);
+      const noted = noteChoices();
 
       await this.syncToRemote(
         () => remoteDataProvider.messages.delete(id),
@@ -375,6 +394,7 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id }
       );
+      await noted;
     },
 
     bulkUpsert: async (messages: any[]) => {
@@ -383,7 +403,9 @@ export class HybridDataProvider implements DataProvider {
           message.id = authService.generateUniqueId('message');
         }
       });
+      const noteChoices = await this.watchChoices(templateState, messages.map(({ id }) => id));
       const result = await localDataProvider.messages.bulkUpsert(messages);
+      const noted = noteChoices();
 
       await this.syncToRemote(
         () => remoteDataProvider.messages.bulkUpsert(messages),
@@ -392,6 +414,7 @@ export class HybridDataProvider implements DataProvider {
         undefined,
         { messages }
       );
+      await noted;
 
       return result;
     }
@@ -777,7 +800,9 @@ export class HybridDataProvider implements DataProvider {
     },
 
     update: async (id: string, payload: any) => {
+      const noteChoices = await this.watchChoices(flowState, [id]);
       const result = await localDataProvider.actions.update(id, payload);
+      const noted = noteChoices();
 
       const body = {
         name: result?.name,
@@ -797,12 +822,15 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id, payload: body }
       );
+      await noted;
 
       return result;
     },
 
     delete: async (id: string) => {
+      const noteChoices = await this.watchChoices(flowState, [id]);
       await localDataProvider.actions.delete(id);
+      const noted = noteChoices();
 
       await this.syncToRemote(
         () => remoteDataProvider.actions.delete(id),
@@ -811,6 +839,7 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id }
       );
+      await noted;
     },
 
     getDefaults: async () => {
@@ -823,7 +852,9 @@ export class HybridDataProvider implements DataProvider {
           action.id = authService.generateUniqueId('action');
         }
       });
+      const noteChoices = await this.watchChoices(flowState, actions.map(({ id }) => id));
       const { addedIds, updatedIds } = await localDataProvider.actions.bulkUpsert(actions);
+      const noted = noteChoices();
 
       actions.forEach(action => {
         if (updatedIds.includes(action.id)) {
@@ -837,6 +868,7 @@ export class HybridDataProvider implements DataProvider {
         undefined,
         { actions }
       );
+      await noted;
 
       return { addedIds, updatedIds };
     }
@@ -1385,7 +1417,9 @@ export class HybridDataProvider implements DataProvider {
     },
 
     update: async (id: string, payload: any) => {
+      const noteChoices = await this.watchChoices(pluginState, [id]);
       const result = await localDataProvider.plugins.update(id, payload);
+      const noted = noteChoices();
       if (result) {
         await this.syncToRemote(
           () => remoteDataProvider.plugins.update(id, payload),
@@ -1395,11 +1429,14 @@ export class HybridDataProvider implements DataProvider {
           { id, payload }
         );
       }
+      await noted;
       return result;
     },
 
     delete: async (id: string) => {
+      const noteChoices = await this.watchChoices(pluginState, [id]);
       await localDataProvider.plugins.delete(id);
+      const noted = noteChoices();
       await this.syncToRemote(
         () => remoteDataProvider.plugins.delete(id),
         'delete',
@@ -1407,10 +1444,13 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id }
       );
+      await noted;
     },
 
     toggle: async (id: string, enabled: boolean) => {
+      const noteChoices = await this.watchChoices(pluginState, [id]);
       const result = await localDataProvider.plugins.toggle(id, enabled);
+      const noted = noteChoices();
       await this.syncToRemote(
         () => remoteDataProvider.plugins.toggle(id, enabled),
         'toggle',
@@ -1418,11 +1458,14 @@ export class HybridDataProvider implements DataProvider {
         id,
         { id, enabled }
       );
+      await noted;
       return result;
     },
 
     bulkUpsert: async (plugins: any[]) => {
+      const noteChoices = await this.watchChoices(pluginState, plugins.map(({ id }) => id));
       const { addedIds, updatedIds } = await localDataProvider.plugins.bulkUpsert(plugins);
+      const noted = noteChoices();
       await this.syncToRemote(
         () => remoteDataProvider.plugins.bulkUpsert(plugins),
         'bulkUpsert',
@@ -1430,6 +1473,7 @@ export class HybridDataProvider implements DataProvider {
         undefined,
         { plugins }
       );
+      await noted;
       return { addedIds, updatedIds };
     },
   };

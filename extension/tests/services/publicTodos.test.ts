@@ -467,3 +467,31 @@ describe('what the user did on one device and the administrator changed', () => 
     expect(pushed).toEqual([])
   })
 })
+
+it('has the present time as its creation on a device that gets it from the cloud', async () => {
+  await apply()
+  await sync()
+  await initializeDatabase(`public-todos-${databases++}`, { skipDefaults: true })
+  await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
+  await sync()
+  expect((await todo())!.createdAt).toEqual(new Date(now))
+})
+
+it('takes the to-do of another workspace after the first sync there failed', async () => {
+  await apply()
+  await sync()
+  // This workspace has the same shared to-do, which the user completed there.
+  const state = authService.getState()
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userAuth: { token: 't', tenant: { id: 11 }, user: { id: 1 } } }) as any)
+  rows.set('follow-up', { ...rows.get('follow-up'), completed: true, version: 1, updatedAt: new Date(now - 30_000).toISOString() })
+  shared({ title: 'New title' }, 'second')
+  cloud = 'fails'
+  await apply()
+  cloud = 'on'
+  await sync()
+  expect(await todo()).toMatchObject({ completed: true })
+  await apply()
+  await sync()
+  expect(await todo()).toMatchObject({ title: 'New title', completed: true })
+  expect(rows.get('follow-up')).toMatchObject({ title: 'New title', completed: true })
+})

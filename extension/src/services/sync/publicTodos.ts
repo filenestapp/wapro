@@ -55,16 +55,21 @@ export const isSharedEdit = (todo: DbTodo): boolean => todo.sharedEdit === state
 
 /** Before every change by a user. */
 const FIRST_TIME = new Date('2000-01-01T00:00:00Z');
+/** The time of a to-do that only the shared settings wrote so far tells nothing about its creation. */
+export const createdAtOf = (updatedAt: Date): Date => (updatedAt.getUTCFullYear() === FIRST_TIME.getUTCFullYear() ? new Date() : updatedAt);
 
-/** Write a to-do of the shared settings. */
-export async function applyPublicTodo(item: any): Promise<void> {
+/**
+ * Write a to-do of the shared settings. `sharedAgainAt` is set for one that was removed from the settings and is back
+ * since then, in the time of the server: an older deletion in the cloud does not remove it.
+ */
+export async function applyPublicTodo(item: any, sharedAgainAt?: number): Promise<void> {
   const database = getCurrentDatabase();
   const existing: DbTodo | undefined = item.id ? await database.todos.get(String(item.id)) : undefined;
   if (!existing) {
     const { id } = await localDataProvider.todos.create({ ...item, dueDate: toDate(item.dueDate) });
     await database.transaction('rw', database.todos, async () => {
       const created = await database.todos.get(id!);
-      if (created) await storeExactly(database, asSharedEdit({ ...created, version: 1, updatedAt: FIRST_TIME }));
+      if (created) await storeExactly(database, asSharedEdit({ ...created, version: 1, updatedAt: FIRST_TIME, sharedAgainAt }));
     });
     return;
   }

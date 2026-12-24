@@ -10,7 +10,7 @@ import { plannedHere, plannedInCloud } from '../todoDevice';
 import { inOrder, isNoted, isUnsynced, nextStep, noteDeletion, noteSending, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
 import type { WAProDatabase } from '../../utils/database/schema';
 import type { ModuleSyncResult } from '../appStartupManager';
-import { isSharedEdit } from './publicTodos';
+import { asSharedEdit, createdAtOf, isSharedEdit } from './publicTodos';
 
 const UP_TO_DATE_WAIT_MS = 15_000;
 const RECENT_ANSWER_MS = 30_000;
@@ -409,12 +409,15 @@ class TodoSyncManager {
       if (item.deleted) {
         // Only an edit made here after the deletion brings the to-do back, with the next push.
         if (editedLater) await storeUnsynced(database, { ...existing!, version: raised }, account);
-        else await database.todos.delete(id);
+        // It was shared again after the deletion.
+        else if (sharedEdit && (existing.sharedAgainAt ?? 0) > cloudTime) {
+          await storeUnsynced(database, asSharedEdit({ ...existing, version: raised, updatedAt: new Date(cloudTime + 1) }), account);
+        } else await database.todos.delete(id);
         return;
       }
 
       // The cloud does not have the content of the shared settings yet, and nothing else changed.
-      if (sharedEdit && localVersion > version) return;
+      if (sharedEdit && localVersion > version && (!existing.syncedBy || existing.syncedBy === account)) return;
 
       // An older answer, or nothing new.
       if (existing && !unsynced && existing.syncedBy === account && (localVersion > version || (localVersion === version && existing.syncedTime === cloudTime))) return;
@@ -450,7 +453,7 @@ class TodoSyncManager {
         executionConfig: plannedInCloud(fields.executionConfig, existing),
         messageId: fields.messageId ?? '',
         ...execution,
-        createdAt: existing?.createdAt ?? updatedAt,
+        createdAt: existing?.createdAt ?? createdAtOf(updatedAt),
         updatedAt,
         version,
       };

@@ -1,3 +1,4 @@
+import { databaseClosed, databaseCreated } from './database/created';
 import {
   DbAction,
   DbAIAnalysisReport,
@@ -153,6 +154,7 @@ export const getDatabaseForUser = (userId: string): WAProDatabase => {
     });
 
     databaseInstances.set(userDbName, db);
+    databaseCreated(db);
   }
 
   return databaseInstances.get(userDbName)!;
@@ -227,6 +229,7 @@ export const closeUserDatabase = async (userId: string) => {
 
   if (db) {
     await db.close();
+    databaseClosed(db);
     databaseInstances.delete(userDbName);
     loggerInstances.delete(userDbName);
 
@@ -245,6 +248,7 @@ export const closeUserDatabase = async (userId: string) => {
 export const closeAllDatabases = async () => {
   const promises = Array.from(databaseInstances.values()).map(db => db.close());
   await Promise.all(promises);
+  databaseInstances.forEach(databaseClosed);
   databaseInstances.clear();
   loggerInstances.clear();
   currentDb = null;
@@ -439,6 +443,7 @@ export const initializeDatabase = async (
 
         // Clear database cache and delete the old database
         const userDbName = `${databaseName}-${userId}`;
+        databaseClosed(db);
         databaseInstances.delete(userDbName);
         loggerInstances.delete(userDbName);
 
@@ -453,6 +458,7 @@ export const initializeDatabase = async (
         // Create fresh database instance
         const freshDb = createDatabase(userDbName);
         databaseInstances.set(userDbName, freshDb);
+        databaseCreated(freshDb);
 
         // Update current references
         currentDb = freshDb;
