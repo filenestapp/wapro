@@ -113,7 +113,7 @@ const RoleManagement: React.FC = () => {
     try {
       await apiService.deleteRole(String(role.id));
       message.success(t('common.deleted'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -214,6 +214,7 @@ const RoleManagement: React.FC = () => {
         columns={columns}
         dataSource={rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(role: Role) => (
           <>
@@ -230,11 +231,12 @@ const RoleManagement: React.FC = () => {
       <Modal
         title={t(editing === 'new' ? 'roles.create' : 'roles.edit')}
         open={editing !== null}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         onOk={() => form.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         width={720}
         forceRender
       >

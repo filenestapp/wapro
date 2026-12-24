@@ -475,6 +475,7 @@
   "permissions.chooseShown": "选中搜索结果",
   "permissions.clearShown": "清除搜索结果",
   "permissions.other": "其他已有权限：",
+  "permissions.remove": "移除 {name}",
   "permissions.required": "请至少选择一项权限",
   "sessions.help": "查看管理员的登录情况，发现异常时可以让对方退出登录。",
   "sessions.allAdmins": "全部管理员",

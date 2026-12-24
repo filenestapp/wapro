@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Collapse, Input, Spin, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { CloseOutlined, SearchOutlined } from '@ant-design/icons';
 import apiService from '../../services/api';
 import { loadAll } from '../../services/loadAll';
 import { useT } from '../../i18n/useT';
@@ -55,7 +55,7 @@ const PermissionPicker: React.FC<PermissionPickerProps> = ({ value = [], onChang
   const chosen = new Set(value);
   const all = permissions.map(permission => permission.name);
   const shown = groups.flatMap(group => group.items.map(item => item.name));
-  // Saved names that the list does not know, such as "contacts:*". They stay until all are cleared.
+  // Saved names that the list does not know, such as "contacts:*". They are removed one by one.
   const other = value.filter(name => !all.includes(name));
   const set = (names: string[], on: boolean) => {
     const next = new Set(value);
@@ -95,7 +95,19 @@ const PermissionPicker: React.FC<PermissionPickerProps> = ({ value = [], onChang
       </div>
       {other.length > 0 && (
         <div className="portal-permission-picker__other">
-          {t('permissions.other')} {other.map(name => <Tag key={name} className="portal-code">{name}</Tag>)}
+          {t('permissions.other')} {other.map(name => (
+            <Tag key={name} className="portal-code">
+              {name}
+              <button
+                type="button"
+                className="portal-permission-picker__remove"
+                aria-label={t('permissions.remove', { name })}
+                onClick={() => set([name], false)}
+              >
+                <CloseOutlined />
+              </button>
+            </Tag>
+          ))}
         </div>
       )}
       {groups.length === 0 && <div className="portal-permission-picker__empty">{t('common.empty.help')}</div>}

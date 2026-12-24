@@ -475,6 +475,7 @@
   "permissions.chooseShown": "Select shown",
   "permissions.clearShown": "Clear shown",
   "permissions.other": "Other saved permissions:",
+  "permissions.remove": "Remove {name}",
   "permissions.required": "Choose at least one permission",
   "sessions.help": "See where admins are signed in, and sign them out if something looks wrong.",
   "sessions.allAdmins": "All admins",

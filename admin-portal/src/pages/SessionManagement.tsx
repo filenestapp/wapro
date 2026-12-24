@@ -114,7 +114,7 @@ const SessionManagement: React.FC = () => {
           label: t('common.delete'),
           danger: true,
           confirm: { title: t('sessions.delete.title', { name: nameOf(session) }), description: t('common.cannotUndo') },
-          onClick: () => run(() => apiService.deleteSession(String(session.id)), t('common.deleted'), list.reloadAfterDelete),
+          onClick: () => run(() => apiService.deleteSession(String(session.id)), t('common.deleted'), list.reload),
         },
       ]}
     />
@@ -148,6 +148,7 @@ const SessionManagement: React.FC = () => {
         columns={columns}
         dataSource={list.rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(session: Session) => (
           <>

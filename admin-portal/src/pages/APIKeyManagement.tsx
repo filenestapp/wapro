@@ -101,7 +101,7 @@ const APIKeyManagement: React.FC = () => {
     try {
       await apiService.deleteAPIKey(String(key.id));
       message.success(t('apiKeys.revoked'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -169,6 +169,7 @@ const APIKeyManagement: React.FC = () => {
         columns={columns}
         dataSource={list.rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(key: APIKey) => (
           <>
@@ -185,11 +186,12 @@ const APIKeyManagement: React.FC = () => {
       <Modal
         title={t(editing === 'new' ? 'apiKeys.create' : 'apiKeys.edit')}
         open={editing !== null}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         onOk={() => form.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         width={720}
         forceRender
       >

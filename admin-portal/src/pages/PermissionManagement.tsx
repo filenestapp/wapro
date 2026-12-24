@@ -58,7 +58,7 @@ const PermissionManagement: React.FC = () => {
     try {
       await apiService.deletePermission(String(permission.id));
       message.success(t('common.deleted'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -131,6 +131,7 @@ const PermissionManagement: React.FC = () => {
         columns={columns}
         dataSource={list.rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(permission: PortalPermission) => (
           <div className="portal-card-row">
@@ -147,11 +148,12 @@ const PermissionManagement: React.FC = () => {
       <Modal
         title={t(editing === 'new' ? 'permissions.create' : 'permissions.edit')}
         open={editing !== null}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         onOk={() => form.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSave}>

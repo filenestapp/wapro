@@ -149,7 +149,7 @@ const AdminUserManagement: React.FC = () => {
     try {
       await apiService.deleteAdminUser(String(admin.id));
       message.success(t('common.deleted'));
-      list.reloadAfterDelete();
+      list.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
@@ -248,6 +248,7 @@ const AdminUserManagement: React.FC = () => {
         columns={columns}
         dataSource={rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(admin: AdminUser) => (
           <>
@@ -264,11 +265,12 @@ const AdminUserManagement: React.FC = () => {
       <Modal
         title={t(isNew ? 'admins.create' : 'admins.edit')}
         open={editing !== null}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         onOk={() => form.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ role: 'admin', isSuperAdmin: false, isActive: true }}>

@@ -170,6 +170,21 @@
   color: var(--portal-muted);
 }
 
+.portal-permission-picker__remove {
+  min-width: 24px;
+  margin-inline: 2px -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--portal-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.portal-permission-picker__remove:hover {
+  color: var(--portal-text);
+}
+
 .portal-permission-picker__groups {
   max-height: 340px;
   overflow-y: auto;

@@ -362,8 +362,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       <DataTableFrame
         columns={columns}
         dataSource={contacts}
-        emptyTitle={failed ? t('common.loadFailed') : undefined}
-        emptyDescription={failed ? '' : undefined}
+        failed={failed}
         rowKey="id"
         loading={loading}
         pagination={false}

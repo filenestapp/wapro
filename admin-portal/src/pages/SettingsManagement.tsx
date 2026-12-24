@@ -88,6 +88,7 @@ const SettingsManagement: React.FC = () => {
         columns={columns}
         dataSource={list.rows}
         loading={list.loading}
+        failed={list.failed}
         pagination={false}
         mobileCard={(setting: AdminSetting) => (
           <>

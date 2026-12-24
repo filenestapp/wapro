@@ -65,21 +65,43 @@ interface ConfigValues {
   actionIds?: number[];
 }
 
+/** What the admin may change. The rest is not read, not shown and not saved. */
 interface RoleConfig {
   role: WhatsAppRole;
-  permissions: RolePermissions;
-  /** IDs of the AI actions the role has now. */
-  assigned: number[];
-  actions: Action[];
+  permissions?: RolePermissions;
+  /** assigned: IDs of the AI actions the role has now. */
+  actions?: { all: Action[]; assigned: number[] };
 }
 
 const validMap = (map: unknown): map is Flags => !!map && typeof map === 'object' && !Array.isArray(map)
   && Object.keys(map).length > 0 && Object.values(map).every(value => typeof value === 'boolean');
 
+const readPermissions = async (tenantId: number, roleId: number): Promise<RolePermissions> => {
+  const permissions: RolePermissions | undefined = (await apiService.getRolePermissions(tenantId, roleId))?.permissions;
+  if (!permissions || permissions.roleUnavailable || !validMap(permissions.pages) || !validMap(permissions.operations)) {
+    throw new Error('Incomplete role permissions');
+  }
+  return permissions;
+};
+
+const readActions = async (tenantId: number, roleId: number) => {
+  const [result, all] = await Promise.all([
+    apiService.getRoleActions(tenantId, roleId),
+    loadAll<Action>((page, pageSize) => apiService.getActions(tenantId, page, pageSize)),
+  ]);
+  const assignments: { actionId: number; checked: number }[] | undefined = result?.actions;
+  if (!Array.isArray(assignments)) throw new Error('Incomplete role actions');
+  return { all, assigned: assignments.filter(item => item.checked === 1).map(item => item.actionId) };
+};
+
 const WhatsAppRoleManagement: React.FC = () => {
   const { hasPermission, isSuperAdmin, tenantScopeId } = useAuth();
   const t = useT();
   const { message } = App.useApp();
+  const canSetPermissions = hasPermission('whatsapp_roles:get_permissions') && hasPermission('whatsapp_roles:update_permissions');
+  // A save replaces the whole list of actions, so the admin must be able to read all of them.
+  const canSetActions = hasPermission('whatsapp_roles:get_actions') && hasPermission('whatsapp_roles:update_actions')
+    && hasPermission('actions:list');
   const [workspace, setWorkspace] = useState<PagedOption | null>(null);
   const tenantId = isSuperAdmin ? Number(workspace?.value) || undefined : tenantScopeId;
   const [roles, setRoles] = useState<WhatsAppRole[]>([]);
@@ -181,21 +203,17 @@ const WhatsAppRoleManagement: React.FC = () => {
     if (!tenantId) return;
     const request = ++configRequest.current;
     const result = await Promise.all([
-      apiService.getRolePermissions(tenantId, role.id),
-      apiService.getRoleActions(tenantId, role.id),
-      loadAll<Action>((page, pageSize) => apiService.getActions(tenantId, page, pageSize)),
+      canSetPermissions ? readPermissions(tenantId, role.id) : undefined,
+      canSetActions ? readActions(tenantId, role.id) : undefined,
     ]).catch(() => null);
     if (request !== configRequest.current) return;
-
-    const permissions: RolePermissions | undefined = result?.[0]?.permissions;
-    const assignments: { actionId: number; checked: number }[] | undefined = result?.[1]?.actions;
-    if (!result || !permissions || permissions.roleUnavailable || !Array.isArray(assignments)
-        || !validMap(permissions.pages) || !validMap(permissions.operations)) {
+    if (!result) {
       message.error(t('roles.readFailed'));
       return;
     }
-    const assigned = assignments.filter(item => item.checked === 1).map(item => item.actionId);
-    configForm.setFieldsValue({
+    const [permissions, actions] = result;
+    configForm.resetFields();
+    if (permissions) configForm.setFieldsValue({
       pages: resolveRolePermissionMap(permissions.pages, defaultExtensionPages, optInExtensionPageKeys),
       operations: {
         ...resolveRolePermissionMap(permissions.operations, defaultExtensionOperations, optInExtensionOperationKeys),
@@ -206,17 +224,17 @@ const WhatsAppRoleManagement: React.FC = () => {
         messageFunctions: permissions.messageFunctions ?? true,
         ...permissions.operations,
       },
-      actionIds: assigned,
     });
-    setConfig({ role, permissions, assigned, actions: result[2] });
+    if (actions) configForm.setFieldsValue({ actionIds: actions.assigned });
+    setConfig({ role, permissions, actions });
   };
 
   const handleSaveConfig = async (values: ConfigValues) => {
     if (!config || !tenantId || saving) return;
     setSaving(true);
-    const { role, permissions, assigned, actions } = config;
+    const { role, permissions, actions } = config;
     try {
-      if (hasPermission('whatsapp_roles:update_permissions')) {
+      if (permissions) {
         // Saved keys that this dialog does not show keep their value.
         const operations = {
           ...permissions.operations,
@@ -235,24 +253,22 @@ const WhatsAppRoleManagement: React.FC = () => {
           operations,
         });
       }
-      if (hasPermission('whatsapp_roles:update_actions')) {
+      if (actions) {
         // The route replaces the whole list, so assigned actions that are not listed are sent again.
-        const hidden = assigned.filter(id => !actions.some(action => action.id === id));
+        const hidden = actions.assigned.filter(id => !actions.all.some(action => action.id === id));
         const actionIds = Array.from(new Set([...hidden, ...(values.actionIds || [])]));
         await apiService.updateRoleActions(tenantId, role.id, { actionIds, checked: actionIds.map(() => 1) });
       }
       message.success(t('common.saved'));
+    } catch {
+      // The permissions may be saved without the actions, so only a new read shows what is stored.
+      message.error(t('roles.saveUnconfirmed'));
+    } finally {
       setConfig(null);
       reloadRoles.current();
-    } catch (error) {
-      showError(error, 'roles.saveUnconfirmed');
-    } finally {
       setSaving(false);
     }
   };
-
-  const canConfigure = hasPermission('whatsapp_roles:get_permissions') && hasPermission('whatsapp_roles:get_actions')
-    && (hasPermission('whatsapp_roles:update_permissions') || hasPermission('whatsapp_roles:update_actions'));
 
   const renderName = (role: WhatsAppRole) => (
     <span className="portal-record__text">
@@ -270,7 +286,7 @@ const WhatsAppRoleManagement: React.FC = () => {
       name={role.name}
       visible={2}
       actions={[
-        canConfigure && { key: 'configure', label: t('roles.configure'), onClick: () => openConfig(role) },
+        (canSetPermissions || canSetActions) && { key: 'configure', label: t('roles.configure'), onClick: () => openConfig(role) },
         hasPermission('whatsapp_roles:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(role) },
         // The server keeps the default role.
         hasPermission('whatsapp_roles:delete') && !role.isDefault && {
@@ -329,11 +345,12 @@ const WhatsAppRoleManagement: React.FC = () => {
       <Modal
         title={t(editing === 'new' ? 'roles.create' : 'roles.edit')}
         open={editing !== null}
-        onCancel={() => setEditing(null)}
+        onCancel={() => { if (!saving) setEditing(null); }}
         onOk={() => form.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSave} initialValues={{ isActive: true, isDefault: false }}>
@@ -355,22 +372,22 @@ const WhatsAppRoleManagement: React.FC = () => {
       <Modal
         title={t('roles.configureOf', { name: config?.role.name || '' })}
         open={config !== null}
-        onCancel={() => setConfig(null)}
+        onCancel={() => { if (!saving) setConfig(null); }}
         onOk={() => configForm.submit()}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         confirmLoading={saving}
+        cancelButtonProps={{ disabled: saving }}
         width={760}
         forceRender
       >
         <Form form={configForm} layout="vertical" onFinish={handleSaveConfig}>
           <Tabs
             items={[
-              {
+              ...(canSetPermissions ? [{
                 key: 'permissions',
                 label: t('roles.tab.permissions'),
                 forceRender: true,
-                disabled: !hasPermission('whatsapp_roles:update_permissions'),
                 children: extensionPermissionModules.map(module => (
                   <section key={module.key}>
                     <h3 className="portal-form-section">{t(`extension.module.${module.key}`)}</h3>
@@ -388,18 +405,17 @@ const WhatsAppRoleManagement: React.FC = () => {
                     ))}
                   </section>
                 )),
-              },
-              {
+              }] : []),
+              ...(canSetActions ? [{
                 key: 'actions',
                 label: t('roles.tab.actions'),
                 forceRender: true,
-                disabled: !hasPermission('whatsapp_roles:update_actions'),
-                children: config?.actions.length === 0 ? (
+                children: config?.actions?.all.length === 0 ? (
                   <EmptyState variant="inline" title={t('common.empty')} description={t('roles.actions.empty')} />
                 ) : (
                   <Form.Item name="actionIds" noStyle>
                     <Checkbox.Group className="portal-check-grid">
-                      {config?.actions.map(action => (
+                      {config?.actions?.all.map(action => (
                         <Checkbox key={action.id} value={action.id}>
                           <span className="portal-record__text">
                             <span>{action.name} {!action.isActive && <Tag>{t('common.inactive')}</Tag>}</span>
@@ -410,7 +426,7 @@ const WhatsAppRoleManagement: React.FC = () => {
                     </Checkbox.Group>
                   </Form.Item>
                 ),
-              },
+              }] : []),
             ]}
           />
         </Form>

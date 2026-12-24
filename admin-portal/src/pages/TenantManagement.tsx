@@ -168,6 +168,7 @@ const TenantManagement: React.FC = () => {
   const [savingRole, setSavingRole] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const saving = useRef(false);
+  const [failed, setFailed] = useState(false);
   const latestLoad = useRef(0);
   const configRequest = useRef(0);
   const activeTenant = useRef<number | null>(null);
@@ -192,10 +193,24 @@ const TenantManagement: React.FC = () => {
     try {
       const response = await apiService.getTenants(pagination.page, pagination.pageSize);
       if (current !== latestLoad.current) return;
-      setTenants(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
+      const found = response.data || [];
+      const { total } = response.pagination;
+      const { page, pageSize } = pagination;
+      setFailed(false);
+      if (found.length === 0 && total > 0 && page > 1) {
+        // The page has become empty, for example after a delete.
+        setPagination(prev => ({ ...prev, total, page: Math.min(page - 1, Math.ceil(total / pageSize)) }));
+        return;
+      }
+      setTenants(found);
+      setPagination(prev => ({ ...prev, total }));
     } catch (error: any) {
-      if (current === latestLoad.current) message.error(error.message || t('tenants.loadFailed'));
+      if (current !== latestLoad.current) return;
+      // The workspaces of the page before must not stay under another page number.
+      setTenants([]);
+      setPagination(prev => ({ ...prev, total: 0 }));
+      setFailed(true);
+      message.error(error.message || t('tenants.loadFailed'));
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -247,8 +262,7 @@ const TenantManagement: React.FC = () => {
     try {
       await apiService.deleteTenant(tenantId.toString());
       message.success(t('common.deleted'));
-      if (tenants.length === 1 && pagination.page > 1) setPagination(prev => ({ ...prev, page: pagination.page - 1 }));
-      else reloadTenants.current();
+      reloadTenants.current();
     } catch (error: any) {
       message.error(error.message || t('common.deleteFailed'));
     }
@@ -544,6 +558,7 @@ const TenantManagement: React.FC = () => {
         dataSource={filteredTenants}
         rowKey="id"
         loading={loading}
+        failed={failed}
         pagination={false}
         mobileCard={(tenant: Tenant) => (
           <>
