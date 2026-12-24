@@ -5,7 +5,7 @@ import { currentAccount } from '../../src/services/currentAccount';
 import { billingService } from '../../src/services/billingService';
 import { hybridDataProvider as data } from '../../src/services/dataProviders/hybridProvider';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
-import { mediaService, storeMediaInLibrary } from '../../src/services/mediaService';
+import { mediaService, storeMediaInLibrary, uploadAndStoreMedia } from '../../src/services/mediaService';
 import { mediaSyncManager } from '../../src/services/sync/mediaSyncManager';
 import { getModuleByKey, resetModuleSyncTime } from '../../src/services/syncTimeManager';
 import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database';
@@ -633,6 +633,35 @@ it.each(['at once', 'from the queue'])('a file that the other device deletes rig
   expect(await names()).toEqual([]);
 });
 
+describe('a change of an uploaded file that the cloud does not take', () => {
+  /** Uploads a listed file again, and answers the change with `status`. */
+  const uploadAgain = async (status: number, meanwhile = () => {}) => {
+    await upload('photo', 'm1');
+    entries.clear();
+    requests = [];
+    const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+    vi.mocked(apiClient.request).mockImplementation((async (path: string, options: any) => {
+      if (options?.method !== 'PATCH') return cloud(path, options);
+      meanwhile();
+      throw new APIError('Refused', status, status, null, false);
+    }) as any);
+    await upload('photo', 'again').catch(() => undefined);
+    return requests.filter(request => request.startsWith('POST'));
+  };
+
+  it('is sent as a new entry only if the cloud does not list it', async () => {
+    expect(await uploadAgain(404)).toEqual(['POST /user/media']);
+  });
+
+  it.each([400, 402, 409, 500])('is not sent as a new entry after an answer %i', async status => {
+    expect(await uploadAgain(status)).toEqual([]);
+  });
+
+  it('is not sent as a new entry after another sign-in', async () => {
+    expect(await uploadAgain(404, () => { userId = 2; })).toEqual([]);
+  });
+});
+
 describe('two uploads of one file at the same time', () => {
   const isListedOnce = async () => {
     expect(await names()).toEqual(['photo']);
@@ -644,6 +673,22 @@ describe('two uploads of one file at the same time', () => {
   it('make one entry', async () => {
     const [first, second] = await Promise.all([upload('photo', 'm1'), upload('photo', 'm2')]);
     expect(second.id).toBe(first.id);
+    await isListedOnce();
+  });
+
+  it('tell the second window that the file is listed already', async () => {
+    const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+    vi.mocked(apiClient.request).mockImplementation((async (path: string, options: any) => {
+      if (path.includes('/media')) return cloud(path, options);
+      files.set('https://files/photo', serverTime);
+      return { code: 0, data: { id: 27, fileUrl: 'https://files/photo' } };
+    }) as any);
+    const photo = { name: 'photo', type: 'image/png', data: btoa('photo'), checksum: 'photo' };
+    const [first] = await uploadAndStoreMedia([photo]);
+    vi.spyOn(mediaService, 'findByChecksum').mockResolvedValueOnce(null); // the second window looked before
+    const [second] = await uploadAndStoreMedia([photo]);
+    expect([first.isDuplicate, second.isDuplicate]).toEqual([false, true]);
+    expect(second.file.id).toBe(first.file.id);
     await isListedOnce();
   });
 
