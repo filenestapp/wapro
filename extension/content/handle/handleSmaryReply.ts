@@ -58,6 +58,10 @@ export async function handleSmartReply(wpPlus: any, smartReplyBtn: HTMLElement, 
 
 // Loading helpers now imported from utils/buttonLoading
 
+// Shows a text exactly as written.
+const escapeHtml = (value: unknown): string =>
+    String(value ?? '').replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+
 function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string): void {
     const currentLang = contentI18n.getCurrentLanguage();
     const isEnglish = currentLang === 'en';
@@ -248,7 +252,7 @@ function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string
                 <h3 class="sr-section-title">📝 ${contentI18n.t('smartReply.summary') || 'Summary'}</h3>
               </div>
               <div class="sr-section-content">
-                <div class="sr-summary-card">${data.summarize}</div>
+                <div class="sr-summary-card">${escapeHtml(data.summarize)}</div>
               </div>
             </div>
             
@@ -260,7 +264,7 @@ function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string
               </div>
               <div class="sr-section-content">
                 <ul class="sr-questions-list">
-                  ${data.questions.map(q => `<li>${q}</li>`).join('')}
+                  ${data.questions.map(q => `<li>${escapeHtml(q)}</li>`).join('')}
                 </ul>
               </div>
             </div>
@@ -276,8 +280,8 @@ function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string
                 <div class="sr-todos-container">
                   ${data.todos.map(todo => `
                     <div class="sr-todo ${todo.done ? 'completed' : 'pending'}">
-                      <div class="sr-todo-date">${todo.date}</div>
-                      <div class="sr-todo-content">${todo.content}</div>
+                      <div class="sr-todo-date">${escapeHtml(todo.date)}</div>
+                      <div class="sr-todo-content">${escapeHtml(todo.content)}</div>
                       <div class="sr-todo-badge ${todo.done ? 'completed' : 'pending'}">
                         ${todo.done ? '✓ ' + (contentI18n.t('smartReply.completed') || 'Completed') : '⏳ ' + (contentI18n.t('smartReply.pending') || 'Pending')}
                       </div>
@@ -301,17 +305,17 @@ function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string
                 <div class="sr-replies-container">
                   <div id="sr-replies-en" class="reply-content" style="display: ${isEnglish ? 'block' : 'none'};">
                     ${data.replies.map((reply, index) => `
-                      <div class="reply-item" data-text="${reply.en.replace(/"/g, '&quot;')}" data-index="${index}">
-                        <div class="title">${contentI18n.t('smartReply.replyType.' + reply.type) || reply.type}</div>
-                        <div class="content">${reply.en}</div>
+                      <div class="reply-item" data-text="${escapeHtml(reply.en)}" data-index="${index}">
+                        <div class="title">${escapeHtml(contentI18n.t('smartReply.replyType.' + reply.type))}</div>
+                        <div class="content">${escapeHtml(reply.en)}</div>
                       </div>
                     `).join('')}
                   </div>
                   <div id="sr-replies-native" class="reply-content" style="display: ${!isEnglish ? 'block' : 'none'};">
                     ${data.replies.map((reply, index) => `
-                      <div class="reply-item" data-text="${reply.nativeLanguage.replace(/"/g, '&quot;')}" data-index="${index}">
-                        <div class="title">${contentI18n.t('smartReply.replyType.' + reply.type) || reply.type}</div>
-                        <div class="content">${reply.nativeLanguage}</div>
+                      <div class="reply-item" data-text="${escapeHtml(reply.nativeLanguage)}" data-index="${index}">
+                        <div class="title">${escapeHtml(contentI18n.t('smartReply.replyType.' + reply.type))}</div>
+                        <div class="content">${escapeHtml(reply.nativeLanguage)}</div>
                       </div>
                     `).join('')}
                   </div>
@@ -367,7 +371,7 @@ function showSmartRepliesPopup(data: SmartReplyData, wpPlus: any, chatId: string
     replyItems.forEach(item => {
         item.addEventListener('click', (e) => {
             const target = e.currentTarget as HTMLElement;
-            const text = target.getAttribute('data-text')?.replace(/&quot;/g, '"') || '';
+            const text = target.getAttribute('data-text') || '';
             insertReplyText(text, wpPlus, chatId);
             closePopup(); // Close popup after selecting reply
         });
