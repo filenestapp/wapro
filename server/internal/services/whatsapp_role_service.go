@@ -101,16 +101,6 @@ func (s *whatsAppRoleService) CreateRole(ctx context.Context, tenantID uint, nam
 		return nil, fmt.Errorf("role with name '%s' already exists", name)
 	}
 
-	// If this is set as default, unset other defaults
-	if isDefault {
-		// This should be handled in a transaction, but for simplicity we'll do it here
-		defaultRole, err := s.roleRepo.FindDefault(ctx, tenantID)
-		if err == nil && defaultRole != nil {
-			defaultRole.IsDefault = false
-			s.roleRepo.Update(ctx, defaultRole)
-		}
-	}
-
 	role := &models.WhatsAppRole{
 		TenantID:    tenantID,
 		Name:        name,
@@ -144,33 +134,10 @@ func (s *whatsAppRoleService) CreateRole(ctx context.Context, tenantID uint, nam
 }
 
 func (s *whatsAppRoleService) UpdateRole(ctx context.Context, tenantID, roleID uint, name, description *string, isActive, isDefault *bool) (*WhatsAppRoleDTO, error) {
-	role, err := s.roleRepo.FindByID(ctx, tenantID, roleID)
+	role, err := s.roleRepo.Update(ctx, tenantID, roleID, repositories.WhatsAppRoleChanges{
+		Name: name, Description: description, IsActive: isActive, IsDefault: isDefault,
+	})
 	if err != nil {
-		return nil, err
-	}
-
-	if name != nil {
-		role.Name = *name
-	}
-	if description != nil {
-		role.Description = *description
-	}
-	if isActive != nil {
-		role.IsActive = *isActive
-	}
-	if isDefault != nil && *isDefault {
-		// Unset other defaults
-		defaultRole, err := s.roleRepo.FindDefault(ctx, tenantID)
-		if err == nil && defaultRole != nil && defaultRole.ID != roleID {
-			defaultRole.IsDefault = false
-			s.roleRepo.Update(ctx, defaultRole)
-		}
-		role.IsDefault = true
-	} else if isDefault != nil {
-		role.IsDefault = false
-	}
-
-	if err := s.roleRepo.Update(ctx, role); err != nil {
 		return nil, err
 	}
 

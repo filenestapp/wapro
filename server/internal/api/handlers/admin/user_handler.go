@@ -700,8 +700,9 @@ func (h *AdminUsersHandler) userWriteSucceeded(c *gin.Context, err error) bool {
 		})
 	case errors.Is(err, repositories.ErrSeatTenantInactive):
 		response.Error(c, http.StatusConflict, http.StatusConflict, "The workspace is disabled")
-	case errors.Is(err, errEditRoleNotFound):
-		response.BadRequestError(c, err.Error())
+	case errors.Is(err, errEditRoleNotFound), repositories.IsMissingReference(err, "whats_app_role_id"):
+		// The key refuses a role that was deleted after the check.
+		response.BadRequestError(c, errEditRoleNotFound.Error())
 	case errors.Is(err, errEditTenantNotFound):
 		response.BadRequestError(c, h.t(c, err.Error()))
 	case errors.Is(err, errEditExternalIDExists), errors.Is(err, errEditEmailExists):

@@ -172,6 +172,9 @@ const WhatsAppRoleManagement: React.FC = () => {
     setEditing(role);
   };
 
+  // The server keeps one default role: another role has to become the default.
+  const editsDefault = editing !== null && editing !== 'new' && editing.isDefault;
+
   const handleSave = async (values: RoleFormValues) => {
     if (!editing || !tenantId || saving) return;
     setSaving(true);
@@ -363,8 +366,13 @@ const WhatsAppRoleManagement: React.FC = () => {
           <Form.Item name="isActive" label={t('common.status')}>
             <Select options={[{ value: true, label: t('common.active') }, { value: false, label: t('common.inactive') }]} />
           </Form.Item>
-          <Form.Item name="isDefault" label={t('roles.default')} extra={t('roles.default.help')} valuePropName="checked">
-            <Switch />
+          <Form.Item
+            name="isDefault"
+            label={t('roles.default')}
+            extra={t(editsDefault ? 'roles.default.keep' : 'roles.default.help')}
+            valuePropName="checked"
+          >
+            <Switch disabled={editsDefault} />
           </Form.Item>
         </Form>
       </Modal>

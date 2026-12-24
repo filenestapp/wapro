@@ -138,7 +138,7 @@ func (h *WhatsAppRoleHandler) UpdateRole(c *gin.Context) {
 
 	role, err := h.roleService.UpdateRole(c.Request.Context(), tenant.ID, uint(roleID), req.Name, req.Description, req.IsActive, req.IsDefault)
 	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.roleWriteFailed(c, err)
 		return
 	}
 
@@ -159,14 +159,7 @@ func (h *WhatsAppRoleHandler) DeleteRole(c *gin.Context) {
 	}
 
 	if err := h.roleService.DeleteRole(c.Request.Context(), tenant.ID, uint(roleID)); err != nil {
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			response.NotFoundError(c, h.t(c, "error.notFound"))
-		case errors.Is(err, repositories.ErrDefaultRoleKept), errors.Is(err, repositories.ErrRoleInUse):
-			response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
-		default:
-			response.InternalServerError(c, h.t(c, "error.internal"), err)
-		}
+		h.roleWriteFailed(c, err)
 		return
 	}
 
@@ -292,6 +285,17 @@ func (h *WhatsAppRoleHandler) UpdateRoleActions(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"message": "Actions updated successfully"})
+}
+
+func (h *WhatsAppRoleHandler) roleWriteFailed(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.NotFoundError(c, h.t(c, "error.notFound"))
+	case errors.Is(err, repositories.ErrDefaultRoleKept), errors.Is(err, repositories.ErrDefaultRoleNeeded), errors.Is(err, repositories.ErrRoleInUse):
+		response.Error(c, http.StatusConflict, http.StatusConflict, err.Error())
+	default:
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	}
 }
 
 func (h *WhatsAppRoleHandler) mustTenant(c *gin.Context) *models.Tenant {

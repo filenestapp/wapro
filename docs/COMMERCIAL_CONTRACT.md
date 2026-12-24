@@ -568,7 +568,9 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
    - `externalId` is a phone number with country code or a WhatsApp ID that contains it (`@c.us`, `@s.whatsapp.net`). It is stored as the ID that clients send to `POST /api/auth/bind-whatsapp`, `<number>@c.us`. Anything else answers `400`.
    - `whatsappRoleId` is a WhatsApp role of the same workspace, or `null` or `0` for none. Without the field a new user, or a user moved to another workspace, gets the default role of that workspace, and an update keeps the role. A role of another workspace answers `400`. The response contains `whatsappRoleId`. A changed role invalidates the tokens of the user. The workspace owner has no role: giving the owner one answers `409`.
    - `status` is `active`, `inactive` or `pending`. Creating, activating or moving an active user takes a seat under the same limit as binding (§4.1 item 10) and answers `402 SEAT_LIMIT_REACHED` when none is free, or `409` when that workspace is disabled.
-9. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
+9. **`PUT /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:update`)
+   - `isDefault: true` makes the role the default role of the workspace, and the old one is no longer the default. `isDefault: false` on the default role answers `409` and changes nothing.
+10. **`DELETE /admin/whatsapp-roles/:roleId?tenantId=<id>`** (Bearer Admin Token, permission `whatsapp_roles:delete`)
    - The users with this role get the default role of the workspace, and their tokens become invalid. The owner gets no role.
    - Answers `409` and changes nothing for the default role, or when users still have the role and the workspace has no default role.
 
