@@ -71,21 +71,23 @@ func TestSeatsOverTheLimitHaveTheFreePlan(t *testing.T) {
 func TestBindNumbersOfAWorkspace(t *testing.T) {
 	ctx := context.Background()
 	const (
-		ownNumber = "6580000001@c.us"
-		taken     = "6580000002@c.us"
-		disabled  = "6580000003@c.us"
-		free      = "6580000004@c.us"
+		ownNumber   = "6580000001@c.us"
+		ownerNumber = "6580000005@c.us"
+		extraNumber = "6580000006@c.us"
+		taken       = "6580000002@c.us"
+		disabled    = "6580000003@c.us"
+		free        = "6580000004@c.us"
 	)
 	users := func() (owner, member, joined, extra *models.User, all []*models.User) {
 		owner = seatUser(1, "acct:1", "owner", "o@example.test", "active")
 		member = seatUser(2, ownNumber, "user", "m@example.test", "active")
 		joined = seatUser(3, "acct:3", "user", "j@example.test", "active")
 		extra = seatUser(4, taken, "user", "", "active")
-		return owner, member, joined, extra, []*models.User{owner, member, joined, extra, seatUser(5, disabled, "user", "", "inactive")}
+		return owner, member, joined, extra, []*models.User{owner, member, joined, extra, seatUser(5, disabled, "user", "", "inactive"), seatUser(6, extraNumber, "user", "", "active")}
 	}
 	for _, tc := range []struct {
 		name   string
-		who    string
+		who    string // the owner with a number is "bound owner"
 		number string
 		want   error
 		seat   uint // the user that has the number afterwards
@@ -97,14 +99,24 @@ func TestBindNumbersOfAWorkspace(t *testing.T) {
 		{"new member, first number", "joined", free, nil, 3},
 		{"new member, number of another seat", "joined", taken, ErrWhatsAppMismatch, 4},
 		{"new member, number of an inactive seat", "joined", disabled, ErrSeatDisabled, 0},
-		{"owner, number of an extra seat", "owner", taken, nil, 4},
+		{"owner, number of an extra seat", "bound owner", taken, nil, 4},
+		{"owner, own number", "bound owner", ownerNumber, nil, 1},
 		{"owner, number of an inactive seat", "owner", disabled, ErrSeatDisabled, 0},
-		{"extra seat, another number", "extra", free, nil, 6},
+		{"owner, number of a member", "bound owner", ownNumber, ErrWhatsAppMismatch, 2},
+		{"owner without a number, number of a member", "owner", ownNumber, ErrWhatsAppMismatch, 2},
+		{"extra seat, another number", "extra", free, nil, 7},
+		{"extra seat, own number", "extra", taken, nil, 4},
+		{"extra seat, another extra number", "extra", extraNumber, nil, 6},
+		{"extra seat, number of a member", "extra", ownNumber, ErrWhatsAppMismatch, 2},
+		{"extra seat, number of the owner", "extra", ownerNumber, ErrWhatsAppMismatch, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner, member, joined, extra, all := users()
+			if tc.who != "owner" {
+				owner.ExternalID = ownerNumber
+			}
 			auth, _, repo := seatFixture(t, 10, all...)
-			who := map[string]*models.User{"owner": owner, "member": member, "joined": joined, "extra": extra}[tc.who]
+			who := map[string]*models.User{"bound owner": owner, "owner": owner, "member": member, "joined": joined, "extra": extra}[tc.who]
 			_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, who, BindWhatsAppRequest{ExternalID: tc.number})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)

@@ -834,7 +834,7 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 		}
 		member := isMember(current)
 		if existing != nil {
-			if member && existing.ID != current.ID {
+			if existing.ID != current.ID && (member || existing.Email != "") {
 				return ErrWhatsAppMismatch
 			}
 			seat, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)

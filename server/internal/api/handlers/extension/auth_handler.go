@@ -198,7 +198,7 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 		case errors.Is(err, services.ErrWhatsAppMismatch):
 			c.JSON(http.StatusConflict, gin.H{
 				"code":    "WHATSAPP_MISMATCH",
-				"message": "This account belongs to another WhatsApp number. Please contact your administrator.",
+				"message": "This account cannot be used with this WhatsApp number. Sign in with the account of this number.",
 			})
 		case errors.Is(err, services.ErrSeatDisabled):
 			c.JSON(http.StatusForbidden, gin.H{
