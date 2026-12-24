@@ -12,7 +12,7 @@ export function AiConsent({ model }) {
   const tooFew = balance !== null && balance < batchCredits
   return <div className="space-y-3">
     <p>{t('sf_consentSend', { count: chats.length })}</p>
-    {skipped > 0 && <p className={muted}>{t('sf_consentSkipped', { count: skipped })}</p>}
+    {skipped > 0 && <p className={'break-words ' + muted}>{t('sf_consentSkipped', { count: skipped })} {unsent.join(', ')}</p>}
     <p className="font-medium">{t('sf_consentCost', { batches, credits: batches * batchCredits })}{' '}
       {balance !== null && t('sf_consentLeft', { count: balance })}</p>
     {!model.canAdd && <p className={muted}>{t('sf_consentPlan')}</p>}

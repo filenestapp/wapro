@@ -163,11 +163,16 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
     }
   }
 
-  function choose(preselectId) {
+  /** Open the picker. `wanted` chats are selected and come first, in their own order. */
+  function choose(wanted = []) {
     run(async current => {
       const chats = (await listChats(scope)).filter(c => !flags['stop:' + c.chatId])
-      const initialSelection = chats.some(c => c.chatId === preselectId) ? [preselectId] : []
-      if (current()) setPanel({ mode: 'choose', chats, initialSelection })
+      const byId = new Map(chats.map(chat => [chat.chatId, chat]))
+      const first = wanted.flatMap(chat => byId.get(chat.chatId) ?? [])
+      const initialSelection = first.map(chat => chat.chatId)
+      const rest = chats.filter(chat => !initialSelection.includes(chat.chatId))
+      const unavailable = wanted.filter(chat => !byId.has(chat.chatId)).map(chat => chat.name)
+      if (current()) setPanel({ mode: 'choose', chats: [...first, ...rest], initialSelection, unavailable })
     })
   }
 
@@ -316,7 +321,8 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
     ...queues, canContact,
     ignored, busy, progress, panel, note, close, choose, scan, edit, save,
     analyze, addSuggestion, suggestionTask,
-    batches: panel?.chats ? batchCount(panel.chats.length) : 0, batchCredits: BATCH_CREDITS,
+    access: aiAccess(), batches: panel?.chats ? batchCount(panel.chats.length) : 0, batchCredits: BATCH_CREDITS,
+    maxCredits: chats => batchCount(chats) * BATCH_CREDITS,
     skipAnalysis() { setPanel(({ chats: _chats, balance: _balance, ...local }) => ({ ...local, mode: 'results' })) },
     stay() { setPanel({ ...panel, leaving: false }) },
     openSource(chat, suggestion) {

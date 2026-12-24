@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cake, Check, Clock, ListChecks, ListPlus, MessageCircle, Plus, Send } from 'lucide-react';
+import { Cake, Check, Clock, ListChecks, ListPlus, MessageCircle, Plus, Send, Sparkles } from 'lucide-react';
 import { SmartFollowUp } from './SmartFollowUp';
 import { useSmartFollowUp, useTodaySession } from './useSmartFollowUp';
 import { WaitingTodoDialog } from './WaitingTodoDialog';
@@ -225,7 +225,26 @@ const TodayView = ({ onPageChange }) => {
 
         <SmartFollowUp model={followUp} openChat={openChat} />
 
-        <Section title={t('todayWaitingTitle')} count={visibleWaiting.length} aside={visibleWaiting.length > 1 ? t('todayWaitingSort') : null}>
+        <Section
+          title={t('todayWaitingTitle')}
+          count={visibleWaiting.length}
+          aside={visibleWaiting.length > 0 && (
+            <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              {visibleWaiting.length > 1 && <span>{t('todayWaitingSort')}</span>}
+              {followUp.access !== 'none' && (
+                <button
+                  type="button"
+                  disabled={followUp.busy}
+                  onClick={() => followUp.choose(visibleWaiting)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F3F0FF] px-3 py-1 font-medium text-[#4A2BC9] hover:bg-[#E6DFFF] disabled:opacity-50 dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/30"
+                >
+                  <Sparkles className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+                  {t('todayAnalyzeWaiting')}
+                </button>
+              )}
+            </span>
+          )}
+        >
           {todoSavedFor && <p role="status" className="px-2 pb-1 text-xs text-gray-500 dark:text-gray-400">{t('sf_saved')}</p>}
           {visibleWaiting.length === 0 ? (
             <Empty>{loaded ? t('todayWaitingEmpty') : '…'}</Empty>

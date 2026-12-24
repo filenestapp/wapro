@@ -47,7 +47,7 @@ function Picker({ model }) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState(() => new Set(model.panel.initialSelection))
   const [query, setQuery] = useState('')
-  const { chats } = model.panel
+  const { chats, unavailable } = model.panel
   const filtered = matchingChats(chats, query)
   const selection = filtered.filter(chat => selected.has(chat.chatId))
   function search(value) {
@@ -64,9 +64,14 @@ function Picker({ model }) {
       return next
     })
   }
-  if (!chats.length) return <p>{t('sf_noChats')}</p>
+  const notes = <>
+    {unavailable.length > 0 && <p className={'mt-2 break-words ' + muted}>{t('sf_notScannable')} {unavailable.join(', ')}</p>}
+    {model.access === 'signIn' && <p className={'mt-2 ' + muted}>{t('sf_aiSignIn')}</p>}
+  </>
+  if (!chats.length) return <><p>{t('sf_noChats')}</p>{notes}</>
   return <>
     <p className={muted}>{t('sf_scope')}</p>
+    {notes}
     <input className={field} type="search" placeholder={t('sf_search')} aria-label={t('sf_search')} value={query} onChange={e=>search(e.target.value)}/>
     <div className="my-2 flex items-center justify-between gap-2">
       <span className={muted}>{t('sf_selected', { count:selection.length })}</span>
@@ -80,6 +85,9 @@ function Picker({ model }) {
       </label>)}
       {!filtered.length && <span className={muted}>{t('sf_noChats')}</span>}
     </div>
+    {model.access === 'ready' && selection.length > 0 && <p className={'mt-3 ' + muted}>
+      {t('sf_pickerCost', { count: selection.length, credits: model.maxCredits(selection.length) })}
+    </p>}
     <button className={'mt-3 w-full ' + primary} disabled={!selection.length || model.busy}
       onClick={()=>model.scan(selection)}>{t('sf_start')}</button>
   </>
@@ -259,7 +267,7 @@ export function SmartFollowUp({model,openChat}) {
           </span>
         </div>
         <button className={button} disabled={busy}
-          onClick={()=>item.preview ? model.choose(item.chatId) : model.show(item)}>
+          onClick={()=>item.preview ? model.choose([item]) : model.show(item)}>
           <CalendarClock size={14}/>{t(item.preview?'sf_scanChat':'sf_reviewTime')}
         </button>
       </div>)}

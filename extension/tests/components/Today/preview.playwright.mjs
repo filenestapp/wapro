@@ -74,7 +74,7 @@ const setup = () => {
     if(path==='/user/ai/follow-up/analyze'){window.batches=[...(window.batches||[]),options.body];return window.analyze(options.body)}
     window.calls.ai++;if(window.quota)throw {status:429};return {code:0,data:{type:'reply',replyContent:'Any questions about the quote?'}}}}
   window.wa={
-    on(){},off(){},getConnectionInfo:()=>({ready:true,user:{id:owner}}),
+    on(type,fn){if(type==='ready')window.reload=fn},off(){},getConnectionInfo:()=>({ready:true,user:{id:owner}}),
     request:async(type,{chatId})=>{if(type==='OPEN_CHAT')window.active=chats.findIndex(c=>c.id===chatId)},
     sendToContent(type,payload,requestId){window.postMessage({type,payload,requestId},location.origin)},
     getWaitingChats:async()=>upcoming?[1,3,4].map(i=>({
@@ -225,6 +225,59 @@ try {
    await check('window.calls.ai+window.calls.sends+window.calls.inserts',0)
    await check('/collect order|Prepare/.test(JSON.stringify(localStorage))',false)
  }
+ // The waiting list opens the picker with its chats selected and first. The free check and the consent follow.
+ const analyseWaiting=()=>click('todayAnalyzeWaiting')
+ const waitFor=async(ids,extra=[])=>page.evaluate(([ids,extra])=>{
+   const list=window.wa.getWaitingChats
+   window.wa.getWaitingChats=async()=>{
+     const [row]=await list(),chats=await window.WPP.chat.list()
+     return [...ids.map(i=>({...row,chatId:chats[i].id,name:chats[i].formattedTitle})),...extra.map(name=>({...row,chatId:'900@c.us',name}))]
+   }
+ },[ids,extra])
+ const refresh=async count=>{
+   await page.evaluate(()=>window.reload())
+   await page.locator('h1').filter({hasText:String(count)}).waitFor()
+ }
+ const costOf=(count,credits)=>page.evaluate(a=>window.t('sf_pickerCost',a),{count,credits})
+ for(const [lang,width,dark] of [['zh',690,false],['en',440,true],['pt',320,false],['es',690,true]]){
+   await openAi(lang,width,dark)
+   // Eleven listed chats: one has no text to send. "Shop assistant" is not in the picker.
+   await waitFor([12,11,10,9,8,7,6,5,4,0,2],['Shop assistant'])
+   await refresh(14)
+   await check('document.querySelector("#root>div").scrollWidth <= innerWidth',true)
+   await screen(page,lang+'-waiting-analyse')
+   await analyseWaiting()
+   await dlg.waitFor({state:'visible'})
+   assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),11)
+   assert.deepEqual((await dlg.locator('label').allInnerTexts()).slice(0,3).map(s=>s.trim()),['Client 12','Client 11','Client 10'])
+   assert((await dlg.innerText()).includes(await label('sf_notScannable')+' Shop assistant'))
+   // Two batches for eleven chats, one for ten.
+   await dlg.getByText(await costOf(11,4)).waitFor()
+   await dlg.getByRole('checkbox',{name:'Client 12'}).uncheck()
+   await dlg.getByText(await costOf(10,2)).waitFor()
+   await dlg.getByRole('checkbox',{name:'Client 12'}).check()
+   await fits()
+   await screen(page,lang+'-waiting-picker')
+   await check('window.calls.reads',[])
+   await click('sf_start',dlg)
+   await dlg.getByText(await label('sf_consent'),{exact:true}).waitFor()
+   const text=await dlg.innerText()
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentCost',{batches:1,credits:2}))),text)
+   assert(text.includes(await page.evaluate(()=>window.t('sf_consentSkipped',{count:1}))+' Rafael Costa'),text)
+   await fits()
+   await screen(page,lang+'-waiting-consent')
+   await check('window.batches',undefined)
+   await click('sf_analyze',dlg)
+   await dlg.getByText(await page.evaluate(()=>window.t('sf_aiSummary',{count:10,total:11}))).waitFor()
+   await check('window.batches.map(b=>b.chats.length)',[10])
+ }
+ // Signed out the picker names the reason and no price. The desktop panel has no button.
+ await openAi('en',690,false,'',browserPanel+'&signedOut')
+ await analyseWaiting()
+ await dlg.getByText(await label('sf_aiSignIn')).waitFor()
+ assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),0)
+ await openAi('en',690,false,'','https://fixture.test/?desktop=true&fresh')
+ assert.equal(await page.getByRole('button',{name:await label('todayAnalyzeWaiting')}).count(),0)
  // Free check only, no suggestions sent.
  await openAi('en',690)
  await toConsent();await click('sf_localOnly',dlg)
