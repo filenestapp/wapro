@@ -53,16 +53,25 @@ check 'several modules' 'server admin-portal wapro-app' server/a.go admin-portal
 check 'path with spaces' 'website' 'website/public/a file.png'
 
 # Admin portal tests read files of other modules. A change to such a file must run those tests.
+# This finds paths written as one text, such as '../../server/internal/'. It does not find a path that
+# is built from parts, so write the path in one piece.
+reads="$(grep -rohE "(\.\./){2,}(server|extension)(/[^'\"\`]*)?['\"\`]" admin-portal/tests |
+  sed -E "s/^(\.\.\/)+//; s/.$//" | sort -u || true)"
+if [[ -z "$reads" ]]; then
+  echo 'FAIL: found no file of another module in admin-portal/tests, so this check no longer works'
+  failures=$((failures + 1))
+fi
 while IFS= read -r path; do
+  [[ -n "$path" ]] || continue
   # A folder stands for the Go files in it.
-  [[ "$path" != */ ]] || path+='any.go'
+  [[ ! -d "$path" ]] || path="${path%/}/any.go"
   if printf '%s\n' "$path" | bash scripts/ci-affected.sh | grep -q '^frontend=.*"admin-portal"'; then
     echo "ok: an admin portal test reads $path"
   else
     echo "FAIL: an admin portal test reads $path, but a change to it does not run the admin-portal job"
     failures=$((failures + 1))
   fi
-done < <(grep -ohE "\.\./\.\./(server|extension)/[^'\"\`]*" admin-portal/tests/*.test.mjs | sed 's|^\.\./\.\./||' | sort -u)
+done <<<"$reads"
 
 # Paths without a rule run every job. That is safe but slow, so name them without failing.
 while IFS= read -r path; do
