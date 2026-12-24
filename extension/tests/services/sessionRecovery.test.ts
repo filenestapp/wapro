@@ -135,6 +135,23 @@ describe('commercial startup during an API outage', () => {
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
   });
 
+  it.each([
+    [403, 'SEAT_DISABLED', 'authSeatDisabled'],
+    [409, 'WHATSAPP_MISMATCH', 'authWhatsAppMismatch'],
+  ] as const)('signs out and says why after %s %s', async (status, code, noticeKey) => {
+    const opened = vi.fn();
+    const onOpen = (event: Event) => opened((event as CustomEvent).detail);
+    window.addEventListener('billing:open-auth', onOpen);
+    fetchMock.mockResolvedValueOnce(http(status, {}, code)).mockResolvedValueOnce(http(200, { guest: true }));
+    await appStartupManager.initialize(seat);
+    await tick();
+    window.removeEventListener('billing:open-auth', onOpen);
+    expect(calls()).toEqual(['bind-whatsapp', 'identify']);
+    expect(authService.isAuthenticated()).toBe(false);
+    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    expect(opened.mock.calls).toEqual([[{ mode: 'login', noticeKey }]]);
+  });
+
   it('respects the seat limit without retrying or deleting the stored login', async () => {
     fetchMock.mockResolvedValueOnce(http(402, {}, 'SEAT_LIMIT_REACHED'))
       .mockResolvedValueOnce(http(200, { guest: true }));

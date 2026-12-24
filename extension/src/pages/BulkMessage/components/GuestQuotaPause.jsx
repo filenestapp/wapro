@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { currentBulkTier } from '../../../services/bulkTier';
-import { bulkLimitFor, openBulkLimitPrompt } from '../../../services/guestBulkGate';
+import { bulkLimitFor, bulkTextPrefix, openBulkLimitPrompt } from '../../../services/guestBulkGate';
 import { FREE_MAX_RECIPIENTS, GUEST_BULK_USAGE_CHANGED } from '../../../services/guestBulkLimit';
 
 export default function GuestQuotaPause({ campaign, t }) {
@@ -31,6 +31,7 @@ export default function GuestQuotaPause({ campaign, t }) {
 
   const count = campaign.contactIds?.length || 0;
   const tier = currentBulkTier();
+  const prefix = bulkTextPrefix(tier);
   const limit = bulkLimitFor(tier);
   const reason = tier ? limit.check(count, now, campaign.guestChargedOn).reason : undefined;
   const params = {
@@ -41,10 +42,10 @@ export default function GuestQuotaPause({ campaign, t }) {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-yellow-800 dark:text-yellow-200">
       <span role="status">
-        {t(reason ? `${tier}BulkPaused${reason === 'recipients' ? 'Recipients' : 'Daily'}`
+        {t(reason ? `${prefix}BulkPaused${reason === 'recipients' ? 'Recipients' : 'Daily'}`
           : 'guestBulkPausedResume', params)}
       </span>
-      {reason && (
+      {reason && prefix !== 'seat' && (
         <button
           type="button"
           onClick={() => openBulkLimitPrompt(tier, reason, count)}

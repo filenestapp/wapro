@@ -28,6 +28,7 @@ import { currentAccount, watchAccount } from './currentAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
+import { seatRefusalKey } from './auth/seatRefusal';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
@@ -225,6 +226,10 @@ class AppStartupManager {
           } else {
             debugLogger.warn('AppStartupManager: Stored session bind failed, falling back to identify:', bindError);
             authService.logout({ startupManaged: true });
+            const noticeKey = seatRefusalKey(bindError);
+            if (noticeKey) {
+              window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
+            }
           }
         }
       }

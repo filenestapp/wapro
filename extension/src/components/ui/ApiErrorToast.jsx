@@ -48,6 +48,9 @@ const ApiErrorToast = () => {
       if (
         isPaywall ||
         code === 'EMAIL_VERIFICATION_REQUIRED' ||
+        // Explained in the sign-in dialog.
+        code === 'SEAT_DISABLED' ||
+        code === 'WHATSAPP_MISMATCH' ||
         code === 'UPGRADE_REQUIRED' ||
         code === 'SEAT_LIMIT_REACHED' ||
         code === 'AI_QUOTA_EXCEEDED' ||

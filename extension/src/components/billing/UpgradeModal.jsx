@@ -64,14 +64,24 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
   const group = feature && !paywallDetail.pageOnly && ALL_NAV_GROUPS.find(item => item.id === feature);
   const page = feature && ALL_NAV_GROUPS.flatMap(item => item.pages).find(item => item.id === feature);
-  const reason = (group || page || feature === 'plugins_webhooks') && reasonFor?.(feature, paywallDetail.pageOnly);
+  const featureReason = (group || page || feature === 'plugins_webhooks') && reasonFor?.(feature, paywallDetail.pageOnly);
+  // This user cannot buy anything: more seats, or credits for the workspace, are up to the owner.
+  const seatOverLimit = Boolean(subscription?.seatOverLimit) && authService.isAuthenticated();
+  const reason = featureReason || (seatOverLimit && 'seat');
   const guidance = reason && !showsPlans(reason);
+  // The workspace shares its credits, so another seat would not help.
+  const creditsShort = reason === 'seat' && paywallDetail?.code === 'AI_QUOTA_EXCEEDED';
   const nowAllowed = !paywallDetail?.status && pagePermissions && (group?.pages || (page ? [page] : []))
     .some(item => pagePermissions[permissionKey(item.id)] === true);
 
   useEffect(() => {
     if (nowAllowed && !loadingPlan) setIsOpen(false);
   }, [nowAllowed, loadingPlan]);
+
+  // The seat is covered again.
+  useEffect(() => {
+    if (!seatOverLimit) setIsOpen(false);
+  }, [seatOverLimit]);
 
   useLayoutEffect(() => {
     if (!isOpen) {
@@ -145,7 +155,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const isAuthenticated = authService.isAuthenticated();
   const effectivePlan = subscription?.effectivePlanCode || 'free';
   const currentPlan = { free: 'billingFreePlan', pro: 'billingProPlan', business: 'billingBusinessPlan' }[effectivePlan];
-  const showPlan = reason && !['signIn', 'verify', 'retry'].includes(reason) && currentPlan;
+  const showPlan = reason && !['signIn', 'verify', 'retry', 'seat'].includes(reason) && currentPlan;
   const trialDays = subscription?.status === 'trialing'
     ? Math.ceil((Date.parse(subscription.trialEndsAt) - Date.now()) / 86400000) : null;
   const trialEnded = effectivePlan === 'free' && (
@@ -160,8 +170,15 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const showBusiness = isAuthenticated && effectivePlan !== 'business' && (businessStep || reason === 'business');
 
   const getHeaderCopy = () => {
-    if (businessStep) return { title: t('billingSelectBusiness') };
     const code = paywallDetail?.code;
+    if (creditsShort) return { title: t('billingCreditsLabel'), subtitle: t('billingSharedCreditsLow') };
+    if (reason === 'seat') {
+      return {
+        title: t(group?.labelKey || page?.labelKey || 'billingModalTitleSeatLimit'),
+        subtitle: t(paywallDetail?.noticeKey || reasonCopy.seat[0], paywallDetail?.noticeParams),
+      };
+    }
+    if (businessStep) return { title: t('billingSelectBusiness') };
     if (paywallDetail?.noticeKey) {
       return {
         title: t('billingModalTitleUpgradeRequired'),
@@ -317,7 +334,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
           </button>
         </div>
 
-        {guidance ? (
+        {creditsShort ? null : guidance ? (
           <div className="p-5">
             <AccessAction key={reason} reason={reason} onClose={() => setIsOpen(false)} />
           </div>

@@ -49,6 +49,14 @@ describe('navigation lock explanations', () => {
     expect(accessReason('workflow', { ...free, status: 'expired' }, true, state, true)).toBe('compare');
   });
 
+  it('sends a seat over the plan to the owner, not to the plans', () => {
+    const over = { ...free, planCode: 'business', seatOverLimit: true };
+    for (const id of ['plugins', 'workflow', 'bulk-message']) {
+      expect(accessReason(id, { ...over, pages: { ...free.pages, 'bulk-message': false } }, true, state, true)).toBe('seat');
+    }
+    expect(accessReason('settings', over, true, state, true)).toBe('permissions');
+  });
+
   it('does not sell access on unknown, stale, cross-workspace or offline data', () => {
     for (const snapshot of [null, {}, { ...free, tenantId: 2 }, { ...free, pages: {} },
       { ...free, entitlementExpiresAt: 1 }, { ...trial, trialEndsAt: '2000-01-01' }]) {
@@ -119,6 +127,44 @@ it('opens allowed automation pages and refreshes denied access without checkout'
   expect(screen.queryByRole('dialog')).toBeNull();
   tab('tabFlows');
   expect(change).toHaveBeenCalledWith('workflow');
+});
+
+it('rereads the plan and the permissions of a seat over the plan, without a checkout', async () => {
+  await setup({ ...free, planCode: 'business', seatOverLimit: true }, 'auto-reply');
+  tab('tabFlows');
+  expect(within(screen.getByRole('dialog')).getByText('accessSeatOverLimit')).toBeTruthy();
+  const plan = vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null);
+  const permissions = vi.spyOn(authService, 'getPermissions').mockResolvedValue({});
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByText('accessRefresh')); });
+  expect(plan).toHaveBeenCalledOnce();
+  expect(permissions).toHaveBeenCalledOnce();
+  expect(billingService.listPlans).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ code: 'UPGRADE_REQUIRED', feature: 'cloud_sync' }, 'billingModalTitleSeatLimit', 'accessSeatOverLimit'],
+  [{ code: 'AI_QUOTA_EXCEEDED', remaining: 0, limit: 50 }, 'billingCreditsLabel', 'billingSharedCreditsLow'],
+  [{ noticeKey: 'seatBulkLimitDaily' }, 'billingModalTitleSeatLimit', 'seatBulkLimitDaily'],
+  [{ planCode: 'business' }, 'billingModalTitleSeatLimit', 'accessSeatOverLimit'],
+])('offers no plan to a seat over the plan (%o)', async (detail, title, text) => {
+  await setup({ ...free, planCode: 'business', seatOverLimit: true });
+  expect(place('billingUpgradeCta')).toBeNull();
+  expect(place('billingManageCta')).toBeNull();
+  await act(async () => { window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail })); });
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(title)).toBeTruthy();
+  expect(dialog.getByText(text)).toBeTruthy();
+  expect(dialog.queryByText(/billingSelect|upgrade|accessCompare/i)).toBeNull();
+  if (detail.code === 'AI_QUOTA_EXCEEDED') {
+    expect(dialog.queryByText(/accessSeatOverLimit|accessRefresh/)).toBeNull();
+    for (const lang of ['en', 'zh', 'es', 'pt']) expect(translations[lang].billingSharedCreditsLow, lang).toBeTruthy();
+  }
+  expect(billingService.listPlans).not.toHaveBeenCalled();
+  // The owner added a seat: nothing is left to explain, and no plans take its place.
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: { ...business, planCode: 'business' } }));
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it.each([

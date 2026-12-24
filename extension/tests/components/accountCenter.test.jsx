@@ -180,6 +180,18 @@ describe('shared account center', () => {
     expect(screen.queryByText('Cloud storage')).toBeNull();
   });
 
+  it('explains a seat over the plan and offers the plan only to the owner', async () => {
+    const snapshot = { ...trial, planCode: 'business', effectivePlanCode: 'free', status: 'active', trialEndsAt: null, seatsUsed: 4, seatLimit: 3 };
+    session = { ...seat, subscription: { ...snapshot, seatOverLimit: true } };
+    panel();
+    expect(screen.queryByRole('button', { name: /^(Upgrade|Manage)/ })).toBeNull();
+    expect(await open().findByText(/More seats are in use than the plan includes/)).toBeVisible();
+    expect(screen.queryByText(/upgrade|manage plan|manage the plan/i)).toBeNull();
+    change({ ...seat, user: { ...seat.user, role: 'owner' }, subscription: { ...snapshot, effectivePlanCode: 'business' } });
+    expect(screen.getByRole('button', { name: /^(Upgrade|Manage)/ })).toBeVisible();
+    expect(screen.queryByText(/More seats are in use/)).toBeNull();
+  });
+
   it('clears guest and switched sessions, ignoring old replies and unscoped credit values', async () => {
     session = null;
     cacheSubscriptionSnapshot(trial);

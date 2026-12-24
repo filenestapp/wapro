@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import GuestQuotaPause from '../../../src/pages/BulkMessage/components/GuestQuotaPause';
 import { authService } from '../../../src/services/authService';
 import { guestBulkLimit, localDayKey } from '../../../src/services/guestBulkLimit';
+import { cacheSubscriptionSnapshot } from '../../../src/services/billingService';
+import { openBulkLimitPrompt } from '../../../src/services/guestBulkGate';
 import en from '../../../src/i18n/locales/en/billing';
 import es from '../../../src/i18n/locales/es/billing';
 import pt from '../../../src/i18n/locales/pt/billing';
@@ -100,3 +102,22 @@ it.each([['en', en], ['es', es], ['pt', pt], ['zh', zh]])('offers the plans to a
     window.removeEventListener('billing:open-upgrade', plans);
   }
 });
+
+it.each([['en', en], ['es', es], ['pt', pt], ['zh', zh]])(
+  'names the limit of a seat over the plan and offers no plan in %s',
+  (_, strings) => {
+    authService.isAuthenticated.mockReturnValue(true);
+    cacheSubscriptionSnapshot({ tenantId: 1, planCode: 'business', effectivePlanCode: 'free', features: {}, pages: {}, seatOverLimit: true });
+    render(<GuestQuotaPause campaign={campaign(21)} t={translate(strings)} />);
+    expect(screen.getByRole('status')).toHaveTextContent(translate(strings)('seatBulkPausedRecipients', { count: 21, limit: 20 }));
+    expect(screen.queryByRole('button')).toBeNull();
+    const prompt = vi.fn();
+    window.addEventListener('billing:open-upgrade', prompt, { once: true });
+    openBulkLimitPrompt('free', 'recipients', 21);
+    expect(prompt.mock.calls[0][0].detail).toMatchObject({ noticeKey: 'seatBulkLimitRecipients', noticeParams: { count: 21, limit: 20 } });
+    for (const key of ['seatBulkLimitRecipients', 'seatBulkLimitDaily', 'seatBulkPausedRecipients', 'seatBulkPausedDaily']) {
+      expect(strings[key], key).toBeTruthy();
+      expect(strings[key], key).not.toMatch(/Pro\b|upgrade|mejora|升级/i);
+    }
+  },
+);

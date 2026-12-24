@@ -52,6 +52,7 @@ function useEmail({ session, offline, reload }) {
 
 function accessReason(snapshot, effective, expired, offline) {
   if (snapshot.emailVerificationRequired) return 'accountCenterRequiresVerification';
+  if (snapshot.seatOverLimit) return 'accessSeatOverLimit';
   if (expired) return 'accountCenterExpired';
   if (!effective || !snapshot.planCode || snapshot.planCode === effective) return null;
   if (offline) return 'accountCenterOfflineAccess';
@@ -174,7 +175,7 @@ export default function AccountCenter({ account, onPlan }) {
   const expired = trial && (days === 0 || snapshot.status === 'expired');
   const effective = account.effectivePlan;
   const owner = session.role === 'owner';
-  const canUpgrade = effective !== 'business' && snapshot.planCode !== 'business';
+  const canUpgrade = !snapshot.seatOverLimit && effective !== 'business' && snapshot.planCode !== 'business';
   const [price, period] = BUSINESS_PRICES[hasPaidPro(snapshot) && snapshot.billingInterval === 'year' ? 'year' : 'month'];
   const reason = accessReason(snapshot, effective, expired, account.offlineAccess);
   const verify = email?.missing || email?.emailVerified === false || snapshot.emailVerificationRequired;
@@ -279,9 +280,9 @@ export default function AccountCenter({ account, onPlan }) {
               {t('billingSelectBusiness')}
             </button>
           </section>
-        ) : <p className={muted + ' border-t border-gray-200 pt-3 dark:border-gray-700'}>{t('upgradeOwnerOnly')}</p>}
+        ) : !snapshot.seatOverLimit && <p className={muted + ' border-t border-gray-200 pt-3 dark:border-gray-700'}>{t('upgradeOwnerOnly')}</p>}
         <footer className="flex flex-wrap justify-between gap-2">
-          {owner && (
+          {owner && !snapshot.seatOverLimit && (
             <button type="button" className={secondary} onClick={() => onPlan()}>
               {t(!trial && account.managePlan ? 'billingManageCta' : 'upgradeSubscribePro')}
             </button>

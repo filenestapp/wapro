@@ -320,6 +320,52 @@ describe('AuthModal email code, reset and Google', () => {
     expect(bind).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [403, 'SEAT_DISABLED', /has been deactivated/],
+    [409, 'WHATSAPP_MISMATCH', /cannot be used with this WhatsApp number/],
+  ])('signs out and explains a number that the account cannot use (%s %s)', async (status, code, text) => {
+    vi.spyOn(authService, 'login').mockResolvedValue({});
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '1@c.us' });
+    vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('private diagnostic', status, code, null, false));
+    const logout = vi.spyOn(authService, 'logout').mockImplementation(() => {});
+    const signedIn = vi.fn();
+    window.addEventListener('auth:dialog-signed-in', signedIn, { once: true });
+    renderModal();
+    open({ mode: 'login' });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(logout).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry WhatsApp connection' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Password')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' })).toBeEnabled();
+    window.removeEventListener('auth:dialog-signed-in', signedIn);
+    expect(signedIn).not.toHaveBeenCalled();
+  });
+
+  it('drops the notice of a refused number at the next attempt and on the other tab', async () => {
+    vi.spyOn(authService, 'login').mockRejectedValue(new APIError('no', 401, 401, null, false));
+    renderModal();
+    const refused = { mode: 'login', noticeKey: 'authWhatsAppMismatch' };
+    open(refused);
+    expect(await screen.findByText(/cannot be used with this WhatsApp number/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrongpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText(/cannot be used with this WhatsApp number/)).not.toBeInTheDocument();
+    open(refused);
+    expect(screen.getByText(/cannot be used with this WhatsApp number/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Sign up' }));
+    expect(screen.queryByText(/cannot be used with this WhatsApp number/)).not.toBeInTheDocument();
+    // Any other notice still says why to sign in.
+    open({ mode: 'login', noticeKey: 'authRequiredAi' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Sign up' }));
+    expect(screen.getByText(/AI features need a WAPro account/)).toBeInTheDocument();
+  });
+
   it.each(['success', 'seat refusal', 'retry'])('protects an installed session through seat binding (%s)', async (outcome) => {
     cacheSubscriptionSnapshot({ planCode: 'pro', status: 'trialing' });
     const login = vi.spyOn(authService, 'login').mockResolvedValue({});

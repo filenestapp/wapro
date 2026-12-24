@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
+import { rereadPlan } from '../../services/billingService';
 import { reasonCopy, showsPlans } from './accessReason';
 
 export default function AccessAction({ reason, onClose, onPlans }) {
@@ -19,7 +20,11 @@ export default function AccessAction({ reason, onClose, onPlans }) {
     setChecking(true);
     setUnavailable(false);
     try {
-      if (navigator.onLine) await authService.getPermissions();
+      if (navigator.onLine) {
+        // The number of seats is in the plan, not in the permissions.
+        if (reason === 'seat') await rereadPlan();
+        await authService.getPermissions();
+      }
     } catch {
       // Keep the denial visible until the panel receives updated permissions.
     } finally {
