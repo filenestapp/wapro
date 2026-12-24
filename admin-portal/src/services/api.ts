@@ -609,7 +609,7 @@ class ApiService {
     });
   }
 
-  async createUser(user: { tenantId: number; externalId: string; email: string; password: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+  async createUser(user: { tenantId: number; externalId: string; email: string; password: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number | null; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
     return this.request<any>({
       method: 'POST',
       url: '/admin/users',
@@ -617,7 +617,7 @@ class ApiService {
     });
   }
 
-  async updateUser(id: string, user: { tenantId?: number; externalId?: string; email?: string; password?: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
+  async updateUser(id: string, user: { tenantId?: number; externalId?: string; email?: string; password?: string; displayName?: string; phone?: string; role?: string; whatsappRoleId?: number | null; status?: string; locale?: string; permissions?: string; profileImage?: string }) {
     return this.request<any>({
       method: 'PUT',
       url: `/admin/users/${id}`,

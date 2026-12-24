@@ -1,35 +1,28 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import {
-  Table,
-  Card,
-  Button,
-  Tag,
-  Modal,
-  Form,
-  message,
-  Space,
-  Input,
-  Select,
-  Tooltip,
-  Popconfirm,
-  Switch,
-} from 'antd';
-import { EditOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import apiService from '../services/api';
-import PageHeader from '../components/portal/PageHeader';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, App, Avatar, Button, Collapse, Descriptions, Form, Input, Modal, Select } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import apiService, { ApiError } from '../services/api';
+import { loadAll } from '../services/loadAll';
 import { useAuth } from '../contexts/AuthContext';
-
-const { Option } = Select;
+import { useFormat, useT } from '../i18n/useT';
+import { localeName, localeOptions } from '../config/locales';
+import PageHeader from '../components/portal/PageHeader';
+import FilterToolbar from '../components/portal/FilterToolbar';
+import DataTableFrame from '../components/portal/DataTableFrame';
+import InspectorDrawer from '../components/portal/InspectorDrawer';
+import ListPagination from '../components/portal/ListPagination';
+import type { PagedOption } from '../components/portal/PagedSelect';
+import RefreshButton from '../components/portal/RefreshButton';
+import RowActions from '../components/portal/RowActions';
+import StatusBadge from '../components/portal/StatusBadge';
+import TenantSelect from '../components/portal/TenantSelect';
+import { useRecordList } from '../components/portal/useRecordList';
 
 interface WhatsAppRole {
   id: number;
-  tenantId: number;
   name: string;
-  description: string;
-  isActive: boolean;
   isDefault: boolean;
-  createdAt: string;
-  updatedAt: string;
 }
 
 interface WhatsAppUser {
@@ -40,660 +33,464 @@ interface WhatsAppUser {
   displayName: string;
   phone: string;
   role: string;
-  whatsappRoleId?: number;
+  whatsappRoleId?: number | null;
   status: string;
   locale: string;
   permissions: string;
-  lastLoginAt?: string;
+  lastLoginAt?: string | null;
   profileImage: string;
+  whatsappExtensionOnline?: boolean;
   createdAt: string;
-  updatedAt: string;
 }
 
-interface Tenant {
-  id: number;
-  externalId: string;
-  name: string;
-  isActive: boolean;
+interface UserFormValues {
+  tenantId?: string;
+  number?: string;
+  email?: string;
+  password?: string;
+  displayName?: string;
+  phone?: string;
+  whatsappRoleId?: number;
+  status?: string;
+  locale?: string;
+  permissions?: string;
+  profileImage?: string;
 }
 
 // The owner's own account has no WhatsApp role and keeps all rights of the plan.
 const isAccountOwner = (user: WhatsAppUser | null) => user?.role === 'owner' && Boolean(user.email);
 
+/** The phone number in a WhatsApp ID. Empty for an account that has no WhatsApp yet. */
+const numberOf = (user: WhatsAppUser) => {
+  const [, digits] = /^(\d+)(?:@(?:c\.us|s\.whatsapp\.net))?$/.exec(user.externalId) || [];
+  return digits ? `+${digits}` : '';
+};
+const nameOf = (user: WhatsAppUser) => user.displayName || numberOf(user) || user.email || `#${user.id}`;
+
+const statusTones = { active: 'success', pending: 'warning' } as const;
+
+const isPermissionJson = (value: string) => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      && Object.values(parsed).every(item => typeof item === 'boolean');
+  } catch {
+    return false;
+  }
+};
+
 const WhatsAppUserManagement: React.FC = () => {
-  const { user: adminUser, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
+  const { user: admin, isSuperAdmin, tenantScopeId, hasPermission } = useAuth();
+  const t = useT();
+  const format = useFormat();
+  const { message } = App.useApp();
   const canListTenants = isSuperAdmin && hasPermission('tenants:list');
-  const [users, setUsers] = useState<WhatsAppUser[]>([]);
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  // Roles are tenant-scoped: keep one list per tenant so concurrent loads never overwrite each other.
+  const canListRoles = hasPermission('whatsapp_roles:list');
+  // Workspace admins only ever see their own workspace.
+  const list = useRecordList<WhatsAppUser>(({ page, pageSize, search, tenantId }) =>
+    apiService.getUsers(page, pageSize, isSuperAdmin ? tenantId : tenantScopeId?.toString(), search));
+  const [tenantNames, setTenantNames] = useState<Record<number, string>>({});
+  // Roles belong to one workspace. One list for each, so that answers never overwrite each other.
   const [rolesByTenant, setRolesByTenant] = useState<Record<number, WhatsAppRole[]>>({});
-  const requestedRoleTenants = useRef(new Set<number>());
-  const [loading, setLoading] = useState(false);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<WhatsAppUser | null>(null);
-  const [selectedTenant, setSelectedTenant] = useState<number | undefined>(undefined);
-  const [phoneFilter, setPhoneFilter] = useState('');
-  const [debouncedPhoneFilter, setDebouncedPhoneFilter] = useState('');
-  const [createForm] = Form.useForm();
-  const [editForm] = Form.useForm();
-  const createTenantId: number | undefined = Form.useWatch('tenantId', createForm);
-  const editTenantId: number | undefined = Form.useWatch('tenantId', editForm);
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 20, total: 0 });
-
-  // Tenant admins are always scoped to their own tenant; only super admins may pick one.
-  const effectiveTenantFilter = isSuperAdmin ? selectedTenant : tenantScopeId;
-
-  const loadRoles = useCallback(async (tenantId: number | undefined, force = false) => {
-    if (!tenantId) return;
-    if (!force && requestedRoleTenants.current.has(tenantId)) return;
-    requestedRoleTenants.current.add(tenantId);
-    try {
-      const response = await apiService.getWhatsAppRoles(tenantId);
-      setRolesByTenant(prev => ({ ...prev, [tenantId]: response.roles || [] }));
-    } catch (error: any) {
-      requestedRoleTenants.current.delete(tenantId);
-      message.error(error.message || 'Failed to load roles');
-      console.error('Load roles error:', error);
-    }
-  }, []);
-
-  const rolesFor = (tenantId?: number) => (tenantId ? rolesByTenant[tenantId] || [] : []);
+  const requestedRoles = useRef(new Set<number>());
+  const [filterTenant, setFilterTenant] = useState<PagedOption | null>(null);
+  // null: closed, 'new': create, otherwise the user being edited.
+  const [editing, setEditing] = useState<WhatsAppUser | 'new' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState<WhatsAppUser | null>(null);
+  const [form] = Form.useForm<UserFormValues>();
+  const chosenTenant = Form.useWatch('tenantId', form);
 
   useEffect(() => {
     if (!canListTenants) return;
-    apiService
-      .getTenants(1, 100)
-      .then(response => setTenants(response.data || []))
-      .catch((error: any) => {
-        message.error(error.message || 'Failed to load tenants');
-        console.error('Load tenants error:', error);
+    loadAll<{ id: number; name?: string; code?: string }>((page, pageSize) => apiService.getTenants(page, pageSize))
+      .then(tenants => setTenantNames(Object.fromEntries(tenants.map(tenant => [tenant.id, tenant.name || tenant.code || '']))))
+      .catch(() => message.error(t('tenants.loadFailed')));
+  }, [canListTenants, message, t]);
+
+  const loadRoles = useCallback(async (tenantId?: number) => {
+    if (!tenantId || !canListRoles || requestedRoles.current.has(tenantId)) return;
+    requestedRoles.current.add(tenantId);
+    try {
+      const response = await apiService.getWhatsAppRoles(tenantId);
+      setRolesByTenant(previous => ({ ...previous, [tenantId]: response.roles || [] }));
+    } catch {
+      requestedRoles.current.delete(tenantId);
+      message.error(t('roles.loadFailed'));
+    }
+  }, [canListRoles, message, t]);
+
+  useEffect(() => {
+    new Set(list.rows.map(user => user.tenantId)).forEach(tenantId => loadRoles(tenantId));
+  }, [list.rows, loadRoles]);
+
+  const isNew = editing === 'new';
+  const edited = editing !== null && editing !== 'new' ? editing : null;
+  const editingOwner = isAccountOwner(edited);
+  const formTenant = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
+  const formRoles = formTenant ? rolesByTenant[formTenant] : undefined;
+  const moved = edited !== null && isSuperAdmin && formTenant !== edited.tenantId;
+
+  useEffect(() => {
+    if (editing !== null) loadRoles(formTenant);
+  }, [editing, formTenant, loadRoles]);
+
+  // A new or moved user starts with the default role of the workspace.
+  useEffect(() => {
+    if ((!isNew && !moved) || !formRoles || form.isFieldTouched('whatsappRoleId')) return;
+    form.setFieldValue('whatsappRoleId', formRoles.find(role => role.isDefault)?.id);
+  }, [form, formRoles, isNew, moved]);
+
+  const workspaceOf = (user: WhatsAppUser) => tenantNames[user.tenantId]
+    || (user.tenantId === tenantScopeId && admin?.tenantName) || `#${user.tenantId}`;
+
+  const roleOf = (user: WhatsAppUser) => {
+    if (isAccountOwner(user)) return t('users.owner');
+    if (!user.whatsappRoleId) return t('users.noRole');
+    return rolesByTenant[user.tenantId]?.find(role => role.id === user.whatsappRoleId)?.name || '-';
+  };
+
+  const openEditor = (user: WhatsAppUser | 'new') => {
+    form.resetFields();
+    if (user === 'new') {
+      form.setFieldsValue({ tenantId: filterTenant?.value });
+    } else {
+      form.setFieldsValue({
+        tenantId: String(user.tenantId),
+        number: numberOf(user),
+        email: user.email,
+        displayName: user.displayName,
+        phone: user.phone,
+        whatsappRoleId: user.whatsappRoleId ?? undefined,
+        status: user.status,
+        locale: user.locale,
+        permissions: user.permissions,
+        profileImage: user.profileImage,
       });
-  }, [canListTenants]);
-
-  useEffect(() => {
-    loadUsers();
-  }, [pagination.page, pagination.pageSize, effectiveTenantFilter, debouncedPhoneFilter]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedPhoneFilter(phoneFilter.trim());
-      setPagination(prev => prev.page === 1 ? prev : { ...prev, page: 1 });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [phoneFilter]);
-
-  // Load roles for every tenant visible in the current page (and the admin's own tenant).
-  useEffect(() => {
-    if (!isSuperAdmin) loadRoles(tenantScopeId);
-    new Set(users.map(u => u.tenantId)).forEach(tenantId => loadRoles(tenantId));
-  }, [users, isSuperAdmin, tenantScopeId, loadRoles]);
-
-  const loadUsers = async () => {
-    setLoading(true);
-    try {
-      const response = await apiService.getUsers(
-        pagination.page,
-        pagination.pageSize,
-        effectiveTenantFilter?.toString(),
-        debouncedPhoneFilter,
-      );
-      setUsers(response.data || []);
-      setPagination(prev => ({ ...prev, total: response.pagination.total }));
-    } catch (error: any) {
-      message.error(error.message || 'Failed to load WhatsApp users');
-      console.error('Load WhatsApp users error:', error);
-    } finally {
-      setLoading(false);
     }
+    setEditing(user);
   };
 
-  const defaultRoleId = (tenantId?: number) => rolesFor(tenantId).find(role => role.isDefault)?.id;
-
-  // Pre-select the tenant's default role in the create form once that tenant's roles arrive.
-  useEffect(() => {
-    if (!createModalVisible || !createTenantId) return;
-    if (createForm.getFieldValue('whatsappRoleId') !== undefined) return;
-    const fallback = defaultRoleId(createTenantId);
-    if (fallback !== undefined) createForm.setFieldsValue({ whatsappRoleId: fallback });
-  }, [createModalVisible, createTenantId, rolesByTenant]);
-
-  const openCreateModal = () => {
-    const tenantId = isSuperAdmin ? selectedTenant : tenantScopeId;
-    createForm.resetFields();
-    createForm.setFieldsValue({ tenantId, whatsappRoleId: defaultRoleId(tenantId) });
-    loadRoles(tenantId);
-    setCreateModalVisible(true);
-  };
-
-  // Switching tenant invalidates the chosen role (role IDs belong to one tenant).
-  const handleFormTenantChange = (form: typeof createForm) => (changed: Record<string, any>) => {
+  // Roles belong to one workspace, so another workspace needs another role.
+  const handleValuesChange = (changed: UserFormValues) => {
     if (!('tenantId' in changed)) return;
-    form.setFieldsValue({ whatsappRoleId: defaultRoleId(changed.tenantId) });
-    loadRoles(changed.tenantId);
+    const tenantId = Number(changed.tenantId);
+    form.setFields([{
+      name: 'whatsappRoleId',
+      touched: false,
+      value: edited && tenantId === edited.tenantId
+        ? edited.whatsappRoleId ?? undefined
+        : rolesByTenant[tenantId]?.find(role => role.isDefault)?.id,
+    }]);
   };
 
-  const handleCreateUser = async (values: any) => {
+  const handleSave = async (values: UserFormValues) => {
+    if (!editing || !formTenant || saving) return;
+    setSaving(true);
+    const profile = {
+      displayName: values.displayName || '',
+      phone: values.phone || '',
+      locale: values.locale,
+      permissions: values.permissions?.trim() || '',
+      profileImage: values.profileImage || '',
+    };
+    // null clears the role. Without the field the server picks the default role for a new or moved
+    // user and keeps the role of any other. That is right as long as the roles have not loaded.
+    const role = formRoles ? { whatsappRoleId: values.whatsappRoleId ?? null } : {};
+    const number = values.number?.trim() || '';
     try {
-      const payload = { ...values, tenantId: isSuperAdmin ? values.tenantId : tenantScopeId };
-      // JSON drops undefined: say that the role was cleared. Before the roles have loaded nobody
-      // could choose one, so the server picks the default.
-      if (payload.whatsappRoleId === undefined && rolesByTenant[payload.tenantId]) payload.whatsappRoleId = null;
-      await apiService.createUser(payload);
-      message.success('WhatsApp user created successfully');
-      setCreateModalVisible(false);
-      createForm.resetFields();
-      loadUsers();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to create WhatsApp user');
+      if (editing === 'new') {
+        await apiService.createUser({
+          ...profile,
+          ...role,
+          tenantId: formTenant,
+          externalId: number,
+          email: values.email || '',
+          password: values.password || '',
+          status: values.status,
+        });
+      } else {
+        await apiService.updateUser(String(editing.id), {
+          ...profile,
+          ...(number && number !== numberOf(editing) ? { externalId: number } : {}),
+          // The server refuses these changes for the workspace owner.
+          ...(isAccountOwner(editing) ? {} : {
+            ...role,
+            ...(isSuperAdmin ? { tenantId: formTenant } : {}),
+            ...(values.email ? { email: values.email } : {}),
+            ...(values.password ? { password: values.password } : {}),
+            status: values.status,
+          }),
+        });
+      }
+      message.success(t('common.saved'));
+      setEditing(null);
+      list.reload();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'SEAT_LIMIT_REACHED') message.error(t('users.seatLimit'));
+      else message.error(error instanceof Error ? error.message : t('common.saveFailed'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleUpdateUser = async (values: any) => {
-    if (!selectedUser) return;
-
-    const payload = { ...values };
-    if (!payload.password) delete payload.password;
-    // JSON drops undefined: say that the role was cleared. After a move the server picks the
-    // default role of the new tenant instead.
-    if (values.whatsappRoleId === undefined && (!isSuperAdmin || values.tenantId === selectedUser.tenantId)) {
-      payload.whatsappRoleId = null;
-    }
-    if (isAccountOwner(selectedUser)) delete payload.whatsappRoleId;
-    if (!isSuperAdmin) delete payload.tenantId;
-
+  const handleDelete = async (user: WhatsAppUser) => {
     try {
-      await apiService.updateUser(selectedUser.id.toString(), payload);
-      message.success('WhatsApp user updated successfully');
-      setEditModalVisible(false);
-      setSelectedUser(null);
-      editForm.resetFields();
-      loadUsers();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to update WhatsApp user');
+      await apiService.deleteUser(String(user.id));
+      message.success(t('common.deleted'));
+      list.reloadAfterDelete();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
   };
 
-  const handleDeleteUser = async (userId: number) => {
-    try {
-      await apiService.deleteUser(userId.toString());
-      message.success('WhatsApp user deleted successfully');
-      loadUsers();
-    } catch (error: any) {
-      message.error(error.message || 'Failed to delete WhatsApp user');
-    }
-  };
+  const statusOptions = useMemo(() => [
+    { value: 'active', label: t('common.active') },
+    { value: 'inactive', label: t('common.inactive') },
+    { value: 'pending', label: t('users.pending') },
+  ], [t]);
 
-  const openEditModal = (user: WhatsAppUser) => {
-    setSelectedUser(user);
-    loadRoles(user.tenantId);
-    editForm.resetFields();
-    editForm.setFieldsValue({
-      tenantId: user.tenantId,
-      externalId: user.externalId,
-      email: user.email,
-      displayName: user.displayName,
-      phone: user.phone,
-      whatsappRoleId: user.whatsappRoleId,
-      status: user.status,
-      locale: user.locale,
-      permissions: user.permissions,
-      profileImage: user.profileImage,
-    });
-    setEditModalVisible(true);
-  };
+  const renderStatus = (user: WhatsAppUser) => (
+    <StatusBadge
+      label={statusOptions.find(option => option.value === user.status)?.label || user.status}
+      tone={statusTones[user.status as keyof typeof statusTones] || 'default'}
+    />
+  );
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active':
-        return 'green';
-      case 'inactive':
-        return 'red';
-      case 'pending':
-        return 'orange';
-      default:
-        return 'default';
-    }
-  };
+  const renderName = (user: WhatsAppUser) => (
+    <div className="portal-record">
+      <Avatar size={36} src={user.profileImage || undefined} className="portal-record__avatar">
+        {nameOf(user).replace(/^[+#]/, '').slice(0, 1).toUpperCase()}
+      </Avatar>
+      <span className="portal-record__text">
+        <button type="button" className="portal-record__title" onClick={() => setViewing(user)}>{nameOf(user)}</button>
+        <span className="portal-record__meta">{user.email}</span>
+      </span>
+    </div>
+  );
 
+  const renderActions = (user: WhatsAppUser) => (
+    <RowActions
+      name={nameOf(user)}
+      actions={[
+        hasPermission('users:update') && { key: 'edit', label: t('common.edit'), onClick: () => openEditor(user) },
+        { key: 'view', label: t('common.details'), onClick: () => setViewing(user) },
+        hasPermission('users:delete') && !isAccountOwner(user) && {
+          key: 'delete',
+          label: t('common.delete'),
+          danger: true,
+          confirm: { title: t('common.deleteTitle', { name: nameOf(user) }), description: t('common.cannotUndo') },
+          onClick: () => handleDelete(user),
+        },
+      ]}
+    />
+  );
 
-  const getTenantName = (tenantId: number) => {
-    const tenant = tenants.find(t => t.id === tenantId);
-    if (tenant) return tenant.name;
-    if (tenantId === tenantScopeId && adminUser?.tenantName) return adminUser.tenantName;
-    return `Tenant ${tenantId}`;
-  };
+  const lastLogin = (user: WhatsAppUser) => (user.lastLoginAt ? format.dateTime(user.lastLoginAt) : t('common.never'));
 
-  const handleTenantChange = (tenantId?: number) => {
-    setSelectedTenant(tenantId);
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  const columns = [
-    {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 80,
-    },
-    ...(isSuperAdmin
-      ? [{
-        title: 'Tenant',
-        dataIndex: 'tenantId',
-        key: 'tenantId',
-        render: (tenantId: number) => getTenantName(tenantId),
-      }]
-      : []),
-    {
-      title: 'WhatsApp ID',
-      dataIndex: 'externalId',
-      key: 'externalId',
-    },
-    {
-      title: 'Email',
-      dataIndex: 'email',
-      key: 'email',
-    },
-    {
-      title: 'Display Name',
-      dataIndex: 'displayName',
-      key: 'displayName',
-    },
-    {
-      title: 'Phone',
-      dataIndex: 'phone',
-      key: 'phone',
-    },
-    {
-      title: 'WhatsApp Role',
-      dataIndex: 'whatsappRoleId',
-      key: 'whatsappRoleId',
-      render: (whatsappRoleId: number | undefined, record: WhatsAppUser) => {
-        const role = rolesFor(record.tenantId).find(r => r.id === whatsappRoleId);
-        if (!role) return <Tag color="default">No Role</Tag>;
-        return (
-          <Tag color={role.isDefault ? 'blue' : 'green'}>
-            {role.name} {role.isDefault && '(Default)'}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string) => (
-        <Tag color={getStatusColor(status)}>
-          {status?.toUpperCase()}
-        </Tag>
-      ),
-    },
-    {
-      title: 'Locale',
-      dataIndex: 'locale',
-      key: 'locale',
-    },
-    {
-      title: 'Last Login',
-      dataIndex: 'lastLoginAt',
-      key: 'lastLoginAt',
-      render: (date: string) => (
-        <div>
-          {date ? new Date(date).toLocaleString() : 'Never'}
-        </div>
-      ),
-    },
-    {
-      title: 'Created At',
-      dataIndex: 'createdAt',
-      key: 'createdAt',
-      render: (date: string) => (
-        <div>
-          {new Date(date).toLocaleString()}
-        </div>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      fixed: 'right' as const,
-      width: 110,
-      render: (record: WhatsAppUser) => (
-        <Space>
-          <Tooltip title="Edit WhatsApp User">
-            <Button
-              type="text"
-              icon={<EditOutlined />}
-              onClick={() => openEditModal(record)}
-            />
-          </Tooltip>
-          <Popconfirm
-            title="Are you sure you want to delete this WhatsApp user?"
-            onConfirm={() => handleDeleteUser(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Tooltip title="Delete WhatsApp User">
-              <Button
-                type="text"
-                icon={<DeleteOutlined />}
-                danger
-              />
-            </Tooltip>
-          </Popconfirm>
-        </Space>
-      ),
-    },
+  const columns: ColumnsType<WhatsAppUser> = [
+    { title: t('users.user'), key: 'name', render: (_, user) => renderName(user) },
+    { title: t('users.number'), key: 'number', render: (_, user) => numberOf(user) || t('users.noNumber') },
+    { title: t('users.role'), key: 'role', render: (_, user) => roleOf(user) },
+    ...(isSuperAdmin ? [{ title: t('common.workspace'), key: 'workspace', render: (_: unknown, user: WhatsAppUser) => workspaceOf(user) }] : []),
+    { title: t('admins.lastLogin'), key: 'lastLogin', render: (_, user) => lastLogin(user) },
+    { title: t('common.status'), key: 'status', render: (_, user) => renderStatus(user) },
+    { title: t('common.actions'), key: 'actions', fixed: 'right', width: 140, render: (_, user) => renderActions(user) },
   ];
+
+  const required = { required: true, message: t('common.required') };
 
   return (
     <div className="portal-responsive-page">
       <PageHeader
-        eyebrow="People & Access"
-        title="WhatsApp Users"
-        description="Manage WhatsApp user identities, roles, status, and tenant assignment."
-        actions={
-          <Space wrap>
+        title={t('nav.user-list')}
+        description={t('users.help')}
+        actions={hasPermission('users:create') && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor('new')}>{t('users.create')}</Button>
+        )}
+      />
+      <FilterToolbar
+        controls={(
+          <>
             <Input
+              className="portal-filter-toolbar__search"
+              prefix={<SearchOutlined />}
+              placeholder={t('users.search')}
+              aria-label={t('users.search')}
+              value={list.searchTerm}
+              onChange={event => list.setSearchTerm(event.target.value)}
+              onPressEnter={list.searchNow}
               allowClear
-              placeholder="Filter by phone"
-              style={{ width: 220 }}
-              value={phoneFilter}
-              onChange={event => setPhoneFilter(event.target.value)}
             />
             {canListTenants && (
-              <Select
-                placeholder="Filter by Tenant"
-                allowClear
-                style={{ width: 200 }}
-                value={selectedTenant}
-                onChange={handleTenantChange}
-              >
-                {tenants.map(tenant => (
-                  <Option key={tenant.id} value={tenant.id}>
-                    {tenant.name}
-                  </Option>
-                ))}
-              </Select>
+              <TenantSelect
+                value={list.tenantId}
+                onChange={(value, option) => { list.setTenantId(value); setFilterTenant(option || null); }}
+              />
             )}
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openCreateModal}
-            >
-              Create WhatsApp User
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={loadUsers} loading={loading}>
-              Refresh
-            </Button>
-          </Space>
-        }
+          </>
+        )}
+        actions={<RefreshButton onClick={list.reload} loading={list.loading} />}
       />
+      <DataTableFrame
+        rowKey="id"
+        columns={columns}
+        dataSource={list.rows}
+        loading={list.loading}
+        pagination={false}
+        mobileCard={(user: WhatsAppUser) => (
+          <>
+            <div className="portal-card-row">{renderName(user)}{renderStatus(user)}</div>
+            <div className="portal-card-row">
+              <span className="portal-record__meta">{isSuperAdmin ? `${roleOf(user)} · ${workspaceOf(user)}` : roleOf(user)}</span>
+              {renderActions(user)}
+            </div>
+          </>
+        )}
+      />
+      <ListPagination page={list.page} pageSize={list.pageSize} total={list.total} onChange={list.setPaging} />
 
-      <Card className="portal-card">
-        <Table
-          columns={columns}
-          dataSource={users}
-          rowKey="id"
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          sticky
-          pagination={{
-            current: pagination.page,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `Total ${total} WhatsApp users`,
-            onChange: (page, pageSize) => {
-              setPagination(prev => ({ ...prev, page, pageSize: pageSize || 20 }));
-            },
-          }}
-        />
-      </Card>
-
-      {/* Create WhatsApp User Modal */}
       <Modal
-        title="Create WhatsApp User"
-        open={createModalVisible}
+        title={t(isNew ? 'users.create' : 'users.edit')}
+        open={editing !== null}
+        onCancel={() => { if (!saving) setEditing(null); }}
+        onOk={() => form.submit()}
+        okText={t('common.save')}
+        cancelText={t('common.cancel')}
+        cancelButtonProps={{ disabled: saving }}
+        confirmLoading={saving}
+        width={640}
         forceRender
-        onCancel={() => {
-          setCreateModalVisible(false);
-          createForm.resetFields();
-        }}
-        onOk={() => createForm.submit()}
-        width={600}
       >
         <Form
-          form={createForm}
+          form={form}
           layout="vertical"
-          onFinish={handleCreateUser}
-          onValuesChange={handleFormTenantChange(createForm)}
+          onFinish={handleSave}
+          onValuesChange={handleValuesChange}
+          initialValues={{ status: 'active', locale: 'en' }}
         >
-          <Form.Item
-            name="tenantId"
-            label="Tenant"
-            hidden={!isSuperAdmin}
-            rules={[{ required: true, message: 'Please select tenant' }]}
-          >
-            <Select placeholder="Select tenant">
-              {tenants.map(tenant => (
-                <Option key={tenant.id} value={tenant.id}>
-                  {tenant.name}
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="externalId"
-            label="WhatsApp number"
-            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
-          >
-            <Input placeholder="With country code, for example +65 8000 1111" />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label="Email"
-            rules={[
-              { required: true, message: 'Please enter email' },
-              { type: 'email', message: 'Please enter a valid email' }
-            ]}
-          >
-            <Input placeholder="Enter email" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="Password"
-            rules={[
-              { required: true, message: 'Please enter password' },
-              { min: 6, message: 'Password must be at least 6 characters' }
-            ]}
-          >
-            <Input.Password placeholder="Enter password" />
-          </Form.Item>
-          <Form.Item
-            name="displayName"
-            label="Display Name"
-          >
-            <Input placeholder="Enter display name" />
-          </Form.Item>
-          <Form.Item
-            name="phone"
-            label="Phone"
-          >
-            <Input placeholder="Enter phone number" />
-          </Form.Item>
-          <Form.Item
-            name="whatsappRoleId"
-            label="WhatsApp Role"
-            tooltip="Assign a WhatsApp role to control permissions and actions"
-          >
-            <Select placeholder={createTenantId ? 'Select WhatsApp role' : 'Select a tenant first'} disabled={!createTenantId} allowClear>
-              {rolesFor(createTenantId).map(role => (
-                <Option key={role.id} value={role.id}>
-                  {role.name} {role.isDefault && '(Default)'}
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="status"
-            label="Status"
-            initialValue="active"
-          >
-            <Select>
-              <Option value="active">Active</Option>
-              <Option value="inactive">Inactive</Option>
-              <Option value="pending">Pending</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="locale"
-            label="Locale"
-            initialValue="en"
-          >
-            <Select>
-              <Option value="en">English</Option>
-              <Option value="zh">中文</Option>
-              <Option value="es">Español</Option>
-              <Option value="fr">Français</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="permissions"
-            label="Permissions"
-          >
-            <Input.TextArea placeholder="Enter permissions (JSON format)" />
-          </Form.Item>
-          <Form.Item
-            name="profileImage"
-            label="Profile Image URL"
-          >
-            <Input placeholder="Enter profile image URL" />
-          </Form.Item>
+          {editingOwner && <Form.Item><Alert type="info" showIcon message={t('users.owner.help')} /></Form.Item>}
+          {isSuperAdmin && (
+            <Form.Item name="tenantId" label={t('common.workspace')} rules={[required]} hidden={editingOwner}>
+              <TenantSelect
+                placeholder={t('common.chooseWorkspace')}
+                allowClear={false}
+                known={edited ? { value: String(edited.tenantId), label: workspaceOf(edited) } : filterTenant || undefined}
+              />
+            </Form.Item>
+          )}
+          <div className="portal-form-columns">
+            <Form.Item name="displayName" label={t('common.name')}>
+              <Input />
+            </Form.Item>
+            <Form.Item
+              name="number"
+              label={t('users.number')}
+              extra={t('users.number.help')}
+              rules={edited && !numberOf(edited) ? [] : [required]}
+            >
+              <Input placeholder="+65 8000 1111" />
+            </Form.Item>
+            <Form.Item
+              name="email"
+              label={t('common.email')}
+              hidden={editingOwner}
+              // Users who signed in with WhatsApp alone have no address.
+              rules={[{ required: isNew || Boolean(edited?.email), type: 'email', message: t('common.emailInvalid') }]}
+            >
+              <Input autoComplete="off" />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              label={t('auth.password')}
+              hidden={editingOwner}
+              extra={isNew ? undefined : t('admins.password.keep')}
+              rules={[{ required: isNew, min: 6, message: t('admins.password.min') }]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+            {canListRoles && (
+              <Form.Item name="whatsappRoleId" label={t('users.role')} extra={isNew ? undefined : t('users.role.help')} hidden={editingOwner}>
+                <Select
+                  allowClear
+                  disabled={!formRoles}
+                  placeholder={formTenant ? t('users.noRole') : t('common.chooseWorkspace')}
+                  options={(formRoles || []).map(role => ({
+                    value: role.id,
+                    label: role.isDefault ? t('users.role.default', { name: role.name }) : role.name,
+                  }))}
+                />
+              </Form.Item>
+            )}
+            <Form.Item name="status" label={t('common.status')} hidden={editingOwner}>
+              <Select options={statusOptions} />
+            </Form.Item>
+            <Form.Item name="phone" label={t('users.phone')}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="locale" label={t('common.language')}>
+              <Select options={localeOptions} />
+            </Form.Item>
+          </div>
+          <Collapse
+            ghost
+            size="small"
+            items={[{
+              key: 'more',
+              label: t('users.more'),
+              forceRender: true,
+              children: (
+                <>
+                  <Form.Item name="profileImage" label={t('users.image')}>
+                    <Input placeholder="https://" />
+                  </Form.Item>
+                  <Form.Item
+                    name="permissions"
+                    label={t('users.permissions')}
+                    extra={t('users.permissions.help')}
+                    rules={[{
+                      validator: async (_, value?: string) => {
+                        // An old value that nobody touched must not block the other fields.
+                        if (value?.trim() && value !== edited?.permissions && !isPermissionJson(value)) throw new Error(t('users.permissions.invalid', { example: '{"translate": true}' }));
+                      },
+                    }]}
+                  >
+                    <Input.TextArea rows={3} className="portal-code" />
+                  </Form.Item>
+                </>
+              ),
+            }]}
+          />
         </Form>
       </Modal>
 
-      {/* Edit WhatsApp User Modal */}
-      <Modal
-        title="Edit WhatsApp User"
-        open={editModalVisible}
-        forceRender
-        onCancel={() => {
-          setEditModalVisible(false);
-          setSelectedUser(null);
-          editForm.resetFields();
-        }}
-        onOk={() => editForm.submit()}
-        width={600}
-      >
-        <Form
-          form={editForm}
-          layout="vertical"
-          onFinish={handleUpdateUser}
-          onValuesChange={handleFormTenantChange(editForm)}
-        >
-          <Form.Item
-            name="tenantId"
-            label="Tenant"
-            hidden={!isSuperAdmin}
-            rules={[{ required: true, message: 'Please select tenant' }]}
-          >
-            <Select placeholder="Select tenant">
-              {tenants.map(tenant => (
-                <Option key={tenant.id} value={tenant.id}>
-                  {tenant.name}
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="externalId"
-            label="WhatsApp number"
-            rules={[{ required: true, message: 'Please enter the WhatsApp number' }]}
-          >
-            <Input placeholder="With country code, for example +65 8000 1111" />
-          </Form.Item>
-          <Form.Item
-            name="email"
-            label="Email"
-            rules={[
-              { required: true, message: 'Please enter email' },
-              { type: 'email', message: 'Please enter a valid email' }
+      <InspectorDrawer title={viewing ? nameOf(viewing) : ''} open={viewing !== null} onClose={() => setViewing(null)}>
+        {viewing && (
+          <Descriptions
+            column={1}
+            size="small"
+            className="portal-details"
+            items={[
+              { key: 'status', label: t('common.status'), children: renderStatus(viewing) },
+              {
+                key: 'online',
+                label: t('users.extension'),
+                children: t(viewing.whatsappExtensionOnline ? 'common.online' : 'common.offline'),
+              },
+              { key: 'number', label: t('users.number'), children: numberOf(viewing) || t('users.noNumber') },
+              { key: 'email', label: t('common.email'), children: viewing.email || '-' },
+              { key: 'phone', label: t('users.phone'), children: viewing.phone || '-' },
+              { key: 'role', label: t('users.role'), children: roleOf(viewing) },
+              { key: 'workspace', label: t('common.workspace'), children: workspaceOf(viewing) },
+              { key: 'locale', label: t('common.language'), children: localeName(viewing.locale) },
+              { key: 'login', label: t('admins.lastLogin'), children: lastLogin(viewing) },
+              { key: 'created', label: t('common.createdAt'), children: format.dateTime(viewing.createdAt) },
+              { key: 'id', label: 'ID', children: viewing.id },
+              { key: 'externalId', label: 'WhatsApp ID', children: <span className="portal-code">{viewing.externalId}</span> },
             ]}
-          >
-            <Input placeholder="Enter email" />
-          </Form.Item>
-          <Form.Item
-            name="password"
-            label="Password (leave empty to keep current)"
-            rules={[
-              { min: 6, message: 'Password must be at least 6 characters' }
-            ]}
-          >
-            <Input.Password placeholder="Enter new password (optional)" />
-          </Form.Item>
-          <Form.Item
-            name="displayName"
-            label="Display Name"
-          >
-            <Input placeholder="Enter display name" />
-          </Form.Item>
-          <Form.Item
-            name="phone"
-            label="Phone"
-          >
-            <Input placeholder="Enter phone number" />
-          </Form.Item>
-          <Form.Item
-            name="whatsappRoleId"
-            label="WhatsApp Role"
-            hidden={isAccountOwner(selectedUser)}
-            tooltip="Assign a WhatsApp role to control permissions and actions"
-          >
-            <Select placeholder="Select WhatsApp role" allowClear>
-              {rolesFor(editTenantId).map(role => (
-                <Option key={role.id} value={role.id}>
-                  {role.name} {role.isDefault && '(Default)'}
-                </Option>
-              ))}
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="status"
-            label="Status"
-          >
-            <Select>
-              <Option value="active">Active</Option>
-              <Option value="inactive">Inactive</Option>
-              <Option value="pending">Pending</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="locale"
-            label="Locale"
-          >
-            <Select>
-              <Option value="en">English</Option>
-              <Option value="zh">中文</Option>
-              <Option value="es">Español</Option>
-              <Option value="fr">Français</Option>
-            </Select>
-          </Form.Item>
-          <Form.Item
-            name="permissions"
-            label="Permissions"
-          >
-            <Input.TextArea placeholder="Enter permissions (JSON format)" />
-          </Form.Item>
-          <Form.Item
-            name="profileImage"
-            label="Profile Image URL"
-          >
-            <Input placeholder="Enter profile image URL" />
-          </Form.Item>
-        </Form>
-      </Modal>
+          />
+        )}
+      </InspectorDrawer>
     </div>
   );
 };
