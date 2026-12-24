@@ -1078,6 +1078,9 @@ class AppStartupManager {
       }
       chatListSyncManager.startInterval();
       callLogSyncManager.startInterval();
+      // Cloud Sync may have been off at startup, then nothing has read the shared content yet.
+      await this.syncPublicConfig();
+      if (this.isCurrentSession(generation)) this.startPublicConfigSync();
       return result;
     }
     debugLogger.warn('AppStartupManager: Cannot sync in offline mode');

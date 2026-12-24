@@ -147,4 +147,10 @@ export default {
     cloudSyncEnabledDesc: 'Os dados sincronizam com o servidor na nuvem',
     cloudSyncDisabledDesc: 'Usando apenas dados locais',
     syncToggleFailed: 'Falha ao alternar sincronização na nuvem',
+
+  // Notice for members of a Business workspace
+    sharedContentOffTitle: 'O conteúdo compartilhado pela sua equipe não pode chegar',
+    sharedContentOffBody: 'A sincronização na nuvem está desativada, por isso os fluxos, plugins, modelos e itens de conhecimento que sua equipe compartilha não chegam a este dispositivo. Ao ativá-la, seus próprios dados, como contatos e conversas, também são enviados ao espaço de trabalho. Os administradores podem ver as conversas sincronizadas.',
+    sharedContentTurnOn: 'Ativar a sincronização',
+    sharedContentTurningOn: 'Ativando e sincronizando…',
 };

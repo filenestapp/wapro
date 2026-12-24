@@ -151,4 +151,10 @@ export default {
     cloudSyncEnabledDesc: 'Data syncs with cloud server',
     cloudSyncDisabledDesc: 'Using local data only',
     syncToggleFailed: 'Failed to toggle cloud sync',
+
+  // Notice for members of a Business workspace
+    sharedContentOffTitle: 'Shared content from your team cannot arrive',
+    sharedContentOffBody: 'Cloud Sync is off, so flows, plugins, templates and knowledge entries that your team shares do not reach this device. Turning it on also uploads your own data, such as contacts and chats, to the workspace. Its admins can see synced chats.',
+    sharedContentTurnOn: 'Turn on Cloud Sync',
+    sharedContentTurningOn: 'Turning on and syncing…',
 };

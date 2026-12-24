@@ -314,6 +314,24 @@ describe('appStartupManager manual and automatic sync results', () => {
     await expect(appStartupManager.triggerSync(2)).resolves.toBe(false);
   });
 
+  it('reads the shared content and keeps reading it once a sync ran, but not for another session', async () => {
+    stubAllModuleSyncs('succeeded');
+    const publicConfig = vi.spyOn(manager, 'syncPublicConfig').mockResolvedValue(true);
+    const timer = vi.spyOn(manager, 'startPublicConfigSync').mockImplementation(() => {});
+
+    await expect(appStartupManager.triggerSync()).resolves.toBe(true);
+    expect(publicConfig).toHaveBeenCalledTimes(1);
+    expect(timer).toHaveBeenCalledTimes(1);
+
+    publicConfig.mockImplementationOnce(async () => { sessionGeneration += 1; return false; });
+    await appStartupManager.triggerSync();
+    expect(timer).toHaveBeenCalledTimes(1);
+
+    mocks.isCloudSyncEnabled.mockResolvedValue(false);
+    await expect(appStartupManager.triggerSync()).resolves.toBe(false);
+    expect(publicConfig).toHaveBeenCalledTimes(2);
+  });
+
   it('automatic online initialization finishes remaining modules after one fails', async () => {
     const spies = stubAllModuleSyncs('succeeded');
     spies.todos.mockRejectedValue(new Error('todos unavailable'));
