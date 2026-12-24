@@ -21,6 +21,7 @@ import (
 // ---- fakes ----
 
 type memIdentityRepo struct {
+	repositories.SeatInvitationRepository
 	mu              sync.Mutex
 	nextID          uint
 	codes           map[string]*models.EmailVerificationCode

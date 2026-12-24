@@ -73,7 +73,7 @@ func openDatabase(t *testing.T) *gorm.DB {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.Plan{},
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.Tenant{}, &models.User{}, &models.WhatsAppRole{}, &models.WhatsAppRolePermission{}, &models.Plan{},
 		&models.Subscription{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/i18n"
 	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
+	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
@@ -404,4 +405,45 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	}
 
 	response.Success(c, resp)
+}
+
+// InspectInvitation shows the holder of an invitation link the workspace and the address.
+func (h *AuthHandler) InspectInvitation(c *gin.Context) {
+	var req struct {
+		Token string `json:"token" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	info, err := h.auth.InspectSeatInvitation(c.Request.Context(), req.Token)
+	h.writeInvitation(c, info, err)
+}
+
+// AcceptInvitation creates the account of the invited person.
+func (h *AuthHandler) AcceptInvitation(c *gin.Context) {
+	var req services.AcceptSeatInvitationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	info, err := h.auth.AcceptSeatInvitation(c.Request.Context(), req)
+	h.writeInvitation(c, info, err)
+}
+
+func (h *AuthHandler) writeInvitation(c *gin.Context, info *services.SeatInvitationInfo, err error) {
+	switch {
+	case err == nil:
+		response.Success(c, info)
+	case writeAuthContractError(c, err):
+	case errors.Is(err, services.ErrWeakPassword):
+		response.BadRequestError(c, err.Error())
+	case errors.Is(err, repositories.ErrDestinationFull):
+		c.JSON(http.StatusPaymentRequired, gin.H{
+			"code":    "SEAT_LIMIT_REACHED",
+			"message": "All seats of this workspace are in use. Please contact your administrator.",
+		})
+	default:
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	}
 }

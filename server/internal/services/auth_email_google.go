@@ -448,6 +448,10 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusForbidden, "ATTACH_REQUIRES_ADMIN", "Ask your workspace admin to add the account email in the WAPro Admin Portal.", 0, true
 	case errors.Is(err, ErrAttachEmailInUse), errors.Is(err, repositories.ErrEmailInUse):
 		return http.StatusConflict, "EMAIL_IN_USE", "This email is already used by another WAPro account.", 0, true
+	case errors.Is(err, repositories.ErrInvitationInvalid):
+		return http.StatusBadRequest, "INVITATION_INVALID", "This invitation is no longer valid. Ask your administrator to send it again.", 0, true
+	case errors.Is(err, ErrConsentRequired):
+		return http.StatusBadRequest, "CONSENT_REQUIRED", "Confirm that administrators of the workspace can see your synced chats.", 0, true
 	case errors.Is(err, ErrInvalidEmail):
 		return http.StatusBadRequest, "INVALID_EMAIL", "Enter a valid email address.", 0, true
 	case errors.Is(err, ErrNoAccountEmail):

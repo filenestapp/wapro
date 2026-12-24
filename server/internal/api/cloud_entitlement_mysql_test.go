@@ -54,7 +54,7 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.Plan{}, &models.Subscription{}, &models.CloudKnowledgeEntry{}, &models.CloudCallLog{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.Plan{}, &models.Subscription{}, &models.CloudKnowledgeEntry{}, &models.CloudCallLog{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{}

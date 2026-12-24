@@ -238,20 +238,21 @@ func TestUserEditorScopedWrites(t *testing.T) {
 			method := http.MethodPut
 			if tc.body == "" {
 				method = http.MethodDelete
+				mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `seat_invitations` WHERE handover_user_id = ?")).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
 				mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `users`"+scopedUserWhere)).
 					WithArgs(7, 3).WillReturnResult(sqlmock.NewResult(0, 1))
 			} else {
-				columns := ""
+				columns, joined := "", ""
 				if tc.column != "display_name" {
 					columns = "`credential_version`=credential_version + 1,"
 				}
 				args := []driver.Value{tc.value, sqlmock.AnyArg(), 7, 3}
 				role := ""
 				if tc.column == "tenant_id" {
-					role = ",`whats_app_role_id`=?"
-					args = []driver.Value{tc.value, 21, sqlmock.AnyArg(), 7, 3}
+					role, joined = ",`whats_app_role_id`=?", "`joined_at`=?,"
+					args = []driver.Value{sqlmock.AnyArg(), tc.value, 21, sqlmock.AnyArg(), 7, 3}
 				}
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET "+columns+"`"+tc.column+"`=?"+role+",`updated_at`=?"+scopedUserWhere)).
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE `users` SET "+columns+joined+"`"+tc.column+"`=?"+role+",`updated_at`=?"+scopedUserWhere)).
 					WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			mock.ExpectCommit()
@@ -344,6 +345,7 @@ func TestUserEditorZeroRowsAffected(t *testing.T) {
 				body = `{"role":"admin"}`
 				mock.ExpectExec("UPDATE `users`").WillReturnResult(sqlmock.NewResult(0, 0))
 			} else {
+				mock.ExpectExec("DELETE FROM `seat_invitations`").WillReturnResult(sqlmock.NewResult(0, 0))
 				mock.ExpectExec("DELETE FROM `users`").WillReturnResult(sqlmock.NewResult(0, 0))
 			}
 			mock.ExpectRollback()

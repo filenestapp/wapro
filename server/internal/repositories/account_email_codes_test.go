@@ -11,7 +11,7 @@ func TestAccountDeliveryWindows(t *testing.T) {
 	var history []int64
 	attempt := func(offset time.Duration, retryAt time.Duration) {
 		t.Helper()
-		next, retry, err := reserveDelivery(history, start.Add(offset), time.Minute)
+		next, retry, err := reserveDelivery(history, start.Add(offset), mailboxRules(time.Minute))
 		if retryAt == 0 {
 			if err != nil {
 				t.Fatalf("at %v: %v", offset, err)
@@ -39,7 +39,7 @@ func TestAccountDeliveryWindows(t *testing.T) {
 	attempt(65*time.Minute, 24*time.Hour)
 	attempt(24*time.Hour-time.Millisecond, 24*time.Hour)
 	attempt(24*time.Hour, 0)
-	if _, _, err := reserveDelivery([]int64{2, 1}, start, time.Minute); err == nil {
+	if _, _, err := reserveDelivery([]int64{2, 1}, start, mailboxRules(time.Minute)); err == nil {
 		t.Fatal("unsorted history accepted")
 	}
 }

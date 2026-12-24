@@ -31,9 +31,15 @@ type AccountCodeIssue struct {
 	RecoveryDigest string
 }
 
-// The next allowable time must satisfy all three windows. Entries at the
+// deliveryRule allows count emails in duration, which is at most 24 hours.
+type deliveryRule struct {
+	count    int
+	duration time.Duration
+}
+
+// The next allowable time must satisfy all windows. Entries at the
 // exact boundary have expired. Keep only the latest 24 hours of charges.
-func reserveDelivery(history []int64, now time.Time, cooldown time.Duration) ([]int64, time.Time, error) {
+func reserveDelivery(history []int64, now time.Time, rules []deliveryRule) ([]int64, time.Time, error) {
 	var retry time.Time
 	active := make([]int64, 0, 10)
 	var last int64
@@ -46,10 +52,7 @@ func reserveDelivery(history []int64, now time.Time, cooldown time.Duration) ([]
 			active = append(active, stamp)
 		}
 	}
-	for _, rule := range []struct {
-		count    int
-		duration time.Duration
-	}{{1, cooldown}, {5, time.Hour}, {10, 24 * time.Hour}} {
+	for _, rule := range rules {
 		if len(active) >= rule.count {
 			until := time.UnixMilli(active[len(active)-rule.count]).Add(rule.duration)
 			if until.After(retry) {
@@ -66,6 +69,14 @@ func reserveDelivery(history []int64, now time.Time, cooldown time.Duration) ([]
 // The mailbox row is acquired before any identity rows. Charging it here
 // commits together with the code.
 func chargeMailbox(tx *gorm.DB, key string, now time.Time, cooldown time.Duration) (time.Time, error) {
+	return chargeDelivery(tx, key, now, mailboxRules(cooldown))
+}
+
+func mailboxRules(cooldown time.Duration) []deliveryRule {
+	return []deliveryRule{{1, cooldown}, {5, time.Hour}, {10, 24 * time.Hour}}
+}
+
+func chargeDelivery(tx *gorm.DB, key string, now time.Time, rules []deliveryRule) (time.Time, error) {
 	var row models.AccountEmailBudget
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("mailbox_key = ?", key).Take(&row).Error; err != nil {
 		return time.Time{}, err
@@ -77,7 +88,7 @@ func chargeMailbox(tx *gorm.DB, key string, now time.Time, cooldown time.Duratio
 	if history == nil {
 		return time.Time{}, errors.New("missing delivery history")
 	}
-	next, retry, err := reserveDelivery(history, now, cooldown)
+	next, retry, err := reserveDelivery(history, now, rules)
 	if err != nil {
 		return retry, err
 	}

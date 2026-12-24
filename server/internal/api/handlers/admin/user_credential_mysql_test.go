@@ -54,7 +54,7 @@ func TestAdminUserWriteGuardMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminUser{}, &models.AdminSession{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}, &models.WhatsAppRole{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminUser{}, &models.AdminSession{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}, &models.WhatsAppRole{}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(v any) {

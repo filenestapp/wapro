@@ -840,7 +840,7 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 			seat, err = repo.UpdateWhatsAppProfile(ctx, existing, patch)
 			return err
 		}
-		bound := repositories.TakesWhatsAppSeat(current)
+		bound := repositories.HasWhatsAppNumber(current)
 		if member && bound {
 			return ErrWhatsAppMismatch
 		}
@@ -850,7 +850,8 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 			return err
 		}
 
-		if limit, limited := policy.Limit(verified); limited {
+		// The first number of a member uses the seat that the member has already.
+		if limit, limited := policy.Limit(verified); limited && (bound || !repositories.TakesWhatsAppSeat(current)) {
 			used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, current.TenantID)
 			if err != nil {
 				return err

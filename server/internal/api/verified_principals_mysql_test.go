@@ -61,7 +61,7 @@ func TestVerifiedPrincipalsMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.EmailVerificationCode{}, &models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminSession{}, &models.AdminAPIKey{}, &models.AdminUser{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.EmailVerificationCode{}, &models.User{}, &models.Tenant{}, &models.AdminRole{}, &models.AdminSession{}, &models.AdminAPIKey{}, &models.AdminUser{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(v any) {

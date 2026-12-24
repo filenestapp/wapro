@@ -17,6 +17,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	adminUser := admin.NewAdminUsersHandler(deps.Database, deps.Translator, deps.WebSocketHandler)
 	if deps.AuthService != nil {
 		adminUser.SetSeatPolicy(deps.AuthService.SeatPolicy)
+		adminUser.SetSeatInvitations(deps.AuthService)
 	}
 	adminAnalytics := admin.NewAdminAnalyticsHandler(deps.AnalyticsService, deps.Translator)
 	adminTenant := admin.NewAdminTenantHandler(deps.Database, deps.Translator)
@@ -115,6 +116,10 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			seats := protected.Group("/seats")
 			{
 				seats.GET("", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:list"), adminUser.ListSeats)
+				seats.POST("/invitations", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.InviteToSeat)
+				seats.POST("/invitations/:id/resend", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.ResendSeatInvitation)
+				seats.DELETE("/invitations/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.WithdrawSeatInvitation)
+				seats.POST("/:id/handover", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.HandOverSeat)
 				seats.PATCH("/:id", middleware.AdminPermissionRequired(deps.AdminAuthService, "seats:manage"), adminUser.UpdateSeat)
 			}
 

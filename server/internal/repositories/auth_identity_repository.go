@@ -91,6 +91,7 @@ func RecoverableAdmin(a *models.AdminUser, email string) bool {
 // AuthIdentityRepository stores email verification codes, Google identity links and
 // credential changes. Every write that guards a security decision is conditional.
 type AuthIdentityRepository interface {
+	SeatInvitationRepository
 	FindRecovery(context.Context, string) (*models.AccountEmailRecovery, error)
 	IssueAccountCode(context.Context, AccountCodeIssue) (time.Time, error)
 	ChangeAccountEmail(context.Context, AccountEmailChange) error
@@ -926,7 +927,7 @@ func (r *authIdentityRepository) MoveUserToTenant(ctx context.Context, userID, f
 						return ErrDestinationFull
 					}
 				}
-				res := tx.Model(&current).Update("tenant_id", toTenantID)
+				res := tx.Model(&current).Updates(map[string]any{"tenant_id": toTenantID, "joined_at": time.Now()})
 				moved = res.RowsAffected == 1
 				return res.Error
 			}, r.gapLockTx())

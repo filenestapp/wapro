@@ -1,12 +1,15 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -20,7 +23,7 @@ import (
 
 func TestSeatsMySQL(t *testing.T) {
 	db := openScopeTestDB(t)
-	if err := db.AutoMigrate(&models.User{}, &models.Tenant{}, &models.WhatsAppRole{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.WhatsAppRole{}, &models.AccountEmailBudget{}, &models.EmailVerificationCode{}); err != nil {
 		t.Fatal(err)
 	}
 	insert := func(v any) {
@@ -54,6 +57,9 @@ func TestSeatsMySQL(t *testing.T) {
 	h := NewAdminUsersHandler(db, i18n.NewManager("en"))
 	h.authorizeWrite = func(*gorm.DB, repositories.AdminWriteCredential) error { return nil }
 	h.SetSeatPolicy(auth.SeatPolicy)
+	identities := repositories.NewAuthIdentityRepository(db)
+	auth.SetIdentityRepository(identities)
+	h.SetSeatInvitations(auth)
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
 		c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{TenantID: &home.ID})
@@ -101,6 +107,10 @@ func TestSeatsMySQL(t *testing.T) {
 		}
 	}
 
+	// The member without a number takes a seat too. Move that aside for the first checks.
+	if err := db.Model(waiting).Update("email", "").Error; err != nil {
+		t.Fatal(err)
+	}
 	all := fmt.Sprintf("%d %d %d %%s %d", owner.ID, first.ID, off.ID, waiting.ID)
 	list(3, fmt.Sprintf(all, fmt.Sprintf("%d!", second.ID)))
 	send("GET", "/seats", "", http.StatusOK, `"externalId":""`, nil)
@@ -125,4 +135,62 @@ func TestSeatsMySQL(t *testing.T) {
 	patch(owner, fmt.Sprintf(`{"whatsappRoleId":%d}`, role.ID), http.StatusConflict, "")
 	patch(owner, `{"displayName":"Boss"}`, http.StatusOK, `"isOwner":true`)
 	send("PATCH", fmt.Sprintf("/seats/%d", stranger.ID), `{"displayName":"x"}`, http.StatusNotFound, "", nil)
+
+	// Members without a number and open invitations use seats. A handover keeps the seat inactive.
+	if err := db.Model(waiting).Update("email", "waiting@example.test").Error; err != nil {
+		t.Fatal(err)
+	}
+	insert(&models.SeatInvitation{TenantID: home.ID, Email: "open@example.test", HandoverUserID: &off.ID, TokenDigest: strings.Repeat("a", 64), SentAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	insert(&models.SeatInvitation{TenantID: home.ID, Email: "late@example.test", TokenDigest: strings.Repeat("b", 64), SentAt: time.Now(), ExpiresAt: time.Now().Add(-time.Hour)})
+	insert(&models.SeatInvitation{TenantID: other.ID, Email: "other@example.test", TokenDigest: strings.Repeat("c", 64), SentAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	list(4, fmt.Sprintf("%d %d %d %d %d!", owner.ID, first.ID, off.ID, second.ID, waiting.ID))
+	send("GET", "/seats", "", http.StatusOK, `"email":"open@example.test"`, nil)
+	send("GET", "/seats", "", http.StatusOK, `"expired":true`, nil)
+	patch(off, `{"status":"active"}`, http.StatusConflict, "Withdraw it first")
+}
+
+type inviter = SeatInvitations
+
+type failingInvitations struct {
+	inviter
+	err error
+}
+
+func (f failingInvitations) InviteToSeat(context.Context, services.SeatInvite) (*models.SeatInvitation, error) {
+	return nil, f.err
+}
+
+func TestInvitationErrors(t *testing.T) {
+	home := uint(3)
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{services.ErrUpgradeRequired, 402, "UPGRADE_REQUIRED"},
+		{repositories.ErrDestinationFull, 402, "SEAT_LIMIT_REACHED"},
+		{repositories.ErrEmailInUse, 409, "EMAIL_IN_USE"},
+		{repositories.ErrInvitationExists, 409, "INVITATION_EXISTS"},
+		{repositories.ErrSeatOwner, 409, "owner"},
+		{repositories.ErrSeatTenantInactive, 409, "disabled"},
+		{repositories.ErrSeatNotFound, 404, ""},
+		{repositories.ErrSeatRoleNotFound, 400, "role"},
+		{services.ErrInvalidEmail, 400, "INVALID_EMAIL"},
+		{services.ErrEmailCodeUnavailable, 503, "EMAIL_CODE_UNAVAILABLE"},
+		{&services.ResendCooldownError{RetryAfter: 42 * time.Second}, 429, `"retryAfterSeconds":42`},
+		{errors.New("other"), 500, ""},
+	} {
+		h := NewAdminUsersHandler(nil, i18n.NewManager("en"))
+		h.SetSeatInvitations(failingInvitations{err: tc.err})
+		engine := gin.New()
+		engine.Use(func(c *gin.Context) {
+			c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{TenantID: &home})
+		})
+		engine.POST("/invitations", h.InviteToSeat)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest("POST", "/invitations", strings.NewReader(`{"email":"a@example.test"}`)))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+			t.Errorf("%v: got %d %s", tc.err, w.Code, w.Body)
+		}
+	}
 }

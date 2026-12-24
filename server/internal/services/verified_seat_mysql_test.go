@@ -59,7 +59,7 @@ func newSeatDatabaseWithDefault(t *testing.T, readCommitted bool) *gorm.DB {
 		}
 	})
 	db := connect(schema)
-	if err := db.AutoMigrate(&models.Tenant{}, &models.User{}, &models.WhatsAppRole{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.Tenant{}, &models.User{}, &models.WhatsAppRole{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

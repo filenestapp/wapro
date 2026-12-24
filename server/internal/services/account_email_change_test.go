@@ -651,7 +651,7 @@ func TestMailboxRecoveryStaleRequestsMySQL(t *testing.T) {
 
 func TestMailboxRecoveryOrigin(t *testing.T) {
 	codes := NewEmailCodeService(nil, nil, uuid.NewString())
-	for _, raw := range []string{"", "http://unsafe.example.test", "https://a.example.test@b.example.test", "https://portal.example.test/path", "https://portal.example.test?redirect=bad", "https://portal.example.test/#fragment"} {
+	for _, raw := range []string{"", "http://unsafe.example.test", "http://localhost.example.test", "https://a.example.test@b.example.test", "https://portal.example.test/path", "https://portal.example.test?redirect=bad", "https://portal.example.test/#fragment"} {
 		codes.SetRecoveryPortalOrigin(raw)
 		if codes.recoveryOrigin != "" {
 			t.Fatal("invalid recovery origin accepted")

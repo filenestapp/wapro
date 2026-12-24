@@ -85,6 +85,7 @@ func NewEmailCodeService(repo repositories.AuthIdentityRepository, mailer Mailer
 			models.EmailCodePurposeRegister:      make(chan struct{}, publicEmailLimit),
 			models.EmailCodePurposeResetPassword: make(chan struct{}, publicEmailLimit),
 			models.EmailCodePurposeVerifyEmail:   make(chan struct{}, accountEmailLimit),
+			invitationLane:                       make(chan struct{}, accountEmailLimit),
 		},
 		publicHold: emailSendTimeout,
 	}
@@ -125,15 +126,16 @@ func (s *EmailCodeService) Drain(ctx context.Context) bool {
 	}
 }
 
-// SetRecoveryPortalOrigin accepts only a configured HTTPS origin. Never
-// derive recovery links from an incoming Host or forwarded header.
+// SetRecoveryPortalOrigin accepts only a configured HTTPS origin, or http://localhost for local
+// use. Recovery and invitation links use it. Never derive them from an incoming Host or forwarded
+// header.
 func (s *EmailCodeService) SetRecoveryPortalOrigin(raw string) {
 	s.recoveryOrigin = ""
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost")) || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
 		return
 	}
-	s.recoveryOrigin = "https://" + u.Host
+	s.recoveryOrigin = u.Scheme + "://" + u.Host
 }
 
 // NormalizeEmail lower-cases and trims an email address.
