@@ -13,12 +13,14 @@ import (
 
 type AdminMediaTagHandler struct {
 	service    services.AdminMediaTagService
+	contacts   services.AdminContactService
 	translator *i18n.Manager
 }
 
-func NewAdminMediaTagHandler(service services.AdminMediaTagService, translator *i18n.Manager) *AdminMediaTagHandler {
+func NewAdminMediaTagHandler(service services.AdminMediaTagService, contacts services.AdminContactService, translator *i18n.Manager) *AdminMediaTagHandler {
 	return &AdminMediaTagHandler{
 		service:    service,
+		contacts:   contacts,
 		translator: translator,
 	}
 }
@@ -95,6 +97,20 @@ func (h *AdminMediaTagHandler) CreateMediaTag(c *gin.Context) {
 		return
 	}
 	payload.TenantID = strconv.FormatUint(uint64(scopedTenantID), 10)
+	userID, err := strconv.ParseUint(payload.UserID, 10, 32)
+	if err != nil {
+		response.BadRequestError(c, "Invalid userId")
+		return
+	}
+	found, err := userInTenant(c, h.contacts, uint(userID), &scopedTenantID)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	if !found {
+		response.NotFoundError(c, h.t(c, "error.user.notFound"))
+		return
+	}
 
 	tag, err := h.service.CreateMediaTag(c.Request.Context(), services.AdminMediaTagCreate{
 		Name:     payload.Name,
