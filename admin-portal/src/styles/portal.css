@@ -117,6 +117,28 @@
   padding: 20px;
 }
 
+.portal-form-note {
+  margin-bottom: 16px;
+}
+
+.portal-form-note:empty {
+  display: none;
+}
+
+.portal-section-gap {
+  margin-bottom: 16px;
+}
+
+.portal-full-width {
+  width: 100%;
+}
+
+.portal-tab-intro {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  color: var(--portal-muted);
+}
+
 .portal-form-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
