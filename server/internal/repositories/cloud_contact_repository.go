@@ -114,8 +114,18 @@ func (w *contactWriter) Update(contact *models.CloudContact) error {
 	if result.Error != nil {
 		return result.Error
 	}
-	if result.RowsAffected != 1 {
+	if result.RowsAffected > 1 {
 		return gorm.ErrRecordNotFound
+	}
+	if result.RowsAffected == 0 {
+		// MySQL also reports this for a contact that already has these values, also in the time of the change.
+		saved, err := w.Find(contact.ContactExternalID)
+		if err != nil {
+			return err
+		}
+		if saved.ID != contact.ID {
+			return gorm.ErrRecordNotFound
+		}
 	}
 	return w.repo.syncContactMappings(w.ctx, contact)
 }

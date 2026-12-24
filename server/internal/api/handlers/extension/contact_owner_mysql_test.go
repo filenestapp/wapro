@@ -400,3 +400,42 @@ func TestContactPortalEditsMySQL(t *testing.T) {
 		t.Fatalf("added by hand: %+v, %v", row, custom)
 	}
 }
+
+// MySQL reports no changed row when a contact already has the same content and time.
+func TestContactUnchangedUpdateMySQL(t *testing.T) {
+	db := contactTestDB(t)
+	if err := db.AutoMigrate(&models.CloudContact{}, &models.CloudContactMapping{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"CREATE TABLE users(id BIGINT PRIMARY KEY, tenant_id BIGINT)", "INSERT INTO users VALUES (1,1)"} {
+		if err := db.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	repo := repositories.NewCloudContactRepository(db.Session(&gorm.Session{NowFunc: func() time.Time { return now }}))
+	err := repo.WithOwner(t.Context(), 1, 1, func(writer repositories.ContactWriter) error {
+		contact := &models.CloudContact{TenantID: 1, UserID: 1, ContactExternalID: "a@c.us", CustomData: []byte(`{}`), ContactInfo: []byte(`{}`), DataUpdatedAt: now}
+		if err := writer.Create(contact); err != nil {
+			return err
+		}
+		for range 2 {
+			if err := writer.Update(contact); err != nil {
+				return fmt.Errorf("the same content again: %w", err)
+			}
+		}
+		missing := *contact
+		missing.ID++
+		if err := writer.Update(&missing); !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("another row with the same contact: %v", err)
+		}
+		missing.ContactExternalID = "b@c.us"
+		if err := writer.Update(&missing); !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("a missing contact: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
