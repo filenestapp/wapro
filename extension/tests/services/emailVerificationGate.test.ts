@@ -241,7 +241,10 @@ describe('email verification gate in the extension', () => {
     const updated = vi.fn();
     window.addEventListener('billing:subscription-updated', updated, { once: true });
     refuse();
-    expect(getCachedSubscriptionSnapshot()).toBeNull();
+    expect(localStorage.getItem(SUBSCRIPTION_STORAGE_KEY)).toBeNull();
+    // The restriction itself holds until the page closes.
+    expect(getCachedSubscriptionSnapshot()).toMatchObject(restricted);
+    expect(getCachedSubscriptionSnapshot()).not.toHaveProperty('entitlementToken');
     expect(updated.mock.lastCall?.[0].detail).toMatchObject(restricted);
   });
 

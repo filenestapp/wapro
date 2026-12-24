@@ -4,7 +4,8 @@ export type ExtensionPermissionSet = {
   operations: Record<string, boolean>;
 };
 
-// Fail-closed Free plan defaults (mirrors server/internal/services/billing_service.go)
+// Fail-closed defaults: the Free plan without its limited bulk sends (mirrors guestEntitlements in
+// server/internal/services/billing_service.go)
 export const defaultExtensionPages: Record<string, boolean> = {
   dashboard: true,
   contacts: true,

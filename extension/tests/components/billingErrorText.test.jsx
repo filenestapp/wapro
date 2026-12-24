@@ -95,6 +95,36 @@ describe('UpgradeModal checkout and billing portal errors', () => {
     fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
   };
 
+  it('names the bulk send limit of the Free plan above the plans', () => {
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', { noticeKey: 'freeBulkLimitRecipients', noticeParams: { limit: 20, count: 21 } });
+    expect(screen.getByText(translations.en.freeBulkLimitRecipients.replace('{limit}', '20').replace('{count}', '21'))).toBeInTheDocument();
+    expect(screen.getByText('Pro')).toBeInTheDocument();
+  });
+
+  it('keeps Escape from the window behind it only while it is open', () => {
+    const behind = vi.fn();
+    document.addEventListener('keydown', behind);
+    renderBillingUi();
+    dispatchEvent('billing:open-upgrade', {});
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(behind).not.toHaveBeenCalled();
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(behind).toHaveBeenCalledTimes(1);
+
+    // The browser closed it by itself.
+    dispatchEvent('billing:open-upgrade', {});
+    const dialog = screen.getByRole('dialog');
+    fireEvent(dialog, new Event('close'));
+    expect(dialog).toBeInTheDocument();
+    dialog.removeAttribute('open');
+    fireEvent(dialog, new Event('close'));
+    expect(dialog).not.toBeInTheDocument();
+    document.removeEventListener('keydown', behind);
+  });
+
   it('shows only localized checkout text and no global toast on a server error', async () => {
     vi.stubGlobal(
       'fetch',

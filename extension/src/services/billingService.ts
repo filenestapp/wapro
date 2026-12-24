@@ -119,25 +119,41 @@ function verificationScope(): string | undefined {
   }
 }
 
+// The last snapshot when the full storage refused it, for the account that received it. Without it
+// a paid workspace would have the Free limits until there is room again.
+let unsavedSnapshot: { snapshot: CachedSubscription; scope: string | undefined } | null = null;
+
 export function getCachedSubscriptionSnapshot(): CachedSubscription | null {
   try {
     const raw = localStorage.getItem(SUBSCRIPTION_STORAGE_KEY);
-    if (!raw) {
-      return null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as CachedSubscription) : null;
     }
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as CachedSubscription) : null;
   } catch {
     return null;
   }
+  return unsavedSnapshotApplies() ? unsavedSnapshot!.snapshot : null;
+}
+
+// Not for another saved account. The full storage may also have refused the session, or keep it only
+// later, so a missing one does not count. Signing out clears the snapshot.
+function unsavedSnapshotApplies(): boolean {
+  if (!unsavedSnapshot) return false;
+  const { snapshot, scope } = unsavedSnapshot;
+  const current = verificationScope();
+  if (!current || current === scope) return true;
+  return !scope && 'tenantId' in snapshot && current.startsWith(`${snapshot.tenantId}:`);
 }
 
 export function cacheSubscriptionSnapshot(snapshot: CachedSubscription | null): void {
+  unsavedSnapshot = null;
   try {
     if (snapshot) localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(snapshot));
     else localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY);
   } catch {
     // If quota prevents the downgrade, discard the old lease and still notify the UI.
+    if (snapshot) unsavedSnapshot = { snapshot, scope: verificationScope() };
     try { localStorage.removeItem(SUBSCRIPTION_STORAGE_KEY); } catch { /* Storage unavailable. */ }
   }
   if (typeof window !== 'undefined') {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCsvOperations } from '../../../src/pages/BulkMessage/hooks/useCsvOperations'
 import { createSendCampaignMessage } from '../../../src/services/sendCampaignMessage'
 import { captureBulkSession } from '../../../src/services/bulkDispatchSession'
-import { admitGuestDispatch } from '../../../src/services/guestBulkGate'
+import { admitBulkDispatch } from '../../../src/services/guestBulkGate'
 import { replacePlaceholders } from '../../../src/utils/functions'
 
 const fixture = vi.hoisted(() => ({
@@ -40,7 +40,7 @@ vi.mock('../../../src/services/messageIndexService', () => ({ default: { addEntr
 const id = '12025550101@c.us'
 const csv = 'phone,name,message\n12025550101,Ana,"First, with comma"\n12025550101,Ben,Second'
 const saved = () => ({ id, contactInfo: { id, name: 'Stored' }, customData: { placeholders: { message: 'stale' } } })
-const admit = (recipientCount: number) => admitGuestDispatch({ isAuthenticated: fixture.authenticated, recipientCount })
+const admit = (recipientCount: number) => admitBulkDispatch({ tier: fixture.authenticated ? null : 'guest', recipientCount })
 
 async function upload(text = csv, config: any = { messageContent: '{name}: {message}' }) {
   const alerts: any[] = []

@@ -26,7 +26,7 @@ describe('authService email codes and Google', () => {
     await expect(authService.resetPassword({ email: 'a@example.com', code: '123456', newPassword: 'longpassword' })).rejects.toThrow();
   });
 
-  it('Google sign-in stores the session and clears the guest bulk count', async () => {
+  it('Google sign-in stores the session and keeps the guest bulk count', async () => {
     vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
     localStorage.setItem(GUEST_BULK_STORAGE_KEY, JSON.stringify({ day: '2026-12-18', count: 3 }));
     const request = vi.spyOn(apiClient, 'request').mockResolvedValueOnce({
@@ -42,7 +42,7 @@ describe('authService email codes and Google', () => {
     } as any);
     await authService.googleSignIn({ idToken: 'id-token', emailCode: '123456', locale: 'en' });
     expect(request).toHaveBeenCalledWith('/auth/google', expect.objectContaining({ body: { idToken: 'id-token', emailCode: '123456', locale: 'en' } }));
-    expect(localStorage.getItem(GUEST_BULK_STORAGE_KEY)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(GUEST_BULK_STORAGE_KEY)!).count).toBe(3);
     expect(apiClient.getAuthToken()).toBe('jwt-1');
   });
 

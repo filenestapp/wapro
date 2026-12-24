@@ -14,7 +14,8 @@ import { captureBulkSession } from '../../services/bulkDispatchSession';
 import { getRecipientSafetyFlags } from './utils/recipientSafety';
 import { authService } from '../../services/authService';
 import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
-import { GUEST_LIMIT_REASON, admitGuestDispatch, allowGuestRecipients } from '../../services/guestBulkGate';
+import { GUEST_LIMIT_REASON, admitBulkDispatch, allowBulkRecipients } from '../../services/guestBulkGate';
+import { currentBulkTier, uploadsBulkMedia } from '../../services/bulkTier';
 import { GUEST_BULK_CAMPAIGN_PAUSED } from '../../services/guestBulkLimit';
 import SendCampaignMessage, { createSendCampaignMessage } from '../../services/sendCampaignMessage';
 import Prompt from '../../components/ui/Prompt';
@@ -705,8 +706,8 @@ const BulkMessage = () => {
   // Helper function to upload media files and return URLs (using public utility)
   const uploadMediaFiles = async (mediaArray) => {
     if (!mediaArray || mediaArray.length === 0) return [];
-    // Cloud media needs an account: a guest send uses the local copies (data URLs) as they are.
-    if (!authService.isAuthenticated()) return mediaArray;
+    // Without cloud media a send uses the local copies (data URLs) as they are.
+    if (!uploadsBulkMedia()) return mediaArray;
 
     // Filter only media that needs uploading (base64 data)
     const mediaToUpload = mediaArray
@@ -744,7 +745,7 @@ const BulkMessage = () => {
   };
 
   // Main sending function (refactored to use SendCampaignMessage service)
-  // guestChargedOn: the day this send was counted against the guest allowance (stored on the
+  // guestChargedOn: the day this send was counted against the daily allowance (stored on the
   // campaign so a same-day resume is not counted again).
   const sendMessagesMain = async (resumeMode = false, resumeCampaignId = null, admittedRecipients = null, guestChargedOn = undefined, session = captureBulkSession()) => {
     let campaignId;
@@ -1184,9 +1185,8 @@ const BulkMessage = () => {
       });
       return;
     }
-    // Without an account: at most 10 recipients per send and 3 sends per local day.
-    const isAuthenticated = authService.isAuthenticated();
-    if (!allowGuestRecipients({ isAuthenticated, recipientCount: selectedContacts.size })) {
+    // Guests and Free workspaces have a limit per send and per day (contract §4.1.2).
+    if (!allowBulkRecipients({ tier: currentBulkTier(), recipientCount: selectedContacts.size })) {
       return;
     }
     if (recipientSafetySummary.highRiskCount > 0 && !confirmedRecipientRisk) {
@@ -1211,7 +1211,7 @@ const BulkMessage = () => {
     // An immediate send is charged now; a scheduled one when it becomes due.
     let guestChargedOn;
     if (!isScheduled) {
-      const admission = admitGuestDispatch({ isAuthenticated: authService.isAuthenticated(), recipientCount: selectedContacts.size });
+      const admission = admitBulkDispatch({ tier: currentBulkTier(), recipientCount: selectedContacts.size });
       if (!admission.allowed) return;
       guestChargedOn = admission.chargedOn;
     }
@@ -1276,10 +1276,10 @@ const BulkMessage = () => {
       showToast({ type: 'warning', message: t('csvRecoveryBlocked') });
       return;
     }
-    // A guest may resume a campaign already charged as a guest send; any other campaign (paused
-    // while signed in, or from before the limit) is charged now.
-    const admission = admitGuestDispatch({
-      isAuthenticated: authService.isAuthenticated(),
+    // A campaign already charged today may be resumed; any other campaign (paused while there was
+    // no limit) is charged now.
+    const admission = admitBulkDispatch({
+      tier: currentBulkTier(),
       recipientCount: current.contactIds?.length || 0,
       chargedOn: current.guestChargedOn,
     });
@@ -1809,7 +1809,7 @@ const BulkMessage = () => {
             showToast({ type: 'error', message: t('noPermissionTitle') });
             return { allowed: false, charged: false, reason: 'permission' };
           }
-          return admitGuestDispatch({ isAuthenticated: authService.isAuthenticated(), recipientCount });
+          return admitBulkDispatch({ tier: currentBulkTier(), recipientCount });
         })}
         csvSending={csvSending}
         csvSendProgress={csvSendProgress}

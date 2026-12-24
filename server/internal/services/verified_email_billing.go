@@ -52,6 +52,10 @@ func (b *verifiedEmailBilling) restrict(ctx context.Context, tenantID uint, snap
 	}
 	restricted.withholdPlan()
 	restricted.SeatOverLimit = false // Every seat has the Free functions now.
+	// Unlike a seat over the limit, an unverified workspace has no bulk send access at all.
+	free := guestEntitlements()
+	restricted.Pages = free.Pages
+	restricted.Operations = free.Operations
 	restricted.EmailVerificationRequired = true
 	return &restricted, nil
 }

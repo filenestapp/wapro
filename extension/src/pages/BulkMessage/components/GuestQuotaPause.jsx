@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { authService } from '../../../services/authService';
-import { openSignInPrompt } from '../../../services/auth/signInPrompt';
-import {
-  GUEST_BULK_USAGE_CHANGED, GUEST_MAX_RECIPIENTS, GUEST_MAX_SENDS_PER_DAY, guestBulkLimit,
-} from '../../../services/guestBulkLimit';
+import { currentBulkTier } from '../../../services/bulkTier';
+import { bulkLimitFor, openBulkLimitPrompt } from '../../../services/guestBulkGate';
+import { FREE_MAX_RECIPIENTS, GUEST_BULK_USAGE_CHANGED } from '../../../services/guestBulkLimit';
 
 export default function GuestQuotaPause({ campaign, t }) {
   const [now, setNow] = useState(() => new Date());
@@ -19,35 +17,40 @@ export default function GuestQuotaPause({ campaign, t }) {
     };
     refresh();
     window.addEventListener('auth:session-changed', refresh);
+    window.addEventListener('billing:subscription-updated', refresh);
     window.addEventListener(GUEST_BULK_USAGE_CHANGED, refresh);
     window.addEventListener('focus', refresh);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('auth:session-changed', refresh);
+      window.removeEventListener('billing:subscription-updated', refresh);
       window.removeEventListener(GUEST_BULK_USAGE_CHANGED, refresh);
       window.removeEventListener('focus', refresh);
     };
   }, []);
 
   const count = campaign.contactIds?.length || 0;
-  const reason = authService.isAuthenticated()
-    ? undefined
-    : guestBulkLimit.check(count, now, campaign.guestChargedOn).reason;
-  const noticeKey = reason === 'recipients' ? 'guestBulkLimitRecipients' : 'guestBulkLimitDaily';
-  const params = { count, limit: reason === 'recipients' ? GUEST_MAX_RECIPIENTS : GUEST_MAX_SENDS_PER_DAY };
+  const tier = currentBulkTier();
+  const limit = bulkLimitFor(tier);
+  const reason = tier ? limit.check(count, now, campaign.guestChargedOn).reason : undefined;
+  const params = {
+    count,
+    limit: reason === 'recipients' ? limit.maxRecipients : limit.maxSendsPerDay,
+    freeLimit: FREE_MAX_RECIPIENTS,
+  };
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-yellow-800 dark:text-yellow-200">
       <span role="status">
-        {t(reason === 'recipients' ? 'guestBulkPausedRecipients'
-          : reason === 'daily-sends' ? 'guestBulkPausedDaily' : 'guestBulkPausedResume', params)}
+        {t(reason ? `${tier}BulkPaused${reason === 'recipients' ? 'Recipients' : 'Daily'}`
+          : 'guestBulkPausedResume', params)}
       </span>
       {reason && (
         <button
           type="button"
-          onClick={() => openSignInPrompt(noticeKey, params)}
+          onClick={() => openBulkLimitPrompt(tier, reason, count)}
           className="font-semibold underline hover:no-underline"
         >
-          {t('authSignInToContinue')}
+          {t(tier === 'guest' ? 'authSignInToContinue' : 'accessCompare')}
         </button>
       )}
     </div>

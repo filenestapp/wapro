@@ -49,6 +49,8 @@ var trialMatrixTabs = []struct{ tab, page string }{
 
 var (
 	trialFreeTabs = []string{"contacts", "dashboard", "message-templates", "settings"}
+	// Contract §4.1.2: a signed-in Free workspace also gets the limited bulk sends.
+	trialSignedInFreeTabs = []string{"bulk-message", "contacts", "dashboard", "message-templates", "settings"}
 	// Business integrations: never granted to Pro in either policy.
 	trialIntegrationPages = []string{"credentials", "plugins"}
 	trialIntegrationOps   = []string{"credentials:update", "plugins:create", "plugins:delete", "plugins:update"}
@@ -215,11 +217,19 @@ func TestTrialPermissionMatrixByPlanState(t *testing.T) {
 		if s.EffectivePlanCode != PlanCodeFree {
 			t.Errorf("%s: effective plan %q, want free", name, s.EffectivePlanCode)
 		}
-		if got := allowedTabs(s.Pages); !reflect.DeepEqual(got, trialFreeTabs) {
-			t.Errorf("%s: tabs %v, want Free 4/17 %v", name, got, trialFreeTabs)
+		wantTabs, wantOps := trialFreeTabs, trialFreeOps
+		if id != 0 {
+			wantTabs = trialSignedInFreeTabs
+			wantOps = append([]string{"bulk-message:create", "bulk-message:send"}, trialFreeOps...)
 		}
-		if got := allowedKeys(s.Operations); !reflect.DeepEqual(got, trialFreeOps) {
-			t.Errorf("%s: operations %v, want %v", name, got, trialFreeOps)
+		if got := allowedTabs(s.Pages); !reflect.DeepEqual(got, wantTabs) {
+			t.Errorf("%s: tabs %v, want Free %v", name, got, wantTabs)
+		}
+		if got := allowedKeys(s.Operations); !reflect.DeepEqual(got, wantOps) {
+			t.Errorf("%s: operations %v, want %v", name, got, wantOps)
+		}
+		if s.Features["bulk_campaigns"] {
+			t.Errorf("%s: Free must not have unlimited bulk campaigns", name)
 		}
 		if id != 0 && s.EntitlementToken == "" {
 			t.Errorf("%s: Free tenant should still get a Free lease", name)
@@ -660,7 +670,7 @@ func TestTrialPermissionsSessionSequence(t *testing.T) {
 	}
 
 	// Before any subscription row exists: Free.
-	if got := allowedTabs(read("no subscription").Pages); !reflect.DeepEqual(got, trialFreeTabs) {
+	if got := allowedTabs(read("no subscription").Pages); !reflect.DeepEqual(got, trialSignedInFreeTabs) {
 		t.Fatalf("no subscription: tabs %v", got)
 	}
 	// Workspace creation starts the trial.
@@ -691,7 +701,7 @@ func TestTrialPermissionsSessionSequence(t *testing.T) {
 
 	// Expiry: next refresh is Free without a new sign-in.
 	f.setNow(sub.TrialEndsAt.Add(time.Minute))
-	if got := allowedTabs(read("expired").Pages); !reflect.DeepEqual(got, trialFreeTabs) {
+	if got := allowedTabs(read("expired").Pages); !reflect.DeepEqual(got, trialSignedInFreeTabs) {
 		t.Errorf("expired trial: tabs %v, want Free", got)
 	}
 	// Payment: subscription becomes active Pro; previously locked session unlocks on refresh.

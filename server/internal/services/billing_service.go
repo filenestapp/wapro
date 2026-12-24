@@ -274,7 +274,7 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 	periodKey := now.Format("2006-01")
 
 	if tenantID == 0 {
-		ent := entitlementsForPlanCode(PlanCodeFree)
+		ent := guestEntitlements()
 		return &SubscriptionSnapshot{
 			TenantID:           0,
 			PlanCode:           PlanCodeFree,
@@ -1008,9 +1008,19 @@ func parseTenantIDFromMetadata(metadata map[string]string, fallback string) uint
 	return uint(id)
 }
 
-// FreeGuestPermissionSet returns the fail-closed Free permission set for unauthenticated/free clients.
-func FreeGuestPermissionSet() ExtensionPermissionSet {
+// guestEntitlements is Free without the bulk send access of a signed-in Free workspace. It is for
+// guests, whose own allowance the clients add, and for workspaces with an unverified email.
+func guestEntitlements() PlanEntitlements {
 	ent := entitlementsForPlanCode(PlanCodeFree)
+	ent.Pages["bulk-message"] = false
+	ent.Operations["bulk-message:send"] = false
+	ent.Operations["bulk-message:create"] = false
+	return ent
+}
+
+// FreeGuestPermissionSet returns the fail-closed permission set for unauthenticated clients.
+func FreeGuestPermissionSet() ExtensionPermissionSet {
+	ent := guestEntitlements()
 	return ExtensionPermissionSet{
 		Pages:      ent.Pages,
 		Operations: ent.Operations,
@@ -1162,6 +1172,7 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 			Features: map[string]bool{
 				"cloud_sync":       false,
 				"cloud_media":      false,
+				// Free may send within the limits of contract §4.1.2, which clients enforce.
 				"bulk_campaigns":   false,
 				"ai":               true,
 				"plugins_webhooks": false,
@@ -1170,7 +1181,7 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 			Pages: map[string]bool{
 				"dashboard":          true,
 				"contacts":           true,
-				"bulk-message":       false,
+				"bulk-message":       true,
 				"message-templates":  true,
 				"message-forwarding": false,
 				"media-library":      false,
@@ -1190,8 +1201,8 @@ func entitlementsForPlanCode(code string) PlanEntitlements {
 				"contacts:create":           true,
 				"contacts:update":           true,
 				"contacts:delete":           true,
-				"bulk-message:send":         false,
-				"bulk-message:create":       false,
+				"bulk-message:send":         true,
+				"bulk-message:create":       true,
 				"message-templates:create":  true,
 				"message-templates:update":  true,
 				"message-templates:delete":  true,

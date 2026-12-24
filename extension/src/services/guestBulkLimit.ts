@@ -1,10 +1,14 @@
-// Option A (contract §4.1.2): without a signed-in account, BulkMessage allows at most
-// GUEST_MAX_RECIPIENTS recipients per send and GUEST_MAX_SENDS_PER_DAY sends per local calendar
-// day. Enforced on the client; the count is kept in localStorage and cleared on sign-in.
+// Contract §4.1.2: BulkMessage is limited per send and per local calendar day without an account,
+// and a little less strictly for a signed-in workspace without `bulk_campaigns`. Enforced on the
+// client. The two counts are kept apart in localStorage. Signing in or out clears neither, else
+// doing so again and again would lift the limit.
 
 export const GUEST_MAX_RECIPIENTS = 10;
 export const GUEST_MAX_SENDS_PER_DAY = 3;
 export const GUEST_BULK_STORAGE_KEY = 'wapro-guest-bulk-sends';
+export const FREE_MAX_RECIPIENTS = 20;
+export const FREE_MAX_SENDS_PER_DAY = 3;
+export const FREE_BULK_STORAGE_KEY = 'wapro-free-bulk-sends';
 export const GUEST_BULK_USAGE_CHANGED = 'bulk:guest-usage-changed';
 export const GUEST_BULK_CAMPAIGN_PAUSED = 'bulk:guest-campaign-paused';
 
@@ -36,9 +40,9 @@ export const localDayKey = (now: Date = new Date()): string => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
 
-const readUsage = (now: Date): number => {
+const readUsage = (storageKey: string, now: Date): number => {
   try {
-    const raw = localStorage.getItem(GUEST_BULK_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return 0;
     const parsed = JSON.parse(raw) as Partial<StoredUsage>;
     if (parsed?.day !== localDayKey(now)) return 0;
@@ -49,11 +53,14 @@ const readUsage = (now: Date): number => {
   }
 };
 
-export const guestBulkLimit = {
+const createBulkLimit = (maxRecipients: number, maxSendsPerDay: number, storageKey: string) => ({
+  maxRecipients,
+  maxSendsPerDay,
+
   check(recipientCount: number, now: Date = new Date(), chargedOn?: string): GuestBulkCheck {
-    const sendsToday = readUsage(now);
-    const sendsRemaining = Math.max(0, GUEST_MAX_SENDS_PER_DAY - sendsToday);
-    if (recipientCount > GUEST_MAX_RECIPIENTS) {
+    const sendsToday = readUsage(storageKey, now);
+    const sendsRemaining = Math.max(0, maxSendsPerDay - sendsToday);
+    if (recipientCount > maxRecipients) {
       return { allowed: false, reason: 'recipients', sendsToday, sendsRemaining };
     }
     if (sendsRemaining <= 0 && chargedOn !== localDayKey(now)) {
@@ -65,22 +72,17 @@ export const guestBulkLimit = {
   // Counts one send for today. Returns false when the count could not be saved: the caller then
   // refuses the send (fail closed), since an unsaved count would not limit anything.
   record(now: Date = new Date()): boolean {
-    const usage: StoredUsage = { day: localDayKey(now), count: readUsage(now) + 1 };
+    const usage: StoredUsage = { day: localDayKey(now), count: readUsage(storageKey, now) + 1 };
     try {
-      localStorage.setItem(GUEST_BULK_STORAGE_KEY, JSON.stringify(usage));
-      if (readUsage(now) !== usage.count) return false;
+      localStorage.setItem(storageKey, JSON.stringify(usage));
+      if (readUsage(storageKey, now) !== usage.count) return false;
     } catch {
       return false;
     }
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(GUEST_BULK_USAGE_CHANGED));
     return true;
   },
+});
 
-  reset(): void {
-    try {
-      localStorage.removeItem(GUEST_BULK_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-  },
-};
+export const guestBulkLimit = createBulkLimit(GUEST_MAX_RECIPIENTS, GUEST_MAX_SENDS_PER_DAY, GUEST_BULK_STORAGE_KEY);
+export const freeBulkLimit = createBulkLimit(FREE_MAX_RECIPIENTS, FREE_MAX_SENDS_PER_DAY, FREE_BULK_STORAGE_KEY);

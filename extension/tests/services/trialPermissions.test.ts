@@ -57,6 +57,13 @@ const allowedOps = (ops: Flags) => Object.keys(ops).filter((k) => ops[k]).sort()
 const minus = (all: string[], ...drop: string[][]) => all.filter((k) => !drop.flat().includes(k)).sort();
 
 const FREE_TABS = ['contacts', 'dashboard', 'message-templates', 'settings'];
+// A signed-in Free workspace also gets the limited bulk sends (contract §4.1.2). The client's own
+// defaults, for guests and unconfirmed sessions, do not.
+const SIGNED_IN_FREE_TABS = [...FREE_TABS, 'bulk-message'].sort();
+const LOCKED_FREE = {
+  pages: { ...PLANS.free.pages, 'bulk-message': false },
+  operations: { ...PLANS.free.operations, 'bulk-message:send': false, 'bulk-message:create': false },
+};
 const INTEGRATION_TABS = ['credentials', 'plugins'];
 const INTEGRATION_OPS = ['credentials:update', 'plugins:create', 'plugins:delete', 'plugins:update'];
 const AUTOMATION_TABS = ['message-forwarding', 'workflow'];
@@ -159,15 +166,15 @@ describe('#120 panel tab matrix against the server plan policy', () => {
     expect(Object.keys(defaultExtensionOperations)).toHaveLength(36);
   });
 
-  it('keeps fail-closed client defaults equal to the server Free plan', () => {
-    expect(defaultExtensionPages).toEqual(PLANS.free.pages);
-    expect(defaultExtensionOperations).toEqual(PLANS.free.operations);
+  it('keeps fail-closed client defaults equal to the server Free plan without bulk sends', () => {
+    expect(defaultExtensionPages).toEqual(LOCKED_FREE.pages);
+    expect(defaultExtensionOperations).toEqual(LOCKED_FREE.operations);
     expect(allowedTabs(normalizeExtensionPermissions().pages)).toEqual(FREE_TABS);
   });
 
-  it('maps Free 4/17, Business 17/17 and Pro to the exact policy matrix', () => {
+  it('maps Free 5/17, Business 17/17 and Pro to the exact policy matrix', () => {
     const { policy, tabs, ops } = proPolicy();
-    expect(allowedTabs(PLANS.free.pages)).toEqual(FREE_TABS);
+    expect(allowedTabs(PLANS.free.pages)).toEqual(SIGNED_IN_FREE_TABS);
     expect(allowedTabs(PLANS.business.pages)).toEqual([...TABS].sort());
     expect(allowedOps(PLANS.business.operations)).toHaveLength(36);
     expect(allowedTabs(PLANS.pro.pages)).toEqual(tabs);
@@ -239,11 +246,11 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     const seen = captureUpdates();
 
     const before = await authService.getPermissions();
-    expect(allowedTabs(before.pages)).toEqual(FREE_TABS);
+    expect(allowedTabs(before.pages)).toEqual(SIGNED_IN_FREE_TABS);
     reply = PLANS.pro;
     const after = await authService.getPermissions();
     expect(allowedTabs(after.pages)).toEqual(proPolicy().tabs);
-    expect(seen.map((p) => allowedTabs(p.pages).length)).toEqual([4, proPolicy().tabs.length]);
+    expect(seen.map((p) => allowedTabs(p.pages).length)).toEqual([5, proPolicy().tabs.length]);
   });
 
   it('keeps role denials from /auth/permissions in authService state', async () => {
@@ -280,7 +287,7 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
   it('does not publish paid permissions for a token without a session', async () => {
     apiClient.setAuthToken('synthetic-access-token');
     mockApi({ '/auth/permissions': () => PLANS.business });
-    expect(await authService.getPermissions()).toEqual(PLANS.free);
+    expect(await authService.getPermissions()).toEqual(LOCKED_FREE);
   });
 
   it('never grants a plan-only lease without matching cached role permissions', async () => {
@@ -309,7 +316,7 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     const snap = await billingService.getSubscription();
     expect(snap?.planCode).toBe('pro');
     expect(snap?.effectivePlanCode).toBe('free');
-    expect(allowedTabs(normalizeExtensionPermissions(snap!).pages)).toEqual(FREE_TABS);
+    expect(allowedTabs(normalizeExtensionPermissions(snap!).pages)).toEqual(SIGNED_IN_FREE_TABS);
   });
 
   it('drops paid access and the lease at once when verification becomes required', async () => {
@@ -491,7 +498,8 @@ describe('role-bound session recovery', () => {
     cacheSubscriptionSnapshot(snapshotFor('free'));
     const seen = captureUpdates();
     await authService.getPermissions();
-    expect(seen.at(-1)).toEqual(PLANS.free);
+    // The plan allows limited bulk sends, the role still does not.
+    expect(allowedTabs(seen.at(-1)!.pages)).toEqual(FREE_TABS);
     cacheSubscriptionSnapshot(snapshotFor('business'));
     expect(seen.at(-1)).toEqual(role);
     expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).permissions).toEqual(role);
