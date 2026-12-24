@@ -35,6 +35,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   todoSyncManager.cancelRetry()
+  // EMAIL_VERIFICATION_REQUIRED reads the plan again from a timer. It must run while the answers are still replaced.
+  await new Promise(resolve => setTimeout(resolve, 0))
   vi.restoreAllMocks()
   await Promise.all([db.settings.clear(), db.timeBasedReplies.clear()])
 })
