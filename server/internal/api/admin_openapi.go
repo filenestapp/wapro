@@ -1273,6 +1273,11 @@ func operationSuccessResponse(method, path string) gin.H {
 			"type":  "array",
 			"items": schemaRef("Contact"),
 		}, listExampleForPath(path))
+	case "GET /admin/seats/invitations":
+		return successDataResponse("The invitations of the workspace that were not accepted yet.", gin.H{
+			"type":  "array",
+			"items": schemaRef("SeatInvitation"),
+		}, []gin.H{exampleForSchema("SeatInvitation")})
 	case "GET /admin/integrations/actions":
 		return successDataResponse("Team actions of the workspace.", gin.H{
 			"type": "array",
@@ -2417,6 +2422,7 @@ func routeSummaries() map[string]string {
 		"GET /admin/seats":                                  "List the seats of a workspace",
 		"PATCH /admin/seats/:id":                            "Change a seat",
 		"POST /admin/seats/:id/handover":                    "Hand a seat over to another person",
+		"GET /admin/seats/invitations":                      "List the invitations of a workspace",
 		"POST /admin/seats/invitations":                     "Invite a member",
 		"POST /admin/seats/invitations/:id/resend":          "Send an invitation again",
 		"DELETE /admin/seats/invitations/:id":               "Withdraw an invitation",
@@ -2477,6 +2483,7 @@ func adminRoutePermission(method, path string) string {
 		"GET /admin/seats":                                  "seats:list",
 		"PATCH /admin/seats/:id":                            "seats:manage",
 		"POST /admin/seats/:id/handover":                    "seats:manage",
+		"GET /admin/seats/invitations":                      "seats:list",
 		"POST /admin/seats/invitations":                     "seats:manage",
 		"POST /admin/seats/invitations/:id/resend":          "seats:manage",
 		"DELETE /admin/seats/invitations/:id":               "seats:manage",

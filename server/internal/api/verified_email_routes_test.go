@@ -86,7 +86,7 @@ func TestVerifiedEmailExemptionsMatchRegisteredRoutes(t *testing.T) {
 }
 
 // Without team_portal a workspace keeps its account and billing, its WhatsApp users, and the
-// removal of administrators, sessions and API keys. Nothing else.
+// removal of administrators, sessions, API keys and seat invitations. Nothing else.
 func TestTeamPortalExemptionsMatchRegisteredRoutes(t *testing.T) {
 	router := gin.New()
 	SetupAdminRoutes(router, Dependencies{})
@@ -96,6 +96,7 @@ func TestTeamPortalExemptionsMatchRegisteredRoutes(t *testing.T) {
 		"GET /admin/admin-users": true, "GET /admin/admin-users/:id": true, "DELETE /admin/admin-users/:id": true,
 		"GET /admin/sessions": true, "GET /admin/sessions/:id": true, "DELETE /admin/sessions/:id": true,
 		"GET /admin/api-keys": true, "GET /admin/api-keys/:id": true, "DELETE /admin/api-keys/:id": true,
+		"GET /admin/seats/invitations": true, "DELETE /admin/seats/invitations/:id": true,
 	}
 	found, billing := 0, 0
 	for _, r := range router.Routes() {

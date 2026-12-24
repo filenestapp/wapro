@@ -10,6 +10,12 @@ const everyPlan = new Set([
 
 export const planAllows = (permission: string, teamPortal: boolean) => teamPortal || everyPlan.has(permission);
 
+/**
+ * With the whole portal the seats page has the invitations. Without it, open ones are shown with the
+ * WhatsApp users, where they can only be withdrawn. An unknown plan (null) shows nothing yet.
+ */
+export const showsOpenInvitations = (teamPortal: boolean | null, roleLists: boolean) => teamPortal === false && roleLists;
+
 export interface KnownPlan {
   userId: number;
   // null: the plan could not be read.

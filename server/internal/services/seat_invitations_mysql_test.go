@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -324,6 +325,30 @@ func TestSeatHandoverMySQL(t *testing.T) {
 	f.want("expired handover", f.accept(token), repositories.ErrInvitationInvalid)
 	_, err = f.ResendSeatInvitation(ctx, f.workspace.ID, invitation.ID, "en", allowSeats)
 	f.want("resend a removed handover", err, repositories.ErrInvitationNotFound)
+}
+
+// Withdrawing a handover leaves the same seat behind on every plan, and it can be activated again.
+func TestWithdrawHandoverOnEveryPlanMySQL(t *testing.T) {
+	for _, plan := range []string{PlanCodeBusiness, PlanCodePro, PlanCodeFree} {
+		t.Run(plan, func(t *testing.T) {
+			f := newInviteFixture(t, 3)
+			ctx := context.Background()
+			seat := &models.User{TenantID: f.workspace.ID, ExternalID: "6580001111@c.us", Email: "ali@example.test", EmailVerified: true,
+				Password: "old", Role: "user", Status: "active", DisplayName: "Ali", Phone: "6580001111", WhatsAppRoleID: &f.other.ID}
+			f.create(seat)
+			invitation, err := f.invite("mei@example.test", seat)
+			f.want("handover", err, nil)
+			token, waiting := f.token(), f.reload(seat.ID)
+
+			f.plan.code = plan
+			f.want("withdraw", f.WithdrawSeatInvitation(ctx, f.workspace.ID, invitation.ID, allowSeats), nil)
+			if got := f.reload(seat.ID); got.Status != "inactive" || !reflect.DeepEqual(got, waiting) {
+				t.Fatalf("withdrawing changed the seat from %+v to %+v", waiting, got)
+			}
+			f.want("withdrawn link", f.accept(token), repositories.ErrInvitationInvalid)
+			f.want("activate again", repositories.ReleaseHandover(f.db, seat.ID), nil)
+		})
+	}
 }
 
 func TestSeatOrderFollowsTheJoinTimeMySQL(t *testing.T) {

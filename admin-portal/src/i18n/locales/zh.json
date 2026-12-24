@@ -383,6 +383,8 @@
   "seats.withdraw.help": "邮件里的链接会失效。",
   "seats.withdraw.handover": "邮件里的链接会失效。座席保持停用，直到你重新启用。",
   "seats.withdrawn": "邀请已撤销",
+  "seats.open": "待接受的邀请",
+  "seats.open.loadFailed": "无法加载待接受的邀请。",
   "seats.empty": "还没有员工",
   "seats.loadFailed": "无法读取座席。",
   "seats.rolesFailed": "无法读取角色，所以只显示角色编号。",

@@ -88,13 +88,11 @@ func (h *AdminUsersHandler) ListSeats(c *gin.Context) {
 		}
 		list.Seats = append(list.Seats, seat)
 	}
-	list.Invitations = make([]seatInvitationResponse, 0, len(invitations))
-	for i := range invitations {
-		invitation := newSeatInvitationResponse(&invitations[i])
+	list.Invitations = newSeatInvitationResponses(invitations)
+	for _, invitation := range list.Invitations {
 		if !invitation.Expired {
 			list.SeatsUsed++
 		}
-		list.Invitations = append(list.Invitations, invitation)
 	}
 	response.Success(c, list)
 }

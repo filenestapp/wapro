@@ -550,6 +550,7 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 
 - Every plan can view, change and delete its existing WhatsApp users: `GET /admin/users`, and `GET`, `PUT` and `DELETE /admin/users/:id`. The change covers all data of the user, including the number, email and password, and deactivating and activating again, within the seat limit (item 8). Creating a user needs `team_portal`.
 - Every plan can view and delete administrators, sessions and API keys: `GET` of `/admin/admin-users`, `/admin/sessions` and `/admin/api-keys`, and `GET` and `DELETE` of `/:id` below them.
+- Every plan can view and withdraw the invitations to seats: `GET /admin/seats/invitations` and `DELETE /admin/seats/invitations/:id`. The other seat routes (items 11 to 14) need `team_portal`.
 - When the plan cannot be read, the gated routes answer `500` and stay closed.
 - While the account email must be verified (§4.1.2), `403 EMAIL_VERIFICATION_REQUIRED` comes first, also on `/admin/billing/*`.
 
@@ -603,9 +604,10 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 12. **`PATCH /admin/seats/:id`** (Bearer Admin Token, permission `seats:manage`)
    - Request: `{ "displayName": "...", "whatsappRoleId": 2, "status": "active" | "inactive" }`, each field optional, the name at most 255 characters. Response `data`: the seat as in item 11, without `overLimit`.
    - The rules and errors of item 8 apply. Deactivating frees the seat, invalidates the tokens of the user and deletes no data. The owner cannot be deactivated and has no role (`409`). A seat with an open invitation to take it over cannot be activated (`409`).
-13. **`POST /admin/seats/invitations?tenantId=<id>`**, **`POST /admin/seats/invitations/:id/resend?tenantId=<id>`**, **`DELETE /admin/seats/invitations/:id?tenantId=<id>`** (Bearer Admin Token, permission `seats:manage`)
+13. **`GET /admin/seats/invitations?tenantId=<id>`** (Bearer Admin Token, permission `seats:list`), **`POST /admin/seats/invitations?tenantId=<id>`**, **`POST /admin/seats/invitations/:id/resend?tenantId=<id>`**, **`DELETE /admin/seats/invitations/:id?tenantId=<id>`** (Bearer Admin Token, permission `seats:manage`)
+   - `GET` lists the invitations that were not accepted yet, also expired ones. Response `data`: an array with the `invitations` of item 11.
    - Invite: `{ "email": "...", "whatsappRoleId": 2, "locale": "en" }`. Without `whatsappRoleId` the member gets the default role, `null` or `0` means none. Resend: `{ "locale": "en" }`, optional. `locale` is the language of the email. Response `data` of both: the invitation as in item 11.
-   - The email contains `<portal>/accept-invitation#token=<token>`. The link works for 7 days. The server stores only a digest of the token. Sending again makes a new link, starts 7 new days and ends the earlier link. Withdrawing ends the link.
+   - The email contains `<portal>/accept-invitation#token=<token>`. The link works for 7 days. The server stores only a digest of the token. Sending again makes a new link, starts 7 new days and ends the earlier link. Withdrawing ends the link and works the same on every plan.
    - An open invitation uses a seat. The first invitation and sending an expired one again answer `402 SEAT_LIMIT_REACHED` when none is free.
    - Errors: `402 UPGRADE_REQUIRED` without the Business plan, `409 EMAIL_IN_USE` when a WAPro account or administrator has the address, `409 INVITATION_EXISTS` when the address has an open invitation in this workspace, `400 INVALID_EMAIL`, `400` for a role of another workspace, `404` for an unknown invitation, `409` when the workspace is disabled, `503 EMAIL_CODE_UNAVAILABLE` when emails cannot be sent.
    - `429 RESEND_COOLDOWN` with `retryAfterSeconds`: one invitation email per address in 60 seconds, 100 per workspace in 24 hours.

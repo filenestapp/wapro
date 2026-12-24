@@ -1,7 +1,7 @@
 // Run with node --test tests/planAccess.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planAfterRead, planAllows } from '../src/config/planAccess.ts';
+import { planAfterRead, planAllows, showsOpenInvitations } from '../src/config/planAccess.ts';
 
 test('a plan with the whole portal allows everything', () => {
   assert.equal(planAllows('contacts:list', true), true);
@@ -19,9 +19,16 @@ test('every plan can manage its WhatsApp users and remove admins, sessions and A
 test('the rest needs the whole portal', () => {
   const gated = [
     'users:create', 'admin_users:create', 'admin_users:update', 'sessions:deactivate', 'sessions:cleanup',
-    'api_keys:create', 'api_keys:update', 'whatsapp_roles:list', 'roles:list', 'contacts:list', 'settings:list',
+    'api_keys:create', 'api_keys:update', 'seats:list', 'seats:manage', 'whatsapp_roles:list', 'roles:list', 'contacts:list', 'settings:list',
   ];
   assert.deepEqual(gated.filter(permission => planAllows(permission, false)), []);
+});
+
+test('open invitations have their own list only without the seats page', () => {
+  assert.equal(showsOpenInvitations(false, true), true);
+  assert.equal(showsOpenInvitations(false, false), false);
+  assert.equal(showsOpenInvitations(true, true), false);
+  assert.equal(showsOpenInvitations(null, true), false);
 });
 
 test('only an answer for the signed-in person sets the plan', () => {
