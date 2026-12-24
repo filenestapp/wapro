@@ -57,12 +57,14 @@ const SeatManagement: React.FC = () => {
   const format = useFormat();
   const canManage = hasPermission('seats:manage');
   const canListRoles = hasPermission('whatsapp_roles:list');
+  const canChangeSeatCount = !isSuperAdmin && hasPermission('billing:manage');
   const [chosenTenant, setChosenTenant] = useState<string | null>(null);
   const tenantId = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
   // Only a platform admin names the workspace.
   const requestTenant = isSuperAdmin ? tenantId : undefined;
   const [list, setList] = useState<SeatList | null>(null);
   const [roles, setRoles] = useState<Role[] | null>(null);
+  const [rolesFailed, setRolesFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   // null: closed, 'new': another member, otherwise the seat that is handed over.
@@ -72,6 +74,7 @@ const SeatManagement: React.FC = () => {
   // State is one render late: a second click must not send twice.
   const busyRef = useRef(false);
   const latestLoad = useRef(0);
+  const latestRoles = useRef(0);
 
   const load = useCallback(async () => {
     const current = ++latestLoad.current;
@@ -99,15 +102,31 @@ const SeatManagement: React.FC = () => {
     return () => { latestLoad.current += 1; };
   }, [load]);
 
+  // Roles that were read before stay in use when reading them again fails.
+  const loadRoles = useCallback(async () => {
+    const current = ++latestRoles.current;
+    if (!tenantId || !canListRoles) return;
+    try {
+      const response = await apiService.getWhatsAppRoles(tenantId);
+      if (current !== latestRoles.current) return;
+      setRoles(response.roles || []);
+      setRolesFailed(false);
+    } catch {
+      if (current === latestRoles.current) setRolesFailed(true);
+    }
+  }, [canListRoles, tenantId]);
+
   useEffect(() => {
     setRoles(null);
-    if (!tenantId || !canListRoles) return undefined;
-    let current = true;
-    apiService.getWhatsAppRoles(tenantId)
-      .then(response => { if (current) setRoles(response.roles || []); })
-      .catch(() => { if (current) setRoles(null); });
-    return () => { current = false; };
-  }, [canListRoles, tenantId]);
+    setRolesFailed(false);
+    loadRoles();
+    return () => { latestRoles.current += 1; };
+  }, [loadRoles]);
+
+  const refresh = () => {
+    load();
+    loadRoles();
+  };
 
   const errorText = (error: unknown): string => {
     if (!(error instanceof ApiError)) return t('seats.failed');
@@ -138,6 +157,8 @@ const SeatManagement: React.FC = () => {
     }
   };
 
+  // Without the roles an invitation would go out with "no role" instead of the default one.
+  const rolesMissing = canListRoles && !roles;
   const defaultRole = roles?.find(role => role.isDefault)?.id ?? NO_ROLE;
 
   const openInvite = (seat: Seat | 'new') => {
@@ -150,9 +171,9 @@ const SeatManagement: React.FC = () => {
   };
 
   const sendInvitation = async (values: InviteForm) => {
-    if (!inviting) return;
+    if (!inviting || rolesMissing) return;
     const { whatsappRoleId, ...rest } = values;
-    // Without the list of roles nobody chose one: the server takes the default or keeps the role.
+    // Who may not see the roles did not choose one: the server takes the default or keeps the role.
     const data = roles ? { ...rest, whatsappRoleId: whatsappRoleId || null } : rest;
     const sent = await change(
       () => (inviting === 'new' ? apiService.inviteToSeat(data, requestTenant) : apiService.handOverSeat(inviting.id, data)),
@@ -200,7 +221,9 @@ const SeatManagement: React.FC = () => {
   const renderRole = ({ seat, invitation }: Row) => {
     if (invitation) return roleName(invitation.whatsappRoleId);
     if (seat.isOwner) return t('seats.role.owner');
-    if (!canManage || !roles) return roleName(seat.whatsappRoleId);
+    // The role of an invitation, also an expired one that can be sent again, replaces the one here.
+    const invited = list?.invitations.some(item => item.seatId === seat.id);
+    if (!canManage || !roles || invited) return roleName(seat.whatsappRoleId);
     return (
       <Select
         size="small"
@@ -269,7 +292,7 @@ const SeatManagement: React.FC = () => {
         visible={2}
         actions={[
           Boolean(seat.externalId) && {
-            key: 'handover', label: t('seats.handover'), disabled: busy, onClick: () => openInvite(seat),
+            key: 'handover', label: t('seats.handover'), disabled: busy || rolesMissing, onClick: () => openInvite(seat),
           },
           seat.status === 'active' ? {
             key: 'deactivate',
@@ -311,6 +334,8 @@ const SeatManagement: React.FC = () => {
   ];
 
   const handingOver = inviting !== null && inviting !== 'new' ? inviting : null;
+  // Open invitations use seats too, so the plan can be exceeded without a member over the limit.
+  const seatsOver = list?.seats.some(seat => seat.overLimit);
   const extra = list ? list.seatLimit - BUSINESS_SEATS : 0;
 
   return (
@@ -320,9 +345,9 @@ const SeatManagement: React.FC = () => {
         description={t('seats.help')}
         actions={tenantId ? (
           <>
-            <RefreshButton onClick={load} loading={loading} />
+            <RefreshButton onClick={refresh} loading={loading} />
             {canManage && list && (
-              <Button type="primary" icon={<UsergroupAddOutlined />} onClick={() => openInvite('new')}>{t('seats.invite')}</Button>
+              <Button type="primary" icon={<UsergroupAddOutlined />} disabled={rolesMissing} onClick={() => openInvite('new')}>{t('seats.invite')}</Button>
             )}
           </>
         ) : null}
@@ -341,6 +366,15 @@ const SeatManagement: React.FC = () => {
           action={<Button size="small" onClick={load}>{t('common.retry')}</Button>}
         />
       )}
+      {rolesFailed && !roles && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t(canManage ? 'seats.rolesFailed.manage' : 'seats.rolesFailed')}
+          action={<Button size="small" onClick={loadRoles}>{t('common.retry')}</Button>}
+        />
+      )}
       {!tenantId && <EmptyState title={t('seats.chooseWorkspace')} />}
       {list && (
         <section className="portal-card portal-seat-usage">
@@ -356,11 +390,11 @@ const SeatManagement: React.FC = () => {
               {extra > 0 ? t('seats.used.extra', { included: BUSINESS_SEATS, extra }) : t('seats.used.help')}
             </span>
           </div>
-          {!isSuperAdmin && <Button onClick={() => navigate('/billing')}>{t('seats.adjust')}</Button>}
+          {canChangeSeatCount && <Button onClick={() => navigate('/billing')}>{t('seats.adjust')}</Button>}
         </section>
       )}
       {list && list.seatsUsed > list.seatLimit && (
-        <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t('seats.over')} />
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={t(seatsOver ? 'seats.over' : 'seats.over.invitations')} />
       )}
       {tenantId && !(failed && !list) && (
         <DataTableFrame<Row>
@@ -388,6 +422,7 @@ const SeatManagement: React.FC = () => {
         okText={t('seats.invite.send')}
         cancelText={t('common.cancel')}
         confirmLoading={busy}
+        okButtonProps={{ disabled: rolesMissing }}
         cancelButtonProps={{ disabled: busy }}
         closable={!busy}
         maskClosable={!busy}
