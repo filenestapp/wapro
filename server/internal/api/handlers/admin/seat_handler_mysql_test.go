@@ -147,6 +147,27 @@ func TestSeatsMySQL(t *testing.T) {
 	send("GET", "/seats", "", http.StatusOK, `"email":"open@example.test"`, nil)
 	send("GET", "/seats", "", http.StatusOK, `"expired":true`, nil)
 	patch(off, `{"status":"active"}`, http.StatusConflict, "Withdraw it first")
+
+	// The invitation to take over a seat ends when a platform administrator moves the user.
+	if err := db.Model(stranger).Update("status", "inactive").Error; err != nil {
+		t.Fatal(err)
+	}
+	platform := gin.New()
+	platform.Use(func(c *gin.Context) {
+		c.Set(string(middleware.AdminUserContextKey), &models.AdminUser{IsSuperAdmin: true})
+	})
+	platform.PUT("/users/:id", h.Update)
+	for _, body := range []string{fmt.Sprintf(`{"tenantId":%d}`, other.ID), `{"status":"active"}`} {
+		w := httptest.NewRecorder()
+		platform.ServeHTTP(w, httptest.NewRequest("PUT", fmt.Sprintf("/users/%d", off.ID), strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: got %d %s", body, w.Code, w.Body)
+		}
+	}
+	var emails []string
+	if err := db.Model(&models.SeatInvitation{}).Order("email").Pluck("email", &emails).Error; err != nil || strings.Join(emails, " ") != "late@example.test other@example.test" {
+		t.Fatalf("invitations after the move: %v %v", emails, err)
+	}
 }
 
 type inviter = SeatInvitations

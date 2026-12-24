@@ -365,6 +365,11 @@ func (r *authIdentityRepository) AcceptSeatInvitation(ctx context.Context, accep
 	return err
 }
 
+// DeleteHandover removes the invitation to take over the seat of a user who leaves the workspace.
+func DeleteHandover(tx *gorm.DB, userID uint) error {
+	return tx.Where("handover_user_id = ?", userID).Delete(&models.SeatInvitation{}).Error
+}
+
 // ReleaseHandover lets a seat become active again. An expired invitation to take it over is
 // removed, an open one keeps the seat inactive.
 func ReleaseHandover(tx *gorm.DB, userID uint) error {

@@ -534,7 +534,12 @@ func (h *AdminUsersHandler) update(c *gin.Context, id uint, req UpdateUserReques
 		if seatWorkspaceInactive {
 			return repositories.ErrSeatTenantInactive
 		}
-		if user.Status != current.Status {
+		if user.TenantID != current.TenantID {
+			// An invitation to take over the seat belongs to the workspace that it leaves.
+			if err := repositories.DeleteHandover(tx, current.ID); err != nil {
+				return err
+			}
+		} else if user.Status != current.Status {
 			if err := repositories.ReleaseHandover(tx, current.ID); err != nil {
 				return err
 			}
@@ -755,7 +760,7 @@ func (h *AdminUsersHandler) Delete(c *gin.Context) {
 			return err
 		}
 		// Nobody can take over a deleted seat.
-		if err := tx.Where("handover_user_id = ?", current.ID).Delete(&models.SeatInvitation{}).Error; err != nil {
+		if err := repositories.DeleteHandover(tx, current.ID); err != nil {
 			return err
 		}
 		result := tx.Where("id = ? AND tenant_id = ?", current.ID, current.TenantID).Delete(&models.User{})

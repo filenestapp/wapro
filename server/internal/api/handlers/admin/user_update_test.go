@@ -234,6 +234,7 @@ func TestUserEditorScopedWrites(t *testing.T) {
 				// The role of the old workspace is replaced by the default role of the new one.
 				mock.ExpectQuery(regexp.QuoteMeta("SELECT `id` FROM `whatsapp_roles` WHERE tenant_id = ? AND is_default = ?")).
 					WithArgs(8, true, 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(21))
+				mock.ExpectExec(regexp.QuoteMeta("DELETE FROM `seat_invitations` WHERE handover_user_id = ?")).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
 			}
 			method := http.MethodPut
 			if tc.body == "" {

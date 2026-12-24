@@ -609,6 +609,7 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
    - Request, response and errors as for an invitation in item 13. Without `whatsappRoleId` the role of the seat stays. The seat of the owner answers `409`, a seat with an open invitation to take it over `409 INVITATION_EXISTS`.
    - The seat becomes inactive and the tokens of the former member invalid at once. When the invited person accepts, the seat becomes active for them with its number, its data and its place in the order of seats. The former member can no longer sign in to it.
    - When the invitation is withdrawn or expires, the seat stays inactive. An administrator can activate it again for the former member (item 12).
+   - The invitation also ends when a platform administrator moves the user of the seat to another workspace, or when the user is deleted.
 
 ---
 
