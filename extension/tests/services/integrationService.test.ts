@@ -82,7 +82,7 @@ describe('integrationErrorText', () => {
     expect(integrationErrorText(failure(402, 'UPGRADE_REQUIRED'), t)).toBe('cnErrPlan');
     expect(integrationErrorText(failure(503, 'INTEGRATION_UNAVAILABLE'), t)).toBe('cnErrUnavailable');
     expect(integrationErrorText(failure(503, 'INTEGRATION_STOPPING'), t)).toBe('cnErrStopping');
-    for (const texts of Object.values(translations) as any[]) for (const key of ['cnErrStopping', 'cnRunUnknown']) expect(texts[key]).toBeTruthy();
+    for (const texts of Object.values(translations) as any[]) for (const key of ['cnErrStopping', 'cnErrStoppingFlow', 'cnRunUnknown']) expect(texts[key]).toBeTruthy();
     expect(integrationErrorText(failure(403, 403), t)).toBe('fpNoPermission');
     expect(integrationErrorText(new TypeError('lost'), t)).toBe('cnErrNoAnswer');
     expect(integrationErrorText(failure(429, 429, { retryAfterSeconds: 7 }), () => 'wait {seconds}')).toBe('wait 7');

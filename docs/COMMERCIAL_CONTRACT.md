@@ -555,7 +555,7 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 | `409` | `INTEGRATION_LIMIT_REACHED` | Too many connections or actions | Show the limit |
 | `502` | `INTEGRATION_RUN_FAILED` | The external request failed | Show the text for `data.type` |
 | `503` | `INTEGRATION_UNAVAILABLE` | Integrations are not set up on this server | Show that they are unavailable |
-| `503` | `INTEGRATION_STOPPING` | The server is stopping and starts no new run. Only `POST /actions/test` and `POST /actions/:id/run` answer it, and nothing was sent | Say that nothing was sent and to try again soon |
+| `503` | `INTEGRATION_STOPPING` | The server is stopping and starts no new run. Only `POST /actions/test` and `POST /actions/:id/run` answer it, and nothing was sent | Say that this action did not run and to try again soon |
 
 ```json
 {

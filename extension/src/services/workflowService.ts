@@ -400,7 +400,8 @@ class WorkflowService {
       session.assertCurrent();
       if (error instanceof WorkflowIntegrationAccessError) throw error;
       // The caller stops the flow. The text is WA Pro's own, never the external system's.
-      throw new Error(integrationErrorText(error));
+      // Its usual text says to try again, which would repeat the steps before this one.
+      throw new Error((error as { code?: unknown })?.code === 'INTEGRATION_STOPPING' ? t('cnErrStoppingFlow') : integrationErrorText(error));
     }
   }
 
