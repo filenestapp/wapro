@@ -41,7 +41,7 @@ Standard success responses wrap data as:
 | HTTP Status | `code` Field | Trigger Condition | Required Client Action |
 | --- | --- | --- | --- |
 | `402` | `UPGRADE_REQUIRED` | Tenant on `free` (or expired trial/canceled) calls gated route (`cloud_sync`, `cloud_media`, `plugins_webhooks`, or `tenantId=0` guest) | Open Upgrade Modal / link to Stripe Checkout |
-| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a move into another workspace, a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8), or an invitation or its acceptance (§5 item 13, §4.1 item 12) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
+| `402` | `SEAT_LIMIT_REACHED` | A WhatsApp binding, a WhatsApp user that an administrator creates, activates or moves in the portal (§5 item 8), or an invitation or its acceptance (§5 item 13, §4.1 item 12) exceeds the effective destination limit (§4.1 item 10) | Prompt user to upgrade plan or increase seats |
 | `409` | `INVITATION_EXISTS` | The address or the seat has an open invitation (§5 item 13) | Offer to send it again or withdraw it |
 | `400` | `INVITATION_INVALID` | An invitation link expired, was replaced, used or withdrawn (§4.1 item 12) | Ask the person to request a new one from the administrator |
 | `400` | `CONSENT_REQUIRED` | An invitation is accepted without the confirmation of §4.1 item 12 | Show the confirmation |
@@ -75,14 +75,6 @@ Clients handle `402 SEAT_LIMIT_REACHED` by its status and code. The message iden
 }
 ```
 
-**Destination workspace** through `POST /api/auth/bind-tenant`
-```json
-{
-  "code": "SEAT_LIMIT_REACHED",
-  "message": "The destination workspace has reached its WhatsApp seat limit."
-}
-```
-
 **Admin Portal** through `POST /admin/users` and `PUT /admin/users/:id`
 ```json
 {
@@ -91,7 +83,7 @@ Clients handle `402 SEAT_LIMIT_REACHED` by its status and code. The message iden
 }
 ```
 
-A failed join leaves the user's existing workspace and credentials unchanged. The destination workspace administrator manages its capacity.
+A refused request changes nothing. The administrator of the workspace manages its capacity.
 
 Payload returned on `429 AI_QUOTA_EXCEEDED`:
 ```json
@@ -178,7 +170,7 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
 10. **Account email verification** (issue #64)
    - A workspace uses the verification state of the lowest-ID user with role exactly `owner` and a nonempty email address. Members, WhatsApp seats and portal administrators inherit that state. Password reset (item 7) and Google linking (item 8) also verify the account.
    - The user editor cannot create a new owner or promote a member to a mailbox-bearing owner. It cannot replace an owner's email or password. No administrator, including a platform super admin, can demote, disable, move, delete or clear the email of an owner. Case-only address edits retain verification. The admin editor protects the linked or primary administrator's username, email, password, role, platform status, workspace and active status, including deletion. Display-name edits remain available. A signed-in administrator can change their own password with their current password through `POST /admin/change-password`. API keys receive `403`. Protected mutations and concurrent edits return `409` after request validation.
-   - An account owner cannot join another workspace through `POST /api/auth/bind-tenant` (`409`). When verification is enforced, new WhatsApp seat allocations and moves into a different workspace share the destination limit. An unverified workspace has one Free seat. Verified workspaces use their available plan limit. The server checks capacity under lock and returns `402 SEAT_LIMIT_REACHED` without changing membership if full. Retrying in the same workspace does not allocate a seat. If the subscription cannot be read while verification is enforced, existing seats can reconnect and the first Free seat remains available. Further seat allocations, including those for verified workspaces, wait until the subscription can be read again. The plan limit then applies to verified workspaces.
+   - A person joins an existing workspace through an invitation (item 12) or is added in the Admin Portal (§5 item 8). There is no route to join with a workspace code. When verification is enforced, new WhatsApp seat allocations and moves into a different workspace by a platform administrator share the limit of that workspace. An unverified workspace has one Free seat. Verified workspaces use their available plan limit. The server checks capacity under lock and returns `402 SEAT_LIMIT_REACHED` without changing membership if full. Binding the same number again does not allocate a seat. If the subscription cannot be read while verification is enforced, existing seats can reconnect and the first Free seat remains available. Further seat allocations, including those for verified workspaces, wait until the subscription can be read again. The plan limit then applies to verified workspaces.
    - Extension JWT: `GET /api/auth/email/verification`, `POST /api/auth/email/verification/send-code` (`{ "locale": "en" }`, optional), `POST /api/auth/email/verification/confirm` (`{ "code": "123456" }`). Admin Portal: the same three under `/admin/auth/email/verification`; send-code and confirm need a signed-in session (an API key gets `403`), the status works with either. Send-code and confirm are rate-limited `10/min` per IP.
    - Both verification POSTs accept an empty body or one JSON object. Literal `null`, arrays, malformed JSON and trailing data return numeric `400`. An invalid stored address requires platform assistance before delivery.
    - Response `data` (all three): `{ "emailHint": "o***@example.com", "emailVerified": false, "verificationRequired": true }`. `emailHint` keeps the domain and, when the local part is longer than one character, its first character (`***@example.com` otherwise); `verificationRequired` mirrors the server's `AUTH_REQUIRE_VERIFIED_EMAIL`.

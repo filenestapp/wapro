@@ -308,7 +308,6 @@ Auth:
   - auth.identify
   - auth.getTenant
   - auth.permissions
-  - auth.bindTenant
   - auth.refreshToken
 
 Contacts:

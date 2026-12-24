@@ -1,7 +1,6 @@
 package extension
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/wa-plus/wa-plus-extension/server/internal/middleware"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
-	"github.com/wa-plus/wa-plus-extension/server/internal/repositories"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
@@ -60,48 +56,11 @@ func TestIdentifyReturnsRestrictedGuestFreeModeWhenLegacyDisabled(t *testing.T) 
 	}
 }
 
-type joinTenantFixture struct{ repositories.TenantRepository }
-
-func (joinTenantFixture) FindByCode(context.Context, string) (*models.Tenant, error) {
-	return &models.Tenant{BaseModel: models.BaseModel{ID: 2}, IsActive: true}, nil
-}
-
-type joinUserFixture struct {
-	repositories.UserRepository
-	t *testing.T
-}
-
-func (joinUserFixture) FindByID(context.Context, uint) (*models.User, error) {
-	return &models.User{BaseModel: models.BaseModel{ID: 7}, TenantID: 1, CredentialVersion: 3}, nil
-}
-
-func (f joinUserFixture) MoveAuthenticatedUser(_ context.Context, user *models.User, to uint, limit int) (*models.User, error) {
-	if user.ID != 7 || user.TenantID != 1 || user.CredentialVersion != 3 || to != 2 || limit != 1 {
-		f.t.Fatal("wrong allocation policy or credential version")
-	}
-	return nil, repositories.ErrDestinationFull
-}
-
-func TestDestinationSeatRefusal(t *testing.T) {
-	auth := services.NewAuthService(joinUserFixture{t: t}, joinTenantFixture{}, nil, uuid.NewString(), 0, 0, 0)
-	auth.SetRequireVerifiedEmail(true)
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Set(string(middleware.UserContextKey), &models.User{BaseModel: models.BaseModel{ID: 7}, TenantID: 1, CredentialVersion: 3})
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/auth/bind-tenant", strings.NewReader(`{"tenantCode":"test"}`))
-	c.Request.Header.Set("Content-Type", "application/json")
-	NewAuthHandler(auth, nil).BindToTenant(c)
-	var payload map[string]any
-	if w.Code != http.StatusPaymentRequired || json.Unmarshal(w.Body.Bytes(), &payload) != nil || payload["code"] != "SEAT_LIMIT_REACHED" || payload["data"] != nil {
-		t.Fatal("missing seat limit response", w.Code)
-	}
-}
-
 func TestRoleAvailabilityAuthPayloads(t *testing.T) {
 	for _, blocked := range []bool{true, false} {
 		p := &services.ExtensionPermissionSet{RoleUnavailable: blocked, Pages: map[string]bool{"contacts": false}, Operations: map[string]bool{"contacts:update": false}}
 		result := &services.SelfServeAuthResult{User: &models.User{}, Tenant: &models.Tenant{}, Permissions: p}
-		for _, payload := range []any{formatSelfServeAuthResponse(result), identifyResponse{Permissions: p}, bindToTenantResponse{Permissions: p}} {
+		for _, payload := range []any{formatSelfServeAuthResponse(result), identifyResponse{Permissions: p}} {
 			wire, err := json.Marshal(payload)
 			if err != nil {
 				t.Fatal(err)

@@ -32,18 +32,6 @@ func (r *memIdentityRepo) FindAccountOwner(ctx context.Context, tenantID uint) (
 	return &cp, nil
 }
 
-func (r *memIdentityRepo) MoveUserToTenant(ctx context.Context, userID, fromTenantID, toTenantID uint, _ *repositories.SeatMovePolicy) (bool, error) {
-	u := r.users.users[userID]
-	if u == nil || u.TenantID != fromTenantID {
-		return false, nil
-	}
-	if fromTenantID != 0 && fromTenantID != toTenantID && models.IsAccountOwner(u) {
-		return false, nil
-	}
-	u.TenantID = toTenantID
-	return true, nil
-}
-
 func (r *memIdentityRepo) MarkAccountEmailVerified(ctx context.Context, ref repositories.CodeRef, tenantID, userID uint, email string) error {
 	if hook := r.beforeMarkVerified; hook != nil {
 		r.beforeMarkVerified = nil
@@ -296,28 +284,6 @@ func TestConcurrentConfirmationReportsVerified(t *testing.T) {
 	status, err := f.svc.VerifyAccountEmail(ctx, res.Tenant.ID, code)
 	if err != nil || !status.EmailVerified {
 		t.Fatalf("a confirmation that lost the race to the same account must report verified: %+v %v", status, err)
-	}
-}
-
-func TestAccountOwnerCannotJoinAnotherWorkspace(t *testing.T) {
-	ctx := context.Background()
-	f := newAuthFixture(t, false)
-	a := registerUnverified(t, f, "a-owner@wapro.test")
-	b := registerUnverified(t, f, "b-owner@wapro.test")
-	f.tenants.tenants[b.Tenant.ID].IsActive = true
-	if _, err := f.svc.BindToTenant(ctx, a.User.ID, f.tenants.tenants[b.Tenant.ID].Code); !errors.Is(err, ErrAccountOwnerCannotMove) {
-		t.Fatalf("expected ErrAccountOwnerCannotMove, got %v", err)
-	}
-	if f.users.users[a.User.ID].TenantID != a.Tenant.ID {
-		t.Fatal("the owner must stay in its workspace")
-	}
-	// A WhatsApp seat without an account email can still join by code.
-	seat := &models.User{TenantID: a.Tenant.ID, ExternalID: "6580004444@c.us", Role: "member", Status: "active"}
-	if err := f.users.Create(ctx, seat); err != nil {
-		t.Fatalf("create seat: %v", err)
-	}
-	if _, err := f.svc.BindToTenant(ctx, seat.ID, f.tenants.tenants[b.Tenant.ID].Code); err != nil {
-		t.Fatalf("a seat joins by code: %v", err)
 	}
 }
 

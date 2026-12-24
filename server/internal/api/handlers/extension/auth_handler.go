@@ -269,105 +269,10 @@ func (h *AuthHandler) t(c *gin.Context, key string) string {
 	return h.translator.T(locale, key, nil)
 }
 
-type bindToTenantPayload struct {
-	TenantCode string `json:"tenantCode" binding:"required"`
-}
-
-type bindToTenantResponse struct {
-	User         identifyUserResponse             `json:"user"`
-	Tenant       tenantResponse                   `json:"tenant"`
-	Permissions  *services.ExtensionPermissionSet `json:"permissions"`
-	Token        string                           `json:"token"`
-	RefreshToken string                           `json:"refreshToken,omitempty"`
-	ExpiresAt    int64                            `json:"expiresAt"`
-}
-
 type tenantResponse struct {
 	ID   uint   `json:"id"`
 	Code string `json:"code"`
 	Name string `json:"name"`
-}
-
-func (h *AuthHandler) BindToTenant(c *gin.Context) {
-	user := h.mustUser(c)
-	if user == nil {
-		return
-	}
-
-	var payload bindToTenantPayload
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		response.BadRequestError(c, err.Error())
-		return
-	}
-
-	result, err := h.auth.BindAuthenticatedUserToTenant(c.Request.Context(), user, payload.TenantCode)
-	if errors.Is(err, services.ErrInvalidToken) {
-		response.UnauthorizedError(c, "Invalid token")
-		return
-	}
-	if errors.Is(err, services.ErrSeatLimitReached) {
-		c.JSON(http.StatusPaymentRequired, gin.H{"code": "SEAT_LIMIT_REACHED", "message": "The destination workspace has reached its WhatsApp seat limit."})
-		return
-	}
-	if errors.Is(err, services.ErrAccountOwnerCannotMove) {
-		response.Error(c, http.StatusConflict, http.StatusConflict, "An account owner cannot join another workspace")
-		return
-	}
-	if err != nil {
-		response.BadRequestError(c, h.t(c, "error.tenant.notFound"))
-		return
-	}
-
-	// 获取用户权限
-	permissions, err := h.auth.PermissionsForUser(c.Request.Context(), result.User.ID)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
-		return
-	}
-
-	resp := bindToTenantResponse{
-		User: identifyUserResponse{
-			ExternalID:  result.User.ExternalID,
-			ID:          result.User.ID,
-			DisplayName: result.User.DisplayName,
-			Phone:       result.User.Phone,
-			Locale:      result.User.Locale,
-			Role:        result.User.Role,
-		},
-		Tenant: tenantResponse{
-			ID:   result.Tenant.ID,
-			Code: result.Tenant.Code,
-			Name: result.Tenant.Name,
-		},
-		Permissions:  permissions,
-		Token:        result.Token,
-		RefreshToken: result.RefreshToken,
-		ExpiresAt:    result.ExpiresAt,
-	}
-
-	response.Success(c, resp)
-}
-
-func (h *AuthHandler) GetTenantInfo(c *gin.Context) {
-	tenantCode := c.Param("code")
-	if tenantCode == "" {
-		response.BadRequestError(c, h.t(c, "error.tenant.codeRequired"))
-		return
-	}
-
-	tenant, err := h.auth.GetTenantByCode(c.Request.Context(), tenantCode)
-	if err != nil {
-		response.NotFoundError(c, h.t(c, "error.tenant.notFound"))
-		return
-	}
-
-	resp := tenantResponse{
-		ID:   tenant.ID,
-		Code: tenant.Code,
-		Name: tenant.Name,
-	}
-
-	response.Success(c, resp)
 }
 
 type refreshTokenResponse struct {

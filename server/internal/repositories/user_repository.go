@@ -252,21 +252,3 @@ func (r *userRepository) WithWhatsAppSeatLock(ctx context.Context, expected *mod
 		}, (&authIdentityRepository{db: db}).gapLockTx())
 	})
 }
-
-func lockSeatDestination(tx *gorm.DB, tenantID uint) error {
-	lock := clause.Locking{Strength: "UPDATE"}
-	var ids []uint
-	if err := tx.Model(&models.User{}).Clauses(lock).Where("tenant_id = ?", tenantID).
-		Order("id").Pluck("id", &ids).Error; err != nil {
-		return err
-	}
-	var tenant models.Tenant
-	if err := tx.Clauses(lock).Select("id").Where("id = ? AND is_active = ?", tenantID, true).
-		Take(&tenant).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrSeatTenantInactive
-		}
-		return err
-	}
-	return nil
-}

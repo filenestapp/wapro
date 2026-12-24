@@ -374,6 +374,8 @@ describe('role-bound session recovery', () => {
     permissions,
   });
 
+  const signIn = () => authService.login({ email: 'qa@example.invalid', password: 'fixture' });
+
   beforeEach(async () => {
     const { websocketService } = await import('../../src/services/websocketService');
     vi.spyOn(websocketService, 'connect').mockRejectedValue(new Error('no realtime in unit tests'));
@@ -395,13 +397,13 @@ describe('role-bound session recovery', () => {
       expect(current.roleUnavailable).toBe(true);
       expect([...Object.values(current.pages), ...Object.values(current.operations)].some(Boolean)).toBe(false);
     };
+    let login: unknown = { ...session(7, blocked), subscription: plan };
     mockApi({
-      '/auth/login': () => ({ ...session(7, blocked), subscription: plan }),
+      '/auth/login': () => login,
       '/auth/permissions': () => {
         if (!reply) throw new Error('offline');
         return reply;
       },
-      '/auth/bind-tenant': () => session(8, blocked),
     });
     await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
     denied();
@@ -418,7 +420,8 @@ describe('role-bound session recovery', () => {
     reply = blocked;
     await authService.getPermissions();
     denied();
-    await authService.bindToTenant('workspace-eight');
+    login = session(8, blocked);
+    await signIn();
     denied();
     authService.logout();
     expect(authService.getState().lastPermissions?.roleUnavailable).toBeUndefined();
@@ -432,7 +435,7 @@ describe('role-bound session recovery', () => {
       .mockReturnValueOnce(late as any).mockResolvedValueOnce({ data: session(8, blocked) } as any);
     await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
     const pending = authService.getPermissions();
-    await authService.bindToTenant('workspace-eight');
+    await signIn();
     release();
     expect((await pending).roleUnavailable).toBe(true);
     expect(authService.getState().lastPermissions?.pages.contacts).toBe(false);
@@ -500,17 +503,18 @@ describe('role-bound session recovery', () => {
 
   it('discards the online permission ceiling on logout, tenant switch or failed role refresh', async () => {
     const business = snapshotFor('business');
+    let login: unknown = { ...session(7, PLANS.business), subscription: business };
     mockApi({
-      '/auth/login': () => ({ ...session(7, PLANS.business), subscription: business }),
+      '/auth/login': () => login,
       '/auth/permissions': () => { throw new Error('offline'); },
-      '/auth/bind-tenant': () => session(8, PLANS.free),
     });
     await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
     await authService.getPermissions();
     cacheSubscriptionSnapshot(snapshotFor('free'));
     cacheSubscriptionSnapshot(business);
     expect(authService.getState().lastPermissions).toEqual(PLANS.free);
-    await authService.bindToTenant('new-workspace');
+    login = session(8, PLANS.free);
+    await signIn();
     cacheSubscriptionSnapshot({ ...business, tenantId: 8 });
     expect(authService.getState().lastPermissions).toEqual(PLANS.free);
     authService.logout();
@@ -543,7 +547,7 @@ describe('role-bound session recovery', () => {
     expect(authService.getState().lastPermissions?.pages['bulk-message']).toBe(false);
   });
 
-  it('installs destination identity and permissions and rejects delayed plan data on a tenant bind', async () => {
+  it('installs destination identity and permissions and rejects delayed plan data on a sign-in to another workspace', async () => {
     const destination = session(8, PLANS.free);
     const source = { ...session(7, PLANS.business), subscription: snapshotFor('business') };
     let release!: () => void;
@@ -552,7 +556,7 @@ describe('role-bound session recovery', () => {
       .mockReturnValueOnce(late as any).mockResolvedValueOnce({ data: destination } as any);
     await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
     const pending = billingService.getSubscription();
-    await authService.bindToTenant('workspace-eight');
+    await signIn();
     release();
     expect(await pending).toBeNull();
     expect(getCachedSubscriptionSnapshot()).toBeNull();

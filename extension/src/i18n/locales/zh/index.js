@@ -40,7 +40,6 @@ import placeholders from './placeholders.js';
 import settings from './settings.js';
 import smartReply from './smartReply.js';
 import sync from './sync.js';
-import tenant from './tenant.js';
 import timeBasedReply from './timeBasedReply.js';
 import todos from './todos.js';
 import today from './today.js';
@@ -94,7 +93,6 @@ export default {
   ...settings,
   ...smartReply,
   ...sync,
-  ...tenant,
   ...timeBasedReply,
   ...todos,
   ...today,

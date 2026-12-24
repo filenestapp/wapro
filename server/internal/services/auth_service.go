@@ -978,90 +978,13 @@ func (s *AuthService) RefreshUserPermissions(userID uint) (map[string]bool, erro
 	return permissions, nil
 }
 
-// ErrAccountOwnerCannotMove is returned when an account owner tries to join another workspace.
-var ErrAccountOwnerCannotMove = errors.New("account owner cannot join another workspace")
-
 // verifiedSeatLimit returns the usable plan allowance for a verified
-// destination. Missing billing data retains only the Free first seat.
+// workspace. Missing billing data retains only the Free first seat.
 func verifiedSeatLimit(snapshot *SubscriptionSnapshot) int {
 	if snapshot != nil && !snapshot.EmailVerificationRequired && snapshot.SeatLimit > 0 {
 		return snapshot.SeatLimit
 	}
 	return 1
-}
-
-// BindToTenant resolves a user by ID for internal callers without an authenticated request.
-func (s *AuthService) BindToTenant(ctx context.Context, userID uint, tenantCode string) (*IdentifyUserResult, error) {
-	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
-		return nil, ErrUserNotFound
-	}
-	return s.BindAuthenticatedUserToTenant(ctx, user, tenantCode)
-}
-
-// BindAuthenticatedUserToTenant joins by code under the authenticated credential version.
-func (s *AuthService) BindAuthenticatedUserToTenant(ctx context.Context, expected *models.User, tenantCode string) (*IdentifyUserResult, error) {
-	// Reject stale membership before resolving destination plan data. The write
-	// still uses expected and repeats the checks after acquiring the locks.
-	current, err := s.userRepo.FindByID(ctx, expected.ID)
-	if err != nil || current == nil || current.TenantID != expected.TenantID || current.CredentialVersion != expected.CredentialVersion {
-		return nil, ErrInvalidToken
-	}
-	tenant, err := s.tenantRepo.FindByCode(ctx, tenantCode)
-	if err != nil {
-		return nil, errors.New("tenant not found")
-	}
-	if !tenant.IsActive {
-		return nil, ErrTenantInactive
-	}
-
-	var limit int
-	if s.RequireVerifiedEmail() {
-		var snapshot *SubscriptionSnapshot
-		if s.billingService != nil && expected.TenantID != tenant.ID {
-			if current, err := s.billingService.GetSubscriptionSnapshot(ctx, tenant.ID); err == nil && current != nil && current.TenantID == tenant.ID {
-				snapshot = current
-			}
-		}
-		limit = verifiedSeatLimit(snapshot)
-	}
-
-	mover, ok := s.userRepo.(interface {
-		MoveAuthenticatedUser(context.Context, *models.User, uint, int) (*models.User, error)
-	})
-	if !ok {
-		return nil, errors.New("workspace move requires credential storage")
-	}
-	user, err := mover.MoveAuthenticatedUser(ctx, expected, tenant.ID, limit)
-	switch {
-	case errors.Is(err, repositories.ErrDestinationFull):
-		return nil, ErrSeatLimitReached
-	case errors.Is(err, repositories.ErrSeatTenantInactive):
-		return nil, ErrTenantInactive
-	case errors.Is(err, repositories.ErrOwnerMove):
-		return nil, ErrAccountOwnerCannotMove
-	case errors.Is(err, repositories.ErrStaleUserCredential):
-		return nil, ErrInvalidToken
-	case err != nil:
-		return nil, err
-	}
-
-	token, expiresAt, err := s.signAccessToken(user.ID, tenant.ID, user.CredentialVersion)
-	if err != nil {
-		return nil, err
-	}
-	refreshToken, err := s.signToken(user.ID, tenant.ID, user.CredentialVersion, s.refreshTokenExpiry)
-	if err != nil {
-		return nil, err
-	}
-	return &IdentifyUserResult{
-		User: user, Tenant: tenant, Token: token, RefreshToken: refreshToken, ExpiresAt: expiresAt,
-	}, nil
-}
-
-// GetTenantByCode 根据code获取租户信息
-func (s *AuthService) GetTenantByCode(ctx context.Context, code string) (*models.Tenant, error) {
-	return s.tenantRepo.FindByCode(ctx, code)
 }
 
 func (s *AuthService) getDefaultPermissions(role string) map[string]bool {

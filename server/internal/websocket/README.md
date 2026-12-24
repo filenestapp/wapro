@@ -156,7 +156,6 @@ DELETE /user/contacts/:id      →  user.contacts.delete
 - `auth.identify` - 识别设备
 - `auth.getTenant` - 获取租户信息
 - `auth.permissions` - 获取权限
-- `auth.bindTenant` - 绑定租户
 - `auth.refreshToken` - 刷新令牌
 
 ### 联系人 (Contacts)
