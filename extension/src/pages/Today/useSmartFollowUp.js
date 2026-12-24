@@ -168,10 +168,11 @@ export function useSmartFollowUp(todos, refreshTodos, waiting, now, language) {
     run(async current => {
       const chats = (await listChats(scope)).filter(c => !flags['stop:' + c.chatId])
       const byId = new Map(chats.map(chat => [chat.chatId, chat]))
-      const first = wanted.flatMap(chat => byId.get(chat.chatId) ?? [])
+      const asked = [...new Map(wanted.map(chat => [chat.chatId, chat])).values()]
+      const first = asked.flatMap(chat => byId.get(chat.chatId) ?? [])
       const initialSelection = first.map(chat => chat.chatId)
       const rest = chats.filter(chat => !initialSelection.includes(chat.chatId))
-      const unavailable = wanted.filter(chat => !byId.has(chat.chatId)).map(chat => chat.name)
+      const unavailable = asked.filter(chat => !byId.has(chat.chatId)).map(chat => chat.name)
       if (current()) setPanel({ mode: 'choose', chats: [...first, ...rest], initialSelection, unavailable })
     })
   }

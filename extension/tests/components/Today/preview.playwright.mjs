@@ -241,14 +241,15 @@ try {
  const costOf=(count,credits)=>page.evaluate(a=>window.t('sf_pickerCost',a),{count,credits})
  for(const [lang,width,dark] of [['zh',690,false],['en',440,true],['pt',320,false],['es',690,true]]){
    await openAi(lang,width,dark)
-   // Eleven listed chats: one has no text to send. "Shop assistant" is not in the picker.
-   await waitFor([12,11,10,9,8,7,6,5,4,0,2],['Shop assistant'])
-   await refresh(14)
+   // Eleven listed chats, one of them twice: one has no text to send. "Shop assistant" is not in the picker.
+   await waitFor([12,11,10,9,8,7,6,5,4,0,2,11],['Shop assistant'])
+   await refresh(15)
    await check('document.querySelector("#root>div").scrollWidth <= innerWidth',true)
    await screen(page,lang+'-waiting-analyse')
    await analyseWaiting()
    await dlg.waitFor({state:'visible'})
    assert.equal(await dlg.getByRole('checkbox',{checked:true}).count(),11)
+   assert.equal(await dlg.getByRole('checkbox',{name:'Client 11'}).count(),1)
    assert.deepEqual((await dlg.locator('label').allInnerTexts()).slice(0,3).map(s=>s.trim()),['Client 12','Client 11','Client 10'])
    assert((await dlg.innerText()).includes(await label('sf_notScannable')+' Shop assistant'))
    // Two batches for eleven chats, one for ten.

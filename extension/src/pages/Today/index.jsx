@@ -236,7 +236,7 @@ const TodayView = ({ onPageChange }) => {
                   type="button"
                   disabled={followUp.busy}
                   onClick={() => followUp.choose(visibleWaiting)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#F3F0FF] px-3 py-1 font-medium text-[#4A2BC9] hover:bg-[#E6DFFF] disabled:opacity-50 dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/30"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F3F0FF] px-3 py-1 font-medium text-[#4A2BC9] hover:bg-[#E6DFFF] disabled:opacity-50 dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF] dark:hover:bg-[#7C63F7]/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] focus-visible:ring-offset-2"
                 >
                   <Sparkles className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
                   {t('todayAnalyzeWaiting')}
