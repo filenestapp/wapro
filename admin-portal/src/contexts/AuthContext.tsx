@@ -3,7 +3,10 @@ import apiService, {
   ApiError,
   type GoogleSignInRequest,
   type RegisterWorkspaceRequest,
+  type SubscriptionSnapshot,
 } from '../services/api';
+import { useTeamPortal } from '../hooks/useTeamPortal';
+import { planAllows } from '../config/planAccess';
 
 interface User {
   id: number;
@@ -36,7 +39,12 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
   tenantScopeId?: number;
+  // The role of the user and the plan of the workspace both have to allow it.
   hasPermission: (permission: string) => boolean;
+  // null until the plan of the workspace is known.
+  teamPortal: boolean | null;
+  planReadFailed: boolean;
+  updatePlan: (subscription: SubscriptionSnapshot) => void;
 }
 
 // Client-side error code: Google sign-in succeeded but returned no Admin Portal session.
@@ -172,9 +180,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     }
   };
 
+  const { teamPortal, planReadFailed, updatePlan } = useTeamPortal(user?.id, Boolean(user?.isSuperAdmin));
+
   const hasPermission = (permission: string) => {
     if (!user) return false;
     if (user.isSuperAdmin) return true;
+    if (!planAllows(permission, teamPortal === true)) return false;
     return permissions.some((granted) => permissionMatches(granted, permission));
   };
 
@@ -192,6 +203,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     isSuperAdmin: !!user?.isSuperAdmin,
     tenantScopeId: user?.tenantId,
     hasPermission,
+    teamPortal,
+    planReadFailed,
+    updatePlan,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

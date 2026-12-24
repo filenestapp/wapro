@@ -78,6 +78,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		protected.Use(middleware.AdminAuthRequired(deps.AdminAuthService))
 		protected.Use(middleware.AdminRequireWorkspace(adminVerifiedEmailExempt(protected.BasePath())...))
 		protected.Use(middleware.AdminRequireVerifiedEmail(deps.AuthService, adminVerifiedEmailExempt(protected.BasePath())...))
+		protected.Use(middleware.AdminRequireFeature(deps.BillingService, "team_portal", adminTeamPortalExempt(protected.BasePath())...))
 		{
 			// Auth routes
 			protected.POST("/logout", adminAuth.Logout)

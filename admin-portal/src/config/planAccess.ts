@@ -1,0 +1,11 @@
+// What every plan can do in the portal besides billing and the account. Everything else needs
+// `team_portal` (contract §5). The names are the permissions of the routes that stay open.
+const everyPlan = new Set([
+  'users:list', 'users:get', 'users:update', 'users:delete',
+  'admin_users:list', 'admin_users:get', 'admin_users:delete',
+  'sessions:list', 'sessions:get', 'sessions:delete',
+  'api_keys:list', 'api_keys:get', 'api_keys:delete',
+  'billing:manage',
+]);
+
+export const planAllows = (permission: string, teamPortal: boolean) => teamPortal || everyPlan.has(permission);

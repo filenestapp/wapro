@@ -32,13 +32,13 @@ export const planCatalog: PlanCatalogEntry[] = [
   {
     code: 'pro',
     name: 'Pro',
-    tagline: 'Cloud sync and campaigns for growing teams.',
+    tagline: 'Cloud sync and campaigns for one person.',
     priceMonthly: 19,
     priceYearly: 182,
     seatsLabel: '1 WhatsApp seat',
     aiCreditsMonthly: 2000,
     storageLabel: '2 GB storage',
-    highlights: ['Cloud sync and cloud media', 'Bulk campaigns', 'Team portal', '14-day trial on new workspaces'],
+    highlights: ['Cloud sync and cloud media', 'Bulk campaigns', '14-day trial on new workspaces'],
   },
   {
     code: 'business',
@@ -49,7 +49,7 @@ export const planCatalog: PlanCatalogEntry[] = [
     seatsLabel: `${BUSINESS_SEATS} WhatsApp seats, each extra seat $${EXTRA_SEAT_PRICE.month}/mo or $${EXTRA_SEAT_PRICE.year}/yr`,
     aiCreditsMonthly: 10000,
     storageLabel: '10 GB storage',
-    highlights: ['Everything in Pro', 'Plugins, webhooks and workflows', 'Credentials and message forwarding'],
+    highlights: ['Everything in Pro', 'Team portal', 'Plugins, webhooks and workflows', 'Credentials and message forwarding'],
   },
 ];
 

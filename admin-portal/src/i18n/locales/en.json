@@ -758,6 +758,7 @@
   "users.role.help": "Changing the role signs the user out of the extension.",
   "users.role.default": "{name} (default)",
   "users.noRole": "No role (no limits)",
+  "users.roleSet": "Role set",
   "users.owner": "Workspace owner",
   "users.owner.help": "This is the workspace owner. The email, password, status, role and workspace cannot be changed here.",
   "users.pending": "Pending",

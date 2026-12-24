@@ -67,6 +67,35 @@ func RequireFeature(billing services.BillingService, featureKey string) gin.Hand
 	}
 }
 
+// AdminRequireFeature is the Admin Portal counterpart of RequireFeature: it runs after
+// AdminAuthRequired and refuses sessions and API keys of a workspace whose plan does not include
+// the feature. Platform super admins and exempt routes (see RouteExempt) are not affected.
+func AdminRequireFeature(billing services.BillingService, featureKey string, exemptRoutes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		scope, ok := GetAdminScope(c)
+		if billing == nil || RouteExempt(c.Request.Method, c.FullPath(), exemptRoutes) || !ok || scope.IsSuperAdmin || scope.TenantID == nil || *scope.TenantID == 0 {
+			c.Next()
+			return
+		}
+		if err := billing.CheckFeature(c.Request.Context(), *scope.TenantID, featureKey); err != nil {
+			if errors.Is(err, services.ErrUpgradeRequired) {
+				c.AbortWithStatusJSON(http.StatusPaymentRequired, gin.H{
+					"code":    "UPGRADE_REQUIRED",
+					"feature": featureKey,
+					"message": "This feature requires a paid plan upgrade",
+				})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"code":    http.StatusInternalServerError,
+				"message": "Failed to verify plan entitlement",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
 // ExceptMethod runs the handler for every request that does not use the given HTTP method.
 func ExceptMethod(method string, handler gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {

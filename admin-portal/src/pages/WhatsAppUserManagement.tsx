@@ -19,6 +19,7 @@ import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
 import TenantSelect from '../components/portal/TenantSelect';
 import { useRecordList } from '../components/portal/useRecordList';
+import { roleField } from '../utils/roleField';
 
 interface WhatsAppRole {
   id: number;
@@ -132,7 +133,8 @@ const WhatsAppUserManagement: React.FC = () => {
   const edited = editing !== null && editing !== 'new' ? editing : null;
   const editingOwner = isAccountOwner(edited);
   const formTenant = isSuperAdmin ? Number(chosenTenant) || undefined : tenantScopeId;
-  const formRoles = formTenant ? rolesByTenant[formTenant] : undefined;
+  // Without the right to see roles the form has no role field.
+  const formRoles = canListRoles && formTenant ? rolesByTenant[formTenant] : undefined;
   const moved = edited !== null && isSuperAdmin && formTenant !== edited.tenantId;
 
   useEffect(() => {
@@ -152,6 +154,7 @@ const WhatsAppUserManagement: React.FC = () => {
   const roleOf = (user: WhatsAppUser) => {
     if (isAccountOwner(user)) return t('users.owner');
     if (!user.whatsappRoleId) return t('users.noRole');
+    if (!canListRoles) return t('users.roleSet');
     return rolesByTenant[user.tenantId]?.find(role => role.id === user.whatsappRoleId)?.name || '-';
   };
 
@@ -200,9 +203,7 @@ const WhatsAppUserManagement: React.FC = () => {
       permissions: values.permissions?.trim() || '',
       profileImage: values.profileImage || '',
     };
-    // null clears the role. Without the field the server picks the default role for a new or moved
-    // user and keeps the role of any other. That is right as long as the roles have not loaded.
-    const role = formRoles ? { whatsappRoleId: values.whatsappRoleId ?? null } : {};
+    const role = roleField(formRoles, values.whatsappRoleId);
     const number = values.number?.trim() || '';
     try {
       if (editing === 'new') {

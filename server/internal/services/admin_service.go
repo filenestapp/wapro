@@ -788,7 +788,7 @@ func (s *AdminAuthService) getDefaultPermissions(role string) []string {
 		return []string{"*"} // All permissions
 	case "admin":
 		return []string{
-			"admin_users:list", "admin_users:get", "admin_users:create", "admin_users:update",
+			"admin_users:list", "admin_users:get", "admin_users:create", "admin_users:update", "admin_users:delete",
 			"analytics:dashboard", "analytics:top_tenants", "analytics:system_health",
 			"users:list", "users:get", "users:create", "users:update", "users:delete",
 			"tenants:list", "tenants:get", "tenants:update",

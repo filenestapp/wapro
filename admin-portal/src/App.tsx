@@ -46,7 +46,7 @@ const App: React.FC = () => {
   const t = useT();
   const { locale, setLocale } = useLocale();
   const { themeMode, setThemeMode } = usePortalTheme();
-  const { user, loading, logout, isAuthenticated, hasPermission, isSuperAdmin } = useAuth();
+  const { user, loading, logout, isAuthenticated, hasPermission, isSuperAdmin, teamPortal, planReadFailed, updatePlan } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const isStandaloneSwagger = location.pathname === '/swagger';
@@ -79,10 +79,12 @@ const App: React.FC = () => {
       .map(item => item.key)
   ), [hasPermission]);
   const currentPath = location.pathname.replace(/^\/+/, '');
-  const requestedRouteKey: CurrentRouteKey = location.pathname.startsWith('/chat/')
+  const isChat = teamPortal === true && location.pathname.startsWith('/chat/');
+  // Plans without the whole portal start at the billing page.
+  const fallbackRouteKey = teamPortal ? availableKeys[0] : 'billing';
+  const requestedRouteKey: CurrentRouteKey = isChat
     ? 'chat'
-    : routeAliases[currentPath] || (isPortalRouteKey(currentPath) ? currentPath : availableKeys[0] || 'dashboard');
-  const fallbackRouteKey = availableKeys[0];
+    : routeAliases[currentPath] || (isPortalRouteKey(currentPath) ? currentPath : fallbackRouteKey || 'dashboard');
   const activeKey: CurrentRouteKey | null = requestedRouteKey === 'chat'
     ? 'chat'
     : availableKeys.includes(requestedRouteKey)
@@ -91,12 +93,13 @@ const App: React.FC = () => {
         ? requestedRouteKey
         : fallbackRouteKey || null;
   useEffect(() => {
-    if (isStandaloneSwagger || !isAuthenticated || location.pathname.startsWith('/chat/')) return;
+    // While the plan is unknown the address stays, so its page opens once the plan was read.
+    if (isStandaloneSwagger || !isAuthenticated || teamPortal === null || isChat) return;
     if (!availableKeys.length) return;
     if (requestedRouteKey !== activeKey) {
       navigate(`/${activeKey}`, { replace: true });
     }
-  }, [activeKey, availableKeys.length, isAuthenticated, isStandaloneSwagger, location.pathname, navigate, requestedRouteKey]);
+  }, [activeKey, availableKeys.length, isAuthenticated, isChat, isStandaloneSwagger, navigate, requestedRouteKey, teamPortal]);
 
 
   const localeOptions = [
@@ -105,7 +108,7 @@ const App: React.FC = () => {
   ];
 
   const renderPage = () => {
-    if (location.pathname.startsWith('/chat/')) {
+    if (isChat) {
       return <ChatView />;
     }
 
@@ -202,7 +205,7 @@ const App: React.FC = () => {
       case 'settings':
         return <SettingsManagement />;
       case 'billing':
-        return <BillingManagement />;
+        return <BillingManagement onSubscription={isSuperAdmin ? undefined : updatePlan} />;
       default:
         return <TenantManagement />;
     }
@@ -225,6 +228,14 @@ const App: React.FC = () => {
     if (authPath === '/register') return <RegisterPage />;
     if (authPath === '/forgot-password') return <ForgotPasswordPage />;
     return <LoginPage />;
+  }
+
+  if (teamPortal === null && !planReadFailed) {
+    return (
+      <div className="portal-loading">
+        <Spin size="large" />
+      </div>
+    );
   }
 
   return (

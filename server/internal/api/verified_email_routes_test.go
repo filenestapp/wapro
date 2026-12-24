@@ -84,3 +84,36 @@ func TestVerifiedEmailExemptionsMatchRegisteredRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Without team_portal a workspace keeps its account and billing, its WhatsApp users, and the
+// removal of administrators, sessions and API keys. Nothing else.
+func TestTeamPortalExemptionsMatchRegisteredRoutes(t *testing.T) {
+	router := gin.New()
+	SetupAdminRoutes(router, Dependencies{})
+	open := map[string]bool{"/admin/logout": true, "/admin/me": true, "/admin/change-password": true}
+	methods := map[string]bool{
+		"GET /admin/users": true, "GET /admin/users/:id": true, "PUT /admin/users/:id": true, "DELETE /admin/users/:id": true,
+		"GET /admin/admin-users": true, "GET /admin/admin-users/:id": true, "DELETE /admin/admin-users/:id": true,
+		"GET /admin/sessions": true, "GET /admin/sessions/:id": true, "DELETE /admin/sessions/:id": true,
+		"GET /admin/api-keys": true, "GET /admin/api-keys/:id": true, "DELETE /admin/api-keys/:id": true,
+	}
+	found, billing := 0, 0
+	for _, r := range router.Routes() {
+		if isPublicAdminOpenAPIRoute(r.Path) {
+			continue
+		}
+		want := open[r.Path] || strings.HasPrefix(r.Path, "/admin/auth/email/") || strings.HasPrefix(r.Path, "/admin/billing/") || methods[r.Method+" "+r.Path]
+		if methods[r.Method+" "+r.Path] {
+			found++
+		}
+		if strings.HasPrefix(r.Path, "/admin/billing/") {
+			billing++
+		}
+		if got := middleware.RouteExempt(r.Method, r.Path, adminTeamPortalExempt("/admin")); got != want {
+			t.Errorf("%s %s: exempt=%v, want %v", r.Method, r.Path, got, want)
+		}
+	}
+	if billing < 3 || found != len(methods) {
+		t.Errorf("found %d billing routes and %d of %d other open routes", billing, found, len(methods))
+	}
+}
