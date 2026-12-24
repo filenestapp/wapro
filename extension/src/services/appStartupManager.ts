@@ -24,6 +24,8 @@ import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
 import workflowSchedulerService from './workflowSchedulerService';
 import { mergeKnowledgeConfigByTitle } from './sync/knowledgeConfigMerge';
+import { watchAccount } from './currentAccount';
+import { applyPublicTodo, newContent } from './sync/publicTodos';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
@@ -507,10 +509,11 @@ class AppStartupManager {
 
   private normalizeTasks(items: any[]): any[] {
     return items
-      .filter(item => item && item.title)
+      .filter(item => item && String(item.title ?? '').trim())
       .map(item => ({
         id: item.id || item.todoId,
-        title: item.title,
+        // As the cloud stores it, or it would differ at every start.
+        title: String(item.title).trim(),
         completed: item.completed === true,
         contactIds: this.normalizeStringArray(item.contactIds),
         dueDate: item.dueDate,
@@ -659,17 +662,20 @@ class AppStartupManager {
       return;
     }
 
-    const existingIds = new Set((await localDataProvider.todos.list()).map(item => String(item.id)));
-    for (const item of items) {
-      if (item.id && existingIds.has(String(item.id))) {
-        await localDataProvider.todos.update(String(item.id), item);
-        continue;
-      }
+    const todos = new Map((await localDataProvider.todos.list()).map(todo => [String(todo.id), todo]));
+    const isNew = (item: any) => {
+      const existing = item.id ? todos.get(String(item.id)) : undefined;
+      return !existing || !!newContent(item, existing);
+    };
+    if (!items.some(isNew)) return;
 
-      const created = await localDataProvider.todos.create(item);
-      if (created?.id) {
-        existingIds.add(String(created.id));
-      }
+    // First take over what the user did on other devices. This waits a few seconds at most, and without an
+    // answer the next sync keeps the state of the cloud (see publicTodos.ts).
+    const isCurrent = watchAccount();
+    await todoSyncManager.isUpToDate();
+    for (const item of items) {
+      if (!isCurrent()) throw new Error('The workspace or account changed while the shared to-dos were applied');
+      await applyPublicTodo(item);
     }
   }
 

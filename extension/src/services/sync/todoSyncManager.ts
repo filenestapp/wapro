@@ -10,6 +10,7 @@ import { plannedHere, plannedInCloud } from '../todoDevice';
 import { inOrder, isNoted, isUnsynced, nextStep, noteDeletion, noteSending, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
 import type { WAProDatabase } from '../../utils/database/schema';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { isSharedEdit } from './publicTodos';
 
 const UP_TO_DATE_WAIT_MS = 15_000;
 const RECENT_ANSWER_MS = 30_000;
@@ -292,7 +293,9 @@ class TodoSyncManager {
 
   /** The time of an edit made here, by the clock of the server. */
   private serverTime(todo: DbTodo): number {
-    return (todo.updatedAt ? new Date(todo.updatedAt).getTime() : 0) + (this.clock?.offset ?? 0);
+    const time = todo.updatedAt ? new Date(todo.updatedAt).getTime() : 0;
+    // The shared settings continue from the time in the cloud, see publicTodos.ts.
+    return isSharedEdit(todo) ? time : time + (this.clock?.offset ?? 0);
   }
 
   private setClock(serverTime: number, asked: number) {
@@ -398,7 +401,9 @@ class TodoSyncManager {
       }
 
       const unsynced = !!existing && isUnsynced(existing);
-      const editedLater = unsynced && this.serverTime(existing) > cloudTime;
+      // Content of the shared settings gives way to every change in the cloud, and the next start brings it again.
+      const sharedEdit = unsynced && isSharedEdit(existing);
+      const editedLater = unsynced && !sharedEdit && this.serverTime(existing) > cloudTime;
       const raised = Math.max(localVersion, version + 1);
 
       if (item.deleted) {
@@ -407,6 +412,9 @@ class TodoSyncManager {
         else await database.todos.delete(id);
         return;
       }
+
+      // The cloud does not have the content of the shared settings yet, and nothing else changed.
+      if (sharedEdit && localVersion > version) return;
 
       // An older answer, or nothing new.
       if (existing && !unsynced && existing.syncedBy === account && (localVersion > version || (localVersion === version && existing.syncedTime === cloudTime))) return;
