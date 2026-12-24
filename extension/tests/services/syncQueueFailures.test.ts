@@ -1,0 +1,317 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appStartupManager } from '../../src/services/appStartupManager'
+import { APIError, apiClient } from '../../src/services/apiClient'
+import { authService } from '../../src/services/authService'
+import { billingService } from '../../src/services/billingService'
+import { hybridDataProvider as data } from '../../src/services/dataProviders/hybridProvider'
+import { syncQueue } from '../../src/services/dataProviders/syncQueue'
+import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database'
+
+/** What the cloud holds, and the writes that it accepted. */
+let rows: Map<string, any>
+let written: Array<{ request: string; body: any }>
+/** Every write that was tried. */
+let tried: string[]
+let failure: (() => never) | null
+
+const fail = {
+  network: () => { throw new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false) },
+  'server error': () => { throw new APIError('Internal error', 503, 503, null, false) },
+  refusal: () => { throw new APIError('Invalid content', 400, 400, null, false) },
+}
+const restart = async () => {
+  (syncQueue as any).queue = []
+  ;(syncQueue as any).loaded = new WeakSet()
+  await (appStartupManager as any).rebuildSyncQueue()
+}
+const settle = async () => { while ((syncQueue as any).processing) await (syncQueue as any).processing }
+
+beforeEach(async () => {
+  rows = new Map(); written = []; tried = []; failure = null;
+  await initializeDatabase('15550000007@c.us', { skipDefaults: true })
+  await Promise.all(db.tables.map(table => table.clear()))
+  await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any)
+  await syncQueue.clearQueue()
+  data.setOnlineStatus(true)
+  data.setSyncEnabled(true)
+  const state = authService.getState()
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: 1, isOnline: true, userAuth: { tenant: { id: 10 } } }) as any)
+  vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true)
+  vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
+  vi.spyOn(apiClient, 'request').mockImplementation((async (path: string, { method = 'GET', body }: any = {}) => {
+    const id = decodeURIComponent(path.split('?')[0].split('/')[3] ?? '')
+    if (method !== 'GET') tried.push(`${method} ${path}`)
+    failure?.()
+    if (method === 'GET') {
+      if (path === '/user/custom-tags') return { code: 0, data: { data: [...rows.values()] } }
+      if (!rows.has(id)) throw new APIError('Not found', 404, 404, null, false)
+      return { code: 0, data: { data: rows.get(id) } }
+    }
+    // These routes answer like this when the record is missing.
+    if (/^\/user\/(custom-tags|media|media-tags)\/./.test(path) && !rows.has(id)) throw new APIError('Internal error', 500, 500, null, false)
+    if (method === 'DELETE') rows.delete(id)
+    else if (body?.id ?? id) rows.set(body?.id ?? id, { ...rows.get(body?.id ?? id), ...body })
+    const sent = body === undefined ? undefined : JSON.parse(JSON.stringify(body))
+    written.push({ request: `${method} ${path}`, body: sent })
+    return { code: 0, data: { ...sent, data: sent, setting: { key: id, ...sent } } }
+  }) as any)
+})
+afterEach(async () => {
+  await settle()
+  vi.restoreAllMocks()
+  await syncQueue.clearQueue()
+})
+afterAll(() => closeAllDatabases())
+
+const record: Record<string, any> = {
+  contacts: { contactInfo: { id: 'x1', name: 'One' }, customData: {} },
+  knowledge: { title: 'One', answer: 'A', answerType: 'text', tags: ['t'] },
+  messages: { template: 'One', content: 'A' },
+  campaigns: { name: 'One', contactIds: ['c1'], status: 'draft' },
+  timeBasedReplies: { name: 'One', startTime: '09:00', endTime: '10:00', message: 'A', daysOfWeek: [1], enabled: true },
+  actions: { name: 'One', action: '{}', label: 'frontend', description: 'D' },
+  customTags: { name: 'One', color: '#111111' },
+  aiAnalysisReports: { title: 'One', promptId: 'p', promptName: 'P', promptType: 'custom', contacts: [], messageCount: 0, results: [], status: 'completed' },
+  aiPrompts: { name: 'One', content: 'A', type: 'custom', isActive: true },
+  media: { name: 'One', originalName: 'One', type: 'image', size: 1, mimeType: 'image/png', url: 'https://example.com/a.png', tags: [] },
+  mediaTags: { name: 'One', color: '#111111' },
+  plugins: { name: 'One', webhookUrl: 'https://example.com/hook', scope: 'all', position: 'below-name' },
+}
+const change: Record<string, any> = {
+  contacts: { notes: 'Edited' }, messages: { content: 'Edited' }, knowledge: { title: 'Edited' }, aiAnalysisReports: { title: 'Edited' },
+}
+const provider = (type: string) => (data as any)[type]
+const create = (type: string, id = 'x1') => provider(type).create({ id, ...structuredClone(record[type]) })
+const update = (type: string, id = 'x1') => provider(type).update(id, change[type] ?? { name: 'Edited' })
+
+const writes: Array<[string, string, () => Promise<unknown>]> = Object.keys(record).flatMap(type => [
+  [type, 'create', () => create(type)],
+  [type, 'update', () => update(type)],
+  [type, 'delete', () => provider(type).delete('x1')],
+] as Array<[string, string, () => Promise<unknown>]>)
+writes.push(
+  ['campaigns', 'start', () => data.campaigns.start('x1')],
+  ['campaigns', 'pause', () => data.campaigns.pause('x1')],
+  ['campaigns', 'resume', () => data.campaigns.resume('x1')],
+  ['campaigns', 'cancel', () => data.campaigns.cancel('x1')],
+  ['plugins', 'toggle', () => data.plugins.toggle('x1', false)],
+  ['media', 'incrementUsageCount', () => data.media.incrementUsageCount('x1')],
+  ['mediaTags', 'incrementUsage', () => data.mediaTags.incrementUsage('x1')],
+  ['mediaTags', 'upsert of a new tag', () => data.mediaTags.upsert('x1', record.mediaTags)],
+  ['mediaTags', 'upsert', () => data.mediaTags.upsert('x1', { ...record.mediaTags, name: 'Edited' })],
+  ['settings', 'set', () => data.settings.set('theme', 'dark')],
+  ['settings', 'delete', () => data.settings.delete('theme')],
+  ['callLogs', 'bulkUpsert', () => data.callLogs.bulkUpsert([{ id: 'x1', peerJid: 'c1', callType: 'voice', timestamp: 1, updatedAt: new Date() }] as any)],
+  ...['knowledge', 'messages', 'campaigns', 'timeBasedReplies', 'actions', 'customTags', 'aiAnalysisReports', 'aiPrompts', 'plugins']
+    .map(type => [type, 'bulkUpsert', () => provider(type).bulkUpsert([{ id: 'x1', ...structuredClone(record[type]) }])] as [string, string, () => Promise<unknown>]),
+  ['settings', 'bulkUpsert', () => data.settings.bulkUpsert([{ key: 'theme', value: 'dark' }])],
+)
+const isNew = (operation: string) => ['create', 'bulkUpsert', 'upsert of a new tag'].includes(operation)
+const timeless = (requests: typeof written) => JSON.parse(JSON.stringify(requests, (key, value) => /At$|^version$/.test(key) ? undefined : value))
+
+describe.each(writes)('%s %s', (type, operation, write) => {
+  /** A record that is in the cloud already, and the write that is under test. */
+  const prepare = async () => {
+    await Promise.all(db.tables.filter(({ name }) => name !== 'settings' && name !== 'syncQueue').map(table => table.clear()))
+    rows.clear()
+    if (record[type] && !isNew(operation)) await create(type)
+    if (type === 'settings' && operation === 'delete') await data.settings.set('theme', 'dark')
+    written = []; tried = []
+  }
+
+  it.each(['network', 'server error'] as const)('arrives once, as when it is sent at once, after a long %s failure and a restart', async kind => {
+    await prepare()
+    await write()
+    const expected = timeless(written)
+    expect(expected.length).toBeGreaterThan(0)
+
+    await prepare()
+    failure = fail[kind]
+    await write()
+    for (let i = 0; i < 6; i++) await syncQueue.processQueue()
+    expect(await db.syncQueue.count()).toBe(1)
+    await restart()
+    expect(await db.syncQueue.count()).toBe(1)
+    failure = null
+    await restart()
+    await syncQueue.processQueue()
+    // The stored record can also have default values.
+    expect(written).toHaveLength(expected.length)
+    expect(timeless(written)).toMatchObject(expected)
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(syncQueue.getQueueSize()).toBe(0)
+  })
+
+  it('is kept after a refusal, shown, and only sent again when asked, also after a restart', async () => {
+    await prepare()
+    failure = fail.refusal
+    await write()
+    const once = tried.length
+    await syncQueue.processQueue()
+    await restart()
+    await syncQueue.processQueue()
+    expect(tried).toHaveLength(once)
+    expect(await syncQueue.getUnsynced()).toEqual({ waiting: 0, refused: [{ module: type, count: 1 }] })
+    failure = null
+    await syncQueue.retryRefused()
+    expect(written.length).toBeGreaterThan(0)
+    expect(await syncQueue.getUnsynced()).toEqual({ waiting: 0, refused: [] })
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+})
+
+describe('the order of changes of one record', () => {
+  it('joins edits made during an outage and sends the last state', async () => {
+    await create('plugins')
+    written = []
+    failure = fail.network
+    await data.plugins.update('x1', { name: 'A', icon: 'one' })
+    await data.plugins.update('x1', { name: 'B' })
+    await settle()
+    expect(await db.syncQueue.count()).toBe(1)
+    failure = null
+    await restart()
+    expect(written).toHaveLength(1)
+    expect(written[0].body).toMatchObject({ name: 'B', icon: 'one' })
+  })
+
+  it('does not let an older edit replace a newer one after the connection is back', async () => {
+    await create('plugins')
+    failure = fail.network
+    await data.plugins.update('x1', { name: 'Old' })
+    failure = null
+    await data.plugins.update('x1', { name: 'New' })
+    await settle()
+    await syncQueue.processQueue()
+    expect(rows.get('x1').name).toBe('New')
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it('does not hold up other records', async () => {
+    await create('plugins')
+    failure = fail.network
+    await update('plugins')
+    failure = null
+    written = []
+    await create('plugins', 'x2')
+    expect(written.map(({ request }) => request)).toEqual(['POST /user/plugins'])
+  })
+
+  it('needs only the deletion of a record that never arrived', async () => {
+    failure = fail.network
+    for (const type of ['plugins', 'customTags', 'media', 'mediaTags']) {
+      await create(type)
+      await update(type)
+      await provider(type).delete('x1')
+    }
+    await settle()
+    expect((await db.syncQueue.toArray()).map(item => item.operationType)).toEqual(['delete', 'delete', 'delete', 'delete'])
+    failure = null
+    await restart()
+    await syncQueue.processQueue()
+    // The cloud never had them.
+    expect(await db.syncQueue.count()).toBe(0)
+    expect(rows.size).toBe(0)
+  })
+
+  it('sends a refused change again with the correction of the user', async () => {
+    await create('plugins')
+    failure = fail.refusal
+    await data.plugins.update('x1', { name: 'Wrong', icon: 'one' })
+    failure = null
+    written = []
+    await data.plugins.update('x1', { name: 'Right' })
+    await settle()
+    expect(rows.get('x1')).toMatchObject({ name: 'Right', icon: 'one' })
+    expect((await syncQueue.getUnsynced()).refused).toEqual([])
+  })
+
+  it('a deletion that arrives removes the refused change', async () => {
+    await create('plugins')
+    failure = fail.refusal
+    await update('plugins')
+    failure = null
+    await data.plugins.delete('x1')
+    expect(rows.size).toBe(0)
+    expect(await db.syncQueue.count()).toBe(0)
+  })
+
+  it('a change of many records that keeps failing does not hold up a deletion for ever', async () => {
+    await create('messages')
+    failure = fail['server error']
+    await data.messages.bulkUpsert([{ id: 'x2', ...record.messages }])
+    await data.messages.delete('x1')
+    const request = vi.mocked(apiClient.request)
+    const answer = request.getMockImplementation()!
+    failure = null
+    request.mockImplementation((async (path: string, options: any) => {
+      if (options?.method !== 'DELETE') throw new APIError('Internal error', 500, 500, null, false)
+      return answer(path, options)
+    }) as any)
+    for (let i = 0; i < 4; i++) await syncQueue.processQueue()
+    expect(rows.has('x1')).toBe(false)
+    expect((await db.syncQueue.toArray()).map(item => item.operationType)).toEqual(['bulkUpsert'])
+  })
+})
+
+describe('the pauses', () => {
+  it('grow up to five minutes, and a reconnection does not wait for them', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    failure = fail.network
+    await create('plugins')
+    tried = []
+    const lookups = vi.mocked(apiClient.request)
+    const pauses: number[] = []
+    for (let i = 0; i < 6; i++) {
+      lookups.mockClear()
+      let waited = 0
+      while (!lookups.mock.calls.length) {
+        await syncQueue.processQueue(true)
+        if (lookups.mock.calls.length) break
+        now += 30_000; waited += 30
+      }
+      pauses.push(waited)
+    }
+    expect(pauses).toEqual([0, 30, 60, 120, 240, 300])
+    expect((await syncQueue.getUnsynced()).waiting).toBe(1)
+    failure = null
+    data.setOnlineStatus(false)
+    data.setOnlineStatus(true)
+    await settle()
+    expect(rows.has('x1')).toBe(true)
+  })
+})
+
+it('a dismissed change is not sent any more', async () => {
+  failure = fail.refusal
+  await create('plugins')
+  await syncQueue.dismissRefused()
+  failure = null
+  await restart()
+  expect(written).toEqual([])
+  expect(await db.plugins.get('x1')).toBeTruthy()
+})
+
+it('refused changes of another user are not shown and not sent', async () => {
+  failure = fail.refusal
+  await create('plugins')
+  const state = authService.getState()
+  vi.mocked(authService.getState).mockImplementation(() => ({ ...state, userId: 2 }) as any)
+  failure = null
+  expect((await syncQueue.getUnsynced()).refused).toEqual([])
+  await syncQueue.retryRefused()
+  await syncQueue.dismissRefused()
+  expect(written).toEqual([])
+  expect(await db.syncQueue.count()).toBe(1)
+})
+
+it('a change that another tab has sent is not sent again', async () => {
+  failure = fail.network
+  await create('plugins')
+  await db.syncQueue.clear()
+  failure = null
+  await syncQueue.processQueue()
+  expect(written).toEqual([])
+  expect(syncQueue.getQueueSize()).toBe(0)
+})

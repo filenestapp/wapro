@@ -1537,13 +1537,13 @@ class RemoteCustomTagProvider implements CustomTagDataProvider {
     let addedIds: string[] = [];
     let updatedIds: string[] = [];
 
+    // The server cannot update a tag that it does not have.
+    const known = new Set((await this.list()).map(tag => tag.id));
     for (const tag of tags) {
-      if (tag.id !== undefined) {
-        const result = await this.update(tag.id, tag);
-        if (result) {
-          updatedIds.push(tag.id);
-          continue;
-        }
+      if (tag.id !== undefined && known.has(tag.id)) {
+        await this.update(tag.id, tag);
+        updatedIds.push(tag.id);
+        continue;
       }
 
       const result = await this.create(tag);

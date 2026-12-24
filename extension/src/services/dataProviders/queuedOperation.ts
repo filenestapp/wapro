@@ -86,12 +86,7 @@ const allOperations = (): Record<string, Record<string, Send>> => ({
       const tag = missing && await localDataProvider.customTags.get(id);
       if (tag) await cloud.customTags.create(tag);
     },
-    bulkUpsert: async ({ tags }) => {
-      for (const tag of tags) {
-        if (await customTagInCloud(tag.id)) await cloud.customTags.update(tag.id, tag);
-        else await cloud.customTags.create(tag);
-      }
-    },
+    bulkUpsert: ({ tags }) => cloud.customTags.bulkUpsert(tags),
   },
   media: {
     ...lookedUp(cloud.media as any, id => cloud.media.get(id)),
