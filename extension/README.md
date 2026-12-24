@@ -125,7 +125,9 @@ wa-plus-extension/
 
 ### Scripts
 
-- `npm run dev` - Development build with watch mode
+- `npm run dev` - Development build with watch mode. Load `dist/` in Chrome. Its extension ID is the
+  same in every folder, and it can reach the hosts set in `.env.development.local`. A desktop build
+  replaces `dist/`, so run this again afterwards.
 - `npm run build` - Production build
 - `npm run preview` - Preview built files
 
