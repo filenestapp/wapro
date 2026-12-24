@@ -74,11 +74,13 @@ describe('shared account center', () => {
     expect(await view.findByText(verified.emailHint)).toBeVisible();
     expect(view.queryByText(/seat@|Chat alias/)).toBeNull();
     for (const value of ['Studio', 'Member', '4', '13', '1,987', '2,000', '0 / 1']) expect(view.getByText(value)).toBeVisible();
-    const paid = { ...trial, status: 'active', currentPeriodEnd: '2030-06-12T12:00:00Z', hasStripeCustomer: true };
+    const paid = { ...trial, status: 'active', currentPeriodEnd: '2030-06-12T12:00:00Z', hasStripeCustomer: true, hasStripeSubscription: true };
     event('billing:subscription-updated', paid);
     expect(view.getByText(/Jun 12, 2030/)).toBeVisible();
     expect(view.queryByText('Trial days left')).toBeNull();
-    expect(view.getByRole('button', { name: 'Manage plan' })).toBeVisible();
+    // Only the owner pays.
+    expect(view.getByText('Please ask the workspace owner to upgrade or manage the plan.')).toBeVisible();
+    expect(view.queryByRole('button', { name: /Manage plan|Upgrade|Subscribe/ })).toBeNull();
     event('billing:subscription-updated', { ...trial, trialEndsAt: '2000-01-01T00:00:00Z', effectivePlanCode: 'free' });
     expect(view.getByText('Your trial has ended.')).toBeVisible();
     expect(view.getByText('0')).toBeVisible();
@@ -116,6 +118,49 @@ describe('shared account center', () => {
     fireEvent.keyDown(view.getByRole('textbox', { name: 'Name' }), { key: 'Escape' });
     expect(view.getByText('ana')).toBeVisible();
     expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers the owner Business during the trial and on Pro, and plan management on Business', async () => {
+    const owner = subscription => ({ tenant: { id: 1, name: 'Studio' }, user: { id: 7, role: 'owner', displayName: 'ana' }, subscription });
+    const opened = vi.fn();
+    window.addEventListener('billing:open-upgrade', opened);
+    vi.spyOn(billingService, 'listPlans').mockResolvedValue([]);
+    try {
+      session = owner(trial);
+      panel();
+      let view = open();
+      expect(view.getByRole('button', { name: 'Subscribe to Pro' })).toBeVisible();
+      fireEvent.click(view.getByRole('button', { name: 'Upgrade to Business' }));
+      expect(opened.mock.lastCall[0].detail).toEqual({ planCode: 'business' });
+
+      // A checkout that was opened but not paid is no plan to manage.
+      change(owner({ ...trial, trialEndsAt: '2000-01-01T00:00:00Z', effectivePlanCode: 'free', hasStripeCustomer: true }));
+      view = open();
+      expect(view.getByRole('button', { name: 'Subscribe to Pro' })).toBeVisible();
+      expect(view.queryByRole('button', { name: 'Manage plan' })).toBeNull();
+
+      const paid = { ...trial, status: 'active', hasStripeCustomer: true, hasStripeSubscription: true };
+      change(owner(paid));
+      view = open();
+      expect(view.getByText(/From \$49\/mo/)).toBeVisible();
+      expect(view.getByRole('button', { name: 'Upgrade to Business' })).toBeVisible();
+      expect(view.getByRole('button', { name: 'Manage plan' })).toBeVisible();
+
+      change(owner({ ...paid, billingInterval: 'year' }));
+      view = open();
+      expect(view.getByText(/From \$470\/yr/)).toBeVisible();
+      // After it ended, the upgrade starts with monthly prices again.
+      change(owner({ ...paid, billingInterval: 'year', status: 'canceled', hasStripeSubscription: false }));
+      view = open();
+      expect(view.getByText(/From \$49\/mo/)).toBeVisible();
+
+      change(owner({ ...paid, planCode: 'business', effectivePlanCode: 'business' }));
+      view = open();
+      expect(view.queryByRole('button', { name: 'Upgrade to Business' })).toBeNull();
+      expect(view.getByRole('button', { name: 'Manage plan' })).toBeVisible();
+    } finally {
+      window.removeEventListener('billing:open-upgrade', opened);
+    }
   });
 
   it('clears guest and switched sessions, ignoring old replies and unscoped credit values', async () => {
@@ -254,8 +299,5 @@ describe('shared account center', () => {
     event('online');
     expect(await view.findByText('Verified')).toBeVisible();
     expect(view.getAllByText('Pro')).toHaveLength(2);
-    vi.spyOn(billingService, 'listPlans').mockResolvedValue([]);
-    fireEvent.click(view.getByRole('button', { name: 'Upgrade' }));
-    expect(await screen.findByText('Choose your WAPro plan')).toBeVisible();
   });
 });

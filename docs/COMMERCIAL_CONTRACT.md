@@ -48,6 +48,8 @@ Standard success responses wrap data as:
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2), or changes the account names (§4.1 item 13) | Ask the person to contact the workspace owner or administrator |
 | `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace | Ask the person to contact the workspace administrator |
 | `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat, or anyone binds the number of another account that has its own email (§4.1 item 4) | Ask the person to sign in with the account of this number or to open WhatsApp with their own number |
+| `409` | `SEAT_CHANGE_SCHEDULED` | A change of the subscription already waits for the end of the billing period (§4.2 item 3, §5 item 5) | Say so and offer the Stripe billing portal, where the customer can remove it |
+| `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
 
 Integration routes add their own codes, listed in §4.4: `INTEGRATION_NOT_FOUND`, `INTEGRATION_CHANGED`, `INTEGRATION_LIMIT_REACHED`, `INTEGRATION_RUN_FAILED` and `INTEGRATION_UNAVAILABLE`.
@@ -305,6 +307,8 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
        "currentPeriodEnd": null,
        "cancelAtPeriodEnd": false,
        "hasStripeCustomer": false,
+       "hasStripeSubscription": false,
+       "hasOpenInvoice": false,
        "features": { "cloud_sync": true, "cloud_media": true, "bulk_campaigns": true, "ai": true, "plugins_webhooks": false, "team_portal": false },
        "pages": { ... },
        "operations": { ... },
@@ -313,11 +317,16 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
      }
      ```
    - When more seats are in use than the plan includes, the owner's account keeps the plan first, then the other seats in the order they joined. The remaining seats can sign in, keep their data and have the functions of the Free plan, including AI from the shared credits. Their snapshot has `"seatOverLimit": true`, `effectivePlanCode` `free` and no `entitlementToken`, and routes of the paid plan answer them `402 UPGRADE_REQUIRED`. The field is left out for everyone else, and for every seat while the effective plan of the workspace is Free.
+   - `hasStripeSubscription` is `false` when Stripe has no running subscription, for example after a checkout that was not paid.
+   - `hasOpenInvoice` is `true` while the newest Stripe invoice waits for its payment.
 3. **`POST /api/billing/checkout-session`** (Bearer JWT required)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "https://checkout.stripe.com/..." }`
    - `quantity` is the total number of seats. Business has at least `3`: a lower or missing value counts as `3`. More than `100` answers `400`. Pro is always `1`.
    - Only a Pro checkout can start with the `14`-day trial. Business is charged at once.
+   - A workspace whose Stripe subscription still exists (`active` or `trialing`) gets no second one. `checkoutUrl` is then the Stripe page that shows the price difference and asks the customer to confirm the change of plan, interval or seats. Stripe opens `successUrl` after the confirmation and links back to `cancelUrl`.
+   - A new checkout closes the earlier open checkout pages of the workspace, so only the newest can be paid.
+   - Errors for such a workspace: `400` when plan, interval and seats stay the same, `400` for a yearly Pro plan that asks for a monthly Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period, `409 SUBSCRIPTION_PAYMENT_DUE` when the subscription has an unpaid invoice.
    - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 4. **`POST /api/billing/portal-session`** (Bearer JWT required)
    - Request: `{ "returnUrl": "..." }`
@@ -325,6 +334,8 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
    - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 5. **`POST /api/webhooks/stripe`** (Public, `Stripe-Signature` verified)
    - Response: `200 OK` `{ "received": true }` (idempotent via `billing_events.stripe_event_id`).
+   - Plan, seats, credits, storage and period change only when the Stripe invoice is paid. Until then the workspace keeps what it had. After a failed payment (`past_due`, `unpaid`) or a cancellation, the plan stays until the end of the last paid period.
+   - A second paid subscription does not replace the stored one. The server logs an error, and a person cancels and refunds it.
 
 ### 4.3 Smart Follow-up Analysis (`POST /api/user/ai/follow-up/analyze`)
 
@@ -579,14 +590,15 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 3. **`POST /admin/billing/checkout-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "planCode": "pro" | "business", "interval": "month" | "year", "quantity": 1, "successUrl": "...", "cancelUrl": "..." }`
    - Response `data`: `{ "checkoutUrl": "..." }`
-   - `quantity` as in `POST /api/billing/checkout-session`.
+   - `quantity`, an existing subscription and the errors as in `POST /api/billing/checkout-session` (§4.2 item 3). A platform super admin gets `403` for a workspace other than their own.
 4. **`POST /admin/billing/portal-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "..." }`
+   - A platform super admin gets `403` for a workspace other than their own.
 5. **`POST /admin/billing/seats`** (Bearer Admin Token, permission `billing:manage`)
    - Request: `{ "seats": 5, "returnUrl": "..." }`, where `seats` is the new total number of seats of a paid Business plan.
    - Response `data`: `{ "portalUrl": "..." }`, the Stripe page that shows the price difference and asks for confirmation. Nothing changes before the customer confirms. More seats are available at once and charged for the rest of the period. Fewer seats apply from the next billing period. If more seats are in use then, no seat can be added or activated until enough are free. No user or data is deleted.
-   - Errors: `400` for fewer than 3 seats, more than 100 or the current number, `402 UPGRADE_REQUIRED` (`"feature": "extra_seats"`) without a paid Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period. The customer can remove that one in the Stripe billing portal.
+   - Errors: `400` for fewer than 3 seats, more than 100 or the current number, `402 UPGRADE_REQUIRED` (`"feature": "extra_seats"`) without a paid Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period. The customer can remove that one in the Stripe billing portal. `409 SUBSCRIPTION_PAYMENT_DUE` when the subscription has an unpaid invoice. A platform super admin gets `403` for a workspace other than their own.
 6. **`GET /admin/integrations/actions?tenantId=<id>`** (Bearer Admin Token, permission `tenant_public_configs:get`)
    - Lists the team actions of the workspace (§4.4). Only super admins may name another workspace, and they have to name one.
    - Response `data`: `[{ "id": "act_...", "name": "Find order", "kind": "read", "connectionName": "Order system", "inputs": ["contact.phone"] }]`
@@ -616,7 +628,7 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
    - Invite: `{ "email": "...", "whatsappRoleId": 2, "locale": "en" }`. Without `whatsappRoleId` the member gets the default role, `null` or `0` means none. Resend: `{ "locale": "en" }`, optional. `locale` is the language of the email. Response `data` of both: the invitation as in item 11.
    - The email contains `<portal>/accept-invitation#token=<token>`. The link works for 7 days. The server stores only a digest of the token. Sending again makes a new link, starts 7 new days and ends the earlier link. Withdrawing ends the link and works the same on every plan.
    - An open invitation uses a seat. The first invitation and sending an expired one again answer `402 SEAT_LIMIT_REACHED` when none is free.
-   - Errors: `402 UPGRADE_REQUIRED` without the Business plan, `409 EMAIL_IN_USE` when a WAPro account or administrator has the address, `409 INVITATION_EXISTS` when the address has an open invitation in this workspace, `400 INVALID_EMAIL`, `400` for a role of another workspace, `404` for an unknown invitation, `409` when the workspace is disabled, `503 EMAIL_CODE_UNAVAILABLE` when emails cannot be sent.
+   - Errors: `402 UPGRADE_REQUIRED` for a first invitation or sending one again without the Business plan, `409 EMAIL_IN_USE` when a WAPro account or administrator has the address, `409 INVITATION_EXISTS` when the address has an open invitation in this workspace, `400 INVALID_EMAIL`, `400` for a role of another workspace, `404` for an unknown invitation, `409` when the workspace is disabled, `503 EMAIL_CODE_UNAVAILABLE` when emails cannot be sent.
    - `429 RESEND_COOLDOWN` with `retryAfterSeconds`: one invitation email per address in 60 seconds, 100 per workspace in 24 hours.
 14. **`POST /admin/seats/:id/handover`** (Bearer Admin Token, permission `seats:manage`)
    - Request, response and errors as for an invitation in item 13. Without `whatsappRoleId` the role of the seat stays. The seat of the owner answers `409`, a seat with an open invitation to take it over `409 INVITATION_EXISTS`.
@@ -635,5 +647,6 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 - **Stripe Checkout Success / Cancel**:
   - Success: `https://admin-portal.wapro.ai/billing?checkout=success`
   - Cancel: `https://admin-portal.wapro.ai/billing?checkout=canceled`
+  - Both show their result without an Admin Portal session, because customers also pay from the extension and wapro-app. That page shows no account data.
 - **Stripe Customer Portal Return**:
   `https://admin-portal.wapro.ai/billing`

@@ -97,8 +97,15 @@ func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrStripeNotConfigured):
 			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
-		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount):
+		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount),
+			errors.Is(err, services.ErrPlanUnchanged), errors.Is(err, services.ErrYearlyPlanOnly):
 			response.BadRequestError(c, err.Error())
+		case errors.Is(err, services.ErrSeatChangeScheduled):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
+				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		case errors.Is(err, services.ErrPaymentDue):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
+				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})
 		default:
 			response.InternalServerError(c, "Failed to create checkout session", err)
 		}

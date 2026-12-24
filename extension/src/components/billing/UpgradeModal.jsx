@@ -5,12 +5,21 @@ import { authService } from '../../services/authService';
 import { ALL_NAV_GROUPS, permissionKey } from '../navGroups';
 import AccessAction from './AccessAction';
 import { reasonCopy, showsPlans } from './accessReason';
+import BusinessUpgrade from './BusinessUpgrade';
+import { openPaymentPage } from './paymentPage';
 import { billingService } from '../../services/billingService';
 import { EMAIL_VERIFICATION_REQUIRED, isPaywallErrorCode } from '../../services/apiClient';
 
 const isHandledByGateEvent = (error) =>
   error?.code === EMAIL_VERIFICATION_REQUIRED ||
   ((error?.status === 402 || error?.status === 429) && isPaywallErrorCode(error?.code));
+
+// Refusals of the server that name what to do first (contract §3.2).
+const CHECKOUT_ERRORS = {
+  OWNER_REQUIRED: 'upgradeOwnerOnly',
+  SEAT_CHANGE_SCHEDULED: 'upgradeScheduled',
+  SUBSCRIPTION_PAYMENT_DUE: 'upgradePaymentDue',
+};
 
 const FALLBACK_PLANS = [
   {
@@ -46,8 +55,11 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const [plans, setPlans] = useState(FALLBACK_PLANS);
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [errorKey, setErrorKey] = useState('');
+  // The Business step: seats, interval and price before the Stripe page.
+  const [businessStep, setBusinessStep] = useState(false);
   const dialog = useRef(null);
   const trigger = useRef(null);
+  const heading = useRef(null);
   const feature = paywallDetail?.code === 'UPGRADE_REQUIRED' ? paywallDetail.feature : null;
   const group = feature && !paywallDetail.pageOnly && ALL_NAV_GROUPS.find(item => item.id === feature);
   const page = feature && ALL_NAV_GROUPS.flatMap(item => item.pages).find(item => item.id === feature);
@@ -72,11 +84,17 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
     return () => node?.close?.();
   }, [isOpen]);
 
+  // The button that opened the step is gone.
+  useEffect(() => {
+    if (isOpen && businessStep) heading.current?.focus();
+  }, [isOpen, businessStep]);
+
   useEffect(() => {
     const handlePaywall = (event) => {
       const detail = event?.detail || null;
       if (!dialog.current) trigger.current = document.activeElement;
       setPaywallDetail(detail);
+      setBusinessStep(detail?.planCode === 'business');
       setErrorKey(event?.type === 'billing:open-upgrade' && detail?.checkoutFailed ? 'billingCheckoutError' : '');
       if (event?.type === 'billing:open-upgrade' && (detail?.interval === 'month' || detail?.interval === 'year')) {
         setInterval(detail.interval);
@@ -133,7 +151,15 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
     (trialDays !== null && trialDays <= 0) || (subscription?.status === 'expired' && subscription.trialEndsAt)
   );
 
+  // Without a known role the server decides.
+  const role = isAuthenticated && authService.getState?.()?.userAuth?.user?.role;
+  const isOwner = !role || role === 'owner';
+  const paymentDue = isAuthenticated && subscription?.hasStripeCustomer
+    && ['past_due', 'unpaid', 'incomplete'].includes(subscription.status);
+  const showBusiness = isAuthenticated && effectivePlan !== 'business' && (businessStep || reason === 'business');
+
   const getHeaderCopy = () => {
+    if (businessStep) return { title: t('billingSelectBusiness') };
     const code = paywallDetail?.code;
     if (paywallDetail?.noticeKey) {
       return {
@@ -183,6 +209,10 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const availablePlans = reason === 'business' ? plans.filter(plan => plan.code === 'business') : plans;
   const handleSelectPlan = async (planCode) => {
     setErrorKey('');
+    if (planCode === 'business' && isAuthenticated && effectivePlan !== 'business') {
+      setBusinessStep(true);
+      return;
+    }
     if (!isAuthenticated) {
       setIsOpen(false);
       window.dispatchEvent(new CustomEvent('billing:open-auth', {
@@ -194,17 +224,18 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       return;
     }
 
-    setLoadingPlan(planCode);
+    await openCheckout({ planCode, interval });
+  };
+
+  const openCheckout = async (choice) => {
+    setErrorKey('');
+    setLoadingPlan(choice.planCode);
     try {
-      const checkoutUrl = await billingService.createCheckoutSession({
-        planCode,
-        interval,
-      });
-      billingService.openExternalUrl(checkoutUrl);
+      openPaymentPage(await billingService.createCheckoutSession(choice));
       setIsOpen(false);
     } catch (err) {
       if (!isHandledByGateEvent(err)) {
-        setErrorKey('billingCheckoutError');
+        setErrorKey(CHECKOUT_ERRORS[err?.code] || 'billingCheckoutError');
       }
     } finally {
       setLoadingPlan(null);
@@ -216,11 +247,11 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
     setLoadingPlan('portal');
     try {
       const portalUrl = await billingService.createPortalSession();
-      billingService.openExternalUrl(portalUrl);
+      openPaymentPage(portalUrl);
       setIsOpen(false);
     } catch (err) {
       if (!isHandledByGateEvent(err)) {
-        setErrorKey('billingPortalError');
+        setErrorKey(CHECKOUT_ERRORS[err?.code] || 'billingPortalError');
       }
     } finally {
       setLoadingPlan(null);
@@ -238,25 +269,27 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
       onClose={event => {
         if (!event.currentTarget.open) setIsOpen(false);
       }}
-      className={`m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm ${guidance || reason === 'business' ? 'max-w-md' : 'max-w-2xl'}`}
+      className={`m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl bg-transparent p-0 backdrop:bg-black/50 backdrop:backdrop-blur-sm ${guidance || showBusiness || reason === 'business' || !isOwner ? 'max-w-md' : 'max-w-2xl'}`}
       role="dialog"
       aria-modal="true"
-      aria-describedby="wapro-access-description"
+      aria-describedby={subtitle ? 'wapro-access-description' : undefined}
       aria-labelledby="wapro-upgrade-modal-title"
     >
       <div className="overflow-hidden rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-xl">
         <div className="flex items-start justify-between px-6 py-5 border-b border-gray-100 dark:border-gray-700 bg-[#FAF9FF] dark:bg-gray-800/80">
-          <div className="flex items-start gap-3">
+          <div className={`flex gap-3 ${subtitle ? 'items-start' : 'items-center'}`}>
             <div className="w-9 h-9 rounded-xl bg-[#5B3BEA] text-white flex items-center justify-center flex-shrink-0">
               {reason ? <Lock size={18} aria-hidden="true" /> : <Crown size={18} />}
             </div>
             <div>
-              <h2 id="wapro-upgrade-modal-title" className="text-lg font-semibold text-[#16132B] dark:text-gray-100">
+              <h2 ref={heading} tabIndex={-1} id="wapro-upgrade-modal-title" className="focus:outline-none text-lg font-semibold text-[#16132B] dark:text-gray-100">
                 {title}
               </h2>
-              <p id="wapro-access-description" className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-                {subtitle}
-              </p>
+              {subtitle && (
+                <p id="wapro-access-description" className="text-sm text-gray-600 dark:text-gray-300 mt-1">
+                  {subtitle}
+                </p>
+              )}
               {showPlan && (
                 <p className="mt-2 text-xs font-medium text-wa-green-dark dark:text-[#B9A8FF]">
                   {t('billingCurrentPlanBadge')} · {t(currentPlan)}
@@ -280,8 +313,30 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
           <div className="p-5">
             <AccessAction key={reason} reason={reason} onClose={() => setIsOpen(false)} />
           </div>
+        ) : !isOwner ? (
+          <p className="p-6 text-sm text-[#16132B] dark:text-gray-100">{t('upgradeOwnerOnly')}</p>
         ) : (
           <div className="p-6">
+            {errorKey && (
+              <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
+                {t(errorKey, { link: t('billingManageBillingInvoices') })}
+              </div>
+            )}
+
+            {showBusiness ? (paymentDue ? (
+              <p className="text-sm text-[#16132B] dark:text-gray-100">{t('upgradePaymentDue', { link: t('billingManageBillingInvoices') })}</p>
+            ) : (
+              <BusinessUpgrade
+                plan={plans.find(plan => plan.code === 'business') || FALLBACK_PLANS[1]}
+                pro={plans.find(plan => plan.code === 'pro')}
+                subscription={subscription}
+                trialDays={trialDays}
+                initialInterval={interval}
+                busy={Boolean(loadingPlan)}
+                onSubmit={choice => openCheckout({ planCode: 'business', ...choice })}
+                t={t}
+              />
+            )) : (<>
             <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
               <div
                 role="radiogroup"
@@ -326,12 +381,6 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                 </button>
               )}
             </div>
-
-            {errorKey && (
-              <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-[#B42318] dark:text-red-300">
-                {t(errorKey)}
-              </div>
-            )}
 
             {!availablePlans.length && <p role="status" className="text-sm dark:text-gray-200">{t('accessUnknown')}</p>}
             <div className={availablePlans.length === 1 ? 'grid' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
@@ -409,6 +458,8 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                 );
               })}
             </div>
+
+            </>)}
 
             {isAuthenticated && subscription?.hasStripeCustomer && (
               <div className="mt-5 pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-end">

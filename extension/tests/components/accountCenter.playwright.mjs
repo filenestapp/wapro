@@ -52,7 +52,7 @@ const { outputFiles } = await build({
         effectivePlanCode: gated || window.expired ? 'free' : first ? 'pro' : 'business', emailVerificationRequired: gated,
         trialEndsAt: new Date(Date.now() + (window.expired ? -1 : 6.5) * 86400000).toISOString(), currentPeriodEnd: '2030-07-01T12:00:00Z',
         aiCreditsUsed: 127, aiCreditsLimit: first ? 2000 : 10000, aiCreditsRemaining: first ? 1873 : 9873,
-        seatsUsed: 1, seatLimit: first ? 1 : 3, hasStripeCustomer: !first,
+        seatsUsed: 1, seatLimit: first ? 1 : 3, hasStripeCustomer: !first, hasStripeSubscription: !first,
       };
       if (path === '/auth/login' || path === '/auth/bind-whatsapp') return {
         user: { id, role: 'user', externalId: 'seat@c.us', displayName: 'Chat alias', email: 'seat@example.invalid' },

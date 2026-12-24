@@ -864,5 +864,19 @@
   "error.timeout": "The server did not answer in time. Please try again.",
   "campaigns.reason.guestLimit": "The limit for sending without an account was reached.",
   "campaigns.reason.csv": "The recipients imported from a file are not on this device, so sending cannot go on.",
-  "campaigns.reason.failureRate": "Paused automatically: {percent}% of the first {count} messages could not be sent."
+  "campaigns.reason.failureRate": "Paused automatically: {percent}% of the first {count} messages could not be sent.",
+  "billing.error.changeScheduled": "A change of your plan already waits for the end of this period. Remove it in the Stripe billing portal first.",
+  "billing.error.paymentDue": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the Stripe billing portal first.",
+  "billing.submitted": "Stripe received your payment or change",
+  "billing.submitted.text": "Your plan updates as soon as the payment goes through, usually within a minute. Use Refresh to check. If the payment fails, your plan stays as it is.",
+  "billing.openInvoice": "An invoice is not paid yet. A new plan or more seats start after the payment.",
+  "billing.openInvoice.pay": "Pay in Stripe",
+  "billing.upgrade.difference": "You pay only the difference for the rest of this period. Stripe shows the exact amount before you confirm.",
+  "billing.upgrade.newYear": "A new year starts today. The unused part of Pro is deducted. Stripe shows the exact amount before you confirm.",
+  "billing.upgrade.yearly": "You pay Pro by the year, so Business is billed by the year too. You pay only the difference for the rest of this period, and Stripe shows the exact amount before you confirm.",
+  "checkout.success.title": "Thank you",
+  "checkout.success.text": "Stripe received your payment or change. Your plan updates as soon as the payment goes through, usually within a minute. If it does not go through, your plan stays as it is. You can close this page and go back to WA Pro.",
+  "checkout.canceled.title": "Nothing was changed",
+  "checkout.canceled.text": "You left the Stripe page before confirming, so nothing was charged. You can close this page and go back to WA Pro.",
+  "checkout.signIn": "Sign in to the admin portal"
 }

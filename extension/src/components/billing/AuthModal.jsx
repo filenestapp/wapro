@@ -3,6 +3,7 @@ import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { GoogleAccountMismatchError, authService } from '../../services/authService';
 import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
+import { openPaymentPage } from './paymentPage';
 import {
   EMAIL_VERIFICATION_REQUIRED,
   EMAIL_VERIFICATION_REQUIRED_EVENT,
@@ -358,7 +359,10 @@ const AuthModal = () => {
 
     const checkoutCurrent = () => sessionCurrent(generation) && authService.isAuthenticated();
     let reopenUpgrade = null;
-    if (upgrade?.planCode) {
+    if (upgrade?.planCode && !subscription) {
+      // The account may already pay.
+      reopenUpgrade = { checkoutFailed: true, interval: upgrade.interval === 'year' ? 'year' : 'month', planCode: upgrade.planCode };
+    } else if (upgrade?.planCode) {
       const interval = upgrade.interval === 'year' ? 'year' : 'month';
       let anotherDialogOpened = false;
       const markAnotherDialog = () => { anotherDialogOpened = true; };
@@ -368,10 +372,10 @@ const AuthModal = () => {
           planCode: upgrade.planCode,
           interval,
         });
-        if (checkoutCurrent()) billingService.openExternalUrl(checkoutUrl);
+        if (checkoutCurrent()) openPaymentPage(checkoutUrl);
       } catch (error) {
         if (checkoutCurrent() && !anotherDialogOpened && !isCheckoutHandledByAnotherDialog(error)) {
-          reopenUpgrade = { checkoutFailed: true, interval };
+          reopenUpgrade = { checkoutFailed: true, interval, planCode: upgrade.planCode };
         }
       } finally {
         for (const name of CHECKOUT_DIALOG_EVENTS) window.removeEventListener(name, markAnotherDialog);

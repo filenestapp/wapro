@@ -8,7 +8,7 @@ import AuthModal from '../../src/components/billing/AuthModal';
 import AccountEmailModal from '../../src/components/billing/AccountEmailModal';
 import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
 import { authService } from '../../src/services/authService';
-import { billingService } from '../../src/services/billingService';
+import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { apiClient } from '../../src/services/apiClient';
 import { translations } from '../../src/i18n/translations';
@@ -81,6 +81,7 @@ describe('UpgradeModal checkout and billing portal errors', () => {
   });
 
   const mockSignIn = () => vi.spyOn(authService, 'login').mockImplementation(async () => {
+    cacheSubscriptionSnapshot({ planCode: 'pro', status: 'trialing' });
     authenticated = true;
     generation += 1;
     apiClient.setAuthToken('signed-in-token');

@@ -131,6 +131,12 @@ body {
   }
 }
 
+.auth-page__result {
+  font-size: 48px;
+  line-height: 1;
+  text-align: center;
+}
+
 .auth-plan {
   min-width: 0;
   margin: 0 0 24px;

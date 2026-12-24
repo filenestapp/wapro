@@ -100,7 +100,7 @@ it('shows only Business for integrations, including on an active Pro trial', asy
   await setup(trial);
   await upgrade('plugins');
   await waitFor(() => expect(screen.getByText('accessBusiness')).toBeTruthy());
-  expect(screen.getByText('billingSelectBusiness')).toBeTruthy();
+  expect(screen.getByText('upgradePay')).toBeTruthy();
   expect(screen.queryByText('billingSelectPro')).toBeNull();
   expect(within(screen.getByRole('dialog')).getByText(/billingTrialBadge/)).toBeTruthy();
 });
@@ -161,7 +161,7 @@ it('offers only Business for a paid Pro member without integrations', async () =
   await upgrade('credentials');
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText('accessBusiness')).toBeTruthy();
-  expect(dialog.getByText('billingSelectBusiness')).toBeTruthy();
+  expect(dialog.getByText('upgradePay')).toBeTruthy();
   expect(dialog.queryByText('billingSelectPro')).toBeNull();
   expect(dialog.queryByText(/billingTrialBadge/)).toBeNull();
   await act(async () => {});

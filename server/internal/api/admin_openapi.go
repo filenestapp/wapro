@@ -225,7 +225,7 @@ func adminOpenAPISchemas() gin.H {
 			"type":        "object",
 			"description": "Stripe Checkout or Customer Portal redirect URL response.",
 			"properties": gin.H{
-				"checkoutUrl": gin.H{"type": "string", "description": "Stripe Checkout URL.", "example": "https://checkout.stripe.com/c/pay/cs_test_123"},
+				"checkoutUrl": gin.H{"type": "string", "description": "Stripe page that starts the subscription, or that confirms the change of an existing one.", "example": "https://checkout.stripe.com/c/pay/cs_test_123"},
 				"portalUrl":   gin.H{"type": "string", "description": "Stripe Billing Portal URL.", "example": "https://billing.stripe.com/p/session/bps_test_123"},
 			},
 		},

@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { UserCircle, LogOut, RefreshCw, X } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
+import { hasPaidPro } from './BusinessUpgrade';
+import { BUSINESS_PRICES } from './SignUpPlan';
 
 const button = 'inline-flex items-center justify-center gap-2 rounded-lg p-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green';
 const secondary = button + ' text-wa-green-dark hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:hover:bg-gray-700';
@@ -161,6 +163,9 @@ export default function AccountCenter({ account, onPlan }) {
   const days = Math.max(0, Math.ceil((date - Date.now()) / 86_400_000));
   const expired = trial && (days === 0 || snapshot.status === 'expired');
   const effective = account.effectivePlan;
+  const owner = session.role === 'owner';
+  const canUpgrade = effective !== 'business' && snapshot.planCode !== 'business';
+  const [price, period] = BUSINESS_PRICES[hasPaidPro(snapshot) && snapshot.billingInterval === 'year' ? 'year' : 'month'];
   const reason = accessReason(snapshot, effective, expired, account.offlineAccess);
   const verify = email?.missing || email?.emailVerified === false || snapshot.emailVerificationRequired;
   const status = typeof email?.emailVerified === 'boolean'
@@ -253,10 +258,21 @@ export default function AccountCenter({ account, onPlan }) {
           </dl>
           <dl><Row label={t('accountCenterSeats')}>{number(snapshot.seatsUsed)} / {number(snapshot.seatLimit)}</Row></dl>
         </section>
-        <footer className="flex flex-wrap gap-2">
-          <button type="button" className={button + ' flex-auto bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'} onClick={() => onPlan()}>
-            {t(account.managePlan ? 'billingManageCta' : 'billingUpgradeCta')}
-          </button>
+        {owner ? canUpgrade && (
+          <section className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
+            <h3 className="font-semibold">{t('billingSelectBusiness')}</h3>
+            <p className={muted + ' text-xs'}>{t('upgradeSummary', { price: price + t(period) })}</p>
+            <button type="button" className={button + ' w-full bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'} onClick={() => onPlan({ planCode: 'business' })}>
+              {t('billingSelectBusiness')}
+            </button>
+          </section>
+        ) : <p className={muted + ' border-t border-gray-200 pt-3 dark:border-gray-700'}>{t('upgradeOwnerOnly')}</p>}
+        <footer className="flex flex-wrap justify-between gap-2">
+          {owner && (
+            <button type="button" className={secondary} onClick={() => onPlan()}>
+              {t(!trial && account.managePlan ? 'billingManageCta' : 'upgradeSubscribePro')}
+            </button>
+          )}
           <button type="button" className={secondary} onClick={() => authService.logout()}>
             <LogOut size={16} aria-hidden="true" />{t('billingSignOut')}
           </button>

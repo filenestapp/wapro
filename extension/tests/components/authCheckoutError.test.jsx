@@ -6,7 +6,7 @@ import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import UpgradeModal from '../../src/components/billing/UpgradeModal';
 import { authService } from '../../src/services/authService';
-import { PLAN_READ_WAIT_MS, billingService } from '../../src/services/billingService';
+import { PLAN_READ_WAIT_MS, billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { APIError, EMAIL_VERIFICATION_REQUIRED_EVENT } from '../../src/services/apiClient';
 import * as googleSignIn from '../../src/services/auth/googleSignIn';
@@ -49,9 +49,11 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     localStorage.clear();
   });
 
-  const signInSucceeds = (method) => vi.spyOn(authService, method).mockImplementation(async () => {
+  const trial = { planCode: 'pro', effectivePlanCode: 'pro', status: 'trialing' };
+  const signInSucceeds = (method, subscription = trial) => vi.spyOn(authService, method).mockImplementation(async () => {
     authenticated = true;
     generation += 1;
+    cacheSubscriptionSnapshot(subscription);
     return {};
   });
 
@@ -101,6 +103,19 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     } finally {
       window.removeEventListener('auth:dialog-signed-in', signedIn);
     }
+  });
+
+  it('opens no payment page while the plan of the account is unknown', async () => {
+    signInSucceeds('login', null);
+    const checkout = vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://checkout.stripe.com/c/pay/cs_1');
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', { mode: 'login', pendingUpgrade: { planCode: 'business', interval: 'year' } });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    const reopened = await screen.findByRole('dialog', { name: 'Upgrade to Business' });
+    expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
+    expect(checkout).not.toHaveBeenCalled();
   });
 
   it('still opens the checkout after sign-in when the plan request stalls', async () => {
@@ -171,7 +186,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
 
       expect(events).toEqual([
         { type: 'auth:dialog-signed-in' },
-        { type: 'billing:open-upgrade', detail: { checkoutFailed: true, interval: 'year' } },
+        { type: 'billing:open-upgrade', detail: { checkoutFailed: true, interval: 'year', planCode: 'pro' } },
       ]);
 
       // Retry the same plan and interval from the reopened UpgradeModal.
@@ -214,7 +229,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       fireEvent.click(within(authDialog).getByRole('button', { name: 'Sign up and pay' }));
       fireEvent.change(await screen.findByLabelText(/Enter the 6-digit code/), { target: { value: '123456' } });
 
-      const reopened = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+      const reopened = await screen.findByRole('dialog', { name: 'Upgrade to Business' });
       expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
       expect(within(reopened).getByRole('radio', { name: 'Monthly' })).toHaveAttribute('aria-checked', 'true');
       expect(screen.queryByRole('dialog', { name: 'WAPro Account' })).not.toBeInTheDocument();
@@ -337,7 +352,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       expect(within(reopened).getByRole('radio', { name: /Yearly/ })).toHaveAttribute('aria-checked', 'true');
       expect(events).toEqual([
         'auth:dialog-signed-in',
-        { type: 'billing:open-upgrade', detail: { checkoutFailed: true, interval: 'year' } },
+        { type: 'billing:open-upgrade', detail: { checkoutFailed: true, interval: 'year', planCode: 'pro' } },
       ]);
     } finally {
       window.removeEventListener('auth:dialog-signed-in', onSignedIn);
@@ -362,7 +377,7 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
 
-    const reopened = await screen.findByRole('dialog', { name: 'Choose your WAPro plan' });
+    const reopened = await screen.findByRole('dialog', { name: 'Upgrade to Business' });
     expect(within(reopened).getByRole('alert')).toHaveTextContent(translations.en.billingCheckoutError);
     expect(screen.queryByText(/Popup blocked by host/i)).not.toBeInTheDocument();
     expect(within(reopened).getByRole('radio', { name: 'Monthly' })).toHaveAttribute('aria-checked', 'true');
