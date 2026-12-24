@@ -485,6 +485,7 @@ Plugins (custom buttons in a chat) and Flows name an action and hold no address,
 - A Flow's integration step holds `actionId` in place of `webhookUrl`, `method`, `credentialId` and `token`. A failed action stops the Flow.
 - The server drops the replaced fields when it stores a plugin or Flow.
 - An automatic reply that runs a Flow sends only the output field `reply` to the customer. An answer of an external system never sends a message by itself in any other way.
+- When the AI assistant runs a Flow, the whole output of the action goes to the AI, not only `reply`, and the AI writes the reply. It can pass on anything in that output to the customer. An action without selected output fields hands over the whole answer, so select only fields that a customer may see.
 
 #### Runs
 

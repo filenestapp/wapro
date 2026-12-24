@@ -91,7 +91,7 @@ export default {
   fpContext: "带上最近几条消息",
   fpContextUnit: "条（0 表示不带）",
   fpNext: "接着运行（可不填）",
-  fpNextHint: "结果弹窗里会预先选好这个流程，你确认后才运行。",
+  fpNextHint: "结果弹窗里会预先选好这个流程，你确认后才运行。集成动作收到的是原来的消息，你在弹窗里改过的内容不会传过去。",
   fpNoNext: "不接其他流程",
   fpMessage: "发什么",
   fpOwnText: "自己写",

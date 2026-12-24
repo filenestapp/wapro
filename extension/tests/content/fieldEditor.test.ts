@@ -18,6 +18,20 @@ describe('FieldEditor field layout', () => {
     expect(fields[2].inputElement.value).toBe('9');
   });
 
+  it('shows a field name as text, with a marker for required fields', () => {
+    const editor = new FieldEditor();
+    const name = '<img src=x onerror=alert(1)>';
+    const { fieldsContainer: container } = editor.createEditableFields(editor.parseResultDataToFields({
+      first: { name, value: 'a', required: true },
+      second: { name: 'Plain', value: 'b' },
+    }));
+    const [first, second] = container.querySelectorAll('label');
+    expect(container.querySelector('img')).toBeNull();
+    expect(first.textContent).toBe(`*${name}:`);
+    expect(first.querySelector('span')?.textContent).toBe('*');
+    expect(second.textContent).toBe('Plain:');
+  });
+
   it('keeps numeric IDs selectable with their original labels', () => {
     const editor = new FieldEditor();
     const data = editor.parseResultDataToFields({

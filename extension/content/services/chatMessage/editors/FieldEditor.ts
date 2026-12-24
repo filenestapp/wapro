@@ -278,8 +278,14 @@ export class FieldEditor extends Singleton<FieldEditor> {
 
       // Field name/label with required marker
       const nameLabel = document.createElement('label');
-      const requiredMarker = field.required ? '<span style="color: #dc3545; margin-right: 4px;">*</span>' : '';
-      nameLabel.innerHTML = requiredMarker + field.name + ':';
+      if (field.required) {
+        const requiredMarker = document.createElement('span');
+        requiredMarker.style.cssText = 'color: #dc3545; margin-right: 4px;';
+        requiredMarker.textContent = '*';
+        nameLabel.appendChild(requiredMarker);
+      }
+      // The name can come from an external system: text only.
+      nameLabel.append(`${field.name}:`);
       nameLabel.style.cssText = `
         min-width: 120px;
         font-weight: 500;

@@ -381,7 +381,10 @@ class WorkflowService {
       const input = await buildActionInput(inputs, {
         // A to-do names its contacts instead of a chat.
         chatId: context.chatId || (contactIds.length === 1 ? contactIds[0] : ''),
-        message: context.incomingMessage ?? context.originalMessage,
+        // "Then run" passes the text of the result window; the message itself is the original one.
+        message: context.incomingMessage && typeof context.incomingMessage === 'object'
+          ? context.incomingMessage
+          : context.originalMessage,
         messages: context.contextMessages,
         getContact: (id) => contactService.get(id),
         getSender: (id) => whatsappService.getContact(id),

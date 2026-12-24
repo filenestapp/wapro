@@ -43,10 +43,10 @@
 
 ## 3. Known Workflows Runtime Pitfalls (Stage 3 Audit)
 
-1. **Infer flow type from content, not `actionType`**: `src/services/workflowService.ts` determines flow type in order: `workflowGraph` present → diagram flow; template or text present → send message; otherwise → webhook. Existing saved flows may omit `actionType`.
+1. **Infer flow type from content, not `actionType`**: `src/services/workflowService.ts` determines flow type in order: `workflowGraph` present → diagram flow; template or text present → send message; otherwise → integration action (`actionId`). Saved flows may omit `actionType`.
 2. **Unfiltered send-message flows**: If a send-message flow has no contact filter criteria configured, it targets all personal contacts — keep the red warning notice in the editor.
-3. **Relative `/` webhook URLs**: URLs starting with `/` are sent to WAPro's own backend via `apiClient` using the user's auth token, ignoring custom credentials/headers (`src/services/webhookService.ts`).
-4. **"Run next" behavior**: Only pre-selects the next flow inside the result modal; it does not auto-execute without user confirmation.
+3. **Integration actions run on the server**: Flows and plugins hold only an `actionId`, never an address, key or token. `src/services/integrationService.ts` runs actions over HTTP only, because a request repeated after a WebSocket timeout could write twice. See `COMMERCIAL_CONTRACT.md` §4.4.
+4. **"Run next" behavior**: Only pre-selects the next flow inside the result modal; it does not auto-execute without user confirmation. An integration action in that flow gets the original message, not the text edited in the modal.
 
 ---
 

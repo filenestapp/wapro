@@ -91,7 +91,7 @@ export default {
   fpContext: "Include recent messages",
   fpContextUnit: "messages (0 for none)",
   fpNext: "Then run (optional)",
-  fpNextHint: "It's preselected in the result window and runs after you confirm.",
+  fpNextHint: "It's preselected in the result window and runs after you confirm. It gets the original message; changes you make in the window are not passed on to an integration action.",
   fpNoNext: "No next flow",
   fpMessage: "Message",
   fpOwnText: "Write my own",

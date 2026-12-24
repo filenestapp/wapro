@@ -1044,4 +1044,24 @@ describe('workflowService session guard', () => {
 
     expect(await getDatabaseForUser(wsB).campaigns.toArray()).toHaveLength(0);
   });
+
+  it('a Flow started from a result window passes the original message to its action', async () => {
+    authService._applyAuthenticatedSession(makeSession(1, 10));
+    switchUserDatabase(wsA);
+    invalidateContactCache();
+    await seedAction(wsA, 'next-flow', { actionId: 'act-1' });
+    vi.spyOn(integrationService, 'getAction').mockResolvedValue({
+      id: 'act-1', inputs: ['message.id', 'message.text', 'message.at'],
+    } as any);
+
+    const result = await workflowService.executeWorkflow('next-flow', {
+      chatId: '111@c.us',
+      incomingMessage: 'Text edited in the window',
+      originalMessage: { id: 'm1', type: 'chat', body: 'Hello', timestamp: 1_700_000_000 },
+    });
+
+    expect(result.code).toBe(0);
+    const [, input] = vi.mocked(integrationService.runAction).mock.calls.at(-1)!;
+    expect(input).toEqual({ message: { id: 'm1', text: 'Hello', at: 1_700_000_000_000 } });
+  });
 });

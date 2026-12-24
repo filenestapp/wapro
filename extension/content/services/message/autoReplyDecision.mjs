@@ -2,7 +2,6 @@
  * @typedef {'timeBased' | 'autoReply'} AutoReplyFallbackSource
  * @typedef {{ source: AutoReplyFallbackSource, message: string }} AutoReplyFallback
  * @typedef {{
- *   workflowExecuted?: boolean,
  *   aiAssistantEnabled?: boolean,
  *   globalAutoReplyEnabled?: boolean,
  *   canProcessChat?: boolean,
@@ -52,21 +51,12 @@ export function isSameChatId(leftChatId, rightChatId) {
  * @returns {AutoReplyDecision}
  */
 export function resolveAutoReplyDecision({
-  workflowExecuted = false,
   aiAssistantEnabled = false,
   globalAutoReplyEnabled = false,
   canProcessChat = false,
   fallbackSource = null,
   fallbackMessage = '',
 } = {}) {
-  if (workflowExecuted) {
-    return {
-      shouldUseAIAssistant: false,
-      reason: 'workflow-executed',
-      fallback: null,
-    };
-  }
-
   if (!canProcessChat) {
     return {
       shouldUseAIAssistant: false,

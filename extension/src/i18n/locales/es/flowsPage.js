@@ -91,7 +91,7 @@ export default {
   fpContext: "Incluir mensajes recientes",
   fpContextUnit: "mensajes (0 = ninguno)",
   fpNext: "Luego ejecutar (opcional)",
-  fpNextHint: "Queda preseleccionado en la ventana de resultado y se ejecuta al confirmar.",
+  fpNextHint: "Queda preseleccionado en la ventana de resultado y se ejecuta al confirmar. Una acción de integración recibe el mensaje original, no los cambios que hagas en la ventana.",
   fpNoNext: "Sin flujo siguiente",
   fpMessage: "Mensaje",
   fpOwnText: "Escribir el mío",
