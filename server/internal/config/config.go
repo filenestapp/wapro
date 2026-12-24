@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/mail"
 	"net/netip"
@@ -134,6 +136,14 @@ type Config struct {
 
 // Load reads environment variables (with .env support) and produces a Config.
 func Load() *Config {
+	// Set by the Makefile for local starts only. Values already in the environment are kept, so this file
+	// wins over .env. A broken file stops the start, otherwise the server would run on the values in .env.
+	// The error text is left out because it quotes the file.
+	if file := os.Getenv("LOCAL_ENV_FILE"); file != "" {
+		if err := godotenv.Load(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Fatalf("read %s: invalid or unreadable env file", file)
+		}
+	}
 	_ = godotenv.Load()
 
 	cfg := &Config{}
