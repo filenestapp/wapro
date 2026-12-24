@@ -1,24 +1,22 @@
 import React from 'react';
-import { Space, Tag } from 'antd';
 
 interface PageHeaderProps {
-  eyebrow: string;
   title: string;
   description?: string;
-  scopeLabel?: string;
   actions?: React.ReactNode;
+  /** Not shown any more. Pages that still pass these are converted in a later step. */
+  eyebrow?: string;
+  scopeLabel?: string;
 }
 
-const PageHeader: React.FC<PageHeaderProps> = ({ eyebrow, title, description, scopeLabel, actions }) => (
-  <div className="portal-page-header">
-    <div>
-      <div className="portal-page-header__eyebrow">{eyebrow}</div>
+const PageHeader: React.FC<PageHeaderProps> = ({ title, description, actions }) => (
+  <header className="portal-page-header">
+    <div className="portal-page-header__text">
       <h1 className="portal-page-header__title">{title}</h1>
-      {description && <div className="portal-page-header__description">{description}</div>}
-      {scopeLabel && <Tag style={{ marginTop: 12 }}>{scopeLabel}</Tag>}
+      {description && <p className="portal-page-header__description">{description}</p>}
     </div>
-    {actions && <Space wrap>{actions}</Space>}
-  </div>
+    {actions && <div className="portal-page-header__actions">{actions}</div>}
+  </header>
 );
 
 export default PageHeader;

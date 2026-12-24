@@ -18,6 +18,7 @@ import type { ColumnsType } from 'antd/es/table';
 import apiService from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import DataTableFrame from '../components/portal/DataTableFrame';
+import FilterToolbar from '../components/portal/FilterToolbar';
 import EmptyState from '../components/portal/EmptyState';
 import PageHeader from '../components/portal/PageHeader';
 import StatusBadge from '../components/portal/StatusBadge';
@@ -236,10 +237,14 @@ const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId })
 
   if (!filterUserId) {
     return (
-      <EmptyState
-        title="No WhatsApp user selected"
-        description="Select a WhatsApp user from the left panel to manage that user's workflows."
-      />
+      <>
+        <PageHeader title="Workflows" />
+        <FilterToolbar />
+        <EmptyState
+          title="No WhatsApp user selected"
+          description="Choose a WhatsApp user above to manage that user's workflows."
+        />
+      </>
     );
   }
 
@@ -260,6 +265,7 @@ const WorkflowManagement: React.FC<WorkflowManagementProps> = ({ filterUserId })
           </Space>
         )}
       />
+      <FilterToolbar />
 
       <Descriptions size="small" column={3} bordered>
         <Descriptions.Item label="User ID">{filterUserId}</Descriptions.Item>

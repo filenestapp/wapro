@@ -1,15 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  Avatar,
-  Button,
-  Drawer,
-  Dropdown,
-  Layout,
-  Menu,
-  Space,
-  Tag,
-  Typography,
-} from 'antd';
+import { Avatar, Button, Drawer, Dropdown, Layout, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   DesktopOutlined,
@@ -19,29 +9,27 @@ import {
   MoonOutlined,
   SafetyCertificateOutlined,
   SunOutlined,
+  UpOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { useIntl } from 'react-intl';
 import { BsLayoutSidebarInset, BsLayoutSidebarInsetReverse } from 'react-icons/bs';
 
-import type { PortalNavSection, PortalRoleMode, PortalRouteKey } from '../../types/portal';
-import type { PortalEffectiveTheme, PortalThemeMode } from '../../contexts/ThemeContext';
+import { useT } from '../../i18n/useT';
+import type { PortalNavItem, PortalNavSection, PortalRoleMode, PortalRouteKey } from '../../types/portal';
+import type { PortalThemeMode } from '../../contexts/ThemeContext';
 
 const { Sider, Content } = Layout;
-const { Text } = Typography;
 
 interface PortalShellProps {
   mode: PortalRoleMode;
   sections: PortalNavSection[];
   currentKey: string | null;
-  selectedSectionKey?: string;
   scopeLabel: string;
   userDisplayName?: string;
   userEmail?: string;
   locale: string;
   localeOptions: { label: string; value: string }[];
   themeMode: PortalThemeMode;
-  effectiveTheme: PortalEffectiveTheme;
   onLocaleChange: (value: string) => void;
   onThemeModeChange: (mode: PortalThemeMode) => void;
   onNavigate: (key: PortalRouteKey) => void;
@@ -54,14 +42,12 @@ const PortalShell: React.FC<PortalShellProps> = ({
   mode,
   sections,
   currentKey,
-  selectedSectionKey,
   scopeLabel,
   userDisplayName,
   userEmail,
   locale,
   localeOptions,
   themeMode,
-  effectiveTheme,
   onLocaleChange,
   onThemeModeChange,
   onNavigate,
@@ -69,169 +55,106 @@ const PortalShell: React.FC<PortalShellProps> = ({
   onChangeMailbox,
   children,
 }) => {
+  const t = useT();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const menuItems = useMemo<MenuProps['items']>(() => sections.map(section => ({
-    key: section.key,
-    icon: section.icon,
-    label: section.label,
-    children: section.children.map(item => ({
-      key: item.key,
-      icon: item.icon,
-      label: item.label,
-    })),
-  })), [sections]);
+  const itemLabel = (item: PortalNavItem) => t(item.labelId || `nav.${item.key}`);
+  const toMenuItem = (item: PortalNavItem) => ({ key: item.key, icon: item.icon, label: itemLabel(item) });
 
-  const workspacePrimaryItems = useMemo(() => sections
-    .flatMap(section => section.children)
-    .filter(item => item.workspacePrimary), [sections]);
+  // The narrow sidebar has no room for group headings, so lines separate the groups there.
+  const menuItems = (compact: boolean) => sections.flatMap<NonNullable<MenuProps['items']>[number]>((section, index) => {
+    const items = section.children.map(toMenuItem);
+    if (compact) return index > 0 ? [{ type: 'divider' as const, key: `${section.key}-line` }, ...items] : items;
+    if (section.untitled) return items;
+    return [{ type: 'group' as const, key: section.key, label: t(`nav.section.${section.key}.${mode}`), children: items }];
+  });
 
-  const selectedKeys = currentKey ? [currentKey] : [];
-  const openKeys = selectedSectionKey ? [selectedSectionKey] : [];
+  const primaryItems = useMemo(
+    () => sections.flatMap(section => section.children).filter(item => item.workspacePrimary),
+    [sections],
+  );
 
   const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
     onNavigate(key as PortalRouteKey);
     setMobileMenuOpen(false);
   };
 
-  const intl = useIntl();
-  const userMenuItems: MenuProps['items'] = [
+  const accountItems: MenuProps['items'] = [
+    {
+      type: 'group',
+      label: t('shell.theme'),
+      children: [
+        { key: 'theme:system', icon: <DesktopOutlined />, label: t('shell.theme.system') },
+        { key: 'theme:light', icon: <SunOutlined />, label: t('shell.theme.light') },
+        { key: 'theme:dark', icon: <MoonOutlined />, label: t('shell.theme.dark') },
+      ],
+    },
+    {
+      type: 'group',
+      label: t('shell.language'),
+      children: localeOptions.map(option => ({
+        key: `locale:${option.value}`,
+        icon: <GlobalOutlined />,
+        label: option.label,
+      })),
+    },
+    { type: 'divider' },
     ...(onChangeMailbox ? [{
       key: 'mailbox',
       icon: <SafetyCertificateOutlined />,
-      label: intl.formatMessage({ id: mode === 'control' ? 'mailbox.recover' : 'mailbox.change' }),
+      label: t(mode === 'control' ? 'mailbox.recover' : 'mailbox.change'),
     }] : []),
-    {
-      key: 'logout',
-      icon: <LogoutOutlined />,
-      label: 'Logout',
-    },
+    { key: 'logout', icon: <LogoutOutlined />, label: t('shell.logout') },
   ];
 
-  const themeMenuItems: MenuProps['items'] = [
-    {
-      key: 'system',
-      icon: <DesktopOutlined />,
-      label: 'Follow system',
-    },
-    {
-      key: 'light',
-      icon: <SunOutlined />,
-      label: 'Light',
-    },
-    {
-      key: 'dark',
-      icon: <MoonOutlined />,
-      label: 'Dark',
-    },
-  ];
+  const handleAccountClick: MenuProps['onClick'] = ({ key }) => {
+    if (key.startsWith('theme:')) onThemeModeChange(key.slice(6) as PortalThemeMode);
+    else if (key.startsWith('locale:')) onLocaleChange(key.slice(7));
+    else if (key === 'mailbox') {
+      setMobileMenuOpen(false);
+      onChangeMailbox?.();
+    } else if (key === 'logout') void onLogout();
+  };
 
-  const localeMenuItems: MenuProps['items'] = localeOptions.map(option => ({
-    key: option.value,
-    label: option.label,
-  }));
-
-  const themeIcon = themeMode === 'system'
-    ? <DesktopOutlined />
-    : effectiveTheme === 'dark'
-      ? <MoonOutlined />
-      : <SunOutlined />;
-
-  const renderNavigationMenu = (variant: 'desktop' | 'mobile') => (
-    <Menu
-      mode="inline"
-      selectedKeys={selectedKeys}
-      defaultOpenKeys={openKeys}
-      items={menuItems}
-      onClick={handleMenuClick}
-      className={variant === 'desktop' ? 'portal-menu' : 'portal-mobile-drawer-menu'}
-    />
-  );
-
-  const renderSidebarControls = (variant: 'desktop' | 'mobile') => {
-    const compact = variant === 'desktop' && collapsed;
-    const currentLocaleLabel = localeOptions.find(option => option.value === locale)?.label || locale;
-
-    return (
-      <div className={`portal-sidebar-controls portal-sidebar-controls--${variant}${compact ? ' portal-sidebar-controls--compact' : ''}`}>
-        <div className="portal-sidebar-controls__quick-row">
-          <Dropdown
-            menu={{
-              items: themeMenuItems,
-              selectedKeys: [themeMode],
-              onClick: ({ key }) => onThemeModeChange(key as PortalThemeMode),
-            }}
-            placement={variant === 'desktop' ? 'topLeft' : 'bottomLeft'}
-          >
-            <Button
-              type="text"
-              icon={themeIcon}
-              className="portal-sidebar-controls__icon-button"
-              aria-label="Change theme"
-            >
-              {!compact && <span>{themeMode === 'system' ? 'System' : themeMode === 'dark' ? 'Dark' : 'Light'}</span>}
-            </Button>
-          </Dropdown>
-          <Dropdown
-            menu={{
-              items: localeMenuItems,
-              selectedKeys: [locale],
-              onClick: ({ key }) => onLocaleChange(String(key)),
-            }}
-            placement={variant === 'desktop' ? 'topLeft' : 'bottomLeft'}
-          >
-            <Button
-              type="text"
-              icon={<GlobalOutlined />}
-              className="portal-sidebar-controls__icon-button"
-              aria-label="Change language"
-            >
-              {!compact && <span>{currentLocaleLabel}</span>}
-            </Button>
-          </Dropdown>
-        </div>
-        <div className="portal-scope-pill portal-sidebar-controls__scope" title={scopeLabel}>
-          <SafetyCertificateOutlined />
-          {!compact && (
-            <>
-              <span>{mode === 'control' ? 'Control' : 'Workspace'}</span>
-              <Tag color={mode === 'control' ? 'gold' : 'purple'}>{scopeLabel}</Tag>
-            </>
-          )}
-        </div>
+  const name = userDisplayName || userEmail || t('shell.account');
+  const renderNavigation = (compact: boolean) => (
+    <>
+      <Menu
+        mode="inline"
+        selectedKeys={currentKey ? [currentKey] : []}
+        items={menuItems(compact)}
+        onClick={handleMenuClick}
+        className="portal-menu"
+      />
+      <div className="portal-account">
         <Dropdown
           menu={{
-            items: userMenuItems,
-            onClick: async ({ key }) => {
-              if (key === 'mailbox') {
-                setMobileMenuOpen(false);
-                onChangeMailbox?.();
-              }
-              if (key === 'logout') {
-                await onLogout();
-              }
-            },
+            items: accountItems,
+            selectable: true,
+            multiple: true,
+            selectedKeys: [`theme:${themeMode}`, `locale:${locale}`],
+            onClick: handleAccountClick,
           }}
-          placement={variant === 'desktop' ? 'topRight' : 'bottomRight'}
+          placement="topLeft"
+          trigger={['click']}
         >
-          <Button type="text" className="portal-user-pill portal-sidebar-controls__user">
-            <Avatar icon={<UserOutlined />} />
+          <button type="button" className="portal-account__button" aria-label={`${t('shell.account')}: ${name}`} title={userEmail}>
+            <Avatar size={32} icon={<UserOutlined />} className="portal-account__avatar" />
             {!compact && (
-              <div>
-                <div className="portal-user-pill__name">{userDisplayName || 'Admin'}</div>
-                {userEmail && (
-                  <div className="portal-user-pill__meta">
-                    {userEmail}
-                  </div>
-                )}
-              </div>
+              <>
+                <span className="portal-account__text">
+                  <span className="portal-account__name">{name}</span>
+                  <span className="portal-account__scope">{scopeLabel}</span>
+                </span>
+                <UpOutlined className="portal-account__arrow" />
+              </>
             )}
-          </Button>
+          </button>
         </Dropdown>
       </div>
-    );
-  };
+    </>
+  );
 
   return (
     <Layout className={`portal-app-shell portal-theme-${mode}`}>
@@ -240,73 +163,66 @@ const PortalShell: React.FC<PortalShellProps> = ({
         trigger={null}
         collapsed={collapsed}
         onCollapse={setCollapsed}
-        width={288}
-        collapsedWidth={88}
+        width={240}
+        collapsedWidth={72}
         className="portal-desktop-sidebar"
       >
         <div className="portal-brand">
           {!collapsed && (
             <div className="portal-brand__identity">
-              <img src="/logo.svg" alt="WA Pro" width={40} height={40} style={{ flexShrink: 0 }} />
-              <Text className="portal-brand__eyebrow">Admin Portal</Text>
+              <img src="/logo.svg" alt="" width={28} height={28} />
+              <span className="portal-brand__name">WA Pro</span>
             </div>
           )}
           <Button
             type="text"
             onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+            aria-label={t(collapsed ? 'shell.expand' : 'shell.collapse')}
             className="portal-sidebar-toggle"
             icon={collapsed ? <BsLayoutSidebarInsetReverse /> : <BsLayoutSidebarInset />}
           />
         </div>
-
-        {renderNavigationMenu('desktop')}
-        {renderSidebarControls('desktop')}
+        {renderNavigation(collapsed)}
       </Sider>
 
       <Layout className="portal-main-layout">
         <div className="portal-topbar">
-          <Space align="center" size={12}>
-            <Button
-              type="text"
-              icon={<MenuOutlined />}
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="portal-mobile-menu-trigger"
-            />
-            <Text className="portal-topbar__label">Admin Portal</Text>
-          </Space>
+          <Button
+            type="text"
+            icon={<MenuOutlined />}
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label={t('shell.openMenu')}
+          />
+          <img src="/logo.svg" alt="" width={24} height={24} />
+          <span className="portal-brand__name">WA Pro</span>
         </div>
 
-        <Content className="portal-content-area">
-          <div className="portal-page-surface">
-            {children}
-          </div>
-        </Content>
+        <Content className="portal-content-area">{children}</Content>
       </Layout>
 
       <Drawer
-        title={mode === 'control' ? 'Control Navigation' : 'Workspace Navigation'}
+        title="WA Pro"
         placement="left"
-        width={320}
+        width={288}
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
+        className="portal-mobile-drawer"
       >
-        {renderNavigationMenu('mobile')}
-        {renderSidebarControls('mobile')}
+        {renderNavigation(false)}
       </Drawer>
 
-      {mode === 'workspace' && workspacePrimaryItems.length > 0 && (
-        <nav className="portal-mobile-bottom-nav" aria-label="Workspace primary navigation">
-          {workspacePrimaryItems.map(item => (
-            <Button
+      {mode === 'workspace' && primaryItems.length > 0 && (
+        <nav className="portal-mobile-bottom-nav" aria-label={t('shell.primaryNav')}>
+          {primaryItems.map(item => (
+            <button
               key={item.key}
-              type={currentKey === item.key ? 'primary' : 'text'}
-              icon={item.icon}
+              type="button"
+              aria-current={currentKey === item.key ? 'page' : undefined}
               onClick={() => onNavigate(item.key)}
             >
-              {item.shortLabel || item.label}
-            </Button>
+              {item.icon}
+              <span>{itemLabel(item)}</span>
+            </button>
           ))}
         </nav>
       )}

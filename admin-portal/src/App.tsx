@@ -3,6 +3,7 @@ import { Alert, Spin } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { adminNavigation, isPortalRouteKey, routeAliases } from './config/adminNavigation';
+import { useT } from './i18n/useT';
 import { useLocale } from './contexts/LocaleContext';
 import { useAuth } from './contexts/AuthContext';
 import { usePortalTheme } from './contexts/ThemeContext';
@@ -41,8 +42,9 @@ import type { PortalNavSection, PortalRouteKey } from './types/portal';
 type CurrentRouteKey = PortalRouteKey | 'chat';
 
 const App: React.FC = () => {
+  const t = useT();
   const { locale, setLocale } = useLocale();
-  const { themeMode, effectiveTheme, setThemeMode } = usePortalTheme();
+  const { themeMode, setThemeMode } = usePortalTheme();
   const { user, loading, logout, isAuthenticated, hasPermission, isSuperAdmin } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -95,7 +97,6 @@ const App: React.FC = () => {
     }
   }, [activeKey, availableKeys.length, isAuthenticated, isStandaloneSwagger, location.pathname, navigate, requestedRouteKey]);
 
-  const selectedSectionKey = availableSections.find(section => section.children.some(item => item.key === activeKey))?.key;
 
   const localeOptions = [
     { label: 'English', value: 'en' },
@@ -112,8 +113,8 @@ const App: React.FC = () => {
         <Alert
           type="warning"
           showIcon
-          message="No admin access"
-          description="Your account does not have permission to access any admin portal pages."
+          message={t('app.noAccess')}
+          description={t('app.noAccess.help')}
         />
       );
     }
@@ -143,55 +144,55 @@ const App: React.FC = () => {
         return <WhatsAppRoleManagement />;
       case 'user-contacts':
         return (
-          <UserSubPageLayout title="Contacts">
+          <UserSubPageLayout>
             {(userId) => <ContactManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-knowledge':
         return (
-          <UserSubPageLayout title="Knowledge">
+          <UserSubPageLayout>
             {(userId) => <KnowledgePage filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-messages':
         return (
-          <UserSubPageLayout title="Messages">
+          <UserSubPageLayout>
             {(userId) => <MessageManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'call-logs':
         return (
-          <UserSubPageLayout title="Call Logs">
+          <UserSubPageLayout>
             {(userId) => <CallLogManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-todos':
         return (
-          <UserSubPageLayout title="Todos">
+          <UserSubPageLayout>
             {(userId) => <TodoManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-campaigns':
         return (
-          <UserSubPageLayout title="Campaigns">
+          <UserSubPageLayout>
             {(userId) => <CampaignManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-timeBasedReplies':
         return (
-          <UserSubPageLayout title="Time Rules">
+          <UserSubPageLayout>
             {(userId) => <TimeBasedReplyManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-workflows':
         return (
-          <UserSubPageLayout title="Workflows">
+          <UserSubPageLayout requireUser>
             {(userId) => <WorkflowManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
       case 'user-customTags':
         return (
-          <UserSubPageLayout title="Custom Tags">
+          <UserSubPageLayout>
             {(userId) => <CustomTagManagement filterUserId={userId} />}
           </UserSubPageLayout>
         );
@@ -228,14 +229,12 @@ const App: React.FC = () => {
       mode={roleMode}
       sections={availableSections}
       currentKey={activeKey}
-      selectedSectionKey={selectedSectionKey}
-      scopeLabel={isSuperAdmin ? 'All Tenants' : user?.tenantName || user?.tenantCode || `Tenant #${user?.tenantId}`}
+      scopeLabel={isSuperAdmin ? t('app.platform') : user?.tenantName || user?.tenantCode || `#${user?.tenantId}`}
       userDisplayName={user?.displayName || user?.username}
       userEmail={user?.email}
       locale={locale}
       localeOptions={localeOptions}
       themeMode={themeMode}
-      effectiveTheme={effectiveTheme}
       onLocaleChange={setLocale}
       onThemeModeChange={setThemeMode}
       onNavigate={(key) => navigate(`/${key}`)}

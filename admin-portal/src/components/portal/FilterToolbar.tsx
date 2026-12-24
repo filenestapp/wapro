@@ -1,35 +1,23 @@
 import React from 'react';
-import { Button, Drawer, Space } from 'antd';
-import { FilterOutlined } from '@ant-design/icons';
+import { useUserFilter } from '../UserSubPageLayout';
 
 interface FilterToolbarProps {
-  controls: React.ReactNode;
+  /** Search field and filters. The WhatsApp user filter of data pages is added after them. */
+  controls?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Not used any more: the controls wrap on small screens. */
   mobileControls?: React.ReactNode;
 }
 
-const FilterToolbar: React.FC<FilterToolbarProps> = ({ controls, actions, mobileControls }) => {
-  const [open, setOpen] = React.useState(false);
-  const hasMobileControls = Boolean(mobileControls);
-
+const FilterToolbar: React.FC<FilterToolbarProps> = ({ controls, actions }) => {
+  const userFilter = useUserFilter();
   return (
-    <div
-      className={`portal-filter-toolbar ${hasMobileControls ? 'portal-filter-toolbar--has-mobile-drawer' : ''}`}
-    >
-      <div className="portal-filter-toolbar__controls">{controls}</div>
-      <Space wrap>
-        {hasMobileControls && (
-          <Button className="portal-filter-toolbar__mobile-button" icon={<FilterOutlined />} onClick={() => setOpen(true)}>
-            Filters
-          </Button>
-        )}
-        {actions}
-      </Space>
-      {hasMobileControls && (
-        <Drawer title="Filters" placement="bottom" open={open} onClose={() => setOpen(false)} height="auto">
-          <div className="portal-filter-toolbar__drawer">{mobileControls}</div>
-        </Drawer>
-      )}
+    <div className="portal-filter-toolbar">
+      <div className="portal-filter-toolbar__controls">
+        {controls}
+        {userFilter}
+      </div>
+      {actions && <div className="portal-filter-toolbar__actions">{actions}</div>}
     </div>
   );
 };
