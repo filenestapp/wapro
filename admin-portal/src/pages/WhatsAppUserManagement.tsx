@@ -97,6 +97,8 @@ const WhatsAppUserManagement: React.FC = () => {
   // null: closed, 'new': create, otherwise the user being edited.
   const [editing, setEditing] = useState<WhatsAppUser | 'new' | null>(null);
   const [saving, setSaving] = useState(false);
+  // The state follows only with the next render, so this stops a second submit before it.
+  const submitting = useRef(false);
   const [viewing, setViewing] = useState<WhatsAppUser | null>(null);
   const [form] = Form.useForm<UserFormValues>();
   const chosenTenant = Form.useWatch('tenantId', form);
@@ -185,7 +187,8 @@ const WhatsAppUserManagement: React.FC = () => {
   };
 
   const handleSave = async (values: UserFormValues) => {
-    if (!editing || !formTenant || saving) return;
+    if (!editing || !formTenant || submitting.current) return;
+    submitting.current = true;
     setSaving(true);
     const profile = {
       displayName: values.displayName || '',
@@ -230,6 +233,7 @@ const WhatsAppUserManagement: React.FC = () => {
       if (error instanceof ApiError && error.code === 'SEAT_LIMIT_REACHED') message.error(t('users.seatLimit'));
       else message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
