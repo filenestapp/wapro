@@ -528,6 +528,24 @@ it('a contact that the cloud never had stays with its notes when the user wants 
   expect(inCloud().customData.notes).toBe('Old note');
 });
 
+it('a change that fails late is joined to the next newer one that waits', async () => {
+  await contactSyncManager.performSync();
+  let fail: (() => void) | undefined;
+  vi.mocked(apiClient.request).mockImplementationOnce((() => new Promise((_resolve, reject) => {
+    fail = () => reject(new APIError('Failed to fetch', 0, 'NETWORK_ERROR', null, false));
+  })) as any);
+  const sending = contactService.updateCustomData(id, { linkId: 'first' });
+  await vi.waitFor(() => expect(fail).toBeDefined());
+  hybridDataProvider.setOnlineStatus(false);
+  await contactService.updateCustomData(id, { notes: 'second' });
+  await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
+  await contactService.updateCustomData(id, { website: 'third' } as any);
+  fail!();
+  await sending;
+  const fields = (await db.syncQueue.orderBy('timestamp').toArray()).map(({ payload }) => Object.keys(payload.payload ?? {}));
+  expect(fields).toEqual([['linkId', 'notes'], [], ['website']]);
+});
+
 it.each([
   ['removed', [], ['Old']],
   ['added', ['Old', 'New'], ['Old']],

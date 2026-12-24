@@ -258,6 +258,26 @@ describe('the order of changes of one record', () => {
     expect((await db.syncQueue.toArray()).map(item => item.operationType)).toEqual(['delete'])
   })
 
+  it.each([
+    ['plugins', 'offline', ['delete']],
+    ['plugins', 'with Cloud Sync off', []],
+    ['media', 'with Cloud Sync off', ['delete']],
+  ])('replaces what waits for %s with a deletion that is the first change after a start %s, also when the clock was set back', async (type, state, left) => {
+    await create(type)
+    failure = fail.network
+    await update(type)
+    await settle()
+    await db.syncQueue.toCollection().modify(item => { item.timestamp += 3_600_000 })
+    Object.assign(syncQueue as any, { queue: [], loaded: new WeakSet(), lastTimestamp: 0 }) // nothing has loaded the queue yet
+    if (state === 'offline') data.setOnlineStatus(false)
+    else await db.settings.put({ key: 'cloudSyncEnabled', value: false } as any)
+    await provider(type).delete('x1')
+    const saved = await db.syncQueue.toArray()
+    expect(saved.map(item => item.operationType)).toEqual(left)
+    // Saved with the time that counts, for the next start.
+    expect(saved.map(item => item.timestamp)).toEqual((syncQueue as any).queue.map((item: any) => item.timestamp))
+  })
+
   it.each(['fails', 'arrives'])('keeps a record that was created again before the request that deletes the former one %s', async end => {
     await create('plugins')
     let finish: (() => void) | undefined

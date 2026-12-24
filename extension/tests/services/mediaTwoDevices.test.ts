@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APIError, apiClient } from '../../src/services/apiClient';
 import { authService } from '../../src/services/authService';
+import { currentAccount } from '../../src/services/currentAccount';
 import { billingService } from '../../src/services/billingService';
 import { hybridDataProvider as data } from '../../src/services/dataProviders/hybridProvider';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
@@ -471,13 +472,16 @@ it.each([
   await mediaService.update('m1', { name: 'renamed' });
   offline = false;
   const { failing, release } = holdBack('DELETE');
+  const deletedAt = Date.now();
   const deleting = [mediaService.delete('m1')];
   await vi.waitFor(() => expect(failing).toHaveLength(1));
+  pass(1000);
   deleting.push(mediaService.delete('m1'));
   await vi.waitFor(() => expect(failing).toHaveLength(2));
   for (const index of order) { failing[index](); await deleting[index]; }
   release();
   expect((await waiting()).map(({ operationType, payload }) => [operationType, payload.entry?.name, payload.unsent])).toEqual([['delete', 'renamed', ['name']]]);
+  expect((await waiting())[0].payload.deletedAt).toBeLessThan(deletedAt + 1000); // the time of the first one
   await upload('photo', 'again');
   await syncQueue.processQueue();
   await sync();
@@ -527,4 +531,70 @@ it('a deletion that waited is sent although the cloud does not list the entry', 
   await syncQueue.processQueue();
   expect(files.has('https://files/photo')).toBe(false);
   expect(await waiting()).toEqual([]);
+});
+
+it('a second deletion that waits does not delete what the other device uploaded after the first one', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  await on('B');
+  await sync();
+  await on('A');
+  let answerFirst: (() => void) | undefined;
+  const cloud = vi.mocked(apiClient.request).getMockImplementation()!;
+  vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => {
+    const result = await cloud(path, options);
+    await new Promise<void>(resolve => { answerFirst = resolve; });
+    return result;
+  }) as any);
+  const deleting = mediaService.delete('m1');
+  await vi.waitFor(() => expect(answerFirst).toBeDefined());
+  await on('B');
+  pass(1000);
+  await upload('photo', 'again');
+  await on('A');
+  data.setOnlineStatus(false);
+  pass(1000);
+  await mediaService.delete('m1');
+  answerFirst!();
+  await deleting;
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  expect(await waiting()).toEqual([]);
+  expect(entries.get('m1').deleted).toBe(false);
+  await sync();
+  expect(await names()).toEqual(['photo']);
+});
+
+it('the changes that all waiting deletions of a file replaced are kept when it is added again', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  const entry = { ...(await db.media.get('m1'))!, name: 'renamed', description: 'text' };
+  await db.media.delete('m1');
+  for (const [index, field] of ['name', 'description'].entries()) {
+    await db.syncQueue.add({
+      id: field, operationType: 'delete', entityType: 'media', entityId: 'm1', timestamp: index + 1, retryCount: 0, account: currentAccount(),
+      payload: { id: 'm1', deletedAt: index + 1, entry, unsent: [field] },
+    } as any);
+  }
+  Object.assign(syncQueue as any, { queue: [], loaded: new WeakSet() });
+  await upload('photo', 'again');
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', description: 'text' });
+  expect(await waiting()).toEqual([]);
+});
+
+it('a new name that is still being sent at once is kept when the file is deleted and added again before that fails', async () => {
+  await upload('photo', 'm1');
+  await sync();
+  const { failing, release } = holdBack('PATCH');
+  const renaming = mediaService.update('m1', { name: 'renamed' });
+  await vi.waitFor(() => expect(failing).toHaveLength(1));
+  data.setOnlineStatus(false);
+  await mediaService.delete('m1');
+  await upload('photo', 'again');
+  failing[0]();
+  await renaming;
+  release();
+  data.setOnlineStatus(true);
+  await syncQueue.processQueue();
+  expect(entries.get('m1')).toMatchObject({ name: 'renamed', deleted: false });
 });

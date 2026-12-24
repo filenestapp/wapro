@@ -129,6 +129,8 @@ class SyncQueueManager {
   private sending: QueueItem | null = null;
   /** Changes that failed after their file was deleted, whose deletion does not wait here yet. */
   private failed: Array<Change & { payload: any }> = [];
+  /** Changes that are sent without waiting here. */
+  private direct = new Set<Change & { payload: any; timestamp: number }>();
   private loaded = new WeakSet<WAProDatabase>();
   private lastTimestamp = 0;
   private processInterval: number = RETRY_MS;
@@ -166,6 +168,7 @@ class SyncQueueManager {
     // Nobody could send it.
     if (queueItem.entityType !== 'todo' && !isAccount(queueItem.account)) return;
 
+    await this.loadBefore(queueItem);
     await this.saveUnsaved();
     // 保存到数据库并获取生成的 ID
     try {
@@ -290,8 +293,8 @@ class SyncQueueManager {
    * Whether a new change has to go through the queue, because an older one of the same record has not arrived.
    * A refused one is sent again before it: the user may have corrected the record.
    */
-  async mustWait(change: Change): Promise<boolean> {
-    await this.load();
+  async mustWait(change: Change & { timestamp: number }): Promise<boolean> {
+    await this.loadBefore(change);
     if (this.sending && mustKeepOrder(this.sending, change)) return true;
     // A deletion needs none of the older changes.
     const single = change.operationType === 'delete' && !isWide(change);
@@ -326,6 +329,12 @@ class SyncQueueManager {
     }
   }
 
+  /** Call the returned function when the request has ended. */
+  sendingStarts(change: Change & { payload: any; timestamp: number }): () => void {
+    this.direct.add(change);
+    return () => { this.direct.delete(change); };
+  }
+
   /** A change was not sent, and its record was deleted meanwhile. */
   async noteFailed(change: Change, payload: any): Promise<void> {
     await this.load();
@@ -336,8 +345,8 @@ class SyncQueueManager {
   }
 
   /** After a deletion the older changes of the record are not needed any more. `keepDeletions`: except for older deletions. */
-  async dropOlder(deletion: Change & { id?: string; timestamp: number }, keepDeletions = false): Promise<void> {
-    await this.load();
+  async dropOlder(deletion: Change & { timestamp: number }, keepDeletions = false): Promise<void> {
+    await this.loadBefore(deletion);
     const isOlder = (item: QueueItem) => item.timestamp < deletion.timestamp && sameRecord(item, deletion);
     const older = this.queue.filter(item => item !== this.sending && isOlder(item) && !(keepDeletions && item.operationType === 'delete'));
     const { sending } = this;
@@ -345,8 +354,9 @@ class SyncQueueManager {
     if (isSending && sending.operationType !== 'delete') sending.dropped = true;
     const failed = this.failed.filter(change => sameRecord(change, deletion));
     this.failed = this.failed.filter(change => !failed.includes(change));
-    // The file can be added again before it is known whether the one that is being sent arrives.
-    await this.noteUnsent([...older, ...(isSending ? [sending] : []), ...failed]);
+    const direct = [...this.direct].filter(change => change.timestamp < deletion.timestamp && sameRecord(change, deletion));
+    // The file can be added again before it is known whether those that are being sent arrive.
+    await this.noteUnsent([...older, ...(isSending ? [sending] : []), ...direct, ...failed]);
     for (const item of older) await this.remove(item);
     if (older.length) this.announce();
   }
@@ -364,7 +374,8 @@ class SyncQueueManager {
     // Another window can have sent it, or noted more changes.
     for (const item of found) if (await this.edit(item, () => undefined) !== 'gone' && item !== this.sending) deletions.push(item);
     if (!deletions.length) return undefined;
-    const { entry, unsent = [] } = deletions[0].payload;
+    const { entry } = deletions[0].payload;
+    const unsent = [...new Set(deletions.flatMap(({ payload }) => payload.unsent ?? []))];
     // First here, so that it is not lost if the browser closes in between.
     await deletions[0].database.media.put(entry);
     for (const item of deletions) await this.remove(item);
@@ -672,6 +683,13 @@ class SyncQueueManager {
 
     const id = await item.database.syncQueue.add(serializedItem);
     return id as string;
+  }
+
+  /** The changes from before the start are older, also if the clock was set back, but that is only known now. */
+  private async loadBefore(change: { timestamp: number }): Promise<void> {
+    const isFirst = !this.loaded.has(getCurrentDatabase());
+    await this.load();
+    if (isFirst) change.timestamp = this.nextTimestamp();
   }
 
   /** The items of the current database. Once, unless a start or a reconnection asks for it. */

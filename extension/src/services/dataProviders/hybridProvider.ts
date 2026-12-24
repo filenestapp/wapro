@@ -187,6 +187,7 @@ export class HybridDataProvider implements DataProvider {
       return;
     }
 
+    const sendingEnds = syncQueue.sendingStarts({ ...change, payload });
     try {
       await operation();
       if (operationType === 'delete') await syncQueue.dropOlder(change);
@@ -202,6 +203,8 @@ export class HybridDataProvider implements DataProvider {
       }
       // 同步失败，加入队列（包含payload用于恢复）
       await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
+    } finally {
+      sendingEnds();
     }
   }
 
