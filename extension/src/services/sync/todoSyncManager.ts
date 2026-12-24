@@ -401,6 +401,8 @@ class TodoSyncManager {
   private async applyRemoteTodo(context: Context, item: SyncTodoItem, asked: number) {
     const { database, account } = context;
     assertCurrent(context);
+    // The cloud has it now, for example from another device, so it can take the changes of this one.
+    this.skipped.delete(this.skippedKey(context, item.id));
     const user = currentUser();
     // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
     await database.transaction('rw', database.todos, database.syncQueue, async () => {

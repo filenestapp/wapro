@@ -219,6 +219,21 @@ describe('to-do sync', () => {
     expect(pushes()).toHaveLength(2)
   })
 
+  it('sends a skipped to-do again once another device has stored it', async () => {
+    const edited = { ...planned, title: '', completed: true, updatedAt: latest, version: 3 }
+    await given(edited)
+    pushed = { synced: null, conflicts: null, skipped: ['a'] }
+    await todoSyncManager.performSync()
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(1)
+
+    pulled = [remote({ version: 1 })]
+    pushed = undefined
+    await todoSyncManager.performSync()
+    expect(pushes()).toHaveLength(2)
+    expect(pushes()[1]).toMatchObject([{ id: 'a', version: 3, payload: { completed: true } }])
+  })
+
   it('sends a to-do again that the answer does not mention', async () => {
     await given(planned)
     pushed = { synced: null, conflicts: null }
