@@ -97,7 +97,7 @@ func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrStripeNotConfigured):
 			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
-		case errors.Is(err, services.ErrPlanNotFound):
+		case errors.Is(err, services.ErrPlanNotFound), errors.Is(err, services.ErrInvalidSeatCount):
 			response.BadRequestError(c, err.Error())
 		default:
 			response.InternalServerError(c, "Failed to create checkout session", err)

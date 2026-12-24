@@ -30,6 +30,7 @@ Options:
 Environment Variables:
   API_BASE_URL            Target API server origin (default: ${DEFAULT_API_BASE_URL})
   STRIPE_WEBHOOK_SECRET   HMAC secret configured on server for POST /api/webhooks/stripe
+                          (the server needs no STRIPE_SECRET_KEY: with one it reads each subscription from Stripe)
   TEST_EXHAUST_AI_QUOTA   Set to "1" to loop AI calls after Free downgrade and assert 429 AI_QUOTA_EXCEEDED
 
 Lifecycle Stages Verified:
@@ -329,7 +330,7 @@ async function runLiveLifecycle() {
     planCode: 'business',
     effectivePlanCode: 'business',
     status: 'active',
-    minSeatLimit: 4,
+    seatLimit: 4,
     aiCreditsLimit: 10000,
     features: PLANS.business.features,
   });

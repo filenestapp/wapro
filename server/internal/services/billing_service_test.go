@@ -206,6 +206,9 @@ type fakeStripeClient struct {
 	checkoutURL       string
 	portalURL         string
 	remoteSub         *StripeSubscriptionObject
+	checkout          StripeCheckoutSessionRequest
+	seatUpdate        StripeSeatUpdateRequest
+	readErr           error
 }
 
 func (f *fakeStripeClient) IsConfigured() bool { return true }
@@ -213,13 +216,18 @@ func (f *fakeStripeClient) CreateCustomer(ctx context.Context, email, name strin
 	return f.createdCustomerID, nil
 }
 func (f *fakeStripeClient) CreateCheckoutSession(ctx context.Context, req StripeCheckoutSessionRequest) (*StripeCheckoutSessionResponse, error) {
+	f.checkout = req
 	return &StripeCheckoutSessionResponse{ID: "cs_test_1", URL: f.checkoutURL}, nil
+}
+func (f *fakeStripeClient) CreateSeatUpdateSession(ctx context.Context, req StripeSeatUpdateRequest) (*StripePortalSessionResponse, error) {
+	f.seatUpdate = req
+	return &StripePortalSessionResponse{ID: "bps_test_2", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error) {
 	return &StripePortalSessionResponse{ID: "bps_test_1", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error) {
-	return f.remoteSub, nil
+	return f.remoteSub, f.readErr
 }
 
 func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
@@ -251,17 +259,7 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 			Metadata:          map[string]string{"tenant_id": "7", "plan_code": "business"},
 		},
 	}
-	stripeClient.remoteSub.Items.Data = append(stripeClient.remoteSub.Items.Data, struct {
-		Quantity int `json:"quantity"`
-		Price    struct {
-			ID        string `json:"id"`
-			Recurring struct {
-				Interval string `json:"interval"`
-			} `json:"recurring"`
-		} `json:"price"`
-	}{
-		Quantity: 2,
-	})
+	stripeClient.remoteSub.Items.Data = []StripeSubscriptionItem{{Quantity: 4}}
 	stripeClient.remoteSub.Items.Data[0].Price.ID = "price_biz_yr"
 	stripeClient.remoteSub.Items.Data[0].Price.Recurring.Interval = "year"
 
@@ -328,7 +326,7 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 		t.Fatalf("unexpected portal result: url=%q err=%v", portalURL, err)
 	}
 
-	// 5. Stripe webhook upgrades tenant to Business (4 seats = 3 base + 1 extra) and is idempotent
+	// 5. Stripe webhook upgrades tenant to Business (4 seats) and is idempotent
 	webhookPayload := []byte(`{"id":"evt_checkout_1","type":"checkout.session.completed","data":{"object":{"customer":"cus_test_7","subscription":"sub_test_7","client_reference_id":"7","metadata":{"tenant_id":"7","plan_code":"business","interval":"year"}}}}`)
 	sig := signStripePayloadForTest(webhookPayload, cfg.Billing.StripeWebhookSecret, now.Unix())
 	if err := svc.HandleStripeWebhook(ctx, webhookPayload, sig); err != nil {
@@ -347,6 +345,8 @@ func TestBillingServiceTrialExpiryAndQuotaAndWebhooks(t *testing.T) {
 	}
 
 	// 6. Subscription deletion cancels after period end -> falls back to Free
+	stripeClient.remoteSub.Status = "canceled"
+	stripeClient.remoteSub.CurrentPeriodEnd = 1700000000
 	delPayload := []byte(`{"id":"evt_sub_del_1","type":"customer.subscription.deleted","data":{"object":{"id":"sub_test_7","customer":"cus_test_7","status":"canceled","current_period_end":1700000000,"metadata":{"tenant_id":"7"}}}}`)
 	delSig := signStripePayloadForTest(delPayload, cfg.Billing.StripeWebhookSecret, now.Unix())
 	if err := svc.HandleStripeWebhook(ctx, delPayload, delSig); err != nil {

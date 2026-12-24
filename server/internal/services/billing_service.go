@@ -21,6 +21,8 @@ var (
 	ErrUpgradeRequired     = errors.New("upgrade required")
 	ErrAIQuotaExceeded     = errors.New("ai credits quota exceeded")
 	ErrSeatLimitReached    = errors.New("whatsapp seat limit reached")
+	ErrInvalidSeatCount    = fmt.Errorf("choose a new total of at least 3 and at most %d seats", MaxBusinessSeats)
+	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
 	ErrStripeNotConfigured = errors.New("stripe billing is not configured")
 	ErrPlanNotFound        = errors.New("billing plan not found")
 	ErrNoStripeCustomer    = errors.New("no billing account exists for this workspace yet")
@@ -31,6 +33,9 @@ const (
 	PlanCodePro      = "pro"
 	PlanCodeBusiness = "business"
 )
+
+// MaxBusinessSeats is the largest total that a customer can choose without contacting us.
+const MaxBusinessSeats = 100
 
 // PlanEntitlements captures both high-level backend features and client extension permissions.
 type PlanEntitlements struct {
@@ -84,8 +89,9 @@ type SubscriptionSnapshot struct {
 }
 
 type CheckoutSessionRequest struct {
-	PlanCode   string `json:"planCode" binding:"required"`
-	Interval   string `json:"interval"`
+	PlanCode string `json:"planCode" binding:"required"`
+	Interval string `json:"interval"`
+	// Quantity is the total number of seats of a Business plan. Pro always has one.
 	Quantity   int    `json:"quantity"`
 	SuccessURL string `json:"successUrl"`
 	CancelURL  string `json:"cancelUrl"`
@@ -112,6 +118,8 @@ type BillingService interface {
 	ConsumeAICredits(ctx context.Context, tenantID, userID uint, feature string, credits int) (remaining int, limit int, err error)
 	CreateCheckoutSession(ctx context.Context, tenantID uint, req CheckoutSessionRequest) (string, error)
 	CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error)
+	// CreateSeatChangeSession returns the Stripe page that confirms a new total of Business seats.
+	CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error)
 	HandleStripeWebhook(ctx context.Context, rawBody []byte, sigHeader string) error
 }
 
@@ -412,6 +420,9 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 	if planCode != PlanCodePro && planCode != PlanCodeBusiness {
 		return "", ErrPlanNotFound
 	}
+	if planCode == PlanCodeBusiness && req.Quantity > MaxBusinessSeats {
+		return "", ErrInvalidSeatCount
+	}
 	interval := strings.ToLower(strings.TrimSpace(req.Interval))
 	if interval == "" {
 		interval = "month"
@@ -464,13 +475,8 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		cancelURL = s.cfg.Billing.StripeCancelURL
 	}
 
-	qty := req.Quantity
-	if qty < 1 {
-		qty = 1
-	}
-
 	trialDays := 0
-	if sub.StripeSubscriptionID == "" && sub.Status == "free" && s.cfg != nil && s.cfg.Billing.DefaultTrialDays > 0 {
+	if planCode == PlanCodePro && sub.StripeSubscriptionID == "" && sub.Status == "free" && s.cfg != nil && s.cfg.Billing.DefaultTrialDays > 0 {
 		trialDays = s.cfg.Billing.DefaultTrialDays
 	}
 
@@ -478,7 +484,7 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		CustomerID:        customerID,
 		ClientReferenceID: strconv.FormatUint(uint64(tenantID), 10),
 		PriceID:           priceID,
-		Quantity:          qty,
+		Quantity:          seatsForQuantity(*plan, req.Quantity),
 		SuccessURL:        successURL,
 		CancelURL:         cancelURL,
 		TrialPeriodDays:   trialDays,
@@ -526,6 +532,74 @@ func (s *billingService) CreatePortalSession(ctx context.Context, tenantID uint,
 	return session.URL, nil
 }
 
+func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error) {
+	if s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+		return "", ErrStripeNotConfigured
+	}
+	sub, err := s.repo.FindSubscriptionByTenantID(ctx, tenantID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", ErrUpgradeRequired
+	}
+	if err != nil {
+		return "", err
+	}
+	if s.resolveEffectivePlanCode(sub, s.nowFn()) != PlanCodeBusiness || sub.StripeSubscriptionID == "" {
+		return "", ErrUpgradeRequired
+	}
+	if seats < s.findPlanOrDefault(ctx, PlanCodeBusiness).SeatLimit || seats > MaxBusinessSeats {
+		return "", ErrInvalidSeatCount
+	}
+
+	// Stripe holds the current quantity, and the change names its subscription item.
+	remote, err := s.stripeClient.GetSubscription(ctx, sub.StripeSubscriptionID)
+	if err != nil {
+		return "", err
+	}
+	if remote.Schedule != "" {
+		return "", ErrSeatChangeScheduled
+	}
+	if len(remote.Items.Data) != 1 {
+		return "", fmt.Errorf("expected one item in the stripe subscription, got %d", len(remote.Items.Data))
+	}
+	item := remote.Items.Data[0]
+	// The plan can have changed in Stripe before its event arrives here.
+	plan, err := s.repo.FindPlanByStripePriceID(ctx, item.Price.ID)
+	if err != nil {
+		return "", fmt.Errorf("find the plan of stripe price %q: %w", item.Price.ID, err)
+	}
+	if plan.Code != PlanCodeBusiness {
+		return "", ErrUpgradeRequired
+	}
+	if item.Quantity == seats {
+		return "", ErrInvalidSeatCount
+	}
+
+	returnURL = strings.TrimSpace(returnURL)
+	if returnURL == "" && s.cfg != nil {
+		returnURL = s.cfg.Billing.StripePortalReturnURL
+	}
+	session, err := s.stripeClient.CreateSeatUpdateSession(ctx, StripeSeatUpdateRequest{
+		CustomerID:     remote.Customer,
+		SubscriptionID: remote.ID,
+		ItemID:         item.ID,
+		Quantity:       seats,
+		ReturnURL:      returnURL,
+	})
+	if err != nil {
+		return "", err
+	}
+	return session.URL, nil
+}
+
+// seatsForQuantity returns the seats that a Stripe quantity stands for. Only Business sells
+// extra seats, and its price covers the included seats at any lower quantity.
+func seatsForQuantity(plan models.Plan, quantity int) int {
+	if plan.Code == PlanCodeBusiness && quantity > plan.SeatLimit {
+		return quantity
+	}
+	return plan.SeatLimit
+}
+
 func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte, sigHeader string) error {
 	secret := ""
 	if s.cfg != nil {
@@ -549,6 +623,15 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 		return errors.New("missing stripe event id or type")
 	}
 
+	// Read before the event is recorded, so that Stripe sends it again when this fails.
+	var subscription *StripeSubscriptionObject
+	if strings.HasPrefix(event.Type, "customer.subscription.") {
+		var err error
+		if subscription, err = s.latestSubscription(ctx, event.Data.Object); err != nil {
+			return err
+		}
+	}
+
 	isNew, err := s.repo.RecordBillingEventIfNew(ctx, event.ID, event.Type)
 	if err != nil {
 		return err
@@ -561,9 +644,9 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 	case "checkout.session.completed":
 		return s.handleCheckoutCompleted(ctx, event.Data.Object)
 	case "customer.subscription.created", "customer.subscription.updated":
-		return s.handleSubscriptionUpdated(ctx, event.Data.Object, false)
+		return s.handleSubscriptionUpdated(ctx, subscription, false)
 	case "customer.subscription.deleted":
-		return s.handleSubscriptionUpdated(ctx, event.Data.Object, true)
+		return s.handleSubscriptionUpdated(ctx, subscription, true)
 	case "invoice.paid":
 		return s.handleInvoiceEvent(ctx, event.Data.Object, "active")
 	case "invoice.payment_failed":
@@ -631,11 +714,24 @@ func (s *billingService) handleCheckoutCompleted(ctx context.Context, rawObj jso
 	return nil
 }
 
-func (s *billingService) handleSubscriptionUpdated(ctx context.Context, rawObj json.RawMessage, deleted bool) error {
-	var subObj StripeSubscriptionObject
-	if err := json.Unmarshal(rawObj, &subObj); err != nil {
-		return err
+// latestSubscription reads the subscription of an event from Stripe. Events can arrive late or
+// in another order, so the copy in the event may be older than what is stored.
+func (s *billingService) latestSubscription(ctx context.Context, rawObj json.RawMessage) (*StripeSubscriptionObject, error) {
+	var sent StripeSubscriptionObject
+	if err := json.Unmarshal(rawObj, &sent); err != nil {
+		return nil, err
 	}
+	if sent.ID == "" || s.stripeClient == nil || !s.stripeClient.IsConfigured() {
+		return &sent, nil
+	}
+	latest, err := s.stripeClient.GetSubscription(ctx, sent.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the subscription of the event: %w", err)
+	}
+	return latest, nil
+}
+
+func (s *billingService) handleSubscriptionUpdated(ctx context.Context, subObj *StripeSubscriptionObject, deleted bool) error {
 	tenantID := parseTenantIDFromMetadata(subObj.Metadata, "")
 	if tenantID == 0 && subObj.ID != "" {
 		if existing, err := s.repo.FindSubscriptionByStripeSubscriptionID(ctx, subObj.ID); err == nil {
@@ -650,7 +746,7 @@ func (s *billingService) handleSubscriptionUpdated(ctx context.Context, rawObj j
 	if tenantID == 0 {
 		return nil
 	}
-	return s.applyStripeSubscriptionObject(ctx, tenantID, &subObj, deleted)
+	return s.applyStripeSubscriptionObject(ctx, tenantID, subObj, deleted)
 }
 
 func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tenantID uint, obj *StripeSubscriptionObject, deleted bool) error {
@@ -676,12 +772,21 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 	sub.Status = status
 	sub.CancelAtPeriodEnd = obj.CancelAtPeriodEnd
 
-	if obj.CurrentPeriodStart > 0 {
-		t := time.Unix(obj.CurrentPeriodStart, 0).UTC()
+	periodStart, periodEnd := obj.CurrentPeriodStart, obj.CurrentPeriodEnd
+	if len(obj.Items.Data) > 0 {
+		if periodStart == 0 {
+			periodStart = obj.Items.Data[0].CurrentPeriodStart
+		}
+		if periodEnd == 0 {
+			periodEnd = obj.Items.Data[0].CurrentPeriodEnd
+		}
+	}
+	if periodStart > 0 {
+		t := time.Unix(periodStart, 0).UTC()
 		sub.CurrentPeriodStart = &t
 	}
-	if obj.CurrentPeriodEnd > 0 {
-		t := time.Unix(obj.CurrentPeriodEnd, 0).UTC()
+	if periodEnd > 0 {
+		t := time.Unix(periodEnd, 0).UTC()
 		sub.CurrentPeriodEnd = &t
 	}
 	if obj.TrialEnd != nil && *obj.TrialEnd > 0 {
@@ -712,13 +817,7 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 	if resolvedPlan != nil {
 		sub.PlanID = resolvedPlan.ID
 		sub.PlanCode = resolvedPlan.Code
-		seatLimit := resolvedPlan.SeatLimit
-		if qty > 1 && resolvedPlan.Code == PlanCodeBusiness {
-			seatLimit = resolvedPlan.SeatLimit + (qty - 1)
-		} else if qty > seatLimit {
-			seatLimit = qty
-		}
-		sub.SeatLimit = seatLimit
+		sub.SeatLimit = seatsForQuantity(*resolvedPlan, qty)
 		sub.AICreditsLimit = resolvedPlan.AICreditsMonthly
 		sub.StorageLimitMB = resolvedPlan.StorageLimitMB
 	}

@@ -6,7 +6,7 @@ import {Monitor, Plus} from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
 import PricingPlans from '@/components/PricingPlans';
 import {createPageMetadata, SITE_ORIGIN} from '@/lib/seo';
-import {PLANS} from '@/lib/plans';
+import {EXTRA_SEAT_PRICES, PLANS} from '@/lib/plans';
 
 export const dynamic = 'force-static';
 
@@ -101,7 +101,7 @@ function PricingContent({locale}: {locale: string}) {
                     <Plus className="h-4 w-4" aria-hidden="true" />
                   </span>
                 </summary>
-                <p className="wa-detail-content pb-5 pr-12 text-ink-soft">{t(`faq.a${n}`)}</p>
+                <p className="wa-detail-content pb-5 pr-12 text-ink-soft">{t(`faq.a${n}`, EXTRA_SEAT_PRICES)}</p>
               </details>
             ))}
           </div>

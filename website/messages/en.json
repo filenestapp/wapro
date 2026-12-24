@@ -290,7 +290,7 @@
       "q6": "How do monthly AI credits work?",
       "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Credits reset every billing month.",
       "q7": "Can we add more WhatsApp seats to Business?",
-      "a7": "Yes. The Business plan includes 3 base WhatsApp seats, and you can add extra seats by adjusting seat quantity in billing as your team grows."
+      "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year. You can add seats at any time in billing."
     },
     "closing": {
       "title": "Start with the free plan",
@@ -309,7 +309,8 @@
     "limitsLabel": "Plan limits",
     "limits": {
       "seats": "{count, plural, one {# WhatsApp seat} other {# WhatsApp seats}}",
-      "extraSeats": "{count} WhatsApp seats, add more as your team grows",
+      "extraSeatsMonthly": "{count} WhatsApp seats, {price} a month for each extra seat",
+      "extraSeatsYearly": "{count} WhatsApp seats, {price} a year for each extra seat",
       "aiCredits": "{count, number} AI credits / month",
       "storage": "{size} storage"
     },
@@ -324,7 +325,7 @@
       "monthlyCell": "{price}/mo",
       "values": {
         "trial14": "14-day free trial",
-        "businessSeats": "3 base (+ extra seats)"
+        "businessSeats": "3 included, extra seat {monthly}/mo or {yearly}/yr"
       },
       "rows": {
         "price": "Price (USD)",

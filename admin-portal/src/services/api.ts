@@ -137,6 +137,7 @@ export interface AdminSetting {
 export interface CheckoutSessionRequest {
   planCode: PaidPlanCode;
   interval: BillingInterval;
+  /** Total number of seats. */
   quantity: number;
   successUrl: string;
   cancelUrl: string;
@@ -517,6 +518,14 @@ class ApiService {
       method: 'POST',
       url: '/admin/billing/portal-session',
       data: { returnUrl },
+    });
+  }
+
+  async createBillingSeatChange(seats: number, returnUrl: string) {
+    return this.request<{ portalUrl: string }>({
+      method: 'POST',
+      url: '/admin/billing/seats',
+      data: { seats, returnUrl },
     });
   }
 

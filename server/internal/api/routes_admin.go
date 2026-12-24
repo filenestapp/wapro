@@ -416,6 +416,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 				billing.GET("/subscription", adminBilling.GetSubscription)
 				billing.POST("/checkout-session", middleware.AdminPermissionRequired(deps.AdminAuthService, "billing:manage"), adminBilling.CreateCheckoutSession)
 				billing.POST("/portal-session", middleware.AdminPermissionRequired(deps.AdminAuthService, "billing:manage"), adminBilling.CreatePortalSession)
+				billing.POST("/seats", middleware.AdminPermissionRequired(deps.AdminAuthService, "billing:manage"), adminBilling.ChangeSeats)
 			}
 		}
 	}

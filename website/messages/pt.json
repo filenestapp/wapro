@@ -202,7 +202,7 @@
       "q6": "Como funcionam os créditos de IA mensais?",
       "a6": "Cada plano inclui uma cota mensal de créditos de IA para sugestões de resposta, tradução e análise de conversas: 50 créditos/mês no Grátis, 2.000/mês no Pro e 10.000/mês no Business. Os créditos são renovados todo mês de cobrança.",
       "q7": "Podemos adicionar mais contas de WhatsApp no Business?",
-      "a7": "Sim. O plano Business inclui 3 contas de WhatsApp base e você pode adicionar contas extras ajustando a quantidade na cobrança conforme sua equipe cresce."
+      "a7": "Sim. O plano Business inclui 3 contas de WhatsApp. Cada conta extra custa {monthly} por mês ou {yearly} por ano. Você pode adicionar contas na cobrança quando quiser."
     },
     "closing": {
       "title": "Comece pelo plano grátis",
@@ -221,7 +221,8 @@
     "limitsLabel": "Limites do plano",
     "limits": {
       "seats": "{count, plural, one {# conta de WhatsApp} other {# contas de WhatsApp}}",
-      "extraSeats": "{count} contas de WhatsApp, adicione mais conforme sua equipe cresce",
+      "extraSeatsMonthly": "{count} contas de WhatsApp, {price} por mês para cada conta extra",
+      "extraSeatsYearly": "{count} contas de WhatsApp, {price} por ano para cada conta extra",
       "aiCredits": "{count, number} créditos de IA por mês",
       "storage": "{size} de armazenamento"
     },
@@ -236,7 +237,7 @@
       "monthlyCell": "{price}/mês",
       "values": {
         "trial14": "Teste de 14 dias",
-        "businessSeats": "3 base (+ contas extras)"
+        "businessSeats": "3 incluídas, conta extra {monthly}/mês ou {yearly}/ano"
       },
       "rows": {
         "price": "Preço (USD)",
