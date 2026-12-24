@@ -328,13 +328,16 @@ describe('a change of many records that arrives late', () => {
   it.each(bulkTypes.flatMap(type => [[type, 'edit'], [type, 'deletion']]))('C: keeps an %s %s that went past it after three failures', async (type, what) => {
     await create(type)
     await create(type, 'x2')
-    failure = fail['server error']
+    const restore = failing('server error', (_path, { method, body }) => method !== 'DELETE' && !JSON.stringify(body).includes('Edited'))
     await importOne(type, 'x2')
     for (let i = 0; i < 4; i++) await syncQueue.processQueue()
     if (what === 'edit') await update(type, 'x2')
     else await provider(type).delete('x2')
     await settle()
-    failure = null
+    // The later change has arrived, the first one has not.
+    if (what === 'edit') expect(JSON.stringify(newest('x2'))).toContain('Edited')
+    else expect(newest('x2')).toMatchObject({ deleted: true })
+    restore()
     await syncQueue.processQueue()
     await syncQueue.processQueue()
     if (what === 'edit') expect(JSON.stringify(newest('x2'))).toContain('Edited')
