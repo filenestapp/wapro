@@ -374,7 +374,7 @@ func (s *permissionSyncService) getHardcodedPermissions() []models.AdminPermissi
 		"custom_tags:list", "custom_tags:get", "custom_tags:delete",
 		"media_tags:list", "media_tags:get", "media_tags:popular", "media_tags:create", "media_tags:update", "media_tags:delete",
 		"media:list", "media:get", "media:stats", "media:create", "media:update", "media:delete",
-		"settings:list", "settings:get", "settings:delete",
+		"settings:list", "settings:get",
 		"permissions:list", "permissions:get", "permissions:create", "permissions:update", "permissions:delete",
 		"roles:list", "roles:get", "roles:create", "roles:update", "roles:delete",
 		"sessions:list", "sessions:get", "sessions:deactivate", "sessions:delete", "sessions:cleanup", "sessions:deactivate_user",

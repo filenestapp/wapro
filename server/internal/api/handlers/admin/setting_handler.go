@@ -72,30 +72,6 @@ func (h *AdminSettingHandler) GetSetting(c *gin.Context) {
 	response.Success(c, setting)
 }
 
-func (h *AdminSettingHandler) DeleteSetting(c *gin.Context) {
-	key := c.Param("key")
-
-	setting, err := h.service.GetSetting(c.Request.Context(), key)
-	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.setting.getFailed"), err)
-		return
-	}
-	if setting == nil {
-		response.NotFoundError(c, h.t(c, "error.setting.notFound"))
-		return
-	}
-	if !ensureTenantAccess(c, setting.TenantID) {
-		return
-	}
-
-	if err := h.service.DeleteSetting(c.Request.Context(), key); err != nil {
-		response.InternalServerError(c, h.t(c, "error.setting.deleteFailed"), err)
-		return
-	}
-
-	response.Ok(c)
-}
-
 // t translates a key using the locale from the context.
 func (h *AdminSettingHandler) t(c *gin.Context, key string) string {
 	locale := c.GetString(string(middleware.LocaleContextKey))

@@ -283,9 +283,6 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 			{
 				settings.GET("", middleware.AdminPermissionRequired(deps.AdminAuthService, "settings:list"), adminSetting.ListSettings)
 				settings.GET("/:key", middleware.AdminPermissionRequired(deps.AdminAuthService, "settings:get"), adminSetting.GetSetting)
-
-				// Write operations require additional permissions
-				settings.DELETE("/:key", middleware.AdminPermissionRequired(deps.AdminAuthService, "settings:delete"), adminSetting.DeleteSetting)
 			}
 
 			// Permission management routes (require permissions:* permissions)
