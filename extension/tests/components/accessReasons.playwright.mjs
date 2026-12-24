@@ -155,8 +155,11 @@ try {
         await tab('tabPlugins').click();
         await page.getByText('plugins', { exact: true }).waitFor();
 
+        await tab('tabPlugins').focus();
         await page.evaluate(() => window.showPlan('free', 'plugins'));
         await page.getByText('dashboard', { exact: true }).waitFor();
+        const today = page.getByRole('button', { name: copy.navToday, exact: true });
+        assert.ok(await today.evaluate(node => document.activeElement === node));
         assert.equal(await workspace.count(), 0);
         await page.getByRole('button', { name: copy.navAutomation, exact: true }).click();
         await dialog.getByText(copy.accessAutomation, { exact: true }).waitFor();

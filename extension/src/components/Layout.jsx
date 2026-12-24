@@ -174,11 +174,20 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   const onBusiness = isAuthenticated && account.effectivePlan === 'business';
   const menuGroups = onBusiness ? [...NAV_GROUPS, WORKSPACE_GROUP] : NAV_GROUPS;
   // Workspace pages have no place in the menu of another plan. While the plan of a
-  // signed-in account is still unknown, an open page stays, with what was typed in it.
-  const leavesWorkspace = activeGroup === WORKSPACE_GROUP && !onBusiness
-    && !(isAuthenticated && !account.effectivePlan);
+  // signed-in account is unknown, also offline, an open page stays, with what was typed in it.
+  const planUnknown = isAuthenticated && (!account.effectivePlan || account.offlineAccess);
+  const leavesWorkspace = activeGroup === WORKSPACE_GROUP && !onBusiness && !planUnknown;
+  const menuRef = useRef(null);
+  const contentRef = useRef(null);
   useEffect(() => {
-    if (leavesWorkspace) onPageChange('dashboard');
+    if (!leavesWorkspace) return;
+    const focused = document.activeElement;
+    // The page may already be gone, together with the focus in it.
+    const lost = focused === document.body && document.hasFocus();
+    if (lost || contentRef.current?.contains(focused) || tabListRef.current?.contains(focused)) {
+      menuRef.current?.querySelector('button')?.focus();
+    }
+    onPageChange('dashboard');
   }, [leavesWorkspace, onPageChange]);
 
   const isCurrentAllowed = isPageAllowed(pagePermissions, currentPage);
@@ -312,7 +321,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <ul className="flex-1 space-y-0.5 px-2 py-3">{menuGroups.map(renderNavItem)}</ul>
+          <ul ref={menuRef} className="flex-1 space-y-0.5 px-2 py-3">{menuGroups.map(renderNavItem)}</ul>
 
           <div className="px-2 py-1.5 border-t border-gray-200 dark:border-gray-700 space-y-2">
             {isSidebarCollapsed && isAuthenticated && subscription?.emailVerificationRequired && (
@@ -508,7 +517,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
             </button>
           </div>
         </div>
-        <div className="flex-1 flex flex-col overflow-hidden relative">
+        <div ref={contentRef} className="flex-1 flex flex-col overflow-hidden relative">
           {isCurrentAllowed ? children : (
             <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">
               <div className="max-w-sm text-center text-sm text-gray-700 dark:text-gray-200">

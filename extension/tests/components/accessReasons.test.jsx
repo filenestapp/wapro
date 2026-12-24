@@ -135,7 +135,8 @@ it.each([
 });
 
 it('does not mount a denied page reached from a shortcut and keeps quota messages separate', async () => {
-  await setup(trial, 'plugins');
+  const { change } = await setup(trial, 'plugins');
+  expect(change).toHaveBeenCalledWith('dashboard');
   expect(screen.queryByText('Protected action')).toBeNull();
   expect(screen.getByText('accessBusiness')).toBeTruthy();
   for (const [code, title] of [['SEAT_LIMIT_REACHED', 'billingModalTitleSeatLimit'], ['AI_QUOTA_EXCEEDED', 'billingModalTitleQuotaExceeded']]) {
@@ -248,6 +249,28 @@ describe('the Workspace menu', () => {
     await act(async () => { window.dispatchEvent(new CustomEvent('billing:subscription-updated')); });
     expect(screen.getByText('Protected action')).toBeTruthy();
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it('keeps an open page offline after the offline access has run out', async () => {
+    const { change } = await setup(business, 'credentials');
+    await act(async () => { window.dispatchEvent(new Event('offline')); });
+    expect(place('navWorkspace')).toBeNull();
+    expect(screen.getByText('Protected action')).toBeTruthy();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['in the page', () => screen.getByText('Protected action'), 'navToday'],
+    ['on a tab', () => screen.getByRole('tab', { name: 'tabPlugins' }), 'navToday'],
+    ['elsewhere', () => place('navSettings'), 'navSettings'],
+  ])('leaves with the focus %s', async (_, from, to) => {
+    const { change } = await setup(business, 'credentials');
+    from().focus();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('billing:subscription-updated', { detail: paid }));
+    });
+    expect(change).toHaveBeenCalledWith('dashboard');
+    expect(document.activeElement).toBe(place(to));
   });
 
   it('has a name in every panel language', () => {
