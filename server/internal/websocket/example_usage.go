@@ -306,7 +306,6 @@ AVAILABLE COMMANDS:
 
 Auth:
   - auth.identify
-  - auth.getTenant
   - auth.permissions
   - auth.refreshToken
 
