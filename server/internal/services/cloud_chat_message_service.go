@@ -368,6 +368,9 @@ const (
 	chatMessageStoreBytes = 1 << 20
 )
 
+// chatMessageStoreTries is how often a single message is tried when other writers cause a deadlock.
+const chatMessageStoreTries = 3
+
 // Results never carry the text of a database error, which can quote the message.
 const (
 	chatMessageTooLong    = "invalid payload: a value is too long"
@@ -450,6 +453,10 @@ func (s *cloudChatMessageService) storeRecords(ctx context.Context, tenantID, us
 	for _, record := range records {
 		if oneByOne {
 			err = s.storeOne(ctx, record)
+			// Many members of a group can send the same messages at once.
+			for try := 1; try < chatMessageStoreTries && repositories.IsDeadlockError(err); try++ {
+				err = s.storeOne(ctx, record)
+			}
 			if err == nil {
 				stored = append(stored, record)
 				continue

@@ -145,6 +145,7 @@ func TestGetChatListByUser(t *testing.T) {
 type failingStoreRepo struct {
 	chatStoreRepo
 	errs          []error
+	rowErrs       []error
 	batches, rows int
 }
 
@@ -160,6 +161,11 @@ func (r *failingStoreRepo) UpsertBatch(context.Context, uint, uint, []*models.Cl
 
 func (r *failingStoreRepo) Upsert(_ context.Context, message *models.CloudChatMessage) (*models.CloudChatMessage, error) {
 	r.rows++
+	if len(r.rowErrs) > 0 {
+		err := r.rowErrs[0]
+		r.rowErrs = r.rowErrs[1:]
+		return nil, err
+	}
 	if message.MessageID == "long" {
 		return nil, &mysql.MySQLError{Number: 1406, SQLState: [5]byte([]byte("22001")), Message: "Data too long: secret"}
 	}
@@ -197,6 +203,31 @@ func TestStoreMessagesFailures(t *testing.T) {
 			}
 			if repo.batches != test.batches || repo.rows != test.rows {
 				t.Errorf("%d batches and %d rows, want %d and %d", repo.batches, repo.rows, test.batches, test.rows)
+			}
+		})
+	}
+}
+
+// Only a deadlock of a single message is worth another try, and a message that keeps failing does not stop the others.
+func TestStoreMessagesTriesASingleMessageAgainAfterADeadlock(t *testing.T) {
+	deadlock := &mysql.MySQLError{Number: 1213, SQLState: [5]byte([]byte("40001"))}
+	timeout := &mysql.MySQLError{Number: 1205, SQLState: [5]byte([]byte("HY000"))}
+	for name, test := range map[string]struct {
+		rowErrs       []error
+		rows          int
+		first, second string
+	}{
+		"twice":              {[]error{deadlock, deadlock}, 4, "ok", "ok"},
+		"each time":          {[]error{deadlock, deadlock, deadlock}, 4, chatMessageNotStored, "ok"},
+		"then a longer wait": {[]error{deadlock, timeout}, 2, chatMessageNotStored, chatMessageNotStored},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &failingStoreRepo{errs: []error{deadlock, deadlock}, rowErrs: test.rowErrs}
+			results, err := (&cloudChatMessageService{repo: repo}).PushByUser(t.Context(), &models.User{TenantID: 1}, []CloudChatMessageUpsert{
+				{ID: "first", ChatID: "1@c.us"}, {ID: "second", ChatID: "1@c.us"},
+			})
+			if err != nil || results["first"] != test.first || results["second"] != test.second || repo.rows != test.rows {
+				t.Errorf("results %v, %d rows, error %v", results, repo.rows, err)
 			}
 		})
 	}
