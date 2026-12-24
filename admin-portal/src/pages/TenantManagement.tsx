@@ -165,10 +165,12 @@ const TenantManagement: React.FC = () => {
   const [actions, setActions] = useState<Action[]>([]);
   const [snapshot, setSnapshot] = useState<RoleSnapshot | null>(null);
   const [savingRole, setSavingRole] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const saving = useRef(false);
+  const latestLoad = useRef(0);
   const configRequest = useRef(0);
   const activeTenant = useRef<number | null>(null);
-  useEffect(() => () => { configRequest.current++; activeTenant.current = null; }, []);
+  useEffect(() => () => { latestLoad.current++; configRequest.current++; activeTenant.current = null; }, []);
 
   useEffect(() => {
     loadAdminUsers();
@@ -185,50 +187,68 @@ const TenantManagement: React.FC = () => {
   };
 
   const loadTenants = async () => {
+    const current = ++latestLoad.current;
     setLoading(true);
     try {
       const response = await apiService.getTenants(pagination.page, pagination.pageSize);
+      if (current !== latestLoad.current) return;
       setTenants(response.data || []);
       setPagination(prev => ({ ...prev, total: response.pagination.total }));
     } catch (error: any) {
-      message.error(error.message || t('tenants.loadFailed'));
+      if (current === latestLoad.current) message.error(error.message || t('tenants.loadFailed'));
     } finally {
-      setLoading(false);
+      if (current === latestLoad.current) setLoading(false);
+    }
+  };
+
+  // After a save or delete, read the page that is open then.
+  const reloadTenants = useRef(loadTenants);
+  reloadTenants.current = loadTenants;
+
+  // One request at a time, also when a form is sent twice in a row.
+  const submitOnce = async (send: () => Promise<void>) => {
+    if (saving.current) return;
+    saving.current = true;
+    setSubmitting(true);
+    try {
+      await send();
+    } catch (error: any) {
+      message.error(error.message || t('common.saveFailed'));
+    } finally {
+      saving.current = false;
+      setSubmitting(false);
     }
   };
 
   const handleCreateTenant = async (values: any) => {
-    try {
+    await submitOnce(async () => {
       await apiService.createTenant(values);
       message.success(t('common.saved'));
       setCreateModalVisible(false);
       createForm.resetFields();
-      loadTenants();
-    } catch (error: any) {
-      message.error(error.message || t('common.saveFailed'));
-    }
+      reloadTenants.current();
+    });
   };
 
   const handleUpdateTenant = async (values: any) => {
     if (!selectedTenant) return;
 
-    try {
+    await submitOnce(async () => {
       await apiService.updateTenant(selectedTenant.id.toString(), values);
       message.success(t('common.saved'));
       setEditModalVisible(false);
       setSelectedTenant(null);
       editForm.resetFields();
-      loadTenants();
-    } catch (error: any) {
-      message.error(error.message || t('common.saveFailed'));
-    }
+      reloadTenants.current();
+    });
   };
 
   const handleDeleteTenant = async (tenantId: number) => {
     try {
       await apiService.deleteTenant(tenantId.toString());
       message.success(t('common.deleted'));
-      loadTenants();
+      if (tenants.length === 1 && pagination.page > 1) setPagination(prev => ({ ...prev, page: pagination.page - 1 }));
+      else reloadTenants.current();
     } catch (error: any) {
       message.error(error.message || t('common.deleteFailed'));
     }
@@ -285,29 +305,25 @@ const TenantManagement: React.FC = () => {
 
   const handleCreateRole = async (values: any) => {
     if (!selectedTenant) return;
-    try {
+    await submitOnce(async () => {
       await apiService.createWhatsAppRole(selectedTenant.id, values);
       message.success(t('common.saved'));
       setCreateRoleModalVisible(false);
       createRoleForm.resetFields();
       loadRoles(selectedTenant.id);
-    } catch (error: any) {
-      message.error(error.message || t('common.saveFailed'));
-    }
+    });
   };
 
   const handleUpdateRole = async (values: any) => {
     if (!selectedTenant || !selectedRole) return;
-    try {
+    await submitOnce(async () => {
       await apiService.updateWhatsAppRole(selectedTenant.id, selectedRole.id, values);
       message.success(t('common.saved'));
       setEditRoleModalVisible(false);
       setSelectedRole(null);
       editRoleForm.resetFields();
       loadRoles(selectedTenant.id);
-    } catch (error: any) {
-      message.error(error.message || t('common.saveFailed'));
-    }
+    });
   };
 
   const handleDeleteRole = async (roleId: number) => {
@@ -483,6 +499,8 @@ const TenantManagement: React.FC = () => {
   };
 
   const modalTexts = { okText: t('common.save'), cancelText: t('common.cancel') };
+  // A dialog stays open until its save has an answer.
+  const formModal = { ...modalTexts, confirmLoading: submitting, cancelButtonProps: { disabled: submitting } };
 
   return (
     <div className="portal-responsive-page">
@@ -547,11 +565,12 @@ const TenantManagement: React.FC = () => {
         title={t('tenants.create')}
         open={createModalVisible}
         onCancel={() => {
+          if (saving.current) return;
           setCreateModalVisible(false);
           createForm.resetFields();
         }}
         onOk={() => createForm.submit()}
-        {...modalTexts}
+        {...formModal}
       >
         <TenantForm form={createForm} adminUsers={adminUsers} isNew onFinish={handleCreateTenant} />
       </Modal>
@@ -560,13 +579,14 @@ const TenantManagement: React.FC = () => {
         title={t('tenants.edit')}
         open={editModalVisible}
         onCancel={() => {
+          if (saving.current) return;
           setEditModalVisible(false);
           setSelectedTenant(null);
           editForm.resetFields();
         }}
         onOk={() => editForm.submit()}
         forceRender
-        {...modalTexts}
+        {...formModal}
       >
         <TenantForm form={editForm} adminUsers={adminUsers} isNew={false} onFinish={handleUpdateTenant} />
       </Modal>
@@ -623,11 +643,12 @@ const TenantManagement: React.FC = () => {
           title={t('roles.create')}
           open={createRoleModalVisible}
           onCancel={() => {
+            if (saving.current) return;
             setCreateRoleModalVisible(false);
             createRoleForm.resetFields();
           }}
           onOk={() => createRoleForm.submit()}
-          {...modalTexts}
+          {...formModal}
         >
           <RoleForm form={createRoleForm} onFinish={handleCreateRole} />
         </Modal>
@@ -636,12 +657,13 @@ const TenantManagement: React.FC = () => {
           title={t('roles.edit')}
           open={editRoleModalVisible}
           onCancel={() => {
+            if (saving.current) return;
             setEditRoleModalVisible(false);
             setSelectedRole(null);
             editRoleForm.resetFields();
           }}
           onOk={() => editRoleForm.submit()}
-          {...modalTexts}
+          {...formModal}
         >
           <RoleForm form={editRoleForm} onFinish={handleUpdateRole} />
         </Modal>

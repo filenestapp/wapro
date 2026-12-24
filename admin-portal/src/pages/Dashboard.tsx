@@ -32,7 +32,6 @@ interface DashboardStats {
 
 interface SystemHealth {
   databaseStatus: string;
-  uptimePercentage: string;
 }
 
 interface TopTenant {
@@ -41,6 +40,9 @@ interface TopTenant {
   contactCount?: number;
   messageCount?: number;
 }
+
+// A panel that could not be read says so and leaves the rest of the page alone.
+type Panel<T> = T | 'loading' | 'failed';
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
@@ -52,35 +54,54 @@ const DashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [health, setHealth] = useState<SystemHealth | null>(null);
-  const [topTenants, setTopTenants] = useState<TopTenant[]>([]);
+  const [health, setHealth] = useState<Panel<SystemHealth>>('loading');
+  const [topTenants, setTopTenants] = useState<Panel<TopTenant[]>>('loading');
   const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
   const canViewTopTenants = isSuperAdmin && hasPermission('analytics:top_tenants');
   const canViewHealth = isSuperAdmin && hasPermission('analytics:system_health');
+
+  const loadHealth = useCallback(async () => {
+    if (!canViewHealth) return;
+    setHealth('loading');
+    try {
+      setHealth((await apiService.getSystemHealth()) || 'failed');
+    } catch {
+      setHealth('failed');
+    }
+  }, [canViewHealth]);
+
+  const loadTopTenants = useCallback(async () => {
+    if (!canViewTopTenants) return;
+    setTopTenants('loading');
+    try {
+      const tenants = await apiService.getTopTenants(5);
+      setTopTenants(Array.isArray(tenants) ? tenants : []);
+    } catch {
+      setTopTenants('failed');
+    }
+  }, [canViewTopTenants]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [statsData, healthData, tenantsData, subscriptionData] = await Promise.all([
+      const [statsData, subscriptionData] = await Promise.all([
         apiService.getDashboardStats(),
-        canViewHealth ? apiService.getSystemHealth() : null,
-        canViewTopTenants ? apiService.getTopTenants(5) : [],
         // The plan panel is an extra: without it the page still works.
         isSuperAdmin ? null : apiService.getBillingSubscription().catch(() => null),
       ]);
       setStats(statsData);
-      setHealth(healthData);
-      setTopTenants(Array.isArray(tenantsData) ? tenantsData : []);
       setSubscription(subscriptionData);
     } catch (err) {
       setError(err instanceof Error ? err.message : '');
     } finally {
       setLoading(false);
     }
-  }, [canViewHealth, canViewTopTenants, isSuperAdmin]);
+  }, [isSuperAdmin]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadHealth(); }, [loadHealth]);
+  useEffect(() => { loadTopTenants(); }, [loadTopTenants]);
 
   const header = (
     <PageHeader
@@ -110,7 +131,32 @@ const DashboardPage: React.FC = () => {
 
   const linkTo = (permission: string, path: string) => (hasPermission(permission) ? () => navigate(path) : undefined);
   const openTodos = Math.max((stats?.totalTodos || 0) - (stats?.completedTodos || 0), 0);
-  const healthy = ['healthy', 'ok', 'up'].includes((health?.databaseStatus || '').toLowerCase());
+
+  const renderPanel = <T,>(panel: Panel<T>, retry: () => void, render: (value: T) => React.ReactNode) => {
+    if (panel === 'loading') return <Skeleton active title={false} paragraph={{ rows: 2 }} />;
+    if (panel === 'failed') {
+      return (
+        <div className="portal-usage__line" role="status">
+          <span>{t('dashboard.panelFailed')}</span>
+          <Button size="small" onClick={retry}>{t('common.retry')}</Button>
+        </div>
+      );
+    }
+    return render(panel as T);
+  };
+
+  const renderHealth = ({ databaseStatus }: SystemHealth) => {
+    const healthy = ['healthy', 'ok', 'up'].includes((databaseStatus || '').toLowerCase());
+    return (
+      <div className="portal-usage__line">
+        <span>{t('dashboard.health.database')}</span>
+        <StatusBadge
+          label={healthy ? t('dashboard.health.ok') : databaseStatus || t('dashboard.health.unknown')}
+          tone={healthy ? 'success' : 'warning'}
+        />
+      </div>
+    );
+  };
 
   const shortcuts = [
     { path: '/user-campaigns', permission: 'campaigns:list', icon: <SendOutlined />, label: 'dashboard.link.campaigns', show: !isSuperAdmin },
@@ -181,19 +227,21 @@ const DashboardPage: React.FC = () => {
         {canViewTopTenants && (
           <section className="portal-card portal-dashboard-panel">
             <h2>{t('dashboard.topTenants')}</h2>
-            <DataTableFrame<TopTenant & { key: number }>
-              columns={[
-                { title: t('common.workspace'), key: 'name', render: (_, row) => row.name || t('common.unnamed') },
-                { title: t('dashboard.users'), key: 'users', align: 'right', render: (_, row) => format.number(row.userCount) },
-                { title: t('nav.user-contacts'), key: 'contacts', align: 'right', render: (_, row) => format.number(row.contactCount) },
-                { title: t('dashboard.messages'), key: 'messages', align: 'right', render: (_, row) => format.number(row.messageCount) },
-              ]}
-              dataSource={topTenants.map((tenant, key) => ({ ...tenant, key }))}
-              rowKey="key"
-              pagination={false}
-              sticky={false}
-              size="middle"
-            />
+            {renderPanel(topTenants, loadTopTenants, tenants => (
+              <DataTableFrame<TopTenant & { key: number }>
+                columns={[
+                  { title: t('common.workspace'), key: 'name', render: (_, row) => row.name || t('common.unnamed') },
+                  { title: t('dashboard.users'), key: 'users', align: 'right', render: (_, row) => format.number(row.userCount) },
+                  { title: t('nav.user-contacts'), key: 'contacts', align: 'right', render: (_, row) => format.number(row.contactCount) },
+                  { title: t('dashboard.messages'), key: 'messages', align: 'right', render: (_, row) => format.number(row.messageCount) },
+                ]}
+                dataSource={tenants.map((tenant, key) => ({ ...tenant, key }))}
+                rowKey="key"
+                pagination={false}
+                sticky={false}
+                size="middle"
+              />
+            ))}
           </section>
         )}
         {!isSuperAdmin && usage && (
@@ -219,22 +267,10 @@ const DashboardPage: React.FC = () => {
         )}
         <div className="portal-dashboard-side">
           {shortcutPanel}
-          {canViewHealth && health && (
+          {canViewHealth && (
             <section className="portal-card portal-dashboard-panel">
               <h2>{t('dashboard.health')}</h2>
-              <div className="portal-usage">
-                <div className="portal-usage__line">
-                  <span>{t('dashboard.health.database')}</span>
-                  <StatusBadge
-                    label={healthy ? t('dashboard.health.ok') : health.databaseStatus || t('dashboard.health.unknown')}
-                    tone={healthy ? 'success' : 'warning'}
-                  />
-                </div>
-                <div className="portal-usage__line">
-                  <span>{t('dashboard.health.uptime')}</span>
-                  <span>{health.uptimePercentage || '-'}</span>
-                </div>
-              </div>
+              {renderPanel(health, loadHealth, renderHealth)}
             </section>
           )}
         </div>

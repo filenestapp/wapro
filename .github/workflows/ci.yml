@@ -160,9 +160,9 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.module }}/package-lock.json
       - run: npm ci
-      - name: Test tenant role permissions
+      - name: Test the Admin Portal
         if: matrix.module == 'admin-portal'
-        run: node --test tests/tenantRoleConfig.test.mjs
+        run: node --test tests/*.test.mjs
       - run: npm run build
 
   e2e:

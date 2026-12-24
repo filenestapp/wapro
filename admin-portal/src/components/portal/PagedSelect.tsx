@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Select, Spin } from 'antd';
+import { Button, Select, Spin } from 'antd';
+import { useFormat, useT } from '../../i18n/useT';
 
 export interface PagedOption {
   value: string;
   label: string;
   /** Second line: an email address or a code. Also searched. */
   detail?: string;
-  /** Adds an online or offline dot. */
+  /** Adds an online or offline mark. */
   online?: boolean;
 }
 
@@ -24,22 +25,30 @@ interface PagedSelectProps {
   placeholder: string;
   allowClear?: boolean;
   id?: string;
+  /** The saved choice, shown by name also before its page is loaded. */
+  known?: PagedOption;
 }
 
 const matches = (option: PagedOption, query: string) =>
   `${option.label} ${option.detail || ''}`.toLowerCase().includes(query);
 
 // The list routes have no search by name, so a search that finds nothing loads further pages until
-// it does. Scrolling to the end loads the next page.
+// it does. It stops after this many pages and offers a button to go on. Scrolling to the end loads
+// the next page.
+const SEARCH_PAGES = 10;
+
 const PagedSelect: React.FC<PagedSelectProps> = ({
-  loadPage, value, onChange, onLoaded, placeholder, allowClear = true, id,
+  loadPage, value, onChange, onLoaded, placeholder, allowClear = true, id, known,
 }) => {
+  const t = useT();
+  const format = useFormat();
   const [options, setOptions] = useState<PagedOption[]>([]);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
+  const [searchLimit, setSearchLimit] = useState(SEARCH_PAGES);
   const run = useRef(0);
   const busy = useRef(false);
 
@@ -71,6 +80,7 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
   useEffect(() => {
     run.current += 1;
     busy.current = false;
+    setSearchLimit(SEARCH_PAGES);
     load(1);
     return () => { run.current += 1; };
   }, [load]);
@@ -81,11 +91,25 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
     if (page > 0) loadedRef.current?.(options, !hasMore);
   }, [options, page, hasMore]);
 
+  const choices = known && !options.some(option => option.value === known.value) ? [known, ...options] : options;
   const search = query.trim().toLowerCase();
-  const found = !search || options.some(option => matches(option, search));
+  const found = !search || choices.some(option => matches(option, search));
   useEffect(() => {
-    if (!found && hasMore && !loading && !failed) load(page + 1);
-  }, [found, hasMore, loading, failed, page, load]);
+    if (!found && hasMore && !loading && !failed && page < searchLimit) load(page + 1);
+  }, [found, hasMore, loading, failed, page, searchLimit, load]);
+
+  const canContinue = !loading && !failed && !!search && hasMore && (found || page >= searchLimit);
+  const loadMore = () => {
+    setSearchLimit(page + SEARCH_PAGES);
+    load(page + 1);
+  };
+
+  const emptyText = () => {
+    if (loading) return <Spin size="small" />;
+    if (failed) return t('select.loadFailed');
+    if (canContinue) return t('select.notFoundYet', { count: format.number(options.length) });
+    return t(search ? 'select.notFound' : 'common.empty');
+  };
 
   return (
     <Select<string, PagedOption>
@@ -97,7 +121,7 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
       aria-label={placeholder}
       placeholder={placeholder}
       value={value || undefined}
-      options={options}
+      options={choices}
       searchValue={query}
       onSearch={setQuery}
       filterOption={(input, option) => !!option && matches(option as PagedOption, input.trim().toLowerCase())}
@@ -107,16 +131,37 @@ const PagedSelect: React.FC<PagedSelectProps> = ({
         const list = event.currentTarget;
         if (hasMore && !failed && list.scrollTop + list.clientHeight >= list.scrollHeight - 40) load(page + 1);
       }}
-      notFoundContent={loading ? <Spin size="small" /> : undefined}
+      onInputKeyDown={(event) => {
+        if (event.key !== 'Enter' || found || !(failed || canContinue)) return;
+        // Enter without a match would close the list.
+        event.stopPropagation();
+        loadMore();
+      }}
+      notFoundContent={<div className="portal-select-note" role="status">{emptyText()}</div>}
+      popupRender={(menu) => (
+        <>
+          {menu}
+          {(failed || canContinue) && (
+            <div className="portal-select-more">
+              {failed && choices.length > 0 && found && <span role="status">{t('select.loadFailed')}</span>}
+              <Button type="link" size="small" onClick={loadMore}>
+                {t(failed ? 'common.retry' : 'select.continue')}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
       optionRender={({ data }) => (
         <span className="portal-option">
-          {data.online !== undefined && (
-            <span className={`portal-option__dot${data.online ? ' portal-option__dot--online' : ''}`} />
-          )}
           <span className="portal-option__text">
             <span>{data.label}</span>
             {data.detail && <small>{data.detail}</small>}
           </span>
+          {data.online !== undefined && (
+            <small className={`portal-option__status${data.online ? ' portal-option__status--online' : ''}`}>
+              {t(data.online ? 'common.online' : 'common.offline')}
+            </small>
+          )}
         </span>
       )}
     />

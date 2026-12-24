@@ -40,7 +40,8 @@ interface UserSubPageLayoutProps {
 
 export default function UserSubPageLayout({ requireUser = false, children }: UserSubPageLayoutProps) {
   const t = useT();
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  // The whole choice, so the filter of the next page can show the name before that user is loaded.
+  const [selectedUser, setSelectedUser] = useState<PagedOption | null>(null);
   const [onlyUserId, setOnlyUserId] = useState<string | null>(null);
 
   const handleLoaded = useCallback((options: PagedOption[], complete: boolean) => {
@@ -51,15 +52,16 @@ export default function UserSubPageLayout({ requireUser = false, children }: Use
     <span hidden={onlyUserId !== null}>
       <PagedSelect
         loadPage={loadUsers}
-        value={selectedUserId}
-        onChange={setSelectedUserId}
+        value={selectedUser?.value}
+        known={selectedUser || undefined}
+        onChange={(_, option) => setSelectedUser(option || null)}
         onLoaded={handleLoaded}
         placeholder={t(requireUser ? 'userFilter.choose' : 'userFilter.all')}
       />
     </span>
-  ), [handleLoaded, onlyUserId, requireUser, selectedUserId, t]);
+  ), [handleLoaded, onlyUserId, requireUser, selectedUser, t]);
 
-  const userId = selectedUserId ?? (requireUser ? onlyUserId : null);
+  const userId = selectedUser?.value ?? (requireUser ? onlyUserId : null);
 
   return <UserFilterContext.Provider value={filter}>{children(userId)}</UserFilterContext.Provider>;
 }

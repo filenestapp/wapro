@@ -429,16 +429,41 @@
   gap: 10px;
 }
 
-.portal-option__dot {
+.portal-option__status {
+  display: inline-flex;
   flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  color: var(--portal-muted);
+  font-size: 12px;
+}
+
+.portal-option__status::before {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--portal-border);
+  content: '';
 }
 
-.portal-option__dot--online {
+.portal-option__status--online::before {
   background: var(--portal-success);
+}
+
+.portal-select-note {
+  padding: 8px 12px;
+  color: var(--portal-muted);
+  text-align: center;
+}
+
+.portal-select-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 4px;
+  color: var(--portal-muted);
 }
 
 .portal-option__text {

@@ -131,6 +131,10 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
     return () => { latestLoad.current += 1; };
   }, [loadContacts]);
 
+  // After a save or delete, read the page that is open then.
+  const reloadContacts = useRef(loadContacts);
+  reloadContacts.current = loadContacts;
+
   useEffect(() => {
     const timeoutId = window.setTimeout(() => setSearch(searchTerm.trim()), 350);
     return () => window.clearTimeout(timeoutId);
@@ -176,7 +180,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       }
       message.success(t('common.saved'));
       setEditing(null);
-      loadContacts();
+      reloadContacts.current();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.saveFailed'));
     } finally {
@@ -189,7 +193,7 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       await apiService.deleteContact(String(contact.id));
       message.success(t('common.deleted'));
       if (contacts.length === 1 && page > 1) setPage(page - 1);
-      else loadContacts();
+      else reloadContacts.current();
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('common.deleteFailed'));
     }
