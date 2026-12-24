@@ -53,6 +53,8 @@ const refusals = [
 ]
 it.each(managers.flatMap(([name, manager]) => refusals.map(body => [name, body.code, manager, body] as const)))(
   'a sync of %s does not succeed after %s, and keeps its position', async (name, code, manager, body) => {
+    // UPGRADE_REQUIRED reads the plan again. Without an answer that request goes on into the next tests.
+    vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any)
     answer = () => refuse(body)
     // The to-do sync stops quietly when the plan has no Cloud Sync.
     const status = name === 'to-dos' && code === 'UPGRADE_REQUIRED' ? 'skipped' : 'failed'
