@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -40,6 +41,8 @@ type CloudActionUpsert = CloudActionDTO
 type CloudActionSyncResult struct {
 	Synced    []CloudActionDTO `json:"synced"`
 	Conflicts []CloudActionDTO `json:"conflicts"`
+	// Rejected holds the IDs of the records that cannot be stored. The others are not affected.
+	Rejected []string `json:"rejected"`
 }
 
 type CloudActionService interface {
@@ -208,14 +211,35 @@ func (s *cloudActionService) PullByUser(ctx context.Context, user *models.User, 
 	return dtos, nil
 }
 
+// validActionUpsert reports whether an uploaded Flow can be stored: it needs what CreateActionByUser
+// needs, and each value fits its column.
+func validActionUpsert(in CloudActionUpsert) bool {
+	return strings.TrimSpace(in.ID) != "" && strings.TrimSpace(in.Name) != "" && storableTime(in.UpdatedAt) &&
+		fitsColumn(in.ID, 50) && fitsColumn(in.Name, 100) && fitsColumn(in.Icon, 50) &&
+		fitsColumn(in.Label, 200) && fitsColumn(in.Description, 500) && len(in.Action) <= 65535
+}
+
+// storableTime reports whether a datetime column can hold a time, also after it is rounded or moved to
+// another time zone. A missing time is in the year 1.
+func storableTime(at time.Time) bool {
+	return at.Year() >= 1000 && at.Year() <= 9998
+}
+
+// fitsColumn reports whether a value fits a column with room for size characters.
+func fitsColumn(value string, size int) bool {
+	return utf8.RuneCountInString(value) <= size
+}
+
 func (s *cloudActionService) PushByUser(ctx context.Context, user *models.User, inputs []CloudActionUpsert) (CloudActionSyncResult, error) {
 	result := CloudActionSyncResult{
 		Synced:    make([]CloudActionDTO, 0),
 		Conflicts: make([]CloudActionDTO, 0),
+		Rejected:  make([]string, 0),
 	}
 
 	for _, input := range inputs {
-		if strings.TrimSpace(input.ID) == "" {
+		if !validActionUpsert(input) {
+			result.Rejected = append(result.Rejected, input.ID)
 			continue
 		}
 

@@ -38,6 +38,8 @@ type CloudPluginUpsert = CloudPluginDTO
 type CloudPluginSyncResult struct {
 	Synced    []CloudPluginDTO `json:"synced"`
 	Conflicts []CloudPluginDTO `json:"conflicts"`
+	// Rejected holds the IDs of the records that cannot be stored. The others are not affected.
+	Rejected []string `json:"rejected"`
 }
 
 type CloudPluginService interface {
@@ -219,14 +221,26 @@ func (s *cloudPluginService) PullByUser(ctx context.Context, user *models.User, 
 	return dtos, nil
 }
 
+// validPluginUpsert reports whether an uploaded plugin can be stored: it needs what POST /user/plugins
+// needs, and each value fits its column.
+func validPluginUpsert(in CloudPluginUpsert) bool {
+	return strings.TrimSpace(in.ID) != "" && strings.TrimSpace(in.Name) != "" && in.ActionID != "" && storableTime(in.UpdatedAt) &&
+		(in.Scope == "all" || in.Scope == "individual" || in.Scope == "group") &&
+		(in.Position == "right-of-name" || in.Position == "below-name") &&
+		fitsColumn(in.ID, 50) && fitsColumn(in.Name, 100) && fitsColumn(in.Icon, 200) &&
+		fitsColumn(in.ActionID, 40) && fitsColumn(in.SyncActionID, 40)
+}
+
 func (s *cloudPluginService) PushByUser(ctx context.Context, user *models.User, inputs []CloudPluginUpsert) (CloudPluginSyncResult, error) {
 	result := CloudPluginSyncResult{
 		Synced:    make([]CloudPluginDTO, 0),
 		Conflicts: make([]CloudPluginDTO, 0),
+		Rejected:  make([]string, 0),
 	}
 
 	for _, input := range inputs {
-		if strings.TrimSpace(input.ID) == "" {
+		if !validPluginUpsert(input) {
+			result.Rejected = append(result.Rejected, input.ID)
 			continue
 		}
 
