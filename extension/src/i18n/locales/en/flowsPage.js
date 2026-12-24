@@ -118,7 +118,7 @@ export default {
   fpIntegrationLocked: "This flow sends to your system, which needs WAPro Business and access from your admin. It is kept as it is, it won't run, and you can still delete it.",
   fpIntegrationSkipped: "{count} flows that send to your system were left out. They need WAPro Business and access from your admin.",
   fpAction: 'Action',
-  fpActionHint: 'Actions are set up under Settings › Connect other systems.',
+  fpActionHint: 'Actions are set up under Workspace › Connect other systems.',
   fpNeedAction: 'Choose an action',
   fpDoNoAction: 'no action chosen yet',
   fpDoAction: 'run {action}',

@@ -26,6 +26,7 @@ export default {
   navLibrary: "回复库",
   navAutomation: "自动化",
   navReports: "报表",
+  navWorkspace: "工作空间",
   navSettings: "设置",
   tabPeople: "联系人",
   tabCalls: "通话记录",
@@ -39,6 +40,5 @@ export default {
   tabForwarding: "自动转发",
   tabMetrics: "消息指标",
   tabChatAnalysis: "聊天分析",
-  tabGeneral: "通用",
   tabPlugins: "插件",
 };

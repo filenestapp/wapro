@@ -118,7 +118,7 @@ export default {
   fpIntegrationLocked: "Este fluxo envia ao seu sistema, o que exige o WAPro Business e acesso do seu administrador. Ele fica como está, não vai rodar e você ainda pode excluí-lo.",
   fpIntegrationSkipped: "{count} fluxos que enviam ao seu sistema ficaram de fora. Eles exigem o WAPro Business e acesso do seu administrador.",
   fpAction: 'Ação',
-  fpActionHint: 'As ações são configuradas em Configurações › Conectar outros sistemas.',
+  fpActionHint: 'As ações são configuradas em Espaço de trabalho › Conectar outros sistemas.',
   fpNeedAction: 'Escolha uma ação',
   fpDoNoAction: 'nenhuma ação escolhida ainda',
   fpDoAction: 'executar {action}',

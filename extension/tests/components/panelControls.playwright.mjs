@@ -83,7 +83,8 @@ try {
   await page.addStyleTag({ path: 'dist/panel/main.css' });
   await page.addScriptTag({ content: outputFiles[0].text });
   const sidebar = page.locator('nav');
-  const controls = page.locator('[role=tablist] + div');
+  const bar = 'nav[aria-label="WA Pro"] + div > :first-child > :last-child';
+  const controls = page.locator(bar);
   const ui = controls.locator('[aria-haspopup=listbox]');
   const theme = controls.locator('select');
   const collapse = sidebar.locator('button[aria-expanded]:not([aria-haspopup])');
@@ -123,12 +124,7 @@ try {
     await theme.selectOption(color);
     await page.waitForFunction(color => document.documentElement.classList.contains('dark') === (color === 'dark'), color);
     assert.equal(await picker.textContent(), locale === 'zh' ? '🇨🇳 ZH' : '🇬🇧 EN');
-    const tabLines = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
-      const range = document.createRange();
-      range.selectNodeContents(tab.firstChild);
-      return range.getClientRects().length;
-    }));
-    assert.ok(tabLines.length > 0 && tabLines.every(count => count === 1), JSON.stringify(tabLines));
+    assert.equal(await page.getByRole('tab').count(), 0, 'Settings is a single page');
     const business = page.locator('h1 + section button').first();
     assert.ok(await business.evaluate(el => el.firstElementChild.clientWidth >= 96));
     const rows = await controls.locator(':is(button, label)').evaluateAll(nodes =>
@@ -148,7 +144,7 @@ try {
     await checkPopup(ui);
     await input.press('Escape');
     await theme.selectOption('system');
-    await page.waitForFunction(() => window.settings.theme === 'system' && document.querySelector('[role=tablist] + div select').value === 'system');
+    await page.waitForFunction(bar => window.settings.theme === 'system' && document.querySelector(bar + ' select').value === 'system', bar);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.emulateMedia({colorScheme: 'dark'});
     await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
@@ -157,7 +153,7 @@ try {
     await theme.selectOption(color);
     await collapse.click();
     await show('settings', false);
-    await page.waitForSelector('[role=tablist] + div select:disabled', {state: 'attached'});
+    await page.waitForSelector(bar + ' select:disabled', {state: 'attached'});
     assert.ok(await ui.isDisabled() && await picker.isDisabled());
     for (const mode of ['template', 'contact', 'bulk']) {
       await show(mode);

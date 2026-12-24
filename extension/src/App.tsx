@@ -514,7 +514,7 @@ function AppContent(): JSX.Element {
       case 'message-forwarding':
         return <MessageForwarding />;
       case 'settings':
-        return <Settings onPageChange={setCurrentPage} />;
+        return <Settings />;
       case 'knowledge-base':
         return <KnowledgeBase />;
       case 'auto-reply':

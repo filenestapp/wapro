@@ -16,6 +16,7 @@ export default {
   navLibrary: "Respuestas",
   navAutomation: "Automatización",
   navReports: "Informes",
+  navWorkspace: "Espacio de trabajo",
   navSettings: "Configuración",
   tabPeople: "Personas",
   tabCalls: "Llamadas",
@@ -29,6 +30,5 @@ export default {
   tabForwarding: "Reenvío automático",
   tabMetrics: "Métricas de mensajes",
   tabChatAnalysis: "Análisis de chats",
-  tabGeneral: "General",
   tabPlugins: "Complementos",
 };

@@ -18,7 +18,7 @@ const fixtures = {
   database: 'export const getCurrentDatabase = () => ({});',
   common: 'export const loadVersionInfo = async () => ({});',
   functions: 'export const GetTodoBadgeCount = async () => ({});',
-  apiClient: 'export const apiClient = {};',
+  apiClient: `export const apiClient = {}, EMAIL_VERIFICATION_REQUIRED = 'EMAIL_VERIFICATION_REQUIRED', isPaywallErrorCode = () => false;`,
   whatsapp: 'export default {};',
   desktopPanelBridge: 'export const postMessageToHost = () => {};',
   ApiErrorToast: 'export default () => null;',
@@ -98,9 +98,21 @@ try {
           });
         };
         if (width < 500) await page.getByRole('button', { name: copy.collapse, exact: true }).click();
-        for (const id of ['tabPlugins', 'spConnections']) {
-          const button = tab(id);
-          await button.press('Enter');
+        const workspace = page.getByRole('button', { name: copy.navWorkspace, exact: true });
+        const upgrade = async feature => {
+          // A dialog that access has just closed is still being cleaned up for a moment.
+          await page.waitForTimeout(100);
+          await page.evaluate(id => window.dispatchEvent(new CustomEvent('billing:open-upgrade', {
+            detail: { code: 'UPGRADE_REQUIRED', feature: id, pageOnly: true },
+          })), feature);
+        };
+        await page.getByRole('button', { name: copy.navSettings, exact: true }).waitFor();
+        assert.equal(await workspace.count(), 0);
+        assert.equal(await page.getByRole('tab').count(), 0);
+        for (const id of ['plugins', 'credentials']) {
+          const button = page.getByRole('button', { name: copy.navToday, exact: true });
+          await button.focus();
+          await upgrade(id);
           await dialog.getByText(copy.accessBusiness, { exact: true }).waitFor();
           assert.equal(await dialog.getByText(copy.billingSelectPro, { exact: true }).count(), 0);
           await dialog.getByText(copy.billingSelectBusiness, { exact: true }).waitFor();
@@ -120,13 +132,20 @@ try {
         await tab('tabFlows').press('Enter');
         await page.getByText('workflow', { exact: true }).waitFor();
         await page.evaluate(() => window.showPlan('pro', 'settings'));
-        await tab('tabPlugins').click();
+        await upgrade('plugins');
         await dialog.getByText(copy.accessBusiness, { exact: true }).waitFor();
         assert.equal(await dialog.getByText(copy.billingSelectPro).count(), 0);
         await capture('paid-pro');
         await page.keyboard.press('Escape');
 
         await page.evaluate(() => window.showPlan('business', 'settings', 'plugins'));
+        await workspace.click();
+        await page.getByText('credentials', { exact: true }).waitFor();
+        const bar = page.getByRole('tablist');
+        assert.ok(await bar.evaluate(node => node.scrollHeight <= node.clientHeight));
+        if (process.env.ACCESS_EVIDENCE) await page.screenshot({
+          path: process.env.ACCESS_EVIDENCE + '/' + [mode, language, theme, 'workspace'].join('-') + '.png',
+        });
         await tab('tabPlugins').click();
         await dialog.getByText(copy.accessPermissions, { exact: true }).waitFor();
         assert.equal(await dialog.getByText(copy.billingSelectBusiness).count(), 0);
@@ -136,7 +155,12 @@ try {
         await tab('tabPlugins').click();
         await page.getByText('plugins', { exact: true }).waitFor();
 
-        await page.evaluate(() => window.showPlan('free', 'dashboard'));
+        await tab('tabPlugins').focus();
+        await page.evaluate(() => window.showPlan('free', 'plugins'));
+        await page.getByText('dashboard', { exact: true }).waitFor();
+        const today = page.getByRole('button', { name: copy.navToday, exact: true });
+        assert.ok(await today.evaluate(node => document.activeElement === node));
+        assert.equal(await workspace.count(), 0);
         await page.getByRole('button', { name: copy.navAutomation, exact: true }).click();
         await dialog.getByText(copy.accessAutomation, { exact: true }).waitFor();
         assert.ok((await dialog.innerText()).includes(copy.accountCenterExpired));

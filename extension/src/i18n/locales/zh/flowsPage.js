@@ -118,7 +118,7 @@ export default {
   fpIntegrationLocked: "这个流程会发给你的系统，需要 WAPro Business 并由管理员开通权限。流程会原样保留，不会运行，你仍然可以删除它。",
   fpIntegrationSkipped: "已跳过 {count} 个发给你系统的流程。它们需要 WAPro Business 并由管理员开通权限。",
   fpAction: '动作',
-  fpActionHint: '动作在「设置 › 连接外部系统」里设置。',
+  fpActionHint: '动作在「工作空间 › 连接外部系统」里设置。',
   fpNeedAction: '请选择动作',
   fpDoNoAction: '还没选动作',
   fpDoAction: '运行{action}',
