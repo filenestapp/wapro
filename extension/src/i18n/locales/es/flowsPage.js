@@ -34,6 +34,7 @@ export default {
   fpThenRuns: "Luego ofrece «{name}»",
   fpNextRun: "Próxima {time}",
   fpLastRunError: "La última ejecución no se completó: {reason}",
+  fpSkippedRun: "Omitida {time}, se ejecutó con retraso {ran}",
   fpWhenSchedule: "Cada {interval}",
   fpNoInterval: "(sin intervalo)",
   fpWhen_manual: "Cuando lo pulsas en un chat",

@@ -3,6 +3,7 @@ import { t } from '../utils/translation';
 import { workflowService } from './workflowService';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { captureWorkflowSession } from './bulkDispatchSession';
+import { isOffline } from './campaignResults';
 import {
   captureOriginalDatabase,
   checkFlowPlanBeforeClaim,
@@ -10,6 +11,10 @@ import {
   isClaimContextActive,
   isCurrentDatabase,
 } from './scheduleClaim';
+
+const DAY = 24 * 60 * 60 * 1000;
+// The due time is checked every minute, so up to this delay a run still counts as on time.
+const LATE_AFTER = 10 * 60 * 1000;
 
 // Scheduled Flows currently executing in this panel, keyed by workspace DB + workflow ID,
 // so a slow run or overlapping check never starts the same Flow a second time.
@@ -203,6 +208,7 @@ class WorkflowSchedulerService {
   /**
    * Atomically claim a due scheduled workflow in the original workspace DB before any step runs.
    * Only the caller whose transaction advances nextRunAt may start the run.
+   * The regular run right after a late one is skipped: its messages were just sent.
    */
   async claimWorkflowRun(originalDb, workflowId, now = new Date(), { refusedError = null } = {}) {
     if (!originalDb || !originalDb.isOpen()) {
@@ -211,6 +217,8 @@ class WorkflowSchedulerService {
 
     const claimId = createClaimId();
     let claimed = false;
+    let skipped = false;
+    let late = false;
     let claimedActionJson = null;
     let claimedVersion;
 
@@ -222,15 +230,25 @@ class WorkflowSchedulerService {
         const actionData = this.parseActionData(current.action);
         const schedule = actionData.schedule;
 
-        schedule.nextRunAt = this.calculateNextRunFrom(schedule, now);
-        schedule.lastRunAt = now;
-        schedule.runCount = (schedule.runCount || 0) + 1;
-        schedule.failureCount = (schedule.failureCount || 0) + 1;
-        schedule.lastError = refusedError || t('flowNotFinished');
-        if (refusedError) {
-          delete schedule.lastClaimId;
+        const dueAt = new Date(schedule.nextRunAt);
+        skipped = !refusedError && this.hasJustRunLate(schedule, now);
+        late = this.hasRegularTimes(schedule) && now.getTime() - dueAt.getTime() > LATE_AFTER;
+        schedule.nextRunAt = this.calculateNextRunAfter(schedule, now);
+        if (skipped) {
+          // Only one: the next regular run always starts.
+          delete schedule.lateRunAt;
+          schedule.skippedRunAt = dueAt;
         } else {
-          schedule.lastClaimId = claimId;
+          delete schedule.skippedRunAt;
+          schedule.lastRunAt = now;
+          schedule.runCount = (schedule.runCount || 0) + 1;
+          schedule.failureCount = (schedule.failureCount || 0) + 1;
+          schedule.lastError = refusedError || t('flowNotFinished');
+          if (refusedError) {
+            delete schedule.lastClaimId;
+          } else {
+            schedule.lastClaimId = claimId;
+          }
         }
 
         const serialized = JSON.stringify(actionData);
@@ -239,7 +257,7 @@ class WorkflowSchedulerService {
         });
 
         const stored = await originalDb.actions.get(workflowId);
-        claimed = true;
+        claimed = !skipped;
         claimedActionJson = serialized;
         claimedVersion = stored?.version;
       });
@@ -248,6 +266,9 @@ class WorkflowSchedulerService {
       return { claimed: false, reason: 'db-error', error: err };
     }
 
+    if (skipped) {
+      return { claimed: false, reason: 'just-ran-late', actionJson: claimedActionJson, version: claimedVersion };
+    }
     if (!claimed) {
       return { claimed: false, reason: 'not-due' };
     }
@@ -255,6 +276,7 @@ class WorkflowSchedulerService {
     return {
       claimed: true,
       claimId,
+      late,
       actionJson: claimedActionJson,
       version: claimedVersion,
     };
@@ -288,10 +310,11 @@ class WorkflowSchedulerService {
 
   /**
    * Record the run outcome without moving nextRunAt a second time and without overwriting
-   * schedule edits, disables, or deletions made during the run.
+   * schedule edits, disables, or deletions made during the run. `late` is whether the run replaces
+   * the next regular one.
    * Returns whether the original session and workspace database are still active.
    */
-  async finalizeWorkflowRun(originalDb, workflowId, claimId, success, error = null, session = null) {
+  async finalizeWorkflowRun(originalDb, workflowId, claimId, success, error = null, session = null, late = false) {
     if (!originalDb || !originalDb.isOpen()) {
       return false;
     }
@@ -314,6 +337,7 @@ class WorkflowSchedulerService {
         } else {
           schedule.lastError = error || t('flowNotFinished');
         }
+        if (late && stillCurrentContext) schedule.lateRunAt = schedule.lastRunAt;
         delete schedule.lastClaimId;
 
         updatedActionJson = JSON.stringify(actionData);
@@ -398,10 +422,16 @@ class WorkflowSchedulerService {
         refusedError = planCheck.refusedError;
       }
 
+      // It waits for the connection, or the user would have to continue a paused campaign.
+      if (!refusedError && isOffline()) {
+        return true;
+      }
+
       const claim = await this.claimWorkflowRun(originalDb, workflow.id, new Date(), { refusedError });
       this.cacheExpiry = null;
 
       if (!claim.claimed) {
+        await this.syncActionIfUnchanged(originalDb, workflow.id, claim.actionJson, claim.version, session);
         if (!isClaimContextActive(session, originalDb)) {
           this.clearCache();
           return false;
@@ -427,6 +457,7 @@ class WorkflowSchedulerService {
       }
 
       let executionSuccess = false;
+      let late = false;
       let errorMessage = '';
 
       try {
@@ -439,13 +470,17 @@ class WorkflowSchedulerService {
           automatic: true,
           timestamp: Date.now(),
           workflowName: workflow.name,
-          workflowId: workflow.id
+          workflowId: workflow.id,
+          run: { hasSent: false },
         };
 
         // executeWorkflow reports failures (including access refusals or post-claim plan-unknown)
         // as a non-zero code rather than throwing, so only code 0 counts as a successful run.
         const result = await workflowService.executeWorkflow(workflow.id, context);
-        if (result?.code !== 0) {
+        // A late run that certainly did nothing does not replace the next regular one.
+        late = claim.late && context.run.hasSent;
+        // Without a matching contact there is nothing to do, for example without a birthday today. That is no error.
+        if (result?.code !== 0 && !result?.data?.noRecipients) {
           throw new Error(result?.message || t('flowNotFinished'));
         }
         executionSuccess = true;
@@ -458,7 +493,7 @@ class WorkflowSchedulerService {
         executionSuccess = false;
       }
 
-      const stillActive = await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, executionSuccess, errorMessage, session);
+      const stillActive = await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, executionSuccess, errorMessage, session, late);
 
       // Invalidate cache so next check sees the finalized state
       this.cacheExpiry = null;
@@ -490,10 +525,53 @@ class WorkflowSchedulerService {
     }
 
     if (nextRun && nextRun.getTime() <= now.getTime()) {
-      nextRun = new Date(nextRun.getTime() + interval);
+      nextRun = this.addIntervals(nextRun, schedule, 1);
     }
 
     return nextRun;
+  }
+
+  /** Whether it runs at the start time only, every one or more days. Shorter intervals start again at the start time every day. */
+  hasRegularTimes(schedule) {
+    return Boolean(schedule?.enabled && schedule.startTime) && this.getIntervalMilliseconds(schedule) >= DAY;
+  }
+
+  /**
+   * The regular time after the run that is due. It can be days late, so the days are counted from
+   * the time it was due and not from today.
+   */
+  calculateNextRunAfter(schedule, now = new Date()) {
+    if (!this.hasRegularTimes(schedule)) return this.calculateNextRunFrom(schedule, now);
+
+    const dueAt = new Date(schedule.nextRunAt);
+    let count = Math.max(1, Math.floor((now.getTime() - dueAt.getTime()) / this.getIntervalMilliseconds(schedule)));
+    while (this.addIntervals(dueAt, schedule, count) <= now) count += 1;
+    return this.addIntervals(dueAt, schedule, count);
+  }
+
+  /** Whole days keep the start time, also when the clocks change. */
+  addIntervals(from, schedule, count) {
+    const interval = this.getIntervalMilliseconds(schedule);
+    const next = new Date(from);
+    if (schedule.startTime && interval % DAY === 0) {
+      const [hours, minutes] = schedule.startTime.split(':').map(Number);
+      next.setDate(next.getDate() + count * (interval / DAY));
+      next.setHours(hours, minutes, 0, 0);
+    } else {
+      next.setTime(next.getTime() + count * interval);
+    }
+    return next;
+  }
+
+  /**
+   * Whether the last run was late and so close that the run that is due now would send the same
+   * again: less than half an interval ago and on the same day.
+   */
+  hasJustRunLate(schedule, now) {
+    if (!schedule?.lateRunAt || !this.hasRegularTimes(schedule)) return false;
+    const ranAt = new Date(schedule.lateRunAt);
+    return now.getTime() - ranAt.getTime() < this.getIntervalMilliseconds(schedule) / 2
+      && ranAt.toDateString() === now.toDateString();
   }
 
   /**
@@ -521,7 +599,7 @@ class WorkflowSchedulerService {
       // Calculate how many intervals we need to add to reach next valid time
       const diff = now.getTime() - nextRun.getTime();
       const intervalsToSkip = Math.ceil(diff / interval);
-      nextRun.setTime(nextRun.getTime() + (intervalsToSkip * interval));
+      return this.addIntervals(nextRun, schedule, intervalsToSkip);
     }
 
     return nextRun;

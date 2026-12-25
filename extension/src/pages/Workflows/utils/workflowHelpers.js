@@ -89,8 +89,17 @@ export const buildActionData = (workflow, currentAction = null) => {
                            (scheduleConfig.intervalMinutes || 0);
 
       if (totalMinutes > 0) {
-        // Calculate next run time for the scheduler using workflowSchedulerService
-        scheduleConfig.nextRunAt = workflowSchedulerService.calculateNextRun(scheduleConfig);
+        const current = currentAction ? parseActionData(currentAction).schedule : null;
+        const isSame = ['intervalDays', 'intervalHours', 'intervalMinutes', 'startTime']
+          .every((field) => (current?.[field] || 0) === (scheduleConfig[field] || 0));
+        if (current?.enabled && current.nextRunAt && isSame) {
+          // With the same times it runs when it would have, and what is known of its runs still counts.
+          Object.assign(scheduleConfig, { ...current, timezone: scheduleConfig.timezone });
+          // The error was about the Flow as it was before.
+          if (!current.lastClaimId) Object.assign(scheduleConfig, { lastError: null, failureCount: 0 });
+        } else {
+          scheduleConfig.nextRunAt = workflowSchedulerService.calculateNextRun(scheduleConfig);
+        }
         actionData.schedule = scheduleConfig;
       }
     } else {

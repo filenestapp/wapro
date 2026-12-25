@@ -9,6 +9,7 @@ import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
 import { t } from '../utils/translation';
 import { captureWorkflowSession } from './bulkDispatchSession';
+import { isOffline } from './campaignResults';
 import {
   captureOriginalDatabase,
   checkFlowPlanBeforeClaim,
@@ -492,6 +493,11 @@ class TodoSchedulerService {
           }
           refusedError = planCheck.refusedError;
         }
+      }
+
+      // It waits for the connection, or it would count as executed without having sent anything.
+      if (!refusedError && isOffline()) {
+        return true;
       }
 
       const claim = await this.claimTodoRun(originalDb, todo.id, new Date(), { refusedError });

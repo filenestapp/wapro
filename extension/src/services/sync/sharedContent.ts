@@ -53,7 +53,8 @@ function nextRun(schedule: any): string | undefined {
     return undefined;
   }
 }
-const startAgain = (schedule: any) => ({ ...schedule, enabled: true, nextRunAt: nextRun({ ...schedule, enabled: true }) });
+// A late run of the schedule as it was before does not count for the new times.
+const startAgain = ({ lateRunAt: _late, skippedRunAt: _skipped, ...schedule }: any) => ({ ...schedule, enabled: true, nextRunAt: nextRun({ ...schedule, enabled: true }) });
 /** A schedule that is on without the time of its next run never runs. */
 const running = (schedule: any) => (schedule?.enabled && !schedule.nextRunAt ? startAgain(schedule) : schedule);
 

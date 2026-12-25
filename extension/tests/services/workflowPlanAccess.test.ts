@@ -824,6 +824,39 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(upgradePrompts).toHaveLength(0);
     });
 
+    it.each(['schedule', 'todo', 'message todo'])('without a connection a due %s waits, and runs once when it is back', async (entry) => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedContacts(wsA, [['111@c.us', 'Alice']]);
+      const pastDue = new Date(Date.now() - 60_000).toISOString();
+      await seedAction(wsA, 'flow-offline', {
+        customMessage: 'Hello {name}',
+        ...(entry === 'schedule' ? { schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } } : {}),
+      });
+      const db = getDatabaseForUser(wsA);
+      if (entry !== 'schedule') await seedDueWorkflowTodo(wsA, 'todo-offline', 'flow-offline');
+      if (entry === 'message todo') await db.todos.update('todo-offline', { executionConfig: { type: 'message', customMessage: 'Hello' } as any });
+      const check = () => entry === 'schedule' ? workflowSchedulerService.checkAndExecuteWorkflows() : todoSchedulerService.checkAndExecuteTodos();
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+      await check();
+      if (entry === 'schedule') {
+        const { schedule } = JSON.parse(String((await db.actions.get('flow-offline'))?.action));
+        expect(schedule.nextRunAt).toBe(pastDue);
+        expect(schedule.runCount ?? 0).toBe(0);
+      } else {
+        const todo = await db.todos.get('todo-offline');
+        expect(todo).toMatchObject({ executed: false, completed: false });
+        expect(todo?.executionError).toBeUndefined();
+      }
+      expect(await db.campaigns.count()).toBe(0);
+      expect(sentTo).toEqual([]);
+
+      online.mockReturnValue(true);
+      await check();
+      await check();
+      expect(sentTo).toEqual(['111@c.us']);
+    });
+
     it('a Flow that is started without a connection fails before it creates a campaign', async () => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       await seedContacts(wsA, [['111@c.us', 'Alice']]);
@@ -835,7 +868,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(sentTo).toEqual([]);
     });
 
-    it.each(['schedule', 'todo', 'auto reply'])('a Flow that %s has started without a connection leaves a paused campaign', async (entry) => {
+    it.each(['schedule', 'todo', 'auto reply'])('a Flow that %s has started keeps its message when the connection is lost', async (entry) => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       await seedContacts(wsA, [['111@c.us', 'Alice']]);
       await seedAction(wsA, 'flow-lost', {
@@ -843,7 +876,12 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         ...(entry === 'schedule' ? { schedule: { enabled: true, intervalMinutes: 60, nextRunAt: new Date(Date.now() - 60_000).toISOString() } } : {}),
       });
       const db = getDatabaseForUser(wsA);
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+      const run = workflowService.executeWorkflow.bind(workflowService);
+      vi.spyOn(workflowService, 'executeWorkflow').mockImplementation(async (...args) => {
+        online.mockReturnValue(false);
+        return run(...args);
+      });
       if (entry === 'schedule') {
         await workflowSchedulerService.checkAndExecuteWorkflows();
       } else if (entry === 'todo') {
@@ -899,6 +937,12 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         expect(await campaigns()).toEqual([['One', 'completed', 1], ['Two', 'completed', 0]]);
       });
 
+      it('ends when nobody got the first one', async () => {
+        answer(() => ({ messageSendResult: 'ERROR_UNKNOWN' }));
+        expect(await run()).toMatchObject({ code: -1, message: translations.en.flowNobodyReached });
+        expect(await campaigns()).toEqual([['One', 'completed', 2]]);
+      });
+
       it('ends when the first one is cancelled', async () => {
         const db = getDatabaseForUser(wsA);
         answer(async () => {
@@ -927,6 +971,114 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       const first = await workflowService.executeWorkflow('flow-linked', { chatId: '111@c.us', incomingMessage: null });
       expect(first).toMatchObject({ code: -1, message: translations.en.flowOffline });
       expect(await getDatabaseForUser(wsA).campaigns.count()).toBe(1);
+    });
+
+    it.each([
+      ['nobody matches', 'nobody', null, false],
+      ['nobody got it', 'failed', translations.en.flowNobodyReached, false],
+      ['the only one gave no answer', 'no answer', translations.en.flowNobodyReached, true],
+      ['it is paused before a message', 'offline', translations.en.flowMessagePaused, false],
+      ['it is paused after a message', 'offline later', translations.en.flowMessagePaused, true],
+      ['it has no message', 'webhook', null, true],
+      ['nobody matches the last step', 'last', null, true],
+      ['nobody matches the first of two steps', 'first', `${translations.en.flowNoRecipients} ${translations.en.flowStepsNotRun}`, false],
+      ['nobody matches a linked Flow before another step', 'linked', `${translations.en.flowNoRecipients} ${translations.en.flowStepsNotRun}`, false],
+      ['an integration fails after a message', 'then webhook', expect.any(String), true],
+      ['an integration fails', 'webhook fails', expect.any(String), true],
+      ['an integration was not called', 'webhook gone', expect.any(String), false],
+      ['nobody got it after a delay', 'delay failed', translations.en.flowNobodyReached, false],
+    ])('a late run when %s', async (_, kind, lastError, counts) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'business'));
+        await seedContacts(wsA, [['111@c.us', 'Alice']]);
+        if (kind === 'failed') vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'ERROR_UNKNOWN' } as any);
+        if (kind === 'no answer') vi.mocked(whatsappService.request).mockRejectedValue(new Error('Request timeout'));
+        if (kind.startsWith('offline')) {
+          await seedContacts(wsA, [['222@c.us', 'Ben']]);
+          const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+          const start = workflowService.executeWorkflow.bind(workflowService);
+          vi.spyOn(workflowService, 'executeWorkflow').mockImplementation(async (...args) => {
+            if (kind === 'offline') online.mockReturnValue(false);
+            else onMessageDelay = async () => { online.mockReturnValue(false); };
+            return start(...args);
+          });
+        }
+        const nobody = { customMessage: 'Hello', contactFilters: { selectedTags: ['none'] } };
+        const webhook = { actionId: 'act-1' };
+        if (kind === 'delay failed') vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'ERROR_UNKNOWN' } as any);
+        if (kind === 'webhook gone') vi.mocked(integrationService.getAction).mockRejectedValue(new Error('Gone'));
+        if (['then webhook', 'webhook fails'].includes(kind)) vi.mocked(integrationService.runAction).mockRejectedValue(new Error('Offline system'));
+        const message = (id: string, data = {}) => ({ id, type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hello', ...data } });
+        const action = { id: 'w', type: WORKFLOW_NODE_TYPES.WEBHOOK, data: webhook };
+        const steps: Record<string, any[]> = {
+          last: [message('m1'), message('m2', nobody)],
+          first: [message('m1', nobody), message('m2')],
+          linked: [{ id: 'l', type: WORKFLOW_NODE_TYPES.WORKFLOW, data: { workflowId: 'flow-nobody' } }, message('m2')],
+          'then webhook': [message('m1'), action],
+          'webhook fails': [action],
+          'webhook gone': [action],
+          'delay failed': [{ id: 'd', type: WORKFLOW_NODE_TYPES.DELAY, data: { duration: 2, unit: 'seconds' } }, message('m1')],
+        };
+        await seedAction(wsA, 'flow-nobody', { workflowGraph: buildLinearGraph([message('m', nobody)]) });
+        await seedAction(wsA, 'flow-late', {
+          ...(kind === 'nobody' ? nobody : ['failed', 'no answer', 'offline', 'offline later'].includes(kind) ? { customMessage: 'Hello' } : kind === 'webhook' ? webhook : { workflowGraph: buildLinearGraph(steps[kind]) }),
+          schedule: { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt: new Date(2030, 0, 7, 9, 0).toISOString() },
+        });
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+        const { schedule } = JSON.parse(String((await getDatabaseForUser(wsA).actions.get('flow-late'))?.action));
+        expect(schedule).toMatchObject({ runCount: 1, lastError });
+        expect('lateRunAt' in schedule).toBe(counts);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a daily Flow that ran late skips its regular run right after it, and other devices hear of it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        await seedContacts(wsA, [['111@c.us', 'Alice']]);
+        const schedule = { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt: new Date(2030, 0, 7, 9, 0).toISOString() };
+        await seedAction(wsA, 'flow-daily', { customMessage: 'Hello {name}', schedule });
+        const check = async (day: number, hour: number) => {
+          vi.setSystemTime(new Date(2030, 0, day, hour, 0));
+          workflowSchedulerService.clearCache();
+          await workflowSchedulerService.checkAndExecuteWorkflows();
+        };
+        await check(8, 8);
+        expect(sentTo).toHaveLength(1);
+        const upload = vi.spyOn(workflowSchedulerService, 'syncActionIfUnchanged');
+        await check(8, 9);
+        expect(sentTo).toHaveLength(1);
+        expect(await upload.mock.results[0].value).toBe(true);
+        expect(upload.mock.calls[0][2]).toContain('skippedRunAt');
+        await check(9, 9);
+        expect(sentTo).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a due to-do that the plan refuses is ended also without a connection', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'free'));
+      await seedAction(wsA, 'flow-offline', { customMessage: 'Hello' });
+      await seedDueWorkflowTodo(wsA, 'todo-refused', 'flow-offline');
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(await getDatabaseForUser(wsA).todos.get('todo-refused')).toMatchObject({ executed: true, completed: false, executionError: expect.any(String) });
+    });
+
+    it('a due Flow that the plan refuses is skipped also without a connection', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'free'));
+      const pastDue = new Date(Date.now() - 60_000).toISOString();
+      await seedAction(wsA, 'flow-offline', { customMessage: 'Hello', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      await workflowSchedulerService.checkAndExecuteWorkflows();
+      const { schedule } = JSON.parse(String((await getDatabaseForUser(wsA).actions.get('flow-offline'))?.action));
+      expect(new Date(schedule.nextRunAt).getTime()).toBeGreaterThan(Date.now());
     });
 
     it('does not run or prompt when an ended trial date or expired lease cannot be refreshed', async () => {
