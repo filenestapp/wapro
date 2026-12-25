@@ -14,7 +14,7 @@ Validates Stripe HMAC-SHA256 webhook signing (`Stripe-Signature: t=...,v1=...`),
 ```bash
 npm run test:unit
 # or:
-node --test contract.test.mjs
+node --test contract.test.mjs website-redirects.test.mjs
 ```
 
 ## 2. Commercial API Lifecycle Test
