@@ -30,7 +30,8 @@ interface ContactsContextType {
   contacts: ContactListItem[];
   contactsLoading: boolean;
   contactsRefreshing: boolean;
-  contactsError: string | null;
+  /** What the last request threw, or null. */
+  contactsError: unknown;
   contactsMap: Map<string, ContactInfo>;
   unreadMap: Map<string, boolean>;
   getContactById: (id: string) => ContactInfo | undefined;
@@ -123,7 +124,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   const [contacts, setContacts] = useState<ContactListItem[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsRefreshing, setContactsRefreshing] = useState(false);
-  const [contactsError, setContactsError] = useState<string | null>(null);
+  const [contactsError, setContactsError] = useState<unknown>(null);
   const [otherIds, setOtherIds] = useState<Map<string, string>>(new Map());
   const [contactsMap, setContactsMap] = useState<Map<string, ContactInfo>>(new Map());
   const [unreadMap, setUnreadMap] = useState<Map<string, boolean>>(new Map());
@@ -186,8 +187,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         }
       } catch (err) {
         console.error('[ContactsContext] Failed to load contacts:', err);
-        const msg = err instanceof Error ? err.message : 'Failed to load contacts';
-        setContactsError(msg);
+        setContactsError(err ?? new Error('Failed to load contacts'));
       } finally {
         setContactsLoading(false);
         setContactsRefreshing(false);

@@ -274,14 +274,17 @@ describe('AuthModal email code, reset and Google', () => {
   it.each([
     ['register', 'googleExchange', { kind: 'desktopCode', code: 'c', codeVerifier: 'v', redirectUri: 'http://localhost:12345/callback' }],
     ['login', 'googleSignIn', { kind: 'idToken', idToken: 'test-token' }],
-  ])('shows a server problem at the Google sign-in in %s mode', async (mode, method, credential) => {
+  ].flatMap(([mode, method, credential]) => [
+    [500, 'Something went wrong. Please try again later.', mode, method, credential],
+    [400, 'Google sign-in failed. Please try again.', mode, method, credential],
+  ]))('after the status %i at the Google sign-in it says "%s" in %s mode', async (status, text, mode, method, credential) => {
     vi.spyOn(googleSignIn, 'isGoogleSignInAvailable').mockReturnValue(true);
     vi.spyOn(googleSignIn, 'requestGoogleCredential').mockResolvedValue(credential);
-    const request = vi.spyOn(authService, method).mockRejectedValue(new APIError('private diagnostic', 500, 500, null, false));
+    const request = vi.spyOn(authService, method).mockRejectedValue(new APIError('private diagnostic', status, status, null, false));
     renderModal();
     open({ mode });
     fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
-    expect(await screen.findByText('Something went wrong. Please try again later.')).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/private diagnostic|check your details/i)).not.toBeInTheDocument();
   });

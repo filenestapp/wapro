@@ -17,6 +17,7 @@ import {
 import { apiClient } from '@/lib/api';
 import { useI18n } from '@/components/I18nProvider';
 import { useContacts, ContactListItem } from '@/lib/contactsContext';
+import { requestErrorText } from '@/lib/authErrors';
 import Avatar from '@/components/Avatar';
 import BrandMark from '@/components/BrandMark';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
@@ -218,7 +219,7 @@ export default function ChatListSidebar({ activeChatId, onSelectChat }: ChatList
               {t('chats.loadError')}
             </p>
             <p className="text-xs text-[#6B6882] mb-4 max-w-xs">
-              {contactsError}
+              {requestErrorText(t, contactsError, '')}
             </p>
             <button
               type="button"

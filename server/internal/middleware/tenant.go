@@ -41,7 +41,7 @@ func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 			return
 		}
 		if err != nil {
-			// Clients end the sign-in on 401 and on the message of an invalid token.
+			// Not 401, on which clients renew or end the sign-in.
 			response.InternalServerError(c, "Something went wrong. Please try again later.", err)
 			return
 		}

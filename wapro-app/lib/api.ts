@@ -59,6 +59,13 @@ const jwtPayload = (token: string): Record<string, unknown> | null => {
   }
 };
 
+/** Whether both tokens are for the same user in the same workspace. */
+const sameSignIn = (a: string, b: string): boolean => {
+  const [first, second] = [jwtPayload(a), jwtPayload(b)];
+  const user = first?.user_id ?? first?.sub;
+  return !!user && user === (second?.user_id ?? second?.sub) && first?.tenant_id === second?.tenant_id;
+};
+
 /** Thrown when the account has no WhatsApp number connected yet (nothing to show in the app). */
 export class WhatsAppNotConnectedError extends Error {
   constructor() {
@@ -123,6 +130,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The code of the error when renewing the sign-in did not work for now. */
+export const RENEWAL_FAILED = 'RENEWAL_FAILED';
+/** The code of the error of a request whose sign-in ended or was replaced before it was sent. */
+export const SIGN_IN_CHANGED = 'SIGN_IN_CHANGED';
+
 export interface AccountEmailStatus {
   emailHint: string;
   emailVerified: boolean;
@@ -156,6 +168,8 @@ export class ApiClient {
   private baseUrl: string;
   private token: string | null = null;
   private refreshing: Promise<string | null> | null = null;
+  /** Counts the sign-ins and sign-outs of this page. A renewal belongs to the same sign-in. */
+  private signIn = 0;
 
   constructor(baseUrl: string = getApiBaseUrl()) {
     this.baseUrl = baseUrl;
@@ -194,40 +208,73 @@ export class ApiClient {
     }
   }
 
+  /** The error of a renewal that says nothing about the sign-in. The app shows its own text for it. */
+  private renewalFailed(status = 500): ApiError {
+    return new ApiError('Something went wrong. Please try again later.', {
+      status: status >= 500 ? status : 500,
+      code: RENEWAL_FAILED,
+    });
+  }
+
+  /** The app shows its own text for this error too. */
+  private signInChanged(): ApiError {
+    return new ApiError('The sign-in changed. Reload the page.', { status: 0, code: SIGN_IN_CHANGED });
+  }
+
+  /**
+   * The token that all tabs share, if it belongs to the sign-in of this page. Another tab may have
+   * renewed it. When another tab signed out or in to another account, this page must not replace it.
+   */
+  private sharedToken(): string {
+    const shared = typeof window === 'undefined' ? this.token : localStorage.getItem('wapro_token');
+    if (!this.token || !shared || (shared !== this.token && !sameSignIn(shared, this.token))) throw this.signInChanged();
+    return shared;
+  }
+
   /**
    * Refresh the access token using the backend refresh endpoint. The result is null when the server
    * refuses the sign-in; any other problem is thrown, because it says nothing about the sign-in.
-   * Deduplicates concurrent refresh calls.
+   * The answer counts only for the sign-in it was asked for. Deduplicates concurrent refresh calls.
    */
-  private async refreshToken(): Promise<string | null> {
+  private refreshToken(): Promise<string | null> {
     if (this.refreshing) return this.refreshing;
+    const refreshing = this.renew().finally(() => {
+      if (this.refreshing === refreshing) this.refreshing = null;
+    });
+    this.refreshing = refreshing;
+    return refreshing;
+  }
 
-    this.refreshing = (async () => {
-      if (!this.token) return null;
-      try {
-        const res = await fetch(this.buildUrl('/api/auth/refresh-token'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${this.token}`,
-          },
-        });
-        const data = await parseJsonSafely(res);
-        if ((data.code === 0 || data.code === 200) && data.data?.token) {
-          this.setToken(data.data.token);
-          return data.data.token;
-        }
-        if (res.status === 401 || res.status === 403) return null;
-        throw new ApiError('Something went wrong. Please try again later.', {
-          status: res.status >= 500 ? res.status : 500,
-          code: 'REFRESH_FAILED',
-        });
-      } finally {
-        this.refreshing = null;
-      }
-    })();
-
-    return this.refreshing;
+  private async renew(): Promise<string | null> {
+    const signIn = this.signIn;
+    const sent = this.token;
+    const renewed = this.sharedToken();
+    if (renewed !== sent) {
+      this.token = renewed;
+      return renewed;
+    }
+    const res = await fetch(this.buildUrl('/api/auth/refresh-token'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${sent}`,
+      },
+    }).catch(() => null);
+    const data = res && await parseJsonSafely(res);
+    if (this.signIn !== signIn) throw this.signInChanged();
+    const shared = this.sharedToken();
+    if (shared !== sent) {
+      // Another tab renewed it or signed in again in the meantime: that token is newer.
+      this.token = shared;
+      return shared;
+    }
+    if (!res) throw this.renewalFailed();
+    if ((data.code === 0 || data.code === 200) && data.data?.token) {
+      this.storeToken(data.data.token);
+      return data.data.token;
+    }
+    if (res.status === 401 || res.status === 403) return null;
+    throw this.renewalFailed(res.status);
   }
 
   /**
@@ -249,6 +296,12 @@ export class ApiClient {
   }
 
   setToken(token: string) {
+    this.signIn += 1;
+    this.refreshing = null;
+    this.storeToken(token);
+  }
+
+  private storeToken(token: string) {
     this.token = token;
     if (typeof window !== 'undefined') {
       localStorage.setItem('wapro_token', token);
@@ -264,7 +317,9 @@ export class ApiClient {
     }
   }
 
+  /** Signs this browser out, also when another tab has signed in to another account. */
   clearToken() {
+    this.signIn += 1;
     this.token = null;
     if (typeof window !== 'undefined') {
       localStorage.removeItem('wapro_token');
@@ -293,15 +348,13 @@ export class ApiClient {
       ...(options.headers as Record<string, string>),
     };
 
+    const signIn = this.signIn;
     if (this.token && this.isTokenExpiring() && !this.isTokenExpired()) {
       // The current token still works if this fails.
-      const newToken = await this.refreshToken().catch(() => null);
-      if (newToken) {
-        headers['Authorization'] = `Bearer ${newToken}`;
-      } else {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
-    } else if (this.token) {
+      await this.refreshToken().catch(() => null);
+      if (this.signIn !== signIn) throw this.signInChanged();
+    }
+    if (this.token) {
       headers['Authorization'] = `Bearer ${this.token}`;
     }
 
@@ -309,19 +362,22 @@ export class ApiClient {
     let data = await parseJsonSafely(response);
 
     // Only the status counts: the body of another answer says nothing about the sign-in.
-    if (response.status === 401 && this.token) {
+    if (response.status === 401 && headers['Authorization']) {
+      // Never repeat the request for another sign-in, and never end that one.
+      if (this.signIn !== signIn) throw this.signInChanged();
       const newToken = await this.refreshToken();
-      if (newToken) {
-        headers['Authorization'] = `Bearer ${newToken}`;
-        response = await fetch(url, { ...options, headers });
-        data = await parseJsonSafely(response);
-      } else {
-        this.clearToken();
+      if (!newToken) {
+        // Other requests of the same sign-in may have ended it already.
+        if (this.signIn === signIn) this.clearToken();
         throw new ApiError('Session expired. Please log in again.', {
           status: 401,
           code: 401,
         });
       }
+      if (this.signIn !== signIn) throw this.signInChanged();
+      headers['Authorization'] = `Bearer ${newToken}`;
+      response = await fetch(url, { ...options, headers });
+      data = await parseJsonSafely(response);
     }
 
     if (data.error === 'EXTENSION_NOT_CONNECTED') {
@@ -713,12 +769,6 @@ export class ApiClient {
   }
 
   private getUserId(): string {
-    if (typeof window !== 'undefined') {
-      const userId = localStorage.getItem('wapro_user_id');
-      if (userId) {
-        return userId;
-      }
-    }
     if (this.token) {
       try {
         const payload = JSON.parse(atob(this.token.split('.')[1]));
@@ -728,6 +778,13 @@ export class ApiClient {
         }
       } catch (e) {
         console.error('Failed to extract userId from token:', e);
+      }
+    }
+    // The stored one may be of another tab.
+    if (typeof window !== 'undefined') {
+      const userId = localStorage.getItem('wapro_user_id');
+      if (userId) {
+        return userId;
       }
     }
     return 'default_user';
