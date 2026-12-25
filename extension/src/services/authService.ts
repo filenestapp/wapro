@@ -599,12 +599,14 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; confirmNewSeat?: boolean }): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
       timeout: 15_000,
+      // Nobody asked for a try in the background. Only a full workspace opens its dialog.
+      ...(options?.background ? { suppressErrorToast: true, keepPaywallEvent: true } : {}),
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,

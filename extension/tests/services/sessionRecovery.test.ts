@@ -3,6 +3,7 @@ import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { SUBSCRIPTION_STORAGE_KEY } from '../../src/services/billingService';
 import { apiClient } from '../../src/services/apiClient';
+import { beginDispatch } from '../../src/services/bulkDispatchSession';
 import { networkManager } from '../../src/services/networkManager';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { whatsappService } from '../../src/services/whatsapp';
@@ -292,6 +293,7 @@ describe('commercial startup during an API outage', () => {
   describe('what runs by schedule', () => {
     const waits = () => authService.isWaitingForNumber();
     const signIn = async () => {
+      authService.logout();
       localStorage.clear();
       fetchMock.mockResolvedValueOnce(http(200, { guest: true }));
       await appStartupManager.initialize(seat);
@@ -375,34 +377,161 @@ describe('commercial startup during an API outage', () => {
       expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     });
 
-    it.each([
-      ['a full workspace', full, true, []],
-      ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), false, ['authSeatDisabled']],
-      ['an ended sign-in', () => http(401), false, []],
-      ['the question', () => Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED' }, { status: 409 }), true, ['question']],
-    ])('trying again ends with %s', async (_, answer, signedIn, opens) => {
-      const opened: string[] = [];
-      const onOpen = (event: Event) => { const { detail } = event as CustomEvent; opened.push(detail.seatQuestion ? 'question' : detail.noticeKey); };
-      await signIn();
-      window.addEventListener('billing:open-auth', onOpen);
-      fetchMock.mockImplementation(async () => answer());
-      appStartupManager.keepConnecting();
-      await tick();
-      await tick();
-      window.removeEventListener('billing:open-auth', onOpen);
-      expect(calls()).toEqual(['bind-whatsapp']);
-      expect(authService.isAuthenticated()).toBe(signedIn);
-      expect(opened).toEqual(opens);
-    });
+    describe('trying again', () => {
+      const ask = () => Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED' }, { status: 409 });
+      let events: string[];
+      const onOpen = (event: Event) => { const { detail } = event as CustomEvent; events.push(detail.seatQuestion ? 'question' : detail.noticeKey); };
+      const onError = (event: Event) => events.push(`error ${(event as CustomEvent).detail.status}`);
+      const onPaywall = () => events.push('upgrade');
+      beforeEach(() => {
+        events = [];
+        window.addEventListener('billing:open-auth', onOpen);
+        window.addEventListener('api:error', onError);
+        window.addEventListener('billing:paywall-required', onPaywall);
+      });
+      afterEach(() => {
+        window.removeEventListener('billing:open-auth', onOpen);
+        window.removeEventListener('api:error', onError);
+        window.removeEventListener('billing:paywall-required', onPaywall);
+      });
 
-    it.each([
-      ['a sign-out', () => authService.logout()], ['the end of the panel', () => manager.cleanupStartupListeners()],
-    ])('is not tried again after %s', async (_, end) => {
-      await signIn();
-      appStartupManager.keepConnecting();
-      end();
-      await tick();
-      expect(calls()).toEqual([]);
+      it.each([
+        ['a full workspace', full, true, ['upgrade']],
+        ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), false, ['authSeatDisabled']],
+        ['a refusal without a reason', () => http(403), false, ['authSignInToContinue']],
+        ['an ended sign-in', () => http(401), false, ['authSignInToContinue']],
+        ['an email that is not verified', () => http(403, {}, 'EMAIL_VERIFICATION_REQUIRED'), true, []],
+        ['an error of the server that looks like a refusal', () => http(400), true, ['error 400']],
+        ['the question', ask, true, ['question']],
+      ])('ends with %s', async (_, answer, signedIn, expected) => {
+        await signIn();
+        events = [];
+        fetchMock.mockImplementation(async (url: string) => url.endsWith('bind-whatsapp') ? answer() : http(200, {}));
+        appStartupManager.keepConnecting();
+        await tick();
+        await tick();
+        // The answer about the email also asks for the plan again.
+        expect(calls().filter(path => path !== 'subscription')).toEqual(['bind-whatsapp']);
+        expect(authService.isAuthenticated()).toBe(signedIn);
+        expect(events).toEqual(expected);
+      });
+
+      it('goes on silently during an outage', async () => {
+        await signIn();
+        events = [];
+        fetchMock.mockImplementation(async () => http(503));
+        appStartupManager.keepConnecting();
+        await tick();
+        await tick();
+        expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+        expect(whatsappService.getCurrentUser).toHaveBeenLastCalledWith(true);
+        expect(events).toEqual([]);
+      });
+
+      it('goes on after a yes whose answer was missing, and then the start goes on', async () => {
+        fetchMock.mockImplementationOnce(async () => ask());
+        await appStartupManager.initialize(seat);
+        expect(appStartupManager.isWaitingForSeat()).toBe(true);
+        await expect(authService.bindWhatsApp(seat as any, 'en', { confirmNewSeat: true })).rejects.toBeInstanceOf(Error);
+        appStartupManager.keepConnecting();
+        await tick();
+        expect(calls()).toHaveLength(3);
+        fetchMock.mockResolvedValueOnce(bound());
+        await tick();
+        expect(authService.isNumberConfirmed()).toBe(true);
+        expect(manager.getState().authStatus).toBe('online');
+        expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+        expect(manager.needsRestartForSync()).toBe(false);
+      });
+
+      it('stops while the question is open', async () => {
+        await signIn();
+        appStartupManager.keepConnecting();
+        appStartupManager.waitForSeat({ externalId: seat.id, phone: '1' });
+        await tick();
+        expect(calls()).toEqual([]);
+      });
+
+      it('waits until nothing is being sent', async () => {
+        await signIn();
+        const end = beginDispatch();
+        const endOther = beginDispatch();
+        fetchMock.mockImplementation(async () => bound());
+        appStartupManager.keepConnecting();
+        await tick();
+        end();
+        end();
+        await tick();
+        expect(calls()).toEqual([]);
+        endOther();
+        await tick();
+        expect(authService.isNumberConfirmed()).toBe(true);
+      });
+
+      /** The next bind is answered when the test says so. */
+      const hold = () => {
+        let finish!: (value: Response) => void;
+        fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+        return (value: Response) => { finish(value); return vi.advanceTimersByTimeAsync(0); };
+      };
+
+      it('does not end what was started during a try', async () => {
+        await signIn();
+        const answer = hold();
+        appStartupManager.keepConnecting();
+        await tick();
+        const generation = authService.getSessionGeneration();
+        const end = beginDispatch();
+        await answer(bound());
+        expect(authService.getSessionGeneration()).toBe(generation);
+        end();
+        fetchMock.mockResolvedValueOnce(bound());
+        await tick();
+        expect(authService.isNumberConfirmed()).toBe(true);
+      });
+
+      it('leaves a newer sign-in alone when the old one is refused', async () => {
+        await signIn();
+        const answer = hold();
+        events = [];
+        appStartupManager.keepConnecting();
+        await tick();
+        authService._applyAuthenticatedSession(authService.getState().userAuth as any, false, false);
+        await answer(http(403, {}, 'SEAT_DISABLED'));
+        await tick();
+        expect(authService.isAuthenticated()).toBe(true);
+        expect(events).toEqual([]);
+        expect(calls()).toEqual(['bind-whatsapp']);
+      });
+
+      it.each([
+        ['a sign-out', () => authService.logout()], ['the end of the panel', () => manager.cleanupStartupListeners()],
+      ])('ends with %s, also during a try and while the number is read', async (_, end) => {
+        await signIn();
+        appStartupManager.keepConnecting();
+        end();
+        await tick();
+        expect(calls()).toEqual([]);
+
+        await signIn();
+        const answer = hold();
+        appStartupManager.keepConnecting();
+        await tick();
+        end();
+        await answer(http(503));
+        await tick();
+        expect(calls()).toEqual(['bind-whatsapp']);
+
+        await signIn();
+        let found!: (value: any) => void;
+        vi.mocked(whatsappService.getCurrentUser).mockImplementationOnce(() => new Promise(resolve => { found = resolve; }));
+        appStartupManager.keepConnecting();
+        await tick();
+        end();
+        found(seat);
+        await tick();
+        expect(calls()).toEqual([]);
+      });
     });
   });
 

@@ -12,7 +12,7 @@ import { messageService } from './messageService';
 import { CampaignRun } from './campaignRun';
 import { countUnconfirmed, isOffline } from './campaignResults';
 import { createSendCampaignMessage } from './sendCampaignMessage';
-import { captureWorkflowSession, type DispatchSession } from './bulkDispatchSession';
+import { beginDispatch, captureWorkflowSession, type DispatchSession } from './bulkDispatchSession';
 import { localClaimRecovery } from './scheduledCampaignManager';
 import {
   isBirthdayToday,
@@ -63,7 +63,12 @@ class WorkflowService {
    */
   async executeWorkflow(functionId: string, context: WorkflowContext, visitedWorkflowIds: Set<string> = new Set()): Promise<ApiResponse<any>> {
     const session = captureWorkflowSession();
-    return await this.executeWorkflowWithSession(functionId, context, visitedWorkflowIds, session, visitedWorkflowIds.size === 0);
+    const endDispatch = beginDispatch();
+    try {
+      return await this.executeWorkflowWithSession(functionId, context, visitedWorkflowIds, session, visitedWorkflowIds.size === 0);
+    } finally {
+      endDispatch();
+    }
   }
 
   private async executeWorkflowWithSession(

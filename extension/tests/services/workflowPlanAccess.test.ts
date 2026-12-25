@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workflowService } from '../../src/services/workflowService';
+import { APIError, apiClient } from '../../src/services/apiClient';
+import { isDispatching } from '../../src/services/bulkDispatchSession';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import todoSchedulerService from '../../src/services/todoSchedulerService';
 import { authService, type IdentifyUserResponse } from '../../src/services/authService';
@@ -827,6 +829,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
     it.each([
       ['schedule', 'connection'], ['todo', 'connection'], ['message todo', 'connection'],
       ['schedule', 'answer'], ['todo', 'answer'], ['message todo', 'answer'],
+      ['schedule', 'answer, a full workspace'], ['todo', 'answer, a full workspace'], ['message todo', 'answer, a full workspace'],
     ])('a due %s waits for the %s, and runs once afterwards', async (entry, missing) => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       await seedContacts(wsA, [['111@c.us', 'Alice']]);
@@ -841,7 +844,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       const check = () => entry === 'schedule' ? workflowSchedulerService.checkAndExecuteWorkflows() : todoSchedulerService.checkAndExecuteTodos();
       const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(missing !== 'connection');
       // Signed in with the dialog, which asks before the number is connected.
-      if (missing === 'answer') authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'), false, false);
+      if (missing.startsWith('answer')) authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'), false, false);
 
       await check();
       if (entry === 'schedule') {
@@ -858,6 +861,10 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
 
       online.mockReturnValue(true);
       if (missing === 'answer') authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      if (missing.endsWith('full workspace')) {
+        vi.spyOn(apiClient, 'request').mockRejectedValueOnce(new APIError('full', 402, 'SEAT_LIMIT_REACHED', null, false));
+        await expect(authService.bindWhatsApp({ id: '1@c.us' } as any)).rejects.toMatchObject({ status: 402 });
+      }
       await check();
       await check();
       expect(sentTo).toEqual(['111@c.us']);
@@ -877,6 +884,31 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       authService._applyAuthenticatedSession(makeSession(1, 10, 'free'));
       await check();
       expect(await marked()).toBe(true);
+    });
+
+    it.each(['Flow', 'message todo'])('a running %s counts as being sent until it ends', async (entry) => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedContacts(wsA, [['111@c.us', 'Alice']]);
+      await seedAction(wsA, 'flow-busy', { customMessage: 'Hello' });
+      const during: boolean[] = [];
+      vi.mocked(whatsappService.request).mockImplementation(async () => { during.push(isDispatching()); return { messageSendResult: 'OK' } as any; });
+      vi.spyOn(whatsappService, 'sendMessage').mockImplementation(async () => { during.push(isDispatching()); return { messageSendResult: 'OK' } as any; });
+      if (entry === 'Flow') {
+        // From the first step on, also when it is not a message.
+        const { executeWorkflowWithSession: steps } = workflowService as any;
+        vi.spyOn(workflowService as any, 'executeWorkflowWithSession').mockImplementation(function (this: unknown, ...args) {
+          during.push(isDispatching());
+          return steps.apply(this, args);
+        });
+        await workflowService.executeWorkflow('flow-busy', { chatId: '111@c.us' } as any);
+      } else {
+        await seedDueWorkflowTodo(wsA, 'todo-busy', 'flow-busy');
+        await getDatabaseForUser(wsA).todos.update('todo-busy', { executionConfig: { type: 'message', customMessage: 'Hello' } as any });
+        await todoSchedulerService.checkAndExecuteTodos();
+      }
+      expect(during.length).toBeGreaterThan(0);
+      expect(during).not.toContain(false);
+      expect(isDispatching()).toBe(false);
     });
 
     it('all due Flows wait when the question comes while the first one runs', async () => {

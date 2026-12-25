@@ -3,7 +3,8 @@ import { rereadPlan } from './billingService';
 import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
-import { apiClient } from './apiClient';
+import { apiClient, type APIError } from './apiClient';
+import { isDispatching } from './bulkDispatchSession';
 import { syncQueue } from './dataProviders/syncQueue';
 import { localDataProvider } from './dataProviders/localProvider';
 import { contactSyncManager } from './sync/contactSyncManager';
@@ -324,6 +325,7 @@ class AppStartupManager {
 
   /** Stays local until the person has answered. The dialog binds the number, and the work goes on, or signs out. */
   waitForSeat(question: SeatQuestion): void {
+    clearTimeout(this.connecting);
     this.askedGeneration = authService.getSessionGeneration();
     authService.keepSessionOffline(question.externalId);
     authService.stopPermissionsUpdate();
@@ -333,33 +335,51 @@ class AppStartupManager {
     askForSeat(question);
   }
 
-  /** Connects a sign-in of this panel to the number later, when the dialog could not. It ends with any answer. */
+  /**
+   * Connects a sign-in of this panel to the number later, when the dialog could not. Tries every 30 seconds until there
+   * is an answer, another session or a new start of the panel.
+   */
   keepConnecting(): void {
     clearTimeout(this.connecting);
+    const startup = this.startupGeneration;
     const generation = authService.getSessionGeneration();
-    const current = () => this.isCurrentSession(generation) && authService.isWaitingForNumber() && !this.pendingSeat && !this.isWaitingForSeat();
-    if (!current()) return;
+    const sameSession = () => startup === this.startupGeneration && this.isCurrentSession(generation);
+    // The start tries by itself while it has a pending seat.
+    const waits = () => sameSession() && authService.isWaitingForNumber() && !this.pendingSeat;
+    // Connecting starts a new session, which would end what is being sent.
+    const mayConnect = () => waits() && !isDispatching();
+    if (!waits()) return;
     this.connecting = setTimeout(async () => {
-      const user = current() && await whatsappService.getCurrentUser(true).catch(() => null);
-      if (!current()) return;
-      if (user && user.id) {
+      const user = await whatsappService.getCurrentUser(true).catch(() => null);
+      if (user && user.id && mayConnect()) {
         try {
-          await authService.bindWhatsApp(user, undefined, { isCurrent: current });
+          await authService.bindWhatsApp(user, undefined, { isCurrent: mayConnect, background: true });
         } catch (error) {
-          if (!this.isCurrentSession(generation)) return;
+          if (!sameSession()) return;
           const question = seatQuestion(error, user);
           if (question) {
             this.waitForSeat(question);
-          } else if (!isTemporaryBindFailure(error) && (error as { code?: unknown })?.code !== 'SEAT_LIMIT_REACHED') {
-            // As at the start: this account cannot be used with the open number, or its sign-in is over.
-            authService.logout();
-            const noticeKey = seatRefusalKey(error);
-            if (noticeKey) window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
+            return;
           }
+          if (!isTemporaryBindFailure(error)) this.explainRefusal(error as APIError);
         }
       }
-      this.keepConnecting();
+      if (sameSession()) this.keepConnecting();
     }, 30_000);
+  }
+
+  private explainRefusal(error: APIError): void {
+    // The upgrade dialog and the email dialog open by themselves.
+    if (error.code === 'SEAT_LIMIT_REACHED' || error.code === 'EMAIL_VERIFICATION_REQUIRED') return;
+    const noticeKey = seatRefusalKey(error);
+    if (noticeKey || error.status === 401 || error.status === 403) {
+      // As at the start: this account cannot be used with the open number, or its sign-in is over.
+      authService.logout();
+      window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey: noticeKey ?? 'authSignInToContinue' } }));
+    } else {
+      // The server may also answer like this to an error of its own, so the person stays signed in.
+      error.dispatchErrorEvent();
+    }
   }
 
   isWaitingForSeat(): boolean {

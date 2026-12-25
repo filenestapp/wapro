@@ -9,7 +9,7 @@ import { todoSyncManager } from './sync/todoSyncManager';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
 import { t } from '../utils/translation';
-import { captureWorkflowSession } from './bulkDispatchSession';
+import { beginDispatch, captureWorkflowSession } from './bulkDispatchSession';
 import { isOffline } from './campaignResults';
 import {
   captureOriginalDatabase,
@@ -457,6 +457,7 @@ class TodoSchedulerService {
       return true;
     }
     inFlightTodoKeys.add(inFlightKey);
+    const endDispatch = beginDispatch();
 
     try {
       let current;
@@ -564,6 +565,7 @@ class TodoSchedulerService {
 
       return await this.finalizeTodoRun(originalDb, todo.id, claim.executedAt, executionSuccess, errorMessage, session);
     } finally {
+      endDispatch();
       inFlightTodoKeys.delete(inFlightKey);
     }
   }

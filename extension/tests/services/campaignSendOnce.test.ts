@@ -4,7 +4,7 @@ import { useCsvOperations } from '../../src/pages/BulkMessage/hooks/useCsvOperat
 import { apiClient } from '../../src/services/apiClient'
 import { authService } from '../../src/services/authService'
 import { cacheSubscriptionSnapshot } from '../../src/services/billingService'
-import { captureBulkSession } from '../../src/services/bulkDispatchSession'
+import { captureBulkSession, isDispatching } from '../../src/services/bulkDispatchSession'
 import { CampaignRun, isBeingSent, pauseInterrupted, RunEnded } from '../../src/services/campaignRun'
 import { latestPausedCampaign } from '../../src/services/deletedCampaign'
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager'
@@ -68,6 +68,16 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 afterAll(() => closeAllDatabases())
 
 describe('a campaign', () => {
+  // The first test, because later ones leave runs behind that never end.
+  it('counts as being sent until it ends', async () => {
+    const during: boolean[] = []
+    answer = async () => { during.push(isDispatching()); return ok }
+    await plan()
+    await (await sender()).process()
+    expect(during).toEqual([true, true, true])
+    expect(isDispatching()).toBe(false)
+  })
+
   it('does not send a message again that WhatsApp did not answer', async () => {
     await plan()
     answer = id => id === contacts[1] ? timeout() : Promise.resolve(ok)
