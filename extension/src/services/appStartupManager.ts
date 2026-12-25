@@ -356,6 +356,8 @@ class AppStartupManager {
           await authService.bindWhatsApp(user, undefined, { isCurrent: mayConnect, background: true });
         } catch (error) {
           if (!sameSession()) return;
+          // Every answer would interrupt what was started meanwhile. The next try gets it again.
+          if (isDispatching()) return this.keepConnecting();
           const question = seatQuestion(error, user);
           if (question) {
             this.waitForSeat(question);

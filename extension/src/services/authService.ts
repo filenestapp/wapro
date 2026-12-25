@@ -616,7 +616,8 @@ export const authService = {
         ...(options?.confirmNewSeat ? { confirmNewSeat: true as const } : {}),
       },
     }).catch((error) => {
-      if (generation === this._sessionGeneration && !isTemporaryBindFailure(error) && error?.code !== 'SEAT_CONFIRMATION_REQUIRED') {
+      const comesLater = options?.background && options.isCurrent?.() === false;
+      if (!comesLater && generation === this._sessionGeneration && !isTemporaryBindFailure(error) && error?.code !== 'SEAT_CONFIRMATION_REQUIRED') {
         this._waitingForNumber = false;
       }
       throw error;

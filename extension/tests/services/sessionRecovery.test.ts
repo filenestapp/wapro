@@ -490,6 +490,34 @@ describe('commercial startup during an API outage', () => {
         expect(authService.isNumberConfirmed()).toBe(true);
       });
 
+      it.each([
+        ['the question', ask, 'question', true],
+        ['a refusal', () => http(403, {}, 'SEAT_DISABLED'), 'authSeatDisabled', false],
+        ['a full workspace', full, 'upgrade', true],
+      ])('takes %s only after what was started during the try has ended', async (_, answer, event, signedIn) => {
+        await signIn();
+        const send = hold();
+        events = [];
+        appStartupManager.keepConnecting();
+        await tick();
+        const generation = authService.getSessionGeneration();
+        const permissions = authService.getState().lastPermissions;
+        const end = beginDispatch();
+        await send(answer());
+        await tick();
+        expect(authService.getSessionGeneration()).toBe(generation);
+        expect(authService.getState().lastPermissions).toBe(permissions);
+        expect(waits()).toBe(true);
+        expect(calls()).toEqual(['bind-whatsapp']);
+        end();
+        events = [];
+        fetchMock.mockImplementationOnce(async () => answer());
+        await tick();
+        expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+        expect(events).toEqual([event]);
+        expect(authService.isAuthenticated()).toBe(signedIn);
+      });
+
       it('leaves a newer sign-in alone when the old one is refused', async () => {
         await signIn();
         const answer = hold();
