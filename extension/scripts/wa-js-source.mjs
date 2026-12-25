@@ -1,9 +1,10 @@
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const defaultContentDirectory = resolve(scriptDirectory, '../content');
+const waJsVendorDirectory = resolve(scriptDirectory, '../vendor/wa-js');
 
 export function resolveLocalWaJsProject({
   buildScript,
@@ -62,7 +63,7 @@ export function resolveWaJsSource({
     return {
       bundlePath: fallbackBundlePath,
       kind: 'fallback',
-      licensePath: null,
+      licensePath: resolve(contentDirectory, 'wppconnect-wa.js.LICENSE.txt'),
     };
   }
 
@@ -71,21 +72,12 @@ export function resolveWaJsSource({
   );
 }
 
-export function syncFallbackWaJsBundle(
-  source,
-  { contentDirectory = defaultContentDirectory } = {}
-) {
-  if (source.kind !== 'local') {
-    return false;
+/** Copies the bundle and the license texts it has to ship with into a build output directory. */
+export function copyWaJsBundle(source, targetDirectory) {
+  mkdirSync(targetDirectory, { recursive: true });
+  copyFileSync(source.bundlePath, resolve(targetDirectory, 'wapro.js'));
+  copyFileSync(source.licensePath, resolve(targetDirectory, 'wppconnect-wa.js.LICENSE.txt'));
+  for (const name of ['LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES']) {
+    copyFileSync(resolve(waJsVendorDirectory, name), resolve(targetDirectory, `wa-js.${name}`));
   }
-
-  copyFileSync(source.bundlePath, resolve(contentDirectory, 'wapro.js'));
-  if (source.licensePath && existsSync(source.licensePath)) {
-    copyFileSync(
-      source.licensePath,
-      resolve(contentDirectory, 'wppconnect-wa.js.LICENSE.txt')
-    );
-  }
-
-  return true;
 }

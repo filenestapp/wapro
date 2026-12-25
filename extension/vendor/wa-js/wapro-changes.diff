@@ -1,0 +1,551 @@
+diff --git a/src/config/defaultConfig.ts b/src/config/defaultConfig.ts
+index 4773270a1a576195e2efe21140208723ff5dc4bb..ccaaba7893fedb7bd3834645e9d54f2a6ee0ee14 100644
+--- a/src/config/defaultConfig.ts
++++ b/src/config/defaultConfig.ts
+@@ -19,10 +19,10 @@ import { Config } from './Config';
+ export const defaultConfig: Config = {
+   deviceName: false,
+   liveLocationLimit: 10,
+-  disableGoogleAnalytics: false,
++  disableGoogleAnalytics: true,
+   googleAnalyticsId: null,
+   googleAnalyticsUserProperty: {},
+-  linkPreviewApiServers: null,
++  linkPreviewApiServers: [],
+   poweredBy: 'WA-JS',
+   sendStatusToDevice: false,
+   syncAllStatus: true,
+diff --git a/src/config/index.ts b/src/config/index.ts
+index 34ffd37a190acfa643c703a093b2da7800d1e0b5..110ef5eabcd534dc4fac471a4403f07134083c4f 100644
+--- a/src/config/index.ts
++++ b/src/config/index.ts
+@@ -28,7 +28,14 @@ declare global {
+ 
+ const setted = window.WPPConfig || {};
+ 
+-const merged = { ...defaultConfig, ...setted };
++const merged = {
++  ...defaultConfig,
++  ...setted,
++  // The page can not turn the optional external connections back on.
++  disableGoogleAnalytics: defaultConfig.disableGoogleAnalytics,
++  googleAnalyticsId: defaultConfig.googleAnalyticsId,
++  linkPreviewApiServers: defaultConfig.linkPreviewApiServers,
++};
+ 
+ const createHander = <T>(path: (string | number | symbol)[] = []) => ({
+   get: (target: T, key: keyof T): any => {
+diff --git a/src/conn/events/registerAuthCodeChangeEvent.ts b/src/conn/events/registerAuthCodeChangeEvent.ts
+index 645509da4bf8eb70b23046a874019b4cc2541ac0..8a29b0724716cb65acda3ce5f24a0db26743a179 100644
+--- a/src/conn/events/registerAuthCodeChangeEvent.ts
++++ b/src/conn/events/registerAuthCodeChangeEvent.ts
+@@ -19,7 +19,7 @@ import * as loader from '../../loader';
+ import { Conn } from '../../whatsapp';
+ import { getAuthCode } from '..';
+ 
+-loader.onInjected(registerAuthCodeChangeEvent);
++loader.onReady(registerAuthCodeChangeEvent);
+ 
+ function registerAuthCodeChangeEvent() {
+   const trigger = async () => {
+diff --git a/src/conn/events/registerBackendEventBusEvents.ts b/src/conn/events/registerBackendEventBusEvents.ts
+index 1e94318100b48870be09a689af3411803c0b1417..e076e7f2c4bfe3d58689de7a4ed26e55fcb742bf 100644
+--- a/src/conn/events/registerBackendEventBusEvents.ts
++++ b/src/conn/events/registerBackendEventBusEvents.ts
+@@ -19,7 +19,7 @@ import * as loader from '../../loader';
+ import { BackendEventBus } from '../../whatsapp';
+ import { BackendEventName } from '../../whatsapp/misc/BackendEventBus';
+ 
+-loader.onInjected(register);
++loader.onReady(register);
+ 
+ function register() {
+   const originalTrigger = BackendEventBus.trigger.bind(BackendEventBus);
+diff --git a/src/conn/events/registerLogoutEvent.ts b/src/conn/events/registerLogoutEvent.ts
+index 393cd610f0854354feb864cefc5f0238622c3d5b..ec8e278e818793e6e1d64545a753a3613d665c50 100644
+--- a/src/conn/events/registerLogoutEvent.ts
++++ b/src/conn/events/registerLogoutEvent.ts
+@@ -18,7 +18,7 @@ import { internalEv } from '../../eventEmitter';
+ import * as loader from '../../loader';
+ import { Cmd } from '../../whatsapp';
+ 
+-loader.onInjected(registerLogoutEvent);
++loader.onReady(registerLogoutEvent);
+ 
+ function registerLogoutEvent() {
+   Cmd.on('logout', () => internalEv.emit('conn.logout'));
+diff --git a/src/conn/events/registerLogoutReasonEvent.ts b/src/conn/events/registerLogoutReasonEvent.ts
+index f27f9257e9dd0834fd4b9f476a35fa84a163cc82..71cf934491dcd7b75e1722e2357ff7272ddb544b 100644
+--- a/src/conn/events/registerLogoutReasonEvent.ts
++++ b/src/conn/events/registerLogoutReasonEvent.ts
+@@ -19,7 +19,7 @@ import * as loader from '../../loader';
+ import { wrapModuleFunction } from '../../whatsapp/exportModule';
+ import { getErrorCodeFromLogoutReason } from '../../whatsapp/functions';
+ 
+-loader.onInjected(registerLogoutReasonEvent);
++loader.onReady(registerLogoutReasonEvent);
+ 
+ function registerLogoutReasonEvent() {
+   wrapModuleFunction(getErrorCodeFromLogoutReason, (func, ...args) => {
+diff --git a/src/conn/events/registerOnlineEvent.ts b/src/conn/events/registerOnlineEvent.ts
+index c4528b6746724ac4430b2d0362a5f9f596700875..16318f3eb88a0168326e96522f6961d79843d735 100644
+--- a/src/conn/events/registerOnlineEvent.ts
++++ b/src/conn/events/registerOnlineEvent.ts
+@@ -18,7 +18,7 @@ import { internalEv } from '../../eventEmitter';
+ import * as loader from '../../loader';
+ import { NetworkStatus, NetworkStatusModel } from '../../whatsapp';
+ 
+-loader.onInjected(register);
++loader.onReady(register);
+ 
+ function register() {
+   NetworkStatus.on(
+diff --git a/src/conn/events/registerRequireAuthEvent.ts b/src/conn/events/registerRequireAuthEvent.ts
+index fb456ff20d8ade1539d2cb56e7f08de21ea81da3..f31be0c4833ac3aa0dd174df6c1810bc6a65efdb 100644
+--- a/src/conn/events/registerRequireAuthEvent.ts
++++ b/src/conn/events/registerRequireAuthEvent.ts
+@@ -20,7 +20,7 @@ import { Socket } from '../../whatsapp';
+ import { SOCKET_STATE } from '../../whatsapp/enums/SOCKET_STATE';
+ import { isAuthenticated } from '..';
+ 
+-loader.onInjected(registerRequireAuthEvent);
++loader.onReady(registerRequireAuthEvent);
+ 
+ function registerRequireAuthEvent() {
+   let fired = false;
+diff --git a/src/conn/functions/isAuthenticated.ts b/src/conn/functions/isAuthenticated.ts
+index 4b1d7a1653749a5edcf2d22865560080b2b0ce87..4676149d0e6d85079b1bf58b25f5d8fc321dfee5 100644
+--- a/src/conn/functions/isAuthenticated.ts
++++ b/src/conn/functions/isAuthenticated.ts
+@@ -17,5 +17,13 @@
+ import * as wa_functions from '../../whatsapp/functions';
+ 
+ export function isAuthenticated(): boolean {
+-  return wa_functions.isAuthenticated();
++  const checkAuthentication = wa_functions.isAuthenticated;
++
++  // WhatsApp's module graph can briefly expose a stale export during startup.
++  // Treat it as unauthenticated until the resolved export is callable.
++  if (typeof checkAuthentication !== 'function') {
++    return false;
++  }
++
++  return checkAuthentication();
+ }
+diff --git a/src/conn/patch.ts b/src/conn/patch.ts
+index b7ac6245ab819620cbf298c5abe04c2c45f91c68..17a03865edd7a3b59774564889e8713ef17ae316 100644
+--- a/src/conn/patch.ts
++++ b/src/conn/patch.ts
+@@ -18,7 +18,7 @@ import * as loader from '../loader';
+ import { IsOfficialClient } from '../whatsapp';
+ import { SANITIZED_VERSION_STR } from '../whatsapp/contants';
+ 
+-loader.onInjected(() => {
++loader.onReady(() => {
+   /**
+    * When sending logs to the WhatsApp server, it will always report that the ocVersion is true.
+    */
+diff --git a/src/contact/patch.ts b/src/contact/patch.ts
+index 0f96f6349182c4281b24ed2dc0795d41cdce3ad5..0bf7de826e9db8718c224a48932830260e1c75ae 100644
+--- a/src/contact/patch.ts
++++ b/src/contact/patch.ts
+@@ -41,47 +41,53 @@ function getUserhash(contact: ContactModel) {
+ 
+ function applyPatch() {
+   const funcs: {
+-    [key: string]: (...args: any[]) => any;
++    [key: string]: () => ((...args: any[]) => any) | undefined;
+   } = {
+-    isMyContact: functions.getIsMyContact,
+-    mentionName: functions.getMentionName,
+-    notifyName: functions.getNotifyName,
+-    pnForLid: functions.getPnForLid,
+-    displayNameOrPnForLid: functions.getDisplayNameOrPnForLid,
+-    formattedPhone: functions.getFormattedPhone,
+-    userid: functions.getUserid,
+-    userhash: getUserhash,
+-    searchName: functions.getSearchName,
+-    searchVerifiedName: functions.getSearchVerifiedName,
+-    header: functions.getHeader,
+-    isMe: functions.getIsMe,
+-    isUser: (contact: ContactModel) => () => contact.id.isUser(),
+-    isGroup: (contact: ContactModel) => () => contact.id.isGroup(),
+-    isBroadcast: (contact: ContactModel) => () => contact.id.isBroadcast(),
+-    isPSA: (contact: ContactModel) => () => contact.id.isPSA(),
+-    isIAS: functions.getIsIAS,
+-    isSupportAccount: functions.getIsSupportAccount,
+-    formattedShortNameWithNonBreakingSpaces:
++    isMyContact: () => functions.getIsMyContact,
++    mentionName: () => functions.getMentionName,
++    notifyName: () => functions.getNotifyName,
++    pnForLid: () => functions.getPnForLid,
++    displayNameOrPnForLid: () => functions.getDisplayNameOrPnForLid,
++    formattedPhone: () => functions.getFormattedPhone,
++    userid: () => functions.getUserid,
++    userhash: () => getUserhash,
++    searchName: () => functions.getSearchName,
++    searchVerifiedName: () => functions.getSearchVerifiedName,
++    header: () => functions.getHeader,
++    isMe: () => functions.getIsMe,
++    isUser: () => (contact: ContactModel) => () => contact.id.isUser(),
++    isGroup: () => (contact: ContactModel) => () => contact.id.isGroup(),
++    isBroadcast: () => (contact: ContactModel) => () =>
++      contact.id.isBroadcast(),
++    isPSA: () => (contact: ContactModel) => () => contact.id.isPSA(),
++    isIAS: () => functions.getIsIAS,
++    isSupportAccount: () => functions.getIsSupportAccount,
++    formattedShortNameWithNonBreakingSpaces: () =>
+       functions.getFormattedShortNameWithNonBreakingSpaces,
+-    formattedShortName: functions.getFormattedShortName,
+-    formattedName: functions.getFormattedName,
+-    formattedUser: functions.getFormattedUser,
+-    isWAContact: functions.getIsWAContact,
+-    canRequestPhoneNumber: functions.getCanRequestPhoneNumber,
+-    showBusinessCheckmarkAsPrimary: functions.getShowBusinessCheckmarkAsPrimary,
+-    showBusinessCheckmarkAsSecondary:
++    formattedShortName: () => functions.getFormattedShortName,
++    formattedName: () => functions.getFormattedName,
++    formattedUser: () => functions.getFormattedUser,
++    isWAContact: () => functions.getIsWAContact,
++    canRequestPhoneNumber: () => functions.getCanRequestPhoneNumber,
++    showBusinessCheckmarkAsPrimary: () =>
++      functions.getShowBusinessCheckmarkAsPrimary,
++    showBusinessCheckmarkAsSecondary: () =>
+       functions.getShowBusinessCheckmarkAsSecondary,
+-    showBusinessCheckmarkInChatlist:
++    showBusinessCheckmarkInChatlist: () =>
+       functions.getShowBusinessCheckmarkInChatlist,
+-    isDisplayNameApproved: functions.getIsDisplayNameApproved,
+-    shouldForceBusinessUpdate: functions.getShouldForceBusinessUpdate,
++    isDisplayNameApproved: () => functions.getIsDisplayNameApproved,
++    shouldForceBusinessUpdate: () => functions.getShouldForceBusinessUpdate,
+   };
+ 
+   for (const attr in funcs) {
+-    const func = funcs[attr];
++    const getFunc = funcs[attr];
+     if (typeof (ContactModel.prototype as any)[attr] === 'undefined') {
+       Object.defineProperty(ContactModel.prototype, attr, {
+         get: function () {
++          const func = getFunc();
++          if (typeof func !== 'function') {
++            return undefined;
++          }
+           return func(this);
+         },
+         configurable: true,
+diff --git a/src/deviceName.ts b/src/deviceName.ts
+index 4a73c16adf5591f4a4a2e8f61ee93e8564ec7ea3..39a61a82be0ab258e17d0906958188d5f78853f5 100644
+--- a/src/deviceName.ts
++++ b/src/deviceName.ts
+@@ -18,7 +18,7 @@ import { config } from './config';
+ import * as loader from './loader';
+ 
+ // Update deviceName connected
+-loader.onInjected(() => {
++loader.onReady(() => {
+   if (!config.deviceName) {
+     return;
+   }
+diff --git a/src/gtag/index.ts b/src/gtag/index.ts
+index 7166d0475d5d4543ebe7d7db1f3be0393a5c86fa..18f51b2bf616cd6759dc5336af4fdadd86d1780d 100644
+--- a/src/gtag/index.ts
++++ b/src/gtag/index.ts
+@@ -36,14 +36,10 @@ const otherTracker = config.googleAnalyticsId
+   : null;
+ 
+ internalEv.on('loader.injected', () => {
+-  const authenticated = conn.isAuthenticated();
+-  const method = conn.isMultiDevice() ? 'multidevice' : 'legacy';
+-
+   // Add version info
+   if (!config.disableGoogleAnalytics) {
+     mainTracker.documentTitle = titleParts.join('');
+ 
+-    mainTracker.setUserProperty('method', method);
+     mainTracker.setUserProperty('wa_js', waVersion);
+     mainTracker.setUserProperty('powered_by', config.poweredBy || '-');
+   }
+@@ -59,11 +55,8 @@ internalEv.on('loader.injected', () => {
+   });
+ 
+   if (otherTracker && !config.disableGoogleAnalytics) {
+-    mainTracker.trackEvent('page_view', { authenticated, method });
+-
+     otherTracker.documentTitle = titleParts.join('-');
+ 
+-    otherTracker.setUserProperty('method', method);
+     otherTracker.setUserProperty('wa_js', waVersion);
+     otherTracker.setUserProperty('powered_by', config.poweredBy || '-');
+     internalEv.on('conn.main_init', () => {
+@@ -80,8 +73,6 @@ internalEv.on('loader.injected', () => {
+         otherTracker.setUserProperty(key, value);
+       }
+     }
+-
+-    otherTracker.trackEvent('page_view', { authenticated, method });
+   }
+ 
+   internalEv.on('config.update', (evt) => {
+@@ -104,6 +95,26 @@ internalEv.on('loader.injected', () => {
+       }
+     }
+   });
++
++  // Resolving authentication modules before WhatsApp reaches full readiness
++  // can execute Meta module factories that depend on WALogger initialization.
++  // Defer runtime-dependent analytics until the application is fully ready.
++  internalEv.on('loader.full_ready', () => {
++    if (config.disableGoogleAnalytics) {
++      return;
++    }
++
++    const authenticated = conn.isAuthenticated();
++    const method = conn.isMultiDevice() ? 'multidevice' : 'legacy';
++
++    mainTracker.setUserProperty('method', method);
++
++    if (otherTracker) {
++      mainTracker.trackEvent('page_view', { authenticated, method });
++      otherTracker.setUserProperty('method', method);
++      otherTracker.trackEvent('page_view', { authenticated, method });
++    }
++  });
+ });
+ 
+ if (!config.disableGoogleAnalytics) {
+diff --git a/src/loader/blacklist.ts b/src/loader/blacklist.ts
+index 4350e5cea0c61c3b98ba9380463d3ad136772c3c..d8e6b6f83ec27bd784b9856145b327883ce29d7c 100644
+--- a/src/loader/blacklist.ts
++++ b/src/loader/blacklist.ts
+@@ -45,6 +45,10 @@ export const META_MODULE_ID_PREFIX_BLACKLIST: readonly string[] = [
+ 
+ export function isMetaModuleBlacklisted(id: string): boolean {
+   return (
++    // Requiring a UI module to identify it already runs its factory and can
++    // strand the native media editor's lazy-load promise. Exclude React UI
++    // modules before scanning; WhatsApp remains free to load them normally.
++    id.endsWith('.react') ||
+     META_MODULE_ID_BLACKLIST.has(id) ||
+     META_MODULE_ID_PREFIX_BLACKLIST.some((prefix) => id.startsWith(prefix))
+   );
+diff --git a/src/loader/index.ts b/src/loader/index.ts
+index e17ee4d88ea9f7d79c28cbde313e467f371719b3..94cbe97a82abff486fd437727a1b291df494b5c2 100644
+--- a/src/loader/index.ts
++++ b/src/loader/index.ts
+@@ -95,12 +95,29 @@ export function setLoggedIn(): void {
+ 
+ export type SearchModuleCondition = (module: any, moduleId: string) => boolean;
+ 
+-export const __debug = () => {
++type MetaDebugRuntime = {
++  modulesMap: { [key: string]: any };
++};
++
++export const __debug = (): MetaDebugRuntime | null => {
+   const global = (self || window) as any;
+ 
+-  return global.require('__debug') as {
+-    modulesMap: { [key: string]: any };
+-  };
++  try {
++    if (typeof global.require !== 'function') {
++      return null;
++    }
++
++    const runtime = global.require('__debug') as MetaDebugRuntime | null;
++    if (!runtime?.modulesMap || typeof runtime.modulesMap !== 'object') {
++      return null;
++    }
++    return runtime;
++  } catch {
++    // Meta registers the internal debug module progressively. Callers must be
++    // able to retry without turning this transient state into an unhandled
++    // ModuleError.
++    return null;
++  }
+ };
+ 
+ export let moduleRequire: (<T = any>(moduleId: string) => T) & {
+@@ -134,7 +151,10 @@ let metaModulesCache: { [key: string]: any } | null = null;
+ let metaModulesCacheKey = -1;
+ 
+ function buildMetaModulesMap(): { [key: string]: any } {
+-  const modulesMap = __debug().modulesMap;
++  const modulesMap = __debug()?.modulesMap;
++  if (!modulesMap) {
++    return metaModulesCache || {};
++  }
+   const allIds = Object.keys(modulesMap);
+ 
+   if (metaModulesCache && allIds.length === metaModulesCacheKey) {
+@@ -199,7 +219,7 @@ async function waitForMetaModulesSettle({
+ }: { quiet?: number; timeout?: number; poll?: number } = {}): Promise<void> {
+   const moduleCount = (): number => {
+     try {
+-      return Object.keys(__debug().modulesMap).length;
++      return Object.keys(__debug()?.modulesMap || {}).length;
+     } catch {
+       return 0;
+     }
+@@ -316,6 +336,21 @@ async function runMetaLoader(global: any): Promise<void> {
+ 
+   await waitMainInit;
+ 
++  const moduleRegistryReady = await waitUntil(
++    () => {
++      const modulesMap = __debug()?.modulesMap;
++      return modulesMap && Object.keys(modulesMap).length > 0
++        ? modulesMap
++        : null;
++    },
++    { timeout: 5_000, initialDelay: 25, maxDelay: 250 }
++  );
++  if (!moduleRegistryReady) {
++    debug(
++      'meta loader: module registry not readable within 5s, continuing with retryable lookups'
++    );
++  }
++
+   // Replace the legacy 1s sleep with a condition-based wait: poll until a
+   // well-known core module is resolvable. This is typically much faster
+   // than 1s but caps at 5s to preserve the original safety margin.
+@@ -846,7 +881,7 @@ export function searchIdInCode(
+     return null;
+   }
+ 
+-  const table = __debug().modulesMap;
++  const table = __debug()?.modulesMap;
+   const ids = Object.keys(moduleRequire.m);
+   let ruledOut = ruledOutInCode.get(condition);
+   if (!ruledOut) {
+@@ -858,7 +893,7 @@ export function searchIdInCode(
+     if (ruledOut.has(moduleId)) {
+       continue;
+     }
+-    const entry = table[moduleId];
++    const entry = table?.[moduleId];
+ 
+     if (typeof entry?.factory === 'function') {
+       // Not run yet: read its code instead of running it.
+diff --git a/src/util/linkPreview.ts b/src/util/linkPreview.ts
+index 1bd565e5f55e379aeb513f6a89b743530890a6ab..10376a383109c7d79f4d28d11ea9aa577ddf4c95 100644
+--- a/src/util/linkPreview.ts
++++ b/src/util/linkPreview.ts
+@@ -30,11 +30,7 @@ const debug = Debug('WA-JS:link-preview');
+  *
+  * An article about how this server work: https://www.secjuice.com/hiding-javascript-in-png-csp-bypass/
+  */
+-const defaultApiServers = [
+-  'https://cobrancas.uppermesh.com.br:8000',
+-  'https://wajsapi.titanchat.com.br',
+-  'https://wppc-linkpreview.cloudtrix.com.br',
+-];
++const defaultApiServers: string[] = [];
+ 
+ const apiServers = config.linkPreviewApiServers || defaultApiServers;
+ 
+diff --git a/src/whatsapp/cartActions.ts b/src/whatsapp/cartActions.ts
+index 0e880ba84feb13f7f7b7ed19c6cf6d31cc61137c..edc68935a55a88c4f2ea3fe68de14885303e540c 100644
+--- a/src/whatsapp/cartActions.ts
++++ b/src/whatsapp/cartActions.ts
+@@ -78,7 +78,7 @@ function isEvaluated(name: CartAction): boolean {
+     // Older builds use numeric IDs. Keep their original export lookup.
+     return true;
+   }
+-  return !!__debug().modulesMap[KNOWN_MODULE_IDS[name]]?.factoryFinished;
++  return !!__debug()?.modulesMap[KNOWN_MODULE_IDS[name]]?.factoryFinished;
+ }
+ 
+ /** Stand-ins that load WhatsApp's cart bundle before their first call. */
+diff --git a/src/whatsapp/exportModule.ts b/src/whatsapp/exportModule.ts
+index 27d37cbcc4e030b2657c74bcc8a650d720361ce3..620c59ee1c1b91a72a26be95734bfaf30d4c648b 100644
+--- a/src/whatsapp/exportModule.ts
++++ b/src/whatsapp/exportModule.ts
+@@ -77,7 +77,7 @@ const loggedMisses = new Set<string>();
+  *
+  * @param exports The exports variable
+  * @param properties A single name or a map of exported data
+- * @param condition The seach condition to find the module
++ * @param condition The search condition to find the module
+  * @param codeTokens Names that every module the condition can match has in
+  *             its code. The search then reads module code instead of running
+  *             modules; see {@link loader.searchIdInCode}.
+diff --git a/src/whatsapp/functions/isAuthenticated.ts b/src/whatsapp/functions/isAuthenticated.ts
+index 65853acb5d824536d68bcac23c8e0f44b2bbe3c6..31925859c3971579ea99980ad735554d623d27db 100644
+--- a/src/whatsapp/functions/isAuthenticated.ts
++++ b/src/whatsapp/functions/isAuthenticated.ts
+@@ -37,7 +37,8 @@ exportModule(
+     isLoggedIn: ['isLoggedIn', 'Z'],
+   },
+   (m) =>
+-    (m.Z?.toString().includes('isRegistered') &&
+-      m.Z?.toString().includes('getLoginTokens')) ||
+-    m.isLoggedIn // whatsapp >= 2.2208.11
++    (typeof m.Z === 'function' &&
++      m.Z.toString().includes('isRegistered') &&
++      m.Z.toString().includes('getLoginTokens')) ||
++    typeof m.isLoggedIn === 'function' // WhatsApp >= 2.2208.11
+ );
+diff --git a/src/whatsapp/stores.ts b/src/whatsapp/stores.ts
+index 454f620738ff8262124fc6fc571a86d900721b2c..4cb99d3a0e95cf032724222589491f9706452dc8 100644
+--- a/src/whatsapp/stores.ts
++++ b/src/whatsapp/stores.ts
+@@ -410,7 +410,7 @@ exportModule(
+ exportModule(
+   exports,
+   {
+-    ChatStore: ['ChatCollection'],
++    ChatStore: ['ChatCollection', 'ChatCollectionImpl'],
+   },
+-  (m) => m.ChatCollection
++  (m) => m.ChatCollection || m.ChatCollectionImpl
+ );
+diff --git a/tests/loader-blacklist.unit.spec.ts b/tests/loader-blacklist.unit.spec.ts
+index 9cf40dd60dfa33464552280554ed7f581a5a3d01..569b60b224231776ef670c75b2574add90be192f 100644
+--- a/tests/loader-blacklist.unit.spec.ts
++++ b/tests/loader-blacklist.unit.spec.ts
+@@ -35,8 +35,20 @@ test.describe('loader blacklist', () => {
+     ).toBe(true);
+   });
+ 
++  test('skips React UI modules before their factories can run', () => {
++    for (const id of [
++      'WAWebMediaEditorForChatLoadable.react',
++      'WAWebAttachMediaFlow.react',
++      'useWAWebMediaPreview.react',
++    ]) {
++      expect(isMetaModuleBlacklisted(id)).toBe(true);
++    }
++  });
++
+   test('does not skip unrelated modules', () => {
+     expect(isMetaModuleBlacklisted('WAWebChatCollection')).toBe(false);
+     expect(isMetaModuleBlacklisted('WAWebMomentHelper')).toBe(false);
++    expect(isMetaModuleBlacklisted('WAWebReact')).toBe(false);
++    expect(isMetaModuleBlacklisted('WAWeb-moment')).toBe(false);
+   });
+ });
+diff --git a/webpack.config.js b/webpack.config.js
+index db9e626f68b85f5724df22e417e7cf31ee43ef7e..0868727e5443395a4df358ad1c2ecce7831cf51d 100644
+--- a/webpack.config.js
++++ b/webpack.config.js
+@@ -2,6 +2,7 @@ const path = require('path');
+ const webpack = require('webpack');
+ const TerserPlugin = require('terser-webpack-plugin');
+ const packageJSON = require('./package.json');
++const maxBundleSize = 512 * 1024;
+ 
+ module.exports = (env, argv) => {
+   const isDevelopment = argv.mode === 'development';
+@@ -31,6 +32,10 @@ module.exports = (env, argv) => {
+         type: 'global',
+       },
+     },
++    performance: {
++      maxAssetSize: maxBundleSize,
++      maxEntrypointSize: maxBundleSize,
++    },
+     ...(!isDevelopment ? { optimization: {
+       minimize: true,
+       minimizer: [

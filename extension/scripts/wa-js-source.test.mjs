@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  copyWaJsBundle,
   resolveLocalWaJsProject,
   resolveWaJsSource,
-  syncFallbackWaJsBundle,
 } from './wa-js-source.mjs';
 
 function createTemporaryDirectory(prefix) {
@@ -30,7 +30,7 @@ test('uses the checked-in bundle when no WA-JS source directory is configured', 
       {
         bundlePath: fallbackPath,
         kind: 'fallback',
-        licensePath: null,
+        licensePath: join(contentDirectory, 'wppconnect-wa.js.LICENSE.txt'),
       }
     );
     assert.equal(
@@ -57,17 +57,23 @@ test('uses the configured local WA-JS project and bundle', () => {
         scripts: { 'build:prd': 'webpack' },
       })
     );
+    writeFileSync(join(distDirectory, 'wppconnect-wa.js.LICENSE.txt'), 'local notices');
     writeFileSync(join(contentDirectory, 'wapro.js'), 'fallback bundle');
 
     const environment = { WA_JS_SOURCE_DIR: projectDirectory };
     const source = resolveWaJsSource({ contentDirectory, environment });
     assert.equal(source.kind, 'local');
     assert.equal(source.bundlePath, join(distDirectory, 'wppconnect-wa.js'));
-    assert.equal(syncFallbackWaJsBundle(source, { contentDirectory }), true);
-    assert.equal(
-      readFileSync(join(contentDirectory, 'wapro.js'), 'utf8'),
-      'local bundle'
-    );
+
+    const outputDirectory = join(projectDirectory, 'output/content');
+    copyWaJsBundle(source, outputDirectory);
+    const read = (directory, name) => readFileSync(join(directory, name), 'utf8');
+    assert.equal(read(outputDirectory, 'wapro.js'), 'local bundle');
+    assert.equal(read(outputDirectory, 'wppconnect-wa.js.LICENSE.txt'), 'local notices');
+    assert.match(read(outputDirectory, 'wa-js.LICENSE'), /Apache License\s+Version 2\.0/);
+    assert.match(read(outputDirectory, 'wa-js.NOTICE'), /modified by WAPro/);
+    assert.match(read(outputDirectory, 'wa-js.THIRD-PARTY-LICENSES'), /eventemitter2 [\d.]+ \(MIT\)/);
+    assert.equal(read(contentDirectory, 'wapro.js'), 'fallback bundle', 'a build leaves the checked-in bundle alone');
 
     const project = resolveLocalWaJsProject({
       buildScript: 'build:prd',
