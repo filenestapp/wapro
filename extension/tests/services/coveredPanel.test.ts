@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/database';
+import { closeAllDatabases, db, getCurrentDatabase, initializeDatabase } from '../../src/utils/database';
 import * as bridge from '../../src/utils/desktopPanelBridge';
+import { groupSyncKey, noteChoicesFailed, noteChoicesRead } from '../../src/utils/groupSync';
 import { setConnection, setCover, startTimer } from '../../src/services/access';
 import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
@@ -54,6 +55,28 @@ describe('messages of the WhatsApp page', () => {
     await say({ type, payload: { enabled: true, autoReplyEnabled: true } });
     expect(posted()).toEqual([]);
     expect(await db.settings.toArray()).toEqual([]);
+  });
+
+  it('says whether the file of a message may be uploaded, and no if that is not known', async () => {
+    const group = '1@g.us';
+    const ask = async (payload?: object) => {
+      vi.mocked(bridge.postMessageToHost).mockClear();
+      await say({ type: 'MAY_UPLOAD_FILE_REQUEST', response: 'API_RESPONSE', requestId: 'r2', payload });
+      expect(posted()).toEqual([{ type: 'API_RESPONSE', requestId: 'r2', payload: { allowed: expect.any(Boolean) } }]);
+      return posted()[0].payload.allowed;
+    };
+    expect(await ask({ chatId: '5@c.us', timestamp: 100 })).toBe(true);
+    expect(await ask({ chatId: group, timestamp: 100 })).toBe(false);
+    await db.settings.put({ key: groupSyncKey(group), value: { on: true, since: 100 } } as any);
+    noteChoicesRead(getCurrentDatabase());
+    expect(await ask({ chatId: group, timestamp: 100 })).toBe(true);
+    expect(await ask({ chatId: group, timestamp: 99 })).toBe(false);
+    expect(await ask({ chatId: group })).toBe(false);
+    noteChoicesFailed();
+    expect(await ask({ chatId: group, timestamp: 100 })).toBe(false);
+    noteChoicesRead(getCurrentDatabase());
+    vi.spyOn(getCurrentDatabase().settings, 'get').mockRejectedValue(new Error('closed'));
+    expect(await ask({ chatId: group, timestamp: 100 })).toBe(false);
   });
 
   it('answers nothing that it does not know the name of', async () => {

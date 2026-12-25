@@ -179,7 +179,8 @@ const ContactDetail = ({
                       {t('viewGroupMembers')}
                     </MenuItem>
                   )}
-                  {canSyncMessages && hasChat && !isSyncing && (
+                  {/* Of a group only what came in since it was switched on is saved. */}
+                  {canSyncMessages && hasChat && !isSyncing && !isGroup && (
                     <MenuItem icon={Download} onClick={runFromMenu(() => onSyncMessages(contact, 'full', true))}>
                       {t('ctSyncMessages')}
                     </MenuItem>

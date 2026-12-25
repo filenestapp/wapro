@@ -33,6 +33,7 @@ import { STORAGE_CHANGED_EVENT } from '../config/uploadLimits';
 import { showMessageAccess } from './messageAccess';
 import { normalizeExtensionPermissions } from '../config/extensionPermissions';
 import { dbUtils } from '../utils/database';
+import { mayUpload } from '../utils/groupSync';
 import { pluginService } from './pluginService';
 import messageIndexService, { normalizeMessageId } from './messageIndexService';
 import { campaignService } from './campaignService';
@@ -739,6 +740,10 @@ class WhatsAppService {
           message.requestId
         );
         break;
+      case 'MAY_UPLOAD_FILE_REQUEST':
+        this.sendToContent(message.response || 'API_RESPONSE',
+          { allowed: await mayUpload(message.payload ?? {}).catch(() => false) }, message.requestId);
+        break;
       case 'GET_CONTACT_DATA_REQUEST':
         try {
           const contactId = message.payload?.contactId;
@@ -782,7 +787,7 @@ class WhatsAppService {
             {
               chatId: contactId,
               contactData: contactData,
-              contactInfo: contact?.contactInfo
+              contactInfo: contact?.contactInfo,
             },
             message.requestId
           );
@@ -1704,6 +1709,10 @@ class WhatsAppService {
           // The server may still have the file of an entry. Then it takes no more room.
           const known = await mediaService.findByChecksum(checksum);
           assertUploadable(file.size, Boolean(known));
+        }
+        // Files are fetched from many places. None of them may bring one that stays here.
+        if (!(await mayUpload(metadata))) {
+          throw new Error('The files of this group are not uploaded');
         }
         await assertMayUpload();
         assertSession();

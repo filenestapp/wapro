@@ -136,6 +136,11 @@ export class MediaCacheService extends Singleton<MediaCacheService> {
         return { url: caption ? (message.caption || '') : '', fromCache: false };
       }
 
+      const { serialized: messageId, chatId, timestamp } = message;
+      if (!(await this.apiProxyService!.mayUploadFile({ messageId, chatId, timestamp }))) {
+        return { url: caption ? (message.caption || '') : '', fromCache: false };
+      }
+
       // Cache miss - download media from WhatsApp
       debugLogger.log('MediaCacheService: Cache miss, downloading media', message.id);
 
@@ -162,6 +167,7 @@ export class MediaCacheService extends Singleton<MediaCacheService> {
           chatId: message.chatId,
           caption: message.caption,
           filehash: message.filehash,
+          timestamp: message.timestamp,
           session
         } as uploadMetadata
 

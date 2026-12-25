@@ -1,6 +1,6 @@
 import React from 'react';
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../../src/hooks/useTranslation';
 import { NotificationProvider } from '../../../src/contexts/NotificationContext';
@@ -117,6 +117,100 @@ it.each([[true, true], [true, false], [false, true]])('uploads the files of a bu
   expect(created.mock.calls[0][0].contactIds).toEqual([contact.id]);
   expect(uploadAndStoreMedia).toHaveBeenCalledTimes(inPlan && isOn ? 1 : 0);
   expect(created.mock.calls[0][0].messageMedia[0].data).toMatch(inPlan && isOn ? /^https:/ : /^data:/);
+});
+
+describe('a group where only admins can send', () => {
+  const group = { id: '1@g.us', contactInfo: { id: '1@g.us', name: 'News', isGroup: true, hasChat: true }, customData: {} };
+  const member = { id: group.id, isMember: true, role: 'member', onlyAdminsSend: true };
+  const admin = { ...member, role: 'admin' };
+  const refusal = /Remove the groups where you cannot send first: News/;
+  const send = () => fireEvent.click(screen.getByRole('button', { name: /^Start sending/i }));
+  let answer;
+  let created;
+
+  beforeEach(async () => {
+    await db.contacts.add(group);
+    invalidateContactCache();
+    contactService.get.mockResolvedValue(group);
+    answer = async () => [member];
+    whatsappService.request.mockImplementation(async type => (type === 'GET_GROUPS' ? answer() : []));
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([group.id]));
+    created = vi.spyOn(CampaignRun, 'create').mockRejectedValue(new Error('Enough'));
+    await open();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Selected (1)' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.change(await screen.findByPlaceholderText('Enter your message here...'), { target: { value: 'Hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByRole('button', { name: /^Start sending/i });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('is refused only after WhatsApp was asked once more', async () => {
+    send();
+    await screen.findByText(refusal);
+    expect(created).not.toHaveBeenCalled();
+    answer = async () => [admin];
+    send();
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    expect(created.mock.calls[0][0].contactIds).toEqual([group.id]);
+  });
+
+  it('is refused after ten seconds without an answer', async () => {
+    answer = () => new Promise(() => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    send();
+    await act(() => vi.advanceTimersByTimeAsync(9_900));
+    expect(screen.queryByText(refusal)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it('is asked about and sent to once, however often the button is pressed', async () => {
+    let say;
+    answer = vi.fn(() => new Promise(resolve => { say = resolve; }));
+    send();
+    send();
+    await waitFor(() => expect(answer).toHaveBeenCalled());
+    send();
+    expect(answer).toHaveBeenCalledTimes(1);
+    await act(async () => say([admin]));
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    await act(async () => {});
+    expect(created).toHaveBeenCalledTimes(1);
+  });
+
+  it('is sent to once if the answer to an earlier click comes while a later one waits', async () => {
+    const say = [];
+    answer = () => new Promise(resolve => { say.push(resolve); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    send();
+    await act(() => vi.advanceTimersByTimeAsync(10_100));
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    send();
+    await act(async () => say[0]([admin])); // now the page knows that the group is open
+    send();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(created).not.toHaveBeenCalled(); // the second click still waits
+    await act(async () => say[1]([admin]));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    vi.useRealTimers();
+    await waitFor(() => expect(created).toHaveBeenCalled());
+    await act(async () => {});
+    expect(created).toHaveBeenCalledTimes(1);
+  });
+
+  it('gets nothing if the message was changed while WhatsApp was asked', async () => {
+    let say;
+    answer = () => new Promise(resolve => { say = resolve; });
+    send();
+    await waitFor(() => expect(say).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /back/i }));
+    fireEvent.change(await screen.findByPlaceholderText('Enter your message here...'), { target: { value: 'Hi all' } });
+    await act(async () => say([admin]));
+    await screen.findByText(/Nothing was sent, because the recipients or the message changed/);
+    expect(created).not.toHaveBeenCalled();
+  });
 });
 
 it('pauses the interrupted campaign of this device, and not the one of another device', async () => {

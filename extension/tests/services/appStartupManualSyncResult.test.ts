@@ -275,6 +275,46 @@ describe('appStartupManager manual and automatic sync results', () => {
     await expect(appStartupManager.triggerSync()).resolves.toBe(true);
   });
 
+  it('reads the settings before contacts and chats', async () => {
+    const spies: Record<string, any> = stubAllModuleSyncs('succeeded');
+    let isRead = false;
+    mocks.syncUserSettings.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      isRead = true;
+      return { status: 'succeeded', uploaded: 0, downloaded: 0, conflicts: 0 };
+    });
+    const early: string[] = [];
+    const others = ALL_MODULES.filter(key => key !== 'settings');
+    for (const module of others) {
+      spies[module].mockImplementation(async () => {
+        if (!isRead) early.push(module);
+        return { status: 'succeeded' };
+      });
+    }
+    await appStartupManager.triggerSyncWithResult();
+    expect(early).toEqual([]);
+    for (const module of others) expect(spies[module]).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits at most fifteen seconds for the settings before contacts and chats', async () => {
+    const spies = stubAllModuleSyncs('succeeded');
+    let answer: (result: any) => void = () => {};
+    mocks.syncUserSettings.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const run = appStartupManager.triggerSyncWithResult();
+      await vi.advanceTimersByTimeAsync(14_900);
+      expect(spies.contacts).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(spies.contacts).toHaveBeenCalledTimes(1);
+      expect(spies.messages).toHaveBeenCalledTimes(1);
+      answer({ status: 'succeeded', uploaded: 0, downloaded: 0, conflicts: 0 });
+      await expect(run).resolves.toMatchObject({ outcome: 'succeeded' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still runs remaining modules when contacts fails', async () => {
     const spies = stubAllModuleSyncs('succeeded');
     spies.contacts.mockResolvedValue({ status: 'failed' });

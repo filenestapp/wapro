@@ -1,9 +1,12 @@
 import { COMPANION_DRAFTS_KEY } from '../companionDrafts';
 import type { DbSetting } from '../../types/whatsapp';
-import { dbUtils } from '../../utils/database';
+import { dbUtils, getCurrentDatabase } from '../../utils/database';
+import { isGroupSyncKey, noteChoicesFailed, noteChoicesRead } from '../../utils/groupSync';
 import { debugLogger } from '../../utils/debug';
+import { authService } from '../authService';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { isCloudSyncEnabled } from '../syncTimeManager';
 import { watchDeletions } from './deletedHere';
 import { STATE_PREFIX } from '../tagLinks/keys';
 import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY } from '../account';
@@ -152,20 +155,91 @@ export function planSettingsSync(
   return { toUpload, toDownload, conflicts };
 }
 
+const ACCOUNT_CHANGED = 'The account has changed during the sync of its settings';
+
+type Database = ReturnType<typeof getCurrentDatabase>;
+
+/** Whether a setting is still as it was when the sync read it. The user may have changed it since. */
+const isUnchanged = async (database: Database, key: string, before?: DbSetting): Promise<boolean> =>
+  valuesEqual((await database.settings.get(key))?.value, before?.value);
+
+/**
+ * Saves the switches of the groups that are newer in the cloud, but none that the user has changed since `before` was
+ * read. `askedAt` is when the cloud was asked.
+ */
+async function saveGroupChoices(database: Database, remote: DbSetting[], before: DbSetting[], askedAt: number): Promise<void> {
+  const ofGroups = (settings: DbSetting[]) => settings.filter(({ key }) => isGroupSyncKey(key));
+  const known = new Map(before.map(setting => [setting.key, setting]));
+  const { toDownload } = planSettingsSync(ofGroups(remote), ofGroups(before));
+  await database.transaction('rw', database.settings, async () => {
+    for (const { key, value, updatedAt } of toDownload) {
+      if (await isUnchanged(database, key, known.get(key))) await database.settings.put({ key, value, updatedAt });
+    }
+  });
+  noteChoicesRead(database, askedAt);
+}
+
+/** Uploads the switch of a group. If the user changes it meanwhile, the cloud gets the last choice, whatever arrived first. */
+async function uploadGroupChoice(database: Database, setting: DbSetting): Promise<boolean> {
+  if (!(await isUnchanged(database, setting.key, setting))) return false; // that change is uploaded by itself
+  for (let sent = setting; ;) {
+    const { key, value, updatedAt } = await remoteDataProvider.settings.set(sent.key, sent.value, false);
+    if (getCurrentDatabase() !== database) throw new Error(ACCOUNT_CHANGED);
+    const changed = await database.transaction('rw', database.settings, async () => {
+      if (await isUnchanged(database, key, sent)) {
+        await database.settings.put({ key, value, updatedAt });
+        return undefined;
+      }
+      const present = await database.settings.get(key);
+      if (!present) return undefined;
+      // Newer than what the cloud has just got. If it cannot be uploaded now, the next sync does it.
+      const newer = { ...present, updatedAt: new Date(Math.max(Date.now(), (getTimestamp({ updatedAt }) ?? 0) + 1)) };
+      await database.settings.put(newer);
+      return newer;
+    });
+    if (!changed) return true;
+    sent = changed;
+  }
+}
+
+/**
+ * For groupSync.ts: reads only the switches of the groups, and uploads nothing. Returns false if the cloud may not be
+ * used. An answer that nobody waits for any more is not saved.
+ */
+export async function readGroupChoices(isWanted: () => boolean): Promise<boolean> {
+  if (!authService.isAuthenticated() || !(await isCloudSyncEnabled())) return false;
+  const database = getCurrentDatabase();
+  const askedAt = Date.now();
+  const before = await dbUtils.getSettings();
+  const remote = await remoteDataProvider.settings.list(false);
+  if (isWanted() && getCurrentDatabase() === database) await saveGroupChoices(database, remote, before, askedAt);
+  return true;
+}
+
 /**
  * Synchronize settings in both directions using the server's updatedAt value
  * as the durable timestamp after each successful upload/download.
  */
 export async function syncUserSettings(): Promise<SettingsSyncResult> {
+  const database = getCurrentDatabase();
+  const askedAt = Date.now();
   const deletedHere = watchDeletions('setting');
-  const [remoteSettings, localSettings] = await Promise.all([
-    remoteDataProvider.settings.list(false),
-    dbUtils.getSettings(),
-  ]);
+  const localSettings = await dbUtils.getSettings(); // before the cloud is asked, to see what the user changes meanwhile
+  const remoteSettings = await remoteDataProvider.settings.list(false).catch(error => {
+    if (getCurrentDatabase() === database) noteChoicesFailed();
+    throw error;
+  });
+  if (getCurrentDatabase() !== database) throw new Error(ACCOUNT_CHANGED);
   const plan = planSettingsSync(remoteSettings, localSettings);
+  // First, so that a setting that the server refuses does not hold up the groups.
+  await saveGroupChoices(database, remoteSettings, localSettings, askedAt);
 
   let uploaded = 0;
   for (const localSetting of plan.toUpload) {
+    if (isGroupSyncKey(localSetting.key)) {
+      if (await uploadGroupChoice(database, localSetting)) uploaded += 1;
+      continue;
+    }
     const syncedSetting = await remoteDataProvider.settings.set(localSetting.key, localSetting.value, false);
     await dbUtils.bulkUpsertSettings([{
       key: syncedSetting.key,
@@ -180,8 +254,10 @@ export async function syncUserSettings(): Promise<SettingsSyncResult> {
   for (const setting of plan.toDownload) {
     if (known.has(setting.key) || !(await deletedHere(setting.key))) toDownload.push(setting);
   }
-  if (toDownload.length > 0) {
-    await dbUtils.bulkUpsertSettings(toDownload.map(setting => ({
+  // The groups are saved already.
+  const others = toDownload.filter(({ key }) => !isGroupSyncKey(key));
+  if (others.length > 0) {
+    await dbUtils.bulkUpsertSettings(others.map(setting => ({
       key: setting.key,
       value: setting.value,
       updatedAt: setting.updatedAt,

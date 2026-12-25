@@ -9,7 +9,8 @@ import { contactService } from '../../src/services/contactService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { refreshBlockedContacts } from '../../src/services/sync/blockedContacts';
-import { closeAllDatabases, db, dbUtils, switchUserDatabase } from '../../src/utils/database';
+import { closeAllDatabases, db, dbUtils, getCurrentDatabase, switchUserDatabase } from '../../src/utils/database';
+import { groupSyncKey, noteChoicesFailed, noteChoicesRead } from '../../src/utils/groupSync';
 
 const id = 'a@c.us';
 const receive = (timestamp: number, blocked: boolean | null = false) => whatsappService.handleMessage(new MessageEvent('message', {
@@ -80,6 +81,39 @@ it('a message of a blocked contact is not uploaded, nor its text with the contac
   await receive(22); // the user has unblocked the contact
   expect(upload).toHaveBeenCalledOnce();
   expect((await contactInfo()).isContactBlocked).toBe(false);
+});
+
+it('the cloud gets the text of a group with the contact only while the group is switched on', async () => {
+  const group = '1@g.us';
+  const contact = {
+    id: group, contactInfo: { id: group, name: 'Team', isGroup: true, preview: { id: 'm20', t: 20, body: 'text 20', type: 'chat' } },
+    customData: { lastMessage: { id: 'm20', body: 'text 20', type: 'chat' }, lastMessageTimestamp: 20 },
+  } as any;
+  await db.contacts.clear();
+  await db.contacts.add(contact);
+  const request = vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+  const send = async () => {
+    request.mockClear();
+    await remoteDataProvider.contacts.create(contact);
+    await remoteDataProvider.contacts.update(group, { ...contact.customData }, contact.contactInfo);
+    await remoteDataProvider.contacts.syncWhatsAppContacts([contact.contactInfo]);
+    await (contactSyncManager as any).push([contact]);
+    return request.mock.calls.map(([, options]) => JSON.stringify(options?.body ?? '')).filter(body => body.includes('"m20"'));
+  };
+  const withoutText = await send();
+  expect(withoutText).toHaveLength(4);
+  expect(withoutText.join()).not.toContain('text 20');
+  expect((await db.contacts.get(group))!.contactInfo.preview.body).toBe('text 20'); // it stays here
+
+  await dbUtils.setSetting(groupSyncKey(group), { on: true, since: 20 });
+  noteChoicesFailed();
+  expect((await send()).join()).not.toContain('text 20'); // the choices of other devices could not be read
+  noteChoicesRead(getCurrentDatabase());
+  for (const body of await send()) expect(body).toContain('text 20');
+  await dbUtils.setSetting(groupSyncKey(group), { on: true, since: 21 }); // the message is from before
+  expect((await send()).join()).not.toContain('text 20');
+  await dbUtils.setSetting(groupSyncKey(group), { on: false });
+  expect((await send()).join()).not.toContain('text 20');
 });
 
 it('a message that the server does not have is not noted as uploaded', async () => {

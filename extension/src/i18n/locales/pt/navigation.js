@@ -19,6 +19,7 @@ export default {
   navWorkspace: "Espaço de trabalho",
   navSettings: "Configurações",
   tabPeople: "Pessoas",
+  tabGroups: "Grupos",
   tabCalls: "Chamadas",
   tabNewBulk: "Novo envio",
   tabBulkHistory: "Histórico de envios",

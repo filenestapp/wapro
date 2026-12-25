@@ -38,7 +38,7 @@ describe('navigation lock explanations', () => {
       for (const { id } of group.pages) {
         const reason = accessReason(id, free, true, state, true);
         if (['plugins', 'credentials'].includes(id)) expect(reason).toBe('business');
-        else if (['dashboard', 'contacts', 'settings', 'message-templates'].includes(id)) expect(reason).toBe('permissions');
+        else if (['dashboard', 'contacts', 'groups', 'settings', 'message-templates'].includes(id)) expect(reason).toBe('permissions');
         else if (['workflow', 'message-forwarding'].includes(id)) expect(reason).toBe('compare');
         else expect(reason).toBe('pro');
       }

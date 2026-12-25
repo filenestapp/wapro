@@ -5,7 +5,7 @@ const ALL_PAGES = [
   'dashboard', 'contacts', 'bulk-message', 'stats-history', 'message-stats',
   'message-templates', 'message-forwarding', 'settings', 'knowledge-base',
   'todolist', 'workflow', 'credentials', 'ai-analysis', 'media-library',
-  'call-logs', 'plugins', 'auto-reply',
+  'call-logs', 'plugins', 'auto-reply', 'groups',
 ]
 
 describe('panel navigation groups', () => {

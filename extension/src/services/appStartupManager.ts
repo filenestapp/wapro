@@ -37,6 +37,7 @@ import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugi
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
 import { askForSeat, bindResult, openSignIn, seatQuestion, type SeatQuestion } from './auth/seatRefusal';
+import { CHOICES_WAIT_MS, forgetChoices, noteChoicesFailed } from '../utils/groupSync';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 import type { WAContact } from '../types/whatsapp';
@@ -1009,14 +1010,26 @@ class AppStartupManager {
 
     try {
       debugLogger.log('AppStartupManager: Starting bidirectional sync...');
-      const contactsOutcome = await this.syncContacts();
-      // The session changed during the contact sync: the other modules are not started for it.
-      if (generation !== undefined && !this.isCurrentSession(generation)) {
+      // The settings go first: they say which groups may be uploaded, with their last message or their chat.
+      // Contacts and personal chats do not wait long for that.
+      forgetChoices();
+      let settingsOutcome: SyncModuleOutcome | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settings = this.syncUserSettings().then(outcome => (settingsOutcome = outcome));
+      await Promise.race([settings, new Promise(resolve => { timer = setTimeout(resolve, CHOICES_WAIT_MS); })]);
+      clearTimeout(timer);
+      if (!settingsOutcome) noteChoicesFailed();
+      // The session changed meanwhile: the other modules are not started for it.
+      const stopped = (...outcomes: SyncModuleOutcome[]) => {
+        if (generation === undefined || this.isCurrentSession(generation)) return null;
         this.updateState({ syncStatus: 'idle' });
-        const result = this.buildSyncResult(false, [contactsOutcome], true);
-        this.lastSyncResult = result;
-        return result;
-      }
+        return (this.lastSyncResult = this.buildSyncResult(false, outcomes, true));
+      };
+      const stoppedEarly = stopped(...(settingsOutcome ? [settingsOutcome] : []));
+      if (stoppedEarly) return stoppedEarly;
+      const contactsOutcome = await this.syncContacts();
+      const stoppedLater = stopped(contactsOutcome, ...(settingsOutcome ? [settingsOutcome] : []));
+      if (stoppedLater) return stoppedLater;
       // Run all sync operations in parallel.
       const parallelModules: Array<{ module: SyncModuleKey; run: () => Promise<SyncModuleOutcome> }> = [
         { module: 'messages', run: () => this.syncMessages() },
@@ -1032,7 +1045,6 @@ class AppStartupManager {
         { module: 'chatList', run: () => this.syncChatList() },
         { module: 'callLogs', run: () => this.syncCallLogs() },
         { module: 'plugins', run: () => this.syncPlugins() },
-        { module: 'settings', run: () => this.syncUserSettings() },
       ];
 
       const settled = await Promise.allSettled(parallelModules.map((entry) => entry.run()));
@@ -1043,6 +1055,7 @@ class AppStartupManager {
             ? entry.value
             : { module: parallelModules[index].module, status: 'failed' }
         ),
+        await settings,
       ];
 
       if (generation !== undefined && !this.isCurrentSession(generation)) {

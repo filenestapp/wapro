@@ -10,6 +10,7 @@ import chatButton from './chatButton.js';
 import common from './common.js';
 import contacts from './contacts.js';
 import contactsPage from './contactsPage.js';
+import groupsPage from './groupsPage.js';
 import bulkSend from './bulkSend.js';
 import libraryPage from './libraryPage.js';
 import automationPage from './automationPage.js';
@@ -66,6 +67,7 @@ export default {
   ...common,
   ...contacts,
   ...contactsPage,
+  ...groupsPage,
   ...bulkSend,
   ...libraryPage,
   ...automationPage,

@@ -2,9 +2,12 @@
 import { MD5 } from "crypto-js";
 import { debugLogger } from '../utils/debug';
 import { PostMessage, uploadMetadata } from "../../src/types/whatsapp";
+import { groupsOfMessage } from "../../src/utils/groupIds";
 import { Singleton } from "../utils/Singleton";
 import { makeMessageRequestId } from "../utils/utils";
 import { MainUI } from "./ui/MainUI";
+
+const PANEL_ANSWER_WAIT_MS = 3_000;
 
 export interface ApiProxyConfig {
   timeout?: number;
@@ -342,6 +345,26 @@ export class ApiProxyService extends Singleton<ApiProxyService> {
    */
   updateConfig(newConfig: Partial<ApiProxyConfig>): void {
     this.config = { ...this.config, ...newConfig };
+  }
+
+  /**
+   * Whether the file of a message may be uploaded as far as groups are concerned. Asked before the file is fetched. The
+   * panel checks it again when the file arrives there. Without an answer the file stays here.
+   */
+  async mayUploadFile(message: { chatId?: string; messageId?: string; timestamp?: number }): Promise<boolean> {
+    if (groupsOfMessage(message.chatId, message.messageId).length === 0) return true;
+    let timer: number | undefined;
+    try {
+      const answer = await Promise.race([
+        this.sendToIframe({ type: 'MAY_UPLOAD_FILE_REQUEST', payload: message }),
+        new Promise<null>(resolve => { timer = window.setTimeout(resolve, PANEL_ANSWER_WAIT_MS, null); }),
+      ]);
+      return answer?.payload?.allowed === true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async updateToR2(metadata: uploadMetadata, mediaData: any): Promise<string> {

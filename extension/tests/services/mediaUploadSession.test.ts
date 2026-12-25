@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../../src/services/apiClient';
 import { mediaService, mediaSession } from '../../src/services/mediaService';
 import { whatsappService } from '../../src/services/whatsapp';
+import { closeAllDatabases, dbUtils, getCurrentDatabase, switchUserDatabase } from '../../src/utils/database';
+import { groupSyncKey, noteChoicesRead } from '../../src/utils/groupSync';
 
 const state = vi.hoisted(() => ({ generation: 1, syncOn: true }));
 vi.mock('../../src/services/authService', () => ({
@@ -91,5 +93,26 @@ describe('a file that WhatsApp Web uploads for the background media sync', () =>
     state.syncOn = true;
     expect(request).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith('API_RESPONSE', expect.objectContaining({ code: 403, message: 'Cloud Sync is turned off' }), 'r');
+  });
+
+  it.each([
+    ['is not uploaded for a group that is not switched on', { chatId: '1@g.us', timestamp: 900 }, null, false],
+    ['is not uploaded for such a group that only the message names', { chatId: '5@c.us', messageId: 'false_1@g.us_3EB0_5@c.us', timestamp: 900 }, null, false],
+    ['is uploaded for a group that was switched on before the message', { chatId: '1@g.us', timestamp: 900 }, { on: true, since: 900 }, true],
+    ['is not uploaded for a group that was switched on after the message', { chatId: '1@g.us', timestamp: 899 }, { on: true, since: 900 }, false],
+    ['is not uploaded for a group if the time of the message is not known', { chatId: '1@g.us' }, { on: true, since: 900 }, false],
+  ])('%s', async (_name, metadata, saved, isUploaded) => {
+    switchUserDatabase('media-upload-groups');
+    await dbUtils.setSetting(groupSyncKey('1@g.us'), saved);
+    noteChoicesRead(getCurrentDatabase());
+    vi.spyOn(mediaService, 'findByChecksum').mockResolvedValue(null);
+    const request = vi.spyOn(apiClient, 'request').mockRejectedValue(new Error('offline'));
+    vi.spyOn(whatsappService, 'sendToContent').mockImplementation(() => {});
+    const body = new FormData();
+    body.append('file', new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }));
+    body.append('metadata', JSON.stringify(metadata));
+    await (whatsappService as any).handleApiRequest({ requestId: 'r', payload: { endpoint: '/upload', method: 'POST', body } });
+    await closeAllDatabases();
+    expect(request).toHaveBeenCalledTimes(isUploaded ? 1 : 0);
   });
 });

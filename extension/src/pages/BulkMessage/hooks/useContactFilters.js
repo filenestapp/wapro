@@ -21,7 +21,7 @@ function priority(a, b) {
   return birthdayRank(a) - birthdayRank(b) || (b.customData?.lastMessageTimestamp ?? 0) - (a.customData?.lastMessageTimestamp ?? 0);
 }
 
-export function useContactFilters(contacts, groups, activeTab, selected, contactMap) {
+export function useContactFilters(contacts, groups, activeTab, selected, contactMap, closedGroups) {
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState([]);
   const [birthday, setBirthday] = useState('');
@@ -64,7 +64,7 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
     ? Array.from(selected, id => contactMap.get(id) || { id })
     : results, [reviewing, selected, contactMap, results]);
   const refused = useMemo(() => refusedContacts([...contacts, ...groups]), [contacts, groups]);
-  const eligible = useMemo(() => results.filter(contact => !refused.has(contact.id)), [results, refused]);
+  const eligible = useMemo(() => results.filter(contact => !refused.has(contact.id) && !closedGroups?.has(contact.id)), [results, refused, closedGroups]);
   // A filter can change after selection. Only summarize tags that describe
   // the recipients and never imply that an unrelated selection is filtered.
   const recipientTags = useMemo(() => {
@@ -94,7 +94,7 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
     search, setSearch, tags, setTags, birthday, setBirthday,
     filterCount, reviewing, setSelectedOnly, hiddenCount, tabContacts, filteredContacts, recipientTags,
     othersCount: others.length, showOthers, setShowOthers,
-    peopleCount, groupCount: groups.length, eligible, refused,
+    peopleCount, groupCount: groups.length, eligible, refused, closedGroups,
     currentPage, totalPages, setPage, offset,
     rows: filteredContacts.slice(offset, offset + PAGE_SIZE),
   };

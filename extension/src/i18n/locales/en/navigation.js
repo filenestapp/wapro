@@ -29,6 +29,7 @@ export default {
   navWorkspace: "Workspace",
   navSettings: "Settings",
   tabPeople: "People",
+  tabGroups: "Groups",
   tabCalls: "Calls",
   tabNewBulk: "New send",
   tabBulkHistory: "Send history",

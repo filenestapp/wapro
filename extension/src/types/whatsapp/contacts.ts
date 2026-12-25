@@ -104,5 +104,17 @@ export interface WAContact {
   online?: boolean;
   preview?:any;
   hasChat?:boolean;
+  linkedId?: string; // Members of a group only: the other ID that WhatsApp itself links with this person
   duplicateIds?: string[]; // Store duplicate contact IDs (e.g., @lid numbers with same phone)
+}
+
+/** What WhatsApp knows about a group and the user in it. Missing: WhatsApp has not loaded it yet. */
+export interface GroupInfo {
+  id: string;
+  /** The home of a community, which is not a chat. */
+  isCommunity?: boolean;
+  memberCount?: number;
+  onlyAdminsSend?: boolean;
+  isMember?: boolean;
+  role?: 'owner' | 'admin' | 'member';
 }
