@@ -106,6 +106,68 @@ describe('a contact that was deleted in the portal and writes again', () => {
   });
 });
 
+describe('a contact that the cloud has as deleted and WhatsApp still reports', () => {
+  const automatic = () => contactService.update(id, { lastProfilePictureUpdate: 1, profilePicThumb: '' } as any, contactInfo);
+  const changes = () => cloud.requests.filter(({ method, path }) => method === 'PATCH' && path.endsWith(encodeURIComponent(id))).length;
+  beforeEach(async () => {
+    await contactSyncManager.performSync();
+    cloud.remove(id);
+  });
+
+  it.each([
+    ['a sync', () => contactSyncManager.performSync()],
+    ['a sync of this contact', () => contactSyncManager.syncContact(id)],
+    ['the upload of the contacts', async () => { await hybridDataProvider.contacts.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]); await vi.waitFor(() => expect(cloud.requests.at(-1)!.path).toBe('/user/sync/contacts')); await new Promise(done => setTimeout(done)); }],
+    ['a refused change', automatic],
+    ['a refused message', () => contactService.create({ id: id, contactInfo, customData: DefaultCustomData() }).catch(() => undefined)],
+  ])('gets no more automatic changes after %s', async (name, learn) => {
+    if (name === 'a refused message') await dbUtils.deleteContact(id);
+    await learn();
+    if (!(await contactService.get(id))) await dbUtils.syncWhatsAppContacts([contactInfo]);
+    const before = changes();
+    await automatic();
+    await automatic();
+    expect(changes()).toBe(before);
+    expect((await here()).customData.lastProfilePictureUpdate).toBe(1);
+    expect(inCloud().deleted).toBe(true);
+    expect(await syncQueue.getUnsynced()).toEqual({ waiting: 0, refused: [] });
+  });
+
+  it.each([
+    ['an edit', () => contactService.updateCustomData(id, { notes: 'New' })],
+    ['adding it by hand', async () => { await dbUtils.deleteContact(id); await contactService.create({ id, contactInfo: { ...contactInfo, isManual: true }, customData: DefaultCustomData() }); }],
+    ['an edit on another device', async () => { cloud.add(id, old, { version: 20 }); await contactSyncManager.performSync(); }],
+  ])('gets them again after %s', async (_name, bringBack) => {
+    await contactSyncManager.performSync();
+    await dbUtils.syncWhatsAppContacts([contactInfo]);
+    await bringBack();
+    expect(inCloud().deleted).toBe(false);
+    const before = changes();
+    await automatic();
+    expect(changes()).toBe(before + 1);
+  });
+
+  it('is not noted for an account that signs in before the answer', async () => {
+    vi.mocked(apiClient.request).mockImplementation((async (path: string, options: any) => {
+      if (options?.method === 'PATCH') workspace = 11;
+      return cloud.request(path, options);
+    }) as any);
+    await automatic();
+    const before = changes();
+    await automatic();
+    expect(changes()).toBe(before + 1);
+  });
+
+  it('is asked for again in another account', async () => {
+    await contactSyncManager.performSync();
+    await dbUtils.syncWhatsAppContacts([contactInfo]);
+    workspace = 11;
+    const before = changes();
+    await automatic();
+    expect(changes()).toBe(before + 1);
+  });
+});
+
 describe('a contact that was deleted in the portal, on a device that does not know it yet', () => {
   beforeEach(async () => {
     await contactSyncManager.performSync();

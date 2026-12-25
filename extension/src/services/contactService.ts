@@ -6,6 +6,7 @@ import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { isCloudSyncEnabled } from './syncTimeManager';
+import { removeDuplicates, withKnownIds } from './contactDuplicates';
 
 // Profile picture update queue
 const PROFILE_PICTURE_UPDATE_QUEUE = new Map<string, Promise<void>>();
@@ -223,14 +224,17 @@ export const contactService = {
   },
 
   async syncWhatsAppContacts(
-    contacts: WAContact[],
+    reported: WAContact[],
     options?: ContactSyncOptions
   ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
-    if (!contacts?.length) {
+    if (!reported?.length) {
       return { syncedCount: 0, addedCount: 0, updatedCount: 0 };
     }
 
     const contactsProvider = getDataProvider().contacts;
+    const contacts = reported.some(({ duplicateIds }) => duplicateIds?.length)
+      ? withKnownIds(reported, await contactsProvider.list())
+      : reported;
     const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
 
     let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };
@@ -241,6 +245,10 @@ export const contactService = {
         skipProfilePicture: true // Skip profile picture fetching during main sync
       });
     }
+
+    removeDuplicates(contacts).catch(error => {
+      debugLogger.warn('Failed to remove duplicate contacts:', error);
+    });
 
     // After main sync, queue profile picture updates asynchronously for ALL contacts
     // The 1-day rule inside queueUpdate will reduce unnecessary API calls
@@ -301,13 +309,6 @@ async function getContactsNeedingSync(
         contactsNeedingSync.push(contact);
       }
 
-      if(contact.duplicateIds && contact.duplicateIds.length > 0) {
-        debugLogger.log('Contact has duplicates:', contact.id, contact.duplicateIds);
-        for (const did of contact.duplicateIds) {
-          contactService.delete(did);
-        }
-      }
-
     }
     debugLogger.log('Contact need sync length:', contactsNeedingSync.length);
     return contactsNeedingSync;
@@ -328,12 +329,12 @@ function diffContactInfo(keys: (keyof WAContact)[], existingContact: WAContact, 
       continue;
     }
     if (key === 'isContactBlocked' && newContact.isContactBlocked === undefined) continue; // WhatsApp does not say yet
-    if (key === "labels") {
-      if (compareStringArrays(existingContact.labels || [], newContact.labels || [])) {
-        // Labels are the same, skip comparison
+    if (key === "labels" || key === "duplicateIds") {
+      if (compareStringArrays(existingContact[key] || [], newContact[key] || [])) {
+        // They are the same, skip comparison
         continue;
       }
-      // If labels are different, we still want to sync the contact
+      // If they are different, we still want to sync the contact
       return true;
     }
     const value1 = existingContact[key as keyof WAContact];

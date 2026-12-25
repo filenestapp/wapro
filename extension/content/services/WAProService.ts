@@ -441,8 +441,8 @@ export class WAProService extends Singleton<WAProService> {
         phoneMap.get(item.formattedPhone)!.push(item);
       }
 
-      // Select preferred contact for each phone number
-      // Priority: has active chat > @c.us > first in list
+      // Select preferred contact for each phone number, on all devices the same one
+      // Priority: has active chat > @c.us > smallest ID
       const dedupedRawContacts: Array<{ contact: any; formattedPhone: string; duplicateIds?: string[] }> = [];
 
       for (const contactList of phoneMap.values()) {
@@ -450,12 +450,9 @@ export class WAProService extends Singleton<WAProService> {
           // No duplicates, add as-is
           dedupedRawContacts.push({ ...contactList[0], duplicateIds: undefined });
         } else {
-          // Find the preferred contact: first one that has an active chat
-          let preferred = contactList.find(item => chatMap.has(item.contact.id._serialized));
-          if (!preferred) {
-            // Fallback: prefer @c.us over others
-            preferred = contactList.find(item => item.contact.id.server === 'c.us') || contactList[0];
-          }
+          const rank = ({ contact }: { contact: any }) => (contact.id.server === 'c.us' ? '0' : '1') + contact.id._serialized;
+          contactList.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
+          const preferred = contactList.find(item => chatMap.has(item.contact.id._serialized)) ?? contactList[0];
           const duplicates = contactList.filter(item => item.contact.id._serialized !== preferred.contact.id._serialized);
 
           // Store duplicate IDs

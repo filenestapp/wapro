@@ -572,7 +572,7 @@ func (s *cloudContactService) UpdateContactByUser(ctx context.Context, user *mod
 	restored := false
 	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
 		var err error
-		c, err = tx.Find(externalID)
+		c, err = tx.FindExact(externalID)
 		if err == nil {
 			if input.CustomData, err = withTagChange(c, input); err != nil {
 				return err
@@ -611,7 +611,7 @@ func (s *cloudContactService) UpdateContactByUser(ctx context.Context, user *mod
 
 func (s *cloudContactService) DeleteContactByUser(ctx context.Context, user *models.User, externalID string) error {
 	return s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
-		c, err := tx.Find(externalID)
+		c, err := tx.FindExact(externalID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrCloudContactNotFound
 		}
@@ -647,7 +647,8 @@ func (s *cloudContactService) PushByUser(ctx context.Context, user *models.User,
 			if strings.TrimSpace(input.ID) == "" {
 				continue
 			}
-			c, err := tx.Find(input.ID)
+			// A device sends each contact with its own content, also two of one person.
+			c, err := tx.FindExact(input.ID)
 			conflict := false
 			switch {
 			case errors.Is(err, gorm.ErrRecordNotFound):

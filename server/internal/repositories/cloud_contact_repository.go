@@ -36,6 +36,8 @@ type CloudContactRepository interface {
 // Find includes exact tombstones so a retry never inserts over a deletion.
 type ContactWriter interface {
 	Find(externalID string) (*models.CloudContact, error)
+	// FindExact ignores aliases. Another contact with the ID as an alias has its own content.
+	FindExact(externalID string) (*models.CloudContact, error)
 	Create(contact *models.CloudContact) error
 	Update(contact *models.CloudContact) error
 }
@@ -87,6 +89,10 @@ func (w *contactWriter) Find(externalID string) (*models.CloudContact, error) {
 	return w.repo.FindOwned(w.ctx, w.tenantID, w.userID, externalID)
 }
 
+func (w *contactWriter) FindExact(externalID string) (*models.CloudContact, error) {
+	return w.repo.findExact(w.ctx, w.tenantID, w.userID, externalID)
+}
+
 func (w *contactWriter) Create(contact *models.CloudContact) error {
 	if contact.ID != 0 || contact.TenantID != w.tenantID || contact.UserID != w.userID || strings.TrimSpace(contact.ContactExternalID) == "" {
 		return gorm.ErrInvalidData
@@ -119,7 +125,7 @@ func (w *contactWriter) Update(contact *models.CloudContact) error {
 	}
 	if result.RowsAffected == 0 {
 		// MySQL also reports this for a contact that already has these values, also in the time of the change.
-		saved, err := w.Find(contact.ContactExternalID)
+		saved, err := w.FindExact(contact.ContactExternalID)
 		if err != nil {
 			return err
 		}
@@ -159,22 +165,26 @@ func (r *cloudContactRepository) ListByUserID(ctx context.Context, tenantID, use
 	return contacts, nil
 }
 
-func (r *cloudContactRepository) FindOwned(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudContact, error) {
+func (r *cloudContactRepository) findExact(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudContact, error) {
 	var contact models.CloudContact
-	key := strings.TrimSpace(externalID)
-	db := r.db.WithContext(ctx)
-	err := db.Where("tenant_id = ? AND user_id = ? AND contact_external_id = ?", tenantID, userID, key).
-		Take(&contact).Error
-	if err == nil {
-		return &contact, nil
-	}
-	if err != gorm.ErrRecordNotFound {
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND user_id = ? AND contact_external_id = ?", tenantID, userID, strings.TrimSpace(externalID)).
+		Take(&contact).Error; err != nil {
 		return nil, err
+	}
+	return &contact, nil
+}
+
+func (r *cloudContactRepository) FindOwned(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudContact, error) {
+	exact, err := r.findExact(ctx, tenantID, userID, externalID)
+	if err != gorm.ErrRecordNotFound {
+		return exact, err
 	}
 
 	// An alias is usable only if both the mapping and its target have the same owner.
-	err = db.Joins("JOIN cloud_contact_mappings m ON m.contact_id = cloud_contacts.id AND m.tenant_id = cloud_contacts.tenant_id AND m.user_id = cloud_contacts.user_id").
-		Where("m.tenant_id = ? AND m.user_id = ? AND m.lookup_value = ? AND cloud_contacts.is_deleted = ?", tenantID, userID, key, false).
+	var contact models.CloudContact
+	err = r.db.WithContext(ctx).Joins("JOIN cloud_contact_mappings m ON m.contact_id = cloud_contacts.id AND m.tenant_id = cloud_contacts.tenant_id AND m.user_id = cloud_contacts.user_id").
+		Where("m.tenant_id = ? AND m.user_id = ? AND m.lookup_value = ? AND cloud_contacts.is_deleted = ?", tenantID, userID, strings.TrimSpace(externalID), false).
 		Take(&contact).Error
 	if err != nil {
 		return nil, err
