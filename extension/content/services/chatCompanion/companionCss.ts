@@ -225,5 +225,102 @@ html[data-wa-pro-companion="over"] .wa-pro-companion { box-shadow: var(--wapro-s
   font-weight: 600;
 }
 .wa-pro-companion-primary:hover { background: var(--wapro-grape-hover); }
+.wa-pro-companion-secondary {
+  min-height: 36px;
+  margin-top: 12px;
+  padding: 6px 14px;
+  border: 1px solid var(--wapro-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wapro-grape-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.wa-pro-companion-secondary:hover { background: var(--wapro-tint); }
+
+.wa-pro-companion-section { margin-top: 22px; }
+.wa-pro-companion-section h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 24px; }
+.wa-pro-companion-section-head { display: flex; justify-content: space-between; gap: 8px; }
+.wa-pro-companion-section .wa-pro-companion-link { margin: 0 0 8px; padding: 0; line-height: 24px; }
+.wa-pro-companion-follow-up {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--wapro-border);
+  background: var(--wapro-surface);
+}
+.wa-pro-companion-follow-up + .wa-pro-companion-follow-up { border-top: none; }
+.wa-pro-companion-follow-up:first-child { border-radius: 14px 14px 0 0; }
+.wa-pro-companion-follow-up:last-child { border-radius: 0 0 14px 14px; }
+.wa-pro-companion-follow-up:only-child { border-radius: 14px; }
+.wa-pro-companion-follow-up input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--wapro-grape); cursor: pointer; }
+.wa-pro-companion-follow-up-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.wa-pro-companion-follow-up-text > span:first-child { font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
+.wa-pro-companion-time {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--wapro-mute);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+button.wa-pro-companion-time:hover { color: var(--wapro-grape-text); text-decoration: underline; }
+.wa-pro-companion-time.is-late { color: var(--wapro-danger); font-weight: 600; }
+.wa-pro-companion-undo { color: var(--wapro-mute); font-size: 13px; overflow-wrap: anywhere; }
+.wa-pro-companion-undo:not(:empty) { margin-top: 8px; }
+.wa-pro-companion-undo button {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--wapro-grape-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.wa-pro-companion-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 14px;
+  border: 1px solid var(--wapro-line);
+  border-radius: 14px;
+  background: var(--wapro-surface);
+}
+.wa-pro-companion-form :is(input, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--wapro-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wapro-text);
+  color-scheme: light;
+  font: 400 14px/1.4 var(--wapro-font);
+}
+.wa-pro-companion-form textarea { min-height: 38px; max-height: 120px; padding: 8px 10px; resize: none; }
+html[data-wa-pro-theme="dark"] :is(.wa-pro-companion-form, .wa-pro-companion-follow-up) input { color-scheme: dark; }
+.wa-pro-companion-form input[aria-invalid="true"] { border-color: var(--wapro-danger); }
+.wa-pro-companion-form textarea::placeholder { color: var(--wapro-mute); opacity: 1; }
+.wa-pro-companion-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.wa-pro-companion-choice {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--wapro-border);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--wapro-text);
+  font-size: 13px;
+}
+.wa-pro-companion-choice:hover { background: var(--wapro-hover); }
+.wa-pro-companion-choice[aria-pressed="true"] { border-color: var(--wapro-line); background: var(--wapro-tint-strong); color: var(--wapro-grape-text); font-weight: 600; }
+.wa-pro-companion-error { margin: 0; color: var(--wapro-danger); font-size: 13px; }
+.wa-pro-companion-error:empty { display: none; }
+.wa-pro-companion-actions { display: flex; align-items: center; gap: 14px; }
+.wa-pro-companion-actions .wa-pro-companion-primary, .wa-pro-companion-actions .wa-pro-companion-link { margin: 0; }
+.wa-pro-companion-primary:disabled { opacity: .6; cursor: default; }
 .wa-pro-companion-skeleton { height: 12px; margin-top: 12px; border-radius: 6px; background: var(--wapro-tint-strong); }
 `;

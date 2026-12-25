@@ -1,22 +1,25 @@
 import { liveQuery } from 'dexie';
-import type { CompanionChange, CompanionData, CompanionDraft, CompanionRefusal } from '../types/chatCompanion';
+import type {
+  CompanionChange, CompanionData, CompanionDraft, CompanionFollowUp, CompanionRefusal, FollowUpChange,
+} from '../types/chatCompanion';
 import type { DbContact, WAContact } from '../types/whatsapp';
 import { editContact, editTags } from '../pages/Contacts/utils/editContact';
 import { getContactDisplayName, getContactPhone } from '../utils/contactSelectorUtils';
 import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
-import { ACCESS_EVENT, getCover } from './access';
+import { ACCESS_EVENT, getCover, startTimer } from './access';
 import { discardDraft, discardLeft, keepDraft, leaveAllDrafts, leaveDraft, readDrafts, removeDraft } from './companionDrafts';
 import { contactService } from './contactService';
 import { currentAccount } from './currentAccount';
 import { customTagService } from './customTagService';
-import { DefaultCustomData } from '../utils/functions';
+import { todoService } from './todoService';
+import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 
 interface Host {
   send(type: string, payload: unknown, requestId?: string | number): void;
   getContact(contactId: string): Promise<WAContact | null>;
-  mayOpen(): boolean;
-  mayEdit(): boolean;
+  /** Rights of the account: operations like `contacts:update`, and pages. */
+  may(right: string): boolean;
 }
 
 /** The page acts on the code. */
@@ -34,6 +37,8 @@ function currentSession(): string {
   sessions.set(owner, session);
   return session;
 }
+
+const BADGE_MS = 30_000;
 
 type Contact = DbContact | null | undefined;
 
@@ -61,6 +66,17 @@ const tagsOf = (contact: Contact): string[] => {
 const clean = (tags: unknown): string[] =>
   (Array.isArray(tags) ? tags : []).map(tag => String(tag ?? '').trim()).filter(Boolean);
 
+async function readFollowUps(contactId: string): Promise<CompanionFollowUp[]> {
+  const open = await getCurrentDatabase().todos
+    .filter(todo => !todo.completed && !!todo.id && Array.isArray(todo.contactIds) && todo.contactIds.includes(contactId)).toArray();
+  return open
+    .map(({ id, title, dueDate, autoExecute, executed }) => {
+      const due = dueDate ? new Date(dueDate).getTime() : NaN;
+      return { id: id!, title, ...(Number.isNaN(due) ? {} : { due }), ...(autoExecute && !executed ? { automatic: true } : {}) };
+    })
+    .sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.id.localeCompare(b.id));
+}
+
 /** WhatsApp has a better name than the number, and an internal ID is no phone number. */
 function nameAndPhone(contact: Contact): { name: string; phone: string } {
   if (!contact) return { name: '', phone: '' };
@@ -69,11 +85,24 @@ function nameAndPhone(contact: Contact): { name: string; phone: string } {
   return { name: name === number ? '' : name, phone: server === 'lid' && phone === number ? '' : phone };
 }
 
-/** `tagsOnly`: the collapsed companion shows nothing else. */
-async function readCompanion(contactId: string, tagsOnly: boolean, session: string, mayEdit: boolean): Promise<CompanionData> {
+/** The strip only shows when the next one is due. */
+const onlyNext = (followUps?: CompanionFollowUp[]): CompanionFollowUp[] | undefined =>
+  followUps?.filter(({ due }) => due).slice(0, 1).map(({ id, due }) => ({ id, title: '', due }));
+
+interface Shown {
+  /** The collapsed companion shows only the tags and the next reminder. */
+  tagsOnly: boolean;
+  mayEdit: boolean;
+  withFollowUps: boolean;
+}
+
+async function readCompanion(contactId: string, session: string, { tagsOnly, mayEdit, withFollowUps }: Shown): Promise<CompanionData> {
   const database = getCurrentDatabase();
-  const [contact, known, drafts] = await Promise.all([
-    database.contacts.get(contactId), database.customTags.toArray(), tagsOnly || !mayEdit ? undefined : readDrafts(),
+  const [contact, known, followUps, drafts] = await Promise.all([
+    database.contacts.get(contactId),
+    database.customTags.toArray(),
+    withFollowUps ? readFollowUps(contactId) : undefined,
+    tagsOnly || !mayEdit ? undefined : readDrafts(),
   ]);
   const notes = contact?.customData?.notes || '';
   const left = drafts?.left[contactId];
@@ -88,6 +117,7 @@ async function readCompanion(contactId: string, tagsOnly: boolean, session: stri
       knownTags: known.map(({ name, color }) => ({ name, color })),
       leftNote: left?.trim() === notes.trim() ? undefined : left,
     }),
+    followUps: tagsOnly ? onlyNext(followUps) : followUps,
   };
 }
 
@@ -95,10 +125,10 @@ async function readCompanion(contactId: string, tagsOnly: boolean, session: stri
  * Resolves when the change is stored on this device. The data provider only returns after the cloud has answered,
  * which can take long. It sends or queues the change by itself.
  */
-function storedHere(edit: Promise<unknown>, contactId: string, isStored: (contact: Contact) => boolean): Promise<void> {
+function storedHere<T>(edit: Promise<unknown>, read: () => Promise<T>, isStored: (now: T) => boolean): Promise<void> {
   return new Promise((resolve, reject) => {
-    const subscription = liveQuery(() => storedContact(contactId)).subscribe({
-      next: contact => { if (isStored(contact)) done(resolve); },
+    const subscription = liveQuery(read).subscribe({
+      next: now => { if (isStored(now)) done(resolve); },
       error: () => undefined,
     });
     const done = (settle: () => void) => {
@@ -121,6 +151,8 @@ export class ChatCompanionService {
   private drafting: Promise<unknown> = Promise.resolve();
   /** The session in which the drafts of the last window were looked at. */
   private restored?: string;
+  private badgeTimer?: ReturnType<typeof setInterval>;
+  private badge = '';
 
   constructor(private host: Host) {
     // While the panel is covered nothing is sent. The page asks again when the panel goes on.
@@ -133,17 +165,19 @@ export class ChatCompanionService {
       if (this.request && this.request.session !== currentSession()) this.refuse('OTHER_SESSION', this.request.id);
     });
     window.addEventListener('auth:permissions-updated', () => {
-      if (this.request && !this.host.mayOpen()) this.refuse('NO_ACCESS', this.request.id);
+      if (this.request && !this.host.may('contacts')) this.refuse('NO_ACCESS', this.request.id);
     });
   }
 
   open(contactId: string, requestId?: string | number, tagsOnly = false): void {
     this.close();
     if (!contactId) return;
-    if (!this.host.mayOpen()) {
+    if (!this.host.may('contacts')) {
       this.refuse('NO_ACCESS', requestId);
       return;
     }
+    // A reminder gets due by itself, without a change in the database.
+    this.badgeTimer ??= startTimer('local', () => this.updateBadge(false), BADGE_MS);
     const session = currentSession();
     this.request = { id: requestId, session };
     if (this.restored !== session) {
@@ -154,11 +188,13 @@ export class ChatCompanionService {
     }
     let last = '';
     // Every answer has the ID of this request, so the page can drop the ones about an earlier chat.
-    this.subscription = liveQuery(() => readCompanion(contactId, tagsOnly, session, this.host.mayEdit())).subscribe({
+    this.subscription = liveQuery(() => readCompanion(contactId, session, {
+      tagsOnly, mayEdit: this.host.may('contacts:update'), withFollowUps: this.host.may('todolist'),
+    })).subscribe({
       next: data => {
         const next = JSON.stringify(data);
         if (next === last || getCover()) return;
-        if (!this.host.mayOpen()) {
+        if (!this.host.may('contacts')) {
           this.refuse('NO_ACCESS', requestId);
           return;
         }
@@ -252,34 +288,41 @@ export class ChatCompanionService {
   }
 
   /** Asked again before writing, because a change can wait for the one before or for WhatsApp. */
-  private check(session: string): void {
+  private check(session: string, ...rights: string[]): void {
     if (getCover()) throw new Error('Number not confirmed');
     if (session !== currentSession()) throw new Refusal('OTHER_SESSION');
-    if (!this.host.mayEdit()) throw new Refusal('NO_PERMISSION');
+    if (!rights.every(right => this.host.may(right))) throw new Refusal('NO_PERMISSION');
   }
 
-  private async write({ contactId, addTags, removeTag, notes, ifNotes, session }: CompanionChange & { session: string }): Promise<void> {
+  private async write({ contactId, addTags, removeTag, notes, ifNotes, followUp, session }: CompanionChange & { session: string }): Promise<void> {
     if (!contactId) throw new Error('Missing contact');
-    this.check(session);
+    if (followUp) {
+      const check = () => this.check(session, 'todolist', followUp.isNew ? 'todolist:create' : 'todolist:update');
+      check();
+      await this.saveFollowUp(contactId, followUp, check);
+      void this.updateBadge(true);
+      return;
+    }
+    this.check(session, 'contacts:update');
 
     let contact = await storedContact(contactId);
     if (!contact) {
       const contactInfo = await this.host.getContact(contactId);
       if (!contactInfo) throw new Error('Contact not found');
-      this.check(session);
+      this.check(session, 'contacts:update');
       // The cloud can take long to answer, and the changes of all customers wait for this one.
-      await storedHere(contactService.create({ id: contactId, contactInfo, customData: DefaultCustomData() }), contactId, now => !!now);
+      await storedHere(contactService.create({ id: contactId, contactInfo, customData: DefaultCustomData() }), () => storedContact(contactId), now => !!now);
       contact = await storedContact(contactId);
       if (!contact) throw new Error('Contact not found');
     }
-    const stored = storedWith(() => this.check(session));
-    this.check(session);
+    const stored = storedWith(() => this.check(session, 'contacts:update'));
+    this.check(session, 'contacts:update');
 
     if (typeof notes === 'string') {
       const text = notes.trim();
       const before = (contact.customData?.notes || '').trim();
       if (ifNotes && ![text, ...ifNotes.map(note => note.trim())].includes(before)) throw new Refusal('NOTE_CHANGED');
-      await storedHere(editContact(stored, contact, { notes: text }, undefined), contactId,
+      await storedHere(editContact(stored, contact, { notes: text }, undefined), () => storedContact(contactId),
         now => !!now && (now.customData?.notes || '') === text);
       void this.changeDrafts(session, () => removeDraft(contactId, text));
     }
@@ -288,7 +331,7 @@ export class ChatCompanionService {
     if (added.length === 0 && !removeTag) return;
     await storedHere(
       editTags(stored, contact, (tags: string[]) => [...tags.filter(tag => tag !== removeTag), ...added], undefined),
-      contactId,
+      () => storedContact(contactId),
       now => !!now && added.every(tag => tagsOf(now).includes(tag)) && (!removeTag || !tagsOf(now).includes(removeTag)),
     );
     for (const name of added) void this.keepTag(name, session);
@@ -298,10 +341,60 @@ export class ChatCompanionService {
   private async keepTag(name: string, session: string): Promise<void> {
     try {
       if (await customTagService.getByName(name)) return;
-      this.check(session);
+      this.check(session, 'contacts:update');
       await customTagService.create({ name });
     } catch (error) {
       debugLogger.warn('[ChatCompanion] Failed to add the tag to the list:', error);
+    }
+  }
+
+  private async saveFollowUp(contactId: string, { id, isNew, title, due, completed }: FollowUpChange, check: () => void): Promise<void> {
+    const read = () => getCurrentDatabase().todos.get(id);
+    const before = await read();
+    check();
+
+    if (isNew) {
+      const text = title?.trim();
+      if (!id || !text || !due) throw new Error('Incomplete reminder');
+      if (!before) {
+        await storedHere(
+          todoService.create({ id, title: text, dueDate: new Date(due), contactIds: [contactId], completed: false }),
+          read, now => !!now,
+        );
+        return;
+      }
+      // Saved again, because the answer came late.
+      if (before.contactIds?.includes(contactId) && before.title === text && before.dueDate && +new Date(before.dueDate) === due) return;
+    }
+
+    if (!before?.contactIds?.includes(contactId)) throw new Error('Reminder not found');
+    // It would send what is not shown here, at the new time or at once.
+    if (before.autoExecute && !before.executed && (due !== undefined || completed === false)) throw new Error('Automatic to-do');
+    // Nobody would be reminded.
+    if (before.completed && completed === undefined) throw new Error('Completed elsewhere');
+    const change = {
+      ...(title?.trim() ? { title: title.trim() } : {}),
+      ...(due !== undefined ? { dueDate: new Date(due) } : {}),
+      ...(completed !== undefined ? { completed } : {}),
+    };
+    await storedHere(todoService.update(id, change), read, now => !!now
+      && (change.title === undefined || now.title === change.title)
+      && (due === undefined || (!!now.dueDate && new Date(now.dueDate).getTime() === due))
+      && (completed === undefined || now.completed === completed));
+  }
+
+  /** The number at WA Pro's button in WhatsApp's left bar, and in the open panel. */
+  private async updateBadge(always: boolean): Promise<void> {
+    if (!this.host.may('todolist')) return;
+    try {
+      const counts = await GetTodoBadgeCount();
+      const next = JSON.stringify(counts);
+      if (getCover() || (!always && next === this.badge)) return;
+      this.badge = next;
+      this.host.send('TODO_BADGE_UPDATE', counts);
+      window.postMessage({ type: 'TODO_BADGE_UPDATE', payload: counts }, window.location.origin);
+    } catch (error) {
+      debugLogger.warn('[ChatCompanion] Failed to count the to-dos:', error);
     }
   }
 }

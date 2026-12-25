@@ -35,7 +35,7 @@ it('keeps the newer note when the request of the older one arrives last', async 
   cloud.add(id, { ...DefaultCustomData(), notes: 'start' }, { version: 5 })
   await contactSyncManager.performSync()
   const answers: any[] = []
-  const c = new ChatCompanionService({ send: (t, p) => answers.push([t, p]), getContact: async () => null, mayOpen: () => true, mayEdit: () => true })
+  const c = new ChatCompanionService({ send: (t, p) => answers.push([t, p]), getContact: async () => null, may: () => true })
   await c.save({ contactId: id, notes: 'one' }, 1)
   await c.save({ contactId: id, notes: 'one two' }, 2)
   expect(answers.map(a => a[1].success)).toEqual([true, true])

@@ -1,4 +1,4 @@
-import type { CompanionAnswer, CompanionChange, CompanionData, CompanionDraft, CompanionRefusal } from '../../../src/types/chatCompanion';
+import type { CompanionAnswer, CompanionChange, CompanionData, CompanionDraft, CompanionRefusal, FollowUpChange } from '../../../src/types/chatCompanion';
 import type { PostMessage } from '../../../src/types/whatsapp';
 import { continues } from '../../../src/utils/sameNote';
 import { Singleton } from '../../utils/Singleton';
@@ -11,6 +11,8 @@ import { isPanelCovered } from '../panelCover';
 import { MainUI } from '../ui/MainUI';
 import { COMPANION_CSS } from './companionCss';
 import { CompanionLayout, currentMode, prefersOpen, savePreference, type CompanionMode } from './companionLayout';
+import { button, element } from './dom';
+import { dueText, FollowUps, type FollowUpDraft, settleDraft } from './FollowUps';
 import { NoteKeeper, type NoteState } from './noteKeeper';
 import { TagEditor } from './TagEditor';
 
@@ -48,20 +50,6 @@ class SaveError extends Error {
 /** People and groups. Channels, broadcasts and the status have no customer. */
 export const hasCustomer = (chatId: string): boolean => /@(c\.us|lid|g\.us)$/.test(chatId);
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function button(className: string, text: string, onClick: () => void): HTMLButtonElement {
-  const node = element('button', className, text);
-  node.type = 'button';
-  node.addEventListener('click', onClick);
-  return node;
-}
-
 /**
  * The chat companion: what WA Pro knows about the customer of the open chat, beside the chat.
  * It belongs to one chat at a time. When the chat changes, everything of the customer before goes at once.
@@ -88,7 +76,10 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
   private root: HTMLElement | null = null;
   private body: HTMLElement | null = null;
   private shownRights = '';
+  private shownNext = 'null';
   private tagEditor: TagEditor | null = null;
+  private followUps: FollowUps | null = null;
+  private followUpDrafts = new Map<string, FollowUpDraft[]>();
   private noteBox: HTMLTextAreaElement | null = null;
   private noteStatus: HTMLElement | null = null;
 
@@ -183,6 +174,17 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     return this.data?.contactId === chatId ? this.data.tags.map(tag => tag.name) : undefined;
   }
 
+  /** The next reminder of the open chat, for the strip. */
+  public getNextFollowUp(chatId: string): { text: string; late: boolean } | undefined {
+    const due = this.data?.contactId === chatId ? this.data.followUps?.find(item => item.due)?.due : undefined;
+    return due ? { text: dueText(due), late: due < Date.now() } : undefined;
+  }
+
+  private forgetTexts(): void {
+    this.notes.forgetAll();
+    this.followUpDrafts.clear();
+  }
+
   private leaveChat(): void {
     if (this.chatId) void this.notes.flush(this.chatId);
     clearTimeout(this.loadTimer);
@@ -223,26 +225,33 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       if (!this.obey(answer) && ['loading', 'refused'].includes(this.view)) this.renderFailed();
       return;
     }
-    const { contactId, name, phone, tags, notes, knownTags, session, leftNote } = answer;
-    this.useSession(session);
+    const { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps } = answer;
+    const isOther = this.useSession(session);
     const isOpen = this.isOpen();
-    this.data = isOpen ? { contactId, name, phone, tags, notes, knownTags, session, leftNote } : this.onlyTags(answer);
+    this.data = isOpen ? { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps } : this.onlyTags(answer);
     if (!isOpen) this.renderEmpty();
-    else if (this.view === 'ready') this.fill();
+    // Nothing that was started in another session goes on in this one.
+    else if (this.view === 'ready' && !isOther) this.fill();
     else this.renderReady();
     if (isOpen) this.notes.confirm(contactId, notes);
     this.announce();
   }
 
   /** The strip shows them while the companion is collapsed. */
-  private onlyTags({ contactId, tags, session }: CompanionData): CompanionData {
-    return { contactId, tags, session, name: '', phone: '', notes: '', knownTags: [] };
+  private onlyTags({ contactId, tags, session, followUps }: CompanionData): CompanionData {
+    const next = followUps?.find(({ due }) => due);
+    return {
+      contactId, tags, session, name: '', phone: '', notes: '', knownTags: [],
+      followUps: followUps && (next ? [{ id: next.id, title: '', due: next.due }] : []),
+    };
   }
 
-  private useSession(session: string): void {
-    if (session === this.session) return;
-    if (this.session !== undefined) this.notes.forgetAll();
+  /** Whether it is another one. */
+  private useSession(session: string): boolean {
+    if (session === this.session) return false;
+    if (this.session !== undefined) this.forgetTexts();
     this.session = session;
+    return true;
   }
 
   /** What the panel says about the whole companion. True: this was it. */
@@ -252,7 +261,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       this.denied = true;
       this.deny();
     } else if (code === 'OTHER_SESSION' satisfies CompanionRefusal) {
-      this.notes.forgetAll();
+      this.forgetTexts();
       this.session = undefined;
       this.data = null;
       if (this.chatId) this.reload();
@@ -262,8 +271,8 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
 
   private deny(): void {
     if (this.notes.hasUnsaved()) toast.error(t('companionNoteNoRight'));
-    this.notes.forgetAll();
     this.leaveChat();
+    this.forgetTexts();
     this.renderEmpty();
     this.updateMode();
     this.announce();
@@ -323,7 +332,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     }
   }
 
-  private async changeTags(change: Omit<CompanionChange, 'contactId' | 'notes'>): Promise<void> {
+  private async changeTags(change: Pick<CompanionChange, 'addTags' | 'removeTag'>): Promise<void> {
     const { chatId: contactId, session } = this;
     if (this.data) {
       // Shown at once. The panel sends the stored tags afterwards.
@@ -412,7 +421,16 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     if (!this.root) this.build();
     if (!this.root!.isConnected) document.body.appendChild(this.root!);
     // WhatsApp's contact info opens and closes without a message to us.
-    if (!this.checkTimer) this.checkTimer = setInterval(() => this.updateMode(), CHECK_MS);
+    if (!this.checkTimer) this.checkTimer = setInterval(() => this.check(), CHECK_MS);
+  }
+
+  private check(): void {
+    this.updateMode();
+    this.followUps?.tick();
+    const next = JSON.stringify(this.getNextFollowUp(this.chatId) ?? null);
+    if (next === this.shownNext) return;
+    this.shownNext = next;
+    if (!this.isOpen()) this.announce();
   }
 
   private build(): void {
@@ -466,6 +484,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
 
   private clearParts(): void {
     this.tagEditor = null;
+    this.followUps = null;
     this.noteBox = null;
     this.noteStatus = null;
   }
@@ -501,7 +520,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     clearTimeout(this.loadTimer);
     this.request = undefined;
     this.data = null;
-    this.notes.forgetAll();
+    this.forgetTexts();
     this.announce();
     if (!this.chatId || !this.isAllowed()) return;
     this.view = 'refused';
@@ -520,7 +539,10 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
 
   private rights(): string {
     const permissions = PermissionService.getInstance();
-    return `${this.mayEdit()} ${permissions.has('contactSettings')}`;
+    return [
+      this.mayEdit(), permissions.has('contactSettings'), permissions.has('pages', 'todolist'),
+      permissions.hasOperation('todolist:create'), permissions.hasOperation('todolist:update'),
+    ].join();
   }
 
   private renderReady(): void {
@@ -563,7 +585,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       note.append(text);
     }
 
-    this.body!.replaceChildren(name, phone, this.tagEditor.element, note);
+    this.body!.replaceChildren(name, phone, this.tagEditor.element, note, this.buildFollowUps());
     if (permissions.has('contactSettings')) {
       this.body!.append(button('wa-pro-companion-link', t('companionMore'), () => this.openContact()));
     }
@@ -600,6 +622,46 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     return left;
   }
 
+  private buildFollowUps(): HTMLElement {
+    const permissions = PermissionService.getInstance();
+    if (!permissions.has('pages', 'todolist')) {
+      const section = element('section', 'wa-pro-companion-section');
+      const card = element('div', 'wa-pro-companion-card');
+      card.append(
+        element('p', 'wa-pro-companion-mute', t('companionFollowUpsLocked')),
+        // The panel shows the plans, or asks to sign in.
+        button('wa-pro-companion-secondary', t('companionSeePro'), () => this.send('MESSAGE_ACTION_LOCKED')),
+      );
+      section.append(element('h3', '', t('companionFollowUps')), card);
+      return section;
+    }
+    const contactId = this.chatId;
+    this.followUps = new FollowUps(contactId, {
+      mayCreate: permissions.hasOperation('todolist:create'),
+      mayUpdate: permissions.hasOperation('todolist:update'),
+      customer: () => this.data?.name || this.chatName || this.data?.phone || '',
+      save: followUp => this.saveFollowUp(contactId, followUp),
+      openList: () => MainUI.getInstance().openDrawer('todolist'),
+      drafts: this.followUpDrafts,
+    });
+    return this.followUps.element;
+  }
+
+  private async saveFollowUp(contactId: string, followUp: FollowUpChange): Promise<void> {
+    const { session } = this;
+    try {
+      await this.save({ contactId, followUp });
+      // The chat can have changed meanwhile, and come back with a new form.
+      if (session !== this.session || followUp.completed !== undefined) return;
+      settleDraft(this.followUpDrafts, contactId, followUp.id);
+      if (contactId === this.chatId) this.followUps?.checkForm();
+    } catch (error) {
+      if (this.view !== 'refused' && session === this.session) toast.error(t('companionFollowUpFailed'));
+      if (contactId === this.chatId && this.data) this.followUps?.update(this.data.followUps || []);
+      throw error;
+    }
+  }
+
   /** Puts the data into the parts that are there, so that a box somebody is typing in stays. */
   private fill(): void {
     if (!this.data || !this.body || !this.tagEditor) return;
@@ -613,6 +675,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     phoneLine.textContent = phone;
     phoneLine.hidden = isGroup || !phone || !name || digits(name) === digits(phone);
     this.tagEditor.update(tags, knownTags);
+    this.followUps?.update(this.data.followUps || []);
 
     const text = this.notes.unsaved(this.chatId) ?? notes;
     if (!this.noteBox) {

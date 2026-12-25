@@ -10,11 +10,21 @@ const bundle = await build({
     import { MainUI } from './content/services/ui/MainUI';
     import { ChatStripUI } from './content/services/ui/ChatStripUI';
     import { ChatCompanionUI } from './content/services/chatCompanion/ChatCompanionUI';
+    import { PermissionService } from './content/services/PermissionService';
     import { contentI18n } from './content/services/i18nService';
     const people = {
       'a@c.us': { name: '林晓雯', phone: '+65 8111 0001', tags: [{ name: '高意向，等报价，下周再问一次，已经寄过样品', color: '#B45309' }, { name: '老客户', color: '#0A7A55' }, { name: '托特包' }], notes: '问过蓝色托特包，住宿舍，寄件要写楼号。\\n周五前没下单就跟进一次。' },
       'b@c.us': { name: 'B'.repeat(70), phone: '+65 8111 0002', tags: [{ name: 'long'.repeat(12) }], notes: '', leftNote: 'left'.repeat(30) },
     };
+    const day = 86400000;
+    people['a@c.us'].followUps = [
+      { id: '1', title: '问布样是否满意', due: Date.now() - day },
+      { id: '2', title: '报价后跟进，' + '很长的一句话'.repeat(12), due: Date.now() + 3 * day },
+      { id: '3', title: '到点发送付款提醒', due: Date.now() + 9 * day, automatic: true },
+    ];
+    people['b@c.us'].followUps = [{ id: '4', title: 'long'.repeat(40), due: Date.now() + day }];
+    PermissionService.getInstance().has = (_, page) => page === 'contacts' || window.pro !== false;
+    PermissionService.getInstance().hasOperation = () => true;
     const known = [{ name: '批发', color: '#5B3BEA' }, { name: '需要发票' }, { name: '老客户', color: '#0A7A55' }];
     const main = MainUI.getInstance();
     const companion = ChatCompanionUI.getInstance();
@@ -72,7 +82,7 @@ try {
   const box = selector => page.locator(selector).boundingBox();
   const root = page.locator('.wa-pro-companion');
   const fits = async where => assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option')]
+    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option, .wa-pro-companion-follow-up, .wa-pro-companion-form, .wa-pro-companion-form input[type="datetime-local"], .wa-pro-companion-choice, .wa-pro-companion-secondary')]
       .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), [], where);
 
   // No chat: the page has its full width.
@@ -121,23 +131,53 @@ try {
   await page.waitForFunction(() => window.saved.length === 2);
   assert.deepEqual(await page.evaluate(() => window.saved), [{ contactId: 'a@c.us', addTags: ['批发'], session: 's1' }, { contactId: 'a@c.us', notes: 'new note', session: 's1' }]);
   const long = Array(40).fill('line').join('\n');
-  await root.locator('textarea').fill(long);
-  assert.ok((await root.locator('textarea').boundingBox()).height <= 800 * 0.45 + 1);
+  await root.locator('.wa-pro-companion-note textarea').fill(long);
+  assert.ok((await root.locator('.wa-pro-companion-note textarea').boundingBox()).height <= 800 * 0.45 + 1);
+
+  // A reminder with the keyboard only.
+  const before = await page.evaluate(() => window.saved.length);
+  await root.getByText('+ 添加').press('Enter');
+  await page.keyboard.type('问尺寸');
+  await fits('reminder');
+  const saveButton = await box('.wa-pro-companion-form .wa-pro-companion-primary');
+  assert.ok(saveButton.y + saveButton.height <= 800, 'the button to save is in sight');
+  await shot('reminder');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(count => window.saved.length > count, before);
+  const added = await page.evaluate(() => window.saved.at(-1));
+  assert.equal(added.followUp.title, '问尺寸');
+  assert.ok(added.followUp.due > Date.now());
+  await root.locator('form').waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), '+ 添加');
+  await page.setViewportSize({ width: 1440, height: 1300 });
+  await shot('reminders');
+  await page.setViewportSize({ width: 1440, height: 800 });
 
   // Another customer with long words, in every language.
   await page.evaluate(() => window.openChat('b@c.us'));
   await root.locator('textarea').waitFor();
   assert.equal(await root.locator('textarea').inputValue(), '');
   assert.deepEqual(await page.evaluate(() => window.saved.at(-1).contactId), 'a@c.us');
-  for (const language of ['en', 'es', 'pt', 'zh']) {
+  for (const language of ['en', 'es', 'pt', 'ja', 'ko', 'zh']) {
     await page.evaluate(value => window.language(value), language);
     await fits(language);
     await shot(`long-${language}`);
+    await root.locator('.wa-pro-companion-time').click();
+    await fits(`${language}, form`);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { window.pro = false; window.openChat('a@c.us'); window.openChat('b@c.us'); });
+    await root.locator('.wa-pro-companion-secondary').waitFor();
+    await fits(`${language}, without PRO`);
+    await shot(`locked-${language}`);
+    await page.evaluate(() => { window.pro = true; window.openChat('a@c.us'); window.openChat('b@c.us'); });
+    await root.locator('.wa-pro-companion-time').waitFor();
   }
 
   await page.evaluate(() => { document.documentElement.className = 'dark'; window.openChat('a@c.us'); });
   await root.locator('textarea').waitFor();
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await shot('dark');
+  await page.setViewportSize({ width: 1440, height: 800 });
 
   // Collapsed: full width again, and the focus goes to the button that opens it.
   await root.locator('.wa-pro-companion-collapse').click();
@@ -176,7 +216,7 @@ try {
   assert.equal(await mode(), 'beside');
   assert.equal(await page.locator('[data-wa-pro-column]').count(), 0);
   assert.ok((await box('#main')).x + (await box('#main')).width <= (await root.boundingBox()).x + 1);
-  console.log('Chat companion: layout, contact info, keyboard, languages, dark, collapsed, small window and RTL passed.');
+  console.log('Chat companion: layout, contact info, keyboard, reminders, languages, dark, collapsed, small window and RTL passed.');
 } finally {
   await browser.close();
 }

@@ -64,13 +64,6 @@ const ANSWERS: Record<string, string> = {
   SYNC_TO_PLUGIN: 'SYNC_TO_PLUGIN_RESPONSE',
 };
 
-/** The companion shows what the contact page shows, and needs the same rights. */
-const companionRights = () => {
-  const { pages, operations } = normalizeExtensionPermissions(authService.getState().lastPermissions);
-  const open = pages.contacts === true;
-  return { open, edit: open && operations['contacts:update'] === true };
-};
-
 /** What the WhatsApp page needs to show a plugin. */
 const pluginBadge = ({ id, name, icon, position }: any, content: any) => ({ id, name, icon, position, content });
 
@@ -100,8 +93,11 @@ class WhatsAppService {
     this.companionService ??= new ChatCompanionService({
       send: (type, payload, requestId) => this.sendToContent(type, payload, requestId),
       getContact: contactId => this.getContact(contactId),
-      mayOpen: () => companionRights().open,
-      mayEdit: () => companionRights().edit,
+      may: right => {
+        const { pages, operations } = normalizeExtensionPermissions(authService.getState().lastPermissions);
+        // The companion shows what the contact page shows.
+        return pages.contacts === true && (operations[right] ?? pages[right]) === true;
+      },
     });
     return this.companionService;
   }

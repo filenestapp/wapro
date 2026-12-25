@@ -611,4 +611,322 @@ describe('chat companion beside the chat', () => {
     answerOpen({ success: false, code: 'NUMBER_NOT_CONFIRMED', reason: 'SEAT_DISABLED' })
     expect(root().textContent).toContain('Your seat is deactivated')
   })
+
+  describe('reminders', () => {
+    const NOW = new Date(2026, 11, 23, 9, 0)
+    const at = (day: number, hour: number) => +new Date(2026, 11, day, hour)
+    let rights: Record<string, boolean>
+    const section = () => root().querySelector('[aria-labelledby="wa-pro-companion-follow-ups"]') as HTMLElement
+    const rows = () => [...root().querySelectorAll('.wa-pro-companion-follow-up')].map(row => row.textContent)
+    const form = () => root().querySelector('form') as HTMLFormElement
+    const field = (type: string) => form().querySelector(type === 'text' ? 'textarea' : `input[type="${type}"]`) as HTMLInputElement
+    const fill = (type: string, value: string) => {
+      field(type).value = value
+      field(type).dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    const press = (text: string) => ([...root().querySelectorAll('button')].find(node => node.textContent === text) as HTMLElement).click()
+    const submit = () => form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    const saves = () => of('COMPANION_SAVE').map(({ payload: { session, ...change } }) => change)
+    const NEW = { id: expect.stringMatching(/^todo_[-0-9a-f]{36}$/), isNew: true }
+    const editTime = (row = 0) => ([...root().querySelectorAll('.wa-pro-companion-time')][row] as HTMLElement).click()
+    const answer = async (payload?: any) => {
+      answerSave(-1, payload)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    beforeEach(() => {
+      vi.setSystemTime(NOW)
+      rights = { contacts: true, todolist: true, 'todolist:create': true, 'todolist:update': true, 'contacts:update': true }
+      const permissions = PermissionService.getInstance() as PermissionService
+      vi.spyOn(permissions, 'hasOperation').mockImplementation(name => !!rights[name])
+      vi.spyOn(permissions, 'has').mockImplementation((name, page) => (name === 'pages' ? !!rights[page!] : true))
+    })
+
+    it('shows them with their time, the late ones marked', () => {
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask', due: at(22, 10) }, { id: '2', title: 'Call', due: at(23, 18) }, { id: '3', title: 'Send', automatic: true }] })
+      expect(rows()).toEqual(['AskOverdue, Dec 22 10:00', 'Calltoday 18:00', 'SendNo time setRuns by itself when it is due'])
+      expect(root().querySelectorAll('.is-late')).toHaveLength(1)
+    })
+
+    it('marks one as late while the chat stays open', () => {
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask', due: +NOW + 1500 }] })
+      expect(root().querySelector('.is-late')).toBeNull()
+      vi.advanceTimersByTime(2000)
+      expect(root().querySelector('.is-late')).not.toBeNull()
+    })
+
+    it('adds one', async () => {
+      openChat(ANA, { followUps: [] })
+      expect(section().textContent).toContain('No reminders yet.')
+      press('+ Add')
+      expect(document.activeElement).toBe(field('text'))
+      expect(field('datetime-local').value).toBe('2026-12-24T10:00')
+      press('Today 18:00')
+      submit()
+      submit()
+      expect(saves()).toEqual([{ contactId: ANA, followUp: { ...NEW, title: 'Follow up with Ana', due: at(23, 18) } }])
+      await answer()
+      expect(form()).toBeNull()
+    })
+
+    it('takes no time in the past', () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      for (const time of ['2026-12-23T08:00', '']) {
+        fill('datetime-local', time)
+        submit()
+        expect(root().querySelector('.wa-pro-companion-error')!.textContent).toBe('Choose a time in the future.')
+      }
+      expect(saves()).toEqual([])
+    })
+
+    it('keeps what was written for the customer it was written for', () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'for Ana')
+      openChat(BEN, { followUps: [] })
+      expect(form()).toBeNull()
+      openChat(ANA, { followUps: [] })
+      expect(field('text').value).toBe('for Ana')
+      companion.onPanelCovered()
+      companion.onPanelReady()
+      answerOpen(data(ANA, { followUps: [] }))
+      expect(form()).toBeNull()
+    })
+
+    it('saves to the customer it was written for when the chat changes meanwhile', async () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'for Ana')
+      submit()
+      openChat(BEN, { followUps: [] })
+      press('+ Add')
+      fill('text', 'for Ben')
+      await answer()
+      expect(saves().map(({ contactId }) => contactId)).toEqual([ANA])
+      expect(field('text').value).toBe('for Ben')
+      openChat(ANA, { followUps: [] })
+      expect(form()).toBeNull()
+    })
+
+    it('keeps the form when it was not saved', async () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'important')
+      submit()
+      await answer({ success: false, error: 'x' })
+      expect(field('text').value).toBe('important')
+      expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('not saved')
+      submit()
+      expect(saves()).toHaveLength(2)
+    })
+
+    it('changes the text of a late one without a new time, also after another chat', () => {
+      const followUps = [{ id: '1', title: 'Ask', due: at(22, 10) }]
+      openChat(ANA, { followUps })
+      ;(root().querySelector('.wa-pro-companion-time') as HTMLElement).click()
+      fill('text', 'Ask again')
+      openChat(BEN, { followUps: [] })
+      openChat(ANA, { followUps })
+      submit()
+      expect(saves()).toEqual([{ contactId: ANA, followUp: { id: '1', title: 'Ask again' } }])
+    })
+
+    it('sends only what was changed', async () => {
+      const followUps = [{ id: '1', title: 'Send offer\nCall Bob', due: at(23, 18) }]
+      openChat(ANA, { followUps })
+      editTime()
+      expect(field('text').value).toBe('Send offer\nCall Bob')
+      submit()
+      expect(form()).toBeNull()
+      editTime()
+      fill('datetime-local', '2026-12-28T10:00')
+      submit()
+      await answer()
+      editTime()
+      fill('text', 'Send offer\nCall Ben')
+      submit()
+      expect(saves().map(({ followUp }) => followUp)).toEqual([{ id: '1', due: at(28, 10) }, { id: '1', title: 'Send offer\nCall Ben' }])
+    })
+
+    it('saves with Enter and starts a line with Shift', () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'Ask')
+      expect(key(field('text'), 'Enter', { shiftKey: true }).defaultPrevented).toBe(false)
+      key(field('text'), 'Enter', { isComposing: true })
+      expect(saves()).toHaveLength(0)
+      expect(key(field('text'), 'Enter').defaultPrevented).toBe(true)
+      expect(saves()).toHaveLength(1)
+    })
+
+    it('comes back to what was started when another one is changed meanwhile', async () => {
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask', due: at(23, 18) }, { id: '2', title: 'Call', due: at(24, 18) }] })
+      press('+ Add')
+      fill('text', 'new one')
+      editTime()
+      fill('text', 'Ask again')
+      editTime(1)
+      editTime()
+      expect(field('text').value).toBe('Ask again')
+      editTime(1)
+      press('Cancel')
+      expect(field('text').value).toBe('Ask again')
+      submit()
+      await answer()
+      expect(field('text').value).toBe('new one')
+      press('Cancel')
+      expect(form()).toBeNull()
+    })
+
+    it('stays one reminder when it is saved again', async () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'Ask')
+      submit()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('not saved')
+      openChat(BEN, { followUps: [] })
+      openChat(ANA, { followUps: [] })
+      submit()
+      const [first, second] = saves()
+      expect(second).toEqual(first)
+      await answer()
+      expect(form()).toBeNull()
+    })
+
+    it.each(['answer', 'list'])('closes the form that is open when it is saved (%s)', async how => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      submit()
+      openChat(BEN, { followUps: [] })
+      openChat(ANA, { followUps: [] })
+      expect(form()).not.toBeNull()
+      if (how === 'answer') await answer()
+      else {
+        const [{ followUp: { id, title, due } }] = saves()
+        answerOpen(data(ANA, { followUps: [{ id, title, due }] }))
+      }
+      expect(form()).toBeNull()
+      openChat(BEN, { followUps: [] })
+      openChat(ANA, { followUps: [] })
+      expect(form()).toBeNull()
+    })
+
+    it('keeps what was typed while it was being saved', async () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'Ask')
+      submit()
+      fill('text', 'Ask again')
+      await answer()
+      expect(field('text').value).toBe('Ask again')
+      submit()
+      const [first, second] = saves()
+      expect(second.followUp).toEqual({ ...first.followUp, title: 'Ask again' })
+    })
+
+    it('names somebody who is not stored', () => {
+      openChat(ANA, { followUps: [], name: '', phone: '' })
+      press('+ Add')
+      expect(field('text').placeholder).toBe('Follow up with From WhatsApp')
+      companion.show(BEN, '')
+      answerOpen(data(BEN, { followUps: [], name: '', phone: '' }))
+      press('+ Add')
+      expect(field('text').placeholder).toBe('Follow-ups')
+      companion.setName(BEN, 'Ben B')
+      expect(field('text').placeholder).toBe('Follow up with Ben B')
+    })
+
+    it.each(['todolist:create', 'todolist:update'])('does not open a form again without %s', right => {
+      const followUps = [{ id: '1', title: 'Ask', due: at(23, 18) }]
+      openChat(ANA, { followUps })
+      if (right === 'todolist:create') press('+ Add')
+      else editTime()
+      fill('text', 'started')
+      rights[right] = false
+      companion.onPanelReady()
+      answerOpen(data(ANA, { followUps }))
+      expect(form()).toBeNull()
+      rights[right] = true
+      companion.onPanelReady()
+      expect(field('text').value).toBe('started')
+    })
+
+    it('does not go on in another session', () => {
+      openChat(ANA, { followUps: [] })
+      press('+ Add')
+      fill('text', 'started')
+      answerOpen(data(ANA, { followUps: [], session: 's2' }))
+      expect(form()).toBeNull()
+    })
+
+    it('completes one and opens it again', async () => {
+      const followUps = [{ id: '1', title: 'Ask', due: at(23, 18) }]
+      openChat(ANA, { followUps })
+      ;(root().querySelector('.wa-pro-companion-follow-up input') as HTMLElement).click()
+      expect(rows()).toEqual([])
+      await answer()
+      press('Undo')
+      expect(saves().map(({ followUp }) => followUp)).toEqual([{ id: '1', completed: true }, { id: '1', completed: false }])
+    })
+
+    it('shows it again when it was not completed', async () => {
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask' }] })
+      ;(root().querySelector('.wa-pro-companion-follow-up input') as HTMLElement).click()
+      await answer({ success: false, error: 'x' })
+      expect(rows()).toEqual(['AskNo time set'])
+      expect(root().textContent).not.toContain('Undo')
+    })
+
+    it('opens the to-dos for the time of an automatic one and offers no undo', async () => {
+      const open = vi.spyOn(MainUI.getInstance() as MainUI, 'openDrawer').mockImplementation(() => undefined as any)
+      openChat(ANA, { followUps: [{ id: '1', title: 'Send', due: at(23, 18), automatic: true }] })
+      ;(root().querySelector('.wa-pro-companion-time') as HTMLElement).click()
+      expect(open).toHaveBeenCalledWith('todolist')
+      expect(form()).toBeNull()
+      ;(root().querySelector('.wa-pro-companion-follow-up input') as HTMLElement).click()
+      await answer()
+      expect(root().textContent).not.toContain('Undo')
+    })
+
+    it('offers PRO without the right to see to-dos', () => {
+      rights = { contacts: true, 'contacts:update': true }
+      openChat(ANA)
+      expect(root().querySelector('.wa-pro-companion-follow-up, form')).toBeNull()
+      press('See PRO')
+      expect(of('MESSAGE_ACTION_LOCKED')).toHaveLength(1)
+    })
+
+    it('changes nothing with the right to see only', () => {
+      rights = { contacts: true, todolist: true }
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask', due: at(23, 18) }] })
+      expect(rows()).toEqual(['Asktoday 18:00'])
+      expect(section().querySelector('button')).toBeNull()
+      expect((section().querySelector('input') as HTMLInputElement).disabled).toBe(true)
+    })
+
+    it('writes the title as text', () => {
+      openChat(ANA, { followUps: [{ id: '1', title: '<img src=x onerror=alert(1)>' }] })
+      expect(section().querySelector('img')).toBeNull()
+    })
+
+    it('shows the next one in the strip while it is collapsed', () => {
+      const strip = ChatStripUI.getInstance() as ChatStripUI
+      strip.mount(ANA, {} as any)
+      openChat(ANA, { followUps: [{ id: '1', title: 'Ask', due: +NOW + 1500 }] })
+      const text = () => document.querySelector('.wa-pro-strip-left')!.textContent
+      expect(text()).toBe('')
+      companion.collapse()
+      expect(JSON.stringify((companion as any).data)).not.toContain('Ask')
+      expect(text()).toContain('Follow up: today 09:00')
+      vi.advanceTimersByTime(3000)
+      expect(text()).toContain('Follow up: Overdue')
+      expect(document.querySelector('.wa-pro-strip-left .is-urgent')).not.toBeNull()
+      companion.show(BEN, 'Ben')
+      strip.mount(BEN, {} as any)
+      expect(text()).not.toContain('Follow up')
+      strip.unmount()
+    })
+  })
 })

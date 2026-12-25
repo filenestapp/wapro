@@ -27,8 +27,9 @@
    - The WA Pro entry point lives in WhatsApp Web's **left navigation rail** (`MainUI.ts`), with a fallback floating icon at bottom-left when the rail isn't found.
    - Do not inject extra buttons into WhatsApp's native top chat header controls.
    - The customer details of the open chat live in the **chat companion** (`content/services/chatCompanion/`), a column at the right of the page. From a 1280 px window on, WhatsApp's `#app` gets narrower, and the chat list, the chat and the companion share the width beside the left bar as 2:5:3. If the chat list of a WhatsApp version does not follow, it keeps its own width. In smaller windows, or when the chat would keep less than 420 px, the companion is collapsed and opens over the chat. Never insert it into WhatsApp's own columns.
-   - The strip under the chat header is the short version: it shows the tags only while the companion is collapsed.
+   - The strip under the chat header is the short version: it shows the tags and the next reminder only while the companion is collapsed.
    - The panel owns the data. The companion reads and saves it with the `COMPANION_*` messages and clears the previous customer as soon as `ACTIVE_CHAT_CHANGED` arrives. It needs the `contacts` page of the role, and `contacts:update` to edit. The panel keeps what is typed until it is saved. A text that was not saved is shown, and the person decides.
+   - Its follow-up reminders are the to-dos with this contact and need the rights of the to-do page. A reminder shows only inside WA Pro. The time of a to-do that runs by itself is changed on the to-do page, never here.
 3. **Architecture Split**:
    - `extension/content/` — TypeScript content scripts injected into `https://web.whatsapp.com` (`MainUI.ts`, `ChatStripUI.ts`, `SlashReplyUI.ts`, `waProUI.ts`).
    - `extension/src/` — React + Vite + Tailwind + `lucide-react` panel (`navGroups.js` for grouped navigation).

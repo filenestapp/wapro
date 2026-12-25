@@ -4,6 +4,16 @@ export interface CompanionTag {
   color?: string;
 }
 
+/** An open to-do with the customer. */
+export interface CompanionFollowUp {
+  id: string;
+  title: string;
+  /** In milliseconds. */
+  due?: number;
+  /** It sends a message or runs a flow by itself when it is due. */
+  automatic?: boolean;
+}
+
 export interface CompanionData {
   contactId: string;
   name: string;
@@ -16,6 +26,17 @@ export interface CompanionData {
   session: string;
   /** Typed and not saved, because the window closed or the note was changed elsewhere. */
   leftNote?: string;
+  /** Missing without the right to see to-dos. */
+  followUps?: CompanionFollowUp[];
+}
+
+export interface FollowUpChange {
+  id: string;
+  /** The page makes the ID, so that a reminder that is saved again after a late answer stays one. */
+  isNew?: boolean;
+  title?: string;
+  due?: number;
+  completed?: boolean;
 }
 
 /** One change of a person. Tags are sent as a change, so two quick ones cannot undo each other. */
@@ -26,6 +47,7 @@ export interface CompanionChange {
   notes?: string;
   /** Saves the note only if the stored one is one of these. Otherwise the person is asked, see `leftNote`. */
   ifNotes?: string[];
+  followUp?: FollowUpChange;
   session?: string;
 }
 
