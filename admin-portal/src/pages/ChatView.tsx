@@ -3,22 +3,29 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { App, Avatar, Button, Image, Spin } from 'antd';
 import {
   ArrowLeftOutlined,
+  BarChartOutlined,
+  CalendarOutlined,
   CheckOutlined,
   DeleteOutlined,
   EnvironmentOutlined,
   FileImageOutlined,
   FileOutlined,
+  InfoCircleOutlined,
   LinkOutlined,
   LockOutlined,
+  PhoneOutlined,
   SendOutlined,
+  ShoppingOutlined,
   SoundOutlined,
+  TeamOutlined,
+  UnorderedListOutlined,
   UserOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { useIntl } from 'react-intl';
 import apiService from '../services/api';
 import EmptyState from '../components/portal/EmptyState';
-import { useT } from '../i18n/useT';
+import { useFormat, useT } from '../i18n/useT';
 import { useErrorText } from '../i18n/errorText';
 import {
   type MessageBodyKind,
@@ -28,10 +35,19 @@ import {
   getUrlDisplayLabel,
   getUrlFileName,
   normalizeMessageBody,
-  type MessageKind,
-  messageTypeKind,
   resolveMessageBodyKind,
 } from '../utils/messageBody';
+import {
+  captionOf,
+  isFileData,
+  isMissedCall,
+  messageDetails,
+  messageTitle,
+  messageTypeKind,
+  readMessageContent,
+  type MessageContent,
+  type MessageKind,
+} from '../utils/messageContent';
 
 interface ChatMessage {
   id: string;
@@ -57,6 +73,15 @@ const KIND_ICONS: Partial<Record<MessageKind, React.ReactNode>> = {
   location: <EnvironmentOutlined />,
   deleted: <DeleteOutlined />,
   encrypted: <LockOutlined />,
+  call: <PhoneOutlined />,
+  poll: <BarChartOutlined />,
+  event: <CalendarOutlined />,
+  list: <UnorderedListOutlined />,
+  product: <ShoppingOutlined />,
+  order: <ShoppingOutlined />,
+  invite: <TeamOutlined />,
+  notice: <InfoCircleOutlined />,
+  unsupported: <InfoCircleOutlined />,
 };
 
 // The server stores seconds, older records milliseconds.
@@ -76,13 +101,14 @@ const decode = (value: string) => {
 
 /** Address of a file in the message, also of one stored inside the text. */
 const mediaUrlOf = (body: string) => (
-  getImageSourceFromBody(body) || getRenderableBodyUrl(body) || (body.startsWith('data:') ? body : '')
+  getImageSourceFromBody(body) || getRenderableBodyUrl(body) || (isFileData(body) && body.startsWith('data:') ? body : '')
 );
 
 const ChatView: React.FC = () => {
   const t = useT();
   const errorText = useErrorText();
   const intl = useIntl();
+  const format = useFormat();
   const { message: toast } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -216,8 +242,12 @@ const ChatView: React.FC = () => {
     return () => controller.abort();
   }, [messages, resolvedKinds]);
 
+  const contentOf = (item: ChatMessage): MessageContent | null => (
+    item.deleted ? { kind: 'deleted' } : readMessageContent(item.body || '', item.type, item.isFromMe)
+  );
+
+  /** Of a text, a link or a file. */
   const kindOf = (item: ChatMessage): MessageKind => {
-    if (item.deleted) return 'deleted';
     const byType = messageTypeKind(item.type);
     if (byType) return byType;
     const body = normalizeMessageBody(item.body);
@@ -236,21 +266,50 @@ const ChatView: React.FC = () => {
     return intl.formatDate(date, { year: 'numeric', month: 'short', day: 'numeric' });
   };
 
-  const renderLabel = (kind: MessageKind, text?: string) => (
-    <span className="portal-chat__label">{KIND_ICONS[kind]} <span className="portal-pre">{text || t(`chat.kind.${kind}`)}</span></span>
+  // Without a label, the text beside the icon says the same.
+  const renderIcon = (icon: React.ReactNode, label?: string) => (
+    label ? <span role="img" aria-label={label}>{icon}</span> : <span aria-hidden="true">{icon}</span>
   );
 
+  /** A file without an address: its caption, or what it is. */
+  const renderLabel = (kind: MessageKind, body: string) => {
+    const caption = captionOf(body);
+    const name = t(`chat.kind.${kind}`);
+    return (
+      <span className="portal-chat__label">
+        {renderIcon(KIND_ICONS[kind], caption && name)} <span className="portal-pre">{caption || name}</span>
+      </span>
+    );
+  };
+
+  const renderContent = (content: MessageContent) => {
+    const details = messageDetails(content, t, format.dateTime);
+    return (
+      <span className={`portal-chat__label${isMissedCall(content) ? ' portal-chat__label--missed' : ''}`}>
+        {renderIcon(content.call?.video ? KIND_ICONS.video : KIND_ICONS[content.kind])}
+        <span className="portal-record__text">
+          <span className="portal-pre">{messageTitle(content, t)}</span>
+          {details && <span className="portal-record__meta">{details}</span>}
+        </span>
+      </span>
+    );
+  };
+
   const renderBody = (item: ChatMessage) => {
+    const content = contentOf(item);
+    if (content) return renderContent(content);
     const kind = kindOf(item);
     const body = normalizeMessageBody(item.body);
     const url = mediaUrlOf(body);
     switch (kind) {
       case 'image':
-        return url ? <Image className="portal-chat__media" src={url} alt={t('chat.kind.image')} /> : renderLabel(kind);
+        return url ? <Image className="portal-chat__media" src={url} alt={t('chat.kind.image')} /> : renderLabel(kind, body);
       case 'video':
-        return url ? <video className="portal-chat__media" src={url} controls preload="metadata" /> : renderLabel(kind);
+        // WhatsApp gives only a small picture of some videos.
+        if (getImageSourceFromBody(body)) return <Image className="portal-chat__media" src={url} alt={t('chat.kind.video')} />;
+        return url ? <video className="portal-chat__media" src={url} controls preload="metadata" /> : renderLabel(kind, body);
       case 'audio':
-        return url ? <audio className="portal-chat__audio" src={url} controls preload="metadata" /> : renderLabel(kind);
+        return url ? <audio className="portal-chat__audio" src={url} controls preload="metadata" /> : renderLabel(kind, body);
       case 'document':
         // A file inside the text cannot be opened as a page.
         return getRenderableBodyUrl(body)
@@ -259,19 +318,13 @@ const ChatView: React.FC = () => {
               {KIND_ICONS.document} <span>{getUrlFileName(body)}</span>
             </a>
           )
-          : renderLabel(kind);
+          : renderLabel(kind, body);
       case 'url':
         return (
           <a className="portal-chat__label" href={getRenderableBodyUrl(body) || body} target="_blank" rel="noreferrer" title={body}>
             <LinkOutlined /> <span>{getUrlDisplayLabel(body)}</span>
           </a>
         );
-      case 'contact':
-      case 'location':
-        return renderLabel(kind, body);
-      case 'deleted':
-      case 'encrypted':
-        return renderLabel(kind);
       default:
         return <span className="portal-pre">{body || t('chat.empty.message')}</span>;
     }
@@ -280,11 +333,12 @@ const ChatView: React.FC = () => {
   const renderQuote = (item: ChatMessage) => {
     const quoted = item.quotedMessageId && messages.find(other => other.id === item.quotedMessageId);
     if (!quoted) return null;
+    const content = contentOf(quoted);
     const kind = kindOf(quoted);
     return (
       <div className="portal-chat__quote">
         <strong>{quoted.isFromMe ? t('chat.me') : isGroup ? numberOf(quoted.from || '') : contactName}</strong>
-        <span>{kind === 'text' || kind === 'url' ? quoted.body : t(`chat.kind.${kind}`)}</span>
+        <span>{content ? messageTitle(content, t) : kind === 'text' || kind === 'url' ? quoted.body : captionOf(quoted.body || '') || t(`chat.kind.${kind}`)}</span>
       </div>
     );
   };
@@ -342,7 +396,7 @@ const ChatView: React.FC = () => {
                   {renderBody(item)}
                   <span className="portal-chat__time">
                     {intl.formatDate(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
-                    {item.isFromMe && renderReceipt(item.ack)}
+                    {item.isFromMe && messageTypeKind(item.type) !== 'call' && renderReceipt(item.ack)}
                   </span>
                 </div>
               </React.Fragment>

@@ -771,6 +771,10 @@ button.portal-record__title:hover {
   gap: 6px;
 }
 
+.portal-chat__label--missed .anticon {
+  color: var(--portal-danger);
+}
+
 .portal-chat__quote {
   display: grid;
   padding: 4px 8px;
