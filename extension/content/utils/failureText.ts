@@ -17,7 +17,7 @@ const REASONS: Array<[RegExp, string]> = [
   [/^HTTP error! status: 5\d\d$/, 'failServer'],
   [/^Invalid workflow graph \(step /, 'failFlowStep'],
   [/^(Workflow|Action) (not found|cycle detected)(: |$)|^(Invalid|Unsupported) (workflow (graph|node)|action configuration)|^No workflow specified$/, 'failFlow'],
-  [/^(Unknown error|API (call|request) failed|Request failed|Batch translation failed|Function execution failed|Invalid messages response)/, 'unknownError'],
+  [/^(Unknown error|API (call|request) failed|Message send failed|Request failed|Batch translation failed|Function execution failed|Invalid messages response)/, 'unknownError'],
   [/ is not (a function|defined)$|^(window\.WPP is|getChatMessage method|Clipboard API|WAPro sendMessage) not available$|^Cannot read propert/, 'unknownError'],
 ];
 

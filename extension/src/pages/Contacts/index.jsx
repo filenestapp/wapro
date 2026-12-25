@@ -229,12 +229,13 @@ const Contacts = ({ onPageChange }) => {
     exportContacts,
   } = csvOpsHook;
 
-  const groupMembersHook = useGroupMembers(whatsappService, showAlert, t);
+  const groupMembersHook = useGroupMembers(whatsappService);
   const {
     showGroupMembersModal,
     selectedGroupContact,
     groupMembers,
     loadingGroupMembers,
+    groupMembersFailed,
     handleViewGroupMembers,
     closeGroupMembersModal,
   } = groupMembersHook;
@@ -977,6 +978,8 @@ const Contacts = ({ onPageChange }) => {
         groupContact={selectedGroupContact}
         members={groupMembers}
         loading={loadingGroupMembers}
+        failed={groupMembersFailed}
+        onRetry={() => handleViewGroupMembers(selectedGroupContact)}
         onClose={closeGroupMembersModal}
       />
     </div>

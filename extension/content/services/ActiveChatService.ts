@@ -9,6 +9,8 @@ import { CustomData, WAContact } from "../../src/types/whatsapp";
 
 export class ActiveChatService extends Singleton<ActiveChatService> {
   private currentActiveChatId: any = null;
+  /** The chat WhatsApp said is open, '' for none. Null until it has said anything. */
+  private openChatId: string | null = null;
   private smartReplyButtonsUI: SmartReplyButtonsUI;
   private ChatMessageObserverUI: ChatMessageObserverUI | null = null;
   private WAPro: any;
@@ -24,8 +26,24 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     this.WAPro = waPro;
   }
 
+  /**
+   * WhatsApp shows another chat, or none (''). The data of it comes from the panel, later or never. Until then nothing may
+   * work with the chat before: what is written for this customer would go to that one.
+   */
+  public leave(chatId: string): void {
+    this.openChatId = chatId;
+    if (chatId && chatId === this.currentActiveChatId) return;
+    this.clearActivationTimer();
+    this.currentActiveChatId = null;
+    this.ChatMessageObserverUI?.leaveChat();
+  }
+
   public handleActiveChatChange(chatId : string, customData: CustomData, contactInfo: WAContact): void {
     debugLogger.log('Active chat changed:', chatId);
+    if (chatId && this.openChatId !== null && chatId !== this.openChatId) {
+      debugLogger.log('This chat is not open any more:', chatId);
+      return;
+    }
     if (!chatId) {
       this.handleChatDeactivation();
       return;
@@ -93,6 +111,6 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
 
   // Getter methods
   public getCurrentActiveChatId(): any {
-    return this.currentActiveChatId;
+    return this.openChatId ?? this.currentActiveChatId;
   }
 }

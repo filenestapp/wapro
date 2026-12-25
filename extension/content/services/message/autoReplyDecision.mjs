@@ -15,14 +15,35 @@
  * }} AutoReplyDecision
  */
 
-export function canAutoReplyToIncomingMessage(incomingMessage, chatId, currentUserId) {
+/**
+ * An ID as text and without the device: WhatsApp gives mentions as objects, not as texts.
+ * @param {any} id
+ * @returns {string}
+ */
+function plainId(id) {
+  const text = typeof id === 'string' ? id : id?._serialized || (id?.user && id?.server ? `${id.user}@${id.server}` : '');
+  return text.replace(/:\d+@/, '@');
+}
+
+/** @param {any} incomingMessage @param {string} chatId */
+export function isGroupMessage(incomingMessage, chatId) {
+  return !!incomingMessage?.isGroupMsg || !!chatId?.endsWith('@g.us');
+}
+
+/**
+ * In a group only a message that mentions the user gets an answer.
+ * @param {any} incomingMessage
+ * @param {string} chatId
+ * @param {string[]} myIds The user's own IDs: the one with the phone number and the one that groups use without it.
+ */
+export function canAutoReplyToIncomingMessage(incomingMessage, chatId, myIds) {
   if (!chatId) {
     return false;
   }
 
-  if (incomingMessage?.isGroupMsg) {
-    const mentionedJidList = incomingMessage?.mentionedJidList || [];
-    return !!currentUserId && mentionedJidList.includes(currentUserId);
+  if (isGroupMessage(incomingMessage, chatId)) {
+    const mine = new Set(myIds.map(plainId).filter(Boolean));
+    return (incomingMessage?.mentionedJidList || []).some(id => mine.has(plainId(id)));
   }
 
   return true;

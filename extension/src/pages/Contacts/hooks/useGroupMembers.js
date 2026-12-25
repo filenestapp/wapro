@@ -1,70 +1,45 @@
-import { useState, useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
+import { sortMembers } from '../../../utils/groupMembers';
 
-/**
- * Custom hook for managing group members
- * Handles fetching and displaying group members
- */
-export const useGroupMembers = (whatsappService, showAlert, t) => {
+/** Loads and shows the members of a group. `groupMembersFailed`: they could not be read, which is not an empty group. */
+export const useGroupMembers = (whatsappService) => {
   const [showGroupMembersModal, setShowGroupMembersModal] = useState(false);
   const [selectedGroupContact, setSelectedGroupContact] = useState(null);
   const [groupMembers, setGroupMembers] = useState([]);
   const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
+  const [groupMembersFailed, setGroupMembersFailed] = useState(false);
+  // An answer for a group that is not shown any more is ignored.
+  const latest = useRef(0);
 
   const handleViewGroupMembers = useCallback(async (contact) => {
-    if (!contact.contactInfo.isGroup) return;
+    if (!contact?.contactInfo?.isGroup) return;
+    const request = ++latest.current;
 
     setSelectedGroupContact(contact);
+    setGroupMembers([]);
+    setGroupMembersFailed(false);
     setLoadingGroupMembers(true);
     setShowGroupMembersModal(true);
 
     try {
-      // Call WhatsApp service to get group participants
-      const members = await whatsappService.request('GET_GROUP_PARTICIPANTS', {
-        groupId: contact.id
-      });
-
-      // Sort group members by hierarchy: superadmin > admin > normal
-      const sortedMembers = (members || []).sort((a, b) => {
-        // Define priority values
-        const getPriority = (member) => {
-          if (member.isSuperAdmin) return 3; // Highest priority
-          if (member.isAdmin) return 2;      // Medium priority
-          return 1;                          // Normal member - lowest priority
-        };
-
-        const priorityA = getPriority(a);
-        const priorityB = getPriority(b);
-
-        // Sort by priority (descending)
-        if (priorityA !== priorityB) {
-          return priorityB - priorityA;
-        }
-
-        // If same priority, sort by name alphabetically
-        const nameA = (a.name || a.pushname || '').toLowerCase();
-        const nameB = (b.name || b.pushname || '').toLowerCase();
-        return nameA.localeCompare(nameB);
-      });
-
-      setGroupMembers(sortedMembers);
+      const members = await whatsappService.request('GET_GROUP_PARTICIPANTS', { groupId: contact.id });
+      if (request === latest.current) setGroupMembers(sortMembers(members));
     } catch (error) {
       debugLogger.error('Failed to get group members:', error);
-      showAlert({
-        title: t('error'),
-        message: t('failedToGetGroupMembers'),
-        type: 'error'
-      });
-      setGroupMembers([]);
+      if (request === latest.current) setGroupMembersFailed(true);
     } finally {
-      setLoadingGroupMembers(false);
+      if (request === latest.current) setLoadingGroupMembers(false);
     }
-  }, [whatsappService, showAlert, t]);
+  }, [whatsappService]);
 
   const closeGroupMembersModal = useCallback(() => {
+    latest.current += 1;
     setShowGroupMembersModal(false);
     setSelectedGroupContact(null);
     setGroupMembers([]);
+    setGroupMembersFailed(false);
+    setLoadingGroupMembers(false);
   }, []);
 
   return {
@@ -72,6 +47,7 @@ export const useGroupMembers = (whatsappService, showAlert, t) => {
     selectedGroupContact,
     groupMembers,
     loadingGroupMembers,
+    groupMembersFailed,
     handleViewGroupMembers,
     closeGroupMembersModal,
   };

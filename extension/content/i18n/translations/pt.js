@@ -47,6 +47,12 @@ export const pt = {
   information: 'Informações',
   noContentToSend: 'Não há conteúdo para enviar',
   messageSent: 'Mensagem enviada com sucesso',
+  messageSentWithoutQuote: 'Enviada, mas sem citar a mensagem original',
+  sendResultTo: 'Enviar para: {0}',
+  recipientWithoutNumber: 'Cliente sem número visível',
+  recipientGroupWithoutName: 'Grupo (nome ainda não carregado)',
+  sendAgainUnsure: 'Não ficou claro se a anterior foi enviada. Veja primeiro a conversa. Enviar de novo?',
+  chatJustChanged: 'A conversa acabou de mudar. Aguarde um momento e tente novamente',
   failedToExecuteWorkflow: 'Falha ao executar o fluxo',
   failedToExecute: 'Falha ao executar',
   failedToShowResult: 'Falha ao mostrar o resultado',
@@ -373,6 +379,8 @@ export const pt = {
 
   // Failures that are shown to the person (content/utils/failureText.ts)
   failTimeout: 'Demorou demais. Tente novamente',
+  forwardFailed: 'Uma mensagem não foi encaminhada. Regra: {0}. Verifique se ainda pode escrever no chat de destino',
+  forwardUnsure: 'Não é certo que uma mensagem tenha sido encaminhada. Regra: {0}. Verifique no chat de destino',
   failConnection: 'Sem conexão. Verifique a rede e tente novamente',
   failReload: 'O WA Pro foi atualizado. Recarregue a página',
   failFlow: 'O fluxo não está configurado corretamente ou foi excluído',

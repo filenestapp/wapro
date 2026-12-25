@@ -8,11 +8,10 @@ import whatsappService from '../../services/whatsapp';
 import Switch from '../../components/ui/Switch';
 import Confirm from '../../components/ui/Confirm';
 import { loadMessageForwardRules, saveMessageForwardRules } from '../../services/messageForwardingRules';
+import { sortMembers } from '../../utils/groupMembers';
 import ForwardRuleEditor, { contactName } from './components/ForwardRuleEditor';
 import { describeMatch, isGroupChatId, newRule } from './utils/forwardRules';
 import { errorText } from '../../utils/failureText';
-
-const memberRank = (member) => (member?.isSuperAdmin ? 3 : member?.isAdmin ? 2 : 1);
 
 const MessageForwarding = () => {
   const { showAlert } = useNotification();
@@ -52,22 +51,21 @@ const MessageForwarding = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAlert]);
 
+  const requestedGroups = useRef(new Set());
   // Group members are loaded on demand, once per group, when a rule editor needs them.
   const loadMembers = useCallback(async (chatId) => {
     setMembers((previous) => ({ ...previous, [chatId]: { list: [], loading: true, error: null } }));
     try {
       const participants = await whatsappService.request('GET_GROUP_PARTICIPANTS', { groupId: chatId });
-      const sorted = [...(participants || [])].sort((a, b) =>
-        memberRank(b) - memberRank(a) || contactName(a).toLowerCase().localeCompare(contactName(b).toLowerCase()));
-      setMembers((previous) => ({ ...previous, [chatId]: { list: sorted, loading: false, error: null } }));
+      setMembers((previous) => ({ ...previous, [chatId]: { list: sortMembers(participants), loading: false, error: null } }));
     } catch (err) {
+      requestedGroups.current.delete(chatId); // the next request tries again
       setMembers((previous) => ({ ...previous, [chatId]: { list: [], loading: false, error: err?.message || 'failed' } }));
     }
   }, []);
 
   const groupMembers = useCallback((chatId) => members[chatId] || { list: [], loading: false, error: null }, [members]);
 
-  const requestedGroups = useRef(new Set());
   const ensureMembers = useCallback((chatId) => {
     if (!isGroupChatId(chatId) || requestedGroups.current.has(chatId)) return;
     requestedGroups.current.add(chatId);

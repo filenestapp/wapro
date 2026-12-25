@@ -235,6 +235,12 @@ export const zh = {
   information: '信息',
   noContentToSend: '没有可发送的内容',
   messageSent: '消息发送成功',
+  messageSentWithoutQuote: '已发送，但没有带上原消息',
+  sendResultTo: '发送给：{0}',
+  recipientWithoutNumber: '没有显示号码的客户',
+  recipientGroupWithoutName: '群（名称还没有加载）',
+  sendAgainUnsure: '上一次不能确定是否已发出。请先看一下聊天。确定要再发一次吗？',
+  chatJustChanged: '聊天刚刚切换，请稍等一下再试',
   failedToExecuteWorkflow: '执行自动流程失败',
   failedToExecute: '执行失败',
   failedToShowResult: '显示结果失败',
@@ -383,6 +389,8 @@ export const zh = {
 
   // Failures that are shown to the person (content/utils/failureText.ts)
   failTimeout: '等待超时，请重试',
+  forwardFailed: '消息没有转发成功，规则：{0}。请检查目标聊天是否还能发消息',
+  forwardUnsure: '不确定消息是否已经转发，规则：{0}。请到目标聊天里看一下',
   failConnection: '网络连接失败，请检查网络后重试',
   failReload: 'WA Pro 已更新，请刷新页面',
   failFlow: '自动流程设置有误，或已被删除',

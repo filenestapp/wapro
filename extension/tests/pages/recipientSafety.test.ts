@@ -1,83 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
-// ── Inline replication of recipientSafety.js pure logic ──
-
-const HIGH_RISK_RECIPIENT_LIMIT = 20;
-
-const readFlag = (contact: any, key: string) => {
-  const info = contact?.contactInfo || {};
-  return contact?.[key] ?? info?.[key] ?? contact?.customData?.[key];
-};
-
-const getRecipientSafetyFlags = (contact: any) => {
-  const info = contact?.contactInfo || {};
-  const isManual = Boolean(readFlag(contact, 'isManual'));
-  const isNonContact = readFlag(contact, 'isWAContact') === false || readFlag(contact, 'isMyContact') === false;
-  const hasPreview = Boolean(info.preview || contact?.preview);
-  const hasNoChat = readFlag(contact, 'hasChat') === false || (!hasPreview && (isManual || isNonContact));
-  const isBlocked = Boolean(readFlag(contact, 'isContactBlocked'));
-  const isSpam = Boolean(readFlag(contact, 'spam'));
-  const isSelf = Boolean(readFlag(contact, 'isMe'));
-  const isHardBlocked = isBlocked || isSpam;
-  const isHighRisk = !isHardBlocked && (isManual || isNonContact || hasNoChat);
-
-  return {
-    isManual,
-    isNonContact,
-    hasNoChat,
-    isBlocked,
-    isSpam,
-    isSelf,
-    isHighRisk,
-    isHardBlocked,
-  };
-};
-
-const getRecipientSafetySummary = (contacts: any[] = []) => {
-  return contacts.reduce((summary: any, contact: any) => {
-    const flags = getRecipientSafetyFlags(contact);
-    summary.total += 1;
-    if (flags.isManual) summary.manualCount += 1;
-    if (flags.isNonContact) summary.nonContactCount += 1;
-    if (flags.hasNoChat) summary.noChatCount += 1;
-    if (flags.isBlocked) summary.blockedCount += 1;
-    if (flags.isSpam) summary.spamCount += 1;
-    if (flags.isSelf) summary.selfCount += 1;
-    if (flags.isHighRisk) summary.highRiskCount += 1;
-    if (flags.isHardBlocked) summary.hardBlockedCount += 1;
-    return summary;
-  }, {
-    total: 0,
-    manualCount: 0,
-    nonContactCount: 0,
-    noChatCount: 0,
-    blockedCount: 0,
-    spamCount: 0,
-    selfCount: 0,
-    highRiskCount: 0,
-    hardBlockedCount: 0,
-  });
-};
-
-const hasRecipientSafetyRisk = (summary: any) => {
-  return Boolean(summary && (summary.highRiskCount > 0 || summary.hardBlockedCount > 0));
-};
-
-const shouldBlockBulkSend = (summary: any, options: any = {}) => {
-  const highRiskLimit = options.highRiskLimit ?? HIGH_RISK_RECIPIENT_LIMIT;
-
-  if (!summary) return null;
-  if (summary.hardBlockedCount > 0) {
-    return { reason: 'hard-blocked' };
-  }
-  if (summary.highRiskCount > highRiskLimit) {
-    return { reason: 'too-many-high-risk', limit: highRiskLimit };
-  }
-
-  return null;
-};
-
-// ── Tests ──
+import {
+  HIGH_RISK_RECIPIENT_LIMIT, getRecipientSafetyFlags, getRecipientSafetySummary, hasRecipientSafetyRisk, readFlag, shouldBlockBulkSend,
+} from '../../src/pages/BulkMessage/utils/recipientSafety';
 
 describe('recipientSafety - readFlag', () => {
   it('reads flag from top-level contact key', () => {
@@ -353,5 +278,21 @@ describe('recipientSafety - shouldBlockBulkSend', () => {
   it('returns null for clean summary', () => {
     const summary = { hardBlockedCount: 0, highRiskCount: 0 };
     expect(shouldBlockBulkSend(summary)).toBeNull();
+  });
+});
+
+// WhatsApp says of groups that they are not in the address book.
+describe('recipientSafety - groups', () => {
+  const group = (more = {}) => ({ id: '1@g.us', contactInfo: { isGroup: true, isMyContact: false, hasChat: true, ...more } });
+
+  it('a group with a chat is no risk, also not many of them', () => {
+    expect(getRecipientSafetyFlags(group()).isHighRisk).toBe(false);
+    expect(shouldBlockBulkSend(getRecipientSafetySummary(Array.from({ length: 21 }, () => group())))).toBeNull();
+  });
+
+  it('a group without a chat, a group marked as spam and a stranger stay a risk', () => {
+    expect(getRecipientSafetyFlags(group({ hasChat: false })).isHighRisk).toBe(true);
+    expect(getRecipientSafetyFlags(group({ spam: true })).isHardBlocked).toBe(true);
+    expect(getRecipientSafetyFlags({ id: '1@c.us', contactInfo: { isMyContact: false, hasChat: true } }).isHighRisk).toBe(true);
   });
 });

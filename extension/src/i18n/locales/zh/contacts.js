@@ -103,7 +103,6 @@ export default {
   // Group Members
     groupMembers: '群组成员',
     loadingGroupMembers: '正在加载群组成员...',
-    failedToGetGroupMembers: '获取群组成员失败',
     totalMembers: '总成员数：{count}',
     myContact: '我的联系人',
     admin: '管理员',

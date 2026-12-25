@@ -235,6 +235,12 @@ export const en = {
   information: 'Information',
   noContentToSend: 'No content to send',
   messageSent: 'Message sent successfully',
+  messageSentWithoutQuote: 'Sent, but without quoting the original message',
+  sendResultTo: 'Send to: {0}',
+  recipientWithoutNumber: 'Customer without a visible number',
+  recipientGroupWithoutName: 'Group (name not loaded yet)',
+  sendAgainUnsure: 'It was not clear whether the last one was sent. Look in the chat first. Send it again?',
+  chatJustChanged: 'The chat has just changed. Wait a moment and try again',
   failedToExecuteWorkflow: 'Failed to execute workflow',
   failedToExecute: 'Failed to execute',
   failedToShowResult: 'Failed to show result',
@@ -383,6 +389,8 @@ export const en = {
 
   // Failures that are shown to the person (content/utils/failureText.ts)
   failTimeout: 'It took too long. Please try again',
+  forwardFailed: 'A message was not forwarded. Rule: {0}. Check whether you can still write in the target chat',
+  forwardUnsure: 'It is not certain whether a message was forwarded. Rule: {0}. Please look in the target chat',
   failConnection: 'No connection. Check your network and try again',
   failReload: 'WA Pro was updated. Please reload the page',
   failFlow: 'The flow is not set up correctly or was deleted',

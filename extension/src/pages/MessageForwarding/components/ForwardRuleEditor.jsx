@@ -1,16 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import ContactSelector from '../../../components/ContactSelector';
+import { memberName, memberPhone } from '../../../utils/groupMembers';
 import { MESSAGE_TYPES, emptyMatcher, isGroupChatId, ruleMatchers, ruleProblem, typeLabelKey } from '../utils/forwardRules';
 
 const contactInfo = (contact) => contact?.contactInfo || contact || {};
 export const contactName = (contact) => {
   const info = contactInfo(contact);
   return info.displayName || info.name || info.formattedName || info.pushname || info.notifyName || contact?.id || info.id || '';
-};
-const contactPhone = (contact) => {
-  const info = contactInfo(contact);
-  return info.formattedPhone || info.phone || '';
 };
 const contactId = (contact) => contact?.id || contactInfo(contact).id || '';
 
@@ -117,8 +114,13 @@ const MatcherFields = ({ idPrefix, matcher, onChange, sourceIsGroup, participant
             <Field label={t('fwSender')} hint={members.hint} htmlFor={`${idPrefix}-sender`}>
               <input id={`${idPrefix}-sender`} list={listId} value={matcher.senderId || ''} onChange={(e) => set({ senderId: e.target.value })} placeholder={t('messageForwardingSenderPlaceholderGroup')} className="input-field font-mono text-sm" />
               <datalist id={listId}>
-                {participants.map((p) => <option key={p.id} value={p.id} label={`${p.name || p.id}${p.phone ? ` · ${p.phone}` : ''}`} />)}
+                {participants.map((p) => <option key={p.id} value={p.id} label={p.label} />)}
               </datalist>
+              {members.retry && (
+                <button type="button" onClick={members.retry} className="mt-2 rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-[#4A2BC9] hover:border-[#5B3BEA] dark:border-gray-600 dark:text-[#B9A8FF]">
+                  {t('ctMembersRetry')}
+                </button>
+              )}
             </Field>
           )}
           <Field label={t('fwPattern')} hint={t('fwPatternHint')} htmlFor={`${idPrefix}-regex`}>
@@ -170,11 +172,12 @@ const ForwardRuleEditor = ({ mode, rule, contacts, groupMembers, onNeedMembers, 
   const membersState = groupMembers(draft.sourceChatId);
   const participants = useMemo(
     () => (membersState.list || [])
-      .map((p) => ({ id: contactId(p), name: contactName(p), phone: contactPhone(p) }))
+      .map((p) => ({ id: contactId(p), label: [...new Set([memberName(p), memberPhone(p)])].filter(Boolean).join(' · ') || t('ctNumberHidden') }))
       .filter((p) => p.id),
-    [membersState.list],
+    [membersState.list, t],
   );
   const members = {
+    retry: membersState.error ? () => onNeedMembers(draft.sourceChatId) : undefined,
     hint: membersState.loading
       ? t('messageForwardingLoadingGroupMembers')
       : membersState.error

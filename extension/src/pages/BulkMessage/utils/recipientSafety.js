@@ -1,6 +1,6 @@
 export const HIGH_RISK_RECIPIENT_LIMIT = 20;
 
-const readFlag = (contact, key) => {
+export const readFlag = (contact, key) => {
   const info = contact?.contactInfo || {};
   return contact?.[key] ?? info?.[key] ?? contact?.customData?.[key];
 };
@@ -8,7 +8,9 @@ const readFlag = (contact, key) => {
 export const getRecipientSafetyFlags = (contact) => {
   const info = contact?.contactInfo || {};
   const isManual = Boolean(readFlag(contact, 'isManual'));
-  const isNonContact = readFlag(contact, 'isWAContact') === false || readFlag(contact, 'isMyContact') === false;
+  // A group is never in the address book. The user is a member, so it is no stranger.
+  const isGroup = Boolean(readFlag(contact, 'isGroup')) || String(contact?.id || '').endsWith('@g.us');
+  const isNonContact = !isGroup && (readFlag(contact, 'isWAContact') === false || readFlag(contact, 'isMyContact') === false);
   const hasPreview = Boolean(info.preview || contact?.preview);
   const hasNoChat = readFlag(contact, 'hasChat') === false || (!hasPreview && (isManual || isNonContact));
   const isBlocked = Boolean(readFlag(contact, 'isContactBlocked'));

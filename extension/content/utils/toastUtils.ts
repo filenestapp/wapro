@@ -69,6 +69,9 @@ export function showToast(message: string, options: ToastOptions = {}): void {
   messageSpan.style.cssText = `
     flex: 1;
     min-width: 0;
+    white-space: pre-line;
+    max-height: 60vh;
+    overflow-y: auto;
   `;
   
   toast.appendChild(iconSpan);
@@ -118,7 +121,7 @@ export function showToast(message: string, options: ToastOptions = {}): void {
     padding: 12px 16px;
     border-radius: 6px;
     font-size: 14px;
-    z-index: 10000;
+    z-index: 2147483647;
     box-shadow: 0 4px 12px rgba(0,0,0,0.3);
     animation: ${position.includes('right') ? 'slideInRight' : 'slideInLeft'} 0.3s ease-out;
     display: flex;
@@ -180,20 +183,24 @@ export function showToast(message: string, options: ToastOptions = {}): void {
   // Add toast to DOM
   document.body.appendChild(toast);
 
-  // Auto remove after the effective duration (errors are never shorter than 10s)
+  // Auto remove after the effective duration (errors are never shorter than 10s), but not while somebody is
+  // reading: the time starts again when the pointer leaves.
   if (effectiveDuration > 0) {
-    setTimeout(() => {
-      if (dismissed) {
-        return;
-      }
-      const outAnimation = position.includes('right') ? 'slideOutRight' : 'slideOutLeft';
-      toast.style.animation = `${outAnimation} 0.3s ease-in`;
-      setTimeout(() => {
-        if (!dismissed && toast.parentElement) {
-          toast.remove();
-        }
-      }, 300);
-    }, effectiveDuration);
+    const outAnimation = position.includes('right') ? 'slideOutRight' : 'slideOutLeft';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        toast.style.animation = `${outAnimation} 0.3s ease-in`;
+        timer = setTimeout(dismiss, 300);
+      }, effectiveDuration);
+    };
+    toast.onmouseenter = () => {
+      clearTimeout(timer);
+      toast.style.animation = '';
+    };
+    toast.onmouseleave = start;
+    start();
   }
 }
 

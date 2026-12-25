@@ -4,13 +4,14 @@ import { toast } from '../../../utils/toastUtils';
 import { ModalUtils } from '../../../utils/modal';
 import { TableEditor, TableData } from '../editors/TableEditor';
 import { FieldEditor, EditableField } from '../editors/FieldEditor';
-import { WAProService } from '../../WAProService';
+import type { WAProService } from '../../WAProService';
+import { createWAProProxy } from '../../../utils/waProProxy';
 import { iframeWorkflowService } from '../../iframeWorkflowService';
 import { t } from '../../../services/i18nService';
 import { TranslationCacheService } from '../../TranslationCacheService';
 import { ButtonStateManager } from '../../../utils/buttonStateManager';
 import { postMessageToWindow } from '../../../utils/utils';
-import type { ChatMessage, WorkflowContext } from '../../../../src/types/whatsapp';
+import type { ChatMessage, messageSendResult, WorkflowContext } from '../../../../src/types/whatsapp';
 import { flowFailureText } from '../../../utils/failureText';
 
 /**
@@ -36,8 +37,8 @@ export interface ModalDisplayOptions {
   isCached?: boolean;
   /** Cache key for clearing cache and updating */
   cacheKey?: string;
-  /** Callback to clear cache and re-execute */
-  clearCacheAndReexecute?: () => Promise<void>;
+  /** Callback to clear cache and re-execute. False: it may not run, the saved result is still there */
+  clearCacheAndReexecute?: () => Promise<boolean>;
 }
 
 /**
@@ -76,7 +77,7 @@ export class ModalManager extends Singleton<ModalManager> {
     super();
     this.tableEditor = TableEditor.getInstance();
     this.fieldEditor = FieldEditor.getInstance();
-    this.waPro = WAProService.getInstance();
+    this.waPro = createWAProProxy(); // WhatsApp can only be reached through the page script
     this.cacheService = TranslationCacheService.getInstance();
   }
 
@@ -264,10 +265,11 @@ export class ModalManager extends Singleton<ModalManager> {
       // Render content based on type
       let fields: EditableField[] | undefined;
       let tableData: TableData | null = null;
+      let textarea: HTMLTextAreaElement | undefined;
 
       switch (displayType) {
         case 'string':
-          this.renderStringContent(content, resultData);
+          textarea = this.renderStringContent(content, resultData);
           break;
 
         case 'table':
@@ -339,6 +341,7 @@ export class ModalManager extends Singleton<ModalManager> {
         }
       );
 
+      content.appendChild(this.createRecipientLine(currentChatId, controlRowResult.actionTypeSelect));
       content.appendChild(controlRowResult.controlRow);
       modal.appendChild(content);
       ModalUtils.showModal(modal);
@@ -365,6 +368,7 @@ export class ModalManager extends Singleton<ModalManager> {
         });
       }
 
+      let isUnsure = false;
       // Setup execute button handler
       controlRowResult.executeButton.addEventListener('click', async () => {
         const buttonStateManager = new ButtonStateManager(controlRowResult.executeButton);
@@ -379,16 +383,11 @@ export class ModalManager extends Singleton<ModalManager> {
             return;
           }
 
-          if (controlRowResult.actionTypeSelect?.value === 'message' && !resultData) {
-            toast.error(t('noContentToSend'));
-            buttonStateManager.restoreState();
-            return;
-          }
-
           const result = await this.collectModalData({
             displayType,
             fields,
             tableData,
+            textarea,
             resultData,
             messageId,
             checkbox: controlRowResult.checkbox,
@@ -396,12 +395,26 @@ export class ModalManager extends Singleton<ModalManager> {
             workflowSelect: controlRowResult.workflowSelect
           });
 
-          if (result.actionType === 'message' && result.content) {
+          if (result.actionType === 'message' && result.content.trim()) {
+            if (isUnsure && !confirm(t('sendAgainUnsure'))) {
+              buttonStateManager.restoreState();
+              return;
+            }
             // Send message
-            await this.sendWhatsAppMessage(currentChatId, result.content, result.quoteOriginal ? messageId : undefined);
-            toast.success(t('messageSent'));
+            const outcome = await this.sendWhatsAppMessage(currentChatId, result.content, result.quoteOriginal ? messageId : undefined);
+            if (outcome === 'unsure') {
+              isUnsure = true;
+              toast.error(t('companionReplyUnsure'));
+              buttonStateManager.restoreState();
+              return;
+            }
+            if (outcome === 'sentWithoutQuote') toast.warning(t('messageSentWithoutQuote'), { duration: 6000 });
+            else toast.success(t('messageSent'));
             ModalUtils.closeModal(modal);
             resolve(result);
+          } else if (result.actionType === 'message') {
+            toast.error(t('noContentToSend'));
+            buttonStateManager.restoreState();
           } else if (result.actionType === 'workflow' && result.workflowId) {
             // Execute workflow
             debugLogger.log('[ModalManager] Executing workflow:', result.workflowId);
@@ -953,13 +966,13 @@ export class ModalManager extends Singleton<ModalManager> {
   /**
    * Render string content
    */
-  private renderStringContent(content: HTMLElement, resultData: any): void {
-    const formattedData = ModalUtils.formatResultData(resultData);
-    const resultTextarea = ModalUtils.createTextArea(formattedData || t('noResultData'));
-    resultTextarea.id = 'modal-textarea'; // Add ID for data collection
+  private renderStringContent(content: HTMLElement, resultData: any): HTMLTextAreaElement {
+    const formattedData = ModalUtils.formatResultData(typeof resultData?.data === 'string' ? resultData.data : resultData);
+    const resultTextarea = ModalUtils.createTextArea(formattedData, t('noResultData'));
     const resultDiv = ModalUtils.createResultDisplay('');
     resultDiv.appendChild(resultTextarea);
     content.appendChild(resultDiv);
+    return resultTextarea;
   }
 
   /**
@@ -991,11 +1004,31 @@ export class ModalManager extends Singleton<ModalManager> {
     };
   }
 
+  /** Says who gets the message. The chat behind the window can be another one by now. */
+  private createRecipientLine(chatId: string, actionTypeSelect?: HTMLSelectElement): HTMLElement {
+    const line = document.createElement('div');
+    line.className = 'wa-plus-result-recipient';
+    line.style.cssText = 'margin: 0 0 8px; color: #333; font-size: 14px; font-weight: 600; overflow-wrap: anywhere;';
+    const [user, server] = String(chatId || '').split('@');
+    const nameless = t(server === 'g.us' ? 'recipientGroupWithoutName' : 'recipientWithoutNumber');
+    const show = ({ name, phone }: { name: string; phone: string }) => {
+      const isNumberOnly = name.replace(/[\s()+-]/g, '') === phone.slice(1);
+      const who = [isNumberOnly ? '' : name, phone].filter(Boolean).join(' · ') || nameless;
+      line.textContent = t('sendResultTo').replace('{0}', () => who);
+    };
+    show({ name: '', phone: server === 'c.us' ? `+${user}` : '' });
+    Promise.resolve(this.waPro.getRecipient(chatId)).then(recipient => { if (recipient) show(recipient); }, () => undefined);
+    const update = () => { line.style.display = actionTypeSelect?.value === 'workflow' ? 'none' : ''; };
+    actionTypeSelect?.addEventListener('change', update);
+    update();
+    return line;
+  }
+
   /**
    * Create control row with options and execute button
    */
   private createControlRow(
-    messageId: string,
+    _messageId: string,
     _currentChatId: string,
     _onExecute: (result: ModalResult) => void,
     options?: {
@@ -1024,7 +1057,7 @@ export class ModalManager extends Singleton<ModalManager> {
 
     // Left: Quote checkbox (if enabled)
     if (options?.showQuoteCheckbox !== false) {
-      const checkboxContainer = document.createElement('div');
+      const checkboxContainer = document.createElement('label'); // no ID: two windows can show the same message
       checkboxContainer.style.cssText = `
         display: flex;
         align-items: center;
@@ -1034,7 +1067,6 @@ export class ModalManager extends Singleton<ModalManager> {
 
       checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
-      checkbox.id = 'quote-message-checkbox-' + messageId;
       checkbox.checked = true;
       checkbox.style.cssText = `
         width: 18px;
@@ -1043,8 +1075,7 @@ export class ModalManager extends Singleton<ModalManager> {
         accent-color: #5B3BEA;
       `;
 
-      const checkboxLabel = document.createElement('label');
-      checkboxLabel.htmlFor = 'quote-message-checkbox-' + messageId;
+      const checkboxLabel = document.createElement('span');
       checkboxLabel.style.cssText = `
         cursor: pointer;
         color: #495057;
@@ -1084,7 +1115,6 @@ export class ModalManager extends Singleton<ModalManager> {
     actionLabel.textContent = t('actionLabel') + ':';
 
     actionTypeSelect = document.createElement('select');
-    actionTypeSelect.id = 'modal-action-type-select';
     actionTypeSelect.style.cssText = `
       padding: 8px 12px;
       border: 1px solid #ced4da;
@@ -1128,7 +1158,6 @@ export class ModalManager extends Singleton<ModalManager> {
 
     // Workflow selector (hidden by default, shown when workflow selected)
     workflowSelectContainer = document.createElement('div');
-    workflowSelectContainer.id = 'workflow-selector-container';
     workflowSelectContainer.style.cssText = `
       display: none;
       align-items: center;
@@ -1149,7 +1178,6 @@ export class ModalManager extends Singleton<ModalManager> {
       workflowSelectContainer.appendChild(workflowLabel);
 
       workflowSelect = document.createElement('select');
-      workflowSelect.id = 'modal-workflow-select';
       workflowSelect.style.cssText = `
         padding: 8px 12px;
         border: 1px solid #ced4da;
@@ -1258,7 +1286,6 @@ export class ModalManager extends Singleton<ModalManager> {
   private async loadWorkflows(workflowSelect: HTMLSelectElement): Promise<void> {
     try {
       debugLogger.log('[ModalManager] Loading workflows...', {
-        workflowSelectId: workflowSelect.id,
         currentOptions: workflowSelect.options.length
       });
 
@@ -1349,6 +1376,7 @@ export class ModalManager extends Singleton<ModalManager> {
     displayType: 'string' | 'table' | 'object';
     fields?: EditableField[];
     tableData?: TableData | null;
+    textarea?: HTMLTextAreaElement;
     resultData: any;
     messageId: string;
     checkbox?: HTMLInputElement;
@@ -1362,10 +1390,8 @@ export class ModalManager extends Singleton<ModalManager> {
     // Collect content based on display type and action type
     switch (context.displayType) {
       case 'string':
-        // Find textarea in the modal and get its value
-        const textarea = document.querySelector('#modal-textarea');
-        if (textarea) {
-          const textValue = (textarea as HTMLTextAreaElement).value;
+        if (context.textarea) {
+          const textValue = context.textarea.value;
           // For workflow, wrap text in JSON structure
           if (actionType === 'workflow') {
             content = JSON.stringify({ text: textValue });
@@ -1413,23 +1439,23 @@ export class ModalManager extends Singleton<ModalManager> {
   }
 
   /**
-   * Send WhatsApp message
+   * Send WhatsApp message. Throws if WhatsApp refused it. After any other error it may have left already, so it is 'unsure'.
    */
-  private async sendWhatsAppMessage(chatId: string, message: string, quotedMessage?: string): Promise<void> {
+  private async sendWhatsAppMessage(
+    chatId: string, message: string, quotedMessage?: string
+  ): Promise<'sent' | 'sentWithoutQuote' | 'unsure'> {
+    let answer: messageSendResult | undefined;
     try {
-      if (quotedMessage) {
-        await this.waPro.sendMessage(chatId, message, {
-          quotedMsg: quotedMessage
-        });
-      } else {
-        await this.waPro.sendMessage(chatId, message);
-      }
-
-      debugLogger.log('[ModalManager] WhatsApp message sent:', chatId);
+      answer = await this.waPro.sendMessage(chatId, message, quotedMessage ? { quotedMsg: quotedMessage } : undefined);
     } catch (error) {
-      debugLogger.error('[ModalManager] Failed to send WhatsApp message:', error);
-      throw error;
+      debugLogger.error('[ModalManager] No answer after sending a WhatsApp message:', error);
+      return 'unsure';
     }
+    const said: unknown = answer?.messageSendResult;
+    if (said === 'OK') return answer?.quotedMsgFallback ? 'sentWithoutQuote' : 'sent';
+    debugLogger.error('[ModalManager] WhatsApp message not sent:', said);
+    if (typeof said === 'string' && /^(ERROR_(?!NETWORK$|UNKNOWN$)|Message send failed)/.test(said)) throw said;
+    return 'unsure';
   }
 
   /**
@@ -1565,6 +1591,16 @@ export class ModalManager extends Singleton<ModalManager> {
       cacheIndicator.style.boxShadow = '0 2px 4px rgba(255, 193, 7, 0.2)';
     });
 
+    const restore = () => {
+      cacheIndicator.innerHTML = `
+        <span style="font-size: 14px;">💾</span>
+        <span>${t('cache')}</span>
+        <span style="font-size: 10px; opacity: 0.9;">(${t('clickToRefresh')})</span>
+      `;
+      cacheIndicator.style.cursor = 'pointer';
+      cacheIndicator.style.pointerEvents = 'auto';
+    };
+
     // Click handler - clear cache and re-execute
     cacheIndicator.addEventListener('click', async () => {
       try {
@@ -1574,8 +1610,9 @@ export class ModalManager extends Singleton<ModalManager> {
         cacheIndicator.style.pointerEvents = 'none';
 
         // Clear cache and re-execute
-        if (options.clearCacheAndReexecute) {
-          await options.clearCacheAndReexecute();
+        if (options.clearCacheAndReexecute && !await options.clearCacheAndReexecute()) {
+          restore();
+          return;
         }
 
         // Close modal after successful refresh
@@ -1589,15 +1626,7 @@ export class ModalManager extends Singleton<ModalManager> {
           <span>${t('failed')}</span>
         `;
 
-        setTimeout(() => {
-          cacheIndicator.innerHTML = `
-            <span style="font-size: 14px;">💾</span>
-            <span>${t('cache')}</span>
-            <span style="font-size: 10px; opacity: 0.9;">(${t('clickToRefresh')})</span>
-          `;
-          cacheIndicator.style.cursor = 'pointer';
-          cacheIndicator.style.pointerEvents = 'auto';
-        }, 2000);
+        setTimeout(restore, 2000);
       }
     });
 
