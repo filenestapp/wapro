@@ -278,6 +278,7 @@ The auth errors in the table below use a string `code`. Other errors named in §
 | `409` | `GOOGLE_LINK_REQUIRES_LOGIN` | An account with this email exists but Google cannot vouch for current ownership (or several workspaces use it); sign in with the password |
 | `400` | `INVALID_REDIRECT_URI` | Desktop redirect URI is not a loopback address |
 | `503` | `GOOGLE_NOT_CONFIGURED` | Google sign-in is not configured |
+| `403` | `NO_ADMIN_ACCESS` | `/admin/auth/google` only (§5 item 15): no administrator who can use this route has the Google email |
 | `403` | `EMAIL_VERIFICATION_REQUIRED` | The workspace's account email is not verified and the server enforces verification (§4.1.2); verify with §4.1 item 10 |
 | `409` | `ACCOUNT_EMAIL_CHANGED` | Account state changed during verification or transfer. Refresh and restart. |
 | `409` | `ACCOUNT_RECOVERY_REQUIRED` | Stored address or linked identity needs reconciliation, or manual recovery is pending. Contact platform support. |
@@ -648,7 +649,7 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 1. **`POST /admin/register`** (Public, rate-limited `10/min`)
    - Request: `{ "email": "...", "password": "<>=8 chars>", "displayName": "...", "workspaceName": "...", "locale": "en", "code": "123456" }`
    - `displayName` and `workspaceName` are optional and follow the same rule as `POST /api/auth/register` (§4.1 item 2).
-   - `code` follows the same rule as `POST /api/auth/register`; code errors use §4.1.1. Admin Portal password reset and Google sign-in use `POST /api/auth/password/reset` and `POST /api/auth/google` (use the returned `adminToken`).
+   - `code` follows the same rule as `POST /api/auth/register`; code errors use §4.1.1. Admin Portal password reset and Google sign-up on the register page use `POST /api/auth/password/reset` and `POST /api/auth/google` (use the returned `adminToken`). The login page uses item 15.
    - Response `data`:
      ```json
      {
@@ -710,6 +711,12 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
    - The seat becomes inactive and the tokens of the former member invalid at once. When the invited person accepts, the seat becomes active for them with its number, its data and its place in the order of seats, except files that were already moved to the workspace owner (§4.5). The former member can no longer sign in to it.
    - When the invitation is withdrawn or expires, the seat stays inactive. An administrator can activate it again for the former member (item 12).
    - The invitation also ends when a platform administrator moves the user of the seat to another workspace, or when the user is deleted.
+15. **`POST /admin/auth/google`** (Public, rate-limited `30/min`)
+   - Request: `{ "idToken": "<Google ID token>" }`. The token is verified as in §4.1 item 8.
+   - Signs in the active administrator of an active workspace whose email equals the Google email. It never creates an account or a workspace. Platform super admins sign in with their password.
+   - A workspace user with the same email in the same workspace is linked to the Google account by the rules of §4.1 item 8. An administrator without such a user can sign in when Google vouches for current ownership of the address (§4.1 item 8).
+   - Response `data`: same shape as `POST /admin/login`: `{ "token": "<admin-session-token>", "user": { ... }, "permissions": [ ... ], "expiresAt": "..." }`.
+   - Errors: `403 NO_ADMIN_ACCESS` (no administrator who can use this route has the email), `403` account or workspace inactive, `401 GOOGLE_TOKEN_INVALID`, `401 GOOGLE_EMAIL_UNVERIFIED`, `409 GOOGLE_ACCOUNT_CONFLICT`, `409 GOOGLE_LINK_REQUIRES_LOGIN`, `400 EMAIL_TOO_LONG`, `503 GOOGLE_NOT_CONFIGURED`, `503 GOOGLE_UNAVAILABLE`.
 
 ---
 

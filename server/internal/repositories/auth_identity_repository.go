@@ -53,8 +53,11 @@ type CredentialReset struct {
 }
 
 // AdminSessionGrant identifies the sign-in an admin session is issued for. Subject is the
-// Google subject for a Google sign-in, empty otherwise.
+// Google subject for a Google sign-in, empty otherwise. AdminOnly is for an admin without
+// a workspace user of the same email, whose sign-in proved Email itself; the user fields are then
+// empty, and a grant that sets both is refused.
 type AdminSessionGrant struct {
+	AdminOnly         bool
 	UserID            uint
 	Subject           string
 	CredentialVersion uint
@@ -130,7 +133,8 @@ type AuthIdentityRepository interface {
 	// the workspace user and the admin and inserts only if the user is still active, uses email in
 	// tenantID at the grant's credential version (and is linked to the grant's Google subject,
 	// when one is given), the workspace is active, and the admin is an active RecoverableAdmin for
-	// email in tenantID. It reports whether it did.
+	// email in tenantID. For an AdminOnly grant, only the workspace and the admin are checked.
+	// It also stores the admin's last sign-in. It reports whether it did.
 	CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error)
 	// FindAccountOwner returns the workspace's account: its owner user with an email (the
 	// lowest id if there are several), or nil when the workspace has none.
@@ -804,26 +808,31 @@ func (r *authIdentityRepository) TouchLastLogin(ctx context.Context, userID uint
 
 func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, grant AdminSessionGrant, session *models.AdminSession) (bool, error) {
 	adminUserID, tenantID, email := grant.AdminUserID, grant.TenantID, grant.Email
+	if grant.AdminOnly != (grant.UserID == 0) || (grant.AdminOnly && (grant.Subject != "" || grant.CredentialVersion != 0)) {
+		return false, nil
+	}
 	created := false
 	err := r.quiet(ctx).Transaction(func(tx *gorm.DB) error {
 		// Same lock order as reset and link: user rows, then the tenant, then admin rows.
-		var user models.User
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", grant.UserID).Take(&user).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(user.Status, "active") || user.TenantID != tenantID || !sameEmail(user.Email, email) ||
-			user.CredentialVersion != grant.CredentialVersion {
-			return nil
-		}
-		if grant.Subject != "" && (user.GoogleSub == nil || *user.GoogleSub != grant.Subject) {
-			return nil
+		if !grant.AdminOnly {
+			var user models.User
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", grant.UserID).Take(&user).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(user.Status, "active") || user.TenantID != tenantID || !sameEmail(user.Email, email) ||
+				user.CredentialVersion != grant.CredentialVersion {
+				return nil
+			}
+			if grant.Subject != "" && (user.GoogleSub == nil || *user.GoogleSub != grant.Subject) {
+				return nil
+			}
 		}
 		var tenant models.Tenant
-		err = tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", tenantID).Take(&tenant).Error
+		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", tenantID).Take(&tenant).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -846,6 +855,9 @@ func (r *authIdentityRepository) CreateAdminSessionFor(ctx context.Context, gran
 		}
 		session.AdminUserID = admin.ID
 		if err := tx.Create(session).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&admin).UpdateColumn("last_login_at", time.Now().UTC()).Error; err != nil {
 			return err
 		}
 		created = true

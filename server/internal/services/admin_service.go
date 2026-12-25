@@ -221,6 +221,24 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 	}, nil
 }
 
+// SessionResponse describes a session that another sign-in issued, in the shape of Login.
+func (s *AdminAuthService) SessionResponse(ctx context.Context, token string) (*LoginResponse, error) {
+	session, err := s.sessionRepo.FindByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	permissions, err := s.GetPermissionsForUser(ctx, &session.AdminUser)
+	if err != nil {
+		permissions = []string{}
+	}
+	return &LoginResponse{
+		Token:       token,
+		User:        s.toUserInfo(&session.AdminUser),
+		Permissions: permissions,
+		ExpiresAt:   session.ExpiresAt,
+	}, nil
+}
+
 // Logout invalidates session
 func (s *AdminAuthService) Logout(ctx context.Context, token string) error {
 	return s.sessionRepo.DeleteByToken(ctx, token)

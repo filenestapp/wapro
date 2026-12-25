@@ -331,7 +331,7 @@ func fillOpenAPIPath(path string, args map[string]any) (string, map[string]bool,
 
 func shouldExcludeAdminMCPPath(path string) bool {
 	switch path {
-	case "/admin/login", "/admin/swagger", "/admin/mcp":
+	case "/admin/login", "/admin/auth/google", "/admin/swagger", "/admin/mcp":
 		return true
 	default:
 		// Account email verification is for the signed-in person (the MCP route itself is gated

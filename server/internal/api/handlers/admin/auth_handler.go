@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,7 @@ import (
 type AdminAuthHandler struct {
 	adminService *services.AdminAuthService
 	translator   *i18n.Manager
+	accounts     *services.AuthService
 }
 
 func NewAdminAuthHandler(adminService *services.AdminAuthService, translator *i18n.Manager) *AdminAuthHandler {
@@ -46,6 +49,45 @@ func (h *AdminAuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	response.Success(c, resp)
+}
+
+// SetAccounts wires the account service that verifies Google sign-ins.
+func (h *AdminAuthHandler) SetAccounts(accounts *services.AuthService) {
+	h.accounts = accounts
+}
+
+// GoogleSignIn handles POST /admin/auth/google. It answers like Login.
+func (h *AdminAuthHandler) GoogleSignIn(c *gin.Context) {
+	var req services.AdminGoogleSignInRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequestError(c, err.Error())
+		return
+	}
+	token, err := "", services.ErrGoogleNotConfigured
+	if h.accounts != nil {
+		token, err = h.accounts.SignInAdminWithGoogle(c.Request.Context(), req, services.AdminClient{
+			IPAddress: c.ClientIP(),
+			UserAgent: c.GetHeader("User-Agent"),
+		})
+	}
+	if err != nil {
+		if status, code, message, _, ok := services.AuthErrorPayload(err); ok {
+			c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+			return
+		}
+		if errors.Is(err, services.ErrTenantInactive) {
+			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Account or workspace is inactive")
+			return
+		}
+		response.InternalServerError(c, h.t(c, "error.login.failed"), err)
+		return
+	}
+	resp, err := h.adminService.SessionResponse(c.Request.Context(), token)
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.login.failed"), err)
+		return
+	}
 	response.Success(c, resp)
 }
 

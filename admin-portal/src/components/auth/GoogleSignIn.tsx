@@ -73,15 +73,17 @@ const emailFromIdToken = (idToken: string): string => {
 };
 
 interface GoogleSignInProps {
+  // login: only an existing admin gets in. register: a new Google account gets a workspace.
+  mode: 'login' | 'register';
   locale: string;
   onSignedIn: () => void;
   onError: (message: string | null) => void;
 }
 
-// "Continue with Google" (contract §4.1 item 8). Hidden when no Google client ID is configured.
-const GoogleSignIn: React.FC<GoogleSignInProps> = ({ locale, onSignedIn, onError }) => {
+// "Continue with Google" (contract §5 on the login page, §4.1 item 8 on the register page). Hidden when no Google client ID is configured.
+const GoogleSignIn: React.FC<GoogleSignInProps> = ({ mode, locale, onSignedIn, onError }) => {
   const intl = useIntl();
-  const { loginWithGoogle, cancelPendingSignIn, currentAttempt } = useAuth();
+  const { loginWithGoogle, registerWithGoogle, cancelPendingSignIn, currentAttempt } = useAuth();
   // The sign-in marker when this button was clicked; a credential that arrives after another
   // sign-in started (for example a password login) is dropped.
   const clickedAt = useRef<number | null>(null);
@@ -98,11 +100,9 @@ const GoogleSignIn: React.FC<GoogleSignInProps> = ({ locale, onSignedIn, onError
   const failed = () => intl.formatMessage({ id: 'auth.error.GOOGLE_TOKEN_INVALID', defaultMessage: 'Google sign-in failed. Please try again.' });
 
   const signIn = (idToken: string, emailCode?: string) =>
-    loginWithGoogle({
-      idToken,
-      emailCode,
-      locale: apiLocale,
-    });
+    mode === 'login'
+      ? loginWithGoogle(idToken)
+      : registerWithGoogle({ idToken, emailCode, locale: apiLocale });
 
   const handleCredential = async (idToken: string) => {
     onError(null);

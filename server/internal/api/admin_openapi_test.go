@@ -207,6 +207,7 @@ func adminOpenAPIRoutesForTest() gin.RoutesInfo {
 	routeKeys := []string{
 		"POST /admin/auth/email/recovery/confirm",
 		"POST /admin/login",
+		"POST /admin/auth/google",
 		"POST /admin/logout",
 		"GET /admin/me",
 		"POST /admin/change-password",

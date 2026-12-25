@@ -18,6 +18,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 	if deps.AuthService != nil {
 		adminUser.SetSeatPolicy(deps.AuthService.SeatPolicy)
 		adminUser.SetSeatInvitations(deps.AuthService)
+		adminAuth.SetAccounts(deps.AuthService)
 	}
 	adminAnalytics := admin.NewAdminAnalyticsHandler(deps.AnalyticsService, deps.Translator)
 	adminTenant := admin.NewAdminTenantHandler(deps.Database, deps.Translator)
@@ -57,6 +58,7 @@ func SetupAdminRoutes(router *gin.Engine, deps Dependencies) {
 		adminAccountEmail := admin.NewAccountEmailHandler(deps.AuthService)
 		adminGroup.POST("/auth/email/recovery/confirm", middleware.RateLimit("admin_recovery_complete", 10, time.Minute), adminAccountEmail.CompleteRecovery)
 		adminGroup.POST("/login", middleware.RateLimit("admin_login", 15, time.Minute), adminAuth.Login)
+		adminGroup.POST("/auth/google", middleware.RateLimit("admin_google", 30, time.Minute), adminAuth.GoogleSignIn)
 		adminGroup.POST("/register", middleware.RateLimit("admin_register", 10, time.Minute), adminBilling.Register)
 		allowPublicSwagger := deps.Config == nil ||
 			!strings.EqualFold(deps.Config.Logging.Environment, "production") ||

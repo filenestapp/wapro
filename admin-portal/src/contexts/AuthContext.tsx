@@ -31,7 +31,10 @@ interface AuthContextType {
   // (cancelPendingSignIn or a newer sign-in); errors of a cancelled attempt are dropped.
   login: (username: string, password: string, tenantCode?: string) => Promise<boolean>;
   registerWorkspace: (data: RegisterWorkspaceRequest) => Promise<boolean>;
-  loginWithGoogle: (data: GoogleSignInRequest) => Promise<boolean>;
+  // The login page: an existing admin only.
+  loginWithGoogle: (idToken: string) => Promise<boolean>;
+  // The register page: creates a workspace for a new Google account.
+  registerWithGoogle: (data: GoogleSignInRequest) => Promise<boolean>;
   cancelPendingSignIn: () => void;
   // A marker that changes whenever a sign-in starts or is cancelled.
   currentAttempt: () => number;
@@ -49,8 +52,8 @@ interface AuthContextType {
   updatePlan: (subscription: SubscriptionSnapshot) => void;
 }
 
-// Client-side error code: Google sign-in succeeded but returned no Admin Portal session.
-export const NO_ADMIN_ACCESS = 'NO_ADMIN_ACCESS';
+// Client-side error code: the Google account on the register page got no Admin Portal session.
+const NO_PORTAL_SESSION = 'NO_PORTAL_SESSION';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -122,7 +125,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const checkAuth = async () => {
     try {
-      const result = await apiService.me();
+      // An expired session shows the login page at the requested address, not at /login.
+      const result = await apiService.me({ skipAuthRedirect: true });
       setUser(result.user);
       setPermissions(result.permissions);
     } catch (error) {
@@ -157,14 +161,22 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       }
     });
 
-  // Google sign-in (contract §4.1 item 8). The Admin Portal session is the response's
+  const loginWithGoogle = (idToken: string) =>
+    runAttempt(async (isCurrent) => {
+      const result = await apiService.loginWithGoogle(idToken);
+      if (!isCurrent()) return false;
+      commitSession(result.token, result.user, result.permissions);
+      return true;
+    });
+
+  // Google sign-up (contract §4.1 item 8). The Admin Portal session is the response's
   // `adminToken`; an account without workspace admin access gets no session here.
-  const loginWithGoogle = (data: GoogleSignInRequest) =>
+  const registerWithGoogle = (data: GoogleSignInRequest) =>
     runAttempt(async (isCurrent) => {
       const result = await apiService.googleSignIn(data);
       if (!isCurrent()) return false;
       if (!result.adminToken) {
-        throw new ApiError('This Google account has no Admin Portal access.', NO_ADMIN_ACCESS);
+        throw new ApiError('This Google account has no Admin Portal access.', NO_PORTAL_SESSION);
       }
       return establishSession(result.adminToken, isCurrent);
     });
@@ -199,6 +211,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     login,
     registerWorkspace,
     loginWithGoogle,
+    registerWithGoogle,
     cancelPendingSignIn,
     currentAttempt,
     logout,

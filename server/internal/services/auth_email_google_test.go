@@ -263,6 +263,12 @@ func (r *memIdentityRepo) LinkGoogle(ctx context.Context, link repositories.Goog
 func (r *memIdentityRepo) CreateAdminSessionFor(ctx context.Context, grant repositories.AdminSessionGrant, session *models.AdminSession) (bool, error) {
 	adminUserID, tenantID, email := grant.AdminUserID, grant.TenantID, grant.Email
 	u, ok := r.users.users[grant.UserID]
+	if grant.AdminOnly {
+		if grant.UserID != 0 || grant.Subject != "" || grant.CredentialVersion != 0 {
+			return false, nil
+		}
+		u, ok = &models.User{TenantID: tenantID, Email: email, Status: "active"}, true
+	}
 	if !ok || !strings.EqualFold(u.Status, "active") || u.TenantID != tenantID || NormalizeEmail(u.Email) != NormalizeEmail(email) ||
 		u.CredentialVersion != grant.CredentialVersion {
 		return false, nil

@@ -255,7 +255,11 @@ const App: React.FC = () => {
       onLocaleChange={setLocale}
       onThemeModeChange={setThemeMode}
       onNavigate={(key) => navigate(`/${key}`)}
-      onLogout={logout}
+      onLogout={async () => {
+        await logout();
+        // The next person to sign in here does not start at this person's page.
+        navigate('/login', { replace: true });
+      }}
       onChangeMailbox={canChangeMailbox ? () => setChangingMailbox(true) : undefined}
     >
       {changingMailbox && canChangeMailbox && (

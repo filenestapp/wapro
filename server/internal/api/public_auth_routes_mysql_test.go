@@ -308,6 +308,7 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		freshAddress      = "fresh@example.test"
 		deskAddress       = "desk@example.test"
 		portalAddress     = "portal@example.test"
+		staffAddress      = "staff@example.test"
 	)
 	const (
 		signupPassword = "signup-passphrase-one"
@@ -342,6 +343,8 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 		identities: map[string]services.GoogleIdentity{
 			"token-fresh":  {Subject: "subject-fresh", Email: freshAddress, Name: "Fresh", HostedDomain: "example.test"},
 			"token-signup": {Subject: "subject-signup", Email: signupAddress, HostedDomain: "example.test"},
+			"token-staff":  {Subject: "subject-staff", Email: staffAddress, HostedDomain: "example.test"},
+			"token-nobody": {Subject: "subject-nobody", Email: "nobody@example.test", HostedDomain: "example.test"},
 			"token-desk":   {Subject: "subject-desk", Email: deskAddress, Name: "Desk", HostedDomain: "example.test"},
 		},
 		tokens: map[string]string{"code-desk": "token-desk", "code-unknown": "token-unknown"},
@@ -679,6 +682,63 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	expect("google with a rejected token", post("/api/auth/google", `{"idToken":"bogus"}`), http.StatusUnauthorized, "GOOGLE_TOKEN_INVALID", "Google sign-in failed. Please try again.")
 	expect("google during an outage", post("/api/auth/google", `{"idToken":"token-outage"}`), http.StatusServiceUnavailable, "GOOGLE_UNAVAILABLE", "Google sign-in is temporarily unavailable. Please try again later.")
 	expect("google without a token", post("/api/auth/google", `{}`), http.StatusBadRequest, "", "")
+
+	// The Admin Portal signs in existing admins with Google and creates nothing.
+	const portalGoogle = "/admin/auth/google"
+	keep("token-staff", "token-nobody", "subject-staff", "subject-nobody", staffAddress)
+	staff := models.AdminUser{TenantID: &created.Tenant.ID, Username: "staff", Email: staffAddress, Role: "viewer", IsActive: true, PasswordHash: "x"}
+	create(&staff)
+	count := func() (n [2]int64) {
+		t.Helper()
+		for i, model := range []any{&models.Tenant{}, &models.User{}} {
+			if err := db.Model(model).Count(&n[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		return n
+	}
+	before := count()
+	portalSession := func(step, token, email string) {
+		t.Helper()
+		reply := expect(step, post(portalGoogle, fmt.Sprintf(`{"idToken":%q}`, token)), http.StatusOK, "", "")
+		var s struct {
+			Token string `json:"token"`
+			User  struct {
+				Email      string `json:"email"`
+				TenantCode string `json:"tenantCode"`
+			} `json:"user"`
+			Permissions []string  `json:"permissions"`
+			ExpiresAt   time.Time `json:"expiresAt"`
+		}
+		if err := json.Unmarshal(reply.envelope.Data, &s); err != nil || s.Token == "" || s.User.Email != email || s.User.TenantCode == "" || s.Permissions == nil || !s.ExpiresAt.After(time.Now()) {
+			t.Fatalf("%s: unexpected session: %v: %s", step, err, reply.body)
+		}
+		keep(s.Token)
+		if me := call(http.MethodGet, "/admin/me", "", s.Token); me.status != http.StatusOK || !strings.Contains(me.body, email) {
+			t.Fatalf("%s: the session does not work: %d: %s", step, me.status, me.body)
+		}
+		var stored models.AdminSession
+		if err := db.Preload("AdminUser").Where("token = ?", s.Token).Take(&stored).Error; err != nil || stored.IPAddress == "" || stored.AdminUser.LastLoginAt == nil {
+			t.Fatalf("%s: incomplete session row: %v", step, err)
+		}
+	}
+	portalSession("portal google owner", "token-signup", signupAddress)
+	portalSession("portal google added admin", "token-staff", staffAddress)
+	const noAccess = "This Google account has no Admin Portal access."
+	expect("portal google unknown account", post(portalGoogle, `{"idToken":"token-nobody"}`), http.StatusForbidden, "NO_ADMIN_ACCESS", noAccess)
+	if err := db.Model(&staff).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	expect("portal google inactive admin", post(portalGoogle, `{"idToken":"token-staff"}`), http.StatusForbidden, "", "Account or workspace is inactive")
+	if err := db.Model(&staff).Updates(map[string]any{"is_active": true, "is_super_admin": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	expect("portal google platform admin", post(portalGoogle, `{"idToken":"token-staff"}`), http.StatusForbidden, "NO_ADMIN_ACCESS", noAccess)
+	expect("portal google with a rejected token", post(portalGoogle, `{"idToken":"bogus"}`), http.StatusUnauthorized, "GOOGLE_TOKEN_INVALID", "Google sign-in failed. Please try again.")
+	expect("portal google without a token", post(portalGoogle, `{}`), http.StatusBadRequest, "", "")
+	if after := count(); after != before {
+		t.Fatalf("portal google created rows: %v, want %v", after, before)
+	}
 
 	const exchangePath = "/api/auth/google/exchange"
 	const loopback = `,"codeVerifier":"synthetic-verifier","redirectUri":"http://127.0.0.1:53682/callback","locale":"en"}`
