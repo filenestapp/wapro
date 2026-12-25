@@ -64,7 +64,6 @@ export const zh = {
   viewMore: '查看更多',
   syncing: '同步中…',
   synced: '已同步',
-  syncFailedReason: '同步失败。{0}',
 
   // Quick replies
   quickReplyTitle: '快捷回复',

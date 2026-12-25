@@ -136,9 +136,10 @@ export class ReplyDesk {
     if (round !== this.round) return false;
     const now = this.get(chatId);
     const isSame = now.text === state.text;
-    const filled = now.filled || (!problem && isSame);
+    // Text that is in the box is the one from before. Otherwise the box was empty, and nobody knows what became of it.
+    const filled = problem ? now.filled && problem === 'aiDraftOccupied' : isSame;
     // After a wait that is too long it can be there already.
-    const maybeFilled = now.maybeFilled || problem === 'late' || problem === 'unclear' || (!problem && !isSame);
+    const maybeFilled = now.maybeFilled || problem === 'late' || problem === 'unclear' || (!filled && (!problem || now.filled));
     // Not for another text that was written meanwhile.
     if (now.filling === filling) this.set(chatId, { ...now, filling: undefined, filled, maybeFilled, notice: problem ? NOTICES[problem] || 'companionFillFailed' : '' });
     return !problem;

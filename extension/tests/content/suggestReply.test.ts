@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FILL_WAIT_MS } from '../../content/services/chatCompanion/replyDesk'
 import { createReplyHost } from '../../content/services/chatCompanion/replyHost'
 import { ApiProxyService } from '../../content/services/ApiProxyService'
 import { setPanelCovered } from '../../content/services/panelCover'
@@ -14,6 +15,18 @@ describe('what the suggested reply does in WhatsApp', () => {
   const wa = Object.fromEntries(['getChatMessage', 'getMessageById', 'getActiveChatId', 'setInputText', 'sendMessage']
     .map(name => [name, vi.fn()])) as Record<string, any>
   const replyHost = createReplyHost(() => createWAProProxy())
+  // As the page does it, with what WhatsApp itself is told.
+  wa.fillEmptyInput = (...args: [string, string, number]) => {
+    const service = WAProService.getInstance() as any
+    const setInputText = vi.spyOn(service, 'setInputText').mockImplementation((...given) => wa.setInputText(...given))
+    ;(window as any).WPP = { chat: { getActiveChat: () => ({ id: { _serialized: pageChat } }) } }
+    try {
+      return service.fillEmptyInput(...args)
+    } finally {
+      delete (window as any).WPP
+      setInputText.mockRestore()
+    }
+  }
   const page = async ({ data }: MessageEvent) => {
     if (data?.type !== 'WA_PLUS_REQUEST') return
     const payload = await wa[data.payload.method](...data.payload.args)
@@ -22,11 +35,13 @@ describe('what the suggested reply does in WhatsApp', () => {
   }
   const signal = () => new AbortController().signal
   let editor: HTMLElement
+  let pageChat = ANA
   let ask: any
 
   beforeEach(() => {
     expect((window as any).WPP).toBeUndefined()
     window.addEventListener('message', page)
+    pageChat = ANA
     setPanelCovered(false)
     document.body.innerHTML = '<div id="main"><footer><div contenteditable="true" role="textbox" data-tab="10"></div></footer></div>'
     editor = document.querySelector('[contenteditable]')!
@@ -112,6 +127,46 @@ describe('what the suggested reply does in WhatsApp', () => {
     expect(await replyHost.fill(ANA, 'text', signal())).toBe('unclear')
     wa.setInputText.mockResolvedValueOnce(false)
     expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftNotApplied')
+  })
+
+  it('looks once more in the page, in the moment before it writes', async () => {
+    const { fillEmptyInput } = wa
+    const meanwhile = (change: () => void) => {
+      wa.fillEmptyInput = async (...args: any[]) => {
+        change()
+        return fillEmptyInput(...args)
+      }
+    }
+    try {
+      meanwhile(() => { editor.textContent = 'typed' })
+      expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftOccupied')
+      expect(editor.textContent).toBe('typed')
+      editor.textContent = ''
+      meanwhile(() => { pageChat = 'ben@c.us' })
+      expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftNotApplied')
+      pageChat = ANA
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now')
+      meanwhile(() => { clock.mockReturnValue(now + 60_000) })
+      expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftNotApplied')
+      expect(wa.setInputText).not.toHaveBeenCalled()
+      clock.mockRestore()
+      // The companion waits this long, so later nothing may arrive.
+      const [before, until] = [Date.now(), vi.fn()]
+      wa.fillEmptyInput = async (...args: any[]) => {
+        until(args[2])
+        return false
+      }
+      await replyHost.fill(ANA, 'text', signal())
+      expect(until.mock.calls[0][0] - before).toBeGreaterThanOrEqual(FILL_WAIT_MS)
+      expect(until.mock.calls[0][0] - Date.now()).toBeLessThanOrEqual(FILL_WAIT_MS)
+      // Without the ID, WhatsApp writes at once.
+      meanwhile(() => undefined)
+      expect(await replyHost.fill(ANA, 'text', signal())).toBeUndefined()
+      expect(wa.setInputText.mock.calls).toEqual([['text']])
+    } finally {
+      wa.fillEmptyInput = fillEmptyInput
+    }
   })
 
   it('counts a message as sent only when WhatsApp says so', async () => {

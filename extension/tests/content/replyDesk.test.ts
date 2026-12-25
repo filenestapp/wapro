@@ -512,6 +512,19 @@ describe('suggested replies', () => {
     expect(desk.get(ANA).step).toBe('idle')
   })
 
+  it.each(['unclear', 'aiDraftCancelled', 'aiDraftNotApplied'])('keeps the text when it is put there once more and does not surely arrive (%s)', async problem => {
+    await desk.write(ANA)
+    await desk.fill(ANA)
+    host.fill.mockResolvedValueOnce(problem)
+    await desk.fill(ANA)
+    expect(desk.get(ANA)).toMatchObject({ filled: false, maybeFilled: true })
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', text: expect.stringMatching(/./) })
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
   it('does not forget that a text can be in the message box when it cannot be put there again', async () => {
     await desk.write(ANA)
     host.fill.mockResolvedValueOnce('unclear').mockResolvedValueOnce('aiDraftOccupied')

@@ -255,7 +255,6 @@ export const ja = {
   viewMore: 'もっと見る',
   syncing: '同期中…',
   synced: '同期しました',
-  syncFailedReason: '同期に失敗しました。{0}',
 
   // Quick replies
   quickReplyTitle: 'クイック返信',

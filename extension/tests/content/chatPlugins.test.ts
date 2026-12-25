@@ -74,7 +74,11 @@ describe('plugin cards', () => {
       load: () => undefined,
       remove: () => undefined,
     })
-    button(show({ sync: true }), 'Sync').click()
+    const first = button(show({ sync: true }), 'Sync')
+    const press = (repeat: boolean, key = 'Enter') => first.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, cancelable: true }))
+    // The browser makes a click of each one that is not prevented.
+    expect([press(false), press(true), press(true, 'Tab')]).toEqual([true, false, true])
+    first.click()
     const again = new PluginCards(ANA).element
     expect(button(again, 'Syncing…').getAttribute('aria-disabled')).toBe('true')
     answers[0].reject(new Error('Several contacts match'))

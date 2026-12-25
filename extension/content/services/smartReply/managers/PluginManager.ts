@@ -118,14 +118,14 @@ export class PluginManager extends Singleton<PluginManager> {
         const { type, payload } = event.data || {};
         // Only a panel that has just started sends its settings along with APP_READY.
         if (type === 'APP_READY' && payload?.btnConfig) {
-          if (panelWasReady) finish(new Error('WA Pro restarted. Please try again.'));
+          if (panelWasReady) finish(new Error(t('failUnsure')));
           panelWasReady = true;
         } else if (type === 'SYNC_TO_PLUGIN_RESPONSE' && event.data.requestId === requestId) {
           finish(payload?.success ? undefined : new Error(payload?.error || ''));
         }
       };
       // The panel itself gives up on a plugin after 5 minutes.
-      const timeout = setTimeout(() => finish(new Error('No answer.')), SYNC_TIMEOUT_MS);
+      const timeout = setTimeout(() => finish(new Error(t('failUnsure'))), SYNC_TIMEOUT_MS);
       window.addEventListener('message', handleMessage);
       const { requestId } = mainUI.sendToIframe({
         type: 'SYNC_TO_PLUGIN',
@@ -810,7 +810,8 @@ export class PluginManager extends Singleton<PluginManager> {
               debugLogger.error('[Plugins] Sync failed:', pluginId);
               showSyncButton(`🔄 ${t('sync')}`);
               const reason = error instanceof Error ? error.message : '';
-              syncError.textContent = t('syncFailedReason').replace('{0}', () => reason).trim();
+              // The reason can also be that it may have been synced.
+              syncError.textContent = reason || t('companionSyncFailed');
               linkContainer.appendChild(syncError);
             } finally {
               syncButton.disabled = false;
