@@ -11,6 +11,7 @@ import AuthPage from '../components/auth/AuthPage';
 import { useAuthPage } from '../components/auth/useAuthPage';
 import { authErrorMessage } from '../utils/authErrors';
 import { isPaidPlanCode, parseBillingInterval } from '../config/billingPlans';
+import { pageAfterSignIn } from '../config/afterSignIn';
 import type { BillingInterval, PaidPlanCode } from '../services/api';
 
 interface LoginFormValues {
@@ -58,7 +59,7 @@ const LoginPage: React.FC = () => {
     if (notice?.plan) {
       navigate(`/billing?plan=${notice.plan.code}&interval=${notice.plan.interval}`, { replace: true });
     } else {
-      navigate('/dashboard');
+      navigate(pageAfterSignIn(location), { replace: true });
     }
   };
 
@@ -116,7 +117,7 @@ const LoginPage: React.FC = () => {
         />
       )}
 
-      <GoogleSignIn locale={locale} onSignedIn={goToApp} onError={setError} />
+      <GoogleSignIn mode="login" locale={locale} onSignedIn={goToApp} onError={setError} />
 
       <Form
         name="login"

@@ -245,7 +245,7 @@ const expectShape = <T,>(value: T, ok: boolean): T => {
 // Sign-in and recovery requests answer 401 for bad credentials; those must surface as form
 // errors instead of the session-expired redirect.
 const isAuthRequest = (url?: string) =>
-  !!url && (url.startsWith('/api/auth/') || url === '/admin/login' || url === '/admin/register');
+  !!url && (url.startsWith('/api/auth/') || url === '/admin/login' || url === '/admin/auth/google' || url === '/admin/register');
 
 
 class ApiService {
@@ -289,7 +289,13 @@ class ApiService {
         if (error.response?.status === 401 && !isAuthRequest(error.config?.url) && !error.config?.skipAuthRedirect) {
           // Token过期或无效，清除token并重定向到登录页
           this.clearAuth();
-          window.location.href = '/login';
+          if (error.config?.headers?.Authorization) {
+            // The session is over: the login page opens at the same address (App.tsx), so the person
+            // returns there. Several requests can fail together, each asks for the same reload.
+            window.location.reload();
+          } else {
+            window.location.href = '/login';
+          }
         }
 
         // Contract §4.1.2: the workspace must verify (or bind) its account email first.
@@ -449,6 +455,16 @@ class ApiService {
     return expectShape(res, isRecord(res) && isNonEmptyString(res.token) && isAdminProfile(res.user) && isPermissionList(res.permissions));
   }
 
+  // Signs in an existing admin with Google (contract §5). It never creates a workspace.
+  async loginWithGoogle(idToken: string) {
+    const res = await this.request<{ token: string; user: any; permissions: string[]; expiresAt: string }>({
+      method: 'POST',
+      url: '/admin/auth/google',
+      data: { idToken },
+    });
+    return expectShape(res, isRecord(res) && isNonEmptyString(res.token) && isAdminProfile(res.user) && isPermissionList(res.permissions));
+  }
+
   async registerWorkspace(data: RegisterWorkspaceRequest) {
     const res = await this.request<RegisterWorkspaceResponse>({
       method: 'POST',
@@ -583,6 +599,8 @@ class ApiService {
     return this.request<{ message: string }>({
       method: 'POST',
       url: '/admin/logout',
+      // The session may be over already. The caller opens the login page itself.
+      skipAuthRedirect: true,
     });
   }
 

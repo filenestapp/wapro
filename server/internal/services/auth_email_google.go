@@ -338,7 +338,7 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 				AdminUserID:       admin.ID,
 				TenantID:          user.TenantID,
 				Email:             user.Email,
-			})
+			}, AdminClient{})
 			if err != nil {
 				return nil, err
 			}
@@ -350,7 +350,7 @@ func (s *AuthService) signInGoogleIdentity(ctx context.Context, identity *Google
 
 // guardedAdminSession issues an admin session only if the grant still holds when the session is
 // inserted (see CreateAdminSessionFor); it returns "" when it no longer does.
-func (s *AuthService) guardedAdminSession(ctx context.Context, grant repositories.AdminSessionGrant) (string, error) {
+func (s *AuthService) guardedAdminSession(ctx context.Context, grant repositories.AdminSessionGrant, client AdminClient) (string, error) {
 	tok, err := s.GenerateRandomToken()
 	if err != nil {
 		return "", err
@@ -358,6 +358,8 @@ func (s *AuthService) guardedAdminSession(ctx context.Context, grant repositorie
 	created, err := s.identityRepo.CreateAdminSessionFor(ctx, grant, &models.AdminSession{
 		Token:     tok,
 		ExpiresAt: time.Now().Add(24 * time.Hour),
+		IPAddress: client.IPAddress,
+		UserAgent: client.UserAgent,
 		IsActive:  true,
 	})
 	if err != nil || !created {
@@ -438,6 +440,8 @@ func AuthErrorPayload(err error) (status int, code string, message string, retry
 		return http.StatusUnauthorized, "GOOGLE_TOKEN_INVALID", "Google sign-in failed. Please try again.", 0, true
 	case errors.Is(err, ErrInvalidRedirectURI):
 		return http.StatusBadRequest, "INVALID_REDIRECT_URI", "Redirect URI must be a loopback address.", 0, true
+	case errors.Is(err, ErrNoAdminAccess):
+		return http.StatusForbidden, "NO_ADMIN_ACCESS", "This Google account has no Admin Portal access.", 0, true
 	case errors.Is(err, ErrGoogleEmailCodeRequired):
 		return http.StatusConflict, "GOOGLE_EMAIL_CODE_REQUIRED", "Confirm your email address to finish signing up with Google.", 0, true
 	case errors.Is(err, ErrGoogleLinkRequiresLogin):

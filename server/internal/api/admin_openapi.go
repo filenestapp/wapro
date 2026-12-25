@@ -158,6 +158,14 @@ func adminOpenAPISchemas() gin.H {
 				"tenantCode": gin.H{"type": "string", "example": "tenant-a"},
 			},
 		},
+		"GoogleSignInRequest": gin.H{
+			"type":        "object",
+			"required":    []string{"idToken"},
+			"description": "Google sign-in of an existing workspace administrator.",
+			"properties": gin.H{
+				"idToken": gin.H{"type": "string", "description": "Google ID token from Google Identity Services."},
+			},
+		},
 		"LoginResponse": gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -1263,6 +1271,13 @@ func operationSuccessResponse(method, path string) gin.H {
 	}
 
 	switch method + " " + path {
+	case "POST /admin/auth/google":
+		return successDataResponse("Admin sign-in succeeded.", schemaRef("LoginResponse"), gin.H{
+			"token":       "6f8b2a...",
+			"user":        gin.H{"id": 12, "tenantId": 3, "username": "owner@example.com", "email": "owner@example.com", "role": "admin", "isSuperAdmin": false, "isActive": true},
+			"permissions": []string{"contacts:read", "billing:manage"},
+			"expiresAt":   "2026-04-25T09:00:00Z",
+		})
 	case "POST /admin/login":
 		return successDataResponse("Admin login succeeded.", schemaRef("LoginResponse"), gin.H{
 			"token":       "6f8b2a...",
@@ -1610,6 +1625,8 @@ func requestSchemaName(method, path string) string {
 		return "RecoveryConfirmation"
 	case path == "/admin/login":
 		return "LoginRequest"
+	case path == "/admin/auth/google":
+		return "GoogleSignInRequest"
 	case path == "/admin/register":
 		return "RegisterRequest"
 	case path == "/admin/billing/checkout-session":
@@ -1691,6 +1708,8 @@ func operationDescription(method, path string) string {
 			return "Only the intended recipient can submit the private recovery link token, email and code. No session required."
 		case "/admin/login":
 			return "Authenticate an admin user and create a 24-hour admin session token."
+		case "/admin/auth/google":
+			return "Sign in an existing workspace administrator with a Google ID token. Never creates an account or a workspace."
 		case "/admin/register":
 			return "Self-serve workspace registration. Creates a tenant, owner admin account, and starter trial subscription."
 		case "/admin/openapi.json", "/admin/swagger.json":
@@ -1716,7 +1735,7 @@ func operationDescription(method, path string) string {
 
 func isPublicAdminOpenAPIRoute(path string) bool {
 	switch path {
-	case "/admin/auth/email/recovery/confirm", "/admin/login", "/admin/register", "/admin/openapi.json", "/admin/swagger.json":
+	case "/admin/auth/email/recovery/confirm", "/admin/login", "/admin/auth/google", "/admin/register", "/admin/openapi.json", "/admin/swagger.json":
 		return true
 	default:
 		return false
@@ -2113,6 +2132,8 @@ func requestExample(method, path string) gin.H {
 	switch requestSchemaName(method, path) {
 	case "LoginRequest":
 		return gin.H{"username": "admin", "password": "your-admin-password"}
+	case "GoogleSignInRequest":
+		return gin.H{"idToken": "eyJhbGciOi..."}
 	case "RegisterRequest":
 		return gin.H{"email": "owner@example.com", "password": "StrongPassword123!", "displayName": "Alex Chen", "workspaceName": "Acme Sales", "locale": "en", "code": "123456"}
 	case "BillingCheckoutRequest":
@@ -2404,6 +2425,7 @@ func routeSummaries() map[string]string {
 	return map[string]string{
 		"POST /admin/auth/email/recovery/confirm":           "Complete account recovery as the recipient",
 		"POST /admin/login":                                 "Admin login",
+		"POST /admin/auth/google":                           "Admin sign-in with Google",
 		"POST /admin/register":                              "Self-serve workspace registration",
 		"GET /admin/billing/subscription":                   "Get workspace subscription and usage",
 		"POST /admin/billing/checkout-session":              "Create Stripe Checkout session",

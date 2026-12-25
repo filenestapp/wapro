@@ -1,4 +1,5 @@
 {
+  "Account or workspace is inactive": "该账号或工作区已停用。",
   "Admin role not found in tenant scope": "这个工作区没有这个角色。",
   "All WhatsApp seats of this workspace are in use. Deactivate a WhatsApp user or add seats in Billing.": "这个工作区的 WhatsApp 座席已用完。请停用一个 WhatsApp 用户，或在“套餐与账单”页面增加座席。",
   "API key not found": "没有找到这个 API 密钥。",

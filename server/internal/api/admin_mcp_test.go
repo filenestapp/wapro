@@ -15,6 +15,7 @@ import (
 func TestAdminMCPToolsListFromOpenAPIExcludesLoginAndMCP(t *testing.T) {
 	spec := BuildAdminOpenAPISpec(gin.RoutesInfo{
 		{Method: http.MethodPost, Path: "/admin/login"},
+		{Method: http.MethodPost, Path: "/admin/auth/google"},
 		{Method: http.MethodPost, Path: "/admin/mcp"},
 		{Method: http.MethodGet, Path: "/admin/contacts"},
 		{Method: http.MethodPost, Path: "/admin/auth/email/verification/send-code"},

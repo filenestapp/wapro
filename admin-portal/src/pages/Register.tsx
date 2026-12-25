@@ -138,7 +138,7 @@ const RegisterPage: React.FC = () => {
         <Alert message={error} type="error" showIcon closable={{ 'aria-label': intl.formatMessage({ id: 'auth.close', defaultMessage: 'Close' }) }} onClose={() => setError(null)} />
       )}
 
-      {!verifying && <GoogleSignIn locale={locale} onSignedIn={goToApp} onError={setError} />}
+      {!verifying && <GoogleSignIn mode="register" locale={locale} onSignedIn={goToApp} onError={setError} />}
 
       <Form<RegisterFormValues>
         form={form}

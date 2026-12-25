@@ -739,7 +739,7 @@ func (s *AuthService) createWorkspaceOwner(ctx context.Context, p newOwnerParams
 			if user.GoogleSub != nil {
 				grant.Subject = *user.GoogleSub
 			}
-			adminToken, err = s.guardedAdminSession(ctx, grant)
+			adminToken, err = s.guardedAdminSession(ctx, grant, AdminClient{})
 		} else {
 			adminToken, err = s.createAdminSession(ctx, adminUser.ID)
 		}
