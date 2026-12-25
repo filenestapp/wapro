@@ -278,6 +278,7 @@ html[data-wa-pro-theme="dark"] .wa-pro-mark { filter: drop-shadow(0 0 1px #E8E2F
   margin: 0 !important;
   min-width: 0;
 }
+.wa-pro-strip .wa-plugins-container[hidden] { display: none !important; }
 .wa-pro-strip .wa-plugin-badge {
   display: inline-flex !important;
   align-items: center;

@@ -24,6 +24,7 @@ const subscription = {
   hasStripeCustomer: true, hasStripeSubscription: true, hasOpenInvoice: false, features: { ai: true }, ...permissions,
 };
 const analyses = [];
+const runs = [];
 /** Holds the next answer of the AI until it is called. */
 let hold;
 async function answer(route) {
@@ -48,6 +49,13 @@ async function answer(route) {
     if (hold) await hold;
     // Nobody waits any more after the panel was loaded again.
     return send(200, { code: 0, data: { type: 'reply', replyContent: `Answer ${number} to ${question.messageText}` } }).catch(() => undefined);
+  }
+  if (path === '/integrations/actions') {
+    return send(200, { code: 0, data: [{ id: 'look', name: 'Orders', kind: 'read', inputs: ['contact.id'] }, { id: 'save', name: 'Save', kind: 'write', inputs: ['contact.id'] }] });
+  }
+  if (/^\/integrations\/actions\/(look|save)\/run$/.test(path)) {
+    runs.push([path.split('/')[3], request.postDataJSON().input]);
+    return send(200, { code: 0, data: { runId: String(runs.length), output: { name: 'Shop orders', data: { order: 'A-17', price: '<b>12</b>' }, link: 'https://example.com/a-17' } } });
   }
   return send(404, { code: 404, message: 'Not here' });
 }
@@ -154,19 +162,20 @@ try {
     }
     return undefined;
   }, [store, key]);
-  const save = settings => panel().evaluate(async settings => {
+  const put = (store, rows) => panel().evaluate(async ([store, rows]) => {
     for (const { name } of await indexedDB.databases()) {
       const db = await new Promise(done => { const open = indexedDB.open(name); open.onsuccess = () => done(open.result); });
-      if (db.objectStoreNames.contains('settings')) {
+      if (db.objectStoreNames.contains(store)) {
         await new Promise((done, failed) => {
-          const change = db.transaction('settings', 'readwrite');
-          Object.entries(settings).forEach(([key, value]) => change.objectStore('settings').put({ key, value }));
+          const change = db.transaction(store, 'readwrite');
+          rows.forEach(row => change.objectStore(store).put(row));
           change.oncomplete = done; change.onerror = failed;
         });
       }
       db.close();
     }
-  }, settings);
+  }, [store, rows]);
+  const save = settings => put('settings', Object.entries(settings).map(([key, value]) => ({ key, value })));
   const until = async (what, check) => {
     const end = Date.now() + 15_000;
     let last;
@@ -313,6 +322,35 @@ try {
   assert.equal((await sent()).length, 2);
   await shot('after-reload');
   console.log('Step 3: written, changed, sent once, put into the message box, new message, other chat, new panel and automatic reply passed.');
+
+  // ---------- Step 4: more details and the cards of the plugins ----------
+  const ana = await contact(ANA);
+  await put('contacts', [{ ...ana, customData: { ...ana.customData, email: 'ana@example.com', birthday: '1990-05-04' } }]);
+  await put('plugins', [{ id: 'p1', name: 'Orders', icon: 'Puzzle', actionId: 'look', syncActionId: 'save', scope: 'all', position: 'right-of-name', enabled: true, createdAt: new Date(), updatedAt: new Date() }]);
+  await page.evaluate(id => window.host.open(id), ANA);
+  const plugin = root.locator('.wa-pro-companion-plugin');
+  await plugin.getByText('A-17').waitFor();
+  assert.equal(await plugin.locator('b').count(), 0);
+  assert.match(await plugin.innerText(), /<b>12<\/b>/);
+  assert.equal(await plugin.locator('a').getAttribute('href'), 'https://example.com/a-17');
+  assert.equal(await page.locator('.wa-plugin-badge').count(), 1);
+  assert.deepEqual(runs.map(([action]) => action), ['look']);
+  assert.match(JSON.stringify(runs[0][1]), new RegExp(ANA.split('@')[0]));
+  await plugin.getByText('Sync', { exact: true }).click();
+  await plugin.getByText('Synced').waitFor();
+  assert.deepEqual(runs.map(([action]) => action), ['look', 'save']);
+  await root.locator('.wa-pro-companion-more summary').click();
+  await root.getByText('ana@example.com').waitFor();
+  await root.getByText('May 4').waitFor();
+  await shot('plugins');
+  // Nothing of one customer stays for the next one.
+  await page.evaluate(id => window.host.open(id), BEN);
+  await root.getByText('Ben', { exact: true }).waitFor();
+  assert.doesNotMatch(await root.innerText(), /ana@example/);
+  await until('the plugin is asked for the other one', () => runs.length === 3);
+  assert.match(JSON.stringify(runs[2][1]), new RegExp(BEN.split('@')[0]));
+  assert.equal((await sent()).length, 2);
+  console.log('Step 4: details, a plugin card and its sync passed.');
 } finally {
   await context?.close();
   rmSync(profile, { recursive: true, force: true });

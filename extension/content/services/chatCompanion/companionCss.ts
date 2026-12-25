@@ -354,5 +354,24 @@ html[data-wa-pro-theme="dark"] :is(.wa-pro-companion-form, .wa-pro-companion-fol
 .wa-pro-companion-actions { display: flex; align-items: center; gap: 14px; }
 .wa-pro-companion-actions .wa-pro-companion-primary, .wa-pro-companion-actions .wa-pro-companion-link { margin: 0; }
 .wa-pro-companion-primary:disabled { opacity: .6; cursor: default; }
+.wa-pro-companion-more summary { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 14px; font-weight: 600; line-height: 24px; cursor: pointer; }
+.wa-pro-companion-more summary::before { content: '›'; width: 10px; color: var(--wapro-mute); text-align: center; }
+.wa-pro-companion-more[open] summary::before { transform: rotate(90deg); }
+.wa-pro-companion-more-contract { color: var(--wapro-mute); font-size: 13px; font-weight: 400; }
+.wa-pro-companion-more-contract.is-urgent { color: var(--wapro-danger); font-weight: 500; }
+.wa-pro-companion-more .wa-pro-companion-rows { margin-top: 8px; }
+.wa-pro-companion-rows { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+.wa-pro-companion-rows dt { color: var(--wapro-mute); overflow-wrap: anywhere; }
+.wa-pro-companion-rows dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.wa-pro-companion-rows button { max-width: 100%; padding: 0; border: none; background: transparent; color: inherit; font-size: inherit; line-height: inherit; text-align: start; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wa-pro-companion-rows button:hover { color: var(--wapro-grape-text); text-decoration: underline; }
+.wa-pro-companion-plugin .wa-pro-companion-card { max-height: 360px; overflow-y: auto; }
+.wa-pro-companion-plugin h3 { overflow-wrap: anywhere; }
+.wa-pro-companion-plugin strong { overflow-wrap: anywhere; }
+.wa-pro-companion-plugin-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wa-pro-companion-plugin .wa-pro-companion-actions { flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; }
+.wa-pro-companion-plugin a.wa-pro-companion-link { text-decoration: none; }
+.wa-pro-companion-link[aria-disabled="true"] { opacity: .6; cursor: default; text-decoration: none; }
+.wa-pro-companion-plugin .wa-pro-companion-error { margin-top: 8px; white-space: pre-line; }
 .wa-pro-companion-skeleton { height: 12px; margin-top: 12px; border-radius: 6px; background: var(--wapro-tint-strong); }
 `;

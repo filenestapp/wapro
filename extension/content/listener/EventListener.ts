@@ -6,6 +6,7 @@ import { toast } from '../utils/toastUtils';
 import { MainUI } from '../services/ui/MainUI';
 import { SmartReplyButtonsUI } from '../services/ui/SmartReplyButtonsUI';
 import { ChatStripUI } from '../services/ui/ChatStripUI';
+import { PluginManager } from '../services/smartReply/managers/PluginManager';
 import { ChatCompanionUI } from '../services/chatCompanion/ChatCompanionUI';
 import { sendMessageByMock } from '../utils/utils';
 import { AutoReplyService } from '../services/AutoReplyService';
@@ -310,6 +311,7 @@ export class EventListener {
     setPanelCovered(covered);
     if (covered) {
       AutoReplyService.getInstance().clearAllContexts();
+      PluginManager.getInstance().clearAllPlugins();
       ChatStripUI.getInstance().unmount();
       ChatCompanionUI.getInstance().onPanelCovered(reason);
     } else {

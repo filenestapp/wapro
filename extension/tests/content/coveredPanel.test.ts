@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatPlugins } from '../../content/services/chatPlugins';
 import { EventListener } from '../../content/listener/EventListener';
 import { ApiProxyService } from '../../content/services/ApiProxyService';
 import { AutoReplyService } from '../../content/services/AutoReplyService';
@@ -156,7 +157,9 @@ describe('what the panel says about it', () => {
     const unmount = vi.spyOn(ChatStripUI.getInstance(), 'unmount').mockImplementation(() => {});
     const covered = vi.spyOn(ChatCompanionUI.getInstance(), 'onPanelCovered');
     conversations().set(chatId, { state: 'menu' });
+    chatPlugins.set(chatId, [{ id: 'crm', name: 'CRM' }]);
     const done = emit({ covered: true, permissions: {}, autoReplyEnabled: false });
+    expect(chatPlugins.get(chatId)).toBeUndefined();
     expect(conversations().size).toBe(0);
     expect(unmount).toHaveBeenCalledOnce();
     expect(covered).toHaveBeenCalledOnce();

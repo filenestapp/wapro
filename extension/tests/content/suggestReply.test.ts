@@ -16,8 +16,9 @@ describe('what the suggested reply does in WhatsApp', () => {
   const replyHost = createReplyHost(() => createWAProProxy())
   const page = async ({ data }: MessageEvent) => {
     if (data?.type !== 'WA_PLUS_REQUEST') return
-    const result = await wa[data.payload.method](...data.payload.args)
-    window.postMessage({ type: 'WA_PLUS_RESPONSE', requestId: data.requestId, payload: { result } }, '*')
+    const payload = await wa[data.payload.method](...data.payload.args)
+      .then((result: unknown) => ({ result }), (error: Error) => ({ error: error.message }))
+    window.postMessage({ type: 'WA_PLUS_RESPONSE', requestId: data.requestId, payload }, '*')
   }
   const signal = () => new AbortController().signal
   let editor: HTMLElement
@@ -77,16 +78,40 @@ describe('what the suggested reply does in WhatsApp', () => {
 
   it('fills only the empty box of the open chat', async () => {
     editor.textContent = 'mine'
-    expect(await replyHost.fill(ANA, 'text')).toBe('aiDraftOccupied')
+    expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftOccupied')
     expect(editor.textContent).toBe('mine')
     editor.textContent = ''
     wa.getActiveChatId.mockResolvedValue('ben@c.us')
-    expect(await replyHost.fill(ANA, 'text')).toBe('aiDraftCancelled')
+    expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftCancelled')
     expect(wa.setInputText).not.toHaveBeenCalled()
     wa.getActiveChatId.mockResolvedValue(ANA)
-    expect(await replyHost.fill(ANA, 'text')).toBeUndefined()
+    expect(await replyHost.fill(ANA, 'text', signal())).toBeUndefined()
     expect(editor.textContent).toBe('text')
     expect(wa.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('does not put a text into the box when nobody waits for it any more', async () => {
+    const stop = new AbortController()
+    wa.getActiveChatId.mockImplementationOnce(async () => {
+      stop.abort()
+      return ANA
+    })
+    expect(await replyHost.fill(ANA, 'text', stop.signal)).toBe('aiDraftCancelled')
+    expect(wa.setInputText).not.toHaveBeenCalled()
+  })
+
+  it('says when it is not clear whether the text is in the box', async () => {
+    // The person has pressed Enter before the last look.
+    wa.getActiveChatId.mockResolvedValueOnce(ANA).mockImplementationOnce(async () => {
+      editor.textContent = ''
+      return ANA
+    })
+    expect(await replyHost.fill(ANA, 'text', signal())).toBe('unclear')
+    editor.textContent = ''
+    wa.setInputText.mockRejectedValueOnce(new Error('No answer'))
+    expect(await replyHost.fill(ANA, 'text', signal())).toBe('unclear')
+    wa.setInputText.mockResolvedValueOnce(false)
+    expect(await replyHost.fill(ANA, 'text', signal())).toBe('aiDraftNotApplied')
   })
 
   it('counts a message as sent only when WhatsApp says so', async () => {
@@ -113,7 +138,7 @@ describe('what the suggested reply does in WhatsApp', () => {
     const own = messages.WAPro
     const direct = vi.spyOn(WAProService.getInstance() as any, 'getChatMessage')
     await replyHost.write(ANA, signal())
-    await replyHost.fill(ANA, 'text')
+    await replyHost.fill(ANA, 'text', signal())
     await replyHost.send(ANA, 'text')
     expect(messages.WAPro).toBe(own)
     expect(direct).not.toHaveBeenCalled()

@@ -14,6 +14,15 @@ export interface CompanionFollowUp {
   automatic?: boolean;
 }
 
+/** Only what is filled in. */
+export interface CompanionDetails {
+  email?: string;
+  language?: string;
+  birthday?: string;
+  /** In milliseconds. */
+  contractEnd?: number;
+}
+
 export interface CompanionData {
   contactId: string;
   name: string;
@@ -28,6 +37,9 @@ export interface CompanionData {
   leftNote?: string;
   /** Missing without the right to see to-dos. */
   followUps?: CompanionFollowUp[];
+  details?: CompanionDetails;
+  /** The plugins that are switched on. */
+  pluginIds?: string[];
   /** Blocked in WhatsApp. */
   blocked?: boolean;
 }

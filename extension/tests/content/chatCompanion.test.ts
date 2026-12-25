@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatCompanionUI } from '../../content/services/chatCompanion/ChatCompanionUI'
+import { chatPlugins } from '../../content/services/chatPlugins'
 import { contentI18n } from '../../content/services/i18nService'
+import { setPanelCovered } from '../../content/services/panelCover'
 import { PermissionService } from '../../content/services/PermissionService'
+import { PluginManager } from '../../content/services/smartReply/managers/PluginManager'
 import { ChatStripUI } from '../../content/services/ui/ChatStripUI'
 import { MainUI } from '../../content/services/ui/MainUI'
 import { Singleton } from '../../content/utils/Singleton'
@@ -603,6 +606,127 @@ describe('chat companion beside the chat', () => {
     strip.unmount()
   })
 
+  it('shows plugins and details, and the strip only its switch while the companion is open', () => {
+    const strip = ChatStripUI.getInstance() as ChatStripUI
+    const [load, clear] = [vi.fn(), vi.fn()]
+    chatPlugins.connect({ sync: async () => undefined, isSyncing: () => false, load, clear, remove: vi.fn() })
+    openChat(ANA, { details: { email: 'ana@example.com' } })
+    strip.mount(ANA, { ced: new Date() } as any)
+    chatPlugins.set(ANA, [{ id: 'crm', name: 'CRM', content: { content: 'lead' } }])
+    const badges = () => strip.getPluginContainer()!
+    expect(root().textContent).toContain('lead')
+    expect(root().textContent).toContain('ana@example.com')
+    expect(badges().hidden).toBe(true)
+    expect(document.querySelector('.wa-pro-strip')!.textContent).not.toContain('Contract')
+
+    companion.collapse()
+    expect(root().textContent).not.toContain('lead')
+    expect((companion as any).data.details).toBeUndefined()
+    expect(badges().hidden).toBe(false)
+    expect(document.querySelector('.wa-pro-strip')!.textContent).toContain('Contract ends today')
+    companion.open()
+    answerOpen(data(ANA))
+    expect(root().textContent).toContain('lead')
+
+    // Another session can have other plugins.
+    expect(load).not.toHaveBeenCalled()
+    answerOpen(data(ANA, { session: 's2' }))
+    expect(load.mock.calls).toEqual([[ANA]])
+    clear.mockClear()
+    answerOpen({ success: false, code: 'OTHER_SESSION' })
+    expect(chatPlugins.get(ANA)).toBeUndefined()
+    expect(clear).toHaveBeenCalledTimes(1)
+    // Asked again also when it is the same session as before.
+    answerOpen(data(ANA, { session: 's2' }))
+    expect(load).toHaveBeenCalledTimes(2)
+    strip.unmount()
+  })
+
+  it('never shows what the plugins said about the customer before, also when the account changes in between', async () => {
+    const manager = PluginManager.getInstance() as PluginManager
+    const asked: Array<{ chatId: string; answer: (content: string) => void }> = []
+    vi.spyOn(manager, 'getEnabledPluginsFromIframe').mockImplementation(() => new Promise(resolve => {
+      asked.push({
+        chatId: (manager as any).chatId,
+        answer: content => resolve({ enabledPlugins: [{ id: 'crm', name: 'CRM', content: { content } }] }),
+      })
+    }))
+    const activate = (id: string) => {
+      manager.initialize(id)
+      manager.clearAllPlugins()
+      void manager.displayPluginsInChat()
+    }
+    const badges = () => document.querySelectorAll('.wa-plugin-badge').length
+    openChat(ANA)
+    activate(ANA)
+    asked[0].answer('about Ana')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root().textContent).toContain('about Ana')
+
+    // As the listener does it. The tools of a chat come one second after it.
+    setPanelCovered(true)
+    manager.clearAllPlugins()
+    companion.onPanelCovered()
+    companion.show(BEN)
+    setPanelCovered(false)
+    companion.onPanelReady()
+    answerOpen(data(BEN, { session: 's2' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked).toHaveLength(1)
+    activate(BEN)
+    expect(asked.map(({ chatId }) => chatId)).toEqual([ANA, BEN])
+    asked[1].answer('about Ben')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root().textContent).toContain('about Ben')
+
+    // An answer that comes after the next chat was opened.
+    manager.clearAllPlugins()
+    void manager.displayPluginsInChat()
+    openChat(ANA, { session: 's2' })
+    asked[2].answer('about Ben')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chatPlugins.get(BEN)).toBeUndefined()
+    expect(badges()).toBe(0)
+  })
+
+  it('drops the cards of plugins that are switched off, and asks again when the right to use them changes', async () => {
+    const manager = PluginManager.getInstance() as PluginManager
+    const plugins = ['crm', 'shop'].map(id => ({ id, name: id, content: { content: `from ${id}` } }))
+    const ask = vi.spyOn(manager, 'getEnabledPluginsFromIframe').mockResolvedValue({ enabledPlugins: plugins })
+    manager.initialize(ANA)
+    openChat(ANA, { pluginIds: ['crm', 'shop'] })
+    await manager.displayPluginsInChat()
+    expect(root().textContent).toContain('from shop')
+    answerOpen(data(ANA, { pluginIds: ['crm'] }))
+    expect(root().textContent).toContain('from crm')
+    expect(root().textContent).not.toContain('from shop')
+    // Asked before it was switched off.
+    await manager.displayPluginsInChat()
+    expect(root().textContent).not.toContain('from shop')
+    companion.collapse()
+    answerOpen(data(ANA, { pluginIds: [] }))
+    expect(chatPlugins.get(ANA)).toEqual([])
+
+    companion.onPanelReady()
+    expect(ask).toHaveBeenCalledTimes(2)
+    const permissions = PermissionService.getInstance() as PermissionService
+    const before = permissions.has('pages', 'plugins')
+    vi.spyOn(permissions, 'has').mockImplementation((_name, key) => (key === 'plugins' ? !before : true))
+    companion.onPanelReady()
+    companion.onPanelReady()
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the details open or folded in the next chat', () => {
+    openChat(ANA, { details: { email: 'ana@example.com' } })
+    const details = () => root().querySelector('details')!
+    expect(details().open).toBe(false)
+    details().open = true
+    details().dispatchEvent(new Event('toggle'))
+    openChat(BEN, { details: { email: 'ben@example.com' } })
+    expect(details().open).toBe(true)
+  })
+
   it('says why the panel is covered', () => {
     openChat(ANA)
     companion.onPanelCovered('SEAT_LIMIT_REACHED')
@@ -1162,6 +1286,38 @@ describe('chat companion beside the chat', () => {
       expect(act('send')).toBeNull()
     })
 
+    it('asks at the first click before it replaces what was changed after filling in', async () => {
+      openChat(ANA)
+      await written()
+      act('fill').click()
+      await vi.advanceTimersByTimeAsync(1000)
+      text().value = 'my own words'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      act('write').focus()
+      act('write').click()
+      expect(act('keep')).not.toBeNull()
+      expect(document.activeElement).toBe(act('keep'))
+      expect(host.write).toHaveBeenCalledTimes(1)
+      act('keep').click()
+      expect(text().value).toBe('my own words')
+    })
+
+    it('offers no "send" and says to look first when the text can be in the message box', async () => {
+      host.fill.mockResolvedValue('unclear')
+      openChat(ANA)
+      await written()
+      act('fill').click()
+      await settle()
+      expect(act('send')).toBeNull()
+      expect(act('fill').disabled).toBe(false)
+      expect(card().textContent).toContain('Look there first')
+      host.lastMessage.mockResolvedValue({ id: 'own', mine: true })
+      companion.onNewMessage()
+      await settle()
+      expect(text().value).toBe('for ana@c.us')
+      expect(act('send')).toBeNull()
+    })
+
     it('cannot be changed while it is sent, also after another chat was open', async () => {
       host.send.mockReturnValue(new Promise(() => undefined))
       openChat(ANA)
@@ -1203,8 +1359,10 @@ describe('chat companion beside the chat', () => {
       host.fill.mockReturnValue(new Promise(resolve => { done = resolve }))
       openChat(ANA)
       await written()
+      act('fill').focus()
       act('fill').click()
-      expect(act('send').disabled).toBe(true)
+      expect(['send', 'fill', 'write'].map(name => act(name).disabled)).toEqual([true, true, true])
+      expect(document.activeElement).toBe(text())
       text().value = ''
       text().dispatchEvent(new Event('input', { bubbles: true }))
       text().value = 'x'
@@ -1212,7 +1370,7 @@ describe('chat companion beside the chat', () => {
       expect(act('send').disabled).toBe(true)
       done('aiDraftOccupied')
       await settle()
-      expect(act('send').disabled).toBe(false)
+      expect(['send', 'fill', 'write'].map(name => act(name).disabled)).toEqual([false, false, false])
     })
 
     it('waits no longer for a panel that has started again', async () => {
