@@ -1,8 +1,9 @@
 'use client';
 
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useState, type ReactNode} from 'react';
 import {Languages, Sparkles, Zap} from 'lucide-react';
+import {sampleLanguage} from '@/lib/sample-language';
 
 const icons = [Zap, Languages, Sparkles];
 
@@ -10,10 +11,15 @@ const icons = [Zap, Languages, Sparkles];
 export default function ReplyTabs() {
   const t = useTranslations('features.reply');
   const chat = useTranslations('home.features.replies');
+  const locale = useLocale();
   const [active, setActive] = useState(0);
   const [touched, setTouched] = useState(false);
 
-  const customer = <p className="w-fit max-w-[88%] rounded-2xl rounded-tl-md bg-paper px-3.5 py-2.5 text-[0.9375rem]">{chat('from')}</p>;
+  const customer = (
+    <p className="w-fit max-w-[88%] rounded-2xl rounded-tl-md bg-paper px-3.5 py-2.5 text-[0.9375rem]" lang={sampleLanguage(locale)}>
+      {chat('from')}
+    </p>
+  );
   const panels: ReactNode[] = [
     <>
       <p className="px-3 pb-1 pt-2 text-xs font-semibold text-ink-mute">{t('savedTitle')}</p>

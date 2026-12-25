@@ -257,6 +257,12 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
       business: {kind: 'bool', value: true},
     },
     {
+      label: tComp('rows.aiAutoReply'),
+      free: {kind: 'text', text: tComp('values.freeAutoReply')},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
       label: tComp('rows.automation'),
       free: {kind: 'bool', value: false},
       pro: {kind: 'bool', value: true},

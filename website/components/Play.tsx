@@ -4,7 +4,7 @@ import {useEffect, useRef, type ReactNode} from 'react';
 
 /**
  * Plays the `.play-*` animations of its children once, when it scrolls into view.
- * Without a script, with reduced motion, or when it is on screen from the start,
+ * Without a script or IntersectionObserver, with reduced motion, or when it is on screen from the start,
  * the children are simply shown (see "Play" in globals.css).
  */
 export default function Play({children, className}: {children: ReactNode; className?: string}) {
@@ -12,7 +12,7 @@ export default function Play({children, className}: {children: ReactNode; classN
 
   useEffect(() => {
     const element = ref.current;
-    if (!element || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!element || !('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (element.getBoundingClientRect().top < window.innerHeight) return;
 
     element.dataset.play = 'wait';

@@ -1,15 +1,17 @@
 'use client';
 
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useState} from 'react';
 import {Languages, Sparkles} from 'lucide-react';
 import {step} from '@/lib/play-step';
+import {sampleLanguage} from '@/lib/sample-language';
 
 /** One customer message; the two buttons show and hide what WA Pro adds to it. */
 export default function ReplyDemo() {
   const t = useTranslations('home.features.replies');
   const scene = useTranslations('home.scene');
   const demo = useTranslations('features.reply');
+  const locale = useLocale();
   const [shown, setShown] = useState({translation: true, reply: true});
   const [touched, setTouched] = useState(false);
 
@@ -23,7 +25,7 @@ export default function ReplyDemo() {
   return (
     <div className="flex flex-col gap-2.5">
       <div className="max-w-[90%] self-start rounded-2xl rounded-tl-md bg-white px-3.5 py-2 text-[0.9375rem] shadow-bubble">
-        <span className="text-ink-mute">{t('from')}</span>
+        <span className="text-ink-mute" lang={sampleLanguage(locale)}>{t('from')}</span>
         <span className={`mt-1.5 flex items-start gap-1.5 border-t border-line pt-1.5 text-ink ${part(shown.translation)}`} style={step(1)}>
           <Languages className="mt-1 h-4 w-4 shrink-0 text-grape-600" aria-hidden="true" />
           {t('to')}

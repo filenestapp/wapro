@@ -101,8 +101,8 @@
     "contacts": {
       "nav": "Customers",
       "title": "Know who you're talking to",
-      "body": "The customers you chat with become contacts automatically. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
-      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Sync all WhatsApp contacts at any time",
+      "body": "WA Pro adds your WhatsApp contacts each time it starts. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
+      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Sync contacts again without a restart",
       "import": "Import CSV",
       "export": "Export",
       "columns": "Name|Tag|Last chat",
@@ -132,7 +132,8 @@
       "then": "Then",
       "thenText": "Reply from the knowledge base",
       "and": "And",
-      "andText": "Tag as New lead and notify sales"
+      "andText": "Tag as New lead and notify sales",
+      "planNote": "Automatic AI replies can also be tried on Free: 3 credits each, from the 50 credits a month. When they are used up, the replies stop. Pro and Business include more credits."
     },
     "reports": {
       "nav": "Reports",
@@ -268,14 +269,14 @@
     "free": {
       "name": "Free",
       "description": "For one person trying WA Pro on their own chats.",
-      "features": "Contacts and tags, stored on your computer|Message templates|AI replies and translation, with an account|Today page with chats that wait for a reply|Bulk messages to 20 recipients, 3 times a day, with an account",
+      "features": "Contacts and tags, stored on your computer|Message templates|AI replies, automatic AI replies and translation, with an account|Today page with chats that wait for a reply|Bulk messages to 20 recipients, 3 times a day, with an account",
       "altCta": "Or download the desktop app"
     },
     "pro": {
       "name": "Pro",
       "description": "For busy sellers who run campaigns and want AI help.",
       "cta": "Start free trial",
-      "features": "Everything in Free|Bulk messages without the Free limits|Quick replies and automatic replies|Flows and Auto-forward|To-dos, call logs and reports|Cloud sync and media library"
+      "features": "Everything in Free|Bulk messages without the Free limits|Quick replies, and automatic replies from your knowledge base|Flows and Auto-forward|To-dos, call logs and reports|Cloud sync and media library"
     },
     "business": {
       "name": "Business",
@@ -290,7 +291,7 @@
       "q1": "Do we have to change how we use WhatsApp?",
       "a1": "No. WA Pro adds tools to WhatsApp Web or the desktop app. Your number, chats and contacts stay the same.",
       "q2": "Which plan should a busy seller pick?",
-      "a2": "If you message customers every day, on your own or in a small team, start with Pro. It adds larger bulk sends, automatic replies, reports and 2,000 AI credits a month.",
+      "a2": "If you message customers every day from one WhatsApp number, start with Pro. It adds larger bulk sends, a knowledge base for automatic replies, reports and 2,000 AI credits a month. With several numbers or colleagues, pick Business.",
       "q3": "Is WA Pro only for shops?",
       "a3": "No. It fits anyone with lots of WhatsApp conversations: solo sellers, shops, service businesses, sales teams, schools and communities.",
       "q4": "Can we connect our other tools?",
@@ -298,7 +299,7 @@
       "q5": "How does the 14-day Pro trial work?",
       "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. No card is needed. If you stay on Free afterward, your local contacts and templates remain on your device.",
       "q6": "How do monthly AI credits work?",
-      "a6": "Free includes 50 credits a month, Pro 2,000 and Business 10,000. Each extra Business seat adds {credits, number}. A translation uses 1 credit, a reply draft or an automatic AI reply 3 and a chat analysis 5. When the credits are used up, the AI functions stop until you upgrade or the next month starts; everything else keeps working. Credits start again on the first day of each month (UTC).",
+      "a6": "Free includes 50 credits a month, Pro 2,000 and Business 10,000. Each extra Business seat adds {credits, number}. A translation uses 1 credit, a reply draft 3 and a chat analysis 5. An automatic AI reply uses 3, and 3 more for each flow it runs. Other AI functions use 1 to 5 credits each time. When the credits are used up, the AI functions stop until you upgrade or the next month starts; everything else keeps working. Credits start again on the first day of each month (UTC).",
       "q7": "Can we add more WhatsApp seats to Business?",
       "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year and adds {credits, number} AI credits a month and {storage} of storage for the whole workspace. You can add seats at any time in billing. Fewer seats apply from the next billing period."
     },
@@ -341,7 +342,8 @@
         "credits": "{credits, number} / mo",
         "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
         "businessStorage": "10 GB, {storage} more per extra seat",
-        "freeBulk": "20 recipients (10 without an account), 3 sends a day"
+        "freeBulk": "20 recipients (10 without an account), 3 sends a day",
+        "freeAutoReply": "To try, within the 50 credits"
       },
       "rows": {
         "price": "Price (USD)",
@@ -355,8 +357,9 @@
         "teamPortal": "Team admin portal",
         "pluginsWebhooks": "Plugins, webhooks and integrations",
         "library": "Quick replies, knowledge base and to-dos",
-        "automation": "Automatic replies, Flows and Auto-forward",
-        "reports": "Reports, call logs and chat analysis"
+        "automation": "Flows and Auto-forward",
+        "reports": "Reports, call logs and chat analysis",
+        "aiAutoReply": "Automatic AI replies"
       },
       "choosePlan": "Plan to show"
     }
@@ -514,7 +517,7 @@
     "faq": {
       "title": "Good to know before you install",
       "q1": "Where is my data stored?",
-      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. It then also stores contacts, templates, to-dos, call logs, chat messages and files on our servers, so your other devices can use them. In a Business workspace, the administrators can see the chats that members have synced.",
+      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. Data such as contacts, templates, to-dos, call logs and files is then also stored on our servers, so your other devices can use it. Chat messages are stored on our servers too. In a Business workspace, the administrators can see the chats, contacts, call logs, to-dos and campaigns that members have synced.",
       "q2": "What does the AI see?",
       "a2": "When an AI function runs, such as translation, a reply draft, an automatic AI reply or chat analysis, the messages it needs are sent to our server and from there to an AI provider. AI functions need an account.",
       "q3": "Can WhatsApp restrict my account?",

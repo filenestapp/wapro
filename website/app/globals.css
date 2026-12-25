@@ -103,19 +103,21 @@
   }
 
   /* Browsers that can animate to `auto` height open and close smoothly. */
-  @supports (interpolate-size: allow-keywords) {
-    .wa-details {
-      interpolate-size: allow-keywords;
-    }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (interpolate-size: allow-keywords) {
+      .wa-details {
+        interpolate-size: allow-keywords;
+      }
 
-    .wa-details::details-content {
-      height: 0;
-      overflow: clip;
-      transition: height 240ms ease, content-visibility 240ms allow-discrete;
-    }
+      .wa-details::details-content {
+        height: 0;
+        overflow: clip;
+        transition: height 240ms ease, content-visibility 240ms allow-discrete;
+      }
 
-    .wa-details[open]::details-content {
-      height: auto;
+      .wa-details[open]::details-content {
+        height: auto;
+      }
     }
   }
 
@@ -264,6 +266,10 @@
 @media print {
   [data-play='wait'] :is(.play-land, .play-pop) {
     opacity: 1;
+  }
+
+  [data-play='wait'] :is(.play-grow-x, .play-grow-y) {
+    transform: none;
   }
 }
 
