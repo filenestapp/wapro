@@ -44,6 +44,7 @@ const reload = () => {
   manager.cleanupStartupListeners();
   authService.cleanup();
   authService.logout({ savedElsewhere: true });
+  authService._workedFor = null;
   setOpenNumber(null);
 };
 const signIn = (options?: object) => authService.login({ email: 'ana@example.com', password: 'fixture' }, options);
@@ -686,11 +687,36 @@ describe('two tabs with the same number', () => {
     expect(authService.getUserId()).toBe(5);
   });
 
+  it('do not stop a panel that has worked for another number', () => {
+    authService._saveConnected();
+    authService.restoreSession(TWO.id);
+    put(sessionKey(TWO.id), account(3));
+    authService.restoreSession(TWO.id);
+    elsewhere(sessionKey(TWO.id), account(4));
+    expect(getCover()).toBeNull();
+  });
+
   it('keep the next sign-in of the tab that signed out', () => {
     put(signInKey(ONE.id), { ...account(9), id: 'next' });
     elsewhere(sessionKey(ONE.id), null);
     expect(authService.isAuthenticated()).toBe(false);
     expect(readSignIn(ONE.id)?.id).toBe('next');
+  });
+
+  it('keep a newer token when the refusal of the older one comes late', async () => {
+    const late = deferred<Response>();
+    answers['bind-whatsapp'] = [() => ok(account(1)), () => late.promise, () => ok({ ...account(1), token: 'newer' })];
+    await appStartupManager.initialize(ONE);
+    const renewed = appStartupManager.renewSignIn(ONE);
+    await vi.advanceTimersByTimeAsync(0);
+    elsewhere(sessionKey(ONE.id), { ...account(1), token: 'newer' });
+    late.resolve(refuse(401));
+    expect(await renewed).toBe(false);
+    expect(stored()?.token).toBe('newer');
+    expect(getConnection()).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bindings().at(-1)).toBe('newer');
+    expect(getConnection()).toBe('connected');
   });
 
   it('are signed out when the whole storage is cleared', () => {
@@ -736,12 +762,35 @@ describe('a late answer after another tab connected another account', () => {
     expect(stored()?.user.id).toBe(2);
   });
 
-  it('that comes before the browser has told this tab goes on with the saved account', async () => {
-    await lateAnswer(() => refuse(402, 'SEAT_LIMIT_REACHED'), put);
-    expect(getCover()).toBeNull();
-    expect(getConnection()).toBe('connected');
-    expect(authService.getUserId()).toBe(2);
+  it.each([
+    ['a full workspace', () => refuse(402, 'SEAT_LIMIT_REACHED')], ['a refused token', () => refuse(401)], ['yes', () => ok(account(1))],
+  ])('%s, before the browser has told this tab: the panel has to be loaded again', async (_, answer) => {
+    await lateAnswer(answer, put);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(bindings()).toEqual(['token-1', 'token-1']);
+    expect(authService.getUserId()).toBe(1);
     expect(stored()?.user.id).toBe(2);
+  });
+
+  it('also stops a tab that lost its connection, or whose own new sign-in is refused', async () => {
+    await lateAnswer(() => refuse(503), () => {});
+    expect(getConnection()).toBe('waiting');
+    elsewhere(sessionKey(ONE.id), account(2, 8));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(bindings()).toEqual(['token-1', 'token-1']);
+
+    reload();
+    await lateAnswer(() => ok(account(1)), () => {});
+    answers.login = [() => ok(account(5))];
+    await signIn();
+    expect(readSignIn(ONE.id)?.user.id).toBe(5);
+    put(sessionKey(ONE.id), account(2, 8));
+    await appStartupManager.giveUpSignIn(ONE);
+    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    // It would come first when the panel is loaded again.
+    expect(readSignIn(ONE.id)).toBeNull();
   });
 });
 
@@ -904,8 +953,66 @@ describe('an answer of the server that is no refusal', () => {
   });
 });
 
+describe('while the panel is starting or going online', () => {
+  // The part that comes before the sync, held back.
+  let slow: ReturnType<typeof deferred<void>>;
+  let starting: Promise<void>;
+  const start = async (later = false) => {
+    slow = deferred<void>();
+    put(sessionKey(ONE.id), account(1));
+    answers['bind-whatsapp'] = [...(later ? [() => refuse(503)] : []), () => ok(account(1))];
+    if (later) await appStartupManager.initialize(ONE);
+    vi.mocked(manager.rebuildSyncQueue).mockReturnValueOnce(slow.promise);
+    starting = later ? appStartupManager.tryToConnect() : appStartupManager.initialize(ONE);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const finish = async () => {
+    slow.resolve();
+    await starting;
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  it.each([false, true])('the same account connects again: sync starts once (later try: %s)', async (later) => {
+    await start(later);
+    await authService.bindWhatsApp(ONE);
+    await finish();
+    expect(manager.getState()).toMatchObject({ isInitialized: true, authStatus: 'online' });
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])('a refusal: nothing goes online (later try: %s)', async (later) => {
+    await start(later);
+    answers['bind-whatsapp'] = [() => refuse(403, 'SEAT_DISABLED'), () => ok(account(1))];
+    await appStartupManager.renewSignIn(ONE);
+    await finish();
+    expect(getCover()).toBe('SEAT_DISABLED');
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    expect(manager.getState().authStatus).toBe('offline');
+    await appStartupManager.tryToConnect();
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])('another account in another tab: nothing goes online (later try: %s)', async (later) => {
+    await start(later);
+    elsewhere(sessionKey(ONE.id), account(2, 8));
+    await finish();
+    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('a sign-out: the panel is offline (later try: %s)', async (later) => {
+    await start(later);
+    authService.logout();
+    await finish();
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    expect(manager.getState()).toMatchObject({ isInitialized: true, authStatus: 'offline' });
+  });
+});
+
 describe('a sign-in while the panel is starting', () => {
-  it.each(['as a visitor', 'with a saved account'])('goes online once afterwards (%s)', async (start) => {
+  it.each([
+    ['goes online once afterwards', 'as a visitor'], ['waits for a restart when the panel started for another account', 'with a saved account'],
+  ])('%s (%s)', async (_, start) => {
     const slow = deferred<void>();
     answers.login = [() => ok(account(2))];
     answers['bind-whatsapp'] = [() => ok(account(start === 'as a visitor' ? 2 : 1)), () => ok(account(2))];

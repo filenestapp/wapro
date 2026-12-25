@@ -243,6 +243,8 @@ export const authService = {
   _seatConfirmedFor: -1,
   // null while signed out, and for a session that is not saved at all (identify).
   _savedAs: null as SavedAs | null,
+  // The last account that the server connected in this page, and its number.
+  _workedFor: null as { number: string; session: IdentifyUserResponse } | null,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -292,6 +294,12 @@ export const authService = {
     return stored ? sameAccount(stored, session) : unsaved;
   },
 
+  _savedToken(): string | null {
+    const savedAs = this._savedAs;
+    const stored = savedAs && (savedAs.signInId ? readSignIn(savedAs.number) : readSession(savedAs.number));
+    return stored?.token ?? apiClient.getAuthToken();
+  },
+
   /** Saves new permissions, names or a renewed token of the same account. */
   _saveSession(): void {
     const savedAs = this._savedAs;
@@ -306,6 +314,7 @@ export const authService = {
   _saveConnected(): void {
     const savedAs = this._savedAs;
     if (!savedAs) return;
+    this._workedFor = { number: savedAs.number, session: this._state.userAuth! };
     const saved = write(sessionKey(savedAs.number), toStored(this._state.userAuth!));
     // If it could not be saved, the next start connects the new sign-in once more.
     if (savedAs.signInId && !saved) return;
@@ -436,6 +445,21 @@ export const authService = {
   /** Whether another connected sign-in is saved for the number while this page uses a new or replaced one. */
   hasFormerSession(): boolean {
     return Boolean(this._savedAs && readSession(this._savedAs.number) && (this._savedAs.signInId || !this.isStillSaved()));
+  },
+
+  /**
+   * Whether another tab has saved another account than the one that this page has worked for. Then the panel stops and has
+   * to be loaded again. The sign-in of this page that is not connected yet is over.
+   */
+  stopIfChangedElsewhere(): boolean {
+    if (!this._savedAs || !this._workedFor) return false;
+    const { number, signInId } = this._savedAs;
+    const stored = readSession(number);
+    if (!stored || this._workedFor.number !== number || sameAccount(stored, this._workedFor.session)) return false;
+    if (signInId && readSignIn(number)?.id === signInId) remove(signInKey(number));
+    this.stopPermissionsUpdate();
+    setCover('CHANGED_ELSEWHERE');
+    return true;
   },
 
   /** Drops the sign-in of this page and loads the connected one of the number. False without another one. */
@@ -646,6 +670,7 @@ export const authService = {
     // It is saved for one number, and another tab may have ended it.
     if (this._savedAs && (this._savedAs.number !== currentUser.id || !this.isStillSaved())) throw new StaleSignInError();
     if (options?.confirmNewSeat) this._seatConfirmedFor = generation;
+    let token: string | null = null;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
@@ -653,7 +678,10 @@ export const authService = {
       // The dialog and the panel say what the answer means, see _onBindFailed.
       suppressErrorToast: true,
       // Renewing the token may take a while, and another tab may have ended the sign-in meanwhile.
-      maySend: () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()),
+      maySend: () => {
+        token = apiClient.getAuthToken();
+        return generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved());
+      },
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,
@@ -667,6 +695,8 @@ export const authService = {
       if (generation === this._sessionGeneration && options?.isCurrent?.() !== false) {
         // Another tab ended or replaced it: whatever the server says about it does not count any more.
         if (this._savedAs && !this.isStillSaved()) throw new StaleSignInError();
+        // The same account has a newer token meanwhile, so the refused one says nothing. It is tried again.
+        if (bindResult(error) === 'ended' && this._savedToken() !== token) error = new Error('The token was renewed meanwhile');
         this._onBindFailed(error);
       }
       throw error;
@@ -931,13 +961,7 @@ export const authService = {
     if (!stored) {
       this.logout({ savedElsewhere: true });
     } else if (!sameAccount(stored, session)) {
-      if (this.isNumberConfirmed()) {
-        // The panel starts anew with the sign-in that is saved now.
-        this.stopPermissionsUpdate();
-        setCover('CHANGED_ELSEWHERE');
-      } else {
-        window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
-      }
+      if (!this.stopIfChangedElsewhere()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
     } else if (stored.token !== session.token) {
       session.token = stored.token;
       session.expiresAt = stored.expiresAt;

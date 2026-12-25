@@ -110,6 +110,17 @@ describe('the page instead of the content', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each(['<dialog open></dialog>', '<div class="fixed inset-0"></div>'])('stays with Escape under %s', (html) => {
+    const onClose = open('SEAT_LIMIT_REACHED', true);
+    const holder = document.body.appendChild(document.createElement('div'));
+    holder.innerHTML = html;
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    holder.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('goes back only to a sign-in that is there', () => {
     const giveUp = vi.spyOn(appStartupManager, 'giveUpSignIn').mockResolvedValue();
     vi.spyOn(authService, 'hasFormerSession').mockReturnValue(true);

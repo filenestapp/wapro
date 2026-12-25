@@ -246,6 +246,7 @@ describe('another tab connects another account', () => {
   it('and this one stops until it is loaded again', async () => {
     localStorage.setItem(sessionKey(number), JSON.stringify(account(1)));
     authService.restoreSession(number);
+    authService._saveConnected();
     setConnection('connected');
     authService.startPermissionsUpdate();
     save(2);

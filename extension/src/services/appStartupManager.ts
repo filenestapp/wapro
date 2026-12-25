@@ -1,4 +1,4 @@
-import { ACCESS_EVENT, getConnection, getCover, setConnection, startTimer } from './access';
+import { ACCESS_EVENT, getConnection, getCover, mayUseCloud, setConnection, startTimer } from './access';
 import { StaleSignInError, authService } from './authService';
 import { rereadPlan } from './billingService';
 import { getCurrentDatabase } from '../utils/database';
@@ -186,7 +186,8 @@ class AppStartupManager {
         this.syncedAccount = authService.isAuthenticated() ? currentAccount() : undefined;
         await this.rebuildSyncQueue();
         if (startup !== this.startupGeneration) return;
-        if (this.isCurrentSession(generation)) await this.handleOnlineInitialization();
+        if (this.isCurrentSession(generation) && mayUseCloud()) await this.handleOnlineInitialization();
+        else this.forgetSkippedSync();
       } else {
         // Stay local until the commercial session has been validated.
         await this.handleOfflineInitialization();
@@ -199,8 +200,8 @@ class AppStartupManager {
         this.addStartupWindowListener(type, () => void this.recover());
       }
       this.watchForRecovery();
-      // Somebody signed in while the panel was starting.
-      this.followSignIn();
+      // Somebody signed in or out while the panel was starting.
+      this.followSession();
 
       debugLogger.log('AppStartupManager: Initialization completed');
 
@@ -272,8 +273,8 @@ class AppStartupManager {
       // A newer sign-in or start decides, or something is being sent, which every answer would interrupt.
       if (generation !== authService.getSessionGeneration() || !isCurrent()) return 'replaced';
       if (error instanceof StaleSignInError) {
-        // Another tab ended or replaced it, before the browser has told this one. Afterwards the panel is loaded again.
-        if (getCover() !== 'CHANGED_ELSEWHERE') void this.giveUpSignIn(user, locale);
+        // Another tab ended or replaced it, maybe before the browser has told this one.
+        void this.giveUpSignIn(user, locale);
         return 'replaced';
       }
       const answer = bindResult(error);
@@ -468,6 +469,7 @@ class AppStartupManager {
   private async returnToFormerAccount(currentUser: { id: string }, locale?: string): Promise<void> {
     clearTimeout(this.retry);
     this.retries = 0;
+    if (authService.stopIfChangedElsewhere()) return;
     if (!authService.returnToFormerSession()) {
       authService.logout({ refused: true });
       // A start that was still connecting it goes on as a visitor.
@@ -497,9 +499,15 @@ class AppStartupManager {
     await this.rebuildSyncQueue();
     // It counted the wait as an outage, and would be asked again only within a minute.
     await networkManager.checkNetworkStatus();
-    if (startup === this.startupGeneration && this.isCurrentSession(generation) && authService.isNumberConfirmed()) {
-      await this.handleOnlineInitialization();
-    }
+    if (startup !== this.startupGeneration) return;
+    if (this.isCurrentSession(generation) && mayUseCloud()) return this.handleOnlineInitialization();
+    this.forgetSkippedSync();
+    this.followSession();
+  }
+
+  // The same account may be connected again meanwhile, and its sync has not started.
+  private forgetSkippedSync(): void {
+    if (this.syncedAccount === currentAccount()) this.syncedAccount = undefined;
   }
 
   private stopSync(): void {
@@ -522,10 +530,7 @@ class AppStartupManager {
       if (!this.state.isInitialized || (event as CustomEvent).detail?.startupManaged) return;
       this.retries = 0;
       clearTimeout(this.retry);
-      if (!this.followSignIn() && this.state.authStatus === 'online') {
-        this.updateState({ authStatus: 'offline' });
-        this.stopSync();
-      }
+      this.followSession();
     };
     this.addStartupWindowListener('auth:session-changed', onSessionChanged);
     this.addStartupWindowListener(SIGN_IN_LOST_EVENT, () => {
@@ -545,9 +550,15 @@ class AppStartupManager {
     });
   }
 
+  private followSession(): void {
+    if (this.followSignIn() || this.state.authStatus !== 'online') return;
+    this.updateState({ authStatus: 'offline' });
+    this.stopSync();
+  }
+
   /** Goes online with the account that is connected to the number now. False without one. */
   private followSignIn(): boolean {
-    if (!authService.isAuthenticated() || !authService.isNumberConfirmed()) return false;
+    if (!authService.isAuthenticated() || !mayUseCloud()) return false;
     // Only the token is new.
     if (this.state.authStatus === 'online' && this.syncedAccount === currentAccount()) return true;
     this.stopSync();
