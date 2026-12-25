@@ -105,7 +105,12 @@ function build(directory) {
   rmSync(stats, { force: true });
   if (!run('npm', ['run', 'build:prd', '--', `--json=${stats}`], directory, { allowFailure: true })) {
     // With --json, Webpack writes its errors to the file instead of the terminal.
-    const errors = existsSync(stats) ? JSON.parse(readFileSync(stats, 'utf8')).errors : [];
+    let errors = [];
+    try {
+      errors = JSON.parse(readFileSync(stats, 'utf8')).errors ?? [];
+    } catch {
+      // An interrupted build leaves no file or half of one.
+    }
     const details = errors.map(({ moduleName, loc, message }) => `${moduleName ?? ''} ${loc ?? ''}\n${message}`.trim());
     throw new Error(['The WA-JS build failed.', ...details, `The sources are in ${directory}.`].join('\n\n'));
   }

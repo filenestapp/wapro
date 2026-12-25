@@ -24,6 +24,9 @@ bundle, the notices, `THIRD-PARTY-LICENSES`, `LICENSE`, the changes and
 directory. Resolve the conflict there,
 continue the cherry-pick, and run the command again with `--work-dir`.
 
+The published files of `compressorjs` contain other packages. When an update
+changes its version, check that `THIRD-PARTY-LICENSES` still lists all of them.
+
 To change WA-JS itself, prefer a pull request to the WA-JS project. For a change
 WAPro has to keep, start from a checkout with the WA-JS commit and one commit of
 WAPro changes on top, amend that commit, and pass the checkout with `--work-dir`.

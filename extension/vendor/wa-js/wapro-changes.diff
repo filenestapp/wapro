@@ -15,6 +15,26 @@ index 4773270a1a576195e2efe21140208723ff5dc4bb..ccaaba7893fedb7bd3834645e9d54f2a
    poweredBy: 'WA-JS',
    sendStatusToDevice: false,
    syncAllStatus: true,
+diff --git a/src/config/index.ts b/src/config/index.ts
+index 34ffd37a190acfa643c703a093b2da7800d1e0b5..110ef5eabcd534dc4fac471a4403f07134083c4f 100644
+--- a/src/config/index.ts
++++ b/src/config/index.ts
+@@ -28,7 +28,14 @@ declare global {
+ 
+ const setted = window.WPPConfig || {};
+ 
+-const merged = { ...defaultConfig, ...setted };
++const merged = {
++  ...defaultConfig,
++  ...setted,
++  // The page can not turn the optional external connections back on.
++  disableGoogleAnalytics: defaultConfig.disableGoogleAnalytics,
++  googleAnalyticsId: defaultConfig.googleAnalyticsId,
++  linkPreviewApiServers: defaultConfig.linkPreviewApiServers,
++};
+ 
+ const createHander = <T>(path: (string | number | symbol)[] = []) => ({
+   get: (target: T, key: keyof T): any => {
 diff --git a/src/conn/events/registerAuthCodeChangeEvent.ts b/src/conn/events/registerAuthCodeChangeEvent.ts
 index 645509da4bf8eb70b23046a874019b4cc2541ac0..8a29b0724716cb65acda3ce5f24a0db26743a179 100644
 --- a/src/conn/events/registerAuthCodeChangeEvent.ts
