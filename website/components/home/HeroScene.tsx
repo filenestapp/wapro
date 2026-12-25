@@ -47,7 +47,8 @@ const railTools = [UsersRound, Megaphone, BookOpenText, BarChart3];
 
 // A product-accurate still of WA Pro inside WhatsApp Web, built in HTML so it
 // stays sharp and is translated. It is complete on first paint; the only
-// motion is the suggested reply being sent (see .scene-* in globals.css).
+// motion is the reply being sent, then the tag and the reminder (.scene-* in
+// globals.css).
 export default function HeroScene() {
   const t = useTranslations('home.scene');
 
@@ -197,7 +198,7 @@ export default function HeroScene() {
           </div>
 
           {/* WA Pro panel */}
-          <div className="border-t border-line bg-[#FBFAFF] sm:col-span-2 md:col-span-1 md:border-l md:border-t-0">
+          <div className="hidden border-l border-line bg-[#FBFAFF] md:block">
             <div className="flex items-center gap-2 border-b border-line px-4 py-3">
               <Mark className="h-5 w-5" />
               <span className="font-display text-[0.9375rem] font-bold">WA Pro</span>
@@ -224,14 +225,14 @@ export default function HeroScene() {
               <div>
                 <p className="text-xs font-semibold text-ink-mute">{t('customer')}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <span className="rounded-full bg-sun px-2.5 py-1 text-xs font-semibold">{t('tag1')}</span>
+                  <span className="scene-tag rounded-full bg-sun px-2.5 py-1 text-xs font-semibold">{t('tag1')}</span>
                   <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold ring-1 ring-line">{t('tag2')}</span>
                   <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold ring-1 ring-line">{t('tag3')}</span>
                 </div>
                 <p className="mt-3 rounded-xl bg-[#FFF5D6] px-3 py-2.5 text-[0.8125rem] leading-snug text-ink-soft">{t('note')}</p>
               </div>
 
-              <div className="flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 ring-1 ring-line">
+              <div className="scene-reminder flex items-center gap-2.5 rounded-xl bg-white px-3 py-2.5 ring-1 ring-line">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-grape-50 text-grape-700">
                   <Bell className="h-3.5 w-3.5" />
                 </span>

@@ -12,6 +12,10 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        // Phones and tablets, where a Chrome extension cannot be installed.
+        touch: {raw: '(pointer: coarse)'},
+      },
       colors: {
         paper: '#F6F6F8',
         ink: {

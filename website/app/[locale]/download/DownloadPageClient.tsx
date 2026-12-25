@@ -16,6 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import Image from 'next/image';
+import InstallButton from '@/components/InstallButton';
 import {useLocale, useTranslations} from 'next-intl';
 import {useSearchParams} from 'next/navigation';
 import {useCallback, useEffect, useMemo, useState} from 'react';
@@ -241,14 +242,13 @@ export default function DownloadPageClient() {
                     title={t('loadError')}
                     description={t('loadErrorDescription')}
                     action={
-                      <button
-                        type="button"
-                        onClick={() => void loadReleases()}
-                        className="mt-5 btn-secondary btn-sm"
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        {t('retry')}
-                      </button>
+                      <div className="mt-5 flex flex-wrap justify-center gap-3">
+                        <button type="button" onClick={() => void loadReleases()} className="btn-secondary">
+                          <RefreshCw className="h-4 w-4" />
+                          {t('retry')}
+                        </button>
+                        <InstallButton className="btn-primary" />
+                      </div>
                     }
                   />
                 ) : latestRelease && recommendedArtifact ? (
@@ -262,6 +262,7 @@ export default function DownloadPageClient() {
                     icon={AlertCircle}
                     title={t('noReleases')}
                     description={t('noReleasesDescription')}
+                    action={<InstallButton className="btn-primary mt-5" />}
                   />
                 )}
               </div>

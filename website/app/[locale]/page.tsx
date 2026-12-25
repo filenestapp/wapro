@@ -1,12 +1,16 @@
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {setRequestLocale} from 'next-intl/server';
-import {Check, Chrome, Monitor, ShieldCheck} from 'lucide-react';
+import {Monitor} from 'lucide-react';
 import HeroScene from '@/components/home/HeroScene';
 import FeatureGrid from '@/components/home/FeatureGrid';
+import Play from '@/components/Play';
+import PlanSummary from '@/components/home/PlanSummary';
 import CtaBand from '@/components/CtaBand';
-import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import FaqList from '@/components/FaqList';
+import InstallButton from '@/components/InstallButton';
 import {localePath} from '@/lib/locale-path';
+import {step} from '@/lib/play-step';
 
 export const dynamic = 'force-static';
 
@@ -30,7 +34,8 @@ function HomeContent({locale}: {locale: string}) {
   const cta = useTranslations('homeCta');
 
   const steps = ['one', 'two', 'three'] as const;
-  const teams = ['shops', 'services', 'sales', 'schools'] as const;
+  const faqs = ['1', '2', '3', '4'] as const;
+  const teams = ['solo', 'shops', 'services', 'sales'] as const;
 
   return (
     <>
@@ -40,16 +45,14 @@ function HomeContent({locale}: {locale: string}) {
           <h1 className="text-h1 font-bold tracking-[-0.035em]">{t('hero.title')}</h1>
           <p className="mx-auto mt-6 max-w-[38rem] text-lead text-ink-soft">{t('hero.lead')}</p>
           <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary min-h-[3.25rem] px-7">
-              <Chrome className="h-5 w-5" aria-hidden="true" />
-              {cta('installExtension')}
-            </a>
-            <Link href={localePath(locale, 'download')} className="btn-secondary min-h-[3.25rem] px-7">
+            <InstallButton className="btn-primary min-h-[3.25rem] px-7" />
+            <Link href={localePath(locale, 'download')} className="btn-secondary min-h-[3.25rem] px-7 touch:hidden">
               <Monitor className="h-5 w-5" aria-hidden="true" />
               {cta('downloadDesktop')}
             </Link>
           </div>
-          <p className="mt-5 text-[0.9375rem] text-ink-mute">{t('hero.note')}</p>
+          <p className="mt-5 text-[0.9375rem] text-ink-mute touch:hidden">{t('hero.note')}</p>
+          <p className="mt-5 hidden text-[0.9375rem] text-ink-mute touch:block">{cta('computerNote')}</p>
         </div>
 
         <div className="relative mt-14 lg:mt-16">
@@ -60,38 +63,8 @@ function HomeContent({locale}: {locale: string}) {
         </div>
       </section>
 
-      {/* Product demo walkthrough */}
-      <section className="bg-paper pt-16 lg:pt-24" aria-labelledby="demo-title">
-        <div className="mx-auto max-w-6xl px-4 sm:px-8">
-          <div className="mx-auto max-w-2xl text-center">
-            <h2 id="demo-title" className="text-h3 font-bold tracking-[-0.02em] text-ink sm:text-[1.75rem]">
-              {t('demo.title')}
-            </h2>
-            <p className="mt-2 text-ink-soft">{t('demo.subtitle')}</p>
-          </div>
-          <div className="mt-8 overflow-hidden rounded-[1.5rem] border border-line bg-white shadow-window">
-            <div className="flex h-10 items-center gap-2 border-b border-line bg-paper px-4" aria-hidden="true">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#E3E1EA]" />
-              <span className="ml-2 text-xs font-medium text-ink-mute">{t('demo.caption')}</span>
-            </div>
-            <video
-              controls
-              playsInline
-              preload="metadata"
-              poster="/demo/wa-pro-whatsapp-demo-poster.png"
-              aria-label={t('demo.label')}
-              className="block aspect-video w-full bg-ink object-cover"
-            >
-              <source src="/demo/wa-pro-whatsapp-demo.mp4" type="video/mp4" />
-            </video>
-          </div>
-        </div>
-      </section>
-
       {/* Features */}
-      <section className="bg-paper pb-24 pt-20 lg:pb-32 lg:pt-28" aria-labelledby="features-title">
+      <section className="bg-paper pb-20 pt-16 lg:pb-24 lg:pt-24" aria-labelledby="features-title">
         <div className="mx-auto max-w-6xl px-5 sm:px-8">
           <div className="grid gap-5 lg:grid-cols-2 lg:items-end lg:gap-16">
             <h2 id="features-title" className="text-h2 font-bold tracking-[-0.03em]">{t('features.title')}</h2>
@@ -103,97 +76,73 @@ function HomeContent({locale}: {locale: string}) {
         </div>
       </section>
 
-      {/* Two ways to use it */}
-      <section className="mx-auto max-w-6xl px-5 py-24 sm:px-8 lg:py-32" aria-labelledby="apps-title">
-        <div className="max-w-2xl">
-          <h2 id="apps-title" className="text-h2 font-bold tracking-[-0.03em]">{t('apps.title')}</h2>
-          <p className="mt-4 text-lead text-ink-soft">{t('apps.intro')}</p>
-        </div>
-        <div className="mt-12 grid gap-4 md:grid-cols-2">
-          <article className="flex flex-col rounded-[1.75rem] border border-line bg-white p-7 shadow-tile sm:p-9">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-grape-50 text-grape-600">
-              <Chrome className="h-6 w-6" aria-hidden="true" />
-            </span>
-            <h3 className="mt-6 text-[1.75rem] font-bold leading-tight tracking-[-0.02em]">{t('apps.chrome.title')}</h3>
-            <p className="mt-3 max-w-[40ch] text-ink-soft">{t('apps.chrome.body')}</p>
-            <ul className="mt-6 space-y-2.5">
-              {(['point1', 'point2'] as const).map((point) => (
-                <li key={point} className="flex items-center gap-2.5">
-                  <Check className="h-5 w-5 shrink-0 text-leaf" aria-hidden="true" />
-                  {t(`apps.chrome.${point}`)}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-auto pt-9">
-              <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary">
-                {cta('installExtension')}
-              </a>
-            </div>
-          </article>
-
-          <article className="flex flex-col rounded-[1.75rem] bg-ink p-7 text-white sm:p-9">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-mint-strong">
-              <Monitor className="h-6 w-6" aria-hidden="true" />
-            </span>
-            <h3 className="mt-6 text-[1.75rem] font-bold leading-tight tracking-[-0.02em]">{t('apps.desktop.title')}</h3>
-            <p className="mt-3 max-w-[40ch] text-white/75">{t('apps.desktop.body')}</p>
-            <ul className="mt-6 space-y-2.5">
-              {(['point1', 'point2'] as const).map((point) => (
-                <li key={point} className="flex items-center gap-2.5">
-                  <Check className="h-5 w-5 shrink-0 text-mint-strong" aria-hidden="true" />
-                  {t(`apps.desktop.${point}`)}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-auto pt-9">
-              <Link href={localePath(locale, 'download')} className="btn bg-white text-ink hover:bg-mint">
-                {cta('downloadDesktop')}
-              </Link>
-            </div>
-          </article>
+      {/* Who it is for: each kind of seller shown by a message it sends. */}
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-24" aria-labelledby="teams-title">
+        <h2 id="teams-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{t('teams.title')}</h2>
+        <div className="mt-10 grid gap-x-8 gap-y-7 sm:grid-cols-2 lg:grid-cols-4">
+          {teams.map((team, index) => (
+            <article key={team} className="flex flex-col">
+              <Play className="mb-5 hidden sm:block">
+                <p
+                  className="play-land w-fit rounded-2xl rounded-tr-md bg-mint px-3.5 py-2.5 text-[0.9375rem] leading-snug shadow-bubble lg:min-h-[6.75rem]"
+                  style={step(index)}
+                  aria-hidden="true"
+                >
+                  {t(`teams.${team}.sample`)}
+                  <Ticks className="ml-2 inline-block text-[#3B82F6]" />
+                </p>
+              </Play>
+              <h3 className="text-[1.25rem] font-bold leading-tight">{t(`teams.${team}.title`)}</h3>
+              <p className="mt-2 text-ink-soft">{t(`teams.${team}.body`)}</p>
+            </article>
+          ))}
         </div>
       </section>
 
       {/* Getting started: a real sequence, so it is numbered. */}
-      <section className="bg-paper py-24 lg:py-28" aria-labelledby="steps-title">
+      <section className="bg-paper py-20 lg:py-24" aria-labelledby="steps-title">
         <div className="mx-auto max-w-6xl px-5 sm:px-8">
           <h2 id="steps-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{t('steps.title')}</h2>
-          <ol className="relative mt-14 grid gap-10 md:grid-cols-3 md:gap-8">
-            {steps.map((step, index) => (
-              <li key={step} className="relative">
+          <ol className="mt-10 grid gap-8 md:grid-cols-3">
+            {steps.map((name, index) => (
+              <li key={name} className="relative flex gap-4 md:block">
                 {index < steps.length - 1 && (
-                  <span className="absolute left-16 right-2 top-6 hidden border-t-2 border-dashed border-grape-200 md:block" aria-hidden="true" />
+                  <Play className="absolute left-14 right-0 top-5 hidden md:block">
+                    <span className="play-grow-x block border-t-2 border-dashed border-grape-200" style={step(index * 4)} aria-hidden="true" />
+                  </Play>
                 )}
-                <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-grape-600 font-display text-xl font-bold text-white" aria-hidden="true">
+                <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-grape-600 font-display text-lg font-bold text-white" aria-hidden="true">
                   {index + 1}
                 </span>
-                <h3 className="mt-6 text-h3 font-bold">{t(`steps.${step}.title`)}</h3>
-                <p className="mt-2 max-w-[34ch] text-ink-soft">{t(`steps.${step}.body`)}</p>
+                <div>
+                  <h3 className="text-h3 font-bold md:mt-5">{t(`steps.${name}.title`)}</h3>
+                  <p className="mt-2 max-w-[36ch] text-ink-soft">{t(`steps.${name}.body`)}</p>
+                </div>
               </li>
             ))}
           </ol>
         </div>
       </section>
 
-      {/* Who it is for: each team shown by the message it sends most. */}
-      <section className="mx-auto max-w-6xl px-5 py-24 sm:px-8 lg:py-32" aria-labelledby="teams-title">
-        <h2 id="teams-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{t('teams.title')}</h2>
-        <div className="mt-12 grid gap-4 sm:grid-cols-2">
-          {teams.map((team) => (
-            <article key={team} className="rounded-[1.75rem] border border-line bg-white p-6 shadow-tile sm:p-7">
-              <div className="rounded-[1.25rem] bg-paper p-4" aria-hidden="true">
-                <p className="ml-auto w-fit max-w-[92%] rounded-2xl rounded-tr-md bg-mint px-3.5 py-2 text-[0.9375rem] shadow-bubble">
-                  {t(`teams.${team}.sample`)}
-                  <span className="ml-2 inline-flex translate-y-0.5 items-center gap-1 text-[0.6875rem] text-ink-mute">
-                    09:30
-                    <Ticks className="text-[#3B82F6]" />
-                  </span>
-                </p>
-              </div>
-              <h3 className="mt-6 text-[1.375rem] font-bold leading-tight">{t(`teams.${team}.title`)}</h3>
-              <p className="mt-2 text-ink-soft">{t(`teams.${team}.body`)}</p>
-            </article>
-          ))}
+      {/* Plans in short */}
+      <section className="mx-auto max-w-6xl px-5 pt-20 sm:px-8 lg:pt-24" aria-labelledby="plans-title">
+        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <h2 id="plans-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{t('plans.title')}</h2>
+          <Link href={localePath(locale, 'pricing')} className="py-2 font-semibold text-grape-700 underline decoration-grape-200 decoration-2 underline-offset-4 hover:decoration-grape-600">
+            {t('plans.link')}
+          </Link>
+        </div>
+        <div className="mt-8">
+          <PlanSummary locale={locale} />
+        </div>
+        <p className="mt-5 text-[0.9375rem] text-ink-mute">{t('plans.note')}</p>
+      </section>
+
+      {/* What people ask before they install */}
+      <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8 lg:py-24" aria-labelledby="faq-title">
+        <div className="grid gap-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+          <h2 id="faq-title" className="text-h2 font-bold tracking-[-0.03em]">{t('faq.title')}</h2>
+          <FaqList items={faqs.map((n) => ({question: t(`faq.q${n}`), answer: t(`faq.a${n}`)}))} />
         </div>
       </section>
 
@@ -203,12 +152,7 @@ function HomeContent({locale}: {locale: string}) {
         title={t('closing.title')}
         body={t('closing.body')}
         extraLink={{href: localePath(locale, 'pricing'), label: t('closing.pricing')}}
-      >
-        <p className="mt-10 flex max-w-2xl items-start gap-2.5 text-[0.9375rem] text-white/75">
-          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-          {t('closing.privacy')}
-        </p>
-      </CtaBand>
+      />
     </>
   );
 }

@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "title": "Wapro.ai - WhatsApp Web 生产力助手",
-    "description": "WA Pro 帮助用户直接在 WhatsApp Web 中管理联系人、群发消息、模板、AI、工作流、插件和数据分析。",
+    "title": "WA Pro：WhatsApp Web 的客户管理、AI 回复、翻译和群发工具",
+    "description": "WA Pro（wapro.ai）是 WhatsApp Web 的 Chrome 扩展和桌面应用，适合个体卖家和小团队：AI 起草回复、翻译、客户标签和跟进、个性化群发。有免费版。",
     "keywords": "WhatsApp Web 生产力, WhatsApp 自动化, WhatsApp 群发, WhatsApp AI 助手, WA Pro, Wapro.ai"
   },
   "nav": {
@@ -20,7 +20,11 @@
   },
   "homeCta": {
     "installExtension": "添加到 Chrome",
-    "downloadDesktop": "下载桌面版"
+    "downloadDesktop": "下载桌面版",
+    "copyLink": "复制链接，到电脑上安装",
+    "linkCopied": "已复制，请在电脑的 Chrome 里打开",
+    "copyFailed": "打开商店页面",
+    "computerNote": "WA Pro 要在电脑上使用：Chrome 扩展，或 Windows、macOS 桌面版。"
   },
   "download": {
     "metadataTitle": "下载 WA Pro 桌面版 - Wapro.ai",
@@ -73,21 +77,26 @@
     "downloadFile": "下载"
   },
   "features": {
-    "metaTitle": "功能 - Wapro.ai",
-    "metaDescription": "WA Pro 为 WhatsApp Web 增加的全部能力：快捷回复与 AI 回复、翻译、客户标签、群发、知识库、工作流、插件和报表。",
+    "metaTitle": "功能：WhatsApp 翻译、AI 回复、客户标签和群发 | WA Pro",
+    "metaDescription": "WA Pro 为 WhatsApp Web 增加的功能，以及每项功能所属的套餐：翻译、AI 回复、快捷回复、客户标签、群发、自动回复、自动流程、插件和报表。",
     "title": "WA Pro 为 WhatsApp 增加的一切",
-    "lead": "回复、客户、群发、自动化和报表，都在团队正在用的聊天窗口旁边完成。",
+    "lead": "回复、客户、群发、自动化和报表，都在你正在用的聊天窗口旁边完成。",
     "jump": "本页内容",
     "reply": {
       "nav": "回复",
       "title": "不离开聊天，回复更快",
-      "body": "从 WhatsApp Web 左侧栏打开 WA Pro 面板，即可在任意对话旁使用快捷回复、翻译和 AI 草稿；在你点击发送前，不会发出任何消息。",
-      "points": "用快捷指令插入常用回复|收发消息都能翻译|AI 根据对话起草回复",
-      "tools": "快捷回复|翻译|AI 回复|分析|插件",
+      "body": "翻译和 AI 起草就在输入框旁边，输入 / 就会列出快捷回复。草稿只有在你点击发送后才会发出。",
+      "points": "收发消息都能翻译|AI 根据对话起草回复|快捷回复：输入 /，按标题查找",
+      "tools": "快捷回复|翻译|AI 回复",
       "savedTitle": "快捷回复",
       "saved1": "营业时间为周一至周六，上午 9 点到晚上 8 点。",
       "saved2": "下午 3 点前下单，当天发货。",
-      "saved3": "支持银行转账或货到付款。"
+      "saved3": "支持银行转账或货到付款。",
+      "planNote": "翻译和 AI 会消耗 AI 积分，需要登录账号。免费版每月有 50 积分。",
+      "saved1Title": "营业时间",
+      "saved2Title": "发货时间",
+      "saved3Title": "付款方式",
+      "demoLabel": "点一点试试"
     },
     "contacts": {
       "nav": "客户",
@@ -104,19 +113,20 @@
       "nav": "群发",
       "title": "一次发给很多人，每条都带上名字",
       "body": "模板写一次，WA Pro 自动填入每位客户的信息。可以附图片或文件、定时发送，随时暂停。",
-      "points": "占位符和随机变体|文字、图片、文件、列表和活动消息|定时、暂停、继续，并查看发送记录",
+      "points": "占位符和随机变体|文字、图片、文件、列表和活动消息|定时、暂停、继续|发送记录",
       "templateLabel": "模板",
       "template": "{name} 您好，您的订单 {order} 已可取货。",
       "campaignName": "周末补货通知",
       "status": "发送中",
       "progress": "已发送 64 / 120",
-      "pause": "暂停"
+      "pause": "暂停",
+      "planNote": "免费版每次最多 20 人，每天 3 次。专业版和商业版没有这个限制。请只发给同意接收的人。"
     },
     "automation": {
       "nav": "自动化",
       "title": "常规问答和任务，交给它自己跑",
-      "body": "把核准过的答案放进知识库，用于自动回复。工作流和插件通过 webhook，把聊天连到你已经在用的工具。",
-      "points": "基于知识库的自动回复|在浏览器或服务器上运行的工作流|带凭证管理的插件和 webhook",
+      "body": "用知识库里的答案自动回复常见问题，用自动流程连续完成几个步骤。商业版还可以用插件和 Webhook 把聊天连到你的其他工具。",
+      "points": "基于知识库的自动回复|自动流程和自动转发|插件和 Webhook，凭证统一保存",
       "when": "当",
       "whenText": "客户询问价格",
       "then": "就",
@@ -136,7 +146,7 @@
       "topicList": "配送时间|价格|尺码|退货"
     },
     "more": {
-      "title": "同样包含",
+      "title": "更多工具",
       "media": {
         "title": "素材库",
         "body": "图片、视频和文件集中存放，聊天和群发时随手复用。"
@@ -146,21 +156,21 @@
         "body": "把一段对话变成带截止日期的任务，不再遗漏。"
       },
       "recurring": {
-        "title": "定时工作流",
-        "body": "按计划运行工作流，比如每周一提醒未付款的订单。"
+        "title": "定时自动流程",
+        "body": "按计划运行自动流程，比如每周一提醒未付款的订单。"
       },
       "desktop": {
         "title": "桌面应用",
-        "body": "Windows 和 macOS 应用，内置 WhatsApp Web，功能完全一样。"
+        "body": "Windows 和 macOS 应用，内置 WhatsApp Web 和 WA Pro。"
       }
     },
     "closing": {
-      "title": "在你自己的聊天里试试",
-      "body": "安装免费扩展，打开 WhatsApp Web 就能用。聊天记录原样不动。"
+      "title": "现在就试试 WA Pro",
+      "body": "安装免费扩展，打开 WhatsApp Web 就能用。"
     }
   },
   "plugins": {
-    "metaTitle": "插件 - Wapro.ai",
+    "metaTitle": "插件：在 WhatsApp 聊天里加自己的按钮和 Webhook | WA Pro",
     "metaDescription": "在 WhatsApp 聊天里加上你自己的按钮。WA Pro 插件调用你的 webhook，并把结果显示在对话旁边。",
     "title": "在 WhatsApp 聊天里放上你自己的按钮",
     "lead": "插件就是联系人名字旁边的一个按钮。它把当前聊天的信息发给你的 webhook，再把返回的内容显示出来，比如订单状态或客户档案。",
@@ -177,7 +187,7 @@
       "customerMsg": "你好！我的订单 A-1042 到哪了？"
     },
     "uses": {
-      "title": "团队用插件做什么",
+      "title": "用插件可以做什么",
       "orders": {
         "title": "查订单",
         "body": "显示正在聊天的这位客户的订单、预约或物流状态。",
@@ -243,54 +253,54 @@
     },
     "closing": {
       "title": "把你的工具带进对话",
-      "body": "插件包含在商业版中。安装扩展即可免费试用其余功能。",
+      "body": "插件包含在商业版中。可以先免费安装 WA Pro，之后再升级。",
       "pricing": "比较套餐"
-    }
+    },
+    "seeBusiness": "查看商业版"
   },
   "pricing": {
-    "metaTitle": "价格 - Wapro.ai",
-    "metaDescription": "WA Pro 面向 WhatsApp 团队的套餐：先免费用，需要时再加群发、AI、工作流和插件。",
-    "title": "免费开始，团队需要时再升级",
+    "metaTitle": "价格：免费版、专业版和商业版 | WA Pro",
+    "metaDescription": "WA Pro 每月 0、19 或 49 美元。比较免费版、专业版和商业版的座席、AI 积分、存储空间和功能。",
+    "title": "免费开始，需要时再升级",
     "lead": "每个套餐都能在 Chrome 和桌面应用中使用。价格以美元计。",
     "popular": "最受欢迎",
     "perMonth": "/月",
     "free": {
       "name": "免费版",
       "description": "适合一个人在自己的聊天里先试用。",
-      "cta": "添加到 Chrome",
-      "features": "本机优先工作区（不含云同步）|联系人标签|快捷回复和模板|基础 AI 回复和翻译|仪表盘和联系人保存在本机|登录后可群发给 20 人，每天 3 次",
+      "features": "联系人和标签，保存在你的电脑上|消息模板|AI 回复和翻译，需要登录|“今天”页面，列出等你回复的聊天|登录后可群发，每次 20 人，每天 3 次",
       "altCta": "或下载桌面应用"
     },
     "pro": {
       "name": "专业版",
       "description": "适合要做群发、需要 AI 帮忙的忙碌卖家。",
       "cta": "开始免费试用",
-      "features": "包含免费版全部功能|多设备云同步|云端素材库|群发和定时发送|自动流程和自动转发|AI 回复、翻译和分析|优先支持"
+      "features": "包含免费版全部功能|群发不受免费版次数和人数限制|快捷回复和自动回复|自动流程和自动转发|待办、通话记录和报表|云同步和云端素材库"
     },
     "business": {
       "name": "商业版",
       "description": "适合多人协作处理 WhatsApp、需要对接其他工具的团队。",
       "cta": "开通商业版",
-      "features": "包含专业版全部功能|团队管理后台|插件和 Webhook|自动流程中的集成步骤|已连接工具的凭证|对接 Zoho 等 CRM|商业支持"
+      "features": "包含专业版全部功能|团队管理后台|插件和 Webhook|自动流程中的集成步骤|通过 API 连接 CRM 等外部系统"
     },
     "desktopNote": "更喜欢用应用？",
     "desktopLink": "下载 Windows 或 macOS 版",
-    "faqTitle": "开始之前的常见问题",
+    "faqTitle": "常见问题",
     "faq": {
       "q1": "需要改变我们使用 WhatsApp 的方式吗？",
       "a1": "不需要。WA Pro 只是给 WhatsApp Web 或桌面应用加上工具，你的号码、聊天和联系人都不变。",
       "q2": "每天都在回客户消息，该选哪个套餐？",
-      "a2": "大多数每天都要联系客户的团队从专业版开始，它包含群发、定时、AI 和报表。",
+      "a2": "如果你每天都要联系客户，不管是一个人还是小团队，建议从专业版开始。它包含更大量的群发、自动回复、报表和每月 2,000 AI 积分。",
       "q3": "WA Pro 只适合网店吗？",
-      "a3": "不是。只要 WhatsApp 对话多，都适用：网店、服务商、销售团队、学校和社群。",
+      "a3": "不是。只要 WhatsApp 对话多，都适用：个体卖家、网店、服务商、销售团队、学校和社群。",
       "q4": "能对接我们的其他工具吗？",
       "a4": "可以，商业版支持。插件、Webhook 和自动流程中的集成步骤能把聊天连到你的 CRM、订单系统或自动化平台。专业版包含自动流程和自动转发，但不含这些集成。",
       "q5": "专业版的 14 天免费试用怎么算？",
-      "a5": "新创建的工作区可获得 14 天专业版免费试用，解锁多设备云同步、云端素材库、群发定时、自动流程、自动转发以及每月 2,000 AI 积分。试用结束后若继续使用免费版，本机联系人和模板仍保留在你的设备上。",
+      "a5": "新创建的工作空间可获得 14 天专业版免费试用，解锁多设备云同步、云端素材库、群发定时、自动流程、自动转发以及每月 2,000 AI 积分。不需要绑卡。试用结束后若继续使用免费版，本机联系人和模板仍保留在你的设备上。",
       "q6": "每月的 AI 积分额度如何计算？",
-      "a6": "各套餐每月提供固定 AI 积分，用于 AI 建议回复、翻译与对话分析：免费版每月 50 积分、专业版每月 2,000 积分、商业版每月 10,000 积分。商业版每加购一个席位，每月多 {credits, number} 积分。积分在每月 1 日（UTC）重新计算。",
-      "q7": "商业版可以增加更多 WhatsApp 席位吗？",
-      "a7": "可以。商业版包含 3 个 WhatsApp 席位，每加购一个席位每月 {monthly}，按年付为每年 {yearly}，并为整个工作区每月增加 {credits, number} AI 积分和 {storage} 存储空间。您可以随时在账单中加购。"
+      "a6": "各套餐每月提供固定 AI 积分，用于 AI 建议回复、翻译与对话分析：免费版每月 50 积分、专业版每月 2,000 积分、商业版每月 10,000 积分。商业版每加购一个座席，每月多 {credits, number} 积分。积分在每月 1 日（UTC）重新计算。",
+      "q7": "商业版可以增加更多 WhatsApp 座席吗？",
+      "a7": "可以。商业版包含 3 个 WhatsApp 座席，每加购一个座席每月 {monthly}，按年付为每年 {yearly}，并为整个工作空间每月增加 {credits, number} AI 积分和 {storage} 存储空间。您可以随时在账单中加购。减少座席从下个计费周期开始生效。"
     },
     "closing": {
       "title": "从免费版开始",
@@ -308,18 +318,18 @@
     "freeNote": "永久免费",
     "limitsLabel": "套餐额度",
     "limits": {
-      "seats": "{count, plural, other {# 个 WhatsApp 席位}}",
-      "extraSeatsMonthly": "{count} 个 WhatsApp 席位，每加购一个每月 {price}",
-      "extraSeatsYearly": "{count} 个 WhatsApp 席位，每加购一个每年 {price}",
+      "seats": "{count, plural, other {# 个 WhatsApp 座席}}",
+      "extraSeatsMonthly": "{count} 个 WhatsApp 座席，每加购一个每月 {price}",
+      "extraSeatsYearly": "{count} 个 WhatsApp 座席，每加购一个每年 {price}",
       "aiCredits": "每月 {count, number} AI 积分",
-      "aiCreditsExtra": "每月 {count, number} AI 积分，每加购一个席位多 {extra, number}",
+      "aiCreditsExtra": "每月 {count, number} AI 积分，每加购一个座席多 {extra, number}",
       "storage": "{size} 存储空间",
-      "storageExtra": "{size} 存储空间，每加购一个席位多 {extra}"
+      "storageExtra": "{size} 存储空间，每加购一个座席多 {extra}"
     },
     "trial": "{days} 天免费试用",
     "comparison": {
       "title": "免费版、专业版与商业版对比",
-      "subtitle": "所有套餐均支持 Chrome 扩展和桌面应用，可随时升级或调整席位。",
+      "subtitle": "所有套餐都支持 Chrome 扩展和桌面应用。增加座席立即生效，减少座席从下个计费周期生效。",
       "featureCol": "功能与额度",
       "included": "支持",
       "notIncluded": "不支持",
@@ -329,26 +339,30 @@
         "trial14": "14 天免费试用",
         "businessSeats": "含 3 个，加购每个每月 {monthly} 或每年 {yearly}",
         "credits": "每月 {credits, number}",
-        "businessCredits": "每月 10,000，每个加购席位多 {credits, number}",
-        "businessStorage": "10 GB，每个加购席位多 {storage}",
+        "businessCredits": "每月 10,000，每个加购座席多 {credits, number}",
+        "businessStorage": "10 GB，每个加购座席多 {storage}",
         "freeBulk": "每次 20 人，每天 3 次"
       },
       "rows": {
         "price": "价格（美元）",
         "trial": "免费试用",
-        "seats": "WhatsApp 席位",
+        "seats": "WhatsApp 座席",
         "aiCredits": "每月 AI 积分",
         "storage": "存储空间",
-        "localProductivity": "本机仪表盘、联系人与模板",
+        "localProductivity": "联系人、标签和消息模板",
         "cloudSync": "多设备云同步与云端素材库",
         "bulkCampaigns": "群发活动与定时发送",
         "teamPortal": "团队管理后台",
-        "pluginsWebhooks": "插件、Webhook、CRM 与自动流程集成"
-      }
+        "pluginsWebhooks": "插件、Webhook 和集成",
+        "library": "快捷回复、知识库和待办",
+        "automation": "自动回复、自动流程和自动转发",
+        "reports": "报表、通话记录和聊天分析"
+      },
+      "choosePlan": "选择要查看的套餐"
     }
   },
   "footer": {
-    "description": "WA Pro 帮助小团队在 WhatsApp 上销售和服务客户。",
+    "description": "WA Pro 帮助个体卖家和小团队在 WhatsApp 上销售和服务客户。",
     "product": "产品",
     "company": "公司",
     "legal": "法律",
@@ -360,31 +374,15 @@
   },
   "home": {
     "hero": {
-      "title": "让团队的 WhatsApp 井井有条",
-      "lead": "WA Pro 为 WhatsApp Web 加上联系人管理、群发、AI 回复和跟进提醒，小团队也能回复每一位客户，不再漏单。",
+      "title": "WhatsApp 客户再多，也井井有条",
+      "lead": "WA Pro 为 WhatsApp Web 加上联系人管理、群发、AI 回复和跟进提醒。一个人做生意，或者和团队一起，都能看清谁还在等回复。",
       "note": "免费安装。可在 Chrome 中使用，也有 Windows 和 macOS 桌面版。"
-    },
-    "apps": {
-      "title": "用 Chrome 插件，或用桌面版",
-      "intro": "功能相同，账号相同。选适合团队工作方式的那个。",
-      "chrome": {
-        "title": "Chrome 插件",
-        "body": "在你常用的浏览器里，把 WA Pro 加到 WhatsApp Web 上。",
-        "point1": "一键安装",
-        "point2": "通过 Chrome 应用商店自动更新"
-      },
-      "desktop": {
-        "title": "桌面版",
-        "body": "WhatsApp 和 WA Pro 在独立窗口中运行，内置插件，适合团队共用的电脑。",
-        "point1": "支持 Windows 和 macOS",
-        "point2": "自动更新"
-      }
     },
     "steps": {
       "title": "几分钟就能用起来",
       "one": {
         "title": "安装 WA Pro",
-        "body": "添加到 Chrome，或下载桌面版。"
+        "body": "在电脑上把扩展添加到 Chrome，或下载桌面版，里面已经装好扩展。"
       },
       "two": {
         "title": "打开 WhatsApp Web",
@@ -392,11 +390,16 @@
       },
       "three": {
         "title": "从联系人开始",
-        "body": "从 WhatsApp Web 左侧栏打开 WA Pro 面板，即可在本机整理联系人、标签和快捷回复；登录工作区账号即可开启云同步。"
+        "body": "从左侧栏打开 WA Pro，给联系人加标签、建消息模板。不注册账号也能开始用。"
       }
     },
     "teams": {
-      "title": "为在 WhatsApp 上做生意的团队而做",
+      "title": "给每个在 WhatsApp 上做生意的人",
+      "solo": {
+        "title": "个体卖家",
+        "body": "接待、报价、发货都是一个人，也能看到谁还在等你回复。",
+        "sample": "您好，您订的杯子已经打包好，今天下午寄出。"
+      },
       "shops": {
         "title": "网店",
         "body": "快速回答商品咨询，发送到货通知，跟进未完成的订单。",
@@ -409,26 +412,14 @@
       },
       "sales": {
         "title": "销售团队",
-        "body": "按阶段给线索打标签，安排跟进，看清谁回复了。",
+        "body": "按阶段给线索打标签，看清哪些聊天还没回复。",
         "sample": "Daniel 你好，跟进一下周二的报价，有什么问题我可以解答？"
-      },
-      "schools": {
-        "title": "学校和代理机构",
-        "body": "用对方的语言联系家长或客户，管理群成员。",
-        "sample": "各位家长好，周五班级出游，请在周三前交回回执。"
       }
     },
     "closing": {
-      "title": "在你自己的聊天里试试",
-      "body": "免费安装。团队需要群发、AI 和工作流时再升级。",
-      "pricing": "比较套餐",
-      "privacy": "免费版中，联系人、模板和设置仅保存在你的本地浏览器中；升级到专业版或商业版即可跨设备云同步。"
-    },
-    "demo": {
-      "title": "观看 WA Pro 实景演示",
-      "subtitle": "看看左侧栏工作区如何在 WhatsApp Web 中快速处理联系人、AI 回复和跟进任务。",
-      "caption": "WA Pro · WhatsApp Web 产品演示",
-      "label": "WA Pro 在 WhatsApp Web 中运行的产品演示视频"
+      "title": "现在就试试 WA Pro",
+      "body": "免费安装。需要更大量的群发、更多 AI 积分或自动化时再升级。",
+      "pricing": "比较套餐"
     },
     "scene": {
       "label": "示例：在 WhatsApp Web 左侧栏和侧边面板中打开 WA Pro",
@@ -477,46 +468,59 @@
       "price": "₱1,450"
     },
     "features": {
-      "title": "聊天列表缺的，这里都有",
-      "intro": "WA Pro 集成在 WhatsApp Web 左侧栏与侧边面板中，团队直接在客户所在的对话窗口旁边高效协作。",
+      "title": "回复、跟进和群发，在一处完成",
+      "intro": "WA Pro 就在 WhatsApp Web 里面，不用换地方，直接在聊天旁边工作。",
       "replies": {
-        "title": "智能回复与翻译",
-        "body": "根据对话和知识库给出建议回复。任何语言都能看懂、能回复。",
+        "title": "用客户的语言回复",
+        "body": "收发消息都能翻译，AI 根据对话起草回复。由你检查后再发送。",
         "from": "Vocês entregam em Cebu no sábado?",
         "to": "周六能送到宿务吗？",
-        "translated": "译自葡萄牙语",
         "suggested": "可以，周六 18 点前都能送到宿务。"
       },
       "bulk": {
-        "title": "个性化群发",
-        "body": "按名单群发，自动带上每个人的名字、图片或商品目录，可以定时。",
+        "title": "群发，每条都带上名字",
+        "body": "给已同意接收的客户发通知，自动带上名字，可以附图片或文件，也可以定时。",
         "template": "{name}，你喜欢的那款印花到货了。",
         "scheduled": "周二 09:00 发送"
       },
       "contacts": {
         "title": "联系人和标签",
-        "body": "按阶段或兴趣给客户分类，支持导入导出，也能导出群成员。",
-        "tags": "VIP|新线索|已付款|待跟进|批发|宿务"
+        "body": "按阶段或兴趣给客户分类，用 CSV 导入导出名单。"
       },
       "workflows": {
-        "title": "工作流",
-        "body": "把聊天发送到 webhook、n8n 或 Zoho CRM，再把结果带回对话。",
-        "trigger": "新消息",
-        "done": "已回复"
+        "title": "自动化",
+        "body": "用自动流程连续完成几个步骤，也可以通过 API 或 Webhook 连接其他系统。"
       },
       "knowledge": {
         "title": "知识库",
-        "body": "价格和政策保存一次，回复和 AI 每次都会用到。",
-        "q": "寄到宿务要多久？",
-        "a": "快递 2 到 3 个工作日。",
-        "source": "来自你的配送政策"
+        "body": "价格和政策只存一次，用于快捷回复和自动回复。"
       },
       "stats": {
-        "title": "团队看板",
-        "body": "按成员查看发送量、回复、群发活动和通话记录。",
-        "label": "本周回复",
-        "days": "一|二|三|四|五|六|日"
+        "title": "报表",
+        "body": "查看消息数据、发送记录和通话记录，让 AI 总结客户在问什么。"
+      },
+      "followUp": {
+        "title": "看清谁还在等回复",
+        "body": "“今天”页面列出需要回复的聊天和等待时间。专业版还能把消息变成待办。",
+        "listTitle": "等你回复",
+        "waiting": "25 分钟|2 小时|1 天"
       }
+    },
+    "plans": {
+      "title": "先免费用，需要时再升级",
+      "link": "查看完整对比",
+      "note": "价格以美元计，按月付费。按年付费约省 20%。"
+    },
+    "faq": {
+      "title": "安装前先了解",
+      "q1": "我的数据存在哪里？",
+      "a1": "免费版中，联系人、模板和设置保存在你的电脑上。专业版和商业版开启云同步后，联系人、模板、待办、通话记录等数据也会保存到我们的服务器，方便在其他设备上使用。",
+      "q2": "AI 会看到什么？",
+      "a2": "使用 AI 功能时，例如翻译、起草回复、AI 自动回复或聊天分析，所需的消息会发到我们的服务器，再转给 AI 服务商。AI 功能需要登录账号。",
+      "q3": "会影响我的 WhatsApp 账号吗？",
+      "a3": "有可能。WA Pro 与 WhatsApp 没有关联，WhatsApp 可能限制批量发送或发送打扰信息的账号，任何工具都无法完全避免。请只发给同意接收的人，对方要求停止时就不要再发。",
+      "q4": "怎么取消付费？",
+      "a4": "随时可以在账单页面取消续费。已付费的套餐会用到当期结束，之后变为免费版。"
     }
   },
   "legal": {
@@ -531,7 +535,7 @@
       "title": "隐私政策",
       "summary": "简而言之：WA Pro 使用数据来支持联系人工作流、自动化、AI 助手、数据分析和客户支持。",
       "updated": "最后更新：2026 年 4 月 24 日",
-      "footnote": "本页面是我们隐私做法的公开摘要。产品行为可能因套餐、工作区配置、浏览器权限以及用户或组织启用的集成而有所不同。",
+      "footnote": "本页面是我们隐私做法的公开摘要。产品行为可能因套餐、工作空间配置、浏览器权限以及用户或组织启用的集成而有所不同。",
       "highlights": [
         {
           "title": "本地优先的工作方式",
@@ -553,7 +557,7 @@
           "content": [
             "产品工作流中使用的 WhatsApp 联系人信息，例如姓名、电话号码、标签和备注。",
             "提供产品功能所需的对话元数据、消息上下文、模板、任务和自动化设置。",
-            "账户信息，例如姓名、电子邮箱、工作区设置、订阅状态和支持请求。",
+            "账户信息，例如姓名、电子邮箱、工作空间设置、订阅状态和支持请求。",
             "帮助我们改进可靠性、性能、安全性和产品质量的使用与诊断数据。"
           ]
         },
@@ -572,7 +576,7 @@
           "content": [
             "我们采取合理的技术和组织措施来保护用户信息。",
             "数据仅在产品、法律、安全和运营目的所需的期限内保留。",
-            "由于 WA Pro 与 WhatsApp Web 工作流一同运行，用户应谨慎管理浏览器、扩展、工作区和账户的访问权限。"
+            "由于 WA Pro 与 WhatsApp Web 工作流一同运行，用户应谨慎管理浏览器、扩展、工作空间和账户的访问权限。"
           ]
         },
         {
@@ -588,7 +592,7 @@
           "title": "您的选择",
           "content": [
             "在适用法律赋予相应权利的情况下，您可以请求访问、更正、导出或删除个人信息。",
-            "您可以根据自身业务需要调整扩展权限、工作区设置和浏览器存储。",
+            "您可以根据自身业务需要调整扩展权限、工作空间设置和浏览器存储。",
             "部分退出或删除选项可能会限制依赖已存储客户上下文或自动化历史的功能。"
           ]
         },
@@ -614,7 +618,7 @@
       "metaTitle": "服务条款 - Wapro.ai",
       "metaDescription": "适用于 WA Pro、Wapro.ai 网站及相关 WhatsApp 工作流服务的使用条款。",
       "title": "服务条款",
-      "summary": "简而言之：负责任地使用 WA Pro，尊重客户的同意，并确保工作区安全。",
+      "summary": "简而言之：负责任地使用 WA Pro，尊重客户的同意，并确保工作空间安全。",
       "updated": "最后更新：2026 年 4 月 24 日",
       "footnote": "本条款是面向网站和产品体验的公开摘要。根据您的套餐和购买渠道，可能还适用其他合同条款、应用市场条款、数据处理条款或企业协议。",
       "highlights": [
@@ -628,14 +632,14 @@
         },
         {
           "title": "管好访问权限",
-          "text": "妥善保管账户、工作区、浏览器和集成凭证，并仅限授权用户使用。"
+          "text": "妥善保管账户、工作空间、浏览器和集成凭证，并仅限授权用户使用。"
         }
       ],
       "sections": [
         {
           "id": "account-and-workspace-responsibility",
-          "title": "账户与工作区责任",
-          "content": "您需要对您的账户、工作区、扩展安装、浏览器配置文件和已连接服务下的活动负责。请妥善保管凭证，并确保只有授权用户才能访问客户工作流。"
+          "title": "账户与工作空间责任",
+          "content": "您需要对您的账户、工作空间、扩展安装、浏览器配置文件和已连接服务下的活动负责。请妥善保管凭证，并确保只有授权用户才能访问客户工作流。"
         },
         {
           "id": "acceptable-use",
@@ -674,5 +678,16 @@
         }
       ]
     }
+  },
+  "planBadge": {
+    "free": "免费版起",
+    "pro": "专业版起",
+    "business": "商业版"
+  },
+  "notFound": {
+    "metaTitle": "页面不存在 | WA Pro",
+    "title": "这个页面不存在",
+    "body": "链接可能已过期，或地址输入有误。你可以看看这些页面：",
+    "home": "回到首页"
   }
 }
