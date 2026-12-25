@@ -9,6 +9,7 @@ const bundle = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     import { MainUI } from './content/services/ui/MainUI';
     import { ChatStripUI } from './content/services/ui/ChatStripUI';
+    import { chatPlugins } from './content/services/chatPlugins';
     import { ChatCompanionUI } from './content/services/chatCompanion/ChatCompanionUI';
     import { PermissionService } from './content/services/PermissionService';
     import { contentI18n } from './content/services/i18nService';
@@ -23,6 +24,15 @@ const bundle = await build({
       { id: '3', title: '到点发送付款提醒', due: Date.now() + 9 * day, automatic: true },
     ];
     people['b@c.us'].followUps = [{ id: '4', title: 'long'.repeat(40), due: Date.now() + day }];
+    people['a@c.us'].details = { email: 'xiaowen@example.com', language: 'zh', birthday: '1990-03-14', contractEnd: Date.now() + 5 * day };
+    people['b@c.us'].details = { email: 'long'.repeat(20) + '@example.com', contractEnd: Date.now() - 40 * day };
+    const plugins = {
+      'a@c.us': [
+        { id: 'zoho', name: 'Zoho 客户', content: { name: '', content: { 负责人: '周敏', 阶段: '报价中', 上次订单: { 日期: '11 月 20 日', 金额: '¥1,280' } }, link: 'https://example.com', sync: true } },
+        { id: 'erp', name: '订单系统', content: { name: '2 个未完成的订单', content: '蓝色托特包 x 20\\n等客户确认尺寸', link: '', sync: false } },
+      ],
+      'b@c.us': [{ id: 'zoho', name: 'long'.repeat(20), content: { name: 'x'.repeat(80), content: { ['key'.repeat(20)]: 'value'.repeat(30) }, link: 'https://example.com', sync: true } }],
+    };
     PermissionService.getInstance().has = (_, page) => page === 'contacts' || window.pro !== false;
     PermissionService.getInstance().hasOperation = () => true;
     const known = [{ name: '批发', color: '#5B3BEA' }, { name: '需要发票' }, { name: '老客户', color: '#0A7A55' }];
@@ -52,7 +62,8 @@ const bundle = await build({
       }
       return { ...message, requestId };
     };
-    window.openChat = id => { companion.show(id, people[id].name); ChatStripUI.getInstance().mount(id, { customTags: people[id].tags.map(tag => tag.name) }); };
+    window.openChat = id => { companion.show(id, people[id].name); ChatStripUI.getInstance().mount(id, { customTags: people[id].tags.map(tag => tag.name), ced: people[id].details.contractEnd }); chatPlugins.set(id, plugins[id]); };
+    chatPlugins.connect({ sync: async () => { throw new Error('找到两位同名客户'); }, isSyncing: () => false, reload: () => undefined });
     window.language = language => { contentI18n.setLanguage(language); companion.updateLanguageUI(); ChatStripUI.getInstance().updateLanguageUI(); };
   ` },
   bundle: true, write: false, format: 'iife', define: { global: 'globalThis' },
@@ -91,7 +102,7 @@ try {
   const box = selector => page.locator(selector).boundingBox();
   const root = page.locator('.wa-pro-companion');
   const fits = async where => assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option, .wa-pro-companion-follow-up, .wa-pro-companion-form, .wa-pro-companion-form input[type="datetime-local"], .wa-pro-companion-choice, .wa-pro-companion-secondary, .wa-pro-companion-reply, .wa-pro-companion-actions')]
+    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option, .wa-pro-companion-follow-up, .wa-pro-companion-form, .wa-pro-companion-form input[type="datetime-local"], .wa-pro-companion-choice, .wa-pro-companion-secondary, .wa-pro-companion-reply, .wa-pro-companion-actions, .wa-pro-companion-card, .wa-pro-companion-more, .wa-pro-companion-rows')]
       .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), [], where);
 
   // No chat: the page has its full width.
@@ -193,6 +204,16 @@ try {
   assert.equal((await page.evaluate(() => window.sent)).length, 1);
   await shot('reply-sent');
 
+  // The details and the plugins.
+  await root.locator('summary').press('Enter');
+  await root.getByText('3月14日').waitFor();
+  await root.getByRole('button', { name: '同步' }).click();
+  await root.getByText('找到两位同名客户').waitFor();
+  await fits('details and plugins');
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await shot('details-plugins');
+  await page.setViewportSize({ width: 1440, height: 800 });
+
   // Another customer with long words, in every language.
   await page.evaluate(() => window.openChat('b@c.us'));
   await root.locator('.wa-pro-companion-note textarea').waitFor();
@@ -260,7 +281,7 @@ try {
   assert.equal(await mode(), 'beside');
   assert.equal(await page.locator('[data-wa-pro-column]').count(), 0);
   assert.ok((await box('#main')).x + (await box('#main')).width <= (await root.boundingBox()).x + 1);
-  console.log('Chat companion: layout, contact info, keyboard, reminders, suggested reply, languages, dark, collapsed, small window and RTL passed.');
+  console.log('Chat companion: layout, contact info, keyboard, reminders, suggested reply, details, plugins, languages, dark, collapsed, small window and RTL passed.');
 } finally {
   await browser.close();
 }

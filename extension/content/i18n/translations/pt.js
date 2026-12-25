@@ -130,7 +130,6 @@ export const pt = {
   viewMore: 'Ver mais',
   syncing: 'Sincronizando…',
   synced: 'Sincronizado!',
-  syncFailedReason: 'Falha na sincronização. {0}',
 
   // Quick replies
   quickReplyTitle: 'Respostas rápidas',
@@ -358,6 +357,19 @@ export const pt = {
   companionReplyFailed: "Não foi possível escrever uma resposta. Tente de novo.",
   companionFillOccupied: "Já há texto na caixa de mensagem. Envie ou apague primeiro.",
   companionFillFailed: "Não foi possível colocar o texto na caixa de mensagem.",
+  companionFillUnclear: "Não está claro se o texto está na caixa de mensagem. Verifique primeiro.",
+  companionDetails: "Mais dados",
+  companionEmail: "E-mail",
+  companionLanguage: "Idioma",
+  companionBirthday: "Aniversário",
+  companionContractEnd: "Fim do contrato",
+  companionPluginEmpty: "Nada encontrado sobre este cliente.",
+  companionPluginFailed: "Não foi possível mostrar.",
+  companionPluginOpen: "Abrir",
+  companionSync: "Sincronizar",
+  companionSyncing: "Sincronizando…",
+  companionSynced: "Sincronizado",
+  companionSyncFailed: "Não foi sincronizado.",
 
   // Failures that are shown to the person (content/utils/failureText.ts)
   failTimeout: 'Demorou demais. Tente novamente',

@@ -13,8 +13,10 @@ export interface ReplyState {
   newer: boolean;
   /** The text was put into the message box. From there the person sends it, so it is not sent from here too. */
   filled: boolean;
+  /** Maybe it was, or another version of it. It is not sent from here either, but it stays. */
+  maybeFilled: boolean;
   /** It is being put there. Meanwhile it is neither sent nor written again. */
-  filling: boolean;
+  filling?: symbol;
   /** The key of a text that says what went wrong. */
   notice: string;
 }
@@ -28,7 +30,8 @@ export interface ReplyHost {
   hasBotInfo(): Promise<boolean>;
   /** After `signal` nobody waits for the answer any more. */
   write(chatId: string, signal: AbortSignal): Promise<SuggestedText>;
-  fill(chatId: string, text: string): Promise<string | undefined>;
+  /** Returns why it did not. After `signal` it does nothing any more. */
+  fill(chatId: string, text: string, signal: AbortSignal): Promise<string | undefined>;
   /** True if WhatsApp has confirmed it. False says nothing about whether it was sent. */
   send(chatId: string, text: string): Promise<boolean>;
   isOpen(chatId: string): Promise<boolean>;
@@ -37,8 +40,9 @@ export interface ReplyHost {
 }
 
 export const CHECK_WAIT_MS = 5000;
+export const FILL_WAIT_MS = 5000;
 export const SEND_WAIT_MS = 20_000;
-const IDLE: ReplyState = { step: 'idle', text: '', written: '', basis: '', newer: false, filled: false, filling: false, notice: '' };
+const IDLE: ReplyState = { step: 'idle', text: '', written: '', basis: '', newer: false, filled: false, maybeFilled: false, notice: '' };
 
 /** The answer, or "late" if it takes longer. */
 async function within<T>(answer: Promise<T>, time: number): Promise<T | 'late'> {
@@ -83,7 +87,9 @@ export class ReplyDesk {
   /** What the person changes in the text. */
   edit(chatId: string, text: string): void {
     const state = this.states.get(chatId);
-    if (state?.step === 'ready') this.states.set(chatId, { ...state, text });
+    if (state?.step !== 'ready') return;
+    const { filled, maybeFilled } = state;
+    this.states.set(chatId, { ...state, text, filled: false, maybeFilled: maybeFilled || filled });
   }
 
   async write(chatId: string): Promise<void> {
@@ -121,18 +127,28 @@ export class ReplyDesk {
     const state = this.get(chatId);
     if ((state.step !== 'ready' && state.step !== 'unsure') || state.filling || !state.text.trim()) return false;
     const round = this.round;
-    this.set(chatId, { ...state, filling: true, notice: '' });
-    const problem = await this.host.fill(chatId, state.text.trim()).catch(() => 'aiDraftNotApplied');
+    const filling = Symbol(chatId);
+    this.set(chatId, { ...state, filling, notice: '' });
+    const stop = new AbortController();
+    const answer = this.host.fill(chatId, state.text.trim(), stop.signal).catch(() => 'aiDraftNotApplied');
+    const problem = await within(answer, FILL_WAIT_MS);
+    stop.abort();
     if (round !== this.round) return false;
     const now = this.get(chatId);
-    if (now.step === state.step) this.set(chatId, { ...now, filling: false, filled: now.filled || !problem, notice: problem ? NOTICES[problem] || 'companionFillFailed' : '' });
+    const isSame = now.text === state.text;
+    // Text that is in the box is the one from before. Otherwise the box was empty, and nobody knows what became of it.
+    const filled = problem ? now.filled && problem === 'aiDraftOccupied' : isSame;
+    // After a wait that is too long it can be there already.
+    const maybeFilled = now.maybeFilled || problem === 'late' || problem === 'unclear' || (!filled && (!problem || now.filled));
+    // Not for another text that was written meanwhile.
+    if (now.filling === filling) this.set(chatId, { ...now, filling: undefined, filled, maybeFilled, notice: problem ? NOTICES[problem] || 'companionFillFailed' : '' });
     return !problem;
   }
 
   async send(chatId: string): Promise<void> {
     const state = this.get(chatId);
     const text = state.text.trim();
-    if (state.step !== 'ready' || state.filled || state.filling || !text) return;
+    if (state.step !== 'ready' || state.filled || state.maybeFilled || state.filling || !text) return;
     const round = this.round;
     // Before anything that waits: a second click finds it here.
     this.set(chatId, { ...state, step: 'sending', notice: '' });
@@ -202,6 +218,8 @@ export class ReplyDesk {
 }
 
 const NOTICES: Record<string, string> = {
+  late: 'companionFillUnclear',
+  unclear: 'companionFillUnclear',
   aiDraftMissing: 'companionReplyNoText',
   aiDraftNoReply: 'aiDraftNoReply',
   aiDraftBusy: 'aiDraftBusy',

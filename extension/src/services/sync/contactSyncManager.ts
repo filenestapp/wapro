@@ -1,9 +1,10 @@
 import { startTimer } from '../access';
 import {dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
-import type { DbContact } from '../../types/whatsapp';
+import type { DbContact, WAContact } from '../../types/whatsapp';
 import { DefaultCustomData } from '../../utils/functions';
 import { withoutBlockedText } from '../../utils/blockedContact';
+import { typedNames, withoutUnsetMark } from '../../utils/ownContacts';
 import { apiClient } from '../apiClient';
 import { currentAccount, watchAccount } from '../currentAccount';
 import { syncQueue } from '../dataProviders/syncQueue';
@@ -184,7 +185,7 @@ class ContactSyncManager {
     const payload: SyncPushRequest['contacts'] = contacts.map(contact => ({
       id: contact.id,
       payload: withoutBlockedText({
-        contactInfo: contact.contactInfo,
+        contactInfo: withoutUnsetMark(contact.contactInfo),
         customData: contact.customData ?? DefaultCustomData(),
         isActive: contact.isActive !== false,
       }),
@@ -252,6 +253,11 @@ class ContactSyncManager {
     const remoteVersion = item.version ?? 0;
 
     if (existing && localVersion >= remoteVersion) {
+      // The mark is no edit, so it does not raise the version.
+      if (!item.deleted && isAddedElsewhere(item.contactInfo, existing.contactInfo)) {
+        await dbUtils.putContact({ ...existing, contactInfo: { ...existing.contactInfo, ...typedNames(item.contactInfo), isManual: true } });
+        this.changedHere = true;
+      }
       // 本地版本更新，不覆盖
       // debugLogger.log('Local version is newer, skipping remote contact:', item.id, `(local: ${localVersion}, remote: ${remoteVersion})`);
       return;
@@ -284,6 +290,8 @@ class ContactSyncManager {
       ...remoteInfo,
       isContactBlocked: existing.contactInfo?.isContactBlocked ?? (remoteInfo.isContactBlocked || undefined),
       ...(remoteInfo.preview ? { preview: newerPreview(remoteInfo.preview, existing.contactInfo?.preview) } : {}),
+      ...ownChatState(existing.contactInfo, remoteInfo),
+      isManual: existing.contactInfo?.isManual || isAddedElsewhere(remoteInfo, existing.contactInfo),
     } : remoteInfo;
 
     const remoteUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : undefined;
@@ -318,6 +326,18 @@ class ContactSyncManager {
 /** Keeps the text of a message that came back from the cloud without it. */
 const withLocalText = <T extends { id?: string; body?: string } | undefined>(remote: T, local: T): T =>
   (remote && !remote.body && local?.body && remote.id === local.id ? { ...remote, body: local.body } : remote);
+
+/** Added by hand on another device. That matters until there is a chat or the number is saved on the phone. */
+const isAddedElsewhere = (remote?: WAContact, local?: WAContact): boolean =>
+  !!remote?.isManual && !local?.isManual && !local?.hasChat && !local?.isMyContact;
+
+/** This device reads its chats itself. The cloud can have what another device knew before. */
+const ownChatState = (local?: WAContact, remote?: WAContact): Partial<WAContact> => (local?.hasChat === undefined ? {} : {
+  hasChat: local.hasChat,
+  pin: local.pin,
+  spam: local.spam,
+  preview: local.hasChat && remote?.preview ? newerPreview(remote.preview, local.preview) : local.preview,
+});
 
 /** The cloud may not have the newest message yet. */
 const newerPreview = (remote: any, local: any) =>

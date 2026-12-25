@@ -31,6 +31,9 @@ import { customTagService } from '../../src/services/customTagService';
 import { APIError } from '../../src/services/apiClient';
 import whatsappService from '../../src/services/whatsapp';
 
+// WhatsApp has reported all chats.
+vi.mock('../../src/services/chatsKnown', async (original) => ({ ...(await original()), areChatsKnown: () => true, waitForChats: async () => true }));
+
 // --- Permission fixtures (role permissions already intersected with the plan) ---------------
 // `features` is the plan snapshot's feature map; null means no snapshot (signed out).
 const NO_INTEGRATIONS = { plugins_webhooks: false };

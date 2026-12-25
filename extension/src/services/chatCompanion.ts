@@ -1,6 +1,6 @@
 import { liveQuery } from 'dexie';
 import type {
-  CompanionChange, CompanionData, CompanionDraft, CompanionFollowUp, CompanionRefusal, FollowUpChange,
+  CompanionChange, CompanionData, CompanionDetails, CompanionDraft, CompanionFollowUp, CompanionRefusal, FollowUpChange,
 } from '../types/chatCompanion';
 import type { DbContact, WAContact } from '../types/whatsapp';
 import { editContact, editTags } from '../pages/Contacts/utils/editContact';
@@ -85,6 +85,16 @@ function nameAndPhone(contact: Contact): { name: string; phone: string } {
   return { name: name === number ? '' : name, phone: server === 'lid' && phone === number ? '' : phone };
 }
 
+function detailsOf(contact: Contact): CompanionDetails {
+  const { email, language, birthday, ced } = contact?.customData ?? {};
+  const contractEnd = ced ? new Date(ced).getTime() : NaN;
+  const person = contact?.id.endsWith('@g.us') ? {} : { email, language, birthday };
+  return {
+    ...Object.fromEntries(Object.entries(person).filter(([, value]) => typeof value === 'string' && !!value.trim())),
+    ...(Number.isNaN(contractEnd) ? {} : { contractEnd }),
+  };
+}
+
 /** The strip only shows when the next one is due. */
 const onlyNext = (followUps?: CompanionFollowUp[]): CompanionFollowUp[] | undefined =>
   followUps?.filter(({ due }) => due).slice(0, 1).map(({ id, due }) => ({ id, title: '', due }));
@@ -98,11 +108,12 @@ interface Shown {
 
 async function readCompanion(contactId: string, session: string, { tagsOnly, mayEdit, withFollowUps }: Shown): Promise<CompanionData> {
   const database = getCurrentDatabase();
-  const [contact, known, followUps, drafts] = await Promise.all([
+  const [contact, known, followUps, drafts, plugins] = await Promise.all([
     database.contacts.get(contactId),
     database.customTags.toArray(),
     withFollowUps ? readFollowUps(contactId) : undefined,
     tagsOnly || !mayEdit ? undefined : readDrafts(),
+    database.plugins.toArray(),
   ]);
   const notes = contact?.customData?.notes || '';
   const left = drafts?.left[contactId];
@@ -116,8 +127,10 @@ async function readCompanion(contactId: string, session: string, { tagsOnly, may
       notes,
       knownTags: known.map(({ name, color }) => ({ name, color })),
       leftNote: left?.trim() === notes.trim() ? undefined : left,
+      details: detailsOf(contact as Contact),
     }),
     followUps: tagsOnly ? onlyNext(followUps) : followUps,
+    pluginIds: plugins.filter(({ enabled }) => enabled).map(({ id }) => String(id)),
     ...(contact?.contactInfo?.isContactBlocked && !tagsOnly ? { blocked: true } : {}),
   };
 }

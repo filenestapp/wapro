@@ -41,6 +41,10 @@ import { todoService } from '../../services/todoService';
 import { callLogService } from '../../services/callLogService';
 import { BULK_PRESELECT_KEY, buildLabelCatalog, callsFor, labelIdOf, labelsByIdOf, todosFor } from './contactsModel';
 import { formatNumber } from '../../utils/localFormat';
+import { isOwnContact } from '../../utils/ownContacts';
+import OtherContactsNotice from '../../components/OtherContactsNotice';
+
+const ownCount = (list) => list.filter(isOwnContact).length;
 
 /**
  * Refactored Contacts Page
@@ -155,6 +159,9 @@ const Contacts = ({ onPageChange }) => {
     filteredContacts,
     showSelectedOnly,
     setShowSelectedOnly,
+    showOthers,
+    setShowOthers,
+    othersCount,
     showManualOnly,
     setShowManualOnly,
     showSpamOnly,
@@ -267,7 +274,11 @@ const Contacts = ({ onPageChange }) => {
   // Reset to first page when filters change
   useEffect(() => {
     resetPage();
-  }, [searchTerm, selectedTag, selectedLabel, birthdayFilter, resetPage]);
+  }, [searchTerm, selectedTag, selectedLabel, birthdayFilter, showOthers, resetPage]);
+  // Another tab or filter starts with the own contacts again
+  useEffect(() => {
+    setShowOthers(false);
+  }, [activeTab, selectedTag, selectedLabel, birthdayFilter, enableCedFilter, showSelectedOnly, showManualOnly, showSpamOnly, setShowOthers]);
 
 
   // Check for birthday filter from sessionStorage (from Dashboard navigation)
@@ -614,7 +625,7 @@ const Contacts = ({ onPageChange }) => {
           <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
               {t('ctTitle')}
-              <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{formatNumber(contacts.length)}</span>
+              <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{formatNumber(ownCount(contacts))}</span>
             </h1>
             <div className="ml-auto flex flex-none items-center gap-2">
               <div className="relative" ref={ioMenuRef}>
@@ -678,7 +689,7 @@ const Contacts = ({ onPageChange }) => {
                   }`}
                 >
                   {t(server)}
-                  <span className="ml-1.5 tabular-nums text-gray-400">{(contactsByServer[server] || []).length}</span>
+                  <span className="ml-1.5 tabular-nums text-gray-400">{ownCount(contactsByServer[server] || [])}</span>
                 </button>
               ))}
             </div>
@@ -791,6 +802,8 @@ const Contacts = ({ onPageChange }) => {
             </div>
           )}
         </div>
+
+        <OtherContactsNotice count={othersCount} showing={showOthers} onChange={setShowOthers} className="px-6 pb-2" />
 
         {showBatchOperations && (
           <div className="px-6 pb-2">

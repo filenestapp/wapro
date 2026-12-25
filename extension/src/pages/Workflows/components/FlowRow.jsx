@@ -76,7 +76,7 @@ const RowMenu = ({ onMoveUp, onMoveDown, onDelete, t }) => {
 const shortTime = (date) => formatDateTime(date, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** One flow as a plain sentence. Built-in flows are shown but not editable. */
-const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, onDelete, t }) => {
+const FlowRow = ({ workflow, sentence, nextName, waitsForChats, onOpen, onMoveUp, onMoveDown, onDelete, t }) => {
   const Icon = getIcon(workflow.icon);
   const builtIn = workflow.isDefault;
   const skipped = sentence.skippedRunAt && t('fpSkippedRun', { time: shortTime(sentence.skippedRunAt), ran: shortTime(sentence.lastRunAt) });
@@ -98,6 +98,7 @@ const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, o
           <span className="mt-1 flex flex-wrap gap-1.5">
             {nextName && <Chip icon={CornerDownRight}>{t('fpThenRuns', { name: nextName })}</Chip>}
             {sentence.nextRunAt && <Chip icon={Clock}>{t('fpNextRun', { time: shortTime(sentence.nextRunAt) })}</Chip>}
+            {waitsForChats && <Chip icon={Info} title={t('fpWaitingForChats')}>{t('fpWaitingForChats')}</Chip>}
             {skipped && <Chip icon={Info} title={skipped}>{skipped}</Chip>}
             {workflow.description && <span className="truncate text-xs text-gray-400 dark:text-gray-500">{workflow.description}</span>}
           </span>

@@ -29,7 +29,7 @@ const clip = (text, max = 24) => {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
-/** Who a "send a message" flow goes to. No filters means every personal contact. */
+/** Who a "send a message" flow goes to. No filters means all own contacts. */
 export const describeAudience = (filters, t, labelName = (id) => id) => {
   const parts = [];
   if (filters?.birthdayFilter === 'custom') parts.push(t('fpWhoBirthdayDays', { days: filters.birthdayDays ?? 7 }));

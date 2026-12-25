@@ -33,6 +33,9 @@ import {
   WORKFLOW_PLAN_UNKNOWN_CODE,
 } from '../../src/pages/Workflows/utils/workflowAccess';
 
+// WhatsApp has reported all chats.
+vi.mock('../../src/services/chatsKnown', async (original) => ({ ...(await original<object>()), areChatsKnown: () => true, waitForChats: async () => true }));
+
 let dbSeq = 0;
 
 function uniqueDbId(prefix: string): string {
@@ -714,6 +717,30 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       expect((await dbA.todos.get('todo-unknown-1'))?.completed).toBe(true);
       expect((await dbA.todos.get('todo-unknown-2'))?.completed).toBe(true);
     });
+  });
+
+  it('a flow and a to-do for everybody stay due while WhatsApp loads the chats, and run once later', async () => {
+    authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+    await seedContacts(wsA, [['111@c.us', 'Alice']]);
+    const pastDue = new Date(Date.now() - 60_000).toISOString();
+    await seedAction(wsA, 'flow-chats', { customMessage: 'Hi', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
+    await seedWorkflowTodo(wsA, 'todo-chats', 'flow-chats');
+    const needsChats = vi.spyOn(workflowService, 'needsChats').mockResolvedValue(true);
+    const check = async () => {
+      await workflowSchedulerService.checkAndExecuteWorkflows();
+      await todoSchedulerService.checkAndExecuteTodos();
+    };
+    await check();
+    expect(sentTo).toEqual([]);
+    const dbA = getDatabaseForUser(wsA);
+    expect(JSON.parse(String((await dbA.actions.get('flow-chats'))?.action)).schedule.nextRunAt).toBe(pastDue);
+    expect((await dbA.todos.get('todo-chats'))?.executed).toBe(false);
+
+    needsChats.mockResolvedValue(false);
+    await check();
+    await check();
+    expect(sentTo).toEqual(['111@c.us', '111@c.us']);
+    needsChats.mockRestore();
   });
 
   describe('overlapping checks start at most one run', () => {

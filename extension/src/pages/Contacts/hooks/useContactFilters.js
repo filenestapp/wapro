@@ -3,6 +3,7 @@ import { isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../
 import { getFilteredContact } from '../../../utils/common';
 import { sortContactsByPriority, filterContactsByCED } from '../../../utils/contactSortFilter';
 import { labelIdOf } from '../contactsModel';
+import { isOwnContact } from '../../../utils/ownContacts';
 
 /**
  * Custom hook for filtering and searching contacts
@@ -14,6 +15,8 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [filteredContacts, setFilteredContacts] = useState([]);
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
+  const [showOthers, setShowOthers] = useState(false);
+  const [othersCount, setOthersCount] = useState(0);
   const [showManualOnly, setShowManualOnly] = useState(false);
   const [showSpamOnly, setShowSpamOnly] = useState(false);
   const [birthdayFilter, setBirthdayFilter] = useState(null); // null, 'today', 'thisWeek', 'thisMonth'
@@ -104,8 +107,14 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
       });
     }
 
+    // People that the user never had contact with are only listed when asked for. Selected ones are always listed.
+    const others = showSelectedOnly ? [] : currentTabContacts.filter(contact => !isOwnContact(contact));
+    setOthersCount(others.length);
+    if (showOthers && !showSelectedOnly) currentTabContacts = others;
+    else if (others.length) currentTabContacts = currentTabContacts.filter(isOwnContact);
+
     setFilteredContacts(currentTabContacts);
-  }, [contactsByServer, activeTab, selectedTag, selectedLabel, debouncedSearchTerm, showSelectedOnly, showManualOnly, showSpamOnly, birthdayFilter, enableCedFilter, cedFilterDays]);
+  }, [contactsByServer, activeTab, selectedTag, selectedLabel, debouncedSearchTerm, showSelectedOnly, showOthers, showManualOnly, showSpamOnly, birthdayFilter, enableCedFilter, cedFilterDays]);
 
   useEffect(() => {
     filterContacts();
@@ -117,6 +126,9 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
     filteredContacts,
     showSelectedOnly,
     setShowSelectedOnly,
+    showOthers,
+    setShowOthers,
+    othersCount,
     showManualOnly,
     setShowManualOnly,
     showSpamOnly,

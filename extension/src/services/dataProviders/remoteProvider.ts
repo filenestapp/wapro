@@ -2,6 +2,7 @@ import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCamp
 import { withoutLocalFiles } from '../campaignMedia';
 import { debugLogger } from '../../utils/debug';
 import { withoutBlockedText } from '../../utils/blockedContact';
+import { typedNames, withoutUnsetMark } from '../../utils/ownContacts';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { dbUtils } from '../../utils/database';
@@ -277,7 +278,7 @@ const prepareSyncContact = (
 ): SyncContactPayload => ({
   id: contact.id,
   payload: withoutBlockedText({
-    contactInfo: contact,
+    contactInfo: withoutUnsetMark(contact),
     customData,
     isActive: true,
   }, isBlocked),
@@ -494,10 +495,10 @@ class RemoteContactProvider implements ContactDataProvider {
     };
     const pick = (from: any, fields: string[]) => Object.fromEntries(fields.map(field => [field, from[field]]));
     const fields = personFields(contact.customData).filter(differs(contact.customData, saved.customData));
-    // A number that was pasted without a name has the number as its name.
-    const names = ['name', 'formattedName'].filter(field => /[^\d\s()+.-]/.test(contact.contactInfo?.[field as 'name'] ?? '')).filter(differs(contact.contactInfo, saved.contactInfo));
-    if (fields.length + names.length === 0) return;
-    await this.update(contact.id!, pick(contact.customData, fields), names.length ? pick(contact.contactInfo, names) as WAContact : undefined,
+    const info = { ...typedNames(contact.contactInfo), isManual: true };
+    const infoFields = Object.keys(info).filter(differs(info, saved.contactInfo));
+    if (fields.length + infoFields.length === 0) return;
+    await this.update(contact.id!, pick(contact.customData, fields), infoFields.length ? pick(info, infoFields) as WAContact : undefined,
       { former: { version: 0, customTags: [] } });
   }
 
@@ -511,7 +512,7 @@ class RemoteContactProvider implements ContactDataProvider {
     if (personFields(payload).length === 0 && isDeletedInCloud(id)) return;
     const body = withoutBlockedText({
       ...(payload ? { customData: payload } : {}),
-      ...(contactInfo ? { contactInfo } : {}),
+      ...(contactInfo ? { contactInfo: withoutUnsetMark(contactInfo) } : {}),
       // The cloud adds and removes only the difference. Its tags can have changed meanwhile.
       ...(payload?.customTags && former ? { formerTags: former.customTags } : {}),
       ...(keepDeleted ? { keepDeleted } : {}),

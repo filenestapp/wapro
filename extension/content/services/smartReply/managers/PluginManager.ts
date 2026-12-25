@@ -2,30 +2,11 @@ import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
 import { postMessageToWindow } from '../../../utils/utils';
 import { IconManager } from './IconManager';
+import { ChatCompanionUI } from '../../chatCompanion/ChatCompanionUI';
 import { ChatStripUI } from '../../ui/ChatStripUI';
 import { MainUI } from '../../ui/MainUI';
 import { t } from '../../i18nService';
-
-/**
- * Plugin data interface
- */
-export interface Plugin {
-  id: string;
-  name: string;
-  icon?: string;
-  position?: string;
-  content?: any;
-}
-
-/**
- * Plugin content interface
- */
-export interface PluginContent {
-  name?: string;
-  content?: any;
-  link?: string;
-  sync?: any;
-}
+import { chatPlugins, type Plugin, type PluginContent } from '../../chatPlugins';
 
 const SYNC_TIMEOUT_MS = 310000;
 const syncKey = (pluginId: string, chatId: string) => JSON.stringify([pluginId, chatId]);
@@ -47,10 +28,25 @@ export class PluginManager extends Singleton<PluginManager> {
   /** Syncs without an answer yet, by plugin and chat. They go on when the tooltip closes. */
   private runningSyncs = new Map<string, Promise<void>>();
   private iconManager: IconManager;
+  private loading?: string;
 
   constructor() {
     super();
     this.iconManager = IconManager.getInstance();
+    chatPlugins.connect({
+      sync: (pluginId, chatId) => this.syncToPlugin(pluginId, chatId),
+      isSyncing: (pluginId, chatId) => this.runningSyncs.has(syncKey(pluginId, chatId)),
+      clear: () => this.clearAllPlugins(),
+      load: chatId => {
+        if (chatId === this.chatId) void this.displayPluginsInChat();
+      },
+      remove: pluginId => {
+        this.closeTooltip(pluginId);
+        document.querySelectorAll('.wa-plugin-badge').forEach(badge => {
+          if (badge.classList.contains(`wa-plugin-badge-${pluginId}`)) badge.remove();
+        });
+      },
+    });
   }
 
   /**
@@ -122,14 +118,14 @@ export class PluginManager extends Singleton<PluginManager> {
         const { type, payload } = event.data || {};
         // Only a panel that has just started sends its settings along with APP_READY.
         if (type === 'APP_READY' && payload?.btnConfig) {
-          if (panelWasReady) finish(new Error('WA Pro restarted. Please try again.'));
+          if (panelWasReady) finish(new Error(t('failUnsure')));
           panelWasReady = true;
         } else if (type === 'SYNC_TO_PLUGIN_RESPONSE' && event.data.requestId === requestId) {
           finish(payload?.success ? undefined : new Error(payload?.error || ''));
         }
       };
       // The panel itself gives up on a plugin after 5 minutes.
-      const timeout = setTimeout(() => finish(new Error('No answer.')), SYNC_TIMEOUT_MS);
+      const timeout = setTimeout(() => finish(new Error(t('failUnsure'))), SYNC_TIMEOUT_MS);
       window.addEventListener('message', handleMessage);
       const { requestId } = mainUI.sendToIframe({
         type: 'SYNC_TO_PLUGIN',
@@ -152,6 +148,8 @@ export class PluginManager extends Singleton<PluginManager> {
    */
   clearAllPlugins(): void {
     this.displayVersion++;
+    this.loading = undefined;
+    chatPlugins.forget();
     try {
       document.querySelectorAll('.wa-plugin-badge').forEach(badge => badge.remove());
       // The container inside the WA Pro chat strip is kept; it is reused for the next chat.
@@ -169,12 +167,17 @@ export class PluginManager extends Singleton<PluginManager> {
    * Display plugins in chat contact list
    */
   async displayPluginsInChat(): Promise<void> {
+    const { chatId } = this;
+    const displayVersion = ++this.displayVersion;
+    this.loading = chatId;
     try {
-      const displayVersion = ++this.displayVersion;
       // Get enabled plugins from iframe via postMessage
       const pluginsData = await this.getEnabledPluginsFromIframe();
       if (displayVersion !== this.displayVersion) return;
       const enabledPlugins = pluginsData?.enabledPlugins || [];
+      // Another chat is open already. It asks by itself.
+      if (!ChatCompanionUI.getInstance().isAbout(chatId)) return;
+      chatPlugins.set(chatId, enabledPlugins);
 
       if (enabledPlugins.length === 0) {
         debugLogger.log('[Plugins] No enabled plugins for this chat');
@@ -189,12 +192,22 @@ export class PluginManager extends Singleton<PluginManager> {
       })));
 
       // Display each plugin
-      for (const plugin of enabledPlugins) {
+      for (const plugin of chatPlugins.get(chatId) || []) {
         this.displaySinglePlugin(plugin);
       }
     } catch (error) {
       debugLogger.error('[Plugins] Error in displayPluginsInChat:', error);
+    } finally {
+      if (displayVersion === this.displayVersion) this.loading = undefined;
     }
+  }
+
+  /** The same chat is there again, maybe with a new strip. What is known is not asked for again. */
+  restorePlugins(chatId: string): void {
+    if (chatId !== this.chatId || this.loading === chatId) return;
+    const plugins = chatPlugins.get(chatId);
+    if (!plugins) void this.displayPluginsInChat();
+    else if (!document.querySelector('.wa-plugin-badge')) plugins.forEach(plugin => this.displaySinglePlugin(plugin));
   }
 
   /**
@@ -797,7 +810,8 @@ export class PluginManager extends Singleton<PluginManager> {
               debugLogger.error('[Plugins] Sync failed:', pluginId);
               showSyncButton(`🔄 ${t('sync')}`);
               const reason = error instanceof Error ? error.message : '';
-              syncError.textContent = t('syncFailedReason').replace('{0}', () => reason).trim();
+              // The reason can also be that it may have been synced.
+              syncError.textContent = reason || t('companionSyncFailed');
               linkContainer.appendChild(syncError);
             } finally {
               syncButton.disabled = false;

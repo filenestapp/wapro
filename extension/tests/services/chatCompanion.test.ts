@@ -62,6 +62,16 @@ describe('chat companion in the panel', () => {
     expect(answers).toEqual([true, undefined, undefined])
   })
 
+  it('says which plugins are switched on, again after a change, also to the closed companion', async () => {
+    await getCurrentDatabase().plugins.clear()
+    await getCurrentDatabase().plugins.bulkPut([{ id: 'crm', enabled: true }, { id: 'shop', enabled: false }] as any)
+    companion.open(ANA, 'r1', true)
+    await vi.waitFor(() => expect(last()![1].pluginIds).toEqual(['crm']))
+    await getCurrentDatabase().plugins.update('crm', { enabled: false })
+    await vi.waitFor(() => expect(last()![1].pluginIds).toEqual([]))
+    await getCurrentDatabase().plugins.clear()
+  })
+
   it('answers with the contact, the colours and all tags', async () => {
     companion.open(ANA, 'r1')
     await vi.waitFor(() => expect(last()).toBeDefined())
@@ -628,6 +638,23 @@ describe('chat companion in the panel', () => {
       timed.close()
       vi.useRealTimers()
     })
+  })
+
+  it('sends the details that are filled in, of a group only the contract, and none while collapsed', async () => {
+    const ced = new Date(2027, 0, 5)
+    await contactService.updateCustomData(ANA, { email: 'ana@example.com', language: ' ', birthday: '1990-03-14', ced } as any)
+    companion.open(ANA, 'r1')
+    await vi.waitFor(() => expect(last()).toBeDefined())
+    expect(last()![1].details).toEqual({ email: 'ana@example.com', birthday: '1990-03-14', contractEnd: ced.getTime() })
+    companion.open(ANA, 'r2', true)
+    await vi.waitFor(() => expect(last()![2]).toBe('r2'))
+    expect(last()![1]).not.toHaveProperty('details')
+
+    const group = '123@g.us'
+    await getCurrentDatabase().contacts.put({ id: group, contactInfo: { id: group }, customData: { email: 'x@example.com', ced } } as any)
+    companion.open(group, 'r3')
+    await vi.waitFor(() => expect(last()![2]).toBe('r3'))
+    expect(last()![1].details).toEqual({ contractEnd: ced.getTime() })
   })
 
   it('stops after it was closed', async () => {

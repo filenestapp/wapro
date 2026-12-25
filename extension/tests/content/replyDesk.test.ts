@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHECK_WAIT_MS, ReplyDesk, SEND_WAIT_MS, type LastMessage } from '../../content/services/chatCompanion/replyDesk'
+import { CHECK_WAIT_MS, FILL_WAIT_MS, ReplyDesk, SEND_WAIT_MS, type LastMessage } from '../../content/services/chatCompanion/replyDesk'
 
 const ANA = 'ana@c.us'
 const BEN = 'ben@c.us'
@@ -425,7 +425,7 @@ describe('suggested replies', () => {
     host.fill.mockReturnValueOnce(answer.promise)
     const filling = desk.fill(ANA)
     await Promise.all([desk.send(ANA), desk.write(ANA), desk.fill(ANA)])
-    expect(desk.get(ANA).filling).toBe(true)
+    expect(desk.get(ANA).filling).toBeDefined()
     answer.done(problem)
     await filling
     expect(host.send).not.toHaveBeenCalled()
@@ -435,10 +435,109 @@ describe('suggested replies', () => {
     expect(host.send).toHaveBeenCalledTimes(problem ? 1 : 0)
   })
 
+  it('does not wait long for filling in, and does not send what can still arrive there', async () => {
+    await desk.write(ANA)
+    const answer = later<any>()
+    host.fill.mockReturnValueOnce(answer.promise)
+    const filling = desk.fill(ANA)
+    await vi.advanceTimersByTimeAsync(FILL_WAIT_MS - 1)
+    expect(host.fill.mock.calls[0][2].aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await filling
+    expect(host.fill.mock.calls[0][2].aborted).toBe(true)
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filling: undefined, filled: false, maybeFilled: true, notice: 'companionFillUnclear' })
+    await desk.write(ANA)
+    answer.done(undefined)
+    await settle()
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filled: false, notice: '' })
+  })
+
+  it('does not take a new text for the one that is still being put there', async () => {
+    await desk.write(ANA)
+    await desk.fill(ANA)
+    const answer = later<any>()
+    host.fill.mockReturnValueOnce(answer.promise)
+    const again = desk.fill(ANA)
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA).step).toBe('idle')
+    await desk.write(ANA)
+    answer.done(undefined)
+    await again
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filled: false })
+  })
+
+  it.each(['late', 'unclear'])('keeps the text when it is not clear whether it is in the message box (%s)', async problem => {
+    await desk.write(ANA)
+    desk.edit(ANA, 'my own words')
+    host.fill.mockReturnValueOnce(problem === 'late' ? new Promise(() => undefined) : Promise.resolve(problem))
+    const filling = desk.fill(ANA)
+    await vi.advanceTimersByTimeAsync(FILL_WAIT_MS)
+    await filling
+    expect(desk.get(ANA)).toMatchObject({ filled: false, maybeFilled: true, notice: 'companionFillUnclear' })
+    // Something else, for example from the phone.
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', text: 'my own words', newer: true })
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
+  it.each(['before', 'after'])('keeps what the person changes %s the text has arrived in the message box', async when => {
+    await desk.write(ANA)
+    const answer = later<any>()
+    host.fill.mockReturnValueOnce(answer.promise)
+    const filling = desk.fill(ANA)
+    if (when === 'before') desk.edit(ANA, 'my own words')
+    answer.done(undefined)
+    await filling
+    if (when === 'after') desk.edit(ANA, 'my own words')
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', text: 'my own words' })
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
+  it('still knows that a text is in the message box when it cannot be put there again', async () => {
+    await desk.write(ANA)
+    await desk.fill(ANA)
+    host.fill.mockResolvedValueOnce('aiDraftOccupied')
+    await desk.fill(ANA)
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filled: true })
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA).step).toBe('idle')
+  })
+
+  it.each(['unclear', 'aiDraftCancelled', 'aiDraftNotApplied'])('keeps the text when it is put there once more and does not surely arrive (%s)', async problem => {
+    await desk.write(ANA)
+    await desk.fill(ANA)
+    host.fill.mockResolvedValueOnce(problem)
+    await desk.fill(ANA)
+    expect(desk.get(ANA)).toMatchObject({ filled: false, maybeFilled: true })
+    last[ANA] = { id: 'own', mine: true }
+    await desk.onNewMessage(ANA)
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', text: expect.stringMatching(/./) })
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
+  it('does not forget that a text can be in the message box when it cannot be put there again', async () => {
+    await desk.write(ANA)
+    host.fill.mockResolvedValueOnce('unclear').mockResolvedValueOnce('aiDraftOccupied')
+    await desk.fill(ANA)
+    await desk.fill(ANA)
+    await desk.send(ANA)
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
   it('goes on when filling in fails', async () => {
     await desk.write(ANA)
     host.fill.mockRejectedValueOnce(new Error('x'))
     await desk.fill(ANA)
-    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filling: false, filled: false, notice: 'companionFillFailed' })
+    expect(desk.get(ANA)).toMatchObject({ step: 'ready', filling: undefined, filled: false, notice: 'companionFillFailed' })
   })
 })

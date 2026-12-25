@@ -1,6 +1,7 @@
 import { SmartReplyButtonsUI } from "./ui/SmartReplyButtonsUI";
 import { ChatStripUI } from "./ui/ChatStripUI";
 import { SlashReplyUI } from "./ui/SlashReplyUI";
+import { PluginManager } from "./smartReply/managers/PluginManager";
 import { debugLogger } from '../utils/debug';
 import { ChatMessageObserverUI } from "./chatMessage/ChatMessageObserverUI";
 import { Singleton } from "../utils/Singleton";
@@ -34,6 +35,7 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
       // A same-chat refresh can follow a replacement of the conversation pane.
       if (!this.activationTimer) {
         ChatStripUI.getInstance().mount(chatId, customData);
+        PluginManager.getInstance().restorePlugins(chatId);
         if (!this.ChatMessageObserverUI?.isObserving()) {
           this.ChatMessageObserverUI?.initializeChatMessageObserver();
         }

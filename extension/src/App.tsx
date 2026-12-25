@@ -151,6 +151,7 @@ function AppContent(): JSX.Element {
       return result;
     } catch (error) {
       debugLogger.error('Failed to sync WhatsApp contacts:', error);
+      contactService.readAgainLater();
 
       // Notify layout that sync ended
       window.dispatchEvent(new CustomEvent('contacts-sync-status', { detail: { syncing: false } }));

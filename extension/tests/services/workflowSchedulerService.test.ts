@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import workflowSchedulerService from '../../src/services/workflowSchedulerService'
 
+// WhatsApp has reported all chats.
+vi.mock('../../src/services/chatsKnown', async (original) => ({ ...(await original<object>()), areChatsKnown: () => true, waitForChats: async () => true }));
+
 // ---------------------------------------------------------------------------
 // Thin adapters delegating to the real WorkflowSchedulerService instance
 // (see src/services/workflowSchedulerService.js)

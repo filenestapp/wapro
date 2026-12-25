@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { parseCsv } from '../utils/csvParser';
+import { isOwnContact } from '../../../utils/ownContacts';
 import { editContact } from '../utils/editContact';
 
 /**
@@ -98,7 +99,11 @@ export const useCsvOperations = (contacts, contactService, loadContacts, showAle
           if (contact) {
             const { email, linkId, tags: customTags, birthday, notes } = csvRow;
             const filled = Object.entries({ email, linkId, customTags, birthday, notes }).filter(([, value]) => value?.length > 0);
-            if (filled.length > 0) await editContact(contactService, contact, Object.fromEntries(filled));
+            if (!isOwnContact(contact)) {
+              // It is only here because WhatsApp reported it. Now the user adds it.
+              const contactInfo = { ...contact.contactInfo, name: csvRow.name, formattedName: csvRow.name, isManual: true };
+              await contactService.create({ id: contact.id, contactInfo, customData: Object.fromEntries(filled) });
+            } else if (filled.length > 0) await editContact(contactService, contact, Object.fromEntries(filled));
             updatedCount++;
           } else {
             debugLogger.warn(`Contact not found for phone: ${csvRow.phone}`);

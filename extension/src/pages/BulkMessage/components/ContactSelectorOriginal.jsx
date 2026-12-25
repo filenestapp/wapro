@@ -7,6 +7,7 @@ import { buildLabelCatalog, buildTagCatalog, labelIdOf, tagsOf } from '../utils/
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { formatDate } from '../../../utils/localFormat';
+import OtherContactsNotice from '../../../components/OtherContactsNotice';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-wa-green';
 const smallButton = `inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 ${focus}`;
@@ -216,6 +217,7 @@ export default function ContactSelectorOriginal({
                 <button type="button" disabled={!remaining || isProcessingPhones} onClick={selectFiltered}
                   className={`${smallButton} text-wa-green dark:text-purple-200`}>{t('bsSelectFiltered', { count: eligible.length })}</button>
               </div>
+              <OtherContactsNotice count={picker.othersCount} showing={picker.showOthers} onChange={picker.setShowOthers} className="shrink-0 px-3 pb-1" />
             </>
           )}
 

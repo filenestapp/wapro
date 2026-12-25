@@ -1,5 +1,9 @@
 import { closeLanguagePicker } from '../../../src/components/ui/languagePicker';
 
+/** Also a picture or a mention without a text. */
+export const isComposerOccupied = (editor: HTMLElement): boolean =>
+  !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
+
 export function findConversationComposeInput(root: ParentNode = document): HTMLElement | null {
   const scope = root === document ? document.querySelector('#main') || document : root;
   const footer = scope instanceof HTMLElement && scope.matches('footer') ? scope : scope.querySelector('footer');

@@ -9,6 +9,8 @@ import { Singleton } from '../utils/Singleton';
 import { serializeMessageKey } from '../utils/messageKey';
 import { resolveCurrentAccountBusinessStatus } from '../utils/businessAccount';
 import { postMessageToWindow } from '../utils/utils';
+import { isSameChatId } from './message/autoReplyDecision.mjs';
+import { findConversationComposeInput, isComposerOccupied } from './ui/translateButtonPlacement';
 import { MediaCacheService } from './mediaCacheService';
 import { getCallLogMessageFields } from '../../src/utils/callLogMessage';
 import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation';
@@ -16,6 +18,9 @@ import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation'
 // WhatsApp does not say whether its block list is loaded. This long after the start, an empty one is probably loaded, or surely.
 const EMPTY_BLOCKLIST_WAIT_MS = 10_000;
 const EMPTY_BLOCKLIST_SURE_MS = 60_000;
+/** WhatsApp loads the chats in parts after its start and does not say when it is done. */
+const CHATS_SURE_MS = 60_000;
+const NO_CHATS_SURE_MS = 300_000;
 
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
 
@@ -396,7 +401,12 @@ export class WAProService extends Singleton<WAProService> {
         return [];
       }
 
-      const allChats = await this.getAllChat();
+      const readChats = await window.WPP?.chat.list().catch((error: unknown) => {
+        debugLogger.error('Error getting chats:', error);
+        return undefined;
+      });
+      const allChats: any[] = readChats || [];
+      const areChatsKnown = !!readChats && this.isReadyFor(allChats.length ? CHATS_SURE_MS : NO_CHATS_SURE_MS);
       const chatMap = new Map(allChats.map(chat => [chat.id._serialized, chat]));
 
       // Filter valid contacts
@@ -422,6 +432,8 @@ export class WAProService extends Singleton<WAProService> {
       const blocked = this.findBlocked(validContacts);
       for (const contact of convertedContacts) {
         if (blocked) contact.isContactBlocked = blocked.isBlocked(contact.id);
+        // It may have a chat that WhatsApp has not loaded yet.
+        if (!areChatsKnown && !chatMap.has(contact.id)) contact.hasChat = undefined;
         // Also if there is none, so that a list that was saved before is replaced.
         contact.duplicateIds = [duplicateOf(contact.id)].filter(id => id !== undefined);
       }
@@ -1051,6 +1063,19 @@ export class WAProService extends Singleton<WAProService> {
       debugLogger.error('Error opening chat:', error);
       return null;
     }
+  }
+
+  /**
+   * Puts a text into the box of the open chat, only if this is the chat, the box is empty and it is not too late.
+   * All in one step: the caller asks from another place, and meanwhile the person can have typed something.
+   */
+  public async fillEmptyInput(text: string, chatId: string, until: number): Promise<any> {
+    const chat = window.WPP?.chat?.getActiveChat?.();
+    const editor = findConversationComposeInput();
+    if (!editor || Date.now() >= until || !isSameChatId(chat?.id?._serialized, chatId)) return false;
+    if (isComposerOccupied(editor)) return 'OCCUPIED';
+    // With an ID, WhatsApp would look for the chat first and write later.
+    return this.setInputText(text);
   }
 
   // Set input text
