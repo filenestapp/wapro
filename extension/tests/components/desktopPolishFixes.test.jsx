@@ -235,6 +235,38 @@ describe('desktop CDP polish fixes', () => {
     expect(tablist.parentElement.className).toContain('h-12');
   });
 
+  it('collapses the menu at its top, expands it with the logo, and leaves the panel with Escape', () => {
+    vi.spyOn(commonUtils, 'loadVersionInfo').mockResolvedValue({});
+    const onClose = vi.fn();
+    const panel = (page) => (
+      <TranslationProvider>
+        <ThemeProvider>
+          <Layout currentPage="contacts" onPageChange={() => {}} onClose={onClose} pagePermissions={{ contacts: true }}>{page}</Layout>
+        </ThemeProvider>
+      </TranslationProvider>
+    );
+    const { rerender } = render(panel(<div />));
+    const menu = screen.getByRole('navigation', { name: 'WA Pro' });
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    const collapse = screen.getByRole('button', { name: 'Collapse' });
+    expect(menu.firstElementChild.contains(collapse)).toBe(true);
+    fireEvent.click(collapse);
+    const logo = screen.getByRole('button', { name: 'Expand' });
+    expect(logo.querySelector('img')).toBeTruthy();
+    expect(document.activeElement).toBe(logo);
+    fireEvent.click(logo);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Collapse' }));
+    // An open editor takes the key for itself.
+    for (const open of [<aside>editor</aside>, <div role="dialog" />, <div className="fixed inset-0" />]) {
+      rerender(panel(open));
+      fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+      expect(onClose).not.toHaveBeenCalled();
+    }
+    rerender(panel(<div />));
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('shows no error for a change that waits for the seat answer', async () => {
     render(<ApiErrorToast />);
     for (const detail of [{ status: 0, code: 'NUMBER_NOT_CONFIRMED', message: 'waits' }, { status: 500, code: 500, message: 'broken' }]) {

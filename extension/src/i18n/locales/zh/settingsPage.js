@@ -39,10 +39,9 @@ export default {
   spTheme_dark: "深色",
   spTheme_system: "跟随系统",
   spAdvanced: "高级",
-  spAdvancedHint: "数据同步和版本信息",
+  spAdvancedHint: "每类数据的同步情况",
   spConnections: "连接外部系统",
   spSync: "同步",
   spSyncHint: "每类数据上次同步到云端的时间",
-  spVersion: "版本 {version}",
   spPrivacy: "数据存在这台设备上，你可以选择是否同步到云端。",
 };

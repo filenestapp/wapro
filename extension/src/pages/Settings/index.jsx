@@ -34,7 +34,7 @@ const Row = ({ label, hint, hintTone, children, id }) => (
 );
 
 const Settings = () => {
-  const { t } = useTranslation();
+  const { t, currentLanguage } = useTranslation();
   const { theme, changeTheme } = useTheme();
   const { showToast } = useNotification();
   const { hasOperation } = useExtensionPermissions();
@@ -64,7 +64,8 @@ const Settings = () => {
     }
   };
 
-  const { business } = settings;
+  const { business, versionInfo } = settings;
+  const buildDate = new Date(versionInfo?.buildTime || NaN);
   const hasBusiness = business.role.trim() && business.workContent.trim();
   const businessSummary = hasBusiness ? [business.role, business.workContent].join(' · ') : t('spBusinessEmpty');
 
@@ -145,22 +146,22 @@ const Settings = () => {
             </Row>
           </Group>
 
-          <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((open) => !open)}
-              aria-expanded={advancedOpen}
-              className="flex w-full items-center gap-4 px-5 py-4 text-left"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-[#16132B] dark:text-gray-100">{t('spAdvanced')}</span>
-                <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('spAdvancedHint')}</span>
-              </span>
-              <ChevronDown className={`h-4 w-4 flex-none text-gray-400 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-            </button>
-            {advancedOpen && (
-              <ul className="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700/70 dark:border-gray-700/70">
-                {canUpdate && (
+          {canUpdate && (
+            <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((open) => !open)}
+                aria-expanded={advancedOpen}
+                className="flex w-full items-center gap-4 px-5 py-4 text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-[#16132B] dark:text-gray-100">{t('spAdvanced')}</span>
+                  <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('spAdvancedHint')}</span>
+                </span>
+                <ChevronDown className={`h-4 w-4 flex-none text-gray-400 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {advancedOpen && (
+                <ul className="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700/70 dark:border-gray-700/70">
                   <li>
                     <button
                       type="button"
@@ -180,17 +181,22 @@ const Settings = () => {
                       </div>
                     )}
                   </li>
-                )}
-                <li className="px-5 py-4 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                  <p>
-                    {t('spVersion', { version: settings.versionInfo?.version || '—' })}
-                    {settings.versionInfo?.buildTime ? ` (${settings.versionInfo.buildTime})` : ''}
-                  </p>
-                  <p className="mt-1">{t('spPrivacy')}</p>
-                </li>
-              </ul>
-            )}
-          </section>
+                </ul>
+              )}
+            </section>
+          )}
+
+          <Group title={t('about')}>
+            <Row label={t('version')}>
+              <span className="text-sm tabular-nums text-gray-600 dark:text-gray-300">{versionInfo?.version || '—'}</span>
+            </Row>
+            <Row label={t('buildTime')}>
+              <span className="text-sm tabular-nums text-gray-600 dark:text-gray-300">
+                {Number.isNaN(buildDate.getTime()) ? '—' : buildDate.toLocaleString(currentLanguage, { dateStyle: 'medium', timeStyle: 'short' })}
+              </span>
+            </Row>
+            <li className="px-5 py-3 text-xs leading-5 text-gray-500 dark:text-gray-400">{t('spPrivacy')}</li>
+          </Group>
         </div>
       </div>
 

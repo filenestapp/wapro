@@ -117,3 +117,18 @@ test('external Stripe and portal URLs require valid https scheme before shell.op
   assert.match(mainSource, /if \(isAllowedExternalUrl\(url\)\) \{\s*void shell\.openExternal\(url\);/);
   assert.match(mainSource, /if \(isAllowedExternalUrl\(navigationUrl\)\) \{\s*void shell\.openExternal\(navigationUrl\);/);
 });
+
+test('only development builds open http pages of this computer', async () => {
+  const mainSource = await readFile(path.join(desktopDirectory, 'src/main.cjs'), 'utf8');
+  const source = mainSource.match(/function isAllowedExternalUrl\(rawUrl\) \{[\s\S]*?\n\}/)[0];
+  const allows = (channel) => new Function('getBuildChannel', `${source}; return isAllowedExternalUrl;`)(() => channel);
+
+  for (const channel of ['development', 'production']) {
+    assert.equal(allows(channel)('https://admin-portal.wapro.ai/billing'), true);
+    for (const url of ['http://example.com/', 'http://localhost.example.com/', 'file:///etc/hosts', 'nonsense']) {
+      assert.equal(allows(channel)(url), false, `${channel} ${url}`);
+    }
+  }
+  assert.equal(allows('development')('http://localhost:5175/seats'), true);
+  assert.equal(allows('production')('http://localhost:5175/seats'), false);
+});

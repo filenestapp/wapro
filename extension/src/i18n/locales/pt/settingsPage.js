@@ -39,10 +39,9 @@ export default {
   spTheme_dark: "Escuro",
   spTheme_system: "Sistema",
   spAdvanced: "Avançado",
-  spAdvancedHint: "Sincronização de dados e informações da versão",
+  spAdvancedHint: "Sincronização de dados",
   spConnections: "Conectar outros sistemas",
   spSync: "Sincronização",
   spSyncHint: "Quando cada tipo de dado foi sincronizado pela última vez",
-  spVersion: "Versão {version}",
   spPrivacy: "Seus dados ficam neste dispositivo. Você escolhe se eles são sincronizados com a nuvem.",
 };

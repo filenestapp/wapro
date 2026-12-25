@@ -1,14 +1,21 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { UserCircle, LogOut, RefreshCw, X } from 'lucide-react';
+import { BadgeCheck, ExternalLink, LayoutDashboard, LogOut, RefreshCw, UserPlus, Users, X } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { authService } from '../../services/authService';
 import { hasPaidPro } from './BusinessUpgrade';
 import { BUSINESS_PRICES } from './SignUpPlan';
+import { watchPlan } from './paymentPage';
+import { adminPortalPage } from '../../config/apiConfig';
 import { formatBytes } from '../../utils/formatBytes';
 
 const button = 'inline-flex items-center justify-center gap-2 rounded-lg p-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green';
 const secondary = button + ' text-wa-green-dark hover:bg-[#F3F0FF] dark:text-[#B9A8FF] dark:hover:bg-gray-700';
 const muted = 'text-gray-600 dark:text-gray-300';
+const card = 'rounded-xl border border-gray-200 p-4 dark:border-gray-700';
+const heading = 'text-xs font-semibold ' + muted;
+const chip = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium';
+const accentChip = chip + ' bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]';
+const warningChip = chip + ' bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300';
 const plans = { free: 'billingFreePlan', pro: 'billingProPlan', business: 'billingBusinessPlan' };
 const roles = { owner: 'accountCenterOwner', admin: 'accountCenterAdmin', user: 'accountCenterMember' };
 
@@ -33,6 +40,32 @@ function Row({ label, children }) {
     </div>
   );
 }
+
+/** How much of a limit is used. The bar needs both numbers. */
+function Meter({ label, text, percent, full, note }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className={muted}>{label}</span>
+        <span className="font-medium text-right">{text}</span>
+      </div>
+      {percent !== null && (
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700" aria-hidden="true">
+          <div className={`h-full rounded-full ${full ? 'bg-[#B42318]' : 'bg-[#5B3BEA] dark:bg-[#7C63F7]'}`} style={{ width: `${percent}%` }} />
+        </div>
+      )}
+      {note && <p className={muted + ' mt-1 text-xs'}>{note}</p>}
+    </div>
+  );
+}
+
+// The Admin Portal opens in the browser, outside the panel. Seats can only be added while the
+// subscription exists, not in the paid time that is left after it ended.
+const PORTAL_LINKS = [
+  { page: 'billing', Icon: UserPlus, title: 'accountCenterAddSeats', hint: 'accountCenterAddSeatsHint', subscribed: true, onOpen: () => watchPlan() },
+  { page: 'seats', Icon: Users, title: 'accountCenterMembers', hint: 'accountCenterMembersHint' },
+  { page: 'dashboard', Icon: LayoutDashboard, title: 'accountCenterPortal', hint: 'accountCenterPortalHint' },
+];
 
 function useEmail({ session, offline, reload }) {
   const [email, setEmail] = useState(null);
@@ -181,8 +214,8 @@ export default function AccountCenter({ account, onPlan }) {
   const [price, period] = BUSINESS_PRICES[hasPaidPro(snapshot) && snapshot.billingInterval === 'year' ? 'year' : 'month'];
   const reason = accessReason(snapshot, effective, expired, account.offlineAccess);
   const verify = email?.missing || email?.emailVerified === false || snapshot.emailVerificationRequired;
-  const status = typeof email?.emailVerified === 'boolean'
-    ? t(email.emailVerified ? 'accountCenterVerified' : 'accountCenterUnverified') : unknown;
+  const used = (count, limit) => (usageCount(count) === null || !usageCount(limit) ? null : Math.min(100, Math.round(count / limit * 100)));
+  const ofLimit = (count, limit) => (usageCount(count) === null || usageCount(limit) === null ? unknown : `${number(count)} / ${number(limit)}`);
   const address = email?.missing ? t('accountCenterNoEmail') : email?.emailHint || session.ownerEmail || unknown;
 
   return (
@@ -196,7 +229,6 @@ export default function AccountCenter({ account, onPlan }) {
     >
       <aside className="min-h-full p-4 space-y-4 [overflow-wrap:anywhere] tabular-nums">
         <header className="flex items-center gap-2">
-          <UserCircle size={22} aria-hidden="true" className="text-wa-green dark:text-[#B9A8FF]" />
           <h2 id="account-center-title" className="flex-1 text-lg font-semibold">{t('accountCenterTitle')}</h2>
           <button
             type="button" ref={refreshButton}
@@ -223,76 +255,116 @@ export default function AccountCenter({ account, onPlan }) {
             )}
           </div>
         )}
-        <section className="rounded-xl bg-[#F3F0FF] dark:bg-[#7C63F7]/15 p-3 space-y-2">
-          <h3 className={muted + ' text-xs font-medium'}>{t('accountCenterEmail')}</h3>
-          <div className="font-semibold" dir="auto">{address}</div>
-          <div className="flex flex-wrap items-center justify-between gap-1">
-            {!email?.missing && (status !== unknown || address !== unknown) && (
-              <span className="text-wa-green-dark dark:text-[#B9A8FF]">
-                {status === unknown ? t('accountCenterVerificationUnavailable') : status}
-              </span>
-            )}
-            {verify && <button type="button" className={secondary + ' underline'} onClick={() => {
-              dialog.current.close();
-              window.dispatchEvent(new CustomEvent('billing:open-account-email'));
-            }}>{t(email?.missing ? 'accountEmailBindTitle' : 'accountEmailVerifyCta')}</button>}
+        <section className={card}>
+          <div className="flex items-center gap-3">
+            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#5B3BEA] text-lg font-semibold uppercase text-white">
+              {[...((owner && session.name) || session.workspace || 'W')][0]}
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="sr-only">{t('accountCenterEmail')}</h3>
+              <div className="font-semibold" dir="auto">{address}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {session.role && <span className={accentChip}>{Object.hasOwn(roles, session.role) ? t(roles[session.role]) : session.role}</span>}
+                {!email?.missing && (typeof email?.emailVerified === 'boolean' ? (
+                  <span className={email.emailVerified ? accentChip : warningChip}>
+                    {email.emailVerified && <BadgeCheck size={13} aria-hidden="true" />}
+                    {t(email.emailVerified ? 'accountCenterVerified' : 'accountCenterUnverified')}
+                  </span>
+                ) : address !== unknown && <span className={muted + ' text-xs'}>{t('accountCenterVerificationUnavailable')}</span>)}
+              </div>
+            </div>
           </div>
-          <dl className="space-y-1 border-t border-wa-green/20 pt-2">
+          {verify && <button type="button" className={secondary + ' mt-3 w-full border border-[#5B3BEA] dark:border-[#7C63F7]'} onClick={() => {
+            dialog.current.close();
+            window.dispatchEvent(new CustomEvent('billing:open-account-email'));
+          }}>{t(email?.missing ? 'accountEmailBindTitle' : 'accountEmailVerifyCta')}</button>}
+          <dl className="mt-3 space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
             <NameRow label={t('accountCenterWorkspace')} editLabel={t('accountCenterEditWorkspace')} field="workspaceName"
               value={session.workspace} session={session} rename={rename} />
             {/* A seat's name is its WhatsApp alias, not an account name. */}
-            {session.role === 'owner' && (
+            {owner && (
               <NameRow label={t('accountCenterName')} editLabel={t('accountCenterEditName')} field="displayName"
                 value={session.name} session={session} rename={rename} />
             )}
-            <Row label={t('accountCenterRole')}>{Object.hasOwn(roles, session.role) ? t(roles[session.role]) : session.role || unknown}</Row>
           </dl>
         </section>
-        <dl className="space-y-2">
-          <Row label={t('accountCenterPlan')}>{planLabel(t, snapshot.planCode)}</Row>
-          <Row label={t('accountCenterAccess')}><strong>{planLabel(t, effective)}</strong></Row>
-          {(trial || snapshot.currentPeriodEnd || (snapshot.planCode && snapshot.planCode !== 'free')) && (
-            <Row label={t(trial ? 'accountCenterTrialEnd' : 'accountCenterPeriodEnd')}>
-              {Number.isFinite(date) ? new Date(date).toLocaleDateString(currentLanguage, { dateStyle: 'medium' }) : unknown}
-            </Row>
-          )}
-          {trial && <Row label={t('accountCenterDays')}>{number(days)}</Row>}
-        </dl>
-        {reason && <p className="text-xs font-medium text-amber-800 dark:text-amber-300">{t(reason)}</p>}
-        <section className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
-          <h3 className="font-semibold">{t('billingCreditsLabel')}</h3>
-          <dl className="grid grid-cols-3 gap-2">
-            {['Used', 'Limit', 'Remaining'].map(key => (
-              <div key={key} className="rounded-lg bg-gray-50 p-2 dark:bg-gray-900">
-                <dt className={muted + ' text-xs'}>{t('accountCenter' + key)}</dt>
-                <dd className="mt-1 font-semibold">{number(snapshot['aiCredits' + key])}</dd>
-              </div>
-            ))}
+
+        <section className={card + ' space-y-3'}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className={heading}>{t('accountCenterPlan')}</h3>
+              <p className="mt-0.5 text-xl font-semibold">{planLabel(t, snapshot.planCode)}</p>
+            </div>
+            {owner && !snapshot.seatOverLimit && (
+              <button type="button" className={secondary + ' shrink-0 border border-gray-300 px-3 dark:border-gray-600'} onClick={() => onPlan()}>
+                {t(!trial && account.managePlan ? 'billingManageCta' : 'upgradeSubscribePro')}
+              </button>
+            )}
+          </div>
+          <dl className="space-y-1.5">
+            {effective !== snapshot.planCode && <Row label={t('accountCenterAccess')}>{planLabel(t, effective)}</Row>}
+            {(trial || snapshot.currentPeriodEnd || (snapshot.planCode && snapshot.planCode !== 'free')) && (
+              <Row label={t(trial ? 'accountCenterTrialEnd' : 'accountCenterPeriodEnd')}>
+                {Number.isFinite(date) ? new Date(date).toLocaleDateString(currentLanguage, { dateStyle: 'medium' }) : unknown}
+              </Row>
+            )}
+            {trial && <Row label={t('accountCenterDays')}>{number(days)}</Row>}
           </dl>
-          <dl className="space-y-1">
-            <Row label={t('accountCenterSeats')}>{number(snapshot.seatsUsed)} / {number(snapshot.seatLimit)}</Row>
-            {storage && <Row label={t('billingStorageLabel')}>{storage.text}</Row>}
-          </dl>
+          {reason && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">{t(reason)}</p>}
+          {owner ? canUpgrade && (
+            <div className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
+              <p className={muted + ' text-xs'}>{t('upgradeSummary', { price: price + t(period) })}</p>
+              <button type="button" className={button + ' w-full bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'} onClick={() => onPlan({ planCode: 'business' })}>
+                {t('billingSelectBusiness')}
+              </button>
+            </div>
+          ) : !snapshot.seatOverLimit && <p className={muted + ' text-xs'}>{t('upgradeOwnerOnly')}</p>}
         </section>
-        {owner ? canUpgrade && (
-          <section className="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
-            <h3 className="font-semibold">{t('billingSelectBusiness')}</h3>
-            <p className={muted + ' text-xs'}>{t('upgradeSummary', { price: price + t(period) })}</p>
-            <button type="button" className={button + ' w-full bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'} onClick={() => onPlan({ planCode: 'business' })}>
-              {t('billingSelectBusiness')}
-            </button>
-          </section>
-        ) : !snapshot.seatOverLimit && <p className={muted + ' border-t border-gray-200 pt-3 dark:border-gray-700'}>{t('upgradeOwnerOnly')}</p>}
-        <footer className="flex flex-wrap justify-between gap-2">
-          {owner && !snapshot.seatOverLimit && (
-            <button type="button" className={secondary} onClick={() => onPlan()}>
-              {t(!trial && account.managePlan ? 'billingManageCta' : 'upgradeSubscribePro')}
-            </button>
-          )}
-          <button type="button" className={secondary} onClick={() => authService.logout()}>
-            <LogOut size={16} aria-hidden="true" />{t('billingSignOut')}
-          </button>
-        </footer>
+
+        <section className={card + ' space-y-3'}>
+          <h3 className={heading}>{t('accountCenterUsage')}</h3>
+          <Meter
+            label={t('billingCreditsLabel')}
+            text={ofLimit(snapshot.aiCreditsUsed, snapshot.aiCreditsLimit)}
+            percent={used(snapshot.aiCreditsUsed, snapshot.aiCreditsLimit)}
+            full={snapshot.aiCreditsRemaining === 0}
+            note={usageCount(snapshot.aiCreditsRemaining) !== null && t('accountCenterRemaining', { count: number(snapshot.aiCreditsRemaining) })}
+          />
+          <Meter
+            label={t('accountCenterSeats')}
+            text={ofLimit(snapshot.seatsUsed, snapshot.seatLimit)}
+            percent={used(snapshot.seatsUsed, snapshot.seatLimit)}
+            full={snapshot.seatsUsed > snapshot.seatLimit}
+          />
+          {storage && <Meter label={t('billingStorageLabel')} text={storage.text} percent={storage.percent} full={storage.percent === 100} />}
+        </section>
+
+        {owner && effective === 'business' && (
+          <nav aria-labelledby="account-center-manage" className={card + ' pb-2'}>
+            <h3 id="account-center-manage" className={heading}>{t('accountCenterManage')}</h3>
+            <ul className="mt-1">
+              {PORTAL_LINKS.filter(link => !link.subscribed || snapshot.hasStripeSubscription).map(({ page, Icon, title, hint, onOpen }) => (
+                <li key={page}>
+                  <a
+                    href={adminPortalPage(page)} target="_blank" rel="noopener noreferrer" onClick={onOpen}
+                    className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-[#F3F0FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green dark:hover:bg-gray-700"
+                  >
+                    <Icon size={18} aria-hidden="true" className="shrink-0 text-[#5B3BEA] dark:text-[#B9A8FF]" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{t(title)}</span>
+                      <span className={muted + ' block text-xs'}>{t(hint)}</span>
+                    </span>
+                    <ExternalLink size={14} aria-hidden="true" className="shrink-0 text-gray-400" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+
+        <button type="button" className={button + ' w-full border border-gray-200 text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-700'} onClick={() => authService.logout()}>
+          <LogOut size={16} aria-hidden="true" />{t('billingSignOut')}
+        </button>
       </aside>
     </dialog>
   );

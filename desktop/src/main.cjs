@@ -212,7 +212,9 @@ function isAllowedWhatsAppUrl(rawUrl) {
 function isAllowedExternalUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:';
+    if (parsed.protocol === 'https:') return true;
+    // Development builds link to the Admin Portal on this computer.
+    return getBuildChannel() === 'development' && parsed.protocol === 'http:' && parsed.hostname === 'localhost';
   } catch {
     return false;
   }
