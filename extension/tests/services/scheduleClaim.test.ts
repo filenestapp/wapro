@@ -725,13 +725,16 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
     const pastDue = new Date(Date.now() - 60_000).toISOString();
     await seedAction(wsA, 'flow-chats', { customMessage: 'Hi', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
     await seedWorkflowTodo(wsA, 'todo-chats', 'flow-chats');
-    const needsChats = vi.spyOn(workflowService, 'needsChats').mockResolvedValue(true);
+    await seedAction(wsA, 'flow-other', { customMessage: 'Other', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
+    const needsChats = vi.spyOn(workflowService, 'needsChats').mockImplementation(async ({ id }) => id === 'flow-chats');
     const check = async () => {
       await workflowSchedulerService.checkAndExecuteWorkflows();
       await todoSchedulerService.checkAndExecuteTodos();
     };
     await check();
-    expect(sentTo).toEqual([]);
+    // Another flow does not wait for it.
+    expect(sentTo).toEqual(['111@c.us']);
+    sentTo = [];
     const dbA = getDatabaseForUser(wsA);
     expect(JSON.parse(String((await dbA.actions.get('flow-chats'))?.action)).schedule.nextRunAt).toBe(pastDue);
     expect((await dbA.todos.get('todo-chats'))?.executed).toBe(false);

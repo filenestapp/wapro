@@ -12,6 +12,7 @@ import { WORKFLOW_NODE_TYPES } from '../../src/pages/Workflows/utils/workflowGra
 import { initialWorkflowState } from '../../src/pages/Workflows/utils/workflowHelpers';
 import { setChatsKnown } from '../../src/services/chatsKnown';
 import { contactService } from '../../src/services/contactService';
+import { authService } from '../../src/services/authService';
 import whatsappService from '../../src/services/whatsapp';
 import { switchUserDatabase } from '../../src/utils/database';
 
@@ -91,6 +92,18 @@ it('a picker lists a person that was chosen before', async () => {
   expect(screen.queryByText(/Member Two/)).toBeNull();
 });
 
+it('a picker lists and counts a person with two saved IDs once, with the one that is selected', async () => {
+  const twice = [contact('4@lid', 'Bea', { hasChat: true, duplicateIds: ['5@c.us'] }), contact('5@c.us', 'Bea Number', { hasChat: true })];
+  render(<ContactSelector contacts={[people[0], ...twice]} value={['5@c.us']} onChange={vi.fn()} inline />);
+  expect(await screen.findByText(/^Bea Number/)).toBeVisible();
+  expect(screen.getAllByText(/^Bea/)).toHaveLength(1);
+  // The selected one is also found by what only the other one has.
+  fireEvent.change(screen.getByPlaceholderText('searchContacts'), { target: { value: '4@lid' } });
+  await waitFor(() => expect(screen.queryByText(/^Ann/)).toBeNull());
+  expect(screen.getAllByText(/^Bea/).map(row => row.textContent)).toEqual([expect.stringContaining('Bea Number')]);
+  expect(screen.getByRole('button', { name: /Personal/ })).toHaveTextContent('2');
+});
+
 it('the flow editor says how many people get the message now', async () => {
   const counts = { 0: 7, 1: 2 };
   const countRecipients = vi.fn(async filters => counts[filters?.selectedTags?.length ?? 0]);
@@ -137,6 +150,7 @@ it('a message step in a flow chart says how many people get it, and counts again
 
 it('the list of flows says that a due flow for everybody waits for the chats', async () => {
   setChatsKnown(false);
+  const signedIn = vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
   const flow = (id, nextRunAt, contactFilters = null) => ({ id, name: id, isDefault: false, label: 'frontend', action: JSON.stringify({ customMessage: 'Hi', contactFilters, schedule: { enabled: true, intervalDays: 1, nextRunAt } }) });
   const past = new Date(Date.now() - 60_000).toISOString();
   vi.spyOn(hybridDataProvider.actions, 'list').mockResolvedValue([
@@ -149,4 +163,25 @@ it('the list of flows says that a due flow for everybody waits for the chats', a
   expect(await row('tagged')).not.toHaveTextContent('fpWaitingForChats');
   act(() => setChatsKnown(true));
   expect(screen.queryByText('fpWaitingForChats')).toBeNull();
+  // It does not run by itself then.
+  const waits = () => { act(() => setChatsKnown(true)); act(() => setChatsKnown(false)); return screen.queryAllByText('fpWaitingForChats').length; };
+  expect(waits()).toBe(1);
+  signedIn.mockReturnValue(false);
+  expect(waits()).toBe(0);
+  signedIn.mockReturnValue(true);
+  const forNumber = vi.spyOn(authService, 'isWaitingForNumber').mockReturnValue(true);
+  expect(waits()).toBe(0);
+  forNumber.mockReturnValue(false);
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  expect(waits()).toBe(0);
+  online.mockReturnValue(true);
+  // It becomes due while the page is open.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: Date.now() });
+  try {
+    expect(waits()).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3610_000); });
+    expect(screen.getAllByText('fpWaitingForChats')).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

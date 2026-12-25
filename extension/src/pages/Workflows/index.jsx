@@ -23,7 +23,7 @@ import { useWorkflows } from './hooks/useWorkflows';
 import { buildWorkflowPayload, initialWorkflowState, parseActionData } from './utils/workflowHelpers';
 import { getTerminalLinkedWorkflowId } from './utils/workflowGraph';
 import { actionBlockedFor, flowBlockedFor, graphBlockedFor, useWorkflowAccess } from './utils/workflowAccess';
-import { useChatsKnown } from '../../hooks/useChatsKnown';
+import { useWaitingForChats } from './hooks/useWaitingForChats';
 import { sendsToEverybody } from './utils/flowAudience';
 import { flowSentence, flowType, groupFlows } from './utils/flowSentences';
 
@@ -51,7 +51,7 @@ const toForm = (workflow) => {
 };
 
 const Workflows = () => {
-  const chatsKnown = useChatsKnown();
+  const waitingAt = useWaitingForChats();
   const { t } = useTranslation();
   const { toasts, hideToast, success, error, warning } = useToast();
   const { hasOperation, pagePermissions } = useExtensionPermissions();
@@ -317,7 +317,7 @@ const Workflows = () => {
             workflow={workflow}
             sentence={sentence}
             nextName={sentence?.nextWorkflowId ? flowName(sentence.nextWorkflowId) || t('fpMissingFlow') : ''}
-            waitsForChats={!chatsKnown && !!sentence?.nextRunAt && sentence.nextRunAt <= new Date() && sendsToEverybody(workflow, workflows)}
+            waitsForChats={waitingAt > 0 && !!sentence?.nextRunAt && sentence.nextRunAt.getTime() <= waitingAt && sendsToEverybody(workflow, workflows)}
             onOpen={() => openEdit(workflow)}
             onMoveUp={canUpdate && index > 0 ? () => changePriority(workflow.id, 'up') : null}
             onMoveDown={canUpdate && index < list.length - 1 ? () => changePriority(workflow.id, 'down') : null}

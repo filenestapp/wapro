@@ -14,7 +14,7 @@ import { apiClient } from '../../services/apiClient';
 import { mayUploadFiles, uploadAndStoreMedia } from '../../services/mediaService';
 import { contactService } from '../../services/contactService';
 import { captureBulkSession } from '../../services/bulkDispatchSession';
-import { getRecipientSafetyFlags } from './utils/recipientSafety';
+import { onePerPerson, otherContact, withDetailsOf } from '../../utils/contactPairs';
 import { authService } from '../../services/authService';
 import { cannotResumeCsv } from '../../services/csvCampaignRecovery';
 import { lacksFiles } from '../../services/campaignMedia';
@@ -61,6 +61,7 @@ import {
 import { convertContactIdFromKey, convertContactIdToKey } from '../../utils/common';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import {
+  getRecipientSafetyFlags,
   getRecipientSafetySummary,
   shouldBlockBulkSend
 } from './utils/recipientSafety';
@@ -323,15 +324,20 @@ const BulkMessage = () => {
   // Track if template selection has been processed to avoid infinite loops
   const templateSelectionProcessedRef = useRef(false);
 
-  const selectedContacts = selectedContactsState;
+  // A person with two saved IDs can be selected with both, for example with a pasted number and then in the list. Only one counts.
+  const oneOfEach = useCallback(
+    ids => new Set(onePerPerson(Array.from(ids, id => contactMap.get(id) || { id }), contacts).map(({ id }) => id)), [contactMap, contacts]);
+  const selectedContacts = useMemo(() => oneOfEach(selectedContactsState), [oneOfEach, selectedContactsState]);
+  const setSelectedContacts = useCallback(update =>
+    setSelectedContactsState(previous => (typeof update === 'function' ? update(oneOfEach(previous)) : update)), [oneOfEach]);
   const picker = useContactFilters(contacts, groups, activeTab, selectedContacts, contactMap);
   const { filteredContacts, recipientTags: tagNames } = picker;
   const recipientSafetySummary = useMemo(() => {
     const selectedContactObjects = Array.from(selectedContacts)
-      .map(contactId => getContactById(contactId))
+      .map(contactId => picker.refused.get(contactId) || getContactById(contactId))
       .filter(Boolean);
     return getRecipientSafetySummary(selectedContactObjects);
-  }, [selectedContacts, getContactById]);
+  }, [selectedContacts, getContactById, picker.refused]);
 
   const schedulingHook = useScheduling(showAlert, t);
   const {
@@ -531,10 +537,15 @@ const BulkMessage = () => {
         contactId = contact.id;
       }
 
+      // A number of a file may have been added only now.
+      const other = otherContact(contactId, contactMap.has(contactId) || !contact ? contacts : [...contacts, contact]);
+      contact = withDetailsOf(contact, other);
+
       const request = async (action, payload) => {
         const live = await contactService.get(contactId);
+        const liveOther = other && await contactService.get(other.id);
         session.assertCurrent();
-        if (!live || getRecipientSafetyFlags(live).isHardBlocked) throw shownError(t('csvBlockedRecipient'));
+        if (!live || [live, liveOther].some(each => each && getRecipientSafetyFlags(each).isHardBlocked)) throw shownError(t('csvBlockedRecipient'));
         await beforeRequest();
         return whatsappService.request(action, payload);
       };
@@ -668,7 +679,7 @@ const BulkMessage = () => {
   };
 
   // CSV operations hook
-  const csvOpsHook = useCsvOperations(contacts, groups, selectedContactsState, setSelectedContactsState, setContacts, activeTab, showAlert, showConfirm, showToast, t, sendWhatsAppMessage, async () => {
+  const csvOpsHook = useCsvOperations(contacts, groups, selectedContacts, setSelectedContacts, setContacts, activeTab, showAlert, showConfirm, showToast, t, sendWhatsAppMessage, async () => {
     // Callback function to refresh campaign statistics and history after CSV completion
     await loadCampaigns();
 
@@ -953,7 +964,7 @@ const BulkMessage = () => {
           // to avoid O(N) traversal of contactResults on every message callback
           if (
             (result.status === 'paused' || result.status === 'completed' || result.status === 'failed') &&
-            result.contactResults && selectedContactsState.size > 0
+            result.contactResults && selectedContacts.size > 0
           ) {
             const sentContacts = new Set();
             Object.entries(result.contactResults).forEach(([contactId, messageResults]) => {
@@ -970,7 +981,7 @@ const BulkMessage = () => {
 
             // Remove sent contacts from selection
             if (sentContacts.size > 0) {
-              setSelectedContactsState(prev => {
+              setSelectedContacts(prev => {
                 const newSelection = new Set(prev);
                 sentContacts.forEach(id => newSelection.delete(id));
                 return newSelection;
@@ -1521,7 +1532,7 @@ const BulkMessage = () => {
     if (!contact) return;
 
     // Replace placeholders
-    const preview = replacePlaceholders(messageContent, contact);
+    const preview = replacePlaceholders(messageContent, withDetailsOf(contact, otherContact(contactId, contacts)));
 
     setPreviewMessage(preview);
     setShowMessagePreview(true);
@@ -1674,7 +1685,7 @@ const BulkMessage = () => {
           <ContactSelectorOriginal
             picker={picker}
             selectedContacts={selectedContacts}
-            setSelectedContacts={setSelectedContactsState}
+            setSelectedContacts={setSelectedContacts}
             savedTags={customTags}
             availableTags={availableTags}
             whatsappLabels={whatsappLabels}

@@ -9,6 +9,7 @@ import { dbUtils } from '../../utils/database';
 import { currentAccount } from '../currentAccount';
 import { isFilled, personFields } from '../../utils/database/hooks';
 import { isDeletedInCloud, noteInCloud } from '../sync/cloudDeletedContacts';
+import { noteSkipped } from '../sync/skippedContacts';
 import { waitingChanges, waitingFields } from '../sync/deletedHere';
 import { localDataProvider } from './localProvider';
 import { sameAccount, sendEach } from './ownRequests';
@@ -576,7 +577,10 @@ class RemoteContactProvider implements ContactDataProvider {
     const waits = await waitingChanges('contact');
     for (let i = 0; i < contacts.length; i++) {
       const contact = contacts[i];
-      if (waits(contact.id)) continue;
+      if (waits(contact.id)) {
+        noteSkipped(account, contact);
+        continue;
+      }
       const localContact = await localDataProvider.contacts.get(contact.id);
       const baseCustomData = localContact?.customData;
       const merged = mergeWithDefaults(baseCustomData);
@@ -611,7 +615,9 @@ class RemoteContactProvider implements ContactDataProvider {
       );
 
       const synced = response.data?.synced ?? [];
-      for (const { id, deleted } of [...synced, ...(response.data?.conflicts ?? [])]) noteInCloud(account, id, !!deleted);
+      const conflicts = response.data?.conflicts ?? [];
+      for (const { id, deleted } of [...synced, ...conflicts]) noteInCloud(account, id, !!deleted);
+      for (const { id, deleted } of conflicts) if (!deleted) noteSkipped(account, contacts.find(contact => contact.id === id)!);
       syncedCount += synced.length;
       updatedCount = syncedCount;
 

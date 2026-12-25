@@ -10,7 +10,7 @@ import { watchCampaignDeletion } from '../../../services/deletedCampaign';
 import { captureBulkSession } from '../../../services/bulkDispatchSession';
 import { countUnconfirmed, hasWaiting, DEVICE_OFFLINE, isOffline, WHATSAPP_NOT_ANSWERING } from '../../../services/campaignResults';
 import { CampaignRun, RunEnded } from '../../../services/campaignRun';
-import { getRecipientSafetyFlags } from '../utils/recipientSafety';
+import { refusedContacts } from '../../../utils/contactPairs';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
 
 /**
@@ -356,8 +356,12 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       showAlert({ title: t('warning'), message: t('noPermissionTitle'), type: 'warning' });
       return;
     }
-    if (csvData.some(row => getRecipientSafetyFlags(createCsvContact(row)).isHardBlocked)) {
-      showAlert({ title: t('warning'), message: t('csvBlockedRecipient'), type: 'warning' });
+    // Also a number that is not saved yet can be the other ID of a contact.
+    const refused = refusedContacts([...new Map([...contacts, ...csvData.map(createCsvContact)].map(contact => [contact.id, contact])).values()]);
+    const refusedPhones = [...new Set(csvData.map(row => row.phone))].filter(phone => refused.has(`${phone}@c.us`));
+    if (refusedPhones.length) {
+      const numbers = refusedPhones.slice(0, 5).join(', ') + (refusedPhones.length > 5 ? ' …' : '');
+      showAlert({ title: t('warning'), message: t('csvBlockedNumbers', { numbers }), type: 'warning' });
       return;
     }
     const admission = typeof admit === 'function' ? admit(csvData.length) : { allowed: true, charged: false };
@@ -545,7 +549,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       setCsvSending(false);
       setCsvData([]);
     }
-  }, [csvData, showAlert, t, processContacts, normalizePhoneNumber, getCsvMessageConfig, messageConfig, createCsvContact, sendWhatsAppMessage, onCampaignComplete]);
+  }, [csvData, contacts, showAlert, t, processContacts, normalizePhoneNumber, getCsvMessageConfig, messageConfig, createCsvContact, sendWhatsAppMessage, onCampaignComplete]);
 
   const cancelCsvSend = useCallback(() => {
     csvWaitingForSignInRef.current = false;

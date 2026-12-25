@@ -8,6 +8,8 @@ import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvi
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { CONTACTS_CHANGED_EVENT, contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { closeAllDatabases, db, dbUtils, getCurrentDatabase, initializeDatabase, switchUserDatabase } from '../../src/utils/database';
+import { currentAccount } from '../../src/services/currentAccount';
+import { skippedOf } from '../../src/services/sync/skippedContacts';
 import { setOwner } from '../../src/services/accountDatabase';
 import { refreshBlockedContacts } from '../../src/services/sync/blockedContacts';
 import { DefaultCustomData } from '../../src/utils/functions';
@@ -243,6 +245,81 @@ describe('a contact that the cloud has', () => {
     expect(await syncQueue.getUnsynced()).toEqual({ waiting: 0, refused: [] });
     await contactSyncManager.performSync();
     expect(inCloud().customData.notes).toBe('Mine');
+  });
+
+  it('gets a new name that was read while an edit was sent, and not before the edit has arrived', async () => {
+    let arrive!: () => void;
+    const sent = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => { await sent; return cloud.request(path, options); }) as any);
+    const edit = contactService.updateCustomData(id, { customTags: ['Mine'] });
+    await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
+    cloud.requests = [];
+    await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
+    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    await contactSyncManager.performSync();
+    expect(cloud.requests.filter(({ method }) => method === 'POST')).toEqual([]);
+    arrive();
+    await edit;
+    await contactSyncManager.performSync();
+    for (const contact of [inCloud(), await here()]) expect(contact).toMatchObject({ contactInfo: { name: 'Ann B' }, customData: { customTags: ['Mine'], notes: 'Old note' } });
+  });
+
+  it('keeps what this device knows about the chat with such a name, which is not for another WhatsApp number', async () => {
+    let arrive!: () => void;
+    const sent = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => { await sent; return cloud.request(path, options); }) as any);
+    const edit = contactService.updateCustomData(id, { customTags: ['Mine'] });
+    await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
+    await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B', hasChat: true, pin: false, spam: false, isContactBlocked: false }]);
+    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    arrive();
+    await edit;
+    const known = { hasChat: true, pin: true, spam: true, isContactBlocked: true, preview: { id: 'm2', t: 2 } };
+    await db.contacts.where('id').equals(id).modify(contact => { Object.assign(contact.contactInfo, known); });
+
+    const [first, name] = [getCurrentDatabase().name, { name: 'Ann B' }];
+    await initializeDatabase('15550000013@c.us', { skipDefaults: true });
+    expect(getCurrentDatabase().name).not.toBe(first);
+    await setOwner('10:1');
+    await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
+    await contactSyncManager.performSync();
+    expect((await here()).contactInfo).not.toMatchObject(name);
+    expect(inCloud().contactInfo).not.toMatchObject(name);
+
+    await initializeDatabase('15550000012@c.us', { skipDefaults: true });
+    await contactSyncManager.performSync();
+    expect((await here()).contactInfo).toMatchObject({ ...known, ...name });
+  });
+
+  it.each([
+    ['a third one', 'Ann C', { customTags: ['Mine'] }], ['the first one again', 'Ann', { customTags: ['Mine'] }],
+    ['a third one, and nobody has edited the contact', 'Ann C', { lastProfilePictureUpdate: 1 }],
+  ])('does not get an older name back if WhatsApp has reported %s since', async (_what, name, change) => {
+    let arrive!: () => void;
+    const sent = new Promise<void>(resolve => { arrive = resolve; });
+    vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => { await sent; return cloud.request(path, options); }) as any);
+    const edit = contactService.updateCustomData(id, change as any);
+    await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
+    await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
+    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    arrive();
+    await edit;
+    await contactService.syncWhatsAppContacts([{ ...contactInfo, name }]);
+    await contactSyncManager.performSync();
+    await contactSyncManager.performSync();
+    for (const contact of [inCloud(), await here()]) expect(contact).toMatchObject({ contactInfo: { name }, customData: change });
+  });
+
+  it.each(['offline', 'online'])('gets a new name from WhatsApp that was read while an edit waited %s', async state => {
+    if (state === 'offline') hybridDataProvider.setOnlineStatus(false);
+    else vi.mocked(apiClient.request).mockRejectedValueOnce(new APIError('Bad gateway', 502, 502, null, false));
+    await contactService.updateCustomData(id, { customTags: ['Mine'] });
+    await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
+    await reconnect();
+    await contactSyncManager.performSync();
+    await contactSyncManager.performSync();
+    expect(inCloud()).toMatchObject({ contactInfo: { name: 'Ann B' }, customData: { customTags: ['Mine'] } });
+    expect(await here()).toMatchObject({ contactInfo: { name: 'Ann B' }, customData: { customTags: ['Mine'] } });
   });
 
   it.each(['online', 'Cloud Sync off'])('is not replaced by a sync while an edit waits that was made %s', async state => {

@@ -82,7 +82,7 @@ describe('normalizePhoneNumber', () => {
   })
 })
 
-async function openCsvConfirmation(messageConfig: { messageContent: string; randomTexts: string[] }) {
+async function openCsvConfirmation(messageConfig: { messageContent: string; randomTexts: string[] }, contacts: any[] = [{ id: '12025550101@c.us' }]) {
   const showAlert = vi.fn()
   const messages: string[] = []
   const sendMessage = vi.fn(async (contact: DbContact, message: string, ...rest: any[]) => {
@@ -91,8 +91,8 @@ async function openCsvConfirmation(messageConfig: { messageContent: string; rand
     return { messageSendResult: 'OK' }
   })
   const { result } = renderHook(() => useCsvOperations(
-    [{ id: '12025550101@c.us' }], [], new Set(), vi.fn(), vi.fn(), 'personal',
-    showAlert, vi.fn(), vi.fn(), (key: string) => key, sendMessage, null, messageConfig,
+    contacts, [], new Set(), vi.fn(), vi.fn(), 'personal',
+    showAlert, vi.fn(), vi.fn(), (key: string, values?: any) => (values?.numbers ? `${key} ${values.numbers}` : key), sendMessage, null, messageConfig,
   ))
   const file = new File([
     'phone,message\n12025550101,First\n12025550101,Second\n12025550101,Third',
@@ -170,4 +170,14 @@ describe('CSV confirmation in random text mode', () => {
     expect(messages).toEqual([])
     expect(campaignService.create).not.toHaveBeenCalled()
   })
+})
+
+it('a file is refused if the other ID of a number is blocked, also if the number is not saved', async () => {
+  const { result, showAlert, messages } = await openCsvConfirmation({ messageContent: 'Hi', randomTexts: ['Hi'] },
+    [{ id: '7@lid', contactInfo: { id: '7@lid', isContactBlocked: true, duplicateIds: ['12025550101@c.us'] } }])
+  vi.mocked(campaignService.create).mockClear()
+  await act(() => result.current.confirmCsvSend())
+  expect(showAlert).toHaveBeenCalledWith(expect.objectContaining({ message: 'csvBlockedNumbers 12025550101' }))
+  expect(messages).toEqual([])
+  expect(campaignService.create).not.toHaveBeenCalled()
 })

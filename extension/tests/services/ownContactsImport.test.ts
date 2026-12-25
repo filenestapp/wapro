@@ -6,8 +6,12 @@ import { areChatsKnown, setChatsKnown, waitForChats } from '../../src/services/c
 import { contactService } from '../../src/services/contactService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
+import { createSendCampaignMessage } from '../../src/services/sendCampaignMessage';
+import * as contactDuplicates from '../../src/services/contactDuplicates';
+import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { workflowService } from '../../src/services/workflowService';
+import { createEmptyWorkflowGraph, insertNodeBeforeEnd } from '../../src/pages/Workflows/utils/workflowGraph';
 import { translations } from '../../src/i18n/translations';
 import { closeAllDatabases, db, switchUserDatabase } from '../../src/utils/database';
 import { invalidateContactCache } from '../../src/utils/database/contactCache';
@@ -22,7 +26,7 @@ const info = async (id: string): Promise<any> => (await db.contacts.get(id))!.co
 let pictures: any;
 
 beforeEach(async () => {
-  switchUserDatabase('own-contacts');
+  switchUserDatabase('own-contacts'); // the last reading of a number is done once, so some tests use another one
   await db.contacts.clear();
   invalidateContactCache();
   setChatsKnown(false);
@@ -39,8 +43,19 @@ it('keeps what is saved about the chats while WhatsApp cannot list them', async 
   await contactService.syncWhatsAppContacts([reported('1@lid', { hasChat: undefined, name: 'New name' })]);
   expect(await info('1@lid')).toMatchObject({ ...chat, name: 'New name' });
 
-  await contactService.syncWhatsAppContacts([reported('1@lid')]); // the chat was deleted
-  expect(await info('1@lid')).toMatchObject({ hasChat: false, preview: null, pin: false, spam: false });
+  // Soon after the start the chat may still be missing. After the last reading it was deleted.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    vi.spyOn(whatsappService, 'getAllContacts').mockResolvedValue([reported('1@lid')]);
+    await contactService.syncWhatsAppContacts([reported('1@lid')]);
+    await contactService.syncWhatsAppContacts([reported('1@lid')]);
+    expect(areChatsKnown()).toBe(true);
+    expect(await info('1@lid')).toMatchObject(chat);
+    await vi.advanceTimersByTimeAsync(300_000);
+    await vi.waitFor(async () => expect(await info('1@lid')).toMatchObject({ hasChat: false, preview: null, pin: false, spam: false }));
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('a contact that was added by hand stays one until there is a chat or it is saved on the phone', async () => {
@@ -75,6 +90,7 @@ describe('while WhatsApp still loads the chats after its start', () => {
   it('the contacts are read again until the chats are known, and a partial list replaces nothing', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
+      switchUserDatabase('own-contacts-read-again');
       await add('1@lid', { hasChat: true });
       const again = vi.spyOn(whatsappService, 'getAllContacts').mockResolvedValue([reported('1@lid', { hasChat: undefined }), reported('2@lid', { hasChat: true })]);
       await contactService.syncWhatsAppContacts([]);
@@ -87,13 +103,19 @@ describe('while WhatsApp still loads the chats after its start', () => {
       again.mockResolvedValue([reported('1@lid', { hasChat: true }), reported('2@lid', { hasChat: true })]);
       await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(60_000); expect(areChatsKnown()).toBe(true); });
 
-      // Once more after 5 minutes: a slow account may still have been loading them.
+      // Again after 5 minutes: a slow account may still have been loading them.
       const calls = again.mock.calls.length;
-      again.mockResolvedValue([reported('1@lid', { hasChat: true }), reported('2@lid', { hasChat: true }), reported('3@lid', { hasChat: true })]);
+      again.mockResolvedValue([reported('1@lid', { hasChat: undefined }), reported('2@lid', { hasChat: true })]);
       await vi.advanceTimersByTimeAsync(300_000);
-      await vi.waitFor(async () => expect((await info('3@lid')).hasChat).toBe(true));
-      await vi.advanceTimersByTimeAsync(900_000);
-      expect(again).toHaveBeenCalledTimes(calls + 1);
+      await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(calls + 1));
+      again.mockResolvedValue([reported('1@lid', { hasChat: true }), reported('2@lid', { hasChat: true }), reported('3@lid', { hasChat: true })]);
+      await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(50_000); expect((await info('3@lid')).hasChat).toBe(true); });
+      expect(again).toHaveBeenCalledTimes(calls + 2);
+      // It is over when the number of chats was the same twice.
+      await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(50_000); expect(again).toHaveBeenCalledTimes(calls + 3); });
+      await new Promise(resolve => setImmediate(resolve));
+      for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(60_000); await new Promise(resolve => setImmediate(resolve)); }
+      expect(again).toHaveBeenCalledTimes(calls + 3);
     } finally {
       vi.useRealTimers();
     }
@@ -130,13 +152,19 @@ describe('while WhatsApp still loads the chats after its start', () => {
 
   describe('a flow for everybody', () => {
     const flow = (id: string, config: object) => ({ id, name: id, isDefault: true, action: JSON.stringify(config) });
-    const step = (data: object, type = 'message') => ({ workflowGraph: { nodes: [{ id: 'n', type, data }], edges: [] } });
+    const graph = createEmptyWorkflowGraph();
+    const step = (data: object, type = 'message', isLinked = true) => {
+      const node = { id: 'n', type, position: { x: 0, y: 0 }, data };
+      return { workflowGraph: isLinked ? insertNodeBeforeEnd(graph, node) : { ...graph, nodes: [...graph.nodes, node] } };
+    };
     const flows = [
       flow('all', { customMessage: 'Hi', contactFilters: { selectedTags: [], birthdayDays: 7, minAge: '' } }),
       flow('some', { customMessage: 'Hi', contactFilters: { selectedTags: ['A'] } }),
       flow('step', step({ customMessage: 'Hi', contactFilters: null })),
       flow('linked', step({ workflowId: 'step' }, 'workflow')),
       flow('itself', step({ workflowId: 'itself' }, 'workflow')),
+      flow('loose step', step({ customMessage: 'Hi', contactFilters: null }, 'message', false)),
+      flow('broken', { workflowGraph: { nodes: [], edges: [] } }),
       flow('integration', { actionId: 'a' }),
     ] as any[];
     beforeEach(() => {
@@ -266,4 +294,161 @@ it('a flow without conditions reaches the own contacts, and one with a condition
   expect(await ids(null)).toEqual(['1@lid', '4@lid']);
   expect(await ids({ selectedTags: [] })).toEqual(['1@lid', '4@lid']);
   expect(await ids({ selectedTags: ['A'] })).toEqual(['4@lid']);
+});
+
+it('a contact is not saved again when nothing has changed', async () => {
+  const chat = { hasChat: true, preview: { id: 'm1', t: 1, body: 'Hi' } };
+  await contactService.syncWhatsAppContacts([reported('1@lid', chat)]);
+  const { syncedCount } = await contactService.syncWhatsAppContacts([reported('1@lid', { ...chat, preview: { ...chat.preview } })]);
+  expect(syncedCount).toBe(0);
+  expect((await contactService.syncWhatsAppContacts([reported('1@lid', { ...chat, preview: { ...chat.preview, t: 2 } })])).syncedCount).toBe(1);
+});
+
+it('a flow reaches a person with two saved IDs once, however many there are', async () => {
+  const people = Array.from({ length: 25 }, (_, n) => n + 100);
+  for (const n of people) {
+    await add(`${n}@lid`, { hasChat: true, duplicateIds: [`${n}0@c.us`] });
+    await add(`${n}0@c.us`, { hasChat: true }, { customTags: ['A'] });
+  }
+  await add('7@lid', { hasChat: true, duplicateIds: ['70@c.us'] });
+  await add('70@c.us', { hasChat: true, isContactBlocked: true });
+  const ids = async (filters: any) => (await workflowService.getRecipients(filters)).map(({ id }) => id).sort();
+  expect(await ids(null)).toEqual(people.map(n => `${n}@lid`));
+  // Only one of the two has the tag.
+  expect(await ids({ selectedTags: ['A'] })).toEqual(people.map(n => `${n}0@c.us`));
+});
+
+describe('the last readings', () => {
+  const read = async (minutes: number) => {
+    for (let i = 0; i < minutes * 2; i++) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      for (let j = 0; j < 5; j++) await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  let again: any;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    again = vi.spyOn(whatsappService, 'getAllContacts');
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('end after some times if there are new chats every time, and then nobody loses the chat', async () => {
+    switchUserDatabase('own-contacts-busy');
+    await add('1@lid', { hasChat: true });
+    let chats = 0;
+    again.mockImplementation(async () => [reported('1@lid'), ...Array.from({ length: ++chats }, (_, n) => reported(`5${n}@lid`, { hasChat: true }))]);
+    await contactService.syncWhatsAppContacts([reported('1@lid')]);
+    expect(areChatsKnown()).toBe(true);
+    await read(29);
+    expect(again).toHaveBeenCalledTimes(5);
+    await read(60);
+    expect(again).toHaveBeenCalledTimes(6);
+    expect(areChatsKnown()).toBe(true);
+    expect((await info('1@lid')).hasChat).toBe(true);
+  });
+
+  it('do not end while WhatsApp cannot list the chats', async () => {
+    switchUserDatabase('own-contacts-unlisted');
+    await add('1@lid', { hasChat: true });
+    await contactService.syncWhatsAppContacts([reported('1@lid')]);
+    again.mockResolvedValue([reported('1@lid', { hasChat: undefined })]);
+    await read(16);
+    expect(again).toHaveBeenCalledTimes(3);
+    again.mockResolvedValue([reported('1@lid')]);
+    await read(5);
+    // The first complete list says nothing yet, the second one does.
+    expect((await info('1@lid')).hasChat).toBe(true);
+    await read(5);
+    expect((await info('1@lid')).hasChat).toBe(false);
+    await read(30);
+    expect(again).toHaveBeenCalledTimes(5);
+  });
+
+  it('go on after an error, and the panel starts also if they cannot', async () => {
+    switchUserDatabase('own-contacts-error');
+    await contactService.syncWhatsAppContacts([reported('1@lid')]);
+    again.mockRejectedValue(new Error('No answer'));
+    await read(11);
+    expect(again).toHaveBeenCalledTimes(2);
+    again.mockResolvedValue([reported('1@lid')]);
+    await read(30);
+    expect(again).toHaveBeenCalledTimes(3);
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementationOnce(() => { throw new Error('Closed'); });
+    expect(() => contactService.readAgainLater()).not.toThrow();
+  });
+
+  it('are not over if what they found could not be saved, and do not load unchanged contacts again', async () => {
+    switchUserDatabase('own-contacts-not-saved');
+    const list = (hasChat: boolean) => [reported('1@lid', { hasChat }), reported('2@lid', { hasChat: true, preview: { id: 'm1', t: 1 } })];
+    await add('1@lid', { hasChat: true });
+    const messages = vi.spyOn(chatListSyncManager, 'syncContactMessages').mockResolvedValue({ messages: [], messageCount: 0 } as any);
+    again.mockResolvedValue(list(false));
+    await contactService.syncWhatsAppContacts(list(false));
+    await read(1);
+    messages.mockClear();
+    const save = vi.spyOn(hybridDataProvider.contacts, 'syncWhatsAppContacts').mockRejectedValueOnce(new Error('Full'));
+    await read(4);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect((await info('1@lid')).hasChat).toBe(true);
+    await read(5);
+    expect((await info('1@lid')).hasChat).toBe(false);
+    await read(1);
+    expect(messages).not.toHaveBeenCalled();
+  });
+
+  it('separate a number that has a new owner from the contact of the former one', async () => {
+    switchUserDatabase('own-contacts-new-owner');
+    await add('1@lid', { hasChat: true, duplicateIds: ['10@c.us'] }); // not reported any more
+    await add('2@lid', { hasChat: true, duplicateIds: ['20@c.us'] }); // nor is this one, but WhatsApp does not say who has the number
+    await add('20@c.us', { hasChat: true });
+    await add('30@c.us', { hasChat: true }); // still the other ID of 3@lid
+    await add('40@c.us', { hasChat: true, duplicateIds: ['4@lid'] }); // WhatsApp does not know the number of 4@lid yet
+    const list = [
+      reported('10@c.us', { hasChat: true, duplicateIds: [] }), reported('3@lid', { hasChat: true, duplicateIds: ['30@c.us'] }),
+      reported('4@lid', { hasChat: true, duplicateIds: [] }),
+    ];
+    again.mockResolvedValue(list);
+    await contactService.syncWhatsAppContacts(list);
+    const ids = async () => (await workflowService.getRecipients(null)).map(({ id }) => id).sort();
+    // As soon as WhatsApp has reported the number by itself.
+    expect(await ids()).toEqual(['10@c.us', '1@lid', '2@lid', '3@lid', '40@c.us']);
+    expect((await info('1@lid')).duplicateIds).toEqual(['10@c.us']);
+    // Not before the readings are over.
+    again.mockResolvedValue([...list, reported('30@c.us', { hasChat: true, duplicateIds: [] })]);
+    await read(6);
+    expect((await info('1@lid')).duplicateIds).toEqual(['10@c.us']);
+    again.mockResolvedValue([...list, reported('8@c.us', { hasChat: true, duplicateIds: [] })]);
+    await read(5);
+    expect((await info('1@lid')).duplicateIds).toEqual([]);
+    expect((await info('2@lid')).duplicateIds).toEqual(['20@c.us']);
+    expect((await info('40@c.us')).duplicateIds).toEqual(['4@lid']);
+  });
+
+  it('keep the new number of a contact that had another one before', async () => {
+    switchUserDatabase('own-contacts-new-number');
+    vi.spyOn(contactDuplicates, 'removeDuplicates').mockResolvedValue();
+    const list = (number: string) => [
+      reported('1@lid', { hasChat: true, duplicateIds: [number] }), reported('10@c.us', { hasChat: true, duplicateIds: [] }),
+    ];
+    await contactService.syncWhatsAppContacts(list('12@c.us'));
+    await db.contacts.update('1@lid', { 'contactInfo.duplicateIds': ['10@c.us'] } as any); // changed just before the last reading
+    invalidateContactCache();
+    again.mockResolvedValue(list('11@c.us'));
+    await read(6);
+    expect((await info('1@lid')).duplicateIds).toEqual(['11@c.us']);
+  });
+});
+
+it('a message has what only the other ID of the person has, and is not sent if that one is blocked', async () => {
+  await add('1@lid', { hasChat: true, name: '', phone: '1', duplicateIds: ['10@c.us'] });
+  await add('10@c.us', { name: 'Ann', phone: '10', formattedPhone: '+10' }, { email: 'ann@example.com' });
+  const request = vi.spyOn(whatsappService, 'request').mockResolvedValue({ messageSendResult: 'OK' } as any);
+  const sender = createSendCampaignMessage({ id: 'c', contactIds: ['1@lid'], messageContent: 'Hi' } as any);
+  await sender.sendWhatsAppMessage('1@lid', '{name} {phone} {email}');
+  expect(request).toHaveBeenCalledWith('SEND_MESSAGE', { contactId: '1@lid', message: 'Ann +10 ann@example.com' });
+  expect((await info('1@lid')).name).toBe('');
+  await db.contacts.update('10@c.us', { 'contactInfo.isContactBlocked': true } as any);
+  invalidateContactCache();
+  await expect(sender.sendWhatsAppMessage('1@lid', 'Hi')).rejects.toThrow('blocked');
+  expect(request).toHaveBeenCalledTimes(1);
 });

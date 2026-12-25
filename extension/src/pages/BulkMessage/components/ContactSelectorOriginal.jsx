@@ -38,12 +38,13 @@ function FilterChips({ title, items, selected, onChange }) {
   );
 }
 
-function RecipientRow({ contact, selected, onToggle, labelMap, tagColors, busy, t }) {
+function RecipientRow({ contact, refused, selected, onToggle, labelMap, tagColors, busy, t }) {
   const info = contact.contactInfo || {};
   const phone = info.formattedPhone || info.phone || contact.id;
   const name = String(GetDisplayNameFromContact(info, info.formattedName || phone) || phone);
   const group = isGroupContact(contact);
-  const flags = getRecipientSafetyFlags(contact);
+  // The person's other ID can be the one that is blocked.
+  const flags = getRecipientSafetyFlags(refused || contact);
   const birthday = contact.customData?.birthday;
   const birthdaySoon = isBirthdayThisWeek(birthday) || isBirthdayToday(birthday);
   const tags = tagsOf(contact);
@@ -223,7 +224,7 @@ export default function ContactSelectorOriginal({
 
           <div ref={list} className="min-h-[6rem] flex-1 overflow-y-auto overscroll-contain border-t border-gray-100 dark:border-gray-700" role="group" aria-label={t('contactList')}>
             {rows.length ? rows.map(contact => (
-              <RecipientRow key={contact.id} contact={contact} selected={selectedContacts.has(contact.id)}
+              <RecipientRow key={contact.id} contact={contact} refused={picker.refused.get(contact.id)} selected={selectedContacts.has(contact.id)}
                 onToggle={toggleOne} labelMap={labelMap} tagColors={tagColors} busy={isProcessingPhones} t={t} />
             )) : <p className="p-5 text-center text-sm text-gray-500 dark:text-gray-400">{t('noContactsFound')}</p>}
           </div>

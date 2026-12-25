@@ -23,6 +23,7 @@ import {
   hasPlaceholders
 } from '../utils/functions';
 import { convertContactIdToKey } from '../utils/common';
+import { onePerPerson, refusedContacts } from '../utils/contactPairs';
 import { isOwnRecipient } from '../utils/ownContacts';
 import { sendsToEverybody } from '../pages/Workflows/utils/flowAudience';
 import { areChatsKnown, waitForChats } from './chatsKnown';
@@ -601,9 +602,12 @@ class WorkflowService {
     return !areChatsKnown() && sendsToEverybody(action, await hybridDataProvider.actions.list());
   }
 
-  /** Who gets a message now. Also counted in the editor. Without conditions these are the user's own contacts. */
+  /** Who gets a message now. Also counted in the editor. Without conditions these are the user's own contacts. Each person gets it once. */
   async getRecipients(contactFilters: any): Promise<any[]> {
-    return (await this.filterContactsByConfig(contactFilters)).filter(isOwnRecipient);
+    const matching = (await this.filterContactsByConfig(contactFilters)).filter(isOwnRecipient);
+    const all = await contactService.list();
+    const refused = refusedContacts(all);
+    return onePerPerson(matching.filter(({ id }) => !refused.has(id)), all);
   }
 
   /**

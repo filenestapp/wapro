@@ -1,5 +1,6 @@
 import type { DbContact, WAContact } from '../types/whatsapp';
 import { dbUtils } from '../utils/database';
+import { areTwoKinds } from '../utils/contactPairs';
 import { isFilled, personFields } from '../utils/database/hooks';
 import { debugLogger } from '../utils/debug';
 import { DefaultCustomData } from '../utils/functions';
@@ -57,9 +58,6 @@ function missingIn(kept: Content, duplicate: Content): Content {
 
 /** If one run would remove more than this, it removes none. */
 export const MAX_DUPLICATES_AT_ONCE = 20;
-
-/** A person has one ID with the phone number and one without it. */
-const areTwoKinds = (a: string, b: string) => [a, b].map(id => id.split('@')[1]).sort().join() === 'c.us,lid';
 
 /** The contacts without the duplicates that cannot be right: not one pair of IDs, or an ID in two of them. */
 export function withSureDuplicates(contacts: WAContact[]): WAContact[] {

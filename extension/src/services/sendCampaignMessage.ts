@@ -13,6 +13,7 @@ import { parseContent, replacePlaceholders } from "../utils/functions";
 import { campaignService } from "./campaignService";
 import { watchCampaignDeletion } from "./deletedCampaign";
 import { contactService } from "./contactService";
+import { otherContact, withDetailsOf } from "../utils/contactPairs";
 import whatsappService from "./whatsapp";
 import messageIndexService from "./messageIndexService";
 
@@ -196,8 +197,10 @@ class SendCampaignMessage {
         beforeRequest: () => Promise<void> = async () => this.dispatchSession?.assertCurrent()) {
         try {
 
-            const stored = await contactService.get(contactId);
+            const saved = await contactService.get(contactId);
+            const other = saved && otherContact(contactId, await contactService.list());
             this.dispatchSession?.assertCurrent();
+            const stored = saved && withDetailsOf(saved, other || undefined);
             const contact = stored && row?.placeholders ? {
                 ...stored,
                 contactInfo: {
@@ -206,7 +209,7 @@ class SendCampaignMessage {
                 },
                 customData: { ...stored.customData, placeholders: row.placeholders },
             } : stored;
-            const blockReason = this.getContactBlockReason(contact);
+            const blockReason = this.getContactBlockReason(contact) || (other && this.getContactBlockReason(other));
             if (blockReason) {
                 throw new Error(blockReason);
             }
