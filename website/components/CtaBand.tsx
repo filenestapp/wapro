@@ -3,6 +3,7 @@ import {useTranslations} from 'next-intl';
 import {Chrome, Monitor} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 
 /** The closing band every marketing page ends with: both ways to get WA Pro. */
 export default function CtaBand({
@@ -34,7 +35,7 @@ export default function CtaBand({
               <Chrome className="h-5 w-5" aria-hidden="true" />
               {cta('installExtension')}
             </a>
-            <Link href={`/${locale}/download`} className="btn min-h-[3.25rem] border border-white/40 px-7 text-white hover:border-white">
+            <Link href={localePath(locale, 'download')} className="btn min-h-[3.25rem] border border-white/40 px-7 text-white hover:border-white">
               <Monitor className="h-5 w-5" aria-hidden="true" />
               {cta('downloadDesktop')}
             </Link>

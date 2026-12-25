@@ -47,7 +47,7 @@ async function checkWebsitePricingFunnel(page, websiteUrl) {
   const pricingUrl = `${websiteUrl}${URL_CONVENTIONS.pricingPath}`;
   console.log(`[smoke] Checking website pricing funnel: ${pricingUrl}`);
   await page.goto(pricingUrl, { waitUntil: 'networkidle' });
-  await assertNoDisallowedBranding(page, 'website /en/pricing');
+  await assertNoDisallowedBranding(page, 'website /pricing');
 
   // Verify Monthly default prices and /register?plan=...&interval=month CTAs
   await page.getByText('$19', { exact: true }).waitFor();
@@ -75,7 +75,7 @@ async function checkWebsitePricingFunnel(page, websiteUrl) {
   assert.ok(proYearlyHref?.includes('plan=pro&interval=year'), `Expected yearly Pro CTA, got ${proYearlyHref}`);
   assert.ok(bizYearlyHref?.includes('plan=business&interval=year'), `Expected yearly Business CTA, got ${bizYearlyHref}`);
 
-  console.log('[smoke] PASS website /en/pricing Monthly/Yearly toggle and CTA links');
+  console.log('[smoke] PASS website /pricing Monthly/Yearly toggle and CTA links');
 }
 
 async function checkAdminPortalRoutes(page, adminPortalUrl) {
@@ -146,7 +146,7 @@ if (args.has('--help') || args.has('-h')) {
 if (args.has('--dry-run')) {
   const { websiteUrl, adminPortalUrl } = resolveTargets();
   console.log(`[dry-run] Smoke targets resolved: WEBSITE_URL=${websiteUrl}, ADMIN_PORTAL_URL=${adminPortalUrl}`);
-  console.log('[dry-run] Routes: /en/pricing, /register?plan=pro&interval=month, /login, /billing');
+  console.log('[dry-run] Routes: /pricing, /register?plan=pro&interval=month, /login, /billing');
   process.exit(0);
 }
 

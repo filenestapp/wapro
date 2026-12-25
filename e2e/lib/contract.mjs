@@ -68,7 +68,7 @@ export const AI_QUOTA_HEADERS = Object.freeze({
 
 export const URL_CONVENTIONS = Object.freeze({
   adminPortalOrigin: 'https://admin-portal.wapro.ai',
-  pricingPath: '/en/pricing',
+  pricingPath: '/pricing',
   registerPath: '/register',
   loginPath: '/login',
   billingPath: '/billing',

@@ -1,6 +1,7 @@
 import {useLocale, useTranslations} from 'next-intl';
 import Link from 'next/link';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 import BrandMark from './BrandMark';
 
 export default function Footer() {
@@ -12,17 +13,17 @@ export default function Footer() {
     {
       title: t('product'),
       links: [
-        {name: tNav('features'), href: `/${locale}/features`},
-        {name: tNav('pricing'), href: `/${locale}/pricing`},
-        {name: tNav('plugins'), href: `/${locale}/plugins`},
-        {name: tNav('download'), href: `/${locale}/download`},
+        {name: tNav('features'), href: localePath(locale, 'features')},
+        {name: tNav('pricing'), href: localePath(locale, 'pricing')},
+        {name: tNav('plugins'), href: localePath(locale, 'plugins')},
+        {name: tNav('download'), href: localePath(locale, 'download')},
       ],
     },
     {
       title: t('legal'),
       links: [
-        {name: t('privacy'), href: `/${locale}/privacy`},
-        {name: t('terms'), href: `/${locale}/terms`},
+        {name: t('privacy'), href: localePath(locale, 'privacy')},
+        {name: t('terms'), href: localePath(locale, 'terms')},
       ],
     },
   ];

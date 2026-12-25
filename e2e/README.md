@@ -14,7 +14,7 @@ Validates Stripe HMAC-SHA256 webhook signing (`Stripe-Signature: t=...,v1=...`),
 ```bash
 npm run test:unit
 # or:
-node --test contract.test.mjs
+node --test contract.test.mjs website-redirects.test.mjs
 ```
 
 ## 2. Commercial API Lifecycle Test
@@ -48,7 +48,7 @@ Set `TEST_EXHAUST_AI_QUOTA=1` to also exhaust Free's 50 monthly credits after do
 
 ## 3. Playwright Smoke Suite (`website/` + `admin-portal/`)
 
-Verifies the `website/` pricing funnel (`/en/pricing` Monthly/Yearly toggle and `/register?plan=...` CTAs) and `admin-portal/` routes (`/register`, `/login`, `/billing`):
+Verifies the `website/` pricing funnel (`/pricing` Monthly/Yearly toggle and `/register?plan=...` CTAs) and `admin-portal/` routes (`/register`, `/login`, `/billing`):
 
 ```bash
 WEBSITE_URL=http://localhost:3000 \

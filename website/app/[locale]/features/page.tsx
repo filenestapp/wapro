@@ -27,6 +27,7 @@ import type {LucideIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import CtaBand from '@/components/CtaBand';
 import {CHROME_WEB_STORE_URL, createPageMetadata} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 
 export const dynamic = 'force-static';
 
@@ -87,7 +88,7 @@ function FeaturesContent({locale}: {locale: string}) {
             <Chrome className="h-5 w-5" aria-hidden="true" />
             {cta('installExtension')}
           </a>
-          <Link href={`/${locale}/download`} className="btn-secondary min-h-[3.25rem] px-7">
+          <Link href={localePath(locale, 'download')} className="btn-secondary min-h-[3.25rem] px-7">
             <Monitor className="h-5 w-5" aria-hidden="true" />
             {cta('downloadDesktop')}
           </Link>

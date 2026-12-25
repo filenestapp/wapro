@@ -5,6 +5,7 @@ import {useLocale, useTranslations} from 'next-intl';
 import {useState} from 'react';
 import {Check, HardDrive, Minus, Sparkles, Users} from 'lucide-react';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 import {EXTRA_SEAT_AMOUNTS, EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
 
 export default function PricingPlans() {
@@ -114,7 +115,7 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
             {t('free.cta')}
           </a>
           <Link
-            href={`/${locale}/download`}
+            href={localePath(locale, 'download')}
             className="mt-3 text-center text-[0.9375rem] font-semibold text-grape-700 underline decoration-grape-200 decoration-2 underline-offset-4 hover:decoration-grape-600"
           >
             {t('free.altCta')}

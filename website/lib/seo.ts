@@ -1,4 +1,6 @@
 import type {Metadata} from 'next';
+import {routing} from '@/i18n/routing';
+import {localePath} from '@/lib/locale-path';
 
 export const SITE_ORIGIN = 'https://wapro.ai';
 export const SITE_OG_IMAGE = '/demo/wa-pro-whatsapp-demo-poster.png';
@@ -7,7 +9,9 @@ export const CHROME_WEB_STORE_URL =
 export const SITE_LOCALES = ['en', 'zh', 'es', 'pt'] as const;
 
 export function localizedPageUrl(locale: string, path = ''): string {
-  return `${SITE_ORIGIN}/${locale}/${path}`;
+  // The home page of a prefixed locale keeps its trailing slash (`/zh/`).
+  const home = locale === routing.defaultLocale ? '/' : `/${locale}/`;
+  return `${SITE_ORIGIN}${path ? localePath(locale, path) : home}`;
 }
 
 export function localizedPageAlternates(path = ''): Record<string, string> {
