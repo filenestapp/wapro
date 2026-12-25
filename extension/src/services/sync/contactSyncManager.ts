@@ -13,7 +13,7 @@ import { refreshBlockedContacts } from './blockedContacts';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { noteInCloud } from './cloudDeletedContacts';
-import { forgetSkipped, skippedOf } from './skippedContacts';
+import { forgetSkipped, skippedKey, skippedOf } from './skippedContacts';
 import { changeWaits, waitingChanges, watchDeletions, type DeletedHere } from './deletedHere';
 
 const LEFT_OUT_KEY = 'cloudContactsLeftOut';
@@ -185,8 +185,8 @@ class ContactSyncManager {
 
   /** Names and the like that an import could not upload. By now the contact here has the version of the cloud. */
   private async pushSkipped(isSame: () => boolean) {
-    const account = currentAccount();
-    for (const reported of skippedOf(account)) {
+    const key = skippedKey();
+    for (const reported of skippedOf(key)) {
       if (await changeWaits('contact', reported.id)) continue;
       const contact = await dbUtils.getContact(reported.id, false);
       if (!isSame()) return;
@@ -198,7 +198,7 @@ class ContactSyncManager {
         const saved = await dbUtils.getContact(reported.id, false);
         if (saved && isSame()) await this.push([saved]);
       }
-      forgetSkipped(account, reported);
+      forgetSkipped(key, reported);
     }
   }
 

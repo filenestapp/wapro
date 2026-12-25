@@ -8,8 +8,7 @@ import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvi
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { CONTACTS_CHANGED_EVENT, contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { closeAllDatabases, db, dbUtils, getCurrentDatabase, initializeDatabase, switchUserDatabase } from '../../src/utils/database';
-import { currentAccount } from '../../src/services/currentAccount';
-import { skippedOf } from '../../src/services/sync/skippedContacts';
+import { skippedKey, skippedOf } from '../../src/services/sync/skippedContacts';
 import { setOwner } from '../../src/services/accountDatabase';
 import { refreshBlockedContacts } from '../../src/services/sync/blockedContacts';
 import { DefaultCustomData } from '../../src/utils/functions';
@@ -20,7 +19,7 @@ vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContac
 vi.mock('../../src/services/billingService', async original => ({ ...(await original() as object), planAllowsCloudWrite: vi.fn(() => true) }));
 
 const id = '15550000011@c.us';
-const contactInfo = { id, name: 'Ann' } as any;
+const contactInfo = { id, name: 'Ann', isMyContact: true } as any;
 const old = { ...DefaultCustomData(), customTags: ['Old'], notes: 'Old note' };
 let cloud: ContactCloud;
 let workspace = 10;
@@ -255,7 +254,7 @@ describe('a contact that the cloud has', () => {
     await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
     cloud.requests = [];
     await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
-    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    await vi.waitFor(() => expect(skippedOf(skippedKey())).toHaveLength(1)); // the upload runs by itself
     await contactSyncManager.performSync();
     expect(cloud.requests.filter(({ method }) => method === 'POST')).toEqual([]);
     arrive();
@@ -271,7 +270,7 @@ describe('a contact that the cloud has', () => {
     const edit = contactService.updateCustomData(id, { customTags: ['Mine'] });
     await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
     await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B', hasChat: true, pin: false, spam: false, isContactBlocked: false }]);
-    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    await vi.waitFor(() => expect(skippedOf(skippedKey())).toHaveLength(1)); // the upload runs by itself
     arrive();
     await edit;
     const known = { hasChat: true, pin: true, spam: true, isContactBlocked: true, preview: { id: 'm2', t: 2 } };
@@ -301,7 +300,7 @@ describe('a contact that the cloud has', () => {
     const edit = contactService.updateCustomData(id, change as any);
     await vi.waitFor(() => expect(apiClient.request).toHaveBeenLastCalledWith(expect.stringContaining(encodeURIComponent(id)), expect.objectContaining({ method: 'PATCH' })));
     await contactService.syncWhatsAppContacts([{ ...contactInfo, name: 'Ann B' }]);
-    await vi.waitFor(() => expect(skippedOf(currentAccount())).toHaveLength(1)); // the upload runs by itself
+    await vi.waitFor(() => expect(skippedOf(skippedKey())).toHaveLength(1)); // the upload runs by itself
     arrive();
     await edit;
     await contactService.syncWhatsAppContacts([{ ...contactInfo, name }]);

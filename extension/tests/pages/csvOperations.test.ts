@@ -1,12 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { useCsvOperations } from '../../src/pages/BulkMessage/hooks/useCsvOperations'
+import { contactService } from '../../src/services/contactService'
 import { campaignService } from '../../src/services/campaignService'
 import { watchCampaignDeletion } from '../../src/services/deletedCampaign'
 import type { DbContact } from '../../src/types/whatsapp'
 import { replacePlaceholders } from '../../src/utils/functions'
 
-vi.mock('../../src/services/contactService', () => ({ contactService: {} }))
+vi.mock('../../src/services/contactService', () => ({ contactService: { create: vi.fn(async contact => contact), notImported: vi.fn(() => []) } }))
 vi.mock('../../src/services/deletedCampaign', () => ({ watchCampaignDeletion: vi.fn(() => async () => false) }))
 vi.mock('../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => ({ name: 'test' }) }))
 const store = vi.hoisted(() => ({ campaign: null as any, write: vi.fn() }))
@@ -180,4 +181,21 @@ it('a file is refused if the other ID of a number is blocked, also if the number
   expect(showAlert).toHaveBeenCalledWith(expect.objectContaining({ message: 'csvBlockedNumbers 12025550101' }))
   expect(messages).toEqual([])
   expect(campaignService.create).not.toHaveBeenCalled()
+})
+
+describe('a typed phone number of somebody that the import left out', () => {
+  const named = (id: string, name: string, duplicateIds: string[] = []) => ({ id, contactInfo: { id, name, duplicateIds } }) as any
+  it.each([
+    ['has the name that WhatsApp knows', [named('12025550101@c.us', 'Ann')], 'Ann'],
+    ['also under the other ID', [named('1@lid', 'Ann', ['12025550101@c.us'])], 'Ann'],
+    ['keeps the number if there is no name', [{ id: '12025550101@c.us', contactInfo: { phone: '12025550101' } }] as any, '+1 202 555 0101'],
+    ['keeps the number of somebody else', [named('2@lid', 'Bob')], '+1 202 555 0101'],
+  ])('%s', async (_name, left, name) => {
+    vi.mocked(contactService.notImported).mockReturnValue(left)
+    vi.mocked(contactService.create).mockClear()
+    const { result } = renderHook(() => useCsvOperations([], [], new Set(), vi.fn(), vi.fn(), 'personal', vi.fn(), vi.fn(), vi.fn(), (key: string) => key, vi.fn()))
+    act(() => result.current.setPhoneInputText('+1 202 555 0101'))
+    await act(() => result.current.processPhoneNumbers())
+    expect(vi.mocked(contactService.create).mock.calls[0][0].contactInfo).toMatchObject({ name, formattedName: name })
+  })
 })

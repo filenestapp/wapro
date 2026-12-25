@@ -17,7 +17,7 @@ import { ContactCloud } from './contactCloud';
 vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: async () => true }));
 
 const id = '15550000011@c.us';
-const contactInfo = { id, name: 'Ann' } as any;
+const contactInfo = { id, name: 'Ann', isMyContact: true } as any;
 let cloud: ContactCloud;
 /** Another workspace of the user, with a cloud of its own. */
 let otherCloud: ContactCloud;

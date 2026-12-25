@@ -78,6 +78,8 @@ export const useCsvOperations = (contacts, contactService, loadContacts, showAle
     try {
       let updatedCount = 0;
       let failedCount = 0;
+      // Also the people that the import left out.
+      const known = [...contacts, ...contactService.notImported()];
 
       for (let i = 0; i < csvData.length; i++) {
         const csvRow = csvData[i];
@@ -86,11 +88,11 @@ export const useCsvOperations = (contacts, contactService, loadContacts, showAle
           let contact = null;
 
           if (csvRow.whatsappId) {
-            contact = contacts.find(c => c.id === csvRow.whatsappId);
+            contact = known.find(c => c.id === csvRow.whatsappId);
           }
 
           if (!contact && csvRow.phone) {
-            contact = contacts.find(c =>
+            contact = known.find(c =>
               c.contactInfo?.phone === csvRow.phone ||
               c.contactInfo?.phone?.replace(/[^\d+]/g, '') === csvRow.phone
             );

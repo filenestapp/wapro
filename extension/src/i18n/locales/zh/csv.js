@@ -1,6 +1,6 @@
 export default {
     csvBlockedRecipient: '请先从 CSV 中移除已屏蔽或标记为垃圾信息的联系人。',
-    csvBlockedNumbers: '请先从 CSV 中移除这些号码：{numbers}。它们已被屏蔽或标记为垃圾信息，有的是同一个人的另一个 ID 被屏蔽或标记。',
+    csvBlockedNumbers: '请先从 CSV 中移除这些号码：{numbers}。它们已被屏蔽或标记为垃圾信息，也可能是同一个人的另一个 ID 被屏蔽或标记。',
     campaignFilesElsewhere: '此活动有文件未上传到云端，请在创建活动的设备上发送。',
     csvRecoveryBlocked: '无法核对原始 CSV 行，已停止恢复。请先核对聊天记录，再重新导入尚未发送的行。',
     sendUnconfirmed: '无法确认是否已送达。请先查看聊天记录，再决定是否重新发送。',
