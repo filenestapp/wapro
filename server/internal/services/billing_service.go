@@ -971,7 +971,7 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 		}
 		return "", ErrSubscriptionChanged
 	}
-	// Stripe resumes the renewal when the customer confirms a change, and says so only in small print.
+	// A confirmed change would resume the renewal.
 	if remote.setToEnd() {
 		return "", ErrRenewalCanceled
 	}

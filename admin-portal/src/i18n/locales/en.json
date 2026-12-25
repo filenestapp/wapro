@@ -951,6 +951,7 @@
   "billing.seats.fromNext": "Total from the next billing period",
   "billing.seats.buy": "Buy {count, plural, one {# seat} other {# seats}}",
   "billing.seats.choose": "Choose a new total",
+  "billing.seats.checkRenewal": "I have resumed it, check again",
   "billing.error.subscriptionChanged": "Your plan has just changed. Check the new number and price, then choose the total again.",
   "billing.error.renewing": "Your renewal is being processed. This usually takes about an hour. Try again later.",
   "billing.error.planEnded": "Your Business plan has ended. Choose a plan under “Plan and billing”.",

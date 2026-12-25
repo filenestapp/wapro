@@ -951,6 +951,7 @@
   "billing.seats.fromNext": "从下个账期起每期总价",
   "billing.seats.buy": "购买 {count} 个座席",
   "billing.seats.choose": "选择新的总数",
+  "billing.seats.checkRenewal": "已恢复续费，重新核对",
   "billing.error.subscriptionChanged": "你的套餐刚刚有变化。请核对新的数量和价格，再重新选择总数。",
   "billing.error.renewing": "续费正在处理，通常需要一小时左右，请稍后再试。",
   "billing.error.planEnded": "你的 Business 套餐已结束，请在“套餐与账单”里重新选择套餐。",

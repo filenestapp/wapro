@@ -23,6 +23,7 @@ import {
   findPlan,
   isPaidPlanCode,
   openSeatChange,
+  paidUntil,
   parseBillingInterval,
   paymentNotice,
   planCatalog,
@@ -33,6 +34,7 @@ import {
   refusalText,
   seatsBlocked,
   seatsToBuy,
+  seenSubscription,
   statusBadge,
   storageSize,
   storageUsage,
@@ -247,10 +249,24 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
     );
   };
 
+  const refusal = actionError && (actionError.text || refusalText(actionError.cause));
+
   const renderSeatChange = (current: SubscriptionSnapshot) => (
     <section className="portal-card portal-dashboard-panel">
       <h2>{t('billing.seats.title')}</h2>
-      {renewalCanceled ? <p className="portal-record__meta">{t('billing.error.renewalCanceled')}</p> : (
+      {renewalCanceled ? (
+        <>
+          {refusal !== seatsBlock && <p className="portal-record__meta">{t(seatsBlock)}</p>}
+          {/* The event of a resumed renewal can be late. The server then reads the plan from Stripe. It refuses the same number of seats, so no Stripe page opens. */}
+          <Button
+            onClick={() => changeSeats(current.seatLimit, seenSubscription(current, paidUntil(current)))}
+            loading={pendingAction === 'seats'}
+            disabled={!!pendingAction}
+          >
+            {t('billing.seats.checkRenewal')}
+          </Button>
+        </>
+      ) : (
         <SeatCount
           subscription={current}
           input={newSeats}
@@ -358,7 +374,6 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const notice = subscription && paymentNotice(subscription, !readOnly);
   const loadErrorText = loadError && errorText(loadError.cause, 'billing.loadFailed');
-  const refusal = actionError && (actionError.text || refusalText(actionError.cause));
   const actionErrorText = actionError && (refusal ? t(refusal) : errorText(actionError.cause, 'billing.actionFailed'));
 
   return (

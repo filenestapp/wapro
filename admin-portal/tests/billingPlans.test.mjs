@@ -164,6 +164,12 @@ test('both pages send what the customer saw and drop the total after a refusal',
     assert.match(source, /openSeatChange\(seen, \(\) => apiService\.createBillingSeatChange\(seats, seen, /, page);
     assert.match(source, /if \(result\.startOver\) setNewSeats\(undefined\);/, page);
   }
+  // The billing page says why the seats cannot change now, and the seats page leads there.
+  const [billing, seats] = ['BillingManagement', 'SeatManagement'].map(page => readFileSync(new URL(`../src/pages/${page}.tsx`, import.meta.url), 'utf8'));
+  assert.match(billing, /\{refusal !== seatsBlock && <p [^>]*>\{t\(seatsBlock\)\}<\/p>\}/);
+  assert.match(billing, /changeSeats\(current\.seatLimit, seenSubscription\(current, paidUntil\(current\)\)\)/);
+  assert.match(seats, /if \(!blocked\) setPlan\(latest\);[\s\S]*?else navigate\('\/billing'\);/);
+  assert.match(seats, /if \(result\.ended\) \{[\s\S]*?message\.info\(t\(result\.text!\)\);\s+navigate\('\/billing'\);/);
   const api = readFileSync(new URL('../src/services/api.ts', import.meta.url), 'utf8');
   assert.match(api, /url: '\/admin\/billing\/seats',\s+data: \{ seats, current, returnUrl \}/);
 });

@@ -273,6 +273,14 @@ func TestSeatsChangeOnlyFromWhatTheCustomerSaw(t *testing.T) {
 		{name: "ends with a later period", shown: func(r *StripeSubscriptionObject) { r.CancelAt = later.Unix() }, seats: 6, err: ErrRenewalCanceled, stored: 5, renews: true},
 		{name: "renews again, event not here yet", shown: ending, now: func(r *StripeSubscriptionObject) { r.CancelAtPeriodEnd = false },
 			seats: 6, err: ErrSubscriptionChanged, stored: 5},
+		// The page asks again with the same number of seats. That never opens a Stripe page.
+		{name: "asked again, renews now", shown: ending, now: func(r *StripeSubscriptionObject) { r.CancelAtPeriodEnd = false },
+			seats: 5, err: ErrSubscriptionChanged, stored: 5},
+		{name: "asked again, still no renewal", shown: ending, seats: 5, err: ErrRenewalCanceled, stored: 5},
+		{name: "an open invoice comes before the renewal", shown: ending, now: func(r *StripeSubscriptionObject) { r.LatestInvoice = &StripeInvoice{Status: "open"} },
+			seats: 6, err: ErrPaymentDue, stored: 5},
+		{name: "a scheduled change comes before the renewal", shown: ending, now: func(r *StripeSubscriptionObject) { r.Schedule = "sub_sched_7" },
+			seats: 6, err: ErrSeatChangeScheduled, stored: 5},
 		{name: "the same number", seats: 5, err: ErrInvalidSeatCount, stored: 5},
 	} {
 		t.Run(test.name, func(t *testing.T) {
