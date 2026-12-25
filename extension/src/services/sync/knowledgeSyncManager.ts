@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { db, dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbKnowledgeEntry } from '../../types/whatsapp';
@@ -30,7 +31,7 @@ type SyncPushPayload = {
 
 class KnowledgeSyncManager {
   private syncing = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
 
   private get module(): SyncModule {
     return getModuleByKey('knowledge') || {
@@ -50,7 +51,7 @@ class KnowledgeSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(() => void this.syncAll(), this.syncInterval);
+    this.intervalId = startTimer('cloud', () => void this.syncAll(), this.syncInterval);
   }
 
   stopInterval() {

@@ -861,9 +861,13 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
 
       online.mockReturnValue(true);
       if (missing === 'answer') authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      // Without a free seat it goes on waiting.
       if (missing.endsWith('full workspace')) {
         vi.spyOn(apiClient, 'request').mockRejectedValueOnce(new APIError('full', 402, 'SEAT_LIMIT_REACHED', null, false));
         await expect(authService.bindWhatsApp({ id: '1@c.us' } as any)).rejects.toMatchObject({ status: 402 });
+        await check();
+        expect(sentTo).toEqual([]);
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       }
       await check();
       await check();

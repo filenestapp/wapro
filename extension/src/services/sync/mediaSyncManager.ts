@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { db, dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbMedia, DbMediaTag } from '../../types/whatsapp';
@@ -99,7 +100,7 @@ const isSameContent = (entry: DbMedia, item: SyncMediaItem) => contentOf(entry) 
 class MediaSyncManager {
   private syncing = false;
   private startedAt = new Date(0);
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
 
   private get mediaModule(): SyncModule {
     return getModuleByKey('media') || {
@@ -131,7 +132,7 @@ class MediaSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(() => void this.syncAll(), this.mediaSyncInterval);
+    this.intervalId = startTimer('cloud', () => void this.syncAll(), this.mediaSyncInterval);
   }
 
   stopInterval() {

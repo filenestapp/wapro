@@ -15,6 +15,7 @@ import { PermissionService } from '../services/PermissionService';
 import { ChatMessageObserverUI } from '../services/chatMessage/ChatMessageObserverUI';
 import { MessageForwardingService } from '../services/messageForwarding/MessageForwardingService';
 import { followUpEvent } from '../services/smartFollowUp/bridge';
+import { isPanelCovered, setPanelCovered } from '../services/panelCover';
 import { NO_ANSWER } from '../../src/utils/noAnswer';
 
 /** What the panel gets for a request that failed. */
@@ -44,7 +45,7 @@ export class EventListener {
   // A chat can already be open before the page's active_chat listener starts.
   // Recover it once when the full panel is ready, never on permission refreshes.
   private async recoverOpenChat(): Promise<void> {
-    if (this.chatChanged || this.recoveryStarted || !this.WAPro) return;
+    if (this.chatChanged || this.recoveryStarted || isPanelCovered() || !this.WAPro) return;
     this.recoveryStarted = true;
     try {
       const contactId = await this.WAPro.getActiveChatId();
@@ -117,6 +118,7 @@ export class EventListener {
           break;
         case 'APP_READY':
           this.mainUI.setAppReady(true);
+          if (typeof message.payload.covered === 'boolean') this.setPanelCovered(message.payload.covered);
           if (message.payload.permissions) {
             await PermissionService.getInstance().save(message.payload.permissions);
             this.mainUI.setPermissions(PermissionService.getInstance().getPermissions());
@@ -280,7 +282,22 @@ export class EventListener {
     }
   }
 
+  // Before anything else is awaited: what the page is writing for a person ends here.
+  private setPanelCovered(covered: boolean): void {
+    if (covered === isPanelCovered()) return;
+    setPanelCovered(covered);
+    if (covered) {
+      AutoReplyService.getInstance().clearAllContexts();
+      ChatStripUI.getInstance().unmount();
+    } else {
+      // The open chat gets its tools back.
+      this.chatChanged = false;
+      this.recoveryStarted = false;
+    }
+  }
+
   private updateAutoReplyState(message: PostMessage) {
+    if (isPanelCovered() && message.type !== 'APP_READY') return;
     if (message.payload.autoReplyEnabled !== undefined) {
       this.mainUI.updateAutoReplyFromIframe(message.payload.autoReplyEnabled);
       AutoReplyService.getInstance().setEnabled(message.payload.autoReplyEnabled);

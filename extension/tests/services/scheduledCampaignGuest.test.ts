@@ -1,6 +1,6 @@
 import { saveSession } from '../helpers/session';
 import { sessionKey } from '../../src/services/auth/sessionStore';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ campaigns: new Map<string, any>(), sends: [] as string[] }));
 vi.mock('../../src/services/campaignService', async () => ({
@@ -17,7 +17,6 @@ vi.mock('../../src/services/campaignService', async () => ({
     }),
   },
 }));
-vi.mock('../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => ({ name: 'test' }) }));
 vi.mock('../../src/services/sendCampaignMessage', () => ({
   createSendCampaignMessage: (campaign: any) => ({
     process: async () => {
@@ -27,6 +26,11 @@ vi.mock('../../src/services/sendCampaignMessage', () => ({
   }),
 }));
 
+import { closeUserDatabase, db, initializeDatabase } from '../../src/utils/database';
+import { setConnection, setCover } from '../../src/services/access';
+import { SCHEDULE_MISSED } from '../../src/services/campaignResults';
+import { LEFT_AT_KEY } from '../../src/services/lastAccount';
+import { noteLeft } from '../../src/services/missedCampaigns';
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager';
 import { authService } from '../../src/services/authService';
 import { GUEST_LIMIT_REASON } from '../../src/services/guestBulkGate';
@@ -42,6 +46,8 @@ const due = (id: string, contacts: number) => ({
 });
 
 describe('scheduled campaigns and the guest limit', () => {
+  beforeAll(() => initializeDatabase('guest-campaigns'));
+  afterAll(() => closeUserDatabase('guest-campaigns'));
   let opened = 0;
   const onOpen = () => { opened += 1; };
   beforeEach(() => {
@@ -152,6 +158,26 @@ describe('scheduled campaigns and the guest limit', () => {
     cacheSubscriptionSnapshot(null);
     expect(getCachedSubscriptionSnapshot()).toBeNull();
   });
+
+  it.each([['while the account is connecting', () => setConnection('connecting')], ['while the panel is covered', () => setCover('SEAT_DISABLED')]])(
+    'waits %s, and asks before it sends what is long overdue', async (_, enter) => {
+      const hours = (n: number) => new Date(Date.now() - n * 3_600_000);
+      await noteLeft(hours(48));
+      store.campaigns.set('late', { ...due('late', 1), scheduledAt: hours(5) });
+      store.campaigns.set('soon', { ...due('soon', 1), scheduledAt: hours(1) });
+      const manager = new ScheduledCampaignManager(60000);
+      enter();
+      await manager.checkScheduledCampaigns();
+      expect(store.sends).toEqual([]);
+      expect([...store.campaigns.values()].map(({ status }) => status)).toEqual(['scheduled', 'scheduled']);
+      expect(await db.settings.get(LEFT_AT_KEY)).toBeDefined();
+      setCover(null);
+      setConnection('none');
+      await manager.checkScheduledCampaigns();
+      expect(store.sends).toEqual(['soon']);
+      expect(store.campaigns.get('late')).toMatchObject({ status: 'paused', failureReason: SCHEDULE_MISSED });
+      expect(await db.settings.get(LEFT_AT_KEY)).toBeUndefined();
+    });
 
   it('keeps the unsaved plan when only a later try saves the session', () => {
     vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('quota'); });

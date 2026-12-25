@@ -10,6 +10,7 @@
 
 import debugLogger from "../utils/debug";
 import { getApiBaseUrl } from "../config/apiConfig";
+import { mayUseCloud } from "./access";
 import { apiClient } from "./apiClient";
 
 interface WebSocketMessage {
@@ -204,11 +205,17 @@ class WebSocketService {
     return connectionPromise;
   }
 
+  /** For the next connection. The open one goes on. */
+  renewToken(token: string): void {
+    if (this.token) this.token = token;
+  }
+
   /**
    * Disconnect from WebSocket server
    */
   disconnect(): void {
     this.isManualClose = true;
+    this.token = null;
     this.connectionGeneration += 1;
 
     // Clear reconnect timeout
@@ -584,6 +591,7 @@ class WebSocketService {
    * Extracted for easy extension of event processing logic
    */
   private handleEvent(message: WebSocketMessage): void {
+    if (!mayUseCloud()) return;
     const handlers = this.eventHandlers.get(message.action);
     if (handlers) {
       handlers.forEach(handler => {

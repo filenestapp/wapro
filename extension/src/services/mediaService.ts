@@ -1,6 +1,7 @@
 import { getDataProvider } from './dataProvider';
 import { MediaListedError } from './dataProviders/localProvider';
 import { debugLogger } from '../utils/debug';
+import { t } from '../utils/translation';
 import { APIError, apiClient } from './apiClient';
 import type { DbMedia } from '../types/whatsapp';
 import type { MediaFilter } from './dataProviders/types';
@@ -297,7 +298,7 @@ export async function mayUploadFiles(): Promise<boolean> {
 export async function assertMayUpload(): Promise<void> {
   if (await mayUploadFiles()) return;
   if (authService.isNumberConfirmed()) throw new APIError('Cloud Sync is turned off', 403, 'CLOUD_SYNC_OFF', undefined, false);
-  throw new APIError('The WhatsApp number is not connected yet', 403, 'NUMBER_NOT_CONFIRMED', undefined, false);
+  throw new APIError(t('numberNotConnected'), 403, 'NUMBER_NOT_CONFIRMED', undefined, false);
 }
 
 async function persistMedia(

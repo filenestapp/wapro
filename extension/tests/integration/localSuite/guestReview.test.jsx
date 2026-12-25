@@ -41,7 +41,7 @@ it.each(['Escape', 'seat refusal'])('returns to the same CSV preview after %s cl
     act(() => setOpenNumber('seat@c.us'))
     vi.spyOn(authService, 'login').mockResolvedValue({})
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: 'seat@c.us' })
-    const bind = vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue({ code: 'SEAT_LIMIT_REACHED' })
+    const bind = vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue({ status: 402, code: 'SEAT_LIMIT_REACHED' })
     fireEvent.click(screen.getByText('Sign In'))
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'qa@example.invalid' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'synthetic-password' } })

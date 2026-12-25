@@ -29,6 +29,9 @@ import { useExtensionPermissions } from '../contexts/ExtensionPermissionContext'
 import { InterfaceLanguageSelector } from './ui/LanguageSelector';
 import { attachHoverTips } from './ui/hoverTip';
 import { GetTodoBadgeCount } from '../utils/functions';
+import AccountCover from './AccountCover';
+import ConnectionBanner from './ConnectionBanner';
+import { useCover } from '../hooks/useAccess';
 import ApiErrorToast from './ui/ApiErrorToast';
 import AuthModal from './billing/AuthModal';
 import UpgradeModal from './billing/UpgradeModal';
@@ -74,6 +77,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
   const [versionInfo, setVersionInfo] = useState({});
   const [isContactsSyncing, setIsContactsSyncing] = useState(false);
   const account = useAccountCenter();
+  const cover = useCover();
   const subscription = account.session?.snapshot;
   const isAuthenticated = Boolean(account.session);
   // Last page visited in each group, so returning to a group reopens the same tab.
@@ -313,8 +317,10 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       <AuthModal />
       <UpgradeModal subscription={subscription} pagePermissions={pagePermissions} reasonFor={reasonFor} />
       <AccountEmailModal />
-      {account.open && isAuthenticated && <AccountCenter account={account} onPlan={openUpgradeModal} />}
+      {account.open && isAuthenticated && !cover && <AccountCenter account={account} onPlan={openUpgradeModal} />}
 
+      {/* The dialogs above stay in their place, with what was typed in them. */}
+      {cover ? <AccountCover cover={cover} mayBuySeats={ownsPlan} onClose={onClose} /> : <>
       {/* Sidebar */}
       <nav
         aria-label="WA Pro"
@@ -554,6 +560,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
             </button>
           </div>
         </div>
+        <ConnectionBanner />
         <div ref={contentRef} className="flex-1 flex flex-col overflow-hidden relative">
           {isCurrentAllowed ? children : (
             <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">
@@ -568,6 +575,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           )}
         </div>
       </div>
+      </>}
     </div>
   );
 };

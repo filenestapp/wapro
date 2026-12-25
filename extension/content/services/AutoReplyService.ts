@@ -4,6 +4,7 @@ import { DbKnowledgeEntry, DbTimeBasedReply, KnowledgeData, WorkflowContext, Cha
 import { Singleton } from '../utils/Singleton';
 import { ApiProxyService } from './ApiProxyService';
 import { TranslateService } from './TranslateService';
+import { isPanelCovered } from './panelCover';
 import { iframeWorkflowService } from './iframeWorkflowService';
 
 // export interface KnowledgeEntry {
@@ -270,6 +271,11 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
   public clearChatContext(chatId: string): void {
     this.conversationContexts.delete(chatId);
     debugLogger.log(`AutoReplyService: Cleared context for chat ${chatId}`);
+  }
+
+  /** Ends every conversation. A menu or a flow that was open does not go on with the next message. */
+  public clearAllContexts(): void {
+    this.conversationContexts.clear();
   }
 
   /**
@@ -811,6 +817,7 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
    * Send auto-reply message
    */
   public async sendAutoReply(chatId: string, message: string): Promise<void> {
+    if (isPanelCovered()) return;
     try {
       if (!this.WAPro?.sendMessage) {
         throw new Error('WAPro sendMessage not available');

@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import {dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbContact } from '../../types/whatsapp';
@@ -54,7 +55,7 @@ class ContactSyncManager {
   /** Contacts that wait for a change of this device. The next sync uploads them, and gets what the cloud has. */
   private leftOut = new Set<string>();
   private changedHere = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
 
   private get module(): SyncModule {
     return getModuleByKey('contacts') || {
@@ -76,7 +77,7 @@ class ContactSyncManager {
     if (this.intervalId !== null) {
       return;
     }
-    this.intervalId = window.setInterval(() => {
+    this.intervalId = startTimer('cloud', () => {
       void this.syncAll();
     }, this.syncInterval);
   }

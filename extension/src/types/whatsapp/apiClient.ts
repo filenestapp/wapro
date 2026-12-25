@@ -7,6 +7,7 @@ export interface RequestOptions<TBody> {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   timeout?: number; // Timeout in milliseconds
+  maySend?: () => boolean; // Asked directly before each send. Without a yes the request ends with SESSION_CHANGED
   skipTokenRefresh?: boolean; // Skip automatic token refresh for this request
   skipWebSocket?: boolean; // Skip WebSocket and use HTTP directly
   cancellableOnReconnect?: boolean; // Cancel WebSocket request on reconnect and fallback to HTTP

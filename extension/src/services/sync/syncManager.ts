@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import type { WAContact } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { authService, type IdentifyUserResponse } from '../authService';
@@ -207,7 +208,7 @@ class SyncManager {
       clearInterval(this.permissionRefreshInterval);
     }
 
-    this.permissionRefreshInterval = setInterval(async () => {
+    this.permissionRefreshInterval = startTimer('cloud', async () => {
       try {
         if (this.isOnline && this.userAuth) {
           const newPermissions = await authService.getPermissions();
@@ -236,7 +237,7 @@ class SyncManager {
       return;
     }
 
-    this.syncInterval = setInterval(() => {
+    this.syncInterval = startTimer('cloud', () => {
       if (!this.syncInProgress && this.isOnline && this.hasCloudSyncPermission()) {
         this.performIncrementalSync();
       }
@@ -259,7 +260,7 @@ class SyncManager {
       return;
     }
 
-    this.publicConfigSyncInterval = setInterval(() => {
+    this.publicConfigSyncInterval = startTimer('cloud', () => {
       if (!this.publicConfigSyncInProgress && this.isOnline) {
         this.performPublicConfigSync();
       }

@@ -251,11 +251,14 @@ export const websocketEvents: EventConfig[] = [
   },
 ];
 
+let registered = false;
+
 /**
- * Initialize WebSocket events
- * Call this function to register all configured events
+ * Registers all configured events, once for the page. Every connection uses them.
  */
 export const initializeWebSocketEvents = (): void => {
+  if (registered) return;
+  registered = true;
   debugLogger.log('[WebSocket Events] Initializing events...');
   websocketService.registerEvents(websocketEvents);
   debugLogger.log(`[WebSocket Events] Registered ${websocketEvents.length} events`);

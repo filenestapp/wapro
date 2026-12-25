@@ -4,6 +4,8 @@ import { authService } from './authService';
 import { currentAccount, isAccount } from './currentAccount';
 
 export const LAST_ACCOUNT_KEY = 'lastAccount';
+/** Since when the panel does not work for its account, see missedCampaigns. */
+export const LEFT_AT_KEY = 'leftAt';
 
 /** Does nothing until the server has accepted the WhatsApp number of the current database for the one who is signed in. */
 export async function rememberAccount(): Promise<void> {

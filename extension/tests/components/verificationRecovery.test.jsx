@@ -12,7 +12,7 @@ vi.mock('../../src/contexts/ExtensionPermissionContext', () => ({
 }));
 vi.mock('../../src/services/authService', () => ({ authService: { isAuthenticated: () => true } }));
 vi.mock('../../src/services/apiClient', () => ({
-  apiClient: { request: vi.fn() }, EMAIL_VERIFICATION_REQUIRED_EVENT: 'billing:email-verification-required',
+  apiClient: { request: vi.fn(), setNumberText: vi.fn() }, EMAIL_VERIFICATION_REQUIRED_EVENT: 'billing:email-verification-required',
 }));
 vi.mock('../../src/utils/functions', () => ({ GetTodoBadgeCount: async () => ({}) }));
 vi.mock('../../src/utils/common', () => ({ loadVersionInfo: async () => ({}) }));

@@ -1,6 +1,6 @@
 import type { WAContact } from '../types/whatsapp';
 import { debugLogger } from '../utils/debug';
-import { apiClient } from './apiClient';
+import { SESSION_CHANGED, apiClient, type APIError } from './apiClient';
 import { websocketService } from './websocketService';
 import { initializeWebSocketEvents } from './websocketEvents';
 import {
@@ -17,7 +17,8 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
-import { isTemporaryBindFailure } from './auth/seatRefusal';
+import { getConnection, getCover, isUndecided, mayWorkLocally, setConnection, setCover } from './access';
+import { bindResult } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
 import {
   SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
@@ -238,10 +239,8 @@ export const authService = {
   // under an older value must not install its answer.
   _sessionGeneration: 0,
   _permissionRequest: 0,
-  // Whether the server has connected this session to the open WhatsApp number.
-  _numberConfirmed: true,
-  // Whether that is still open: from the sign-in or the start until the server has answered with yes or no.
-  _waitingForNumber: false,
+  // The session whose person has agreed that its number uses one more seat. A repeated try does not ask again.
+  _seatConfirmedFor: -1,
   // null while signed out, and for a session that is not saved at all (identify).
   _savedAs: null as SavedAs | null,
 
@@ -272,12 +271,12 @@ export const authService = {
 
   /** Local changes go to the cloud only when the account is connected to the open number. */
   isNumberConfirmed(): boolean {
-    return this._numberConfirmed;
+    return !isUndecided();
   },
 
-  /** What runs by schedule waits so long. After a final no, such as a full workspace, it runs on this device as before. */
+  /** From the sign-in or the start until the server has connected the account to the number, and while the panel is covered. What runs by schedule waits. */
   isWaitingForNumber(): boolean {
-    return this._waitingForNumber;
+    return isUndecided() || !mayWorkLocally();
   },
 
   /** Whether the saved sign-in is still the one of this page. Another tab may have signed out or in meanwhile. */
@@ -322,8 +321,9 @@ export const authService = {
       throw new Error('Workspace mismatch in sign-in response');
     }
     this._sessionGeneration += 1;
-    this._numberConfirmed = numberConfirmed;
-    this._waitingForNumber = !numberConfirmed;
+    // An account that is refused stays covered until the server has answered for the new sign-in.
+    if (numberConfirmed) setCover(null);
+    setConnection(!data.token || data.guest ? 'none' : numberConfirmed ? 'connected' : 'connecting');
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
     const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
@@ -336,13 +336,11 @@ export const authService = {
         apiClient.setTokenExpiresAt(data.expiresAt);
       }
 
-      if (numberConfirmed) websocketService.connect(data.token, true)
-        .then(() => {
-          initializeWebSocketEvents();
-        })
-        .catch((error) => {
-          debugLogger.error('AuthService: Failed to connect WebSocket:', error);
-        });
+      if (numberConfirmed) {
+        initializeWebSocketEvents();
+        websocketService.connect(data.token, true)
+          .catch((error) => debugLogger.error('AuthService: Failed to connect WebSocket:', error));
+      }
       // It opens once the number is connected.
       else websocketService.disconnect();
     }
@@ -403,8 +401,7 @@ export const authService = {
     const session = this._state.userAuth;
     if (!session) return;
     this._state.isOnline = false;
-    this._numberConfirmed = false;
-    this._waitingForNumber = true;
+    setConnection(getConnection() === 'asked' ? 'asked' : 'waiting');
     onlineGrants.delete(session);
     this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
@@ -430,24 +427,24 @@ export const authService = {
     this._state.lastIdentifyResult = this._state.userAuth;
     this._state.userId = session.user.id;
     this._state.isAuthenticated = true;
-    this._numberConfirmed = false;
-    this._waitingForNumber = true;
+    setConnection('connecting');
     this._emitPermissionsUpdated(permissions);
     this._emitSessionChanged(startupManaged);
     return true;
   },
 
-  /** Whether a connected sign-in is kept for the number while this page uses a new one. */
+  /** Whether another connected sign-in is saved for the number while this page uses a new or replaced one. */
   hasFormerSession(): boolean {
-    return Boolean(this._savedAs?.signInId && readSession(this._savedAs.number));
+    return Boolean(this._savedAs && readSession(this._savedAs.number) && (this._savedAs.signInId || !this.isStillSaved()));
   },
 
-  /** Drops a new sign-in that cannot be connected and loads the former one of the number. False without a former one. */
+  /** Drops the sign-in of this page and loads the connected one of the number. False without another one. */
   returnToFormerSession(): boolean {
     if (!this.hasFormerSession()) return false;
     const { number, signInId } = this._savedAs!;
-    if (readSignIn(number)?.id === signInId) remove(signInKey(number));
+    if (signInId && readSignIn(number)?.id === signInId) remove(signInKey(number));
     this._sessionGeneration += 1;
+    setCover(null);
     this.stopPermissionsUpdate();
     websocketService.disconnect();
     return this.restoreSession(number, true, true);
@@ -644,49 +641,67 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; startupManaged?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { startupManaged?: boolean; confirmNewSeat?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     // It is saved for one number, and another tab may have ended it.
     if (this._savedAs && (this._savedAs.number !== currentUser.id || !this.isStillSaved())) throw new StaleSignInError();
+    if (options?.confirmNewSeat) this._seatConfirmedFor = generation;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
       timeout: 15_000,
-      // Nobody asked for a try in the background. The caller shows what has to be shown.
-      ...(options?.background ? { suppressErrorToast: true } : {}),
+      // The dialog and the panel say what the answer means, see _onBindFailed.
+      suppressErrorToast: true,
+      // Renewing the token may take a while, and another tab may have ended the sign-in meanwhile.
+      maySend: () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()),
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,
         phone: currentUser.phone,
         locale,
         profileImage: currentUser.profilePicThumb,
-        ...(options?.confirmNewSeat ? { confirmNewSeat: true as const } : {}),
+        ...(this._seatConfirmedFor === generation ? { confirmNewSeat: true as const } : {}),
       },
     }).catch((error) => {
-      const comesLater = options?.background && options.isCurrent?.() === false;
-      if (!comesLater && generation === this._sessionGeneration && !isTemporaryBindFailure(error) && error?.code !== 'SEAT_CONFIRMATION_REQUIRED') {
-        this._waitingForNumber = false;
+      if ((error as APIError)?.code === SESSION_CHANGED) throw new StaleSignInError();
+      if (generation === this._sessionGeneration && options?.isCurrent?.() !== false) {
+        // Another tab ended or replaced it: whatever the server says about it does not count any more.
+        if (this._savedAs && !this.isStillSaved()) throw new StaleSignInError();
+        this._onBindFailed(error);
       }
       throw error;
     });
-    if (!response.data) {
-      throw new Error('WhatsApp binding response was empty');
-    }
     // Signed out or into another account meanwhile: this answer belongs to the old session.
-    if (generation !== this._sessionGeneration) {
-      throw new StaleSignInError();
+    if (generation !== this._sessionGeneration || (this._savedAs && !this.isStillSaved())) throw new StaleSignInError();
+    const answeredNumber = response.data?.user?.externalId;
+    const answeredTenant = response.data?.tenant?.id;
+    // The seat may be another user of the same workspace.
+    if (!response.data || (answeredNumber && answeredNumber !== currentUser.id) ||
+        (answeredTenant && answeredTenant !== this._state.userAuth?.tenant?.id)) {
+      const error = new Error('WhatsApp binding response was not for this number');
+      this._onBindFailed(error);
+      throw error;
     }
-    if (this._savedAs && !this.isStillSaved()) throw new StaleSignInError();
     if (options?.isCurrent && !options.isCurrent()) throw new StaleSignInError();
-    if (options?.resume) {
-      if (!options.isCurrent?.() || response.data.user?.externalId !== currentUser.id ||
-          response.data.tenant?.id !== this._state.userAuth?.tenant?.id) {
-        throw new StaleSignInError();
-      }
-    }
     const session = this._applyAuthenticatedSession(response.data, options?.startupManaged);
     this._saveConnected();
     return session;
+  },
+
+  /** One rule for the start, the dialog, a later try and an ended token. */
+  _onBindFailed(error: unknown): void {
+    const result = bindResult(error);
+    if (result === 'ended') return;
+    if (result === 'asked') {
+      setCover(null);
+      setConnection('asked');
+      return;
+    }
+    const known = getCover() === result;
+    setCover(result === 'temporary' ? null : result);
+    setConnection('waiting');
+    // Opens the upgrade dialog, but not again with each try. The page has a button for it.
+    if (result === 'SEAT_LIMIT_REACHED' && !known) (error as APIError).dispatchErrorEvent({ includeApiError: false });
   },
 
   /**
@@ -703,8 +718,8 @@ export const authService = {
     }
     this._savedAs = null;
     this._sessionGeneration += 1;
-    this._numberConfirmed = true;
-    this._waitingForNumber = false;
+    setCover(null);
+    setConnection('none');
     this.stopPermissionsUpdate();
     apiClient.setAuthToken(null);
     apiClient.setRefreshToken(null);
@@ -898,6 +913,7 @@ export const authService = {
     if (!session || !this._state.isAuthenticated) return;
     session.token = token;
     if (expiresAt) session.expiresAt = expiresAt;
+    websocketService.renewToken(token);
     this._saveSession();
   },
 
@@ -914,11 +930,20 @@ export const authService = {
     const stored = readSession(number);
     if (!stored) {
       this.logout({ savedElsewhere: true });
-    } else if (sameAccount(stored, session) && stored.token !== session.token) {
+    } else if (!sameAccount(stored, session)) {
+      if (this.isNumberConfirmed()) {
+        // The panel starts anew with the sign-in that is saved now.
+        this.stopPermissionsUpdate();
+        setCover('CHANGED_ELSEWHERE');
+      } else {
+        window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
+      }
+    } else if (stored.token !== session.token) {
       session.token = stored.token;
       session.expiresAt = stored.expiresAt;
       apiClient.setAuthToken(stored.token);
       apiClient.setTokenExpiresAt(stored.expiresAt);
+      websocketService.renewToken(stored.token);
     }
   },
 
@@ -1014,13 +1039,13 @@ export const authService = {
 
 // The AI gate asks whether a user is signed in (a guest may also hold a token).
 apiClient.setSignedInCheck(() => authService.isAuthenticated());
-apiClient.setNumberConfirmedCheck(() => authService.isNumberConfirmed());
+apiClient.setTokenRenewedHandler((token, expiresAt) => authService._onTokenRefreshed(token, expiresAt));
+apiClient.setAccountCheck(() => {
+  const { userId, userAuth, isAuthenticated } = authService.getState();
+  return isAuthenticated ? `${userAuth?.tenant?.id ?? 0}:${userId}` : '';
+});
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('api:token-refreshed', (event) => {
-    const { token, expiresAt } = (event as CustomEvent<{ token: string; expiresAt?: number }>).detail;
-    authService._onTokenRefreshed(token, expiresAt);
-  });
   window.addEventListener('storage', (event) => authService._onStorageChanged(event.key));
 }
 

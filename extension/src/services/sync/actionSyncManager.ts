@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbAction } from '../../types/whatsapp';
@@ -30,7 +31,7 @@ interface SyncPushResponse {
  */
 class ActionSyncManager {
   private syncing = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
 
   private get module(): SyncModule {
     return getModuleByKey('actions') || {
@@ -53,7 +54,7 @@ class ActionSyncManager {
     if (this.intervalId !== null) {
       return;
     }
-    this.intervalId = window.setInterval(() => {
+    this.intervalId = startTimer('cloud', () => {
       void this.syncAll();
     }, this.syncInterval);
   }

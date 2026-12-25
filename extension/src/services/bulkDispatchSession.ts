@@ -1,3 +1,4 @@
+import { mayWorkLocally } from './access'
 import { authService } from './authService'
 
 export interface DispatchSession {
@@ -42,7 +43,7 @@ export function captureBulkSession(): DispatchSession {
   const current = () => {
     const latest = authService.getState()
     const operations = latest.lastPermissions?.operations
-    return authService.getSessionGeneration() === generation &&
+    return mayWorkLocally() && authService.getSessionGeneration() === generation &&
       sameAccount(latest) &&
       (operations ? operations['bulk-message:send'] === true : !signedIn && !hadPermissions)
   }
@@ -61,7 +62,7 @@ export function captureBulkSession(): DispatchSession {
 // do not abort an in-flight Flow.
 export function captureWorkflowSession(): DispatchSession {
   const { sameAccount } = captureSessionIdentity()
-  const current = () => sameAccount(authService.getState())
+  const current = () => mayWorkLocally() && sameAccount(authService.getState())
   return {
     current,
     assertCurrent() {

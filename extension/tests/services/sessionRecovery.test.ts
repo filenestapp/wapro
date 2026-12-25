@@ -5,6 +5,7 @@ import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { SUBSCRIPTION_STORAGE_KEY } from '../../src/services/billingService';
 import { apiClient } from '../../src/services/apiClient';
+import { getCover } from '../../src/services/access';
 import { beginDispatch } from '../../src/services/bulkDispatchSession';
 import { networkManager } from '../../src/services/networkManager';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
@@ -25,12 +26,13 @@ const bound = () => http(200, { token: 'bound-fixture', user, tenant, permission
 const fetchMock = vi.fn();
 const calls = () => fetchMock.mock.calls.map(([url]) => new URL(url).pathname.split('/').pop());
 const tick = () => vi.advanceTimersByTimeAsync(30_000);
+/** The pause grows: 30 seconds, then a minute. */
+const secondTry = () => vi.advanceTimersByTimeAsync(60_000);
 
 describe('commercial startup during an API outage', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     manager.cleanupStartupListeners();
-    manager.sessionChangedSinceStartup = false;
     vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
     vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(seat as any);
@@ -122,34 +124,36 @@ describe('commercial startup during an API outage', () => {
     expect(localStorage.getItem(SUBSCRIPTION_STORAGE_KEY)).toBe(snapshot);
     fetchMock.mockResolvedValueOnce(bound());
     await tick();
+    await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp', 'bind-whatsapp']);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
   });
 
   it('never treats a rejected workspace as an outage', async () => {
-    fetchMock.mockResolvedValueOnce(http(403)).mockResolvedValueOnce(http(200, { guest: true }));
+    fetchMock.mockResolvedValueOnce(http(403));
     await appStartupManager.initialize(seat);
     await tick();
-    expect(authService.isAuthenticated()).toBe(false);
-    expect(token()).toBeNull();
-    expect(calls()).toEqual(['bind-whatsapp', 'identify']);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(getCover()).toBe('WORKSPACE_INACTIVE');
+    expect(calls()).toEqual(['bind-whatsapp']);
   });
 
   it.each([
-    [403, 'SEAT_DISABLED', 'authSeatDisabled'],
-    [409, 'WHATSAPP_MISMATCH', 'authWhatsAppMismatch'],
-  ] as const)('signs out and says why after %s %s', async (status, code, noticeKey) => {
+    [403, 'SEAT_DISABLED'],
+    [409, 'WHATSAPP_MISMATCH'],
+  ] as const)('stays signed in and covers the panel after %s %s', async (status, code) => {
     const opened = vi.fn();
     const onOpen = (event: Event) => opened((event as CustomEvent).detail);
     window.addEventListener('billing:open-auth', onOpen);
-    fetchMock.mockResolvedValueOnce(http(status, {}, code)).mockResolvedValueOnce(http(200, { guest: true }));
+    fetchMock.mockResolvedValueOnce(http(status, {}, code));
     await appStartupManager.initialize(seat);
     await tick();
     window.removeEventListener('billing:open-auth', onOpen);
-    expect(calls()).toEqual(['bind-whatsapp', 'identify']);
-    expect(authService.isAuthenticated()).toBe(false);
-    expect(token()).toBeNull();
-    expect(opened.mock.calls).toEqual([[expect.objectContaining({ mode: 'login', noticeKey })]]);
+    expect(calls()).toEqual(['bind-whatsapp']);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(token()).toBe('access-fixture');
+    expect(getCover()).toBe(code);
+    expect(opened).not.toHaveBeenCalled();
   });
 
   it('asks before a further number takes a seat, and stays local until the answer', async () => {
@@ -249,7 +253,7 @@ describe('commercial startup during an API outage', () => {
       expect(stop).not.toHaveBeenCalled();
       expect(await networkManager.checkNetworkStatus()).toBe(false);
       // The network comes back, but only the answer decides.
-      const recovery = vi.spyOn(manager, 'handleNetworkRecovery').mockResolvedValue(undefined);
+      const recovery = vi.spyOn(manager, 'tryToConnect').mockResolvedValue(undefined);
       window.dispatchEvent(new Event('network:recovered'));
       expect(recovery).not.toHaveBeenCalled();
       permissions.mockClear();
@@ -274,14 +278,17 @@ describe('commercial startup during an API outage', () => {
       await yes();
       await yes();
       expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-      expect(manager.needsRestartForSync()).toBe(true);
+      expect(manager.needsRestartForSync()).toBe(false);
     });
 
     it('forgets the question when the panel closes', async () => {
       await start();
       manager.cleanupStartupListeners();
-      expect(appStartupManager.isWaitingForSeat()).toBe(false);
-      manager.watchSessionChanges();
+      const opened = vi.fn();
+      window.addEventListener('billing:open-auth', opened);
+      appStartupManager.askAgain();
+      window.removeEventListener('billing:open-auth', opened);
+      expect(opened).not.toHaveBeenCalled();
       await yes();
       expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
     });
@@ -316,30 +323,24 @@ describe('commercial startup during an API outage', () => {
       expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     });
 
-    it('waits during an outage, and no longer after a full workspace', async () => {
+    it('waits during an outage, and also after a full workspace', async () => {
       await appStartupManager.initialize(seat);
       expect(waits()).toBe(true);
-      fetchMock.mockResolvedValueOnce(full()).mockResolvedValueOnce(http(200, { guest: true }));
+      fetchMock.mockResolvedValueOnce(full());
       await tick();
-      expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp', 'identify']);
-      expect(waits()).toBe(false);
+      expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+      expect(waits()).toBe(true);
       expect(authService.isNumberConfirmed()).toBe(false);
     });
 
-    it('goes on at the start of a full workspace', async () => {
-      fetchMock.mockResolvedValueOnce(full()).mockResolvedValueOnce(http(200, { guest: true }));
-      await appStartupManager.initialize(seat);
-      expect(waits()).toBe(false);
-    });
-
-    it('waits for the answer to a sign-in, and goes on when the workspace is full', async () => {
+    it('waits for the answer to a sign-in, and also when the workspace is full', async () => {
       await signIn();
       fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED' }, { status: 409 }));
       await expect(authService.bindWhatsApp(seat as any)).rejects.toMatchObject({ code: 'SEAT_CONFIRMATION_REQUIRED' });
       expect(waits()).toBe(true);
       fetchMock.mockResolvedValueOnce(full());
       await expect(authService.bindWhatsApp(seat as any)).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
-      expect(waits()).toBe(false);
+      expect(waits()).toBe(true);
       expect(authService.isNumberConfirmed()).toBe(false);
       expect(authService.isAuthenticated()).toBe(true);
     });
@@ -367,6 +368,7 @@ describe('commercial startup during an API outage', () => {
       expect(waits()).toBe(true);
       fetchMock.mockResolvedValueOnce(bound());
       await tick();
+      await tick();
       expect(authService.isNumberConfirmed()).toBe(true);
       expect(waits()).toBe(false);
       await tick();
@@ -393,11 +395,9 @@ describe('commercial startup during an API outage', () => {
 
       it.each([
         ['a full workspace', full, true, ['upgrade']],
-        ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), false, ['authSeatDisabled']],
-        ['a refusal without a reason', () => http(403), false, ['authSignInAgain']],
+        ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), true, []],
+        ['an inactive workspace', () => http(403), true, []],
         ['an ended sign-in', () => http(401), false, ['authSignInAgain']],
-        ['an email that is not verified', () => http(403, {}, 'EMAIL_VERIFICATION_REQUIRED'), true, []],
-        ['an error of the server that looks like a refusal', () => http(400), true, ['error 400']],
         ['the question', ask, true, ['question']],
       ])('ends with %s', async (_, answer, signedIn, expected) => {
         await signIn();
@@ -406,8 +406,8 @@ describe('commercial startup during an API outage', () => {
         appStartupManager.keepConnecting();
         await tick();
         await tick();
-        // The answer about the email also asks for the plan again.
-        expect(calls().filter(path => path !== 'subscription')).toEqual(['bind-whatsapp']);
+        // Without an account the panel goes on as a visitor.
+        expect(calls()).toEqual(['bind-whatsapp', ...(signedIn ? [] : ['identify'])]);
         expect(authService.isAuthenticated()).toBe(signedIn);
         expect(events).toEqual(expected);
       });
@@ -418,7 +418,7 @@ describe('commercial startup during an API outage', () => {
         fetchMock.mockImplementation(async () => http(503));
         appStartupManager.keepConnecting();
         await tick();
-        await tick();
+        await secondTry();
         expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
         expect(whatsappService.getCurrentUser).toHaveBeenLastCalledWith(true);
         expect(events).toEqual([]);
@@ -433,7 +433,7 @@ describe('commercial startup during an API outage', () => {
         await tick();
         expect(calls()).toHaveLength(3);
         fetchMock.mockResolvedValueOnce(bound());
-        await tick();
+        await secondTry();
         expect(authService.isNumberConfirmed()).toBe(true);
         expect(manager.getState().authStatus).toBe('online');
         expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
@@ -482,15 +482,16 @@ describe('commercial startup during an API outage', () => {
         expect(authService.getSessionGeneration()).toBe(generation);
         end();
         fetchMock.mockResolvedValueOnce(bound());
-        await tick();
+        await secondTry();
         expect(authService.isNumberConfirmed()).toBe(true);
       });
 
       it.each([
-        ['the question', ask, 'question', true],
-        ['a refusal', () => http(403, {}, 'SEAT_DISABLED'), 'authSeatDisabled', false],
-        ['a full workspace', full, 'upgrade', true],
-      ])('takes %s only after what was started during the try has ended', async (_, answer, event, signedIn) => {
+        ['the question', ask, ['question'], true],
+        ['a refusal', () => http(403, {}, 'SEAT_DISABLED'), [], true],
+        ['a full workspace', full, ['upgrade'], true],
+        ['the end', () => http(401), ['authSignInAgain'], false],
+      ])('takes %s only after what was started during the try has ended', async (_, answer, expected, signedIn) => {
         await signIn();
         const send = hold();
         events = [];
@@ -507,10 +508,11 @@ describe('commercial startup during an API outage', () => {
         expect(calls()).toEqual(['bind-whatsapp']);
         expect(events).toEqual([]);
         end();
+        expect(getCover()).toBeNull();
         fetchMock.mockImplementationOnce(async () => answer());
-        await tick();
-        expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
-        expect(events).toEqual([event]);
+        await secondTry();
+        expect(calls().filter(path => path !== 'identify')).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+        expect(events).toEqual(expected);
         expect(authService.isAuthenticated()).toBe(signedIn);
       });
 
@@ -560,11 +562,10 @@ describe('commercial startup during an API outage', () => {
   });
 
   it('respects the seat limit without retrying or deleting the stored login', async () => {
-    fetchMock.mockResolvedValueOnce(http(402, {}, 'SEAT_LIMIT_REACHED'))
-      .mockResolvedValueOnce(http(200, { guest: true }));
+    fetchMock.mockResolvedValueOnce(http(402, {}, 'SEAT_LIMIT_REACHED'));
     await appStartupManager.initialize(seat);
     await tick();
-    expect(calls()).toEqual(['bind-whatsapp', 'identify']);
+    expect(calls()).toEqual(['bind-whatsapp']);
     expect(token()).toBe('access-fixture');
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
@@ -588,7 +589,7 @@ describe('commercial startup during an API outage', () => {
     }));
     window.dispatchEvent(new Event('online'));
     window.dispatchEvent(new Event('auth:network-recovered'));
-    await tick();
+    await vi.advanceTimersByTimeAsync(0);
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     expect(token()).toBe('access-fixture');
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();

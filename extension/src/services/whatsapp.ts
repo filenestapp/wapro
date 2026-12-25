@@ -16,7 +16,9 @@ import { knowledgeService } from './knowledgeService';
 import { timeBasedReplyService } from './timeBasedReplyService';
 import { todoService } from './todoService';
 import { contactService } from './contactService';
-import { apiClient, APIError } from './apiClient';
+import { getCover } from './access';
+import { apiClient, APIError, NUMBER_NOT_CONFIRMED } from './apiClient';
+import { t } from '../utils/translation';
 import { websocketService } from './websocketService';
 import { MediaFile, assertMayUpload, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
@@ -48,6 +50,17 @@ interface PendingRequest {
   reject: (reason?: any) => void;
   timeoutId?: ReturnType<typeof setTimeout>;
 }
+
+apiClient.setNumberText(() => t('numberNotConnected'));
+
+// A covered panel only handles these. Everything else reads or writes its content, also a message added later.
+const COVERED_MESSAGES = new Set(['WA_INJECT_READY', 'WA_STATUS_CHANGED', 'WA_RESPONSE', 'GET_LANGUAGE_SETTING_REQUEST']);
+// Requests whose sender waits for this answer. Others name it themselves.
+const ANSWERS: Record<string, string> = {
+  PLUGINS_REQUEST: 'PLUGINS_RESPONSE',
+  KNOWLEDGE_ENTRIES_REQUEST: 'KNOWLEDGE_ENTRIES_RESPONSE',
+  SYNC_TO_PLUGIN: 'SYNC_TO_PLUGIN_RESPONSE',
+};
 
 /** What the WhatsApp page needs to show a plugin. */
 const pluginBadge = ({ id, name, icon, position }: any, content: any) => ({ id, name, icon, position, content });
@@ -164,6 +177,14 @@ class WhatsAppService {
     });
   }
 
+  // So that the page does not wait for its timeout.
+  private refuseMessage({ type, response, requestId }: PostMessage): void {
+    const answer = response || ANSWERS[type];
+    if (!answer || requestId === undefined) return;
+    const text = t('numberNotConnected');
+    this.sendToContent(answer, { success: false, code: NUMBER_NOT_CONFIRMED, error: text, message: text }, requestId);
+  }
+
   // Handle messages from content script
   async handleMessage(event: MessageEvent): Promise<void> {
     // Safety check for event object
@@ -181,6 +202,11 @@ class WhatsAppService {
     const message = event.data as PostMessage;
 
     debugLogger.log('WhatsApp service received message:', message.type, message.requestId);
+
+    if (getCover() && !COVERED_MESSAGES.has(message.type)) {
+      this.refuseMessage(message);
+      return;
+    }
 
     switch (message.type) {
       case 'WA_INJECT_READY':

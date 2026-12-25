@@ -13,6 +13,8 @@ export const UNANSWERED_LIMIT = 3;
 
 /** The reason of a pause without an internet connection. No message was used up for it. */
 export const DEVICE_OFFLINE = 'DEVICE_OFFLINE';
+/** Its time passed long ago while nothing could be sent, so the person decides. */
+export const SCHEDULE_MISSED = 'SCHEDULE_MISSED';
 export const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 export const isUnconfirmed = (entry?: Pick<CampaignContactRecord, 'status' | 'error'> | null) =>

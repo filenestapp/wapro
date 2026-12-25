@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appStartupManager } from '../../src/services/appStartupManager';
 import { StaleSignInError, authService } from '../../src/services/authService';
 import { apiClient } from '../../src/services/apiClient';
+import { getConnection, getCover } from '../../src/services/access';
 import { beginDispatch } from '../../src/services/bulkDispatchSession';
 import { cacheSubscriptionSnapshot, getCachedSubscriptionSnapshot } from '../../src/services/billingService';
 import * as settings from '../../src/services/syncTimeManager';
@@ -50,7 +51,6 @@ const stored = (number = ONE.id): StoredSession | null => readSession(number);
 
 beforeEach(() => {
   vi.useFakeTimers();
-  manager.sessionChangedSinceStartup = false;
   vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
   vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
   vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(ONE);
@@ -226,7 +226,6 @@ describe('a new sign-in that the server refuses at the start', () => {
     ['full', 402, 'SEAT_LIMIT_REACHED'],
     ['disabled', 403, 'SEAT_DISABLED'],
     ['mismatch', 409, 'WHATSAPP_MISMATCH'],
-    ['ended', 401, 401],
   ] as const;
   let notices: string[];
   const onOpen = (event: Event) => notices.push((event as CustomEvent).detail.noticeKey);
@@ -237,38 +236,46 @@ describe('a new sign-in that the server refuses at the start', () => {
   });
   afterEach(() => window.removeEventListener('billing:open-auth', onOpen));
 
-  it.each(REFUSALS)('returns to the former one (%s)', async (_, status, code) => {
+  it('returns to the former one when it is over', async () => {
     put(sessionKey(ONE.id), account(1));
-    answers['bind-whatsapp'] = [() => refuse(status, code), () => ok(account(1))];
+    answers['bind-whatsapp'] = [() => refuse(401), () => ok(account(1))];
     await appStartupManager.initialize(ONE);
     expect(bindings()).toEqual(['token-5', 'token-1']);
     expect(authService.getUserId()).toBe(1);
     expect(authService.isAuthenticated()).toBe(true);
     expect(readSignIn(ONE.id)).toBeNull();
-    expect(notices).toEqual({
-      full: ['authNoFreeSeat'], disabled: ['authSeatDisabled'], mismatch: ['authWhatsAppMismatch'], ended: ['authSignInAgain'],
-    }[_]);
+    expect(notices).toEqual(['authSignInAgain']);
     reload();
     await appStartupManager.initialize(ONE);
     expect(bindings().at(-1)).toBe('token-1');
   });
 
-  it.each(REFUSALS.filter(([name]) => name !== 'full'))('is signed out without a former one (%s)', async (_, status, code) => {
-    answers['bind-whatsapp'] = [() => refuse(status, code)];
+  it('is signed out without a former one when it is over', async () => {
+    answers['bind-whatsapp'] = [() => refuse(401)];
     await appStartupManager.initialize(ONE);
     expect(authService.isAuthenticated()).toBe(false);
     expect(readSignIn(ONE.id)).toBeNull();
   });
 
-  it('keeps the saved sign-in when only the seats are full', async () => {
-    answers['bind-whatsapp'] = [() => refuse(402, 'SEAT_LIMIT_REACHED')];
-    await appStartupManager.initialize(ONE);
-    expect(readSignIn(ONE.id)?.user.id).toBe(5);
+  it.each(REFUSALS)('is kept, also next to a former one, and a reload asks the server again (%s)', async (_, status, code) => {
+    put(sessionKey(ONE.id), account(1));
+    answers['bind-whatsapp'] = [() => refuse(status, code)];
+    for (const tries of [1, 2]) {
+      await appStartupManager.initialize(ONE);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(bindings()).toEqual(Array(tries).fill('token-5'));
+      expect(authService.getUserId()).toBe(5);
+      expect(getCover()).toBe(code);
+      expect(readSignIn(ONE.id)?.user.id).toBe(5);
+      expect(stored()?.user.id).toBe(1);
+      reload();
+    }
+    expect(notices).toEqual([]);
   });
 
-  it.each(REFUSALS)('goes online with the former one when the refusal comes with a later try (%s)', async (_, status, code) => {
+  it('goes online with the former one when it ends with a later try', async () => {
     put(sessionKey(ONE.id), account(1));
-    answers['bind-whatsapp'] = [() => refuse(503), () => refuse(status, code), () => ok(account(1))];
+    answers['bind-whatsapp'] = [() => refuse(503), () => refuse(401), () => ok(account(1))];
     await appStartupManager.initialize(ONE);
     expect(manager.getState().authStatus).toBe('offline');
     await vi.advanceTimersByTimeAsync(30_000);
@@ -277,15 +284,6 @@ describe('a new sign-in that the server refuses at the start', () => {
     expect(manager.getState().authStatus).toBe('online');
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
     expect(manager.needsRestartForSync()).toBe(false);
-  });
-
-  it('does not say that the former one stays active when its workspace is full too', async () => {
-    put(sessionKey(ONE.id), account(1));
-    answers['bind-whatsapp'] = [() => refuse(402, 'SEAT_LIMIT_REACHED')];
-    await appStartupManager.initialize(ONE);
-    expect(bindings()).toEqual(['token-5', 'token-1']);
-    expect(notices.at(-1)).toBe('authSeatsFull');
-    expect(authService.isWaitingForNumber()).toBe(false);
   });
 
   it('names the account that has to sign in again', async () => {
@@ -322,9 +320,9 @@ describe('a new sign-in that the server refuses at the start', () => {
 });
 
 describe('a refused sign-in', () => {
-  const refusedLate = async (change: () => void) => {
+  const refusedLate = async (change: () => void, next = 1) => {
     const slow = deferred<Response>();
-    answers['bind-whatsapp'] = [() => slow.promise, () => ok(account(1))];
+    answers['bind-whatsapp'] = [() => slow.promise, () => ok(account(next))];
     const start = appStartupManager.initialize(ONE);
     await vi.advanceTimersByTimeAsync(0);
     change();
@@ -339,10 +337,10 @@ describe('a refused sign-in', () => {
     expect(readSignIn(ONE.id)?.id).toBe('newer');
   });
 
-  it('leaves the session that another tab has saved meanwhile', async () => {
+  it('goes on with the session that another tab has saved meanwhile', async () => {
     put(sessionKey(ONE.id), account(1));
-    await refusedLate(() => put(sessionKey(ONE.id), account(9)));
-    expect(authService.isAuthenticated()).toBe(false);
+    await refusedLate(() => put(sessionKey(ONE.id), account(9)), 9);
+    expect(authService.getUserId()).toBe(9);
     expect(stored()?.user.id).toBe(9);
   });
 });
@@ -383,21 +381,19 @@ describe('giving up a new sign-in', () => {
       expect(manager.getState().authStatus).toBe('offline');
       await vi.advanceTimersByTimeAsync(30_000);
       expect(bindings()).toHaveLength(3);
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       expect(manager.getState().authStatus).toBe('online');
       expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-      await vi.advanceTimersByTimeAsync(120_000);
+      await vi.advanceTimersByTimeAsync(600_000);
       expect(bindings()).toHaveLength(4);
     });
 
-    it.each([
-      ['authSignInAgain', 401, 401], ['authSeatDisabled', 403, 'SEAT_DISABLED'], ['authWhatsAppMismatch', 409, 'WHATSAPP_MISMATCH'],
-    ])('signs out and says why (%s)', async (notice, status, code) => {
-      answers['bind-whatsapp'] = [() => refuse(status, code)];
+    it('signs out and says why when it is over', async () => {
+      answers['bind-whatsapp'] = [() => refuse(401)];
       await appStartupManager.giveUpSignIn(ONE);
       expect(authService.isAuthenticated()).toBe(false);
       expect(stored()).toBeNull();
-      expect(notices).toEqual([notice]);
+      expect(notices).toEqual(['authSignInAgain']);
     });
   });
 
@@ -408,7 +404,6 @@ describe('giving up a new sign-in', () => {
     answers.login = [() => ok(account(5))];
     await appStartupManager.initialize(ONE);
     await signIn();
-    expect(manager.needsRestartForSync()).toBe(true);
     const during: any[] = [];
     const stop = vi.spyOn(manager, 'stopSync');
     answers['bind-whatsapp'] = [() => {
@@ -517,7 +512,7 @@ describe('giving up a new sign-in', () => {
     await expect(appStartupManager.giveUpSignIn(ONE)).resolves.toBeUndefined();
   });
 
-  it('keeps a new sign-in whose workspace is full, and scheduled work goes on', async () => {
+  it('keeps a new sign-in whose workspace is full, and nothing runs meanwhile', async () => {
     localStorage.clear();
     put(sessionKey(ONE.id), account(1));
     answers['bind-whatsapp'] = [() => ok(account(1)), () => refuse(402, 'SEAT_LIMIT_REACHED')];
@@ -530,7 +525,8 @@ describe('giving up a new sign-in', () => {
     expect(bindings()).toHaveLength(2);
     expect(authService.getUserId()).toBe(5);
     expect(stored()?.user.id).toBe(1);
-    expect(authService.isWaitingForNumber()).toBe(false);
+    expect(getCover()).toBe('SEAT_LIMIT_REACHED');
+    expect(authService.isWaitingForNumber()).toBe(true);
   });
 
   it('is also noticed by a later try, when another tab ended the new one', async () => {
@@ -562,21 +558,24 @@ describe('giving up a new sign-in', () => {
     await vi.advanceTimersByTimeAsync(0);
     end();
     expect(authService.getUserId()).toBe(5);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(authService.isNumberConfirmed()).toBe(true);
     expect(stored()?.user.id).toBe(5);
   });
 
-  it('happens when a later try is refused', async () => {
+  it('happens when a later try finds that it is over', async () => {
     localStorage.clear();
     put(sessionKey(ONE.id), account(1));
     answers['bind-whatsapp'] = [() => ok(account(1)), () => refuse(401), () => ok(account(1))];
     answers.login = [() => ok(account(5))];
     await appStartupManager.initialize(ONE);
     await signIn();
-    vi.mocked(whatsappService.getCurrentUser).mockResolvedValue(TWO);
+    // While WhatsApp shows another number, nothing is connected.
+    vi.mocked(whatsappService.getCurrentUser).mockResolvedValueOnce(TWO);
     appStartupManager.keepConnecting();
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(bindings()).toEqual(['token-1']);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(bindings()).toEqual(['token-1', 'token-5', 'token-1']);
     expect(authService.getUserId()).toBe(1);
   });
@@ -608,7 +607,7 @@ describe('the seat question at the start', () => {
     await authService.bindWhatsApp(ONE);
     await vi.advanceTimersByTimeAsync(0);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(true);
+    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it('replaces the former account after a yes', async () => {
@@ -701,6 +700,51 @@ describe('two tabs with the same number', () => {
   });
 });
 
+describe('a late answer after another tab connected another account', () => {
+  const lateAnswer = async (answer: () => Response, change = elsewhere) => {
+    put(sessionKey(ONE.id), account(1));
+    answers['bind-whatsapp'] = [() => ok(account(1))];
+    await appStartupManager.initialize(ONE);
+    const slow = deferred<Response>();
+    answers['bind-whatsapp'] = [() => slow.promise, () => ok(account(2, 8))];
+    const renewed = appStartupManager.renewSignIn(ONE);
+    await vi.advanceTimersByTimeAsync(0);
+    change(sessionKey(ONE.id), account(2, 8));
+    slow.resolve(answer());
+    await renewed;
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  it.each([
+    ['yes', () => ok(account(1))],
+    ['yes for another number', () => ok({ ...account(1), user: { id: 1, externalId: TWO.id } })],
+    ['a full workspace', () => refuse(402, 'SEAT_LIMIT_REACHED')],
+    ['a question', () => refuse(409, 'SEAT_CONFIRMATION_REQUIRED', { seatsUsed: 1 })],
+    ['a refused token', () => refuse(401)],
+    ['no answer for now', () => refuse(503)],
+  ])('%s: the panel stays as it is until it is loaded again', async (_, answer) => {
+    const upgrade = vi.fn();
+    window.addEventListener('billing:paywall-required', upgrade);
+    await lateAnswer(answer);
+    await vi.advanceTimersByTimeAsync(300_000);
+    window.removeEventListener('billing:paywall-required', upgrade);
+    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(appStartupManager.isWaitingForSeat()).toBe(false);
+    expect(upgrade).not.toHaveBeenCalled();
+    expect(bindings()).toEqual(['token-1', 'token-1']);
+    expect(authService.getUserId()).toBe(1);
+    expect(stored()?.user.id).toBe(2);
+  });
+
+  it('that comes before the browser has told this tab goes on with the saved account', async () => {
+    await lateAnswer(() => refuse(402, 'SEAT_LIMIT_REACHED'), put);
+    expect(getCover()).toBeNull();
+    expect(getConnection()).toBe('connected');
+    expect(authService.getUserId()).toBe(2);
+    expect(stored()?.user.id).toBe(2);
+  });
+});
+
 describe('an account that waits to be connected while another tab connects another one', () => {
   beforeEach(() => put(sessionKey(ONE.id), account(1)));
 
@@ -709,8 +753,7 @@ describe('an account that waits to be connected while another tab connects anoth
     await appStartupManager.initialize(ONE);
     expect(authService.isWaitingForNumber()).toBe(true);
     elsewhere(sessionKey(ONE.id), account(2, 8));
-    // The first try finds that its account is gone, the next one uses the other.
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(bindings()).toEqual(['token-1', 'token-2']);
     expect(authService.getUserId()).toBe(2);
     expect(authService.isWaitingForNumber()).toBe(false);
@@ -727,9 +770,161 @@ describe('an account that waits to be connected while another tab connects anoth
     late.resolve(ok(account(1)));
     await start;
     expect(stored()?.user.id).toBe(2);
-    await vi.advanceTimersByTimeAsync(30_000);
     expect(bindings()).toEqual(['token-1', 'token-2']);
     expect(manager.getState().authStatus).toBe('online');
+  });
+});
+
+it('asks a server that does not answer after longer pauses, up to five minutes', async () => {
+  put(sessionKey(ONE.id), account(1));
+  answers['bind-whatsapp'] = [() => refuse(503)];
+  await appStartupManager.initialize(ONE);
+  for (const seconds of [30, 60, 120, 240, 300, 300]) {
+    const before = bindings().length;
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect(bindings()).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bindings()).toHaveLength(before + 1);
+  }
+});
+
+it.each([
+  ['the server fails', 503, undefined, 'waiting'],
+  ['a seat has become free that has to be asked about', 409, 'SEAT_CONFIRMATION_REQUIRED', 'asked'],
+])('works on this device again when after a refusal %s', async (_, status, code, connection) => {
+  put(sessionKey(ONE.id), account(1));
+  answers['bind-whatsapp'] = [() => refuse(402, 'SEAT_LIMIT_REACHED'), () => refuse(status, code)];
+  await appStartupManager.initialize(ONE);
+  expect(getCover()).toBe('SEAT_LIMIT_REACHED');
+  // The person tries again, not a timer.
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(bindings()).toHaveLength(1);
+  await appStartupManager.tryToConnect();
+  expect(getCover()).toBeNull();
+  expect(getConnection()).toBe(connection);
+});
+
+it('stays covered until the server has answered for the next sign-in', async () => {
+  put(sessionKey(ONE.id), account(1));
+  answers['bind-whatsapp'] = [() => refuse(403, 'SEAT_DISABLED'), () => ok(account(2))];
+  answers.login = [() => ok(account(2))];
+  await appStartupManager.initialize(ONE);
+  await signIn();
+  expect(getCover()).toBe('SEAT_DISABLED');
+  await authService.bindWhatsApp(ONE);
+  expect(getCover()).toBeNull();
+});
+
+it('tries again after an answer that does not fit', async () => {
+  put(sessionKey(ONE.id), account(1));
+  answers['bind-whatsapp'] = [() => ok(account(1, 8)), () => ok(account(1))];
+  await appStartupManager.initialize(ONE);
+  expect(getConnection()).toBe('waiting');
+  expect(stored()?.tenant?.id).toBe(7);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(getConnection()).toBe('connected');
+});
+
+it('keeps the question that was asked while a try was on its way', async () => {
+  put(sessionKey(ONE.id), account(1));
+  const late = deferred<Response>();
+  answers['bind-whatsapp'] = [() => refuse(503), () => late.promise];
+  await appStartupManager.initialize(ONE);
+  const trying = appStartupManager.tryToConnect();
+  await vi.advanceTimersByTimeAsync(0);
+  appStartupManager.waitForSeat({ externalId: ONE.id, phone: '1' }, true);
+  late.resolve(refuse(503));
+  await trying;
+  expect(getConnection()).toBe('asked');
+  expect(appStartupManager.isWaitingForSeat()).toBe(true);
+});
+
+describe('a try while the panel is covered', () => {
+  beforeEach(async () => {
+    put(sessionKey(ONE.id), account(1));
+    answers['bind-whatsapp'] = [() => refuse(402, 'SEAT_LIMIT_REACHED')];
+    await appStartupManager.initialize(ONE);
+  });
+
+  it.each([['accepted', () => ok(account(1)), 'connected'], ['down', () => refuse(503), 'waiting']] as const)(
+    'asks the server also while a Flow waits for its next step (%s)', async (_, answer, connection) => {
+      const end = beginDispatch();
+      try {
+        answers['bind-whatsapp'] = [answer];
+        await appStartupManager.tryToConnect();
+        expect(bindings()).toHaveLength(2);
+        expect(getCover()).toBeNull();
+        expect(getConnection()).toBe(connection);
+        const status = connection === 'connected' ? 'online' : 'offline';
+        expect(manager.getState()).toMatchObject({ authStatus: status, networkStatus: status });
+      } finally {
+        end();
+      }
+    });
+
+  it('is not made because the network is back', async () => {
+    for (const type of ['online', 'auth:network-recovered', 'network:recovered']) window.dispatchEvent(new Event(type));
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(bindings()).toHaveLength(1);
+  });
+
+  it('opens the upgrade dialog only for a new reason', async () => {
+    const opened = vi.fn();
+    window.addEventListener('billing:paywall-required', opened);
+    try {
+      await appStartupManager.tryToConnect();
+      await appStartupManager.tryToConnect();
+      expect(opened).not.toHaveBeenCalled();
+      answers['bind-whatsapp'] = [() => refuse(403, 'SEAT_DISABLED'), () => refuse(402, 'SEAT_LIMIT_REACHED')];
+      await appStartupManager.tryToConnect();
+      await appStartupManager.tryToConnect();
+      expect(opened).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('billing:paywall-required', opened);
+    }
+  });
+});
+
+describe('an answer of the server that is no refusal', () => {
+  const page = (type: string, body: string, status = 403) => () => new Response(body, { status, headers: { 'content-type': type } });
+  it.each([
+    ['a page of a proxy', page('text/html', '<h1>403</h1>')],
+    ['JSON without a code', page('application/json', '{"message":"Forbidden"}')],
+    ['JSON that is broken', page('application/json', '{')],
+    ['500 with 401 in its body', page('application/json', '{"code":401}', 500)],
+  ])('%s keeps the sign-in and tries again', async (_, answer) => {
+    put(sessionKey(ONE.id), account(1));
+    answers['bind-whatsapp'] = [answer, () => ok(account(1))];
+    await appStartupManager.initialize(ONE);
+    expect(getCover()).toBeNull();
+    expect(getConnection()).toBe('waiting');
+    expect(stored()?.user.id).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getConnection()).toBe('connected');
+  });
+});
+
+describe('a sign-in while the panel is starting', () => {
+  it.each(['as a visitor', 'with a saved account'])('goes online once afterwards (%s)', async (start) => {
+    const slow = deferred<void>();
+    answers.login = [() => ok(account(2))];
+    answers['bind-whatsapp'] = [() => ok(account(start === 'as a visitor' ? 2 : 1)), () => ok(account(2))];
+    if (start === 'as a visitor') vi.spyOn(manager, 'handleOfflineInitialization').mockReturnValue(slow.promise);
+    else {
+      put(sessionKey(ONE.id), account(1));
+      vi.mocked(manager.rebuildSyncQueue).mockReturnValueOnce(slow.promise);
+    }
+    const starting = appStartupManager.initialize(ONE);
+    await vi.advanceTimersByTimeAsync(0);
+    await signIn();
+    await authService.bindWhatsApp(ONE);
+    slow.resolve();
+    await starting;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(manager.getState()).toMatchObject({ isInitialized: true, authStatus: 'online' });
+    // Sync for another account than the one of the start needs a restart.
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledTimes(start === 'as a visitor' ? 1 : 0);
+    expect(appStartupManager.needsRestartForSync()).toBe(start !== 'as a visitor');
   });
 });
 
@@ -866,7 +1061,7 @@ describe('a renewed token', () => {
   it('keeps the known end when the answer names none', () => {
     put(sessionKey(ONE.id), account(1));
     authService.restoreSession(ONE.id);
-    window.dispatchEvent(new CustomEvent('api:token-refreshed', { detail: { token: 'renewed' } }));
+    authService._onTokenRefreshed('renewed');
     expect(stored()).toMatchObject({ token: 'renewed', expiresAt: LATER });
   });
 });

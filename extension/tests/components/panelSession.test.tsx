@@ -3,11 +3,11 @@ import { savedToken, saveSession } from '../helpers/session';
 import React, { StrictMode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import '@testing-library/jest-dom/vitest';
 import App from '../../src/App';
 import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { APIError, apiClient } from '../../src/services/apiClient';
-import { seatRefusalKey } from '../../src/services/auth/seatRefusal';
 import { whatsappService } from '../../src/services/whatsapp';
 import { websocketService } from '../../src/services/websocketService';
 import { settingService } from '../../src/services/settingService';
@@ -41,6 +41,7 @@ const session = {
 };
 const requests: string[] = [];
 let apiReady = false;
+let refusal: { code: string | number; status: number } | undefined;
 let releaseLanguage: () => void;
 const bindCount = () => requests.filter(path => path.endsWith('/auth/bind-whatsapp')).length;
 
@@ -72,12 +73,14 @@ beforeEach(() => {
   vi.spyOn(settingService, 'setSetting').mockResolvedValue({} as any);
   requests.length = 0;
   apiReady = false;
+  refusal = undefined;
   vi.stubGlobal('fetch', async (url: string) => {
     const path = new URL(url).pathname;
     requests.push(path);
     if (path.endsWith('/auth/bind-whatsapp')) {
       await new Promise(resolve => setTimeout(resolve, 100));
       if (!apiReady) throw new TypeError('Failed to fetch');
+      if (refusal) return Response.json({ code: refusal.code }, { status: refusal.status });
       return Response.json({ code: 0, data: { ...session, token: 'bound', permissions: {} } });
     }
     return Response.json({ code: 0, data: {} });
@@ -225,23 +228,62 @@ it('does not ask for an account that has signed out meanwhile', async () => {
   view.unmount();
 });
 
-it.each(['SEAT_DISABLED', 'WHATSAPP_MISMATCH'])('signs out and opens the sign-in form when a later bind answers %s', async code => {
+it.each([
+  ['SEAT_LIMIT_REACHED', 402, '没有空闲座席'], ['SEAT_DISABLED', 403, '座席已停用'], ['WHATSAPP_MISMATCH', 409, '不能用于这个 WhatsApp 号码'], [403, 403, '工作空间未启用'],
+] as const)('shows why instead of its content when a later bind answers %s, until it is accepted', async (code, status, text) => {
   apiReady = true;
-  const view = render(<StrictMode><App /></StrictMode>);
+  render(<StrictMode><App /></StrictMode>);
   await act(async () => { releaseLanguage(); });
   await advance(200);
-  expect(authService.isAuthenticated()).toBe(true);
-  vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('refused', 409, code, null, false));
-  const giveUp = vi.spyOn(appStartupManager, 'giveUpSignIn');
-  const opened = vi.fn();
-  window.addEventListener('billing:open-auth', opened);
+  const page = () => screen.queryByRole('button', { name: 'Change locale' });
+  const ready = () => vi.mocked(whatsappService.sendToContent).mock.calls.filter(([type, data]) => type === 'APP_READY' && data.btnConfig).map(([, data]) => data);
+  expect(page()).toBeInTheDocument();
+  const contacts = vi.mocked(whatsappService.getAllContacts).mock.calls.length;
+  expect(ready().map((data) => data.covered)).toEqual([false]);
+
+  refusal = { code, status };
   let recovered;
-  await act(async () => { recovered = await (apiClient as any).unauthorizedHandler(); });
-  window.removeEventListener('billing:open-auth', opened);
+  await act(async () => {
+    const answer = (apiClient as any).unauthorizedHandler();
+    await vi.advanceTimersByTimeAsync(200);
+    recovered = await answer;
+  });
   expect(recovered).toBe(false);
-  expect(authService.isAuthenticated()).toBe(false);
-  expect(opened).toHaveBeenCalledOnce();
-  expect(opened.mock.calls[0][0].detail).toEqual({ mode: 'login', noticeKey: seatRefusalKey({ code }) });
-  expect(giveUp).toHaveBeenCalledOnce();
-  view.unmount();
+  expect(authService.isAuthenticated()).toBe(true);
+  expect(page()).not.toBeInTheDocument();
+  expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
+  expect(ready().at(-1)).toMatchObject({
+    covered: true, autoReplyEnabled: false, autoReplyMessage: '', knowledgeEntries: [], timeBasedReplies: [],
+    callAutoReplySettings: { missed: { enabled: false }, rejected: { enabled: false } },
+  });
+  expect(Object.values(ready().at(-1).btnConfig)).toEqual(Array(6).fill(false));
+
+  const retry = screen.getByRole('button', { name: '重试' });
+  act(() => retry.click());
+  await advance(200);
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent('账号仍然无法连接。');
+  expect(page()).not.toBeInTheDocument();
+
+  refusal = undefined;
+  act(() => retry.click());
+  await advance(200);
+  expect(page()).toBeInTheDocument();
+  expect(ready().at(-1)).toMatchObject({ covered: false, btnConfig: { showSmartReplyBtn: true } });
+  expect(vi.mocked(whatsappService.getAllContacts).mock.calls.length).toBe(contacts + 1);
+});
+
+it('starts covered, and reads the contacts only when it goes on', async () => {
+  apiReady = true;
+  refusal = { code: 'SEAT_DISABLED', status: 403 };
+  render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  expect(screen.getByRole('heading', { name: '这个账号没有连接到 WhatsApp' })).toHaveFocus();
+  expect(whatsappService.getAllContacts).not.toHaveBeenCalled();
+  expect(vi.mocked(whatsappService.sendToContent).mock.calls.filter(([type, data]) => type === 'APP_READY' && data.covered === false)).toEqual([]);
+  refusal = undefined;
+  act(() => screen.getByRole('button', { name: '重试' }).click());
+  await advance(200);
+  expect(screen.getByRole('button', { name: 'Change locale' })).toBeInTheDocument();
+  expect(whatsappService.getAllContacts).toHaveBeenCalledOnce();
 });

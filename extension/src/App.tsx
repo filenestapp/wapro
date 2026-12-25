@@ -9,13 +9,10 @@ import {
 } from './utils/database';
 import { attachCrashLoggerToDB } from './utils/crashLogger';
 import { contactService } from './services/contactService';
-import { settingService } from './services/settingService';
-import { timeBasedReplyService } from './services/timeBasedReplyService';
 import whatsappService from './services/whatsapp';
 import { authService } from './services/authService';
 import { apiClient } from './services/apiClient';
-import { openSignIn, seatQuestion, seatRefusalKey } from './services/auth/seatRefusal';
-import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvider';
+import { isRemoteDataProvider } from './services/dataProvider';
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
 import RoleAvailabilityNotice from './components/RoleAvailabilityNotice';
@@ -29,7 +26,6 @@ import AutoReply from './pages/AutoReply/index';
 import MessageTemplates from './pages/MessageTemplates/index';
 import LoadingScreen from './components/LoadingScreen';
 import { PostMessage } from './types/whatsapp';
-import { GetTodoBadgeCount } from './utils/functions';
 import Workflows from './pages/Workflows/index';
 import Connections from './pages/Connections/index';
 import AIAnalysis from './pages/AIAnalysis/index';
@@ -42,6 +38,9 @@ import MessageForwarding from './pages/MessageForwarding/index';
 import { createScheduledCampaignManager } from './services/scheduledCampaignManager';
 import { translationUtil } from './utils/translation';
 import { debugLogger } from './utils/debug';
+import { getCover } from './services/access';
+import { sendReady, watchCover } from './services/panelReady';
+import { useCover } from './hooks/useAccess';
 import { websocketService } from './services/websocketService';
 import { ExtensionPermissionProvider } from './contexts/ExtensionPermissionContext';
 import {
@@ -88,6 +87,7 @@ function AppContent(): JSX.Element {
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const latestPermissionsRef = useRef<ExtensionPermissionSet>(permissions);
   const { currentLanguage, t, loading: translationLoading } = useTranslation();
+  const cover = useCover();
 
   // State for todo creation from message
   const [pendingTodoData, setPendingTodoData] = useState<{
@@ -238,25 +238,7 @@ function AppContent(): JSX.Element {
         if (!latestUser) {
           return false;
         }
-        // The answer of the person decides, not another try.
-        if (appStartupManager.isWaitingForSeat()) return false;
-        if (authService.isAuthenticated()) {
-          const generation = authService.getSessionGeneration();
-          try {
-            const boundResult = await authService.bindWhatsApp(latestUser, currentLanguage);
-            return Boolean(boundResult?.token);
-          } catch (error) {
-            const question = seatQuestion(error, latestUser);
-            if (question && generation === authService.getSessionGeneration()) appStartupManager.waitForSeat(question);
-            const noticeKey = seatRefusalKey(error);
-            if (noticeKey && generation === authService.getSessionGeneration()) {
-              // As at the start: this account cannot be used with the open number.
-              void appStartupManager.giveUpSignIn(latestUser, currentLanguage);
-              openSignIn(noticeKey);
-            }
-            return false;
-          }
-        }
+        if (authService.isAuthenticated()) return appStartupManager.renewSignIn(latestUser, currentLanguage);
         const authResult = await authService.identify(latestUser, currentLanguage, true);
         return Boolean(authResult?.token);
       });
@@ -305,54 +287,19 @@ function AppContent(): JSX.Element {
       if (!mountedRef.current) return;
       readyHandledRef.current = true;
 
-      // Persist the token.
       const authState = authService.getState();
       if (authState?.lastIdentifyResult?.permissions) {
         const normalizedPermissions = normalizeExtensionPermissions(authState.lastIdentifyResult.permissions);
         latestPermissionsRef.current = normalizedPermissions;
         setPermissions(normalizedPermissions);
       }
-      if (authState?.lastIdentifyResult?.token) {
-        try {
-          // Register close handler (connection is initialized in authService)
-          websocketService.onClose(() => {
-            debugLogger.log('WebSocket connection closed');
-          });
-
-        } catch (storageErr) {
-          debugLogger.warn('Failed to persist auth token:', storageErr);
-        }
-      }
 
       // Notify the content script that app initialization is complete.
-      const autoReplyEnabled = await settingService.getSetting('autoReplyEnabled', false);
-      const autoReplyMessage = await settingService.getSetting('autoReplyMessage', '');
-      const language = await settingService.getSetting('language', 'en');
-      const { pendingCount, overdueCount } = await GetTodoBadgeCount();
-      const timeBasedReplies = await timeBasedReplyService.getActiveTimeBasedReplies();
-      const knowledgeEntries= await hybridDataProvider.knowledge.list();
-      const btnConfig = await settingService.getSetting('chatButtonsConfig', {
-        showSmartReplyBtn: true,
-        showTranslateBtn: true,
-        showScreenshotBtn: true,
-        showQuickReplyBtn: true,
-        showAIAnalysisBtn: true,
-        showSettingsBtn: true
-      });
-      whatsappService.sendToContent('APP_READY', {
-        language,
-        autoReplyEnabled,
-        autoReplyMessage,
-        knowledgeEntries,
-        pendingCount,
-        overdueCount,
-        timeBasedReplies,
-        btnConfig,
-        permissions: latestPermissionsRef.current,
-      });
+      await sendReady(() => latestPermissionsRef.current);
 
-      // Synchronize WhatsApp contacts.
-      await syncWhatsAppContacts();
+      // Synchronize WhatsApp contacts. A covered panel does it when it goes on.
+      if (getCover()) setIsSyncing(false);
+      else await syncWhatsAppContacts();
 
     } catch (error) {
       if (!mountedRef.current) return;
@@ -453,6 +400,12 @@ function AppContent(): JSX.Element {
     };
   }, []);
 
+  useEffect(() => watchCover(
+    () => latestPermissionsRef.current,
+    () => readyHandledRef.current,
+    syncWhatsAppContacts,
+  ), [syncWhatsAppContacts]);
+
   useEffect(() => {
     const handleDrawerOpened = (message: PostMessage) => {
       const page = message.payload?.page as PageType | undefined;
@@ -552,14 +505,14 @@ function AppContent(): JSX.Element {
     return <LoadingScreen total={totalContacts} processPerSecond={50} />;
   }
 
-  if (roleUnavailable) {
+  if (roleUnavailable && !cover) {
     return <RoleAvailabilityNotice onClose={handleClose} />;
   }
 
   return (
     <div className="w-full h-screen overflow-hidden">
       {/* Syncing overlay */}
-      {isSyncing && (
+      {isSyncing && !cover && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
           <div className="bg-white dark:bg-gray-800 rounded-lg p-8 shadow-xl max-w-md w-full mx-4 relative">
             {/* Close button */}

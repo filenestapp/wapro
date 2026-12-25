@@ -1,6 +1,7 @@
 import { Singleton } from '../../utils/Singleton';
 import { debugLogger } from '../../utils/debug';
 import { ApiProxyService } from '../ApiProxyService';
+import { watchPanel } from '../panelCover';
 import {
   getMatchingForwardRules,
   normalizeMessageForwardRules,
@@ -29,11 +30,13 @@ export class MessageForwardingService extends Singleton<MessageForwardingService
       return;
     }
 
+    const stopped = watchPanel();
     const rules = await this.loadRulesFromIframe();
     const matchingRules = getMatchingForwardRules(message, rules);
     if (matchingRules.length === 0) return;
 
     for (const rule of matchingRules) {
+      if (stopped()) return;
       const dedupeKey = `${rule.targetChatId}:${messageId}`;
       if (this.forwardedKeys.has(dedupeKey)) {
         continue;

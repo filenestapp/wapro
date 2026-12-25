@@ -113,7 +113,6 @@ describe('appStartupManager manual and automatic sync results', () => {
     sessionGeneration = 1;
     vi.clearAllMocks();
     manager.cleanupStartupListeners();
-    manager.sessionChangedSinceStartup = false;
     manager.state = {
       isInitialized: true,
       authStatus: 'online',
@@ -254,7 +253,7 @@ describe('appStartupManager manual and automatic sync results', () => {
 
   it('reports not_run with sessionChanged when session already changed since startup', async () => {
     const spies = stubAllModuleSyncs('succeeded');
-    manager.sessionChangedSinceStartup = true;
+    manager.syncedAccount = 'another account';
 
     const result = await appStartupManager.triggerSyncWithResult();
 
