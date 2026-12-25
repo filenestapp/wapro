@@ -281,7 +281,7 @@ export const authService = {
   },
 
   /** Whether the saved sign-in is still the one of this page. Another tab may have signed out or in meanwhile. */
-  _isStillSaved(): boolean {
+  isStillSaved(): boolean {
     const session = this._state.userAuth;
     if (!this._savedAs || !session) return false;
     const { number, signInId, unsaved } = this._savedAs;
@@ -296,7 +296,7 @@ export const authService = {
   /** Saves new permissions, names or a renewed token of the same account. */
   _saveSession(): void {
     const savedAs = this._savedAs;
-    if (!savedAs || !this._isStillSaved()) return;
+    if (!savedAs || !this.isStillSaved()) return;
     const session = toStored(this._state.userAuth!);
     savedAs.unsaved = savedAs.signInId
       ? !write(signInKey(savedAs.number), { ...session, id: savedAs.signInId })
@@ -647,13 +647,13 @@ export const authService = {
   async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; startupManaged?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     // It is saved for one number, and another tab may have ended it.
-    if (this._savedAs && (this._savedAs.number !== currentUser.id || !this._isStillSaved())) throw new StaleSignInError();
+    if (this._savedAs && (this._savedAs.number !== currentUser.id || !this.isStillSaved())) throw new StaleSignInError();
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
       timeout: 15_000,
-      // Nobody asked for a try in the background. Only a full workspace opens its dialog.
-      ...(options?.background ? { suppressErrorToast: true, keepPaywallEvent: true } : {}),
+      // Nobody asked for a try in the background. The caller shows what has to be shown.
+      ...(options?.background ? { suppressErrorToast: true } : {}),
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,
@@ -676,7 +676,7 @@ export const authService = {
     if (generation !== this._sessionGeneration) {
       throw new StaleSignInError();
     }
-    if (this._savedAs && !this._isStillSaved()) throw new StaleSignInError();
+    if (this._savedAs && !this.isStillSaved()) throw new StaleSignInError();
     if (options?.isCurrent && !options.isCurrent()) throw new StaleSignInError();
     if (options?.resume) {
       if (!options.isCurrent?.() || response.data.user?.externalId !== currentUser.id ||
@@ -906,7 +906,7 @@ export const authService = {
     const session = this._state.userAuth;
     if (!this._savedAs || !session) return;
     if (this._savedAs.signInId) {
-      if (!this._isStillSaved()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
+      if (!this.isStillSaved()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
       return;
     }
     const { number } = this._savedAs;

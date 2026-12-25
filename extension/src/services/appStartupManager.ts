@@ -223,6 +223,10 @@ class AppStartupManager {
             // A newer sign-in replaced this session while it was binding: leave that one alone.
             if (retry === this.pendingSeat) this.pendingSeat = undefined;
             debugLogger.warn('AppStartupManager: Stored session was replaced during restore');
+            // Another tab has saved another account for the number: the next try goes on with that one.
+            if (current() && generation === authService.getSessionGeneration() && !authService.isStillSaved()) {
+              this.updateState({ authStatus: 'offline', networkStatus: 'offline' });
+            }
             return;
           }
           if (isTemporaryBindFailure(bindError)) {
@@ -401,8 +405,12 @@ class AppStartupManager {
   }
 
   private explainRefusal(error: APIError, user: WAContact): void {
-    // The upgrade dialog and the email dialog open by themselves.
-    if (error.code === 'SEAT_LIMIT_REACHED' || error.code === 'EMAIL_VERIFICATION_REQUIRED') return;
+    // The email dialog opens by itself.
+    if (error.code === 'EMAIL_VERIFICATION_REQUIRED') return;
+    if (error.code === 'SEAT_LIMIT_REACHED') {
+      error.dispatchErrorEvent({ includeApiError: false });
+      return;
+    }
     const noticeKey = seatRefusalKey(error);
     if (noticeKey || error.status === 401 || error.status === 403) {
       // As at the start: this account cannot be used with the open number, or its sign-in is over.
@@ -1179,7 +1187,7 @@ class AppStartupManager {
         }
         await this.handleAuthentication(user, pending?.locale, pending);
         // A rejected token may fall back to guest recovery. Never rebind a mismatched seat.
-        if (pending && !this.pendingSeat && this.state.authStatus === 'offline' && authService.isAuthenticated()) {
+        if (pending && !this.pendingSeat && this.state.authStatus === 'offline' && authService.isAuthenticated() && authService.isStillSaved()) {
           stopped = true;
         }
         if (stopped || this.sessionChangedSinceStartup || this.state.authStatus !== 'online') return;

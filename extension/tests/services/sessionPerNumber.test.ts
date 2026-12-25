@@ -701,6 +701,38 @@ describe('two tabs with the same number', () => {
   });
 });
 
+describe('an account that waits to be connected while another tab connects another one', () => {
+  beforeEach(() => put(sessionKey(ONE.id), account(1)));
+
+  it('goes on with the account that is saved now', async () => {
+    answers['bind-whatsapp'] = [() => refuse(503), () => ok(account(2, 8, 'again'))];
+    await appStartupManager.initialize(ONE);
+    expect(authService.isWaitingForNumber()).toBe(true);
+    elsewhere(sessionKey(ONE.id), account(2, 8));
+    // The first try finds that its account is gone, the next one uses the other.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bindings()).toEqual(['token-1', 'token-2']);
+    expect(authService.getUserId()).toBe(2);
+    expect(authService.isWaitingForNumber()).toBe(false);
+    expect(manager.getState().authStatus).toBe('online');
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+  });
+
+  it('also when it changes during the start', async () => {
+    const late = deferred<Response>();
+    answers['bind-whatsapp'] = [() => late.promise, () => ok(account(2, 8, 'again'))];
+    const start = appStartupManager.initialize(ONE);
+    await vi.advanceTimersByTimeAsync(0);
+    elsewhere(sessionKey(ONE.id), account(2, 8));
+    late.resolve(ok(account(1)));
+    await start;
+    expect(stored()?.user.id).toBe(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bindings()).toEqual(['token-1', 'token-2']);
+    expect(manager.getState().authStatus).toBe('online');
+  });
+});
+
 describe('two tabs with the same sign-in that is not connected yet', () => {
   beforeEach(async () => {
     put(signInKey(ONE.id), { ...account(5), id: 'shared' });

@@ -505,8 +505,8 @@ describe('commercial startup during an API outage', () => {
         expect(authService.getState().lastPermissions).toBe(permissions);
         expect(waits()).toBe(true);
         expect(calls()).toEqual(['bind-whatsapp']);
+        expect(events).toEqual([]);
         end();
-        events = [];
         fetchMock.mockImplementationOnce(async () => answer());
         await tick();
         expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
