@@ -31,4 +31,10 @@ export default {
   tabMetrics: "Métricas de mensajes",
   tabChatAnalysis: "Análisis de chats",
   tabPlugins: "Complementos",
+  messageForwarding: 'Reenvío',
+  coreFunctions: 'Principal',
+  messageManagement: 'Mensajes',
+  dataAnalytics: 'Análisis',
+  smartTools: 'Herramientas',
+  systemSettings: 'Ajustes',
 };

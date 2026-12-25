@@ -168,26 +168,31 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
   return graph;
 };
 
-export const validateWorkflowGraph = (graph) => {
+/** With `t`, the errors are written for the person who edits the flow and name a node by its type. */
+export const validateWorkflowGraph = (graph, t) => {
   const normalized = normalizeWorkflowGraph(graph);
   const errors = [];
+  const fail = (text, key, node) => {
+    const known = typeof node === 'string' ? normalized.nodes.find(({ id }) => id === node) : node;
+    errors.push(t ? t(key, { node: known ? getWorkflowNodeLabel(known.type, t) : String(node) }) : text);
+  };
   const nodeIds = new Set();
 
   normalized.nodes.forEach(node => {
     if (nodeIds.has(node.id)) {
-      errors.push(`Duplicate node id: ${node.id}`);
+      fail(`Duplicate node id: ${node.id}`, 'graphDuplicateNode', node);
     }
     nodeIds.add(node.id);
   });
 
   const startNodes = normalized.nodes.filter(node => node.type === WORKFLOW_NODE_TYPES.START);
   const endNodes = normalized.nodes.filter(node => node.type === WORKFLOW_NODE_TYPES.END);
-  if (startNodes.length !== 1) errors.push('Workflow must have exactly one Start node');
-  if (endNodes.length !== 1) errors.push('Workflow must have exactly one End node');
+  if (startNodes.length !== 1) fail('Workflow must have exactly one Start node', 'graphOneStart');
+  if (endNodes.length !== 1) fail('Workflow must have exactly one End node', 'graphOneEnd');
 
   normalized.edges.forEach(edge => {
-    if (!nodeIds.has(edge.source)) errors.push(`Edge source missing: ${edge.source}`);
-    if (!nodeIds.has(edge.target)) errors.push(`Edge target missing: ${edge.target}`);
+    if (!nodeIds.has(edge.source)) fail(`Edge source missing: ${edge.source}`, 'graphEdgeSource', edge.source);
+    if (!nodeIds.has(edge.target)) fail(`Edge target missing: ${edge.target}`, 'graphEdgeTarget', edge.target);
   });
 
   const outgoing = normalized.edges.reduce((acc, edge) => {
@@ -198,7 +203,7 @@ export const validateWorkflowGraph = (graph) => {
 
   Object.entries(outgoing).forEach(([source, targets]) => {
     if (targets.length > 1) {
-      errors.push(`Node ${source} has multiple outgoing edges. Branching is not supported yet.`);
+      fail(`Node ${source} has multiple outgoing edges. Branching is not supported yet.`, 'graphBranch', source);
     }
   });
 
@@ -206,20 +211,20 @@ export const validateWorkflowGraph = (graph) => {
   try {
     path = getLinearWorkflowPath(normalized);
   } catch (err) {
-    errors.push(err.message);
+    fail(err.message, 'graphBroken');
   }
 
   const executableNodes = path.filter(node => (
     node.type !== WORKFLOW_NODE_TYPES.START && node.type !== WORKFLOW_NODE_TYPES.END
   ));
   if (errors.length === 0 && executableNodes.length === 0) {
-    errors.push('Workflow must contain at least one executable node');
+    fail('Workflow must contain at least one executable node', 'graphNoStep');
   }
 
   const pathIds = new Set(path.map(node => node.id));
   normalized.nodes.forEach(node => {
     if (node.type !== WORKFLOW_NODE_TYPES.START && node.type !== WORKFLOW_NODE_TYPES.END && !pathIds.has(node.id)) {
-      errors.push(`Node ${node.id} is not connected to the execution path`);
+      fail(`Node ${node.id} is not connected to the execution path`, 'graphNotConnected', node);
     }
   });
 
@@ -228,34 +233,34 @@ export const validateWorkflowGraph = (graph) => {
     switch (node.type) {
       case WORKFLOW_NODE_TYPES.WEBHOOK:
         if (!String(data.actionId || '').trim()) {
-          errors.push(`Integration node ${node.id} requires an action`);
+          fail(`Integration node ${node.id} requires an action`, 'graphNeedsAction', node);
         }
         break;
       case WORKFLOW_NODE_TYPES.MESSAGE:
         if (!String(data.messageTemplateId || '').trim() && !String(data.customMessage || '').trim()) {
-          errors.push(`Message node ${node.id} requires a template or custom message`);
+          fail(`Message node ${node.id} requires a template or custom message`, 'graphNeedsMessage', node);
         }
         break;
       case WORKFLOW_NODE_TYPES.DELAY: {
         const duration = Number(data.duration);
         if (!Number.isFinite(duration) || duration <= 0) {
-          errors.push(`Delay node ${node.id} requires a positive duration`);
+          fail(`Delay node ${node.id} requires a positive duration`, 'graphNeedsDuration', node);
         }
         break;
       }
       case WORKFLOW_NODE_TYPES.CONFIRM:
         if (!String(data.title || data.message || data.label || '').trim()) {
-          errors.push(`Confirm node ${node.id} requires a title or message`);
+          fail(`Confirm node ${node.id} requires a title or message`, 'graphNeedsTitle', node);
         }
         break;
       case WORKFLOW_NODE_TYPES.WORKFLOW:
         if (!String(data.workflowId || '').trim()) {
-          errors.push(`Workflow node ${node.id} requires a linked workflow`);
+          fail(`Workflow node ${node.id} requires a linked workflow`, 'graphNeedsFlow', node);
         }
         break;
       default:
         if (node.type !== WORKFLOW_NODE_TYPES.START && node.type !== WORKFLOW_NODE_TYPES.END) {
-          errors.push(`Unsupported workflow node type: ${node.type}`);
+          fail(`Unsupported workflow node type: ${node.type}`, 'graphUnsupported', node);
         }
     }
   });

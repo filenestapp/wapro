@@ -201,7 +201,7 @@ const TagManager = ({
 
               {customTags.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Existing Tags:</p>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">{t('existingTags')}</p>
                   <div className="flex flex-wrap gap-2">
                     {customTags.map((tag) => (
                       <div key={tag} className="flex items-center bg-white dark:bg-gray-700 rounded-lg px-3 py-2">
@@ -239,14 +239,14 @@ const TagManager = ({
                               <button
                                 onClick={() => handleSaveEdit(tag, editingValues[tag])}
                                 className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title="Save"
+                                title={t('save')}
                               >
                                 <Check size={16} />
                               </button>
                               <button
                                 onClick={() => handleCancelEdit(tag)}
                                 className="text-xs text-gray-600 hover:text-gray-700"
-                                title="Cancel"
+                                title={t('cancel')}
                               >
                                 <X size={16} />
                               </button>
@@ -256,14 +256,14 @@ const TagManager = ({
                               <button
                                 onClick={() => handleEditTag(tag)}
                                 className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title="Edit"
+                                title={t('edit')}
                               >
                                 <Edit size={16} />
                               </button>
                               <button
                                 onClick={() => handleDeleteTag(tag)}
                                 className="text-xs text-red-600 hover:text-red-700"
-                                title="Delete"
+                                title={t('delete')}
                               >
                                 <Trash2 size={16} />
                               </button>

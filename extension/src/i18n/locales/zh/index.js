@@ -26,6 +26,7 @@ import credentials from './credentials.js';
 import csv from './csv.js';
 import dashboard from './dashboard.js';
 import errors from './errors.js';
+import interfaceTexts from './interface.js';
 import knowledge from './knowledge.js';
 import languageSelector from './languageSelector.js';
 import messageTemplates from './messageTemplates.js';
@@ -79,6 +80,7 @@ export default {
   ...csv,
   ...dashboard,
   ...errors,
+  ...interfaceTexts,
   ...knowledge,
   ...languageSelector,
   ...messageTemplates,

@@ -129,7 +129,7 @@ export const useCsvOperations = (contacts, contactService, loadContacts, showAle
 
       showAlert({
         title: t('csvUploadComplete') || 'CSV Upload Complete',
-        message: `Successfully updated ${updatedCount} contacts${failedCount > 0 ? `, ${failedCount} failed` : ''}`,
+        message: t(failedCount > 0 ? 'csvContactsUpdatedPartly' : 'csvContactsUpdated', { count: updatedCount, failed: failedCount }),
         type: failedCount === 0 ? 'success' : 'warning'
       });
 

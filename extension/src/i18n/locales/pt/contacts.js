@@ -201,4 +201,9 @@ export default {
     syncComplete: 'Concluído',
     syncFailed: 'Falha na sincronização',
     syncing: 'Sincronizando...',
+  default_display: 'exibição padrão',
+  cedFilter: 'Filtro por fim de contrato',
+  ced: 'Fim do contrato',
+  enable: 'Ativar',
+  within: 'Nos próximos',
 };

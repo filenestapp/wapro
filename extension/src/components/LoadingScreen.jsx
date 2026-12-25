@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { t } from '../utils/translation';
 
 const LoadingScreen = ({ 
   total = 100, 
   processPerSecond = 10,
-  message = "Loading WA Pro..."
+  message = t('loadingApp')
 }) => {
   const [processed, setProcessed] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -36,7 +37,7 @@ const LoadingScreen = ({
     <div className="w-full h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
       <div className="text-center max-w-md mx-auto px-4">
         <div className="w-16 h-16 bg-wa-green rounded-full flex items-center justify-center mx-auto mb-6">
-          <span className="text-white text-xl font-bold">WA+</span>
+          <span className="text-white text-sm font-bold">WA Pro</span>
         </div>
         
         {/* Progress Section */}
@@ -46,7 +47,7 @@ const LoadingScreen = ({
             <div className="mb-4">
               <div className="flex justify-between items-center mb-2">
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Processing
+                  {t('processing')}
                 </span>
                 <span className="text-sm font-medium text-wa-green dark:text-green-400">
                   {Math.round(progress)}%
@@ -65,12 +66,12 @@ const LoadingScreen = ({
             
             {/* Processing Counter */}
             <div className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-              <span className="font-medium">{processed.toLocaleString()}</span> / <span className="font-medium">{total.toLocaleString()}</span> items processed
+              <span className="font-medium">{processed.toLocaleString()}</span> / <span className="font-medium">{total.toLocaleString()}</span> {t('itemsProcessed')}
             </div>
             
             {/* Processing Rate */}
             <div className="text-xs text-gray-500 dark:text-gray-500">
-              Processing at {processPerSecond} items/second
+              {t('processingRate', { count: processPerSecond })}
             </div>
           </div>
         ) : (

@@ -116,7 +116,7 @@ export class ModalManager extends Singleton<ModalManager> {
           break;
 
         case 'modal':
-          return this.handleDisplay(resultData?.data || resultData || 'No content', messageId, currentChatId);
+          return this.handleDisplay(resultData?.data || resultData || t('noContentAvailable'), messageId, currentChatId);
 
         case 'display':
           return await this.handleDisplay(resultData, messageId, currentChatId);
@@ -152,7 +152,7 @@ export class ModalManager extends Singleton<ModalManager> {
         ModalUtils.closeModal(modal);
         resolve({
           confirmed: false,
-          message: 'Workflow confirmation cancelled',
+          message: t('workflowCancelled'),
           data: {
             messageId,
             currentChatId,
@@ -200,7 +200,7 @@ export class ModalManager extends Singleton<ModalManager> {
           ModalUtils.closeModal(modal);
           resolve({
             confirmed: true,
-            message: 'Workflow confirmation accepted',
+            message: t('workflowConfirmed'),
             data: {
               messageId,
               currentChatId,
@@ -592,7 +592,7 @@ export class ModalManager extends Singleton<ModalManager> {
     const data = resultData?.data?.data || resultData?.data;
 
     if (!data) {
-      toast.error('No data to display');
+      toast.error(t('noDataToDisplay'));
       return;
     }
 
@@ -971,7 +971,7 @@ export class ModalManager extends Singleton<ModalManager> {
       content.appendChild(tableContainer);
       return tableData;
     } else {
-      toast.error('Failed to parse table data');
+      toast.error(t('tableParseFailed'));
       return null;
     }
   }

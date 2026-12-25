@@ -10,4 +10,5 @@ export default {
     days: 'dias',
     notSet: 'Não Definido',
     clickToSetBirthday: 'Clique para definir aniversário',
+  allBirthdays: 'Todos',
 };

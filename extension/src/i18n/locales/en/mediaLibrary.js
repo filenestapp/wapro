@@ -248,8 +248,8 @@ export default {
   // Time Display
   justNow: 'Just now',
   minutesAgo: '{count} min ago',
-  hoursAgo: '{count} hour{count, plural, =1 {} other {s}} ago',
-  daysAgo: '{count} day{count, plural, =1 {} other {s}} ago',
+  hoursAgo: '{count} h ago',
+  daysAgo: '{count} d ago',
   yesterday: 'Yesterday',
 
   // TagSelector specific translations

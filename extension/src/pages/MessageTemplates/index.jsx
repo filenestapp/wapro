@@ -128,7 +128,7 @@ const MessageTemplatesPage = ({ onPageChange }) => {
   const handleImportFileChange = async (event) => {
     if (!canCreateTemplate && !canUpdateTemplate) {
       event.target.value = '';
-      showToast('No permission', 'error');
+      showToast(t('noPermissionTitle'), 'error');
       return;
     }
     const file = event.target.files?.[0];
@@ -280,8 +280,8 @@ const MessageTemplatesPage = ({ onPageChange }) => {
         mode={transferDialog.mode}
         title={transferDialog.mode === 'export' ? (t('export') || 'Export') : (t('import') || 'Import')}
         description={transferDialog.mode === 'export'
-          ? 'Choose the format to export message templates.'
-          : 'Choose the format of the file you want to import.'}
+          ? t('exportTemplatesHint')
+          : t('importTemplatesHint')}
         onClose={closeTransferDialog}
         onSelect={handleTransferFormatSelect}
       />

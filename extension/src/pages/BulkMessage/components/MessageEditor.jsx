@@ -192,7 +192,7 @@ const MessageEditor = ({
                 onChange={(e) => onMessageContentChange(e.target.value)}
                 className="input-field"
                 rows="6"
-                placeholder={messageMedia.length > 0 ? 'Optional text message (will be sent before media files)...' : t('enterMessageContent')}
+                placeholder={messageMedia.length > 0 ? t('optionalTextWithMedia') : t('enterMessageContent')}
                 required={messageMedia.length === 0}
               />
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">

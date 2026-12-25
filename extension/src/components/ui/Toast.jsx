@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { CheckCircle, AlertCircle, XCircle, Info, X } from 'lucide-react';
+import { t } from '../../utils/translation';
 
 const Toast = ({ 
   isOpen, 
@@ -111,7 +112,7 @@ const Toast = ({
           <button
             onClick={handleClose}
             className="flex-shrink-0 ml-2 p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
-            aria-label="Close notification"
+            aria-label={t('close')}
           >
             <X size={16} className="opacity-60 hover:opacity-80" />
           </button>

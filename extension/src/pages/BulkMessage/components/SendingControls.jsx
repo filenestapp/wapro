@@ -347,7 +347,7 @@ const SendingControls = ({
                   {/* Media Section */}
                   {mediaFile && (
                     <div className="mb-4 pb-4 border-b border-gray-200 dark:border-gray-600">
-                      <h5 className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">Media</h5>
+                      <h5 className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">{t('media')}</h5>
                       <div className="space-y-2">
                         {Array.isArray(mediaFile) ?
                           // Multiple media files
@@ -369,12 +369,12 @@ const SendingControls = ({
                               {/* Media Info */}
                               <div className="flex-1 min-w-0">
                                 <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                                  {file.name || file.fileName || `Media ${index + 1}`}
+                                  {file.name || file.fileName || t('mediaNumber', { number: index + 1 })}
                                 </p>
                                 <p className="text-xs text-gray-500 dark:text-gray-400">
                                   {file.size ? `${(file.size / 1024 / 1024).toFixed(2)} MB` :
                                    file.fileSize ? `${(file.fileSize / 1024 / 1024).toFixed(2)} MB` :
-                                   'Unknown size'}
+                                   t('unknownSize')}
                                 </p>
                                 {hasMediaCaptionText(file.caption) && (
                                   <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 italic">
@@ -453,7 +453,7 @@ const SendingControls = ({
                                 <p className="text-xs text-gray-500 dark:text-gray-400">
                                   {mediaFile.size ? `${(mediaFile.size / 1024 / 1024).toFixed(2)} MB` :
                                    mediaFile.fileSize ? `${(mediaFile.fileSize / 1024 / 1024).toFixed(2)} MB` :
-                                   'Unknown size'}
+                                   t('unknownSize')}
                                 </p>
                                 {hasMediaCaptionText(mediaFile.caption) && (
                                   <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 italic">
@@ -515,7 +515,7 @@ const SendingControls = ({
                   {/* Text Section */}
                   {message && (
                     <div>
-                      <h5 className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">Message</h5>
+                      <h5 className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">{t('message')}</h5>
                       <div className="p-2 bg-white dark:bg-gray-800 rounded-lg">
                         <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words">
                           {message}

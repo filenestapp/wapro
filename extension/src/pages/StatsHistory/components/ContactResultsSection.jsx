@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { isUnconfirmed } from '../../../services/campaignResults';
+import { sendFailureText } from '../../../utils/sendFailureText';
 import { debugLogger } from '../../../utils/debug';
 import { Search, Filter, ArrowUpDown, EyeIcon, CheckCircle, Clock } from 'lucide-react';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
@@ -230,15 +231,15 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
                   {result.totalResults > 1 && (
                     <span className="ml-2 text-gray-500 dark:text-gray-400">
                       ({result.resultIndex + 1}/{result.totalResults})
-                      {result.mediaIndex >= 0 ? ` [Media ${result.mediaIndex}]` : ' [Text]'}
+                      {result.mediaIndex >= 0 ? ` [${t('mediaNumber', { number: result.mediaIndex })}]` : ` [${t('textMessageShort')}]`}
                     </span>
                   )}
                   {result.status === 'success' && (
-                    <EyeIcon title="View Message" size={14} className="inline ml-1 cursor-pointer" onClick={() => handleSendMessage(result.contactId, result.messageId)}/>
+                    <EyeIcon title={t('viewMessage')} size={14} className="inline ml-1 cursor-pointer" onClick={() => handleSendMessage(result.contactId, result.messageId)}/>
                   )}
                   {result.status === 'failed' && (
                     <span className="ml-2 text-red-600 dark:text-red-400">
-                      {isUnconfirmed(result) ? t('sendUnconfirmed') : typeof result.error === 'string' ? result.error : result.error?.message}
+                      {isUnconfirmed(result) ? t('sendUnconfirmed') : sendFailureText(typeof result.error === 'string' ? result.error : result.error?.message, t)}
                     </span>
                   )}
                 </span>

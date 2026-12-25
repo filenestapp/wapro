@@ -32,27 +32,10 @@ describe('i18n Translations - Key Completeness', () => {
     expect(enKeys.length).toBeGreaterThan(0)
   })
 
-  // Full completeness: en and zh should have identical keys
-  it('should have all English keys in zh (full translation)', () => {
-    const zhKeys = Object.keys(zh).sort()
-    const missingKeys = enKeys.filter(key => !zhKeys.includes(key))
+  it.each(languageNames.filter(l => l !== 'en'))('should have all English keys in %s', (lang) => {
+    const missingKeys = enKeys.filter(key => !(key in allTranslations[lang]))
     expect(missingKeys).toEqual([])
   })
-
-  // Partial languages: document the gap (ja, ko, es, pt are known to be incomplete)
-  it.each(['ja', 'ko', 'es', 'pt'])(
-    'should document missing keys count for %s (partial translations)',
-    (lang) => {
-      const langKeys = new Set(Object.keys(allTranslations[lang]))
-      const missingKeys = enKeys.filter(key => !langKeys.has(key))
-      // Log missing keys for awareness
-      if (missingKeys.length > 0) {
-        console.log(`\n${lang} is missing ${missingKeys.length} keys:`, missingKeys.slice(0, 10), missingKeys.length > 10 ? '...' : '')
-      }
-      // We document the gap but do not fail -- partial translations are expected
-      expect(typeof missingKeys.length).toBe('number')
-    }
-  )
 
   it.each(languageNames.filter(l => l !== 'en'))(
     'should not have extra keys in %s beyond English',
@@ -273,21 +256,5 @@ describe('i18n Translations - Translation Export Structure', () => {
   it('should export all 6 languages from the translations object', () => {
     const langs = ['en', 'zh', 'ja', 'ko', 'es', 'pt']
     expect(languageNames.sort()).toEqual(langs.sort())
-  })
-
-  it('should have consistent key count across en and zh (full translations)', () => {
-    expect(Object.keys(en).length).toBe(Object.keys(zh).length)
-  })
-
-  it('should have consistent key count across en and ja', () => {
-    // ja, ko, es, pt may have fewer keys - document the gap
-    const enCount = Object.keys(en).length
-    const jaCount = Object.keys(ja).length
-    // Log for awareness
-    if (enCount !== jaCount) {
-      console.log(`Key count: en=${enCount}, ja=${jaCount}`)
-    }
-    // We just verify they are all valid objects
-    expect(typeof ja).toBe('object')
   })
 })

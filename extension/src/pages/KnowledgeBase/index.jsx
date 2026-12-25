@@ -92,7 +92,7 @@ const KnowledgeBase = () => {
       debugLogger.error('Failed to load data:', error);
       showToast({
         type: 'error',
-        title: 'Error',
+        title: t('error'),
         message: t('failedToLoadData')
       });
     } finally {
@@ -321,8 +321,8 @@ const KnowledgeBase = () => {
     if (!selectedLanguageForTranslation) {
       showToast({
         type: 'warning',
-        title: 'Warning',
-        message: 'Please select a language'
+        title: t('warning'),
+        message: t('pleaseSelectLanguage')
       });
       return;
     }
@@ -340,8 +340,8 @@ const KnowledgeBase = () => {
 
       showToast({
         type: 'info',
-        title: 'Info',
-        message: `Translating to ${getLanguageName(selectedLanguageForTranslation)}...`
+        title: t('info'),
+        message: t('translatingTo', { language: getLanguageName(selectedLanguageForTranslation) })
       });
 
       const translatedData = await knowledgeTranslationService.translateKnowledgeBase(
@@ -359,8 +359,8 @@ const KnowledgeBase = () => {
 
       showToast({
         type: 'success',
-        title: 'Success',
-        message: `Successfully translated to ${getLanguageName(selectedLanguageForTranslation)}`
+        title: t('success'),
+        message: t('translatedToLanguage', { language: getLanguageName(selectedLanguageForTranslation) })
       });
       setShowTranslationDialog(false);
       setSelectedLanguageForTranslation('');
@@ -368,8 +368,8 @@ const KnowledgeBase = () => {
       debugLogger.error('Translation failed:', err);
       showToast({
         type: 'error',
-        title: 'Error',
-        message: `Translation failed: ${err.message}`
+        title: t('error'),
+        message: t('translationFailedReason', { reason: err.message })
       });
     } finally {
       setIsTranslating(false);
@@ -461,8 +461,8 @@ const KnowledgeBase = () => {
 
         showToast({
           type: 'info',
-          title: 'Info',
-          message: t('translating') + ' ' + langName + '...'
+          title: t('info'),
+          message: t('translatingTo', { language: langName })
         });
 
         const translatedData = await knowledgeTranslationService.translateKnowledgeBase(

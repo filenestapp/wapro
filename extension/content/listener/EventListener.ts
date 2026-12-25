@@ -1,7 +1,7 @@
 import { ChatMessage, PostMessage, WAContact } from '../../src/types/whatsapp';
 import { debugLogger } from '../utils/debug';
 import { ActiveChatService } from '../services/ActiveChatService';
-import { contentI18n } from '../services/i18nService';
+import { contentI18n, t } from '../services/i18nService';
 import { toast } from '../utils/toastUtils';
 import { MainUI } from '../services/ui/MainUI';
 import { SmartReplyButtonsUI } from '../services/ui/SmartReplyButtonsUI';
@@ -267,7 +267,7 @@ export class EventListener {
       this.mainUI.sendToIframe({
         type: 'WA_RESPONSE',
         requestId: message.requestId,
-        payload: result || { confirmed: false, message: 'Workflow confirmation cancelled' },
+        payload: result || { confirmed: false, message: t('workflowCancelled') },
       });
     } catch (error) {
       debugLogger.error('Workflow confirmation request failed:', error);

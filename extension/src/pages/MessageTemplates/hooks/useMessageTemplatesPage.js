@@ -90,8 +90,8 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
     title: '',
     message: '',
     type: 'info',
-    confirmText: 'Confirm',
-    cancelText: 'Cancel',
+    confirmText: '',
+    cancelText: '',
     placeholder: '',
     defaultValue: '',
     inputType: 'text',
@@ -624,7 +624,7 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
       }));
 
       setTemplates(transformedTemplates);
-      showToast(t('templatesImported') || `Imported ${importedTemplates.length} message templates`, 'success');
+      showToast(t('templatesImported', { count: importedTemplates.length }), 'success');
     } catch (error) {
       debugLogger.error('Failed to import message templates:', error);
       showToast(error.message || t('importFailed') || 'Import failed', 'error');
@@ -670,14 +670,14 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
       }
 
       if (!validateEventTimes()) {
-        showToast('End time must be after start time', 'error');
+        showToast(t('eventEndTimeInvalid'), 'error');
         return;
       }
     }
 
     if (formData.messageType === 'media') {
       if (!formData.messageMedia || formData.messageMedia.length === 0) {
-        showToast('Please add at least one media file', 'error');
+        showToast(t('addOneMedia'), 'error');
         return;
       }
     }

@@ -6,6 +6,7 @@ import ActionsConfig, {
 import { getIcon } from '../../config/iconConfig';
 import { CheckSquare } from 'lucide-react';
 import { dbUtils } from '../../utils/database';
+import { t } from '../../utils/translation';
 
 const ActionsSelector = ({
   value = [],
@@ -66,7 +67,7 @@ const ActionsSelector = ({
               ...valueAction,
               icon: valueAction.icon || 'Settings',
               label: valueAction.label || valueAction.name,
-              description: valueAction.description || `Custom action: ${valueAction.name}`
+              description: valueAction.description || t('customActionName', { name: valueAction.name })
             });
             actionNames.add(valueAction.name);
           }
@@ -127,7 +128,7 @@ const ActionsSelector = ({
     return (
       <div className={`space-y-4 ${className}`}>
         <div className="text-sm text-gray-500 dark:text-gray-400">
-          Loading actions...
+          {t('loadingActions')}
         </div>
       </div>
     );
@@ -171,10 +172,10 @@ const ActionsSelector = ({
                   {!IconComponent && <span className={isChecked ? "text-green-600 dark:text-green-400" : "text-gray-400 dark:text-gray-500"}>{action.icon}</span>}
                   <div>
                     <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      {action.name || action.label}
+                      {t(`actionName_${action.name}`, {}, action.name || action.label)}
                     </div>
                     <div className="text-xs text-gray-600 dark:text-gray-400">
-                      {action.description}
+                      {t(`actionHint_${action.name}`, {}, action.description || '')}
                     </div>
                   </div>
                 </div>
@@ -186,7 +187,7 @@ const ActionsSelector = ({
 
       {/* Summary */}
       <div className="text-xs text-gray-500 dark:text-gray-400">
-        {checkedActions.length} of {actions.length} functions enabled
+        {t('functionsEnabled', { count: checkedActions.length, total: actions.length })}
       </div>
     </div>
   );

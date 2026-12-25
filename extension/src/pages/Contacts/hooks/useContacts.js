@@ -13,7 +13,7 @@ export const useContacts = (showAlert, t) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncProgress, setSyncProgress] = useState(0);
-  const [syncStatus, setSyncStatus] = useState('Initializing...');
+  const [syncStatus, setSyncStatus] = useState(() => t('initializing'));
 
   const loadContacts = useCallback(async () => {
     try {
@@ -29,7 +29,7 @@ export const useContacts = (showAlert, t) => {
       setTimeout(() => {
         setLoading(false);
         setSyncProgress(0);
-        setSyncStatus('Initializing...');
+        setSyncStatus(t('initializing'));
       }, 500);
     } catch (error) {
       debugLogger.error('Failed to load contacts:', error);
@@ -37,7 +37,7 @@ export const useContacts = (showAlert, t) => {
       setTimeout(() => {
         setLoading(false);
         setSyncProgress(0);
-        setSyncStatus('Initializing...');
+        setSyncStatus(t('initializing'));
       }, 1000);
     }
   }, [t]);

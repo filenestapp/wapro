@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { t } from '../utils/translation';
 
 export const usePrompt = () => {
   const [prompt, setPrompt] = useState({
@@ -6,8 +7,8 @@ export const usePrompt = () => {
     type: 'confirm',
     title: '',
     message: '',
-    confirmText: 'Confirm',
-    cancelText: 'Cancel',
+    confirmText: '',
+    cancelText: '',
     placeholder: '',
     defaultValue: '',
     inputType: 'text',
@@ -26,8 +27,8 @@ export const usePrompt = () => {
         type: options.type || 'confirm',
         title: options.title || '',
         message: options.message || '',
-        confirmText: options.confirmText || 'Confirm',
-        cancelText: options.cancelText || 'Cancel',
+        confirmText: options.confirmText || t('confirm'),
+        cancelText: options.cancelText || t('cancel'),
         placeholder: options.placeholder || '',
         defaultValue: options.defaultValue || '',
         inputType: options.inputType || 'text',
@@ -58,8 +59,8 @@ export const usePrompt = () => {
       title,
       message,
       variant: options.variant || 'default',
-      confirmText: options.confirmText || 'Confirm',
-      cancelText: options.cancelText || 'Cancel'
+      confirmText: options.confirmText || t('confirm'),
+      cancelText: options.cancelText || t('cancel')
     });
   }, [showPrompt]);
 
@@ -69,7 +70,7 @@ export const usePrompt = () => {
       title,
       message,
       variant: options.variant || 'info',
-      confirmText: options.confirmText || 'OK',
+      confirmText: options.confirmText || t('okButton'),
       cancelText: '' // Hide cancel button for alerts
     });
   }, [showPrompt]);
@@ -86,8 +87,8 @@ export const usePrompt = () => {
       maxLength: options.maxLength,
       validation: options.validation,
       variant: options.variant || 'default',
-      confirmText: options.confirmText || 'OK',
-      cancelText: options.cancelText || 'Cancel'
+      confirmText: options.confirmText || t('okButton'),
+      cancelText: options.cancelText || t('cancel')
     });
   }, [showPrompt]);
 
@@ -97,8 +98,8 @@ export const usePrompt = () => {
       title,
       message,
       variant: 'danger',
-      confirmText: options.confirmText || 'Delete',
-      cancelText: options.cancelText || 'Cancel'
+      confirmText: options.confirmText || t('delete'),
+      cancelText: options.cancelText || t('cancel')
     });
   }, [showPrompt]);
 

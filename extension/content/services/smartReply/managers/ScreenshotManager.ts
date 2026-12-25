@@ -103,14 +103,14 @@ export class ScreenshotManager extends Singleton<ScreenshotManager> {
       if (this.waPro && this.waPro.sendFileMessage) {
         const caption = selectedRegion.caption || '';
         await this.waPro.sendFileMessage(this.chatId, file, caption);
-        toast.success('Screenshot region sent successfully!');
+        toast.success(t('screenshotRegionSent'));
       } else {
         // Fallback: Try clipboard first
         await this.fallbackMethods(blob);
       }
     } catch (error) {
       debugLogger.error('Error processing screenshot region:', error);
-      toast.error('Failed to process screenshot region');
+      toast.error(t('screenshotRegionFailed'));
       throw error;
     }
   }
@@ -124,7 +124,7 @@ export class ScreenshotManager extends Singleton<ScreenshotManager> {
     // Try clipboard first
     try {
       await this.screenshotCapture.copyToClipboard(blob);
-      toast.success('Screenshot region copied to clipboard');
+      toast.success(t('screenshotRegionCopied'));
       return;
     } catch (clipboardError) {
       debugLogger.warn('Clipboard not available:', clipboardError);
@@ -135,7 +135,7 @@ export class ScreenshotManager extends Singleton<ScreenshotManager> {
       blob,
       this.screenshotCapture.generateFilename('whatsapp-screenshot')
     );
-    toast.info('Screenshot region downloaded');
+    toast.info(t('screenshotRegionDownloaded'));
   }
 
   /**

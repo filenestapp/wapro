@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { debugLogger } from '../utils/debug';
 import { translations } from '../i18n/translations';
+import { browserLanguage, setCurrentLanguage as shareLanguage } from '../i18n/currentLanguage';
 import { settingService } from '../services/settingService';
 import whatsappService from '../services/whatsapp';
 import { getCurrentDatabase } from '../utils/database';
@@ -11,15 +12,10 @@ export const TranslationProvider = ({ children }) => {
   const [currentLanguage, setCurrentLanguage] = useState('en');
   const [loading, setLoading] = useState(true);
 
-  // Function to get browser language
-  const getBrowserLanguage = () => {
-    const browserLang = navigator.language || navigator.userLanguage || 'en';
-    // Extract the language code (e.g., 'en' from 'en-US')
-    const langCode = browserLang.split('-')[0].toLowerCase();
-
-    // Check if this language is supported in our translations
-    const supportedLanguages = Object.keys(translations);
-    return supportedLanguages.includes(langCode) ? langCode : 'en';
+  // Services and shared components show the same language, also right after a change.
+  const applyLanguage = (languageCode) => {
+    shareLanguage(languageCode);
+    setCurrentLanguage(languageCode);
   };
 
   useEffect(() => {
@@ -33,11 +29,11 @@ export const TranslationProvider = ({ children }) => {
 
         if (savedLanguage) {
           // If saved language exists, use it
-          setCurrentLanguage(savedLanguage);
+          applyLanguage(savedLanguage);
         } else {
           // If no saved language, use browser language as default
-          const browserLang = getBrowserLanguage();
-          setCurrentLanguage(browserLang);
+          const browserLang = browserLanguage();
+          applyLanguage(browserLang);
           // Save the browser language as the initial setting
           await settingService.setSetting('language', browserLang);
         }
@@ -47,7 +43,7 @@ export const TranslationProvider = ({ children }) => {
           debugLogger.error('Failed to load language setting:', error);
         }
         // Fallback to browser language on error
-        setCurrentLanguage(getBrowserLanguage());
+        applyLanguage(browserLanguage());
       } finally {
         setLoading(false);
       }
@@ -59,7 +55,7 @@ export const TranslationProvider = ({ children }) => {
   const changeLanguage = async (languageCode) => {
     try {
       await settingService.setSetting('language', languageCode);
-      setCurrentLanguage(languageCode);
+      applyLanguage(languageCode);
       whatsappService.sendToContent(
         'LANGUAGE_SETTING_RESPONSE',
         {language: languageCode}

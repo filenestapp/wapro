@@ -4,6 +4,89 @@ export const en = {
   loading: 'Loading...',
   error: 'Error',
 
+  // Texts of the chat buttons, dialogs and notices
+  close: 'Close',
+  delete: 'Delete',
+  sync: 'Sync',
+  processing: 'Processing...',
+  disabled: 'Disabled',
+  empty: 'Empty',
+  itemsCount: '[{0} items]',
+  errorWithReason: 'Error: {0}',
+  noPermission: 'No permission',
+  smartReplyFailed: 'Failed to generate smart replies',
+
+  // Translation
+  translateTextTitle: 'Translate text',
+  translateInputMissing: 'WhatsApp input box was not found. Enter text to translate below.',
+  translateInputPlaceholder: 'Enter text to translate...',
+  translateBusy: 'Translation in progress...',
+  translateInputEmpty: 'Input is empty',
+  translateTooLong: 'Text too long (max 10,000 characters)',
+  translatedTo: 'Translated to {0}',
+  translateFailed: 'Translation failed',
+  translateFailedReason: 'Translation failed: {0}',
+  translateUnavailable: 'Translation service unavailable',
+  translateNetworkError: 'Network error - check connection',
+  translateTimeout: 'Translation timeout - try again',
+  translateNoText: 'No text to translate',
+  translationShow: 'Show Translation',
+  translationHide: 'Hide Translation',
+  translationHeader: 'Translation {0}',
+
+  // Message buttons and email
+  failedToLoadActions: 'Failed to load actions',
+  noMoreActions: 'No more actions available',
+  composeEmailFailed: 'Failed to compose email: {0}',
+  newTodoTitle: 'New Todo',
+  attachmentTitle: 'Attachment Instructions',
+  attachmentIntro: 'The email client has been opened with the message content. Due to browser security limitations, attachments cannot be automatically added. Please follow these steps:',
+  attachmentStepOpen: 'Right-click on each media file in the WhatsApp message',
+  attachmentStepSaveAs: 'Select "Save image/video/audio as..."',
+  attachmentStepSave: 'Save the files to your computer',
+  attachmentStepAttach: 'Attach them to your email manually',
+  attachmentFound: 'Attachments found ({0}):',
+  gotIt: 'Got it!',
+
+  // Result tables
+  deleteRow: 'Delete row',
+  deleteRowConfirm: 'Are you sure you want to delete this row?',
+  deleteLastRow: 'Cannot delete the last row',
+  deleteField: 'Delete field',
+  deleteFieldConfirm: 'Are you sure you want to delete this field?',
+  noDataToDisplay: 'No data to display',
+  tableParseFailed: 'Failed to parse table data',
+
+  // Plugin card
+  noContentAvailable: 'No content available',
+  viewMore: 'View More',
+  syncing: 'Syncing…',
+  synced: 'Synced!',
+  syncFailedReason: 'Sync failed. {0}',
+
+  // Quick replies
+  quickReplyTitle: 'Quick Reply - Knowledge Base',
+  quickReplyNone: 'No knowledge base entries found. Please add some entries in the Knowledge Base page.',
+  quickReplyLoadFailed: 'Failed to load knowledge base entries',
+  whatsappUnavailable: 'WhatsApp service not available',
+  quickReplySendFailed: 'Failed to send quick reply',
+  quickReplySetFailed: 'Failed to set quick reply text',
+  quickReplySendNow: 'Send immediately when selecting a reply',
+  quickReplySearch: 'Search knowledge entries...',
+  quickReplyNoMatch: 'No matching entries found.',
+
+  // Screenshots
+  screenshotRegionSent: 'Screenshot region sent successfully!',
+  screenshotRegionFailed: 'Failed to process screenshot region',
+  screenshotRegionCopied: 'Screenshot region copied to clipboard',
+  screenshotRegionDownloaded: 'Screenshot region downloaded',
+  captionOptional: 'Caption (optional):',
+  captionPlaceholder: 'Enter image caption...',
+
+  // Confirming a step of a flow
+  workflowCancelled: 'Workflow cancelled',
+  workflowConfirmed: 'Workflow confirmed',
+
   // Smart Reply and Translation
   smartReply: 'Smart Reply',
   translate: 'Translate',

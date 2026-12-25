@@ -112,7 +112,7 @@ class TimeBasedReplySyncManager {
           current: 40,
           total: 100,
           phase: 'uploading',
-          message: t('uploadingChanges') + ' (' + toUpload.length + ' items)'
+          message: t('uploadingChanges') + ` (${toUpload.length})`
         });
 
         result.uploaded = await this.uploadTimeBasedReplies(toUpload, options, result.errors);
@@ -124,7 +124,7 @@ class TimeBasedReplySyncManager {
           current: 70,
           total: 100,
           phase: 'downloading',
-          message: t('downloadingChanges') + ' (' + toDownload.length + ' items)'
+          message: t('downloadingChanges') + ` (${toDownload.length})`
         });
 
         result.downloaded = await this.downloadTimeBasedReplies(toDownload, deletedHere, options, result.errors);
@@ -136,7 +136,7 @@ class TimeBasedReplySyncManager {
           current: 90,
           total: 100,
           phase: 'resolving-conflicts',
-          message: t('resolvingConflicts') + ' (' + conflicts.length + ' conflicts)'
+          message: t('resolvingConflicts') + ` (${conflicts.length})`
         });
 
         result.conflicts = await this.resolveConflicts(conflicts, options, result.errors);

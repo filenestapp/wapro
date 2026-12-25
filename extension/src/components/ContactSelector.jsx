@@ -485,7 +485,7 @@ const ContactSelector = ({
                   >
                     {getCedFilterOptions().map(option => (
                       <option key={option.value} value={option.value}>
-                        {t('within')} {option.label}
+                        {t('within')} {option.value === 365 ? t('oneYear') : t('daysCount', { count: option.value })}
                       </option>
                     ))}
                   </select>
@@ -546,7 +546,7 @@ const ContactSelector = ({
               {/* Pin Status Indicator */}
               {c.contactInfo?.pin && (
                 <span className="text-red-600 dark:text-red-400 flex-shrink-0">
-                  <Pin size={12} fill="currentColor" title="Pinned Contact" />
+                  <Pin size={12} fill="currentColor" title={t('pinnedContact')} />
                 </span>
               )}
               <span className="truncate">{phone ? `${displayName} (${phone})` : displayName}</span>

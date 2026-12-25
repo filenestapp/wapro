@@ -1,7 +1,7 @@
 import { Singleton } from '../../../utils/Singleton';
 import { IconManager } from './IconManager';
 import { debugLogger } from '../../../utils/debug';
-import { contentI18n } from '../../../services/i18nService';
+import { contentI18n, t } from '../../../services/i18nService';
 
 /**
  * Execution tip state
@@ -171,7 +171,7 @@ export class ExecutionTipManager extends Singleton<ExecutionTipManager> {
     const errorMessage = error instanceof Error ? error.message : error;
     const textSpan = tip.querySelector('span:last-child');
     if (textSpan) {
-      textSpan.textContent = `Error: ${errorMessage}`;
+      textSpan.textContent = t('errorWithReason').replace('{0}', () => errorMessage);
     }
 
     debugLogger.log('[ExecutionTip] Tip updated to error state:', errorMessage);

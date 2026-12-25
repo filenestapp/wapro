@@ -170,7 +170,7 @@ export class RegionSelector {
     `;
 
     const captionLabel = document.createElement('label');
-    captionLabel.textContent = 'Caption (optional):';
+    captionLabel.textContent = t('captionOptional');
     captionLabel.style.cssText = `
       display: block;
       color: white;
@@ -180,7 +180,7 @@ export class RegionSelector {
 
     const captionInput = document.createElement('input');
     captionInput.type = 'text';
-    captionInput.placeholder = 'Enter image caption...';
+    captionInput.placeholder = t('captionPlaceholder');
     captionInput.maxLength = 100;
     captionInput.style.cssText = `
       width: 300px;
@@ -203,7 +203,7 @@ export class RegionSelector {
    */
   private createButtons(): { confirmBtn: HTMLButtonElement; cancelBtn: HTMLButtonElement } {
     const confirmBtn = document.createElement('button');
-    confirmBtn.textContent = '✓ Confirm';
+    confirmBtn.textContent = `✓ ${t('confirm')}`;
     confirmBtn.style.cssText = `
       padding: 10px 20px;
       background: #5B3BEA;
@@ -217,7 +217,7 @@ export class RegionSelector {
     `;
 
     const cancelBtn = document.createElement('button');
-    cancelBtn.textContent = '✕ Cancel';
+    cancelBtn.textContent = `✕ ${t('cancel')}`;
     cancelBtn.style.cssText = `
       padding: 10px 20px;
       background: #dc3545;

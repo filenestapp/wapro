@@ -3,6 +3,7 @@ import { debugLogger } from '../utils/debug';
 import Alert from '../components/ui/Alert';
 import Confirm from '../components/ui/Confirm';
 import Toast from '../components/ui/Toast';
+import { t } from '../utils/translation';
 
 const NotificationContext = createContext();
 
@@ -28,8 +29,8 @@ export const NotificationProvider = ({ children }) => {
     title: '',
     message: '',
     type: 'warning',
-    confirmText: 'Confirm',
-    cancelText: 'Cancel',
+    confirmText: '',
+    cancelText: '',
     onConfirm: () => {},
     loading: false
   });
@@ -69,8 +70,8 @@ export const NotificationProvider = ({ children }) => {
         title: config.title || '',
         message: config.message || '',
         type: config.type || 'warning',
-        confirmText: config.confirmText || 'Confirm',
-        cancelText: config.cancelText || 'Cancel',
+        confirmText: config.confirmText || t('confirm'),
+        cancelText: config.cancelText || t('cancel'),
         onConfirm: async () => {
           hideConfirm();
           // Execute custom onConfirm callback if provided

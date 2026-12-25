@@ -3,6 +3,7 @@ import { debugLogger } from '../../../utils/debug';
 import { toast } from '../../../utils/toastUtils';
 import { showLoadingOnButton, clearLoadingFromButton } from '../../../utils/buttonLoading';
 import { postMessageToWindow } from '../../../utils/utils';
+import { t } from '../../i18nService';
 
 /**
  * Knowledge base entry interface
@@ -108,7 +109,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
       });
 
       if (knowledgeEntries.length === 0) {
-        toast.warning('No knowledge base entries found. Please add some entries in the Knowledge Base page.');
+        toast.warning(t('quickReplyNone'));
         return;
       }
 
@@ -178,7 +179,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
     } catch (error) {
       clearLoadingFromButton(button);
       debugLogger.error('Error showing quick reply popup:', error);
-      toast.error('Failed to load knowledge base entries');
+      toast.error(t('quickReplyLoadFailed'));
     } finally {
       clearLoadingFromButton(button);
     }
@@ -203,7 +204,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
     try {
       if (!this.waPro) {
         debugLogger.error('WAPro service not available');
-        toast.error('WhatsApp service not available');
+        toast.error(t('whatsappUnavailable'));
         return;
       }
 
@@ -211,7 +212,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
 
     } catch (error) {
       debugLogger.error('Error sending quick reply:', error);
-      toast.error(directReply ? 'Failed to send quick reply' : 'Failed to set quick reply text');
+      toast.error(directReply ? t('quickReplySendFailed') : t('quickReplySetFailed'));
     }
   }
 
@@ -308,7 +309,6 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
     `;
 
     const title = document.createElement('h3');
-    title.textContent = 'Quick Reply - Knowledge Base';
     title.style.cssText = `
       margin: 0;
       font-size: 18px;
@@ -324,8 +324,8 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
         <path d="M9 9h6"/>
         <path d="M9 13h3"/>
       </svg>
-      Quick Reply - Knowledge Base
     `;
+    title.append(t('quickReplyTitle'));
 
     const closeBtn = document.createElement('button');
     closeBtn.innerHTML = '✕';
@@ -397,7 +397,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
     `;
 
     const text = document.createElement('span');
-    text.textContent = 'Send immediately when selecting a reply';
+    text.textContent = t('quickReplySendNow');
 
     container.appendChild(checkbox);
     container.appendChild(text);
@@ -412,7 +412,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
   private createSearchInput(): HTMLElement {
     const searchInput = document.createElement('input');
     searchInput.type = 'text';
-    searchInput.placeholder = 'Search knowledge entries...';
+    searchInput.placeholder = t('quickReplySearch');
     searchInput.style.cssText = `
       width: 100%;
       padding: 10px 0px 10px 3px;
@@ -467,7 +467,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
         color: #666;
         font-style: italic;
       `;
-      noResults.textContent = 'No matching entries found.';
+      noResults.textContent = t('quickReplyNoMatch');
       container.appendChild(noResults);
       return;
     }

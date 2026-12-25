@@ -347,7 +347,7 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave, o
               </div>
               {media.usedCount && (
                 <div>
-                  <span className="font-medium">{t('used')}:</span> {media.usedCount} times
+                  <span className="font-medium">{t('used')}:</span> {t('usedTimes', { count: media.usedCount })}
                 </div>
               )}
               {media.chatId && (

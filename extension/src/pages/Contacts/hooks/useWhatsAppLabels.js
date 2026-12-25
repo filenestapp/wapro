@@ -40,8 +40,8 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       if (result) {
         await loadWhatsappLabels();
         showAlert({
-          title: 'Success',
-          message: `Label "${labelName}" created successfully`,
+          title: t('success'),
+          message: t('labelCreated', { name: labelName }),
           type: 'success'
         });
       } else {
@@ -51,7 +51,7 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       debugLogger.error('Failed to add WhatsApp label:', error);
       showAlert({
         title: t('error'),
-        message: 'Failed to create WhatsApp label. Make sure WhatsApp is connected and try again.',
+        message: t('labelCreateFailed'),
         type: 'error'
       });
     }
@@ -69,8 +69,8 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
         await loadWhatsappLabels();
         setEditingLabel(null);
         showAlert({
-          title: 'Success',
-          message: 'Label updated successfully',
+          title: t('success'),
+          message: t('labelUpdated'),
           type: 'success'
         });
       } else {
@@ -80,7 +80,7 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       debugLogger.error('Failed to edit WhatsApp label:', error);
       showAlert({
         title: t('error'),
-        message: 'Failed to edit WhatsApp label. Make sure WhatsApp is connected and try again.',
+        message: t('labelEditFailed'),
         type: 'error'
       });
     }
@@ -90,7 +90,7 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
     try {
       const confirmed = await showConfirm({
         title: t('confirmDelete'),
-        message: 'Are you sure you want to delete this WhatsApp label? This action cannot be undone.',
+        message: t('confirmDeleteWhatsAppLabel'),
         type: 'danger',
         confirmText: t('delete'),
         cancelText: t('cancel')
@@ -108,8 +108,8 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
         }
 
         showAlert({
-          title: 'Success',
-          message: 'WhatsApp label deleted successfully',
+          title: t('success'),
+          message: t('labelDeleted'),
           type: 'success'
         });
       } else {
@@ -119,7 +119,7 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       debugLogger.error('Failed to delete WhatsApp label:', error);
       showAlert({
         title: t('error'),
-        message: 'Failed to delete WhatsApp label. Make sure WhatsApp is connected and try again.',
+        message: t('labelDeleteFailed'),
         type: 'error'
       });
     }
@@ -137,8 +137,8 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       if (result) {
         await loadContacts();
         showAlert({
-          title: 'Success',
-          message: 'Contact labels updated successfully',
+          title: t('success'),
+          message: t('contactLabelsUpdated'),
           type: 'success'
         });
       } else {
@@ -148,7 +148,7 @@ export const useWhatsAppLabels = (loadContacts, showAlert, showConfirm, t) => {
       debugLogger.error('Failed to assign labels to contact:', error);
       showAlert({
         title: t('error'),
-        message: 'Failed to update contact labels. Make sure WhatsApp is connected and try again.',
+        message: t('contactLabelsFailed'),
         type: 'error'
       });
     }

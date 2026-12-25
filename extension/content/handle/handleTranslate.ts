@@ -4,6 +4,7 @@ import { toast } from '../utils/toastUtils';
 import { showLoadingOnButton, clearLoadingFromButton } from '../utils/buttonLoading';
 import { ModalUtils } from '../utils/modal';
 import { findConversationComposeInput } from '../services/ui/translateButtonPlacement';
+import { t } from '../services/i18nService';
 
 let isTranslating = false;
 
@@ -25,17 +26,17 @@ function showManualTranslateInputModal(): Promise<string | null> {
             resolve(value);
         };
 
-        const header = ModalUtils.createModalHeader('Translate text', () => close(null));
+        const header = ModalUtils.createModalHeader(t('translateTextTitle'), () => close(null));
         const description = document.createElement('p');
-        description.textContent = 'WhatsApp input box was not found. Enter text to translate below.';
+        description.textContent = t('translateInputMissing');
         description.style.cssText = 'margin: 0 0 12px; color: #64748b; font-size: 13px;';
 
-        const textarea = ModalUtils.createTextArea('', 'Enter text to translate...');
+        const textarea = ModalUtils.createTextArea('', t('translateInputPlaceholder'));
         textarea.style.marginBottom = '14px';
 
         const actions = ModalUtils.createButtonContainer();
-        const cancelButton = ModalUtils.createButton('Cancel', () => close(null), { primary: false });
-        const translateButton = ModalUtils.createButton('Translate', () => close(textarea.value.trim()), { primary: true });
+        const cancelButton = ModalUtils.createButton(t('cancel'), () => close(null), { primary: false });
+        const translateButton = ModalUtils.createButton(t('translate'), () => close(textarea.value.trim()), { primary: true });
         actions.appendChild(cancelButton);
         actions.appendChild(translateButton);
 
@@ -54,7 +55,7 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
     try {
         // Prevent multiple simultaneous translations
         if (isTranslating) {
-            toast.warning('Translation in progress...');
+            toast.warning(t('translateBusy'));
             return;
         }
 
@@ -70,13 +71,13 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
         }
 
         if (!textToTranslate) {
-            toast.warning('Input is empty');
+            toast.warning(t('translateInputEmpty'));
             return;
         }
 
         // Validate text length
         if (textToTranslate.length > 10000) {
-            toast.warning('Text too long (max 10,000 characters)');
+            toast.warning(t('translateTooLong'));
             return;
         }
 
@@ -120,7 +121,7 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
                 ? `${result.sourceLanguage} → ${result.targetLanguage}`
                 : result.targetLanguage;
             
-            toast.success(`Translated to ${languageInfo}`);
+            toast.success(t('translatedTo').replace('{0}', languageInfo));
             
             // Log successful translation
             debugLogger.log('HandleTranslate: Translation completed successfully', {
@@ -129,8 +130,9 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
                 languages: languageInfo
             });
         } else if (!result.accessPromptShown) {
-            const errorMessage = result.error || 'Translation failed';
-            toast.error(`Translation failed: ${errorMessage}`);
+            toast.error(result.error
+                ? t('translateFailedReason').replace('{0}', () => result.error as string)
+                : t('translateFailed'));
             debugLogger.error('HandleTranslate: Translation failed', result);
         }
 
@@ -142,14 +144,14 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
         clearLoadingFromButton(translateBtn);
         
         // Provide specific error messages
-        let errorMessage = 'Translation service unavailable';
+        let errorMessage = t('translateUnavailable');
         if (error instanceof Error) {
             if (error.message.includes('network') || error.message.includes('fetch')) {
-                errorMessage = 'Network error - check connection';
+                errorMessage = t('translateNetworkError');
             } else if (error.message.includes('timeout')) {
-                errorMessage = 'Translation timeout - try again';
+                errorMessage = t('translateTimeout');
             } else {
-                errorMessage = `Error: ${error.message}`;
+                errorMessage = t('errorWithReason').replace('{0}', () => error.message);
             }
         }
         

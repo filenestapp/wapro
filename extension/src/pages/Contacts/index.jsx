@@ -358,7 +358,7 @@ const Contacts = ({ onPageChange }) => {
 
   const handleDeleteContact = async (contact) => {
     if (!canDeleteContact) {
-      showAlert({ title: t('error'), message: 'No permission', type: 'error' });
+      showAlert({ title: t('error'), message: t('noPermissionTitle'), type: 'error' });
       return;
     }
     const confirmed = await showConfirm({
@@ -381,7 +381,7 @@ const Contacts = ({ onPageChange }) => {
 
   const handleDeleteSelectedContacts = async () => {
     if (!canDeleteContact) {
-      showAlert({ title: t('error'), message: 'No permission', type: 'error' });
+      showAlert({ title: t('error'), message: t('noPermissionTitle'), type: 'error' });
       return;
     }
     if (selectedContacts.size === 0) return;
@@ -427,7 +427,7 @@ const Contacts = ({ onPageChange }) => {
 
   const handleBatchOperation = async () => {
     if (!canUpdateContact) {
-      showAlert({ title: t('error'), message: 'No permission', type: 'error' });
+      showAlert({ title: t('error'), message: t('noPermissionTitle'), type: 'error' });
       return;
     }
     try {
@@ -466,7 +466,7 @@ const Contacts = ({ onPageChange }) => {
       });
 
       if (!result) {
-        showAlert({ title: 'Error', message: 'Failed to toggle pin status', type: 'error' });
+        showAlert({ title: t('error'), message: t('failedToTogglePin'), type: 'error' });
         return;
       }
 
@@ -488,10 +488,10 @@ const Contacts = ({ onPageChange }) => {
         })
       );
 
-      showAlert({ title: 'Success', message: `Contact ${isPin ? 'pinned' : 'unpinned'} successfully`, type: 'success' });
+      showAlert({ title: t('success'), message: t(isPin ? 'contactPinned' : 'contactUnpinned'), type: 'success' });
     } catch (error) {
       debugLogger.error('Failed to toggle pin:', error);
-      showAlert({ title: 'Error', message: 'Failed to toggle pin status', type: 'error' });
+      showAlert({ title: t('error'), message: t('failedToTogglePin'), type: 'error' });
     }
   };
 

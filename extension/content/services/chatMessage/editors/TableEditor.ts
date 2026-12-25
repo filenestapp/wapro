@@ -1,7 +1,7 @@
 import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
 import { toast } from '../../../utils/toastUtils';
-import { contentI18n } from '../../../services/i18nService';
+import { contentI18n, t } from '../../../services/i18nService';
 
 /**
  * Cell type definitions for different input controls
@@ -402,10 +402,10 @@ export class TableEditor extends Singleton<TableEditor> {
    * Format nested value for display summary
    */
   private formatNestedValue(value: any, _definition: CellDefinition | undefined): string {
-    if (!value) return 'Empty';
+    if (!value) return t('empty');
 
     if (Array.isArray(value)) {
-      return `[${value.length} items]`;
+      return t('itemsCount').replace('{0}', String(value.length));
     }
 
     if (typeof value === 'object') {
@@ -795,7 +795,7 @@ export class TableEditor extends Singleton<TableEditor> {
 
       const deleteBtn = document.createElement('button');
       deleteBtn.innerHTML = '🗑️';
-      deleteBtn.title = 'Delete row';
+      deleteBtn.title = t('deleteRow');
       deleteBtn.className = 'delete-row-btn';
       deleteBtn.style.cssText = `
         background: none;
@@ -811,7 +811,7 @@ export class TableEditor extends Singleton<TableEditor> {
 
       deleteBtn.onclick = () => {
         // Show confirmation dialog
-        const confirmed = confirm('Are you sure you want to delete this row?');
+        const confirmed = confirm(t('deleteRowConfirm'));
         if (!confirmed) return;
 
         const itemsTbody = document.querySelector('tbody[data-table-type="items"]');
@@ -827,7 +827,7 @@ export class TableEditor extends Singleton<TableEditor> {
             });
           });
         } else {
-          toast.warning('Cannot delete the last row');
+          toast.warning(t('deleteLastRow'));
         }
       };
 
@@ -1033,8 +1033,8 @@ export class TableEditor extends Singleton<TableEditor> {
 
       if (!isReadonly && !isRequired) {
         const deleteBtn = document.createElement('button');
-        deleteBtn.textContent = 'Delete';
-        deleteBtn.title = 'Delete field';
+        deleteBtn.textContent = t('delete');
+        deleteBtn.title = t('deleteField');
         deleteBtn.className = 'delete-extra-btn';
         deleteBtn.style.cssText = `
           background: none;
@@ -1050,7 +1050,7 @@ export class TableEditor extends Singleton<TableEditor> {
 
         deleteBtn.onclick = () => {
           // Show confirmation dialog
-          const confirmed = confirm('Are you sure you want to delete this field?');
+          const confirmed = confirm(t('deleteFieldConfirm'));
           if (!confirmed) return;
 
           const extraTbody = document.querySelector('tbody[data-table-type="extra"]');
@@ -1518,7 +1518,7 @@ export class TableEditor extends Singleton<TableEditor> {
 
     const deleteBtn = document.createElement('button');
     deleteBtn.innerHTML = '🗑️';
-    deleteBtn.title = 'Delete row';
+    deleteBtn.title = t('deleteRow');
     deleteBtn.className = 'delete-row-btn';
     deleteBtn.style.cssText = `
       background: none;
@@ -1533,7 +1533,7 @@ export class TableEditor extends Singleton<TableEditor> {
     deleteBtn.onmouseout = () => deleteBtn.style.opacity = '0.6';
 
     deleteBtn.onclick = () => {
-      const confirmed = confirm('Are you sure you want to delete this row?');
+      const confirmed = confirm(t('deleteRowConfirm'));
       if (!confirmed) return;
 
       if (tbody.children.length > 1) {
@@ -1548,7 +1548,7 @@ export class TableEditor extends Singleton<TableEditor> {
           });
         });
       } else {
-        toast.warning('Cannot delete the last row');
+        toast.warning(t('deleteLastRow'));
       }
     };
 

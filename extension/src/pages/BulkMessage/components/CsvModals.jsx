@@ -100,7 +100,7 @@ const CsvModals = ({
               </table>
               {csvData.length > 10 && (
                 <p className="text-sm text-gray-500 dark:text-gray-400 mt-2 text-center">
-                  ... and {csvData.length - 10} more rows
+                  {t('csvMoreRows', { count: csvData.length - 10 })}
                 </p>
               )}
             </div>

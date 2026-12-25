@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../utils/translation';
 
 // Global error event bus — allows non-React code (window.onerror, unhandledrejection)
 // to trigger the ErrorBoundary UI. Registered early in main.tsx via setupGlobalErrorBridge().
@@ -75,7 +76,7 @@ class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
-      const errorMessage = this.state.error?.message || 'Unknown error';
+      const errorMessage = this.state.error?.message || t('unknownError');
       const stackTrace =
         this.state.errorInfo?.componentStack ||
         this.state.error?.stack ||
@@ -121,7 +122,7 @@ class ErrorBoundary extends React.Component {
               color: '#111827',
               marginBottom: '8px',
             }}>
-              Something went wrong
+              {t('apiErrorTitle')}
             </h1>
 
             {/* Description */}
@@ -131,7 +132,7 @@ class ErrorBoundary extends React.Component {
               marginBottom: '24px',
               lineHeight: 1.5,
             }}>
-              The application encountered an unexpected error. Your data is safe.
+              {t('crashBody')}
             </p>
 
             {/* Error detail */}
@@ -145,7 +146,7 @@ class ErrorBoundary extends React.Component {
                 cursor: 'pointer',
                 marginBottom: '8px',
               }}>
-                Error details
+                {t('crashDetails')}
               </summary>
               <pre style={{
                 fontSize: '12px',
@@ -161,7 +162,7 @@ class ErrorBoundary extends React.Component {
                 lineHeight: 1.4,
               }}>
                 {errorMessage}
-                {stackTrace && '\n\nStack trace:\n' + stackTrace}
+                {stackTrace && `\n\n${t('crashStack')}:\n${stackTrace}`}
               </pre>
             </details>
 
@@ -187,7 +188,7 @@ class ErrorBoundary extends React.Component {
                 onMouseOver={(e) => e.target.style.background = '#4A2BC9'}
                 onMouseOut={(e) => e.target.style.background = '#5B3BEA'}
               >
-                Reload Page
+                {t('crashReload')}
               </button>
               <button
                 onClick={this.handleReset}
@@ -205,7 +206,7 @@ class ErrorBoundary extends React.Component {
                 onMouseOver={(e) => e.target.style.background = '#e5e7eb'}
                 onMouseOut={(e) => e.target.style.background = '#f3f4f6'}
               >
-                Try Again
+                {t('tryAgain')}
               </button>
             </div>
 
@@ -224,10 +225,10 @@ class ErrorBoundary extends React.Component {
                 margin: 0,
                 lineHeight: 1.6,
               }}>
-                <strong>Tips:</strong><br />
-                • Try "Reload Page" first — most issues resolve after reload.<br />
-                • If the problem persists, try clearing browser cache.<br />
-                • The error has been logged for investigation.
+                <strong>{t('crashTips')}</strong><br />
+                • {t('crashTipReload')}<br />
+                • {t('crashTipCache')}<br />
+                • {t('crashTipLogged')}
               </p>
             </div>
           </div>

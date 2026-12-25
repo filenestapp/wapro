@@ -153,7 +153,7 @@ class CampaignSyncManager {
           current: 50,
           total: 100,
           phase: 'uploading',
-          message: t('uploadingChanges') + ' (' + toUpload.length + ' campaigns)'
+          message: t('uploadingChanges') + ` (${toUpload.length})`
         });
 
         result.uploaded = await this.uploadCampaigns(toUpload, options, result.errors);
@@ -165,7 +165,7 @@ class CampaignSyncManager {
           current: 70,
           total: 100,
           phase: 'downloading',
-          message: t('downloadingChanges') + ' (' + toDownload.length + ' campaigns)'
+          message: t('downloadingChanges') + ` (${toDownload.length})`
         });
 
         result.downloaded = await this.downloadCampaigns(toDownload, deletedHere, options, result.errors);
@@ -179,7 +179,7 @@ class CampaignSyncManager {
           current: 90,
           total: 100,
           phase: 'resolving-conflicts',
-          message: t('resolvingConflicts') + ' (' + conflicts.length + ' conflicts)'
+          message: t('resolvingConflicts') + ` (${conflicts.length})`
         });
 
         result.conflicts = await this.resolveConflicts(conflicts, options, result.errors);

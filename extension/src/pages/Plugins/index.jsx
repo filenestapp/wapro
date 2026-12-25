@@ -60,7 +60,7 @@ const Plugins = () => {
 
   const openCreateModal = () => {
     if (!canCreatePlugin) {
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     setPluginModalMode('create');
@@ -78,7 +78,7 @@ const Plugins = () => {
 
   const openEditModal = (plugin) => {
     if (!canUpdatePlugin) {
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     setPluginModalMode('edit');
@@ -94,11 +94,11 @@ const Plugins = () => {
 
   const handleSubmit = async () => {
     if (pluginModalMode === 'create' && !canCreatePlugin) {
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     if (pluginModalMode === 'edit' && !canUpdatePlugin) {
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     try {
@@ -130,7 +130,7 @@ const Plugins = () => {
 
   const handleDeletePlugin = (id) => {
     if (!canDeletePlugin) {
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     setConfirmDialog({
@@ -191,7 +191,7 @@ const Plugins = () => {
   const handleImportPlugins = async (event) => {
     if (!canCreatePlugin && !canUpdatePlugin) {
       event.target.value = '';
-      warning(t('warning'), 'No permission');
+      warning(t('warning'), t('noPermissionTitle'));
       return;
     }
     const file = event.target.files[0];
@@ -430,8 +430,8 @@ const Plugins = () => {
         mode={transferDialog.mode}
         title={transferDialog.mode === 'export' ? (t('export') || 'Export') : (t('import') || 'Import')}
         description={transferDialog.mode === 'export'
-          ? 'Choose the format to export plugins.'
-          : 'Choose the format of the plugin file you want to import.'}
+          ? t('exportPluginsHint')
+          : t('importPluginsHint')}
         onClose={closeTransferDialog}
         onSelect={handleTransferFormatSelect}
       />

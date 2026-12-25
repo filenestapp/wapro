@@ -34,7 +34,7 @@ import MessageStats from './pages/MessageStats/index';
 import Plugins from './pages/Plugins/index';
 import MessageForwarding from './pages/MessageForwarding/index';
 import { createScheduledCampaignManager } from './services/scheduledCampaignManager';
-import { translationUtil } from './utils/translation';
+import { t, translationUtil } from './utils/translation';
 import { debugLogger } from './utils/debug';
 import { getCover } from './services/access';
 import StartError from './components/StartError';
@@ -579,7 +579,7 @@ function App(): JSX.Element {
 
         if (!userId) {
           debugLogger.warn('No userId found in URL parameters');
-          setInitError(new Error('No userId found'));
+          setInitError(new Error(t('initNoUser')));
           return;
         }
 

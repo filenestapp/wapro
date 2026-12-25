@@ -898,7 +898,7 @@ const BulkMessage = () => {
           // Schedule the message using the hook
           await scheduleMessage(
             {
-              name: campaignName || `Campaign ${new Date().toLocaleDateString()}`,
+              name: campaignName || t('campaignDefaultName', { date: new Date().toLocaleDateString() }),
               messageId: selectedTemplate,
               contactIds: Array.from(selectedContacts),
               messageContent: savedMessageContent,
@@ -917,7 +917,7 @@ const BulkMessage = () => {
         // Create campaign record
         const created = await CampaignRun.create({
           ...(guestChargedOn ? { guestChargedOn } : {}),
-          name: campaignName || `Campaign ${new Date().toLocaleDateString()}`,
+          name: campaignName || t('campaignDefaultName', { date: new Date().toLocaleDateString() }),
           messageId: selectedTemplate,
           contactIds: Array.from(selectedContacts),
           messageContent: savedMessageContent,
@@ -993,7 +993,7 @@ const BulkMessage = () => {
                 title: t('sendingPaused'),
                 message: PAUSE_TEXTS[result.failureReason]
                   ? t(PAUSE_TEXTS[result.failureReason])
-                  : `Campaign paused. ${status.sentCount} messages sent, ${status.errorCount} failed.`,
+                  : t('campaignPausedSummary', { sent: status.sentCount, failed: status.errorCount }),
                 type: PAUSE_TEXTS[result.failureReason] ? 'warning' : 'info'
               });
               break;
@@ -1026,7 +1026,7 @@ const BulkMessage = () => {
               setIsSending(false);
               showToast({
                 title: t('campaignFailed'),
-                message: `Campaign failed: ${result.failureReason || 'Unknown error'}`,
+                message: t('campaignFailedReason', { reason: result.failureReason || t('unknownError') }),
                 type: 'error'
               });
 
@@ -1075,7 +1075,7 @@ const BulkMessage = () => {
           setIsSending(false);
           showToast({
             title: t('campaignFailed'),
-            message: `Campaign failed: ${error.message}`,
+            message: t('campaignFailedReason', { reason: error.message }),
             type: 'error'
           });
           throw error;
@@ -1104,7 +1104,7 @@ const BulkMessage = () => {
 
       showToast({
         title: t('campaignFailed'),
-        message: `Campaign failed: ${error.message}`,
+        message: t('campaignFailedReason', { reason: error.message }),
         type: 'error'
       });
     }
@@ -1183,7 +1183,7 @@ const BulkMessage = () => {
   // Handler for sending messages (from original validation logic)
   const handleSendClick = async ({ confirmedRecipientRisk = false } = {}) => {
     if (!canSendBulkMessage) {
-      showToast({ type: 'error', message: 'No permission' });
+      showToast({ type: 'error', message: t('noPermissionTitle') });
       return;
     }
     if (!checkMessageContentVaild()) {
@@ -1427,7 +1427,7 @@ const BulkMessage = () => {
       debugLogger.error('Failed to show campaign details:', error);
       showAlert({
         title: t('error'),
-        message: t('failedToLoadCampaign', 'Failed to load campaign details'),
+        message: t('failedToLoadCampaign'),
         type: 'error'
       });
     }
@@ -1645,7 +1645,7 @@ const BulkMessage = () => {
             {/* ID and Action Buttons */}
             <div className="flex items-center justify-between mt-2">
               <div className="font-mono text-xs text-yellow-700 dark:text-yellow-300">
-                ID: {pausedCampaign.id}
+                {t('campaignIdLabel')}: {pausedCampaign.id}
               </div>
               <div className="flex items-center space-x-2">
                 {isSending && (

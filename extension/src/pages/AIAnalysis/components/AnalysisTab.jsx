@@ -31,7 +31,7 @@ const AnalysisTab = ({
 
   const handleRunAnalysisClick = () => {
     if (!canRun) {
-      showToast('error', t('error') || 'Error', 'No permission');
+      showToast('error', t('error') || 'Error', t('noPermissionTitle'));
       return;
     }
     if (selectedContacts.length === 0) {
@@ -167,12 +167,12 @@ const AnalysisTab = ({
             >
               <div className="flex items-center justify-between mb-3">
                 <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                  {t('analysisInProgress') || 'Analysis'} - Typing Preview
+                  {t('analysisLivePreview', { title: t('analysisInProgress') })}
                 </h4>
                 <div className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-wa-green rounded-full animate-pulse"></div>
                   <span className="text-xs text-gray-500 dark:text-gray-400">
-                    {isStreaming ? 'Typing...' : 'Complete'}
+                    {isStreaming ? t('analysisTyping') : t('analysisDone')}
                   </span>
                 </div>
               </div>
@@ -196,8 +196,8 @@ const AnalysisTab = ({
 
               <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
                 <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-                  <span>Generating analysis...</span>
-                  <span>{streamingContent.length} characters</span>
+                  <span>{t('analysisGenerating')}</span>
+                  <span>{t('charactersCount', { count: streamingContent.length })}</span>
                 </div>
               </div>
             </div>

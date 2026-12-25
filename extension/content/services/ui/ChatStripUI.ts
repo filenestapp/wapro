@@ -214,7 +214,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
       return;
     }
     if (!PermissionService.getInstance().has('contactSettings')) {
-      toast.error('No permission');
+      toast.error(t('noPermission'));
       return;
     }
     postMessageToWindow({

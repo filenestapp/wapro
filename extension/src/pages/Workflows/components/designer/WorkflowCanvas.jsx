@@ -144,7 +144,7 @@ const WorkflowCanvas = ({
     const node = createWorkflowNode(nodeType, {
       x: Math.max(24, event.clientX - rect.left - NODE_WIDTH / 2),
       y: Math.max(24, event.clientY - rect.top - NODE_HEIGHT / 2),
-    }, getDefaultNodeData(nodeType));
+    }, getDefaultNodeData(nodeType, t));
 
     setGraph(prev => insertNodeBeforeEnd(prev, node));
     setSelectedNodeId(node.id);
@@ -298,7 +298,7 @@ const WorkflowCanvas = ({
                     handleConnectClick(node.id, 'target');
                   }}
                   className={`absolute -left-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 bg-white dark:bg-gray-900 ${connectingFrom ? 'border-wa-green' : 'border-gray-300 dark:border-gray-600'}`}
-                  aria-label="Connect target"
+                  aria-label={t('connectTarget')}
                 />
               )}
 
@@ -310,7 +310,7 @@ const WorkflowCanvas = ({
                     handleConnectClick(node.id, 'source');
                   }}
                   className={`absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 bg-white dark:bg-gray-900 ${connectingFrom === node.id ? 'border-wa-green ring-4 ring-wa-green/20' : 'border-gray-300 dark:border-gray-600'}`}
-                  aria-label="Connect source"
+                  aria-label={t('connectSource')}
                 />
               )}
 
@@ -330,7 +330,7 @@ const WorkflowCanvas = ({
 
               <span
                 className="sr-only"
-                aria-label={`Node center ${center.x}, ${center.y}`}
+                aria-label={t('nodeCenter', { x: center.x, y: center.y })}
               />
             </div>
           );
@@ -353,7 +353,7 @@ const getNodePropertyPopoverStyle = (node) => {
   };
 };
 
-const getDefaultNodeData = (type) => {
+const getDefaultNodeData = (type, t) => {
   switch (type) {
     case WORKFLOW_NODE_TYPES.WEBHOOK:
       return { actionId: '', contextCount: 5 };
@@ -363,10 +363,10 @@ const getDefaultNodeData = (type) => {
       return { duration: 5, unit: 'seconds' };
     case WORKFLOW_NODE_TYPES.CONFIRM:
       return {
-        title: 'Confirm workflow step',
-        message: 'Do you want to continue this workflow?',
-        confirmText: 'Continue',
-        cancelText: 'Cancel',
+        title: t('workflowConfirmTitlePlaceholder'),
+        message: t('workflowConfirmMessage'),
+        confirmText: t('continue'),
+        cancelText: t('cancel'),
         showPreviousResult: true,
       };
     case WORKFLOW_NODE_TYPES.WORKFLOW:

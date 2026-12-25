@@ -155,7 +155,7 @@ const TemplatePreviewModal = ({
                       <div className="w-16 h-16 rounded overflow-hidden bg-gray-100 dark:bg-gray-700">
                         <img
                           src={media.data}
-                          alt={media.name || `Media ${index + 1}`}
+                          alt={media.name || t('mediaNumber', { number: index + 1 })}
                           className="w-full h-full object-cover"
                           crossOrigin="anonymous"
                           referrerPolicy="no-referrer"
@@ -180,18 +180,18 @@ const TemplatePreviewModal = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                      {media.name || `Media ${index + 1}`}
+                      {media.name || t('mediaNumber', { number: index + 1 })}
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400">
-                      {media.type || 'unknown type'}
+                      {media.type || t('unknownType')}
                     </div>
                     {media.caption && (
                       <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
-                        <span className="font-semibold">Caption:</span>{' '}
+                        <span className="font-semibold">{t('captionLabel')}</span>{' '}
                         {typeof media.caption === 'string'
                           ? media.caption
                           : media.caption?.type === 'random' && Array.isArray(media.caption.value)
-                            ? `${media.caption.value.filter(v => v.trim()).length} variations`
+                            ? t('variationsCount', { count: media.caption.value.filter(v => v.trim()).length })
                             : (media.caption?.value || '')
                         }
                       </div>
@@ -202,7 +202,7 @@ const TemplatePreviewModal = ({
             </div>
           ) : (
             <div className="text-sm text-gray-500 dark:text-gray-400 italic">
-              No media files
+              {t('noMediaFiles')}
             </div>
           )}
         </div>
