@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isPersonalContact } from '../../../utils/contactSelectorUtils';
 import { getFilteredContact } from '../../../utils/common';
 import { getDaysUntilBirthday, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
-import { hasAnyLabel, tagsOf } from '../utils/recipientFilters';
+import { tagsOf } from '../utils/recipientFilters';
 import { onePerPerson, refusedContacts } from '../../../utils/contactPairs';
 import { isOwnContact } from '../../../utils/ownContacts';
 
@@ -24,13 +24,12 @@ function priority(a, b) {
 export function useContactFilters(contacts, groups, activeTab, selected, contactMap) {
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState([]);
-  const [labels, setLabels] = useState([]);
   const [birthday, setBirthday] = useState('');
   const [showOthers, setShowOthers] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const reviewing = selectedOnly && selected.size > 0;
-  const filterCount = tags.length + labels.length + Number(Boolean(birthday));
+  const filterCount = tags.length + Number(Boolean(birthday));
 
   const people = useMemo(() => {
     let seenSelf = false;
@@ -50,9 +49,8 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   // search prevents a click selecting results for the previous query.
   const matching = useMemo(() => tabContacts.filter(contact =>
     (!tags.length || tagsOf(contact).some(tag => tags.includes(tag))) &&
-    hasAnyLabel(contact, labels) &&
     (!birthday || birthdays[birthday](contact.customData?.birthday))
-  ).sort(priority), [tabContacts, tags, labels, birthday]);
+  ).sort(priority), [tabContacts, tags, birthday]);
   // People that the user never had contact with are only listed when asked for. "Select all" then takes only them.
   const [own, others] = useMemo(() => {
     const found = search.trim() ? getFilteredContact(matching, search.trim().toLowerCase()) : matching;
@@ -84,16 +82,16 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   const currentPage = Math.min(page, totalPages);
   const offset = (currentPage - 1) * PAGE_SIZE;
 
-  useEffect(() => { setPage(1); }, [activeTab, search, tags, labels, birthday, reviewing, showOthers]);
+  useEffect(() => { setPage(1); }, [activeTab, search, tags, birthday, reviewing, showOthers]);
   // Another tab or filter starts with the own contacts again.
-  useEffect(() => { setShowOthers(false); }, [activeTab, tags, labels, birthday, reviewing]);
+  useEffect(() => { setShowOthers(false); }, [activeTab, tags, birthday, reviewing]);
   useEffect(() => { if (!selected.size) setSelectedOnly(false); }, [selected.size]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const peopleCount = useMemo(() => onePerPerson(people.filter(isOwnContact), people).length, [people]);
 
   return {
-    search, setSearch, tags, setTags, labels, setLabels, birthday, setBirthday,
+    search, setSearch, tags, setTags, birthday, setBirthday,
     filterCount, reviewing, setSelectedOnly, hiddenCount, tabContacts, filteredContacts, recipientTags,
     othersCount: others.length, showOthers, setShowOthers,
     peopleCount, groupCount: groups.length, eligible, refused,

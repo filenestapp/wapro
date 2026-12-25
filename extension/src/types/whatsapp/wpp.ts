@@ -188,9 +188,50 @@ export interface WPPLabels {
   getAllLabels(): Promise<any[]>;
   addNewLabel(name: string, options?: { labelColor?: string }): Promise<any>;
   addOrRemoveLabels(contactId: string[], options?: any[]): Promise<any>;
-  editLabel(labelId: string, nameOrOptions?: string | { labelColor?: string }, color?: string): Promise<boolean>;
+  editLabel(labelId: string, options?: { name?: string; labelColor?: string }): Promise<any>;
   deleteLabel(labelId: string): Promise<any>;
   createLabel(name: string, color?: string): Promise<any>;
+}
+
+export interface WPPLists {
+  list(): Array<{ id: string; name: string; hexColor: string }>;
+  create(name: string, chatIds?: string[], color?: string): Promise<string>;
+  addChats(listId: string, chatIds: string[]): Promise<void>;
+  removeChats(listId: string, chatIds: string[]): Promise<void>;
+  rename(listId: string, name: string): Promise<void>;
+  remove(listId: string): Promise<void>;
+  getColorPalette(): string[];
+}
+
+/** A label or list of WhatsApp. `chats` are IDs of chats. */
+export interface WAList {
+  id: string;
+  name: string;
+  colorHex?: string;
+  chats: string[];
+  /** WhatsApp made it, for example "Paid". */
+  isPreset: boolean;
+}
+
+export interface WAListState {
+  isEditable: boolean;
+  /** Whether WhatsApp has any label, also one of its own filters. Without one it may not have loaded them. */
+  hasLabels: boolean;
+  lists: WAList[];
+  /** Every chat. Only these can be in a list. */
+  chatIds: string[];
+  /** The other ID of the same person, in both directions, for the IDs of chats that WhatsApp links with exactly one other. */
+  linked: Record<string, string>;
+  /** When chats were deleted since the page was loaded. They can be back. */
+  removedChats: Record<string, number>;
+  /** Another one after each reload. */
+  page: string;
+}
+
+export interface ListAnswer {
+  id?: string;
+  changed?: string[];
+  error?: string;
 }
 
 export interface WPPEV {
@@ -211,6 +252,7 @@ export interface WPP {
   contact: WPPContact;
   chat: WPPChat;
   labels: WPPLabels;
+  lists?: WPPLists;
   ev: WPPEV;
   profile?: WPPProfile;
   blocklist?: WPPBlocklist;
@@ -219,12 +261,15 @@ export interface WPP {
     getQuotedMsgObj?: any;
     functions?: {
       msgFindCallLog(params?: any): Promise<any[]>;
+      labelsEditingEnabled?(): boolean;
     };
     /** What WhatsApp knows about the two IDs of a person. */
     lidPnCache?: {
       getPhoneNumber?(lid: any): any;
       getCurrentLid?(phoneNumber: any): any;
     };
+    ChatStore?: any;
+    LabelStore?: any;
   };
   util?: {
     blobToBase64(blob: Blob): Promise<string>;
@@ -284,4 +329,5 @@ export interface WAProInterface {
   editLabel(labelId: string, name: string, color?: string): Promise<boolean>;
   deleteLabel(labelId: string): Promise<any>;
   createLabel(name: string, color?: string): Promise<any>;
+  getLists(): Promise<WAListState | null>;
 }

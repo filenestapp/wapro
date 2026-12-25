@@ -40,7 +40,6 @@ const WorkflowDesigner = ({
   actionsProblem,
   messageTemplates,
   countRecipients,
-  availableLabels,
   availableCustomTags,
 }) => {
   const editableWorkflows = useMemo(
@@ -312,7 +311,6 @@ const WorkflowDesigner = ({
                     actions={actions}
                     actionsProblem={actionsProblem}
                     messageTemplates={messageTemplates}
-                    availableLabels={availableLabels}
                     availableCustomTags={availableCustomTags}
                     readOnly={!canSaveCurrentWorkflow}
                     t={t}
@@ -373,7 +371,6 @@ const WorkflowDesigner = ({
                 actionsProblem={actionsProblem}
                 messageTemplates={messageTemplates}
                 countRecipients={countRecipients}
-                availableLabels={availableLabels}
                 availableCustomTags={availableCustomTags}
                 readOnly={!canSaveCurrentWorkflow}
                 t={t}

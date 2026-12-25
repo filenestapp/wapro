@@ -41,22 +41,23 @@ export function watchDeletion(account: string, entityType: string, id: string): 
   return () => (deletedAt.get(keyOf(account, entityType, id)) ?? 0) > started;
 }
 
-/** The fields of the changes that are being saved and sent, by record. */
-const changing = new Map<string, string[][]>();
+/** The changes that are being saved and sent, by record. */
+const changing = new Map<string, Array<{ fields: string[]; startedAt: number }>>();
 
 /** Call it before the change is saved on this device, and the returned function when it has arrived or waits in the queue. */
 export function changeStarts(account: string, entityType: string, id: string, fields: string[] = []): () => void {
   const key = keyOf(account, entityType, id);
-  changing.set(key, [...(changing.get(key) ?? []), fields]);
+  const own = { fields, startedAt: Date.now() };
+  changing.set(key, [...(changing.get(key) ?? []), own]);
   return () => {
-    const rest = changing.get(key)!.filter(change => change !== fields);
+    const rest = changing.get(key)!.filter(change => change !== own);
     if (rest.length > 0) changing.set(key, rest);
     else changing.delete(key);
   };
 }
 
-const waitingFor = (account: string, entityType: string) => (item: DbSyncQueue) =>
-  item.operationType !== 'delete' && !item.refused && item.account === account && recordType(item.entityType) === recordType(entityType);
+const waitingFor = (account: string, entityType: string, withRefused = false) => (item: DbSyncQueue) =>
+  item.operationType !== 'delete' && (withRefused || !item.refused) && item.account === account && recordType(item.entityType) === recordType(entityType);
 
 /** Whether a change of the record that was made on this device still has to reach the cloud. */
 export async function changeWaits(entityType: string, id: string): Promise<boolean> {
@@ -76,7 +77,7 @@ export async function changeIsRefused(entityType: string, id: string): Promise<b
 /** The fields that other changes of a contact send later. */
 export async function waitingFields(id: string, sent?: object): Promise<string[]> {
   // In this order: a change is in the queue before it ends here.
-  const direct = (changing.get(keyOf(currentAccount(), 'contact', id)) ?? []).flat();
+  const direct = (changing.get(keyOf(currentAccount(), 'contact', id)) ?? []).flatMap(({ fields }) => fields);
   const items = await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(currentAccount(), 'contact')).toArray();
   // A tag that is renamed everywhere is one of the former tags.
   const fields = items.filter(({ payload }) => !payload?.keepDeleted).flatMap(({ operationType, payload }) =>
@@ -93,4 +94,37 @@ export async function waitingChanges(entityType: string): Promise<(id: string) =
   const queued = await getCurrentDatabase().syncQueue.filter(waitingFor(account, entityType)).toArray();
   const ids = new Set(queued.map(({ entityId }) => entityId));
   return id => ids.has(id) || sending.has(keyOf(account, entityType, id));
+}
+
+/** Not in the queue, or refused, so that the cloud can replace the record. It is not known later whether it is the same one. */
+export const BEING_SENT = 'being sent';
+/** Why a change waits that is sent as soon as the one before it has arrived. */
+export const BEHIND_OLDER = 'An older change is waiting';
+
+export interface WaitingChange {
+  id: string;
+  /** When the oldest one was made. Nothing if one could not be sent, or was not sent because of the connection. */
+  since?: number;
+}
+
+/**
+ * The changes of a record that have not reached the cloud, also refused ones. As long as the `id` is the same and not
+ * BEING_SENT, that change was in the queue all the time, no try to send it has failed, and the cloud did not replace the record.
+ */
+export async function waitingSince(entityType: string): Promise<(id: string) => WaitingChange | undefined> {
+  const account = currentAccount();
+  const sending = new Map(changing);
+  const queued = await getCurrentDatabase().syncQueue.filter(waitingFor(account, entityType, true)).toArray();
+  const byId = new Map<string | undefined, DbSyncQueue[]>();
+  for (const item of queued.sort((a, b) => a.timestamp - b.timestamp)) byId.set(item.entityId, [...(byId.get(item.entityId) ?? []), item]);
+  return id => {
+    const items = byId.get(id) ?? [];
+    const direct = sending.get(keyOf(account, entityType, id)) ?? [];
+    if (items.length === 0 && direct.length === 0) return undefined;
+    const isOnItsWay = items.every(({ retryCount, lastError }) => retryCount === 0 && lastError === BEHIND_OLDER);
+    return {
+      id: items.length > 0 && !items.some(({ refused }) => refused) ? `${items[0].id} ${items[0].retryCount}` : BEING_SENT,
+      ...(isOnItsWay && { since: Math.min(...items.map(({ timestamp }) => timestamp), ...direct.map(({ startedAt }) => startedAt)) }),
+    };
+  };
 }

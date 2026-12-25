@@ -623,6 +623,9 @@ class WorkflowService {
       });
     }
 
+    // Labels of WhatsApp are tags now, and somebody has to choose the tag. Leaving the label out would reach too many.
+    if (contactFilters.selectedLabels?.length > 0 || (contactFilters.wasByLabel && !contactFilters.selectedTags?.length)) return [];
+
     let filtered = await contactService.list();
 
     // Filter by serverName === 'Personal'
@@ -636,13 +639,6 @@ class WorkflowService {
     if (contactFilters.selectedTags && contactFilters.selectedTags.length > 0) {
       filtered = filtered.filter(contact =>
         contact.customData?.customTags?.some(tag => contactFilters.selectedTags.includes(tag))
-      );
-    }
-
-    // Apply WhatsApp labels filter
-    if (contactFilters.selectedLabels && contactFilters.selectedLabels.length > 0) {
-      filtered = filtered.filter(contact =>
-        contact.contactInfo?.labels?.some(label => contactFilters.selectedLabels.includes(label))
       );
     }
 

@@ -11,7 +11,7 @@ export default {
     selectContactsDesc: 'Select one or more contacts for analysis',
     selectByTags: 'Select by Tags',
     selectByLabels: 'Select by Labels',
-    customTags: 'Custom Tags',
+    customTags: 'Tags',
     labels: 'Labels',
     filters: 'Filters',
     clearFilters: 'Clear Filters',

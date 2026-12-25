@@ -13,6 +13,7 @@ import { AutoReplyService } from '../services/AutoReplyService';
 import { MessageService } from '../services/message/MessageService';
 import { TranslateService } from '../services/TranslateService';
 import { WAProService } from '../services/WAProService';
+import { changeList, createList, deleteList, renameList } from '../services/whatsappLists';
 import { PermissionService } from '../services/PermissionService';
 import { ChatMessageObserverUI } from '../services/chatMessage/ChatMessageObserverUI';
 import { MessageForwardingService } from '../services/messageForwarding/MessageForwardingService';
@@ -449,24 +450,24 @@ export class EventListener {
           response = await this.WAPro.pinChat(payload.chatId, payload.isPin);
           break;
 
-        case 'GET_ALL_LABELS':
-          response = await this.WAPro.getAllLabels();
+        case 'GET_LISTS':
+          response = await this.WAPro.getLists();
           break;
 
-        case 'ADD_OR_REMOVE_LABELS':
-          response = await this.WAPro.addOrRemoveLabels(payload.contacts, payload.labels);
+        case 'CHANGE_LIST':
+          response = await changeList(payload.listId, payload.add, payload.remove);
           break;
 
-        case 'CREATE_LABEL':
-          response = await this.WAPro.createLabel(payload.name, payload.color);
+        case 'CREATE_LIST':
+          response = await createList(payload.name, payload.color);
           break;
 
-        case 'EDIT_LABEL':
-          response = await this.WAPro.editLabel(payload.labelId, payload.name, payload.color);
+        case 'RENAME_LIST':
+          response = await renameList(payload.listId, payload.name);
           break;
 
-        case 'DELETE_LABEL':
-          response = await this.WAPro.deleteLabel(payload.labelId);
+        case 'DELETE_LIST':
+          response = await deleteList(payload.listId);
           break;
 
         case 'GET_CHAT_MESSAGES':

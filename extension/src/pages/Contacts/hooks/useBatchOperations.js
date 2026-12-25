@@ -1,24 +1,22 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { tagLinks } from '../../../services/tagLinks';
 import { editTags } from '../utils/editContact';
 
 /**
  * Custom hook for batch operations on contacts
- * Handles batch tag and label operations
+ * Adds a tag to several contacts, or takes it from them
  */
 export const useBatchOperations = (
   contacts,
   contactService,
-  assignLabelsToContact,
   loadContacts,
   showAlert,
   t
 ) => {
   const [showBatchOperations, setShowBatchOperations] = useState(false);
   const [batchSelectedTags, setBatchSelectedTags] = useState([]);
-  const [batchSelectedLabels, setBatchSelectedLabels] = useState([]);
-  const [batchOperationType, setBatchOperationType] = useState('tags');
   const [batchOperationMode, setBatchOperationMode] = useState('add');
   const [batchProcessing, setBatchProcessing] = useState(false);
 
@@ -30,8 +28,7 @@ export const useBatchOperations = (
     const contactIds = Array.from(selectedContactIds);
 
     try {
-      if (batchOperationType === 'tags') {
-        // Batch Custom Tags operation
+      await tagLinks.whileTagsChange(async () => {
         for (const contactId of contactIds) {
           try {
             const contact = contacts.find(c => c.id === contactId);
@@ -57,70 +54,18 @@ export const useBatchOperations = (
             });
           }
         }
+      });
 
-        await loadContacts();
+      await loadContacts();
 
-        showAlert({
-          title: t('batchOperationComplete'),
-          message: t(successCount.failed > 0 ? 'csvContactsUpdatedPartly' : 'csvContactsUpdated', { count: successCount.success, failed: successCount.failed }),
-          type: successCount.failed === 0 ? 'success' : 'warning'
-        });
-
-      } else if (batchOperationType === 'labels') {
-        // Batch WhatsApp Labels operation
-        const labelChanges = batchSelectedLabels.map(labelId => ({
-          labelId,
-          type: batchOperationMode
-        }));
-
-        const whatsappContactIds = [];
-        const nonWhatsappContacts = [];
-
-        for (const contactId of contactIds) {
-          const contact = contacts.find(c => c.id === contactId);
-          if (contact?.contactInfo?.id) {
-            whatsappContactIds.push(contact.contactInfo.id);
-          } else {
-            nonWhatsappContacts.push(contactId);
-          }
-        }
-
-        if (whatsappContactIds.length > 0) {
-          try {
-            await assignLabelsToContact(whatsappContactIds, labelChanges);
-            successCount.success += whatsappContactIds.length;
-            successCount.contacts.push({
-              count: whatsappContactIds.length,
-              action: `${batchOperationMode}ed WhatsApp labels`
-            });
-          } catch (error) {
-            debugLogger.error('Failed to update WhatsApp labels:', error);
-            successCount.failed += whatsappContactIds.length;
-            successCount.contacts.push({
-              error: error.message,
-              action: 'WhatsApp labels update failed'
-            });
-          }
-        }
-
-        if (nonWhatsappContacts.length > 0) {
-          successCount.failed += nonWhatsappContacts.length;
-          successCount.contacts.push({
-            count: nonWhatsappContacts.length,
-            action: 'Non-WhatsApp contacts (labels not supported)'
-          });
-        }
-
-        showAlert({
-          title: t('batchOperationComplete'),
-          message: t(successCount.failed > 0 ? 'contactsUpdatedNotWhatsApp' : 'csvContactsUpdated', { count: successCount.success, failed: successCount.failed }),
-          type: successCount.failed === 0 ? 'success' : 'warning'
-        });
-      }
+      showAlert({
+        title: t('batchOperationComplete'),
+        message: t(successCount.failed > 0 ? 'csvContactsUpdatedPartly' : 'csvContactsUpdated', { count: successCount.success, failed: successCount.failed }),
+        type: successCount.failed === 0 ? 'success' : 'warning'
+      });
 
       // Clear batch operation state
       setBatchSelectedTags([]);
-      setBatchSelectedLabels([]);
       setShowBatchOperations(false);
 
       return successCount;
@@ -137,12 +82,9 @@ export const useBatchOperations = (
     }
   }, [
     contacts,
-    batchOperationType,
     batchOperationMode,
     batchSelectedTags,
-    batchSelectedLabels,
     contactService,
-    assignLabelsToContact,
     loadContacts,
     showAlert,
     t
@@ -153,10 +95,6 @@ export const useBatchOperations = (
     setShowBatchOperations,
     batchSelectedTags,
     setBatchSelectedTags,
-    batchSelectedLabels,
-    setBatchSelectedLabels,
-    batchOperationType,
-    setBatchOperationType,
     batchOperationMode,
     setBatchOperationMode,
     batchProcessing,

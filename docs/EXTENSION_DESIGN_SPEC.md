@@ -43,6 +43,18 @@
 5. **Flat i18n Convention**:
    - One flat-key module per page under `extension/src/i18n/locales/{zh,en,es,pt}/` (e.g., `today.js`, `contactsPage.js`, `libraryPage.js`, `automationPage.js`, `reportsPage.js`, `settingsPage.js`, `flowsPage.js`).
    - New locale files must be imported and spread inside each language's `index.js`.
+6. **One Set of Tags**:
+   - The UI knows only our tags. Labels and lists of WhatsApp are never shown, filtered or assigned as something separate.
+   - Each tag has a switch "Also in WhatsApp". While it is on, `src/services/tagLinks/` keeps the tag and one WhatsApp label (Business accounts) or list (other accounts) the same: the people and the name. Colors are not kept the same. The switch is stored per WhatsApp number and is synced, with a new mark each time it is turned on; who was compared last, and how the contacts were then, stays on the device and counts only for that mark.
+   - Our tags are the base. A label without a tag becomes a tag. A tag and a label with the same name are joined on their own only if one of them is empty or both have the same people. Otherwise the tag manager shows how many people are on each side, and nothing changes until the person decides. Switching off, or deleting the label in WhatsApp, never takes the tag from anybody.
+   - When in doubt, nothing is added or taken away, and the tag manager asks. The record of the last comparison is kept on each device, so after a break of more than 10 minutes (`LIVE_MS`) a device no longer knows which side is newer. Then somebody who is on one side only is asked about, with two exceptions. A label gives the tag without a question if the contact surely had no tag since the last comparison: nobody has ever edited it, or there was at most one edit since, and none of this device was still waiting to be sent (`contactsThen.ts`). And what a person does here, or says by switching the link on, counts at once: until both sides are the same, and after a break only if it was done in the last 10 minutes.
+   - A question stays until both sides are the same, also after a restart, and then it does not come back. A contact that was deleted and saved again has lost its tags without anybody wanting that, so it is asked about too.
+   - A tag is taken off because of WhatsApp only when WhatsApp reports the removal, or when this session has seen the label on that chat without a break, and only while no chat of the same person has the label and no chat without a contact has got it since the link began or the last answer: somebody may have moved to it, and the question says so. When many people are missing on either side at once, the tag manager always asks.
+   - Before a comparison changes anything it reads the tags, settings and contacts of the cloud again. Without them it changes nothing, and an answer to a question is refused with a message. The contacts are read first and the tags and settings last, so that a tag that was switched off meanwhile is noticed.
+   - A chat belongs to the contact with exactly the same ID, or with the only other ID that WhatsApp itself links with it (`linkedIds` in `content/utils/contactIdentity.ts`). Anything else is left alone. When it becomes known only later that a chat with the label belongs to a contact, the person is asked before that contact gets the tag, unless nobody has edited the contact yet: otherwise somebody may have taken it off meanwhile. Groups do not count. The tag manager says how many chats and contacts were left out because of that.
+   - Only people who have signed in can keep tags in WhatsApp. The tag manager says so beside the switches. The comparison also starts without a connection and waits until the sign-in is decided and the cloud can be read.
+   - Work that a person started stops when the session, the number or the permission `contacts:update` is not the same any more.
+   - Code that changes the tags of several contacts, or a tag itself, runs inside `tagLinks.whileTagsChange`. Contacts change their tags only through `editTags` / `replaceTag`.
 
 ---
 
@@ -52,6 +64,7 @@
 2. **Unfiltered send-message flows**: If a send-message flow has no contact filter criteria configured, it targets all of the user's own contacts (saved, chatted with, added by hand, or with a note, tag or date; never blocked ones) — keep the red warning notice in the editor and the number of people who get it now. Members of groups without any contact are not included. Lists leave them out too, but say how many and show them with one click.
 3. **Integration actions run on the server**: Flows and plugins hold only an `actionId`, never an address, key or token. `src/services/integrationService.ts` runs actions over HTTP only, because a request repeated after a WebSocket timeout could write twice. See `COMMERCIAL_CONTRACT.md` §4.4.
 4. **"Run next" behavior**: Only pre-selects the next flow inside the result modal; it does not auto-execute without user confirmation. An integration action in that flow gets the original message, not the text edited in the modal.
+5. **Flows that filter by WhatsApp labels**: such a filter (`selectedLabels`) matches nobody, never everybody. The editor asks to choose tags instead, and taking the last tag out again does not make it reach everybody: that needs its own click, also after the type of the flow was switched back and forth.
 
 ---
 

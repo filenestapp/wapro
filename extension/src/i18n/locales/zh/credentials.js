@@ -8,6 +8,6 @@ export default {
     create: '创建',
     scheduleMessage: '定时',
     showHistory: '显示历史',
-    customTags: '自定义标签',
+    customTags: '标签',
     dragAndDrop: '或拖放',
 };

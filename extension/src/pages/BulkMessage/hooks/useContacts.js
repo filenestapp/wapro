@@ -5,7 +5,6 @@ import { CONTACTS_CHANGED_EVENT } from '../../../services/sync/contactSyncManage
 import { contactService } from '../../../services/contactService';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { tagsOf } from '../utils/recipientFilters';
-import whatsappService from '../../../services/whatsapp';
 
 /**
  * Custom hook for managing contacts and groups
@@ -19,7 +18,6 @@ export const useContacts = (showAlert, t) => {
     [...contacts, ...groups].map(contact => [contact.id, contact])
   ), [contacts, groups]);
   const [availableTags, setAvailableTags] = useState([]);
-  const [whatsappLabels, setWhatsappLabels] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const readContacts = useCallback(async () => {
@@ -62,17 +60,6 @@ export const useContacts = (showAlert, t) => {
     } finally {
       setLoading(false);
     }
-
-    // The full WhatsApp label list (names and colours), loaded even if contacts failed,
-    // so the label filter is not limited to labels cached on some contacts.
-    try {
-      const whatsappLabelsData = await whatsappService.request('GET_ALL_LABELS');
-      debugLogger.log('Loaded WhatsApp labels:', whatsappLabelsData);
-      setWhatsappLabels(Array.isArray(whatsappLabelsData) ? whatsappLabelsData : []);
-    } catch (labelError) {
-      debugLogger.warn('Failed to load WhatsApp labels:', labelError);
-      setWhatsappLabels([]);
-    }
   }, [readContacts, showAlert, t]);
 
   const getContactById = useCallback((contactId) => {
@@ -84,7 +71,6 @@ export const useContacts = (showAlert, t) => {
     groups,
     contactMap,
     availableTags,
-    whatsappLabels,
     loading,
     loadContacts,
     getContactById,

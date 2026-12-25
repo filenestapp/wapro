@@ -39,6 +39,13 @@ describe('settingsSyncManager', () => {
     expect(plan.conflicts).toBe(1);
   });
 
+  it('does not take another order of the same keys for a change', () => {
+    const local = setting('a', { on: true, labelId: '1', more: [{ x: 1, y: 2 }] }, '2026-08-02T00:00:00Z');
+    const plan = (value: unknown) => planSettingsSync([setting('a', value, '2026-08-01T00:00:00Z')], [local]);
+    expect(plan({ more: [{ y: 2, x: 1 }], labelId: '1', on: true })).toMatchObject({ toUpload: [], toDownload: [], conflicts: 0 });
+    expect(plan({ more: [{ y: 1, x: 2 }], labelId: '1', on: true }).toUpload).toHaveLength(1);
+  });
+
   it('does not let a bootstrap default overwrite a remote preference', () => {
     const plan = planSettingsSync(
       [setting('theme', 'dark', '2026-08-01T00:00:00Z')],

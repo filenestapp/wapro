@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   isCloudSyncEnabled: vi.fn(),
@@ -42,6 +42,8 @@ import { mediaSyncManager } from '../../src/services/sync/mediaSyncManager';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import { callLogSyncManager } from '../../src/services/sync/callLogSyncManager';
 import { pluginSyncManager } from '../../src/services/sync/pluginSyncManager';
+import { setConnection } from '../../src/services/access';
+import { tagLinks } from '../../src/services/tagLinks';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { closeAllDatabases, initializeDatabase } from '../../src/utils/database';
 
@@ -155,6 +157,80 @@ describe('appStartupManager manual and automatic sync results', () => {
     expect(callLogSyncManager.startInterval).toHaveBeenCalledTimes(1);
 
     await expect(appStartupManager.triggerSync()).resolves.toBe(true);
+  });
+
+  describe('before tags are compared with WhatsApp', () => {
+    beforeEach(async () => { await initializeDatabase('tags-cloud', { skipDefaults: true }); });
+    // Not after each: the queue can still be reading.
+    afterAll(() => closeAllDatabases());
+    const start = async () => {
+      const spy = vi.spyOn(tagLinks, 'start').mockImplementation(() => {});
+      await manager.handleOnlineInitialization();
+      return spy.mock.calls.at(-1)![0];
+    };
+    const order = (spies: ReturnType<typeof stubAllModuleSyncs>) =>
+      (['customTags', 'settings', 'contacts'] as const).map(key => spies[key].mock.invocationCallOrder.at(-1)!);
+
+    it('tags, settings and contacts were read, the contacts first', async () => {
+      const spies = stubAllModuleSyncs('succeeded');
+      const cloud = await start();
+      vi.clearAllMocks();
+      expect(await cloud.isRead()).toBe(true);
+      expect(spies.contacts).not.toHaveBeenCalled();
+      expect(await cloud.read()).toBe(true);
+      const [tags, settings, contacts] = order(spies);
+      expect(contacts).toBeLessThan(Math.min(tags, settings));
+    });
+
+    it.each(['contacts', 'customTags', 'settings'] as const)('nothing is compared while the %s cannot be read', async key => {
+      const spies = stubAllModuleSyncs('succeeded');
+      (spies[key] as any).mockResolvedValue({ status: 'skipped' });
+      const cloud = await start();
+      expect(await cloud.isRead()).toBe(false);
+      expect(await cloud.read()).toBe(false);
+      (spies[key] as any).mockResolvedValue({ status: 'succeeded' });
+      expect(await cloud.isRead()).toBe(true);
+    });
+
+    it('without the cloud it waits until the sign-in is decided', async () => {
+      stubAllModuleSyncs('succeeded');
+      const spy = vi.spyOn(tagLinks, 'start').mockImplementation(() => {});
+      manager.startTagLinks();
+      const cloud = spy.mock.calls.at(-1)![0];
+      expect(await cloud.isRead()).toBe(true);
+      mocks.isCloudSyncEnabled.mockResolvedValue(false);
+      setConnection('waiting');
+      expect([await cloud.isRead(), await cloud.read()]).toEqual([false, false]);
+      setConnection('connected');
+      expect([await cloud.isRead(), await cloud.read()]).toEqual([true, true]);
+      setConnection('none');
+    });
+
+    it('what was read does not count if the session changed while it was read', async () => {
+      const spies = stubAllModuleSyncs('succeeded');
+      const cloud = await start();
+      const state = authService.getState();
+      spies.contacts.mockImplementation(async () => {
+        vi.spyOn(authService, 'getState').mockReturnValue({ ...state, userAuth: { tenant: { id: 99 }, user: { id: 98 } } } as any);
+        return { status: 'succeeded' };
+      });
+      expect(await cloud.read()).toBe(false);
+    });
+
+    it('what was read counts only for the session that read it, and not while a new sync runs', async () => {
+      const spies = stubAllModuleSyncs('succeeded');
+      const cloud = await start();
+      spies.customTags.mockResolvedValue({ status: 'skipped' });
+      expect(await cloud.isRead()).toBe(true);
+      vi.spyOn(authService, 'getState').mockReturnValue({ ...authService.getState(), userAuth: { tenant: { id: 99 }, user: { id: 98 } } } as any);
+      expect(await cloud.isRead()).toBe(false);
+      vi.mocked(authService.getState).mockRestore();
+      expect(await cloud.isRead()).toBe(true);
+      let during: boolean | undefined;
+      spies.messages.mockImplementation(async () => { during = await cloud.isRead(); return { status: 'succeeded' }; });
+      await appStartupManager.triggerSyncWithResult();
+      expect(during).toBe(false);
+    });
   });
 
   it('treats an unrecognised or undefined module sync result as failed', async () => {

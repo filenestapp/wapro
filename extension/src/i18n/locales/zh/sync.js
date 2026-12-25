@@ -110,7 +110,7 @@ export default {
     syncModuleTodos: '待办事项',
     syncModuleKnowledge: '知识库',
     syncModuleCampaigns: '营销活动',
-    syncModuleCustomTags: '自定义标签',
+    syncModuleCustomTags: '标签',
     syncModuleActions: '自动流程',
     syncModuleMedia: '媒体文件',
     syncModuleMediaTags: '媒体标签',

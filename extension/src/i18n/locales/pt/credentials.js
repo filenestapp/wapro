@@ -8,7 +8,7 @@ export default {
     create: 'Criar',
     scheduleMessage: 'Agendar',
     showHistory: 'Mostrar Histórico',
-    customTags: 'Tags Personalizadas',
+    customTags: 'Tags',
     dragAndDrop: 'ou arrastar e soltar',
     filters: 'Filtros',
     clearFilters: 'Limpar Filtros',

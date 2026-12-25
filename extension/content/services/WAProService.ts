@@ -1,5 +1,5 @@
 // WhatsApp Pro Service - Core WhatsApp API wrapper
-import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, messageSendResult, WAContact } from '../../src/types/whatsapp';
+import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, messageSendResult, WAContact, type WAListState } from '../../src/types/whatsapp';
 import { linkedIds, serializedId, withLinkedIds } from '../utils/contactIdentity';
 import { summarizeWaitingChats, type WaitingChat } from '../utils/waitingChats';
 import { debugLogger } from '../utils/debug';
@@ -12,6 +12,7 @@ import { postMessageToWindow } from '../utils/utils';
 import { isSameChatId } from './message/autoReplyDecision.mjs';
 import { findConversationComposeInput, isComposerOccupied } from './ui/translateButtonPlacement';
 import { MediaCacheService } from './mediaCacheService';
+import * as whatsappLists from './whatsappLists';
 import { getCallLogMessageFields } from '../../src/utils/callLogMessage';
 import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation';
 
@@ -21,6 +22,8 @@ const EMPTY_BLOCKLIST_SURE_MS = 60_000;
 /** WhatsApp loads the chats in parts after its start and does not say when it is done. */
 const CHATS_SURE_MS = 60_000;
 const NO_CHATS_SURE_MS = 300_000;
+// It does not say so about its labels either.
+const LABELS_SURE_MS = 30_000;
 
 /** WhatsApp Web refuses the quoted message with these, before it sends anything. */
 const UNUSABLE_QUOTE = new Set(['msg_not_found', 'invalid_quoted_msg', 'quoted_msg_can_not_reply']);
@@ -1490,7 +1493,19 @@ export class WAProService extends Singleton<WAProService> {
     return this.callLogReconciliationRequest;
   }
 
-  // Label management
+  /** The labels or lists of the account with their chats, or null while WhatsApp may still be loading them. */
+  public async getLists(): Promise<WAListState | null> {
+    const state = this.isReadyFor(LABELS_SURE_MS) ? whatsappLists.readLists() : null;
+    if (!state) return null;
+    const links = linkedIds(await window.WPP?.contact.list() ?? []);
+    const linked = Object.fromEntries(state.chatIds.flatMap(id => {
+      const other = links.get(id);
+      return other ? [[id, other], [other, id]] : [];
+    }));
+    return { ...state, linked };
+  }
+
+  // For plugins and flows, only on Business accounts
   public async getAllLabels(): Promise<any[]> {
     try {
       const labels = await window.WPP?.labels.getAllLabels();
@@ -1523,11 +1538,7 @@ export class WAProService extends Singleton<WAProService> {
   public async editLabel(labelId: string, name: string, color?: string): Promise<boolean> {
     try {
       debugLogger.log('Editing WhatsApp label:', labelId, name, color);
-      if (color) {
-        await window.WPP?.labels.editLabel(labelId, { labelColor: color });
-      } else {
-        await window.WPP?.labels.editLabel(labelId);
-      }
+      await window.WPP?.labels.editLabel(labelId, { ...(name && { name }), ...(color && { labelColor: color }) });
       return true;
     } catch (error) {
       debugLogger.error('Error editing label:', error);
@@ -2145,6 +2156,7 @@ export class WAProService extends Singleton<WAProService> {
         });
       });
 
+      whatsappLists.watchChats();
       window.WPP?.ev.on('chat.update_label', (data: any) => {
         debugLogger.log('Update label detected:', data);
 
@@ -2152,9 +2164,8 @@ export class WAProService extends Singleton<WAProService> {
         postMessageToWindow({
           type: 'UPDATE_LABEL_EVENT',
           payload: {
-            chat: this.getContact(data.chat.id._serialized, data.chat),
-            ids: data.ids,
-            labels: data.labels,
+            chatId: serializedId(data.chat?.id),
+            labelIds: (data.ids ?? []).map(String),
             type: data.type
           }
         });

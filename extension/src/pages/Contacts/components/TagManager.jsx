@@ -1,347 +1,200 @@
-import React, { useRef, useState } from 'react';
-import { debugLogger } from '../../../utils/debug';
-import { Check, Edit, RefreshCcw, EyeOff, Cog, ChevronDown, ChevronUp, Loader2, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import Modal from '../../../components/ui/Modal';
+import Switch from '../../../components/ui/Switch';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { useNotification } from '../../../contexts/NotificationContext';
-import { customTagService } from '../../../services/customTagService';
-import { contactService } from '../../../services/contactService';
-import { replaceTag } from '../utils/editContact';
 
-/**
- * TagManager Component
- * Manages custom tags with add, edit, delete, and color selection
- *
- * @param {Array} customTags - List of custom tag names
- * @param {Object} tagColors - Map of tag names to colors
- * @param {string} selectedTag - Currently selected tag for filtering
- * @param {boolean} showTagManager - Whether to show tag management UI
- * @param {boolean} showTagSection - Whether tag section is expanded
- * @param {boolean} loadingTags - Whether tags are being loaded
- * @param {string} editingTag - Tag currently being edited
- * @param {Object} contactsByServer - Contacts organized by server
- * @param {string} activeTab - Currently active tab
- * @param {Function} onAddTag - Handler for adding a tag
- * @param {Function} onRenameTag - Handler for renaming a tag
- * @param {Function} onSetTagColor - Handler for setting tag color
- * @param {Function} onSelectTag - Handler for selecting a tag filter
- * @param {Function} onToggleManager - Handler for toggling tag manager
- * @param {Function} onToggleSection - Handler for toggling section
- * @param {Function} onLoadTags - Handler for reloading tags
- * @param {Function} setEditingTag - Setter for editing tag state
- * @param {Function} setCustomTags - Setter for custom tags state
- * @param {Function} setTagColors - Setter for tag colors state
- * @param {Function} setSelectedTag - Setter for selected tag state
- * @param {Function} setContacts - Setter for contacts state
- */
-const TagManager = ({
-  customTags,
-  tagColors,
-  selectedTag,
-  showTagManager,
-  showTagSection,
-  loadingTags,
-  editingTag,
-  contactsByServer,
-  activeTab,
-  onAddTag,
-  onRenameTag,
-  onSetTagColor,
-  onSelectTag,
-  onToggleManager,
-  onToggleSection,
-  onLoadTags,
-  setEditingTag,
-  setCustomTags,
-  setTagColors,
-  setSelectedTag,
-  setContacts
-}) => {
-  const { t } = useTranslation();
-  const { showAlert, showConfirm } = useNotification();
-  const newTagInputRef = useRef(null);
-  const [editingValues, setEditingValues] = useState({});
+const focus = 'outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] dark:focus-visible:ring-[#7C63F7]';
+const iconButton = `inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg text-gray-500 hover:bg-[#F3F0FF] hover:text-[#4A2BC9] dark:text-gray-300 dark:hover:bg-[#7C63F7]/20 dark:hover:text-[#B9A8FF] ${focus}`;
+const textButton = `rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${focus}`;
 
-  const handleAddTag = () => {
-    const tagName = newTagInputRef.current?.value?.trim();
-    if (tagName) {
-      onAddTag(tagName);
-      newTagInputRef.current.value = '';
-    }
-  };
+/** The person decides about people who are missing on one side. */
+const ASKS = [
+  { side: 'removed', text: 'ctTagLostThere', back: 'ctTagPutBack', go: 'ctTagRemoveToo' },
+  { side: 'untagged', text: 'ctTagLostHere', back: 'ctTagPutBackHere', go: 'ctTagRemoveThere' },
+];
+const NAMES_SHOWN = 5;
 
-  const handleEditTag = (tag) => {
-    setEditingTag(tag);
-    setEditingValues(prev => ({ ...prev, [tag]: tag }));
-  };
-
-  const handleCancelEdit = (tag) => {
-    setEditingTag(null);
-    setEditingValues(prev => {
-      const newState = { ...prev };
-      delete newState[tag];
-      return newState;
-    });
-  };
-
-  const handleSaveEdit = (tag, newValue) => {
-    if (newValue && newValue.trim() && newValue !== tag) {
-      onRenameTag(tag, newValue.trim());
-    }
-    handleCancelEdit(tag);
-  };
-
-  const handleDeleteTag = async (tagToDelete) => {
-    const confirmed = await showConfirm({
-      title: t('confirmDelete'),
-      message: t('confirmDeleteTag', { tagName: tagToDelete }) || `Are you sure you want to delete the tag "${tagToDelete}"?`,
-      type: 'danger',
-      confirmText: t('delete'),
-      cancelText: t('cancel')
-    });
-    if (!confirmed) return;
-
+/** One tag. While something is being saved its row waits. */
+const TagRow = ({ tag, count, link, namesOf, canEdit, isKnown, isWhatsAppClosed, onRename, onColor, onLink, onAnswer, onDelete, t }) => {
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (action) => {
+    setBusy(true);
     try {
-      // Find the tag in database to get its ID
-      const tag = await customTagService.getByName(tagToDelete);
-      if (!tag) {
-        debugLogger.error('Tag not found in database:', tagToDelete);
-        return;
-      }
-
-      // Remove tag from all contacts
-      const update = await replaceTag(contactService, tagToDelete);
-
-      // Delete tag from database
-      await customTagService.delete(tag.id);
-
-      // Remove from custom tags list
-      setCustomTags(customTags.filter(tag => tag !== tagToDelete));
-
-      // Remove tag color from local state
-      const newColors = { ...tagColors };
-      delete newColors[tagToDelete];
-      setTagColors(newColors);
-
-      // Clear selected tag if it was deleted
-      if (selectedTag === tagToDelete) {
-        setSelectedTag(null);
-      }
-
-      // Update local contacts state
-      setContacts(update);
-
-      // Clean up editing values
-      setEditingValues(prev => {
-        const newState = { ...prev };
-        delete newState[tagToDelete];
-        return newState;
-      });
-    } catch (error) {
-      debugLogger.error('Failed to delete tag:', error);
-      showAlert({ title: t('error'), message: t('failedToDeleteTag'), type: 'error' });
+      return await action();
+    } finally {
+      setBusy(false);
     }
+  };
+  const save = async () => {
+    if (await run(() => onRename(tag, draft))) setDraft(null);
+  };
+  const isLinked = Boolean(link?.on);
+
+  return (
+    <li className="py-2" aria-busy={busy}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <input
+          type="color"
+          value={/^#[0-9a-f]{6}$/i.test(tag.color || '') ? tag.color : '#6b7280'}
+          disabled={!canEdit}
+          onChange={(e) => onColor(tag, e.target.value)}
+          aria-label={t('ctTagColor', { tag: tag.name })}
+          className={`h-6 w-6 flex-none cursor-pointer rounded border-0 bg-transparent p-0 ${focus}`}
+        />
+        {draft === null ? (
+          <span className="min-w-0 flex-1 truncate text-sm text-[#16132B] dark:text-gray-100">
+            {tag.name}
+            <span className="ml-2 text-xs tabular-nums text-gray-500 dark:text-gray-400">{count}</span>
+          </span>
+        ) : (
+          <form className="flex min-w-0 flex-1 items-center gap-1" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <input
+              autoFocus
+              value={draft}
+              disabled={busy}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }}
+              aria-label={t('ctRenameTag', { tag: tag.name })}
+              className="input-field min-w-0 flex-1 py-1 text-sm"
+            />
+            <button type="submit" disabled={busy || !draft.trim()} aria-label={t('save')} title={t('save')} className={iconButton}><Check className="h-4 w-4" aria-hidden="true" /></button>
+            <button type="button" disabled={busy} onClick={() => setDraft(null)} aria-label={t('cancel')} title={t('cancel')} className={iconButton}><X className="h-4 w-4" aria-hidden="true" /></button>
+          </form>
+        )}
+        <span className="flex flex-none items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+          <span aria-hidden="true">{t('ctAlsoInWhatsApp')}</span>
+          <Switch
+            size="sm"
+            checked={isLinked}
+            disabled={!canEdit || busy || !isKnown || (!isLinked && isWhatsAppClosed)}
+            onChange={(on) => run(() => onLink(tag, on))}
+            ariaLabel={t('ctAlsoInWhatsAppTag', { tag: tag.name })}
+            className={focus}
+          />
+        </span>
+        {canEdit && (
+          <span className="flex flex-none items-center">
+            <button type="button" disabled={busy} onClick={() => setDraft(tag.name)} aria-label={t('ctRenameTag', { tag: tag.name })} title={t('ctRenameTag', { tag: tag.name })} className={iconButton}>
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button type="button" disabled={busy} onClick={() => onDelete(tag)} aria-label={t('ctDeleteTag', { tag: tag.name })} title={t('ctDeleteTag', { tag: tag.name })} className={`${iconButton} hover:text-[#B42318] dark:hover:text-red-300`}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </span>
+        )}
+      </div>
+      {link?.twin && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E] dark:bg-amber-900/30 dark:text-amber-200">
+          <span className="min-w-[12rem] flex-1">{t('ctTagTwin', link.twin)}</span>
+          <button type="button" disabled={busy} onClick={() => run(() => onLink(tag, false))} className={`${textButton} bg-white text-[#16132B] dark:bg-gray-700 dark:text-gray-100`}>{t('ctTagTwinApart')}</button>
+          <button type="button" disabled={busy} onClick={() => run(() => onLink(tag, true, true))} className={`${textButton} bg-white text-[#16132B] dark:bg-gray-700 dark:text-gray-100`}>{t('ctTagTwinJoin')}</button>
+        </div>
+      )}
+      {ASKS.map(({ side, text, back, go }) => link?.[side]?.length > 0 && (
+        <div key={side} role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E] dark:bg-amber-900/30 dark:text-amber-200">
+          <span className="min-w-[12rem] flex-1">
+            {t(text, { count: link[side].length })}
+            {side === 'removed' && link.newChats > 0 && ` ${t('ctTagMaybeMoved', { count: link.newChats })}`}
+            <span className="mt-0.5 block break-words opacity-80">{namesOf(link[side])}</span>
+          </span>
+          <button type="button" disabled={busy} onClick={() => run(() => onAnswer(tag, side, link[side], false))} className={`${textButton} bg-white text-[#16132B] dark:bg-gray-700 dark:text-gray-100`}>{t(back)}</button>
+          <button type="button" disabled={busy} onClick={() => run(() => onAnswer(tag, side, link[side], true))} className={`${textButton} text-[#B42318] dark:text-red-300`}>{t(go)}</button>
+        </div>
+      ))}
+      {link?.on && link.unknownChats > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">{t('ctTagUnknownChats', { count: link.unknownChats })}</p>}
+      {link?.on && link.noChat > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">{t('ctTagNoChat', { count: link.noChat })}</p>}
+      {link?.isRefused && <p className="mt-1 text-xs text-[#B45309] dark:text-amber-300">{t('ctTagRefused')}</p>}
+    </li>
+  );
+};
+
+/** Asks before a tag is deleted, and whether its label in WhatsApp goes too. */
+const DeleteDialog = ({ tag, count, isLinked, onConfirm, onClose, t }) => {
+  const [also, setAlso] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const confirm = async () => {
+    setBusy(true);
+    await onConfirm(tag, also);
+    onClose();
+  };
+  return (
+    <Modal
+      isOpen
+      size="sm"
+      resizable={false}
+      onClose={onClose}
+      title={t('ctDeleteTag', { tag: tag.name })}
+      footer={(
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={busy} className={`${textButton} text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700`}>{t('cancel')}</button>
+          <button type="button" onClick={confirm} disabled={busy} className={`${textButton} bg-[#B42318] text-sm text-white hover:bg-red-800`}>{t('delete')}</button>
+        </div>
+      )}
+    >
+      <p className="text-sm text-gray-700 dark:text-gray-200">{t('ctDeleteTagText', { count })}</p>
+      {isLinked && (
+        <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+          <input type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} className="h-4 w-4 rounded accent-[#5B3BEA]" />
+          {t('ctDeleteTagAlso')}
+        </label>
+      )}
+    </Modal>
+  );
+};
+
+/** All tags: add, rename, colour, delete, and which ones are also kept in WhatsApp. */
+const TagManager = ({ tags, contacts, links, canEdit, onAdd, onRename, onColor, onLink, onAnswer, onDelete }) => {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [deleting, setDeleting] = useState(null);
+  const count = (tag) => contacts.filter((contact) => contact.customData?.customTags?.includes(tag.name)).length;
+  const namesOf = (ids) => ids.slice(0, NAMES_SHOWN)
+    .map((id) => contacts.find((contact) => contact.id === id)?.contactInfo?.name || id.split('@')[0])
+    .join(t('arListSeparator')) + (ids.length > NAMES_SHOWN ? '…' : '');
+  const add = async (e) => {
+    e.preventDefault();
+    if (name.trim() && await onAdd(name)) setName('');
   };
 
   return (
-    <div className="mb-6">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-3">
-        <button
-          onClick={onToggleSection}
-          className="flex items-center space-x-2 hover:bg-gray-50 dark:hover:bg-gray-800 p-2 rounded-lg transition-colors flex-1"
-        >
-          <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
-            {t('customTagsLabel')} <span className="text-gray-500">({customTags.length})</span>
-          </h3>
-          {showTagSection ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>
-        <div className="flex items-center space-x-2">
-          <button
-            onClick={onLoadTags}
-            disabled={loadingTags}
-            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-1 rounded hover:bg-[#F3F0FF] dark:hover:bg-[#7C63F7]/15 disabled:opacity-50 disabled:cursor-not-allowed"
-            title={t('refreshCustomTags')}
-          >
-            {loadingTags ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : (
-              <RefreshCcw size={16} title={t('refreshCustomTags')} />
-            )}
-          </button>
-          <button
-            onClick={onToggleManager}
-            className="text-sm text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF] p-2"
-          >
-            {showTagManager ? <EyeOff size={16}/> : <Cog size={16}/>}
-          </button>
-        </div>
-      </div>
-
-      {/* Content */}
-      {showTagSection && (
-        <>
-          {/* Tag Manager */}
-          {showTagManager && (
-            <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg mb-4">
-              <div className="flex items-center space-x-2 mb-3">
-                <input
-                  type="text"
-                  ref={newTagInputRef}
-                  placeholder={t('enterNewTagName')}
-                  className="input-field flex-1"
-                  onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
-                />
-                <button
-                  onClick={handleAddTag}
-                  className="btn-primary"
-                >
-                  {t('addTag')}
-                </button>
-              </div>
-
-              {customTags.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">{t('existingTags')}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {customTags.map((tag) => (
-                      <div key={tag} className="flex items-center bg-white dark:bg-gray-700 rounded-lg px-3 py-2">
-                        <div className="flex items-center space-x-2 flex-1">
-                          {/* Color Picker */}
-                          <input
-                            type="color"
-                            value={tagColors[tag] || '#6b7280'}
-                            onChange={(e) => onSetTagColor(tag, e.target.value)}
-                            className="w-6 h-6 rounded cursor-pointer"
-                            title={t('setTagColor')}
-                          />
-
-                          {editingTag === tag ? (
-                            <input
-                              type="text"
-                              value={editingValues[tag] || tag}
-                              onChange={(e) => setEditingValues(prev => ({ ...prev, [tag]: e.target.value }))}
-                              className="input-field text-sm flex-1"
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  handleSaveEdit(tag, e.target.value);
-                                }
-                              }}
-                              autoFocus
-                            />
-                          ) : (
-                            <span className="text-sm text-gray-700 dark:text-gray-300 flex-1">{tag}</span>
-                          )}
-                        </div>
-
-                        <div className="flex ml-2 items-center space-x-1">
-                          {editingTag === tag ? (
-                            <>
-                              <button
-                                onClick={() => handleSaveEdit(tag, editingValues[tag])}
-                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title={t('save')}
-                              >
-                                <Check size={16} />
-                              </button>
-                              <button
-                                onClick={() => handleCancelEdit(tag)}
-                                className="text-xs text-gray-600 hover:text-gray-700"
-                                title={t('cancel')}
-                              >
-                                <X size={16} />
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                onClick={() => handleEditTag(tag)}
-                                className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title={t('edit')}
-                              >
-                                <Edit size={16} />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteTag(tag)}
-                                className="text-xs text-red-600 hover:text-red-700"
-                                title={t('delete')}
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Tag Filter */}
-          {customTags.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => onSelectTag(null)}
-                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                  selectedTag === null
-                    ? 'bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-                }`}
-              >
-                {t('all')}
-              </button>
-              {customTags.map((tag) => {
-                const contactCount = (contactsByServer[activeTab] || []).filter(contact =>
-                  contact.customData?.customTags?.includes(tag)
-                ).length;
-
-                const tagColor = tagColors[tag];
-                const isSelected = selectedTag === tag;
-
-                return (
-                  <button
-                    key={tag}
-                    onClick={() => onSelectTag(isSelected ? null : tag)}
-                    className={`px-3 py-1 rounded-full text-sm text-gray-700 dark:text-white font-medium transition-all duration-200 border ${
-                      isSelected
-                        ? 'shadow-md dark:bg-wa-green dark:border-wa-green'
-                        : 'hover:shadow-sm dark:hover:shadow-md dark:bg-gray-800 dark:border-gray-800'
-                    }`}
-                    style={{
-                      backgroundColor: isSelected
-                        ? tagColor || '#5B3BEA'
-                        : tagColor ? `${tagColor}20` : '#f3f4f6',
-                      borderColor: isSelected
-                          ? (tagColor || '#5B3BEA')
-                          : (tagColor || '#d1d5db'),
-                      color: isSelected
-                        ? 'white'
-                        : ''
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isSelected && tagColor) {
-                        e.target.style.backgroundColor = `${tagColor}40`;
-                        // e.target.style.color = '#111827';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isSelected && tagColor) {
-                        e.target.style.backgroundColor = `${tagColor}20`;
-                        // e.target.style.color = tagColor || '#4b5563';
-                      }
-                    }}
-                  >
-                    {tag} ({contactCount})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </>
+    <section aria-label={t('ctManageTags')} className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+      <p className="text-xs text-gray-600 dark:text-gray-300">{t('ctTagsHint')}</p>
+      {!links.isKnown && <p role="status" className="mt-1 text-xs text-gray-600 dark:text-gray-300">{t(links.isSignedOut ? 'ctTagLinkSignedOut' : 'ctTagLinkWaiting')}</p>}
+      {links.isKnown && !links.isEditable && <p className="mt-1 text-xs text-[#B45309] dark:text-amber-300">{t('ctTagLinkNotEditable')}</p>}
+      {canEdit && (
+        <form onSubmit={add} className="mt-3 flex items-center gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} aria-label={t('enterNewTagName')} placeholder={t('enterNewTagName')} className="input-field min-w-0 flex-1 text-sm" />
+          <button type="submit" disabled={!name.trim()} className="btn-primary disabled:opacity-50">{t('addTag')}</button>
+        </form>
       )}
-
-      </div>
+      {tags.length > 0 && (
+        <ul className="mt-2 max-h-72 divide-y divide-gray-100 overflow-y-auto dark:divide-gray-700">
+          {tags.map((tag) => (
+            <TagRow
+              key={tag.id}
+              tag={tag}
+              count={count(tag)}
+              link={links.links[tag.id]}
+              namesOf={namesOf}
+              canEdit={canEdit}
+              isKnown={links.isKnown}
+              isWhatsAppClosed={links.isKnown && !links.isEditable}
+              onRename={onRename}
+              onColor={onColor}
+              onLink={onLink}
+              onAnswer={onAnswer}
+              onDelete={setDeleting}
+              t={t}
+            />
+          ))}
+        </ul>
+      )}
+      {deleting && (
+        <DeleteDialog tag={deleting} count={count(deleting)} isLinked={Boolean(links.links[deleting.id]?.on)} onConfirm={onDelete} onClose={() => setDeleting(null)} t={t} />
+      )}
+    </section>
   );
 };
 

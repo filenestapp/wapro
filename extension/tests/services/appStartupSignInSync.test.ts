@@ -7,6 +7,7 @@ import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager
 import { callLogSyncManager } from '../../src/services/sync/callLogSyncManager';
 import { networkManager } from '../../src/services/networkManager';
 import { currentAccount } from '../../src/services/currentAccount';
+import { tagLinks } from '../../src/services/tagLinks';
 
 vi.mock('../../src/services/currentAccount', async (original) => ({
   ...await original<object>(), currentAccount: vi.fn(() => 'one'),
@@ -52,6 +53,19 @@ describe('session changes after startup', () => {
     setConnection('connected');
     signedInAs('one');
     await vi.waitFor(() => expect(online).toHaveBeenCalledOnce());
+  });
+
+  it.each(['offline', 'online', 'signed out meanwhile'])('the tags are compared after every start, or the page would wait for ever: %s', async how => {
+    const start = vi.spyOn(tagLinks, 'start').mockImplementation(() => {});
+    vi.spyOn(manager, 'handleOnlineInitialization').mockResolvedValue(undefined);
+    vi.spyOn(manager, 'startNetworkMonitoring').mockImplementation(() => {});
+    vi.spyOn(manager, 'watchForRecovery').mockImplementation(() => {});
+    vi.spyOn(manager, 'handleAuthentication').mockImplementation(async () => { manager.state.authStatus = how === 'offline' ? 'offline' : 'online'; });
+    vi.mocked(manager.rebuildSyncQueue).mockImplementation(async () => { if (how === 'signed out meanwhile') signedIn = false; });
+    await manager.initialize({ id: '1@c.us' });
+    expect(start).toHaveBeenCalledOnce();
+    await manager.initialize({ id: '1@c.us' }, undefined, { enableSync: false });
+    expect(start).toHaveBeenCalledOnce();
   });
 
   it('sign-out stops sync', () => {

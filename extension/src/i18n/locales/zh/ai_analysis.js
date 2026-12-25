@@ -11,7 +11,7 @@ export default {
     selectContactsDesc: '选择一个或多个联系人进行分析',
     selectByTags: '按标签选择',
     selectByLabels: '按标签选择',
-    customTags: '自定义标签',
+    customTags: '标签',
     labels: '标签',
     filters: '筛选器',
     clearFilters: '清除筛选器',

@@ -2,16 +2,13 @@ import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ContactModal from '../../src/pages/Contacts/components/ContactModal';
+import { replaceTag } from '../../src/pages/Contacts/utils/editContact';
 import { useBatchOperations } from '../../src/pages/Contacts/hooks/useBatchOperations';
 import { useCsvOperations } from '../../src/pages/Contacts/hooks/useCsvOperations';
-import { useCustomTags } from '../../src/pages/Contacts/hooks/useCustomTags';
 
 vi.mock('../../src/hooks/useTranslation', () => ({ useTranslation: () => ({ t: key => key }) }));
 vi.mock('../../src/components/ui/LanguageSelector', () => ({ default: () => null }));
 vi.mock('../../src/components/ui/ActionsSelector', () => ({ default: () => null }));
-vi.mock('../../src/services/customTagService', () => ({
-  customTagService: { getByName: async () => ({ id: 't' }), rename: vi.fn(), delete: vi.fn(), list: async () => [] },
-}));
 
 const id = '6580001111@c.us';
 const contactInfo = { id, name: 'Ann', phone: '6580001111' };
@@ -19,14 +16,12 @@ const contactInfo = { id, name: 'Ann', phone: '6580001111' };
 const onPage = { id, contactInfo, customData: { customTags: ['Old'], notes: 'Old note', email: 'ann@example.com' } };
 let stored;
 let sent;
-let lastOptions;
 const contactService = {
   get: async key => stored[key] ?? null,
   list: async () => Object.values(stored),
   refresh: vi.fn(),
   create: vi.fn(async contact => { stored[contact.id] = contact; }),
-  updateCustomData: vi.fn(async (key, fields, options) => {
-    lastOptions = options;
+  updateCustomData: vi.fn(async (key, fields) => {
     sent.push(fields);
     stored[key] = { ...stored[key], customData: { ...stored[key].customData, ...fields } };
   }),
@@ -40,7 +35,7 @@ beforeEach(() => {
 });
 
 const batch = async (mode, tags) => {
-  const { result } = renderHook(() => useBatchOperations([onPage], contactService, vi.fn(), vi.fn(), vi.fn(), t));
+  const { result } = renderHook(() => useBatchOperations([onPage], contactService, vi.fn(), vi.fn(), t));
   act(() => { result.current.setBatchOperationMode(mode); result.current.setBatchSelectedTags(tags); });
   await act(() => result.current.executeBatchTagOperation(new Set([id])));
 };
@@ -58,13 +53,15 @@ it('a contact that the sync removed meanwhile is added again with the new tag on
   expect(stored[id].customData).toMatchObject({ customTags: ['VIP'], notes: '' });
 });
 
-it('renaming a tag starts from the present tags', async () => {
-  const setContacts = vi.fn();
-  const { result } = renderHook(() => useCustomTags(setContacts, contactService, vi.fn(), async () => true, t));
-  await act(() => result.current.renameTag('Old', 'New'));
+it('renaming a tag starts from the present tags and never brings back a deleted contact', async () => {
+  const gone = '6580002222@c.us';
+  const list = [...Object.values(stored), { id: gone, customData: { customTags: ['Old'] } }];
+  const update = await replaceTag({ ...contactService, list: async () => list }, 'Old', 'New');
   expect(sent).toEqual([{ customTags: ['New', 'Portal'] }]);
-  expect(lastOptions).toEqual({ keepDeleted: true }); // it is not about this one contact
-  expect(setContacts.mock.calls.at(-1)[0]([onPage])[0].customData).toEqual({ ...onPage.customData, customTags: ['New'] });
+  expect(contactService.create).not.toHaveBeenCalled();
+  // It can also be deleted in the cloud only.
+  expect(contactService.updateCustomData.mock.calls[0][2]).toEqual({ keepDeleted: true });
+  expect(update([onPage])[0].customData).toEqual({ ...onPage.customData, customTags: ['New'] });
 });
 
 it('a CSV file changes only the columns that have a value', async () => {
@@ -76,10 +73,10 @@ it('a CSV file changes only the columns that have a value', async () => {
   expect(sent).toEqual([{ email: 'new@example.com' }]);
 });
 
-const open = contact => {
+const open = (contact, customTags = ['Old', 'VIP']) => {
   const showAlert = vi.fn();
   const onSave = vi.fn();
-  render(<ContactModal contact={contact} customTags={['Old', 'VIP']} whatsappLabels={[]} contactService={contactService} showAlert={showAlert} onClose={vi.fn()} onSave={onSave} />);
+  render(<ContactModal contact={contact} customTags={customTags} contactService={contactService} showAlert={showAlert} onClose={vi.fn()} onSave={onSave} />);
   return { showAlert, onSave };
 };
 const type = (placeholder, value) => fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
@@ -93,6 +90,15 @@ it('the form sends only what was changed in it', async () => {
   await waitFor(() => expect(onSave).toHaveBeenCalled());
   expect(Object.assign({}, ...sent)).toEqual({ email: '', customTags: ['Portal', 'VIP'] });
   expect(stored[id].customData.notes).toBe('By the team');
+});
+
+it('a tag with a comma in its name stays one tag', async () => {
+  stored[id].customData.customTags = ['Old', 'Big, loyal'];
+  const { onSave } = open({ ...onPage, customData: { ...onPage.customData, customTags: ['Old', 'Big, loyal'] } }, ['Old', 'Big, loyal']);
+  fireEvent.click(screen.getByRole('button', { name: 'Old' }));
+  fireEvent.click(screen.getByRole('button', { name: 'save' }));
+  await waitFor(() => expect(onSave).toHaveBeenCalled());
+  expect(sent).toEqual([{ customTags: ['Big, loyal'] }]);
 });
 
 it('saving the form without a change sends nothing', async () => {

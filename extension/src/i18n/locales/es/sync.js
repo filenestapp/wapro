@@ -120,7 +120,7 @@ export default {
     syncModuleTodos: 'Tareas',
     syncModuleKnowledge: 'Base de Conocimientos',
     syncModuleCampaigns: 'Campañas',
-    syncModuleCustomTags: 'Etiquetas Personalizadas',
+    syncModuleCustomTags: 'Etiquetas',
     syncModuleActions: 'Flujo de Trabajo',
     syncModuleMedia: 'Medios',
     syncModuleMediaTags: 'Etiquetas de Medios',

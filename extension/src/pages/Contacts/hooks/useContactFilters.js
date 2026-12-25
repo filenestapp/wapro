@@ -2,15 +2,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
 import { getFilteredContact } from '../../../utils/common';
 import { sortContactsByPriority, filterContactsByCED } from '../../../utils/contactSortFilter';
-import { labelIdOf } from '../contactsModel';
 import { isOwnContact } from '../../../utils/ownContacts';
 
 /**
  * Custom hook for filtering and searching contacts
- * Handles search, tag filters, label filters, and sorting
+ * Handles search, tag filters, and sorting
  * PERFORMANCE: Includes 300ms search debouncing to reduce filter operations
  */
-export const useContactFilters = (contactsByServer, activeTab, selectedTag, selectedLabel) => {
+export const useContactFilters = (contactsByServer, activeTab, selectedTag) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [filteredContacts, setFilteredContacts] = useState([]);
@@ -49,15 +48,6 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
       currentTabContacts = currentTabContacts.filter(contact =>
         contact.customData?.customTags?.includes(selectedTag)
       );
-    }
-
-    // Apply WhatsApp label filter
-    if (selectedLabel != null && selectedLabel !== '') {
-      const wanted = labelIdOf(selectedLabel);
-      currentTabContacts = currentTabContacts.filter(contact => {
-        const contactLabels = contact.contactInfo?.labels || [];
-        return contactLabels.some(label => labelIdOf(label) === wanted);
-      });
     }
 
     // Apply search filter (using debounced search term)
@@ -114,7 +104,7 @@ export const useContactFilters = (contactsByServer, activeTab, selectedTag, sele
     else if (others.length) currentTabContacts = currentTabContacts.filter(isOwnContact);
 
     setFilteredContacts(currentTabContacts);
-  }, [contactsByServer, activeTab, selectedTag, selectedLabel, debouncedSearchTerm, showSelectedOnly, showOthers, showManualOnly, showSpamOnly, birthdayFilter, enableCedFilter, cedFilterDays]);
+  }, [contactsByServer, activeTab, selectedTag, debouncedSearchTerm, showSelectedOnly, showOthers, showManualOnly, showSpamOnly, birthdayFilter, enableCedFilter, cedFilterDays]);
 
   useEffect(() => {
     filterContacts();

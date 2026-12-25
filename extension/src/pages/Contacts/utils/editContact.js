@@ -1,14 +1,22 @@
+import { TAGS_EDITED_EVENT } from '../../../services/tagLinks/keys';
 import { DefaultCustomData } from '../../../utils/functions';
 
 /**
  * Saves only the given fields. The page can be older than the stored contact, so nothing else of it may be sent.
  * A contact that was deleted elsewhere while the page was open is added again with these fields.
+ * `isQuiet`: the tags are being compared with WhatsApp already.
  */
-export const editContact = async (contactService, contact, fields, options) => {
-  if (!options?.keepDeleted && !(await contactService.get(contact.id))) {
+export const editContact = async (contactService, contact, fields, { isQuiet = false, ...options } = {}) => {
+  const stored = await contactService.get(contact.id);
+  if (!options.keepDeleted && !stored) {
     await contactService.create({ id: contact.id, contactInfo: contact.contactInfo, customData: DefaultCustomData() });
   }
   await contactService.updateCustomData(contact.id, fields, options);
+  if (fields.customTags && !isQuiet) {
+    window.dispatchEvent(new CustomEvent(TAGS_EDITED_EVENT, {
+      detail: { id: contact.id, before: stored?.customData?.customTags || [], after: fields.customTags },
+    }));
+  }
 };
 
 /** Changes the tags that the contact has now, not those on the page. Returns the new ones. */
@@ -29,10 +37,11 @@ export const changedFields = (opened, fields) => Object.fromEntries(Object.entri
 
 const withoutTag = (tags, tag, newTag) => [...new Set(tags.flatMap(other => (other !== tag ? [other] : newTag ? [newTag] : [])))];
 
-/** Removes or renames a tag on all contacts. Returns what does the same with the contacts on the page. */
-export const replaceTag = async (contactService, tag, newTag) => {
+/** Removes or renames a tag on all contacts. `mustGoOn` throws to stop. Returns what does the same with the contacts on the page. */
+export const replaceTag = async (contactService, tag, newTag, mustGoOn = () => {}) => {
   for (const contact of await contactService.list()) {
-    if (contact.customData?.customTags?.includes(tag)) await editTags(contactService, contact, tags => withoutTag(tags, tag, newTag), { keepDeleted: true });
+    mustGoOn();
+    if (contact.customData?.customTags?.includes(tag)) await editTags(contactService, contact, tags => withoutTag(tags, tag, newTag), { keepDeleted: true, isQuiet: true });
   }
   return contacts => (contacts || []).map(contact => (contact.customData?.customTags?.includes(tag)
     ? { ...contact, customData: { ...contact.customData, customTags: withoutTag(contact.customData.customTags, tag, newTag) } }

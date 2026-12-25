@@ -29,14 +29,22 @@ const clip = (text, max = 24) => {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
+/**
+ * An older flow can still choose contacts by a label of WhatsApp. It reaches nobody until somebody chooses tags, also when
+ * the last chosen tag is taken out again (`wasByLabel`). workflowService decides the same way.
+ */
+export const choosesLabels = (filters) => filters?.selectedLabels?.length > 0
+  || Boolean(filters?.wasByLabel && !filters.selectedTags?.length);
+
 /** Who a "send a message" flow goes to. No filters means all own contacts. */
-export const describeAudience = (filters, t, labelName = (id) => id) => {
+export const describeAudience = (filters, t) => {
+  if (choosesLabels(filters)) return t('fpWhoNobody');
   const parts = [];
   if (filters?.birthdayFilter === 'custom') parts.push(t('fpWhoBirthdayDays', { days: filters.birthdayDays ?? 7 }));
   else if (filters?.birthdayFilter) parts.push(t(`fpWhoBirthday_${filters.birthdayFilter}`));
   if (filters?.cedFilter === 'custom') parts.push(t('fpWhoContractDays', { days: filters.cedDays ?? 30 }));
   else if (filters?.cedFilter) parts.push(t(`fpWhoContract_${filters.cedFilter}`));
-  const tags = [...(filters?.selectedTags || []), ...(filters?.selectedLabels || []).map(labelName)];
+  const tags = filters?.selectedTags || [];
   if (tags.length) parts.push(t('fpWhoTagged', { tags: tags.join(t('arListSeparator')) }));
   const hasMin = filters?.minAge !== undefined && filters?.minAge !== '' && filters?.minAge !== null;
   const hasMax = filters?.maxAge !== undefined && filters?.maxAge !== '' && filters?.maxAge !== null;
@@ -54,7 +62,7 @@ export const describeWhen = (trigger, schedule, t) => (
 );
 
 /** "Then" half of the sentence. */
-export const describeAction = (workflow, action, t, { templateName, labelName, actionName } = {}) => {
+export const describeAction = (workflow, action, t, { templateName, actionName } = {}) => {
   const type = flowType(workflow, action);
   if (type === 'workflowGraph') {
     const steps = (action.workflowGraph?.nodes || []).filter((node) => !['start', 'end'].includes(node.type)).length;
@@ -66,7 +74,7 @@ export const describeAction = (workflow, action, t, { templateName, labelName, a
       : action.customMessage?.trim()
         ? t('fpQuoted', { text: clip(action.customMessage) })
         : t('fpNothingYet');
-    return t('fpDoMessage', { who: describeAudience(action.contactFilters, t, labelName), what });
+    return t('fpDoMessage', { who: describeAudience(action.contactFilters, t), what });
   }
   if (!action.actionId) return t('fpDoNoAction');
   return t('fpDoAction', { action: t('fpQuoted', { text: actionName?.(action.actionId) || t('fpUnknownAction') }) });

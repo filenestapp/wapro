@@ -124,7 +124,7 @@ export default {
     syncModuleTodos: 'Todos',
     syncModuleKnowledge: 'Knowledge Base',
     syncModuleCampaigns: 'Campaigns',
-    syncModuleCustomTags: 'Custom Tags',
+    syncModuleCustomTags: 'Tags',
     syncModuleActions: 'Workflow',
     syncModuleMedia: 'Media',
     syncModuleMediaTags: 'Media Tags',

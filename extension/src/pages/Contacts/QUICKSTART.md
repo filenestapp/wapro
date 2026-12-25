@@ -52,10 +52,9 @@ See `README.md` for detailed step-by-step instructions.
 ```
 Contacts/
 ├── index.jsx              # ✅ Main component (working with placeholders)
-├── hooks/                 # ✅ All 8 hooks (complete)
+├── hooks/                 # ✅ All 7 hooks (complete)
 │   ├── useContacts.js
 │   ├── useCustomTags.js
-│   ├── useWhatsAppLabels.js
 │   ├── useContactSelection.js
 │   ├── usePagination.js
 │   ├── useContactFilters.js

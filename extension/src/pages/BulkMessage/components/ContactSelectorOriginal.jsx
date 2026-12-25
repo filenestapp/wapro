@@ -2,8 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Cake, Check, ChevronDown, ChevronLeft, ChevronRight, ListChecks, Pin, Search, SlidersHorizontal, Upload, Users, X } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { GetDisplayNameFromContact, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
-import { contactLabels, labelsByIdOf } from '../../Contacts/contactsModel';
-import { buildLabelCatalog, buildTagCatalog, labelIdOf, tagsOf } from '../utils/recipientFilters';
+import { buildTagCatalog, tagsOf } from '../utils/recipientFilters';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { formatDate } from '../../../utils/localFormat';
@@ -38,7 +37,7 @@ function FilterChips({ title, items, selected, onChange }) {
   );
 }
 
-function RecipientRow({ contact, refused, selected, onToggle, labelMap, tagColors, busy, t }) {
+function RecipientRow({ contact, refused, selected, onToggle, tagColors, busy, t }) {
   const info = contact.contactInfo || {};
   const phone = info.formattedPhone || info.phone || contact.id;
   const name = String(GetDisplayNameFromContact(info, info.formattedName || phone) || phone);
@@ -48,10 +47,9 @@ function RecipientRow({ contact, refused, selected, onToggle, labelMap, tagColor
   const birthday = contact.customData?.birthday;
   const birthdaySoon = isBirthdayThisWeek(birthday) || isBirthdayToday(birthday);
   const tags = tagsOf(contact);
-  const labels = contactLabels(contact, labelMap);
   const badge = flags.isBlocked ? 'recipientSafetyBlocked' : flags.isSpam ? 'recipientSafetySpam'
     : flags.isManual ? 'recipientSafetyManual' : group ? 'groups' : flags.isSelf ? 'me' : null;
-  const details = [...tags, ...labels.map(label => label.name)].join(' · ');
+  const details = tags.join(' · ');
   const avatar = contact.customData?.profilePicThumb;
   return (
     <button type="button" role="checkbox" aria-checked={selected}
@@ -80,7 +78,7 @@ function RecipientRow({ contact, refused, selected, onToggle, labelMap, tagColor
       </span>
       {badge && !selected && <span className="shrink-0 text-[11px] text-gray-500 dark:text-gray-300">{t(badge)}</span>}
       {details && !selected && <span className="hidden max-w-[27%] items-center gap-1 rounded-md bg-gray-100 px-2 py-1 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-200 sm:inline-flex" title={details}>
-        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: tagColors[tags[0]] || labels[0]?.colorHex || '#5B3BEA' }} />
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: tagColors[tags[0]] || '#5B3BEA' }} />
         <span className="truncate">{details}</span>
       </span>}
       {selected && <span className="flex shrink-0 flex-col items-end sm:flex-row sm:items-center sm:gap-2">
@@ -95,26 +93,23 @@ function RecipientRow({ contact, refused, selected, onToggle, labelMap, tagColor
 
 export default function ContactSelectorOriginal({
   picker, selectedContacts, setSelectedContacts, activeTab, onTabChange,
-  savedTags, availableTags, tagColors = {}, whatsappLabels,
+  savedTags, availableTags, tagColors = {},
   phoneInputText, isProcessingPhones, onPhoneInputChange, onProcessPhones, onCsvUpload, csvFileInputRef,
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const list = useRef(null);
   const { tabContacts, filteredContacts, currentPage, totalPages, setPage, rows, reviewing, setSelectedOnly,
-    eligible, search, setSearch, tags, labels, birthday, filterCount, setTags, setLabels, setBirthday } = picker;
+    eligible, search, setSearch, tags, birthday, filterCount, setTags, setBirthday } = picker;
   const manual = activeTab === 'manual' && !reviewing;
   const count = selectedContacts.size;
   const remaining = eligible.filter(contact => !selectedContacts.has(contact.id)).length;
-  const labelMap = useMemo(() => labelsByIdOf(whatsappLabels), [whatsappLabels]);
   const tagOptions = useMemo(() => buildTagCatalog([...(savedTags || []), ...(availableTags || [])], tabContacts)
     .map(tag => ({ ...tag, id: tag.name, colorHex: tagColors[tag.name] })), [savedTags, availableTags, tagColors, tabContacts]);
-  const labelOptions = useMemo(() => buildLabelCatalog(whatsappLabels, tabContacts)
-    .map(label => ({ ...label, id: labelIdOf(label) })), [whatsappLabels, tabContacts]);
 
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
-  }, [currentPage, activeTab, reviewing, search, tags, labels, birthday]);
+  }, [currentPage, activeTab, reviewing, search, tags, birthday]);
 
   const toggleOne = id => setSelectedContacts(previous => {
     const next = new Set(previous);
@@ -133,7 +128,6 @@ export default function ContactSelectorOriginal({
   };
   const clearFilters = () => {
     setTags([]);
-    setLabels([]);
     setBirthday('');
   };
   const tabs = [['personal', t('personal'), picker.peopleCount], ['group', t('groups'), picker.groupCount], ['manual', t('manual')]];
@@ -205,7 +199,6 @@ export default function ContactSelectorOriginal({
                 <div role="region" aria-label={t('filters')} className="mx-3 mt-2 max-h-[min(20vh,8rem)] min-h-[3rem] space-y-2 overflow-y-auto overscroll-contain rounded-lg bg-gray-50 p-2 text-xs dark:bg-gray-900">
                   {filterCount > 0 && <button type="button" className="float-right text-wa-green" onClick={clearFilters}>{t('clearFilters')}</button>}
                   <FilterChips title={t('customTags')} items={tagOptions} selected={tags} onChange={id => setTags(toggle(tags, id))} />
-                  <FilterChips title={t('whatsappLabels')} items={labelOptions} selected={labels} onChange={id => setLabels(toggle(labels, id))} />
                   <FilterChips title={t('birthdayFilter')} items={birthdayOptions.map(([id, key, matches]) => ({
                     id, name: t(key), count: tabContacts.filter(contact => matches(contact.customData?.birthday)).length,
                   }))} selected={[birthday]} onChange={id => setBirthday(id === birthday ? '' : id)} />
@@ -225,7 +218,7 @@ export default function ContactSelectorOriginal({
           <div ref={list} className="min-h-[6rem] flex-1 overflow-y-auto overscroll-contain border-t border-gray-100 dark:border-gray-700" role="group" aria-label={t('contactList')}>
             {rows.length ? rows.map(contact => (
               <RecipientRow key={contact.id} contact={contact} refused={picker.refused.get(contact.id)} selected={selectedContacts.has(contact.id)}
-                onToggle={toggleOne} labelMap={labelMap} tagColors={tagColors} busy={isProcessingPhones} t={t} />
+                onToggle={toggleOne} tagColors={tagColors} busy={isProcessingPhones} t={t} />
             )) : <p className="p-5 text-center text-sm text-gray-500 dark:text-gray-400">{t('noContactsFound')}</p>}
           </div>
           {totalPages > 1 && (
