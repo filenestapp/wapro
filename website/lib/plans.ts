@@ -14,13 +14,14 @@ export type Plan = {
   seats: number;
   extraSeat: {priceMonthly: number; priceYearly: number; aiCreditsMonthly: number; storage: string} | null;
   aiCreditsMonthly: number;
-  storage: string;
+  /** Cloud storage; null where the plan has no cloud files. */
+  storage: string | null;
   trialDays: number;
   featured: boolean;
 };
 
 export const PLANS: readonly Plan[] = [
-  {code: 'free', priceMonthly: 0, priceYearly: 0, seats: 1, extraSeat: null, aiCreditsMonthly: 50, storage: '100 MB', trialDays: 0, featured: false},
+  {code: 'free', priceMonthly: 0, priceYearly: 0, seats: 1, extraSeat: null, aiCreditsMonthly: 50, storage: null, trialDays: 0, featured: false},
   {code: 'pro', priceMonthly: 19, priceYearly: 182, seats: 1, extraSeat: null, aiCreditsMonthly: 2000, storage: '2 GB', trialDays: 14, featured: true},
   {code: 'business', priceMonthly: 49, priceYearly: 470, seats: 3, extraSeat: {priceMonthly: 20, priceYearly: 192, aiCreditsMonthly: 2000, storage: '2 GB'}, aiCreditsMonthly: 10000, storage: '10 GB', trialDays: 0, featured: false},
 ];

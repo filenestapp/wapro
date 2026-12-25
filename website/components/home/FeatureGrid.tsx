@@ -1,6 +1,7 @@
 import {useTranslations} from 'next-intl';
 import {BarChart3, BookOpenText, CalendarClock, Clock, UsersRound, Workflow} from 'lucide-react';
 import type {ReactNode} from 'react';
+import PlanBadge from '@/components/PlanBadge';
 import Play from '@/components/Play';
 import ReplyDemo from '@/components/home/ReplyDemo';
 import {step} from '@/lib/play-step';
@@ -22,10 +23,10 @@ const tones = ['bg-sun text-ink', 'bg-[#DCEBFF] text-[#1D4E9E]', 'bg-grape-100 t
 const waitingNames = ['Maya Reyes', 'Ravi Kumar', 'Ana Souza'];
 
 const more = [
-  {key: 'contacts', icon: UsersRound},
-  {key: 'knowledge', icon: BookOpenText},
-  {key: 'workflows', icon: Workflow},
-  {key: 'stats', icon: BarChart3},
+  {key: 'contacts', icon: UsersRound, plan: 'free'},
+  {key: 'knowledge', icon: BookOpenText, plan: 'pro'},
+  {key: 'workflows', icon: Workflow, plan: 'pro'},
+  {key: 'stats', icon: BarChart3, plan: 'pro'},
 ] as const;
 
 /** The three main jobs with a picture each, then the rest as short notes. */
@@ -82,12 +83,13 @@ export default function FeatureGrid() {
         />
       </div>
       <ul className="mt-10 grid gap-x-8 gap-y-7 sm:grid-cols-2 lg:grid-cols-4">
-        {more.map(({key, icon: Icon}) => (
+        {more.map(({key, icon: Icon, plan}) => (
           <li key={key} className="flex gap-3.5 lg:block">
             <Icon className="mt-0.5 h-6 w-6 shrink-0 text-grape-600" aria-hidden="true" />
             <div>
               <h3 className="text-[1.125rem] font-bold leading-tight lg:mt-3">{t(`${key}.title`)}</h3>
               <p className="mt-1.5 text-[0.9375rem] text-ink-soft">{t(`${key}.body`)}</p>
+              <PlanBadge plan={plan} className="mt-3" />
             </div>
           </li>
         ))}

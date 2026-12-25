@@ -106,7 +106,9 @@ function PlanCard({plan, interval, changed}: {plan: Plan; interval: BillingInter
         : t('limits.seats', {count: plan.seats}),
     },
     {icon: Sparkles, text: t(plan.extraSeat ? 'limits.aiCreditsExtra' : 'limits.aiCredits', {count: plan.aiCreditsMonthly, extra: EXTRA_SEAT_AMOUNTS.credits})},
-    {icon: HardDrive, text: t(plan.extraSeat ? 'limits.storageExtra' : 'limits.storage', {size: plan.storage, extra: EXTRA_SEAT_AMOUNTS.storage})},
+    ...(plan.storage
+      ? [{icon: HardDrive, text: t(plan.extraSeat ? 'limits.storageExtra' : 'limits.storage', {size: plan.storage, extra: EXTRA_SEAT_AMOUNTS.storage})}]
+      : []),
   ];
 
   return (
@@ -226,7 +228,7 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     },
     {
       label: tComp('rows.storage'),
-      free: {kind: 'text', text: '100 MB'},
+      free: {kind: 'bool', value: false},
       pro: {kind: 'text', text: '2 GB'},
       business: {kind: 'text', text: tComp('values.businessStorage', EXTRA_SEAT_AMOUNTS)},
     },

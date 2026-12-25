@@ -5,7 +5,7 @@ import type {PlanCode} from '@/lib/plans';
 // `points` follow the order of the texts in messages/*.json (features.<area>.points).
 export const AREA_PLANS = {
   reply: {plan: 'free', points: ['free', 'free', 'pro']},
-  contacts: {plan: 'free', points: ['free', 'free', 'free']},
+  contacts: {plan: 'free', points: ['free', 'free', 'free', 'pro']},
   campaigns: {plan: 'free', points: ['free', 'free', 'free', 'pro']},
   automation: {plan: 'pro', points: ['pro', 'pro', 'business']},
   reports: {plan: 'pro', points: ['pro', 'pro', 'pro']},

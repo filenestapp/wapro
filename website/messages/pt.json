@@ -92,7 +92,7 @@
       "saved1": "Abrimos de segunda a sábado, das 9h às 20h.",
       "saved2": "Pedidos feitos até as 15h saem no mesmo dia.",
       "saved3": "Aceitamos Pix ou pagamento na entrega.",
-      "planNote": "A tradução e a IA usam créditos de IA e exigem uma conta. O Grátis inclui 50 créditos por mês.",
+      "planNote": "A tradução e a IA usam créditos de IA e exigem uma conta: 1 crédito por tradução, 3 por rascunho de resposta. O Grátis inclui 50 créditos por mês.",
       "saved1Title": "Horário",
       "saved2Title": "Envio",
       "saved3Title": "Pagamento",
@@ -101,8 +101,8 @@
     "contacts": {
       "nav": "Clientes",
       "title": "Saiba com quem você está falando",
-      "body": "Os contatos são sincronizados do WhatsApp. Adicione suas próprias etiquetas ao lado das do WhatsApp e importe ou exporte listas em CSV.",
-      "points": "Etiquetas próprias ao lado das do WhatsApp|Importação, exportação e edição em massa em CSV|Filtre por etiqueta, origem ou aniversário",
+      "body": "Os clientes com quem você conversa viram contatos automaticamente. Adicione suas próprias etiquetas ao lado das do WhatsApp e importe ou exporte listas em CSV.",
+      "points": "Etiquetas próprias ao lado das do WhatsApp|Importação, exportação e edição em massa em CSV|Filtre por etiqueta, origem ou aniversário|Sincronize todos os contatos do WhatsApp quando quiser",
       "import": "Importar CSV",
       "export": "Exportar",
       "columns": "Nome|Etiqueta|Última conversa",
@@ -120,7 +120,7 @@
       "status": "Enviando",
       "progress": "64 de 120 enviados",
       "pause": "Pausar",
-      "planNote": "Grátis: até 20 destinatários por envio, 3 envios por dia. Pro e Business não têm esse limite. Escreva só para quem aceitou receber mensagens."
+      "planNote": "Grátis: até 20 destinatários por envio com conta, 10 sem conta, e 3 envios por dia. Pro e Business não têm esse limite. Um envio agendado só sai enquanto o WA Pro está aberto. Escreva só para quem aceitou receber mensagens."
     },
     "automation": {
       "nav": "Automação",
@@ -157,7 +157,7 @@
       },
       "recurring": {
         "title": "Fluxos recorrentes",
-        "body": "Rode um fluxo em horário fixo, como um lembrete toda segunda para pedidos não pagos."
+        "body": "Rode um fluxo em horário fixo enquanto o WA Pro está aberto, como um lembrete toda segunda para pedidos não pagos."
       },
       "desktop": {
         "title": "App para desktop",
@@ -209,7 +209,7 @@
       "q5": "Como funciona o teste grátis de 14 dias do Pro?",
       "a5": "Novos espaços de trabalho incluem um teste grátis de 14 dias do plano Pro, liberando sincronização na nuvem, mídia na nuvem, campanhas em massa, Fluxos, encaminhamento automático e 2.000 créditos de IA por mês. Não é preciso cartão. Se preferir continuar no Grátis depois, seus contatos e modelos locais continuam no seu dispositivo.",
       "q6": "Como funcionam os créditos de IA mensais?",
-      "a6": "Cada plano inclui uma cota mensal de créditos de IA para sugestões de resposta, tradução e análise de conversas: 50 créditos/mês no Grátis, 2.000/mês no Pro e 10.000/mês no Business. Cada conta extra do Business adiciona {credits, number} créditos por mês. Os créditos são renovados no primeiro dia de cada mês (UTC).",
+      "a6": "O Grátis inclui 50 créditos por mês, o Pro 2.000 e o Business 10.000. Cada conta extra do Business adiciona {credits, number}. Uma tradução usa 1 crédito, um rascunho ou uma resposta automática com IA 3 e uma análise de conversas 5. Quando acabam, as funções de IA param até você fazer upgrade ou começar o próximo mês; o resto continua funcionando. Os créditos são renovados no primeiro dia de cada mês (UTC).",
       "q7": "Podemos adicionar mais contas de WhatsApp no Business?",
       "a7": "Sim. O plano Business inclui 3 contas de WhatsApp. Cada conta extra custa {monthly} por mês ou {yearly} por ano e adiciona {credits, number} créditos de IA por mês e {storage} de armazenamento para todo o espaço de trabalho. Você pode adicionar contas na cobrança quando quiser. Reduzir contas vale a partir do próximo período de cobrança."
     },
@@ -252,14 +252,14 @@
         "credits": "{credits, number}/mês",
         "businessCredits": "10.000/mês, mais {credits, number} por conta extra",
         "businessStorage": "10 GB, mais {storage} por conta extra",
-        "freeBulk": "20 destinatários, 3 envios por dia"
+        "freeBulk": "20 destinatários (10 sem conta), 3 envios por dia"
       },
       "rows": {
         "price": "Preço (USD)",
         "trial": "Teste grátis",
         "seats": "Contas de WhatsApp",
         "aiCredits": "Créditos de IA por mês",
-        "storage": "Armazenamento",
+        "storage": "Armazenamento na nuvem",
         "localProductivity": "Contatos, etiquetas e modelos",
         "cloudSync": "Sincronização e mídia na nuvem",
         "bulkCampaigns": "Campanhas em massa e agendamento",
@@ -489,7 +489,7 @@
       },
       "workflows": {
         "title": "Automação",
-        "body": "Execute várias etapas com Fluxos ou conecte outros sistemas por API ou webhook."
+        "body": "Execute várias etapas com Fluxos. No Business, conecte outros sistemas por API ou webhook."
       },
       "knowledge": {
         "title": "Base de conhecimento",
@@ -514,7 +514,7 @@
     "faq": {
       "title": "O que saber antes de instalar",
       "q1": "Onde ficam os meus dados?",
-      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, a sincronização também guarda dados como contatos, modelos, tarefas e chamadas nos nossos servidores para uso em outros dispositivos.",
+      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, você mesmo pode ativar a sincronização na nuvem. Ela também guarda contatos, modelos, tarefas, chamadas, mensagens de conversas e arquivos nos nossos servidores, para uso em outros dispositivos. Em um espaço de trabalho Business, os administradores podem ver as conversas que os membros sincronizaram.",
       "q2": "O que a IA vê?",
       "a2": "Quando uma função de IA é usada, como tradução, rascunho, resposta automática com IA ou análise de conversas, as mensagens necessárias vão para o nosso servidor e de lá para um provedor de IA. Essas funções exigem uma conta.",
       "q3": "O WhatsApp pode restringir a minha conta?",

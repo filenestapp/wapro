@@ -92,7 +92,7 @@
       "saved1": "We're open 9am to 8pm, Monday to Saturday.",
       "saved2": "Orders placed before 3pm ship the same day.",
       "saved3": "You can pay by bank transfer or cash on delivery.",
-      "planNote": "Translation and AI use AI credits and need an account. Free includes 50 credits a month.",
+      "planNote": "Translation and AI use AI credits and need an account: 1 credit for a translation, 3 for a reply draft. Free includes 50 credits a month.",
       "saved1Title": "Opening hours",
       "saved2Title": "Shipping",
       "saved3Title": "Payment",
@@ -101,8 +101,8 @@
     "contacts": {
       "nav": "Customers",
       "title": "Know who you're talking to",
-      "body": "Contacts sync from WhatsApp. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
-      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday",
+      "body": "The customers you chat with become contacts automatically. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
+      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Sync all WhatsApp contacts at any time",
       "import": "Import CSV",
       "export": "Export",
       "columns": "Name|Tag|Last chat",
@@ -120,7 +120,7 @@
       "status": "Sending",
       "progress": "64 of 120 sent",
       "pause": "Pause",
-      "planNote": "Free: up to 20 recipients per send, 3 sends a day. Pro and Business have no such limit. Send only to people who agreed to hear from you."
+      "planNote": "Free: up to 20 recipients per send with an account, 10 without, and 3 sends a day. Pro and Business have no such limit. A scheduled send goes out only while WA Pro is open. Send only to people who agreed to hear from you."
     },
     "automation": {
       "nav": "Automation",
@@ -157,7 +157,7 @@
       },
       "recurring": {
         "title": "Recurring flows",
-        "body": "Run a flow on a schedule, like a Monday reminder for unpaid orders."
+        "body": "Run a flow on a schedule while WA Pro is open, like a Monday reminder for unpaid orders."
       },
       "desktop": {
         "title": "Desktop app",
@@ -298,7 +298,7 @@
       "q5": "How does the 14-day Pro trial work?",
       "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. No card is needed. If you stay on Free afterward, your local contacts and templates remain on your device.",
       "q6": "How do monthly AI credits work?",
-      "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Each extra Business seat adds {credits, number} credits a month. Credits start again on the first day of each month (UTC).",
+      "a6": "Free includes 50 credits a month, Pro 2,000 and Business 10,000. Each extra Business seat adds {credits, number}. A translation uses 1 credit, a reply draft or an automatic AI reply 3 and a chat analysis 5. When the credits are used up, the AI functions stop until you upgrade or the next month starts; everything else keeps working. Credits start again on the first day of each month (UTC).",
       "q7": "Can we add more WhatsApp seats to Business?",
       "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year and adds {credits, number} AI credits a month and {storage} of storage for the whole workspace. You can add seats at any time in billing. Fewer seats apply from the next billing period."
     },
@@ -341,14 +341,14 @@
         "credits": "{credits, number} / mo",
         "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
         "businessStorage": "10 GB, {storage} more per extra seat",
-        "freeBulk": "20 recipients, 3 sends a day"
+        "freeBulk": "20 recipients (10 without an account), 3 sends a day"
       },
       "rows": {
         "price": "Price (USD)",
         "trial": "Free trial",
         "seats": "WhatsApp seats",
         "aiCredits": "Monthly AI credits",
-        "storage": "Storage quota",
+        "storage": "Cloud storage",
         "localProductivity": "Contacts, tags and message templates",
         "cloudSync": "Cloud sync & cloud media library",
         "bulkCampaigns": "Bulk campaigns & scheduling",
@@ -489,7 +489,7 @@
       },
       "workflows": {
         "title": "Automation",
-        "body": "Run several steps with Flows, or connect other systems through an API or webhook."
+        "body": "Run several steps with Flows. On Business, connect other systems through an API or webhook."
       },
       "knowledge": {
         "title": "Knowledge base",
@@ -514,7 +514,7 @@
     "faq": {
       "title": "Good to know before you install",
       "q1": "Where is my data stored?",
-      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business, cloud sync also stores data such as contacts, templates, to-dos and call logs on our servers, so your other devices can use it.",
+      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. It then also stores contacts, templates, to-dos, call logs, chat messages and files on our servers, so your other devices can use them. In a Business workspace, the administrators can see the chats that members have synced.",
       "q2": "What does the AI see?",
       "a2": "When an AI function runs, such as translation, a reply draft, an automatic AI reply or chat analysis, the messages it needs are sent to our server and from there to an AI provider. AI functions need an account.",
       "q3": "Can WhatsApp restrict my account?",
