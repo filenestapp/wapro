@@ -188,12 +188,12 @@ describe('commercial startup during an API outage', () => {
   });
 
   it.each([
-    ['a sign-out', () => authService.logout()],
+    ['a sign-out', async () => authService.logout()],
     ['another account', () => (authService as any)._applyIfCurrent({ token: 'other', user: { id: 99 }, tenant, permissions: {} })],
   ])('does not go online after the question with %s', async (_, change) => {
     fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2 }, { status: 409 }));
     await appStartupManager.initialize(seat);
-    change();
+    await change();
     window.dispatchEvent(new Event('online'));
     await tick();
     expect(manager.getState().authStatus).toBe('offline');
@@ -691,6 +691,7 @@ describe('commercial startup during an API outage', () => {
     let finish!: (value: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const startup = appStartupManager.initialize(seat);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     authService.logout();
     finish(http(200, { refreshRequired: true, token: 'stale', expiresAt: 2_000_000_000 }));
     await startup;
@@ -704,6 +705,7 @@ describe('commercial startup during an API outage', () => {
     let finish!: (value: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const startup = appStartupManager.initialize(seat);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     manager.cleanupStartupListeners();
     finish(bound());
     await startup;

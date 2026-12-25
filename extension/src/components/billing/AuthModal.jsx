@@ -7,7 +7,7 @@ import { switchAccount } from '../../services/accountSwitch';
 import { GoogleAccountMismatchError, StaleSignInError, authService } from '../../services/authService';
 import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
 import { openPaymentPage } from './paymentPage';
-import { keepUpgrade, takeUpgrade } from './upgradeAfterReload';
+import { forgetUpgrade, keepUpgrade, takeUpgrade } from './upgradeAfterReload';
 import { useConnection } from '../../hooks/useAccess';
 import { currentAccount } from '../../services/currentAccount';
 import {
@@ -234,7 +234,7 @@ const AuthModal = () => {
   // The payment page could not be opened before the panel was loaded again.
   const connection = useConnection();
   useEffect(() => {
-    if (connection !== 'connected' || isLeaving()) return undefined;
+    if (connection !== 'connected') return undefined;
     // After the upgrade dialog is there as well.
     const timer = setTimeout(() => {
       const detail = takeUpgrade(currentAccount());
@@ -242,6 +242,11 @@ const AuthModal = () => {
     });
     return () => clearTimeout(timer);
   }, [connection]);
+  useEffect(() => {
+    const onSessionChanged = () => { if (!authService.isAuthenticated()) forgetUpgrade(); };
+    window.addEventListener('auth:session-changed', onSessionChanged);
+    return () => window.removeEventListener('auth:session-changed', onSessionChanged);
+  }, []);
 
   const close = () => {
     attemptRef.current += 1;
@@ -390,6 +395,8 @@ const AuthModal = () => {
   // Returns true when the dialog stays open with a notice about the payment.
   const connectAndPay = async (isCurrent, confirmNewSeat = false) => {
     if (!isCurrent()) return;
+    // This sign-in says itself what comes next.
+    forgetUpgrade();
     // The credentials are installed. Keep this attempt current until seat binding settles.
     bindingRef.current = true;
     setFinishStep('binding');
@@ -507,7 +514,7 @@ const AuthModal = () => {
     // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
     // unless the user signed out or another sign-in started meanwhile.
     if (isLeaving()) {
-      if (reopenUpgrade && checkoutCurrent()) keepUpgrade(currentAccount(), reopenUpgrade);
+      if (reopenUpgrade) keepUpgrade(currentAccount(), reopenUpgrade);
     } else if (checkoutCurrent()) {
       window.dispatchEvent(new CustomEvent('auth:dialog-signed-in'));
       if (reopenUpgrade && checkoutCurrent()) {

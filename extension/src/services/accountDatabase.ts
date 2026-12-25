@@ -3,6 +3,7 @@ import { debugLogger } from '../utils/debug';
 import type { WAProDatabase } from '../utils/database/schema';
 import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, STARTED_EMPTY_KEY, accountOf, accountRenamed, isAccount } from './account';
 import { setCover } from './access';
+import { reloadDone } from './auth/reloadOnce';
 import { readSession, readSignIn, remove, sessionKey, signInKey, type StoredSession } from './auth/sessionStore';
 
 /**
@@ -12,6 +13,8 @@ import { readSession, readSignIn, remove, sessionKey, signInKey, type StoredSess
 
 const owners = new WeakMap<WAProDatabase, string>();
 let openedFor: string | null = null;
+/** Another number was open before, until the new one could be opened. */
+let leftNumber = false;
 
 /** The database of the account cannot be opened. */
 export class AccountDatabaseError extends Error {
@@ -57,8 +60,10 @@ export function needsAnotherDatabase(session: Pick<StoredSession, 'user' | 'tena
 /** Opens the database of the account that is connected to the number, else of the last one. */
 export async function openDatabaseFor(number: string): Promise<void> {
   if (openedFor === number) return;
-  const wasOpen = openedFor !== null;
-  if (wasOpen) await closeOpenDatabase();
+  if (openedFor !== null) {
+    leftNumber = true;
+    await closeOpenDatabase();
+  }
   await initializeDatabase(number);
   const first = getCurrentDatabase();
   const [owner, last, language, theme] = (await first.settings.bulkGet([DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, 'language', 'theme'])).map(row => row?.value);
@@ -80,7 +85,8 @@ export async function openDatabaseFor(number: string): Promise<void> {
   }
   openedFor = number;
   // It was about an account of the other number.
-  if (wasOpen) setCover(null);
+  if (leftNumber) setCover(null);
+  leftNumber = false;
   // The panel is covered while another account is being connected.
   const signIn = readSignIn(number);
   if (signIn && needsAnotherDatabase(signIn)) setCover('CONNECTING');
@@ -90,6 +96,7 @@ export async function openDatabaseFor(number: string): Promise<void> {
 export async function leaveAccountDatabase(number: string): Promise<void> {
   remove(signInKey(number));
   remove(sessionKey(number));
+  reloadDone();
   try {
     await getDatabaseForUser(number).settings.delete(LAST_ACCOUNT_KEY);
   } finally {

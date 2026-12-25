@@ -1,4 +1,5 @@
 import { ACCESS_EVENT, getConnection, getCover, isLeaving, mayUseCloud, setConnection, startTimer } from './access';
+import { readOwner } from './accountDatabase';
 import { switchAccount } from './accountSwitch';
 import { StaleSignInError, authService } from './authService';
 import { rereadPlan } from './billingService';
@@ -217,6 +218,9 @@ class AppStartupManager {
     const current = () => startup === this.startupGeneration;
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
+      // Another tab may have connected the first account since the database was opened.
+      if (!restored) await readOwner();
+      if (!current()) return;
       if (restored || authService.restoreSession(currentUser.id, true)) {
         const account = authService.getAccountName();
         const answer = await this.connect(currentUser, locale, { startupManaged: true, isCurrent: current });

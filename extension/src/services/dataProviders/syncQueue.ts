@@ -126,6 +126,8 @@ class SyncQueueManager {
   /** Changes that are sent without waiting here. */
   private direct = new Set<Change & { payload: any; timestamp: number }>();
   private loaded = new WeakSet<WAProDatabase>();
+  /** The account of a sign-in that was not connected yet, and the seat that the server answered with. */
+  private renamed = new WeakMap<WAProDatabase, { from: string; to: string }>();
   private lastTimestamp = 0;
   private processInterval: number = RETRY_MS;
   private intervalId: NodeJS.Timeout | null = null;
@@ -133,8 +135,17 @@ class SyncQueueManager {
   constructor() {
     this.startPeriodicProcessing();
     onAccountRenamed((from, to) => {
-      for (const item of this.queue) if (item.account === from && item.database === getCurrentDatabase()) item.account = to;
+      this.renamed.set(getCurrentDatabase(), { from, to });
+      for (const item of this.queue) this.rename(item);
     });
+  }
+
+  /** Returns whether the change was saved for the account as it was before the server answered. */
+  private rename(item: Pick<QueueItem, 'account' | 'database'>): boolean {
+    const known = this.renamed.get(item.database);
+    if (!known || item.account !== known.from) return false;
+    item.account = known.to;
+    return true;
   }
 
   /** Ask for it when a change is made. The changes are sent in this order, also after a restart. */
@@ -163,6 +174,7 @@ class SyncQueueManager {
     };
     // Nobody could send it.
     if (!isAccount(queueItem.account)) return;
+    this.rename(queueItem);
 
     await this.loadBefore(queueItem);
     await this.saveUnsaved();
@@ -171,6 +183,8 @@ class SyncQueueManager {
       if (await this.joinWithNeighbour(queueItem) || await this.isRepeated(queueItem)) return;
       try {
         await this.saveQueueToDatabase(queueItem, payload);
+        // The answer came while it was saved.
+        if (this.rename(queueItem)) await queueItem.database.syncQueue.update(queueItem.id, { account: queueItem.account });
       } catch (error) {
         debugLogger.error('Failed to save queue item to database:', error);
         // It is sent all the same, unless the app closes before that.

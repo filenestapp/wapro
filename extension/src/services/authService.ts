@@ -980,7 +980,7 @@ export const authService = {
   _followOwner(): void {
     const number = getOpenNumber();
     if (this._savedAs && this._state.userAuth) {
-      if (getConnection() !== 'connected') this._coverOther(this._state.userAuth);
+      this._coverOther(this._state.userAuth);
       return;
     }
     const stored = number && readSession(number);

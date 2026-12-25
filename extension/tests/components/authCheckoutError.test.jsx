@@ -169,11 +169,32 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       expect(within(dialog).getByRole('radio', { name: /Yearly/ })).toBeChecked();
       expect(within(dialog).getByRole('alert')).toBeInTheDocument();
       expect(await start()).toBeNull();
+      // Signed out, or paid with a newer sign-in.
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      authenticated = false;
+      act(() => window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: {} })));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      billingService.createCheckoutSession.mockResolvedValue('https://checkout.stripe.com/c/pay/cs_1');
+      cleanup();
+      setConnection('none');
+      steps = [];
+      await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['payment page', 'reload']));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
       sessionStorage.setItem('wapro_upgrade_after_reload', kept);
       currentAccountModule.currentAccount.mockReturnValue('7:3');
       expect(await start()).toBeNull();
       expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
       setConnection('none');
+    });
+
+    it('keeps nothing for a sign-in that has ended meanwhile', async () => {
+      signInSucceeds('login');
+      billingService.createCheckoutSession.mockImplementation(async () => { authenticated = false; throw new Error('down'); });
+      await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['reload']));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
     });
 
     it('waits until the notice about the payment is closed', async () => {

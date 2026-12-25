@@ -14,7 +14,7 @@ import { beginDispatch } from '../../src/services/bulkDispatchSession';
 import { changingAccount } from '../../src/services/currentAccount';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
-import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY } from '../../src/services/account';
+import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY, onAccountRenamed } from '../../src/services/account';
 import { sendReady, watchCover } from '../../src/services/panelReady';
 import { websocketService } from '../../src/services/websocketService';
 import { whatsappService } from '../../src/services/whatsapp';
@@ -161,9 +161,10 @@ describe('the database of an account', () => {
     localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(2)));
     await start();
     const plan = async (cloud: object[]) => planSettingsSync(cloud as any, await db.settings.toArray());
+    await db.settings.put({ key: LEFT_AT_KEY, value: 'x' } as any);
     const uploads = async (cloud: object[] = []) => (await plan(cloud)).toUpload.map(({ key }) => key);
     const all = await uploads();
-    for (const key of ['language', 'theme', DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, STARTED_EMPTY_KEY]) expect(all).not.toContain(key);
+    for (const key of ['language', 'theme', DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY]) expect(all).not.toContain(key);
     // An older choice of the account in the cloud wins.
     const older = [{ key: 'language', value: 'es', updatedAt: new Date(0) }, { key: 'theme', value: 'light', updatedAt: new Date(0) }];
     expect((await plan(older)).toDownload).toEqual(older);
@@ -179,11 +180,33 @@ describe('the database of an account', () => {
     await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
     await signIn(1);
     await syncQueue.addToQueue({ id: 'q', operation: vi.fn(), operationType: 'update', entityType: 'contact', entityId: 'c1', timestamp: 1, refused: true }, { payload: { notes: 'x' } });
+    await db.syncQueue.add({ ...(await db.syncQueue.toArray())[0], id: 'other', account: '7:3' });
+    const { queue } = syncQueue as any;
+    const elsewhere = { ...queue.find((item: any) => item.id === 'q'), id: 'elsewhere', database: {} };
+    queue.push(elsewhere);
+    // The last one is being saved while the server answers.
+    const late = (id: string, entityId: string) => syncQueue.addToQueue(
+      { id, operation: vi.fn(), operationType: 'update', entityType: 'contact', entityId, timestamp: 2, refused: true, account: '7:1', database: getCurrentDatabase() }, { payload: { notes: 'y' } },
+    );
+    const save = (syncQueue as any).saveQueueToDatabase.bind(syncQueue);
+    let goOn!: () => void;
+    const saving = vi.spyOn(syncQueue as any, 'saveQueueToDatabase').mockImplementationOnce(async (...args: any[]) => {
+      const row = { ...args[0] };
+      await new Promise<void>(resolve => { goOn = resolve; });
+      await save(row, args[1]);
+    });
+    const during = late('during', 'c2');
+    await vi.waitFor(() => expect(saving).toHaveBeenCalled());
     answers['bind-whatsapp'] = () => ok(account(9));
     await appStartupManager.tryToConnect();
+    goOn();
+    await during;
+    await late('after', 'c3');
     expect(databaseOwner()).toBe('7:9');
-    expect((await db.syncQueue.toArray()).map(row => row.account)).toEqual(['7:9']);
-    expect((syncQueue as any).queue.filter((item: any) => item.id === 'q').map((item: any) => item.account)).toEqual(['7:9']);
+    const ids = ['after', 'during', 'q'];
+    expect((await db.syncQueue.toArray()).map(row => [row.id, row.account])).toEqual(ids.map(id => [id, '7:9']));
+    expect((syncQueue as any).queue.filter((item: any) => ids.includes(item.id) && item.account === '7:9')).toHaveLength(3);
+    expect(elsewhere.account).toBe('7:1');
   });
 
   it('can be left when it does not open', async () => {
@@ -197,9 +220,11 @@ describe('the database of an account', () => {
       return this.name.endsWith('-7-2') ? Dexie.Promise.reject(new Error('disk')) as any : open.call(this);
     });
     await expect(openDatabaseFor(ONE.id)).rejects.toThrow(AccountDatabaseError);
+    localStorage.setItem(signInKey(ONE.id), JSON.stringify({ ...account(2), id: 's' }));
+    sessionStorage.setItem('wapro_reloaded_for:7:2', '1');
     await leaveAccountDatabase(ONE.id);
     broken.mockRestore();
-    expect(readSession(ONE.id)).toBeNull();
+    expect([readSession(ONE.id), readSignIn(ONE.id), sessionStorage.length]).toEqual([null, null, 0]);
     await openDatabaseFor(ONE.id);
     expect([name(), databaseOwner()]).toEqual([FIRST, '7:1']);
   });
@@ -208,7 +233,10 @@ describe('the database of an account', () => {
     await start();
     // The other tab was faster.
     await db.settings.put({ key: DATABASE_OWNER_KEY, value: '7:2' } as any);
-    expect(await claimDatabase(ONE.id, '7:1')).toBe(false);
+    const renamed = vi.fn();
+    onAccountRenamed(renamed);
+    expect(await claimDatabase(ONE.id, '7:1', '7:5')).toBe(false);
+    expect(renamed).not.toHaveBeenCalled();
     expect([databaseOwner(), await setting(DATABASE_OWNER_KEY)]).toEqual(['7:2', '7:2']);
     await expect(claimDatabase('6580002222@c.us', '7:2')).rejects.toThrow('another WhatsApp number');
   });
@@ -430,6 +458,17 @@ describe('another tab connects the first account of the database', () => {
     await vi.waitFor(() => expect(getCover()).toBe('CONNECTING'));
   });
 
+  it('before the start of this one has read the saved sign-in', async () => {
+    authService.logout();
+    await db.settings.put({ key: DATABASE_OWNER_KEY, value: '7:1' } as any);
+    localStorage.setItem(signInKey(ONE.id), JSON.stringify({ ...account(2), id: 's' }));
+    coverWhileAsked = [];
+    manager.cleanupStartupListeners();
+    await appStartupManager.initialize(ONE);
+    expect(coverWhileAsked).toEqual(['CONNECTING']);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  });
+
   it('and then a second one: this tab is loaded again', async () => {
     await db.settings.put({ key: DATABASE_OWNER_KEY, value: '7:1' } as any);
     localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(2)));
@@ -439,17 +478,22 @@ describe('another tab connects the first account of the database', () => {
   });
 });
 
-it('a sign-in that could not be saved can be left, and nothing is loaded again', async () => {
+it.each(['a new sign-in', 'another seat'])('%s that could not be saved can be left, and nothing is loaded again', async (what) => {
   localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(1)));
   await start();
-  await signIn(2);
+  if (what === 'another seat') answers['bind-whatsapp'] = () => ok(account(9));
+  else await signIn(2);
   const save = vi.mocked(localStorage.setItem).getMockImplementation()!;
   vi.mocked(localStorage.setItem).mockImplementation((key, value) => {
     if (key === sessionKey(ONE.id)) throw new Error('full');
     save(key, value);
   });
-  await appStartupManager.tryToConnect();
+  if (what === 'another seat') await authService.bindWhatsApp(ONE);
+  else await appStartupManager.tryToConnect();
   expect(getCover()).toBe('NOT_SAVED');
+  tokens = [];
+  await appStartupManager.tryToConnect();
+  expect(tokens).toEqual([]);
   await switchAccount();
   expect(reload).not.toHaveBeenCalled();
   authService.logout();
@@ -464,6 +508,10 @@ it('the cover of a number ends when the panel opens another number', async () =>
   await closeOpenDatabase();
   await openDatabaseFor(ONE.id);
   expect(getCover()).toBe('CONNECTING');
+  const broken = vi.spyOn(Dexie.prototype, 'open').mockImplementation(() => Dexie.Promise.reject(new Error('disk')) as any);
+  await expect(openDatabaseFor('6580002222@c.us')).rejects.toThrow('disk');
+  expect(getCover()).toBe('CONNECTING');
+  broken.mockRestore();
   await openDatabaseFor('6580002222@c.us');
   expect(getCover()).toBeNull();
 });

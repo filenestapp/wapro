@@ -288,3 +288,11 @@ it('starts covered, and reads the contacts only when it goes on', async () => {
   expect(screen.getByRole('button', { name: 'Change locale' })).toBeInTheDocument();
   expect(whatsappService.getAllContacts).toHaveBeenCalledOnce();
 });
+
+it('offers to sign out when the database of the account does not open', async () => {
+  vi.mocked(accountDatabase.openDatabaseFor).mockRejectedValue(new accountDatabase.AccountDatabaseError(new Error('disk')));
+  render(<StrictMode><App /></StrictMode>);
+  await advance(10);
+  expect(screen.getByRole('alert')).toHaveTextContent('disk');
+  expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+});
