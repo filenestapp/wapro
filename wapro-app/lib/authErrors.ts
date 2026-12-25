@@ -1,4 +1,4 @@
-import { ApiError, WhatsAppNotConnectedError } from '@/lib/api';
+import { ApiError, RENEWAL_FAILED, SIGN_IN_CHANGED, WhatsAppNotConnectedError } from '@/lib/api';
 
 type Translate = (key: string, vars?: Record<string, unknown>) => string;
 
@@ -31,6 +31,13 @@ export const CODE_FIELD_ERRORS = new Set(['INVALID_CODE', 'CODE_EXPIRED', 'TOO_M
 export const authErrorCode = (err: unknown): string | number | undefined =>
   err instanceof ApiError ? err.code : undefined;
 
+/** The text for a failed request of a signed-in person. */
+export const requestErrorText = (t: Translate, err: unknown, fallback: string): string => {
+  if (err instanceof ApiError && err.code === RENEWAL_FAILED) return t('auth.error.server');
+  if (err instanceof ApiError && err.code === SIGN_IN_CHANGED) return t('auth.error.signInChanged');
+  return err instanceof Error ? err.message : fallback;
+};
+
 /** A translatable message: rendered with t(key, vars) so it follows language changes. */
 export interface Msg {
   key: string;
@@ -55,6 +62,7 @@ export function authErrorMsg(err: unknown, context: 'login' | 'register' | 'rese
   if (!(err instanceof ApiError)) return { key: 'login.networkError' };
   const { code, status } = err;
   if (code === 'NETWORK_ERROR') return { key: 'login.networkError' };
+  if (code === SIGN_IN_CHANGED) return { key: 'auth.error.signInChanged' };
   if (code === 'INVALID_RESPONSE') return { key: 'auth.error.server' };
   if (typeof code === 'string' && STRING_CODES.has(code)) {
     if (code === 'RESEND_COOLDOWN') {

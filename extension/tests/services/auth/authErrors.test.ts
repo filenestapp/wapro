@@ -33,12 +33,16 @@ describe('auth error messages', () => {
 
   it('does not blame the details that the user typed when the server has a problem', () => {
     for (const operation of ['login', 'register', 'reset', 'google', 'sendCode'] as const) {
-      for (const error of [apiError(500, 500), apiError(502, 502), apiError(503, 'UNKNOWN')]) {
+      for (const error of [apiError(500, 500), apiError(502, 502), apiError(503, 'UNKNOWN'), apiError(504, 504)]) {
         expect(authErrorMessage(t, error, operation)).toBe('authErrorServer');
       }
     }
     expect(authErrorMessage(t, apiError(0, -1), 'login')).toBe('authErrorNetwork');
     expect(authErrorMessage(t, apiError(0, -2), 'login')).toBe('authErrorServer');
+    for (const operation of ['login', 'register', 'reset'] as const) {
+      expect(authErrorMessage(t, new Error('Unexpected sign-in response'), operation)).toBe('authErrorServer');
+      for (const status of [404, 405, 413]) expect(authErrorMessage(t, apiError(status, status), operation)).toBe('authErrorServer');
+    }
     expect(authErrorMessage(t, apiError(400, 400), 'login')).toBe('billingAuthErrorFallback');
     for (const locale of ['en', 'es', 'pt', 'zh'] as const) expect(translations[locale].authErrorServer).toBeTruthy();
   });

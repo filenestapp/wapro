@@ -225,15 +225,18 @@ const App: React.FC = () => {
     );
   }
 
-  if (restoreError) {
-    return <ServerProblem error={restoreError} onSignOut={logout} />;
-  }
+  const signOut = async () => {
+    await logout();
+    // The next person to sign in here does not start at this person's page.
+    navigate('/login', { replace: true });
+  };
 
   if (!isAuthenticated) {
     const authPath = location.pathname.replace(/\/+$/, '');
-    if (authPath === '/register') return <RegisterPage />;
     const checkout = authPath === '/billing' && new URLSearchParams(location.search).get('checkout');
     if (checkout === 'success' || checkout === 'canceled') return <CheckoutResult canceled={checkout === 'canceled'} />;
+    if (restoreError) return <ServerProblem error={restoreError} onSignOut={signOut} />;
+    if (authPath === '/register') return <RegisterPage />;
     if (authPath === '/forgot-password') return <ForgotPasswordPage />;
     return <LoginPage />;
   }
@@ -260,11 +263,7 @@ const App: React.FC = () => {
       onLocaleChange={setLocale}
       onThemeModeChange={setThemeMode}
       onNavigate={(key) => navigate(`/${key}`)}
-      onLogout={async () => {
-        await logout();
-        // The next person to sign in here does not start at this person's page.
-        navigate('/login', { replace: true });
-      }}
+      onLogout={signOut}
       onChangeMailbox={canChangeMailbox ? () => setChangingMailbox(true) : undefined}
     >
       {changingMailbox && canChangeMailbox && (

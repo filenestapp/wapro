@@ -31,6 +31,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { apiClient, ApiError } from '@/lib/api';
+import { requestErrorText } from '@/lib/authErrors';
 import { useContacts, ContactInfo } from '@/lib/contactsContext';
 import { markAsRead } from '@/lib/unreadTracker';
 import { useI18n } from '@/components/I18nProvider';
@@ -323,9 +324,9 @@ export default function ChatPanel({ chatId, onBack, showBackButton = true }: Cha
         });
         return err.message;
       }
-      return err instanceof Error ? err.message : fallbackMsg;
+      return requestErrorText(t, err, fallbackMsg);
     },
-    []
+    [t]
   );
 
   const loadMessages = useCallback(

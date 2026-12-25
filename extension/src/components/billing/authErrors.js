@@ -64,5 +64,6 @@ export const authErrorMessage = (t, error, operation) => {
   if (operation === 'google') return t('authErrorGoogleFailed');
   // Code delivery is also used during Google signup, before any password is entered.
   if (operation === 'sendCode') return t('authErrorFailed');
-  return t('billingAuthErrorFallback');
+  // Any other answer says nothing about the details, for example a page of a proxy.
+  return t(status === 400 ? 'billingAuthErrorFallback' : 'authErrorServer');
 };
