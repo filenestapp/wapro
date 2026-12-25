@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"net/http"
+	"errors"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -36,12 +36,13 @@ func AuthResolver(authService *services.AuthService) gin.HandlerFunc {
 		}
 
 		user, tenant, err := authService.AuthenticateToken(c.Request.Context(), token)
+		if errors.Is(err, services.ErrInvalidToken) {
+			response.UnauthorizedError(c, "error.auth.invalidToken")
+			return
+		}
 		if err != nil {
-			status := http.StatusUnauthorized
-			if err != services.ErrInvalidToken {
-				status = http.StatusInternalServerError
-			}
-			response.Error(c, status, http.StatusUnauthorized, "error.auth.invalidToken")
+			// Clients end the sign-in on 401 and on the message of an invalid token.
+			response.InternalServerError(c, "Something went wrong. Please try again later.", err)
 			return
 		}
 

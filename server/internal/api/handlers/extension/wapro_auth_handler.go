@@ -96,8 +96,12 @@ func (h *WaproAuthHandler) SendOTP(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	user, err := h.findUserByPhone(ctx, req.Phone)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.NotFoundError(c, "User not found. Please ensure your WhatsApp is connected.")
+		return
+	}
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 	if h.wsHandler == nil || !h.wsHandler.IsUserOnline(strconv.FormatUint(uint64(user.ID), 10)) {
@@ -148,17 +152,29 @@ func (h *WaproAuthHandler) VerifyOTP(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	user, err := h.findUserByPhone(ctx, req.Phone)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.NotFoundError(c, "User not found")
 		return
 	}
-	const invalid = "OTP expired or invalid. Please request a new one."
+	if err != nil {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
+	const (
+		invalid = "OTP expired or invalid. Please request a new one."
+		// The code is used up, or it is not known whether it is.
+		failed = "Something went wrong. Please request a new code."
+	)
 	if h.redis == nil {
 		response.BadRequestError(c, invalid)
 		return
 	}
 	result, err := consumeWhatsAppOTP.Run(ctx, h.redis, []string{whatsappOTPKey(user)}, req.Code).Int()
-	if err != nil || result == 0 {
+	if err != nil {
+		response.InternalServerError(c, failed, err)
+		return
+	}
+	if result == 0 {
 		response.BadRequestError(c, invalid)
 		return
 	}
@@ -181,7 +197,7 @@ func (h *WaproAuthHandler) VerifyOTP(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		response.InternalServerError(c, "Failed to generate token", err)
+		response.InternalServerError(c, failed, err)
 		return
 	}
 	response.Success(c, verifyOtpResponse{Token: token, ExpiresAt: expiresAt})

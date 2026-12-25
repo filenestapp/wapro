@@ -224,8 +224,11 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 			})
 		case errors.Is(err, services.ErrTenantInactive):
 			response.Error(c, http.StatusForbidden, http.StatusForbidden, "Workspace is inactive")
-		default:
+		case errors.Is(err, services.ErrExternalIDRequired), errors.Is(err, services.ErrExternalIDTooLong),
+			errors.Is(err, services.ErrWorkspaceRequired), errors.Is(err, services.ErrUserNotFound):
 			response.BadRequestError(c, err.Error())
+		default:
+			response.InternalServerError(c, h.t(c, "error.internal"), err)
 		}
 		return
 	}
@@ -349,6 +352,10 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 
 	// Attempt to refresh token
 	newToken, expiresAt, refreshed, err := h.auth.RefreshToken(tokenString)
+	if err != nil && !errors.Is(err, services.ErrInvalidToken) {
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
+	}
 	if err != nil {
 		response.UnauthorizedError(c, h.t(c, "error.unauthorized"))
 		return
