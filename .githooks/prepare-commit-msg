@@ -2,6 +2,9 @@
 # Refuses every commit on main and in the primary checkout, which only follows main.
 # This hook also runs for merges, cherry-picks and reverts. A fast-forward update creates no commit.
 # Enable it once per clone: git config core.hooksPath .githooks
+#
+# Limits: "git am" does not run this hook. Git reads the hook from the checked-out files, so it does
+# nothing on a branch without .githooks. After a refused merge, run "git merge --abort".
 set -euo pipefail
 
 if [[ "$(git branch --show-current)" == main ]]; then

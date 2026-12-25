@@ -458,9 +458,8 @@ npm run dist:update:win
 ```
 
 Run the macOS command on macOS and the Windows command on Windows for signed
-production releases. Both commands increment from the same source version when
-run as separate jobs in the build matrix, producing the same app version for
-both platforms.
+production releases. Run both commands from the same commit, so that both
+platforms get the same app version.
 
 Windows update builds require `WIN_CSC_LINK` by default. If an existing
 unsigned distribution must be repaired before a certificate is available, an

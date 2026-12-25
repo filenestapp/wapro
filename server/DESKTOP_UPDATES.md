@@ -147,8 +147,10 @@ npm run dist:update
 
 The command builds the signed production application, uploads the generated
 artifacts directly to R2, and publishes the new feed metadata. The bundled
-extension version is incremented and synchronized with the desktop app version,
-so an extension-only change is delivered as a desktop application update.
+extension and the desktop app have the same version, so an extension-only change
+is delivered as a desktop application update. Set the next version first, in a
+pull request, with `npm --prefix ../extension run release:version -- patch`.
+The command stops when the version is not newer than the published one.
 
 For complete architecture matrices, run the platform-specific commands on their
 native build hosts:

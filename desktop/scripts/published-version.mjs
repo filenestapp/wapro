@@ -7,9 +7,11 @@ export const updateMetadataNames = {
   linux: 'latest-linux.yml',
 };
 
+const releaseVersion = /^\d+\.\d+\.\d+$/;
+
 export function isNewerVersion(version, published) {
   const parse = (value) => {
-    if (!/^\d+\.\d+\.\d+$/.test(value)) {
+    if (!releaseVersion.test(value)) {
       throw new Error(`A release version must use MAJOR.MINOR.PATCH: ${value}`);
     }
     return value.split('.').map(Number);
@@ -30,12 +32,24 @@ export async function assertNewerThanPublished({ updateUrl, targetPlatform, vers
   const feed = new URL(metadataName, `${updateUrl.trim().replace(/\/+$/, '')}/`);
   const response = await fetch(feed, { signal: AbortSignal.timeout(15_000) });
   if (response.status === 404) {
-    return; // Nothing is published for this platform yet.
+    console.warn(
+      `WARNING: ${feed.href} returned 404, so ${version} was not compared with a published version. ` +
+        'This is expected only for the first release of a platform.'
+    );
+    return;
   }
   if (!response.ok) {
     throw new Error(`Unable to read the published version from ${feed.href}: ${response.status}`);
   }
-  const published = String(parseYAML(await response.text())?.version);
+  let published;
+  try {
+    published = parseYAML(await response.text())?.version;
+  } catch {
+    published = undefined;
+  }
+  if (!releaseVersion.test(published)) {
+    throw new Error(`${feed.href} returned no update metadata with a MAJOR.MINOR.PATCH version.`);
+  }
   if (!isNewerVersion(version, published)) {
     throw new Error(
       `Version ${version} is not newer than the published ${published}. Set the next version with ` +

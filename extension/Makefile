@@ -139,13 +139,13 @@ format-check: ## Check code formatting
 ## Version Commands
 
 version-patch: ## Increment patch version (1.0.0 → 1.0.1)
-	npm version patch
+	npm run release:version -- patch
 
 version-minor: ## Increment minor version (1.0.0 → 1.1.0)
-	npm version minor
+	npm run release:version -- minor
 
 version-major: ## Increment major version (1.0.0 → 2.0.0)
-	npm version major
+	npm run release:version -- major
 
 ## Git Commands
 
@@ -213,9 +213,7 @@ workflow-release: clean build-prod package-all ## Release workflow: build and cr
 	@echo '$(GREEN)✓ Release ready!$(NC)'
 	@echo '$(CYAN)Don'\''t forget to:'$(NC)'
 	@echo '  1. Test the packages'
-	@echo '  2. Commit changes with version bump'
-	@echo '  3. Create git tag'
-	@echo '  4. Push to remote'
+	@echo '  2. Create a git tag for the released commit'
 
 ## Security Commands
 
