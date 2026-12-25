@@ -170,6 +170,12 @@ export const createContactOps = ({ db, log }: Deps) => ({
     invalidateContactCache();
   },
 
+  /** These contacts have no second ID any more. */
+  async removeDuplicateIds(ids: string[]): Promise<void> {
+    await db.contacts.where('id').anyOf(ids).modify(({ contactInfo }) => { contactInfo.duplicateIds = []; });
+    invalidateContactCache();
+  },
+
   async hasBlockedContacts(): Promise<boolean> {
     return !!(await db.contacts.filter(({ contactInfo }) => !!contactInfo?.isContactBlocked).first());
   },

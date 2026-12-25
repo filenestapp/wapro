@@ -296,3 +296,16 @@ it('offers to sign out when the database of the account does not open', async ()
   expect(screen.getByRole('alert')).toHaveTextContent('disk');
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
 });
+
+it.each([['is covered', true], ['cannot start completely', false]])('the contacts are read later if the panel %s', async (_name, covered) => {
+  apiReady = true;
+  const later = vi.spyOn(contactService, 'readAgainLater').mockImplementation(() => {});
+  if (covered) refusal = { code: 'SEAT_DISABLED', status: 403 };
+  else vi.mocked(timeBasedReplyService.getActiveTimeBasedReplies).mockRejectedValue(new Error('No database'));
+  const view = render(<App />);
+  await act(async () => { releaseLanguage(); });
+  await advance(300);
+  expect(contactService.syncWhatsAppContacts).not.toHaveBeenCalled();
+  expect(later).toHaveBeenCalled();
+  view.unmount();
+});

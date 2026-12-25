@@ -3,7 +3,7 @@ import { isPersonalContact } from '../../../utils/contactSelectorUtils';
 import { getFilteredContact } from '../../../utils/common';
 import { getDaysUntilBirthday, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
 import { hasAnyLabel, tagsOf } from '../utils/recipientFilters';
-import { getRecipientSafetyFlags } from '../utils/recipientSafety';
+import { onePerPerson, refusedContacts } from '../../../utils/contactPairs';
 import { isOwnContact } from '../../../utils/ownContacts';
 
 const PAGE_SIZE = 20;
@@ -56,8 +56,8 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   // People that the user never had contact with are only listed when asked for. "Select all" then takes only them.
   const [own, others] = useMemo(() => {
     const found = search.trim() ? getFilteredContact(matching, search.trim().toLowerCase()) : matching;
-    return [found.filter(isOwnContact), found.filter(contact => !isOwnContact(contact))];
-  }, [matching, search]);
+    return [found.filter(isOwnContact), found.filter(contact => !isOwnContact(contact))].map(list => onePerPerson(list, people, selected));
+  }, [matching, search, people, selected]);
   const results = showOthers ? others : own;
 
   // The review view includes every selected ID, even on another tab or
@@ -65,7 +65,8 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   const filteredContacts = useMemo(() => reviewing
     ? Array.from(selected, id => contactMap.get(id) || { id })
     : results, [reviewing, selected, contactMap, results]);
-  const eligible = useMemo(() => results.filter(contact => !getRecipientSafetyFlags(contact).isHardBlocked), [results]);
+  const refused = useMemo(() => refusedContacts([...contacts, ...groups]), [contacts, groups]);
+  const eligible = useMemo(() => results.filter(contact => !refused.has(contact.id)), [results, refused]);
   // A filter can change after selection. Only summarize tags that describe
   // the recipients and never imply that an unrelated selection is filtered.
   const recipientTags = useMemo(() => {
@@ -89,11 +90,13 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   useEffect(() => { if (!selected.size) setSelectedOnly(false); }, [selected.size]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
+  const peopleCount = useMemo(() => onePerPerson(people.filter(isOwnContact), people).length, [people]);
+
   return {
     search, setSearch, tags, setTags, labels, setLabels, birthday, setBirthday,
     filterCount, reviewing, setSelectedOnly, hiddenCount, tabContacts, filteredContacts, recipientTags,
     othersCount: others.length, showOthers, setShowOthers,
-    peopleCount: people.filter(isOwnContact).length, groupCount: groups.length, eligible,
+    peopleCount, groupCount: groups.length, eligible, refused,
     currentPage, totalPages, setPage, offset,
     rows: filteredContacts.slice(offset, offset + PAGE_SIZE),
   };

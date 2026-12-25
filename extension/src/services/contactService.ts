@@ -2,15 +2,17 @@ import type { DbContact, WAContact } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
 import type { ContactFilter, ContactSyncOptions, ContactUpdateOptions } from './dataProviders/types';
 import whatsappService from './whatsapp';
-import { getCurrentDatabase } from '../utils/database';
+import { dbUtils, getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { isCloudSyncEnabled } from './syncTimeManager';
-import { watchAccount } from './currentAccount';
+import { currentAccount, watchAccount } from './currentAccount';
 import { getCover } from './access';
 import { areChatsKnown, setChatsKnown } from './chatsKnown';
 import { CONTACTS_CHANGED_EVENT } from './sync/contactSyncManager';
+import { updateSkipped } from './sync/skippedContacts';
+import { isOldLink, noteReported } from '../utils/contactPairs';
 import { isOwnContact, typedNames } from '../utils/ownContacts';
 import { removeDuplicates, withKnownIds, withSureDuplicates } from './contactDuplicates';
 
@@ -80,14 +82,21 @@ const READ_AGAIN_AFTER_MS = [30_000, 60_000, 120_000, 300_000];
 /** Once more after the chats are known: a very large account may still have been loading them. */
 const READ_LAST_AFTER_MS = 300_000;
 let readAgainTimer: ReturnType<typeof setTimeout> | undefined;
-/** The database for which the last reading is done. */
-let readLastFor: string | undefined;
+/** An account that always gets new chats never has as many as the time before. After so many readings it is enough. */
+const MAX_LAST_READINGS = 6;
+/**
+ * How far the readings of a database are. `chats`: how many there were the last time, if WhatsApp could list them.
+ * `isDone`: the contacts are not read again. `isSure`: a chat that is missing does not exist.
+ */
+const newReadings = (database = '') => ({ database, chats: undefined as number | undefined, lastOnes: 0, isDone: false, isSure: false });
+let readings = newReadings();
+const readingsOf = (database: string) => (readings.database === database ? readings : (readings = newReadings(database)));
 
 /** Goes on after a sign-in or sign-out: the contacts belong to the WhatsApp number. */
 function readAgain(attempt = 0): void {
   clearTimeout(readAgainTimer);
   const database = getCurrentDatabase().name;
-  if (readLastFor === database) return;
+  if (readingsOf(database).isDone) return;
   const isLast = areChatsKnown();
   readAgainTimer = setTimeout(async () => {
     const isSameNumber = () => getCurrentDatabase().name === database;
@@ -99,11 +108,11 @@ function readAgain(attempt = 0): void {
         const isSame = watchAccount();
         const contacts = await whatsappService.getAllContacts();
         if (isSame()) {
-          await syncContacts(contacts, undefined, true);
-          if (isLast && contacts.length > 0 && isSameNumber()) readLastFor = database;
+          await syncContacts(contacts, undefined, isLast ? 'last' : 'again');
           window.dispatchEvent(new CustomEvent(CONTACTS_CHANGED_EVENT));
         }
       } catch (error) {
+        if (isSameNumber()) Object.assign(readingsOf(database), { isDone: false, isSure: false });
         debugLogger.warn('Failed to read the contacts again:', error);
       }
     }
@@ -246,7 +255,11 @@ export const contactService = {
 
   /** Until the chats are known, and then once more. */
   readAgainLater(): void {
-    readAgain();
+    try {
+      readAgain();
+    } catch (error) {
+      debugLogger.warn('The contacts are not read again:', error);
+    }
   },
 
   /**
@@ -272,16 +285,28 @@ export const contactService = {
 async function syncContacts(
   reported: WAContact[],
   options?: ContactSyncOptions,
-  isReadAgain = false
+  reading: 'first' | 'again' | 'last' = 'first'
 ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
   if (!reported?.length) {
     return { syncedCount: 0, addedCount: 0, updatedCount: 0 };
   }
 
   const isSame = watchAccount();
+  const areAllKnown = reported.every(({ hasChat }) => hasChat !== undefined);
+  const state = readingsOf(getCurrentDatabase().name);
+  const chats = areAllKnown ? reported.filter(({ hasChat }) => hasChat).length : undefined;
+  if (reading === 'last' && areAllKnown) {
+    // WhatsApp may have loaded more chats since the one before.
+    state.isSure = state.chats === chats;
+    state.lastOnes += 1;
+    state.isDone = state.isSure || state.lastOnes >= MAX_LAST_READINGS;
+  }
+  state.chats = chats;
+
   const contactsProvider = getDataProvider().contacts;
   const saved = await contactsProvider.list();
   const contacts = withSavedState(withKnownIds(withSureDuplicates(reported), saved), saved);
+  updateSkipped(currentAccount(), contacts);
   const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
 
   let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };
@@ -292,15 +317,17 @@ async function syncContacts(
       skipProfilePicture: true // Skip profile picture fetching during main sync
     });
   }
+  if (isSame()) noteReported(contacts.map(({ id }) => id));
+  if (reading === 'last' && state.isDone && isSame()) await removeOldLinks(contacts, saved);
   // Only once they are saved. What was known stays known: a list that is not complete replaces nothing.
-  if (isSame() && reported.every(({ hasChat }) => hasChat !== undefined)) setChatsKnown(true);
+  if (isSame() && areAllKnown) setChatsKnown(true);
 
   removeDuplicates(contacts).catch(error => {
     debugLogger.warn('Failed to remove duplicate contacts:', error);
   });
 
   // Not awaited: pictures and statistics take longer than the contacts.
-  queueUpdates(isReadAgain ? contactsToSync : contacts).catch(error => {
+  queueUpdates(reading === 'first' ? contacts : contactsToSync).catch(error => {
     debugLogger.warn('Profile picture update queue error:', error);
   });
 
@@ -308,17 +335,31 @@ async function syncContacts(
 }
 
 /**
- * What WhatsApp does not say stays as it was saved: everything about a chat that may not be loaded yet, and that a person
+ * A number can get a new owner. The contact of the former one is not reported any more and still lists the number, while
+ * WhatsApp reports the number as a contact of its own. They are two people, and a message must not leave out the new one.
+ * The list of a contact that is reported now is new. If they are one person, that contact lists the other one.
+ */
+async function removeOldLinks(contacts: WAContact[], saved: DbContact[]): Promise<void> {
+  const reported = new Set(contacts.map(({ id }) => id));
+  const old = saved.filter(({ id, contactInfo }) => contactInfo?.duplicateIds?.some(other => isOldLink(id, other, reported)));
+  if (old.length) await dbUtils.removeDuplicateIds(old.map(({ id }) => id));
+}
+
+/**
+ * What WhatsApp does not say stays as it was saved: everything about a chat that may not be loaded yet
+ * (nobody loses the chat before the last reading), and that a person
  * was added by hand, with the name. That matters until there is a chat or the number is saved on the phone.
  */
 function withSavedState(contacts: WAContact[], saved: DbContact[]): WAContact[] {
   const infos = new Map(saved.map(({ id, contactInfo }) => [id, contactInfo]));
+  const { isSure } = readingsOf(getCurrentDatabase().name);
   return contacts.map(contact => {
     const info = infos.get(contact.id);
+    const isChatUnclear = contact.hasChat === undefined || (!contact.hasChat && !!info?.hasChat && !isSure);
     const added = [contact.id, ...contact.duplicateIds ?? []].map(id => infos.get(id)).find(other => other?.isManual);
     return {
       ...contact,
-      ...(info && contact.hasChat === undefined && { hasChat: info.hasChat, preview: info.preview, pin: info.pin, spam: info.spam }),
+      ...(info && isChatUnclear && { hasChat: info.hasChat, preview: info.preview, pin: info.pin, spam: info.spam }),
       ...(added && !contact.hasChat && !contact.isMyContact && { isManual: true, ...typedNames(added) }),
     };
   });
@@ -384,7 +425,8 @@ function diffContactInfo(keys: (keyof WAContact)[], existingContact: WAContact, 
     }
     const value1 = existingContact[key as keyof WAContact];
     const value2 = newContact[key as keyof WAContact];
-    if (value1 !== value2) {
+    // The preview of the last message is an object.
+    if (value1 !== value2 && JSON.stringify(value1) !== JSON.stringify(value2)) {
       // debugLogger.warn(`Contact ${existingContact.id} ${key} changed:`, value1, value2);
       return true;
     }

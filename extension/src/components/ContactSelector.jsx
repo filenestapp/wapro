@@ -6,6 +6,7 @@ import UnifiedTabs from './ui/UnifiedTabs';
 import whatsappService from '../services/whatsapp';
 import { filterContactsByCED, getCedFilterOptions } from '../utils/contactSortFilter';
 import OtherContactsNotice from './OtherContactsNotice';
+import { onePerPerson } from '../utils/contactPairs';
 import { isOwnContact } from '../utils/ownContacts';
 import {
   getContactDisplayName,
@@ -217,9 +218,17 @@ const ContactSelector = ({
   }, [tabFiltered, debouncedQuery, enableCedFilter, cedFilterDays]);
 
   // People that the user never had contact with are only listed when asked for, or if they are already selected.
-  const others = useMemo(() => matching.filter(c => !isOwnContact(c)), [matching]);
-  const filtered = useMemo(() => (showOthers ? others : matching.filter(c => isOwnContact(c) || value?.includes(c.id))),
-    [matching, others, showOthers, value]);
+  const [own, others] = useMemo(() => [matching.filter(isOwnContact), matching.filter(c => !isOwnContact(c))]
+    .map(list => onePerPerson(list, contacts, value || [])), [matching, contacts, value]);
+  const filtered = useMemo(() => {
+    if (showOthers) return others;
+    const listed = new Set([...own.map(c => c.id), ...(value || [])]);
+    const found = new Set(matching.map(c => c.id));
+    // One that is selected can stand for the person's other ID, which a filter has found.
+    return [...matching.filter(c => listed.has(c.id)), ...own.filter(c => !found.has(c.id))];
+  }, [matching, own, others, showOthers, value]);
+  const personalCount = useMemo(() =>
+    onePerPerson(contacts.filter(contact => isPersonalContact(contact) && isOwnContact(contact)), contacts).length, [contacts]);
 
   // Calculate paginated contacts
   const paginatedContacts = useMemo(() => {
@@ -369,7 +378,7 @@ const ContactSelector = ({
       </div> */}
       <UnifiedTabs
         tabs={[
-          { key: 'personal', label: t('Personal'), count: contacts.filter(contact => isPersonalContact(contact) && isOwnContact(contact)).length },
+          { key: 'personal', label: t('Personal'), count: personalCount },
           { key: 'group', label: t('Groups'), count: contacts.filter(isGroupContact).length }
         ]}
         activeTab={activeTab}

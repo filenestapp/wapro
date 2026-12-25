@@ -9,9 +9,13 @@ import BulkMessage from '../../../src/pages/BulkMessage';
 import { authService } from '../../../src/services/authService';
 import { contactService } from '../../../src/services/contactService';
 import { CampaignRun } from '../../../src/services/campaignRun';
+import { mayUploadFiles, uploadAndStoreMedia } from '../../../src/services/mediaService';
+import { uploadsBulkMedia } from '../../../src/services/bulkTier';
 import { latestPausedCampaign } from '../../../src/services/deletedCampaign';
 import whatsappService from '../../../src/services/whatsapp';
 import { closeAllDatabases, db, initializeDatabase } from '../../../src/utils/database';
+import { invalidateContactCache } from '../../../src/utils/database/contactCache';
+import { BULK_PRESELECT_KEY } from '../../../src/pages/Contacts/contactsModel';
 import en from '../../../src/i18n/locales/en/csv';
 
 const page = vi.hoisted(() => ({ send: null }));
@@ -20,6 +24,10 @@ vi.mock('../../../src/pages/BulkMessage/hooks/useCsvOperations', async original 
   const module = await original();
   return { ...module, useCsvOperations: (...args) => { page.send = args[10]; return module.useCsvOperations(...args); } };
 });
+vi.mock('../../../src/services/bulkTier', async original => ({ ...await original(), uploadsBulkMedia: vi.fn(() => false) }));
+vi.mock('../../../src/services/mediaService', async original => ({
+  ...await original(), mayUploadFiles: vi.fn(async () => false), uploadAndStoreMedia: vi.fn(async () => [{ file: { id: 'f', url: 'https://files.example/a.png' } }]),
+}));
 vi.mock('../../../src/services/deletedCampaign', async original => {
   const module = await original();
   return { ...module, latestPausedCampaign: vi.fn(module.latestPausedCampaign) };
@@ -40,6 +48,7 @@ beforeEach(async () => {
   await initializeDatabase(`send-once-page-${databases++}`);
   await db.settings.bulkPut([{ key: 'cloudSyncEnabled', value: false }, { key: 'language', value: 'en' }]);
   await db.contacts.add(contact);
+  invalidateContactCache();
   const state = authService.getState();
   vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, lastPermissions: { operations: { 'bulk-message:send': true } } }));
   vi.spyOn(contactService, 'get').mockResolvedValue(contact);
@@ -63,6 +72,49 @@ it.each([
   await page.send(contact, ...args, take);
   expect(take).toHaveBeenCalledTimes(1);
   expect(whatsappService.request).toHaveBeenCalledTimes(1);
+});
+
+it('a CSV message has what only the other ID of the person has, and is not sent if that one is blocked', async () => {
+  const other = { id: '9@lid', contactInfo: { id: '9@lid', name: 'Ana', duplicateIds: [contact.id], hasChat: true }, customData: { email: 'ana@example.com' } };
+  await db.contacts.add(other);
+  contactService.get.mockImplementation(id => db.contacts.get(id));
+  invalidateContactCache();
+  await open();
+  await screen.findByRole('checkbox', { name: /Ana/ });
+  whatsappService.request.mockClear();
+  whatsappService.request.mockResolvedValue({ messageSendResult: 'OK' });
+  await page.send(contact, '{email}', 'text', null, null, null, async () => {});
+  expect(whatsappService.request).toHaveBeenCalledWith('SEND_MESSAGE', { contactId: contact.id, message: 'ana@example.com' });
+  await db.contacts.update(other.id, { 'contactInfo.isContactBlocked': true });
+  invalidateContactCache();
+  whatsappService.request.mockClear();
+  window.dispatchEvent(new Event('contacts:changed'));
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /Ana/ })).toBeDisabled());
+  await expect(page.send(contact, 'Hi', 'text', null, null, null, async () => {})).rejects.toThrow();
+  expect(whatsappService.request).not.toHaveBeenCalledWith('SEND_MESSAGE', expect.anything());
+});
+
+it.each([[true, true], [true, false], [false, true]])('uploads the files of a bulk message only if the plan has it (%s) and Cloud Sync is on (%s)', async (inPlan, isOn) => {
+  uploadsBulkMedia.mockReturnValue(inPlan);
+  mayUploadFiles.mockResolvedValue(isOn);
+  uploadAndStoreMedia.mockClear();
+  sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([contact.id]));
+  await db.contacts.update(contact.id, { 'contactInfo.hasChat': true, 'contactInfo.isMyContact': true, 'contactInfo.preview': { id: 'm', t: 1 } });
+  invalidateContactCache();
+  await open();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Selected (1)' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.change(await screen.findByPlaceholderText('Enter your message here...'), { target: { value: 'Hi' } });
+  const input = document.querySelector('input[type=file]:not([accept=".csv"])');
+  fireEvent.change(input, { target: { files: [new File(['a'], 'a.png', { type: 'image/png' })] } });
+  await screen.findAllByText(/a\.png/);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const created = vi.spyOn(CampaignRun, 'create').mockRejectedValue(new Error('Enough'));
+  fireEvent.click(await screen.findByRole('button', { name: /^Start sending/i }));
+  await waitFor(() => expect(created).toHaveBeenCalled());
+  expect(created.mock.calls[0][0].contactIds).toEqual([contact.id]);
+  expect(uploadAndStoreMedia).toHaveBeenCalledTimes(inPlan && isOn ? 1 : 0);
+  expect(created.mock.calls[0][0].messageMedia[0].data).toMatch(inPlan && isOn ? /^https:/ : /^data:/);
 });
 
 it('pauses the interrupted campaign of this device, and not the one of another device', async () => {

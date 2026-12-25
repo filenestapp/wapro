@@ -295,16 +295,19 @@ function AppContent(): JSX.Element {
       await sendReady(() => latestPermissionsRef.current);
 
       // Synchronize WhatsApp contacts. A covered panel does it when it goes on.
-      if (getCover()) setIsSyncing(false);
-      else await syncWhatsAppContacts();
+      if (getCover()) {
+        setIsSyncing(false);
+        contactService.readAgainLater();
+      } else await syncWhatsAppContacts();
 
     } catch (error) {
       if (!mountedRef.current) return;
       debugLogger.error('App initialization failed:', error);
-
       // Preserve a known role restriction even if another startup task failed.
       latestPermissionsRef.current = normalizeExtensionPermissions(authService.getState().lastPermissions);
       setPermissions(latestPermissionsRef.current);
+      // Otherwise flows for everybody would wait for ever.
+      contactService.readAgainLater();
     } finally {
       readyHandlingRef.current = false;
     }

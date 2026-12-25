@@ -18,6 +18,7 @@ vi.mock('../../../src/services/authService', () => ({ authService: {
 vi.mock('../../../src/services/dataProvider', () => ({ getDataProvider: () => ({}) }))
 vi.mock('../../../src/services/contactService', () => ({ contactService: {
   get: async (id: string) => ({ id, contactInfo: { name: 'Stale address book entry' } }),
+  list: async () => [],
 } }))
 vi.mock('../../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => fixture.db }))
 vi.mock('../../../src/services/campaignService', () => {

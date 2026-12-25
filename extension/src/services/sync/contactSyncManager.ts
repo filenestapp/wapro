@@ -13,6 +13,7 @@ import { refreshBlockedContacts } from './blockedContacts';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { noteInCloud } from './cloudDeletedContacts';
+import { forgetSkipped, skippedOf } from './skippedContacts';
 import { changeWaits, waitingChanges, watchDeletions, type DeletedHere } from './deletedHere';
 
 const LEFT_OUT_KEY = 'cloudContactsLeftOut';
@@ -116,6 +117,7 @@ class ContactSyncManager {
       if (mayPush) await this.pushChanges(lastSync, leftOut);
       await this.pullChanges(lastSync);
       if (!mayPush) return { status: 'skipped' };
+      if (isSame()) await this.pushSkipped(isSame);
 
       if (leftOut.size || this.leftOut.size) await dbUtils.setSetting(LEFT_OUT_KEY, [...this.leftOut]);
       await dbUtils.setSetting(this.storageKey, new Date().toISOString());
@@ -178,6 +180,25 @@ class ContactSyncManager {
     } catch (error) {
       debugLogger.warn('Failed to push contact changes:', error);
       throw error;
+    }
+  }
+
+  /** Names and the like that an import could not upload. By now the contact here has the version of the cloud. */
+  private async pushSkipped(isSame: () => boolean) {
+    const account = currentAccount();
+    for (const reported of skippedOf(account)) {
+      if (await changeWaits('contact', reported.id)) continue;
+      const contact = await dbUtils.getContact(reported.id, false);
+      if (!isSame()) return;
+      if (contact) {
+        const { hasChat, pin, spam, preview, isManual, isContactBlocked, profilePicThumb } = contact.contactInfo;
+        const contactInfo = { ...reported, hasChat, pin, spam, preview, isManual, isContactBlocked, profilePicThumb };
+        await dbUtils.syncWhatsAppContacts([contactInfo]);
+        this.changedHere = true;
+        const saved = await dbUtils.getContact(reported.id, false);
+        if (saved && isSame()) await this.push([saved]);
+      }
+      forgetSkipped(account, reported);
     }
   }
 

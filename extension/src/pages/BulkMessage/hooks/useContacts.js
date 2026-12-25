@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { CHATS_KNOWN_EVENT } from '../../../services/chatsKnown';
+import { CONTACTS_CHANGED_EVENT } from '../../../services/sync/contactSyncManager';
 import { contactService } from '../../../services/contactService';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { tagsOf } from '../utils/recipientFilters';
@@ -39,11 +40,12 @@ export const useContacts = (showAlert, t) => {
     setAvailableTags([...tags]);
   }, []);
 
-  // While the page is open WhatsApp may finish loading the chats.
+  // While the page is open the contacts are read again, and WhatsApp may finish loading the chats.
   useEffect(() => {
     const reload = () => readContacts().catch(error => debugLogger.warn('Failed to load contacts again:', error));
-    window.addEventListener(CHATS_KNOWN_EVENT, reload);
-    return () => window.removeEventListener(CHATS_KNOWN_EVENT, reload);
+    const events = [CHATS_KNOWN_EVENT, CONTACTS_CHANGED_EVENT];
+    events.forEach(event => window.addEventListener(event, reload));
+    return () => events.forEach(event => window.removeEventListener(event, reload));
   }, [readContacts]);
 
   const loadContacts = useCallback(async () => {

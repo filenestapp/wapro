@@ -94,6 +94,60 @@ describe('bulk recipient picker', () => {
     expect(person(99)).toBeChecked();
   });
 
+  it('lists a person with two saved IDs once, and shows what is read again while the page is open', async () => {
+    const twice = { id: '98@lid', contactInfo: { name: 'Person 98', hasChat: true, duplicateIds: ['99@c.us'] }, customData: {} };
+    const second = { id: '99@c.us', contactInfo: { name: 'Person 98', hasChat: true }, customData: {} };
+    await openPicker();
+    contactService.list.mockResolvedValue([...people, twice, second, team]);
+    window.dispatchEvent(new Event('contacts:changed'));
+    await waitFor(() => expect(button(/^Personal/)).toHaveTextContent('24'));
+    search('Person 98');
+    expect(screen.getAllByRole('checkbox', { name: /^Person 98 ·/ })).toHaveLength(1);
+  });
+
+  it('sends to a person with two saved IDs once, however they were selected', async () => {
+    const twice = { id: '98@lid', contactInfo: { name: 'Person 98', hasChat: true, duplicateIds: ['99@c.us'] }, customData: {} };
+    const second = { id: '99@c.us', contactInfo: { name: 'Person 99', hasChat: true }, customData: {} };
+    contactService.list.mockResolvedValue([...people, twice, second, team]);
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([second.id]));
+    await openPicker();
+    // The selected ID stands for the person, so nobody is added by "select all".
+    await waitFor(() => expect(button('Selected (1)')).toBeEnabled());
+    search('Person 9');
+    expect(screen.queryByRole('checkbox', { name: /^Person 98 ·/ })).toBeNull();
+    expect(person(99)).toBeChecked();
+    search('');
+    fireEvent.click(button('Select all matches (22)'));
+    expect(button('Selected (22)')).toBeEnabled();
+    fireEvent.click(button('Clear selection (22)'));
+    cleanup();
+
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([twice.id, second.id]));
+    await openPicker();
+    await waitFor(() => expect(button('Selected (1)')).toBeEnabled());
+    fireEvent.click(button('Selected (1)'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Person 9[89] ·/ }));
+    expect(button('Selected (0)')).toBeDisabled();
+  });
+
+  it('does not offer a person whose other ID is spam', async () => {
+    const twice = { id: '98@lid', contactInfo: { name: 'Person 98', hasChat: true, duplicateIds: ['99@c.us'] }, customData: {} };
+    contactService.list.mockResolvedValue([...people, twice, { id: '99@c.us', contactInfo: { name: 'Person 99', spam: true }, customData: {} }]);
+    await openPicker();
+    expect(button('Select all matches (21)')).toBeEnabled();
+    search('Person 98');
+    expect(person(98)).toBeDisabled();
+    cleanup();
+    // Selected in another place, it has to be removed before sending.
+    sessionStorage.setItem(BULK_PRESELECT_KEY, JSON.stringify([twice.id]));
+    await openPicker();
+    await waitFor(() => expect(button('Selected (1)')).toBeEnabled());
+    fireEvent.click(button('Next'));
+    fireEvent.change(await screen.findByPlaceholderText('Enter your message here...'), { target: { value: 'Hi' } });
+    fireEvent.click(button('Next'));
+    expect(await screen.findByText(/must be removed before sending/i)).toBeInTheDocument();
+  });
+
   it('returns to the previous page after removing the final item on a selected page', async () => {
     await openPicker();
     fireEvent.click(button('Select all matches (21)'));
