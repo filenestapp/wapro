@@ -44,6 +44,11 @@ export function isAiPath(path: string): boolean {
   return sanitizeApiPath(path).split('?')[0].includes('/user/ai/');
 }
 
+/** Requests that send or change the content of the account. AI requests only read what they get. */
+function isDataPath(path: string): boolean {
+  return !isAiPath(path) && /^\/(user|sync|events|upload)(\/|$)/.test(sanitizeApiPath(path));
+}
+
 export function isPublicAuthPath(path: string): boolean {
   const clean = sanitizeApiPath(path).split('?')[0].replace(/\/+$/, '');
   return PUBLIC_AUTH_PATHS.some((suffix) => clean.endsWith(suffix));
@@ -250,8 +255,12 @@ class APIClient {
 
   // Set by authService: whether a user is signed in (a token alone may be a guest's).
   private signedInCheck: () => boolean = () => Boolean(this.getAuthToken());
+  private numberConfirmedCheck: () => boolean = () => true;
   setSignedInCheck(check: () => boolean): void {
     this.signedInCheck = check;
+  }
+  setNumberConfirmedCheck(check: () => boolean): void {
+    this.numberConfirmedCheck = check;
   }
   private isSignedIn(): boolean {
     return this.signedInCheck();
@@ -401,6 +410,10 @@ class APIClient {
     this.requireAccountForAi(path);
     // The page scripts pass on the method as they got it.
     if (options.method) options = { ...options, method: options.method.toUpperCase() as HttpMethod };
+    // The callers wait as well. This holds back what does not ask first.
+    if (options.method && options.method !== 'GET' && isDataPath(path) && !this.numberConfirmedCheck()) {
+      throw new APIError('The WhatsApp number is not connected yet', 0, 'NUMBER_NOT_CONFIRMED', null, false);
+    }
 
     let errorToThrow: unknown;
 

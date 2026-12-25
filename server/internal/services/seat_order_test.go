@@ -173,6 +173,14 @@ func TestBindAsksBeforeAFurtherSeat(t *testing.T) {
 		})
 	}
 
+	t.Run("member, second number", func(t *testing.T) {
+		member := seatUser(2, extraNumber, "user", "m@example.test", "active")
+		auth, _, _ := seatFixture(t, 3, seatUser(1, ownNumber, "owner", "o@example.test", "active"), member)
+		if _, err := auth.BindAuthenticatedWhatsAppAccount(ctx, member, BindWhatsAppRequest{ExternalID: free}); !errors.Is(err, ErrWhatsAppMismatch) {
+			t.Fatalf("a member was asked about a seat: %v", err)
+		}
+	})
+
 	t.Run("plan cannot be read", func(t *testing.T) {
 		owner := seatUser(1, ownNumber, "owner", "o@example.test", "active")
 		auth, _, _ := seatFixture(t, 3, owner)

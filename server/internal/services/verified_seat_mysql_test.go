@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -168,6 +170,66 @@ func (b seatTestPlan) GetUserSubscriptionSnapshot(ctx context.Context, user *mod
 func (seatTestPlan) GetSubscriptionSnapshot(_ context.Context, tenantID uint) (*SubscriptionSnapshot, error) {
 	// Deliberately stale usage. The allocating transaction must count for itself.
 	return &SubscriptionSnapshot{TenantID: tenantID, PlanCode: PlanCodeBusiness, EffectivePlanCode: PlanCodeBusiness, SeatLimit: 3}, nil
+}
+
+func TestFurtherSeatIsConfirmedFirstMySQL(t *testing.T) {
+	db := newSeatDatabase(t)
+	ctx := context.Background()
+	tenant := models.Tenant{Code: "ask", ExternalID: "ask", IsActive: true}
+	if err := db.Create(&tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := models.User{TenantID: tenant.ID, Role: "owner", Status: "active", Email: "ask@example.test", ExternalID: "7000@c.us", DisplayName: "Owner"}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	auth := NewAuthService(repositories.NewUserRepository(db), repositories.NewTenantRepository(db), &authTestRoleRepo{}, uuid.NewString(), 0, 0, 0)
+	auth.SetBillingService(seatTestPlan{})
+	users := func() []models.User {
+		t.Helper()
+		var all []models.User
+		if err := db.Order("id").Find(&all).Error; err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	// The bodies as a client sends them.
+	bind := func(body string) error {
+		t.Helper()
+		var req BindWhatsAppRequest
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, &owner, req)
+		return err
+	}
+
+	before := users()
+	for _, body := range []string{
+		`{"externalId":"7001@c.us","displayName":"Changed"}`,
+		`{"externalId":"7001@c.us","displayName":"Changed","confirmNewSeat":false}`,
+	} {
+		var question *SeatConfirmationError
+		if err := bind(body); !errors.As(err, &question) || question.SeatsUsed != 1 || question.SeatLimit == nil || *question.SeatLimit != 3 {
+			t.Fatalf("%s: got %v", body, err)
+		}
+		if after := users(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s changed the seats: %+v", body, after)
+		}
+	}
+	// The same number, sent again without an answer, takes one seat. Later it is known.
+	for _, body := range []string{
+		`{"externalId":"7001@c.us","confirmNewSeat":true}`,
+		`{"externalId":"7001@c.us","confirmNewSeat":true}`,
+		`{"externalId":"7001@c.us"}`,
+	} {
+		if err := bind(body); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if got := len(users()); got != 2 {
+			t.Fatalf("%s: got %d users", body, got)
+		}
+	}
 }
 
 func TestNewSeatGetsTheDefaultRoleMySQL(t *testing.T) {

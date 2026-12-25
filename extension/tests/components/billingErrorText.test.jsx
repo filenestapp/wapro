@@ -316,6 +316,21 @@ describe('UpgradeModal checkout and billing portal errors', () => {
     expectNoApiToast();
   });
 
+  it.each([
+    [409, 'SEAT_CONFIRMATION_REQUIRED', /is new in your workspace/],
+    [402, 'SEAT_LIMIT_REACHED', translations.en.billingModalTitleSeatLimit],
+  ])('explains a bind that is answered with %s %s in a dialog, without a toast', async (status, code, text) => {
+    mockSignIn();
+    vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580001111@c.us' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(status, { code, message: 'server text' })));
+    renderBillingUi();
+    dispatchEvent('billing:open-auth', { mode: 'login' });
+    await signInThroughAuthModal();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expectNoApiToast();
+  });
+
   it('opens the paywall dialog without a checkout error or toast when checkout returns 402 after sign-in', async () => {
     authenticated = false;
     apiClient.setAuthToken(null);

@@ -82,6 +82,9 @@ const AuthModal = () => {
   const [seatAsked, setSeatAsked] = useState(null);
   const seatAskedRef = useRef(null);
   seatAskedRef.current = seatAsked;
+  const seatQuestionRef = useRef(null);
+  // The number could not be read, so nothing was tried.
+  const [bindingFailed, setBindingFailed] = useState(false);
   // The question that was answered with yes. A repeated request does not ask again.
   const seatConfirmedRef = useRef(null);
   // Signed in, but the chosen payment page is not needed: { key, params } tells why.
@@ -138,6 +141,7 @@ const AuthModal = () => {
     setFieldError(null);
     setBindingRetry(null);
     setSeatAsked(null);
+    setBindingFailed(false);
     seatConfirmedRef.current = null;
     setNoPayment(null);
     setFinishStep(null);
@@ -165,8 +169,11 @@ const AuthModal = () => {
 
   useEffect(() => {
     const handleOpen = (event) => {
-      if (bindingRef.current || seatAskedRef.current) return;
+      if (bindingRef.current) return;
       const detail = event?.detail || {};
+      const asked = seatAskedRef.current;
+      // The question stays until it is answered, unless it is asked again or its session is gone.
+      if (asked && !detail.seatQuestion && !detail.noticeKey && authService.getSessionGeneration() === asked.generation) return;
       // Opening again replaces any sign-in still waiting for the browser.
       if (googleBusyRef.current) cancelGoogleCredentialRequest();
       attemptRef.current += 1;
@@ -264,6 +271,11 @@ const AuthModal = () => {
     return undefined;
   }, [isOpen, mode]);
 
+  // Enter must not press a button that nobody has read about yet.
+  useEffect(() => {
+    if (isOpen && seatAsked && !finishing) seatQuestionRef.current?.focus();
+  }, [isOpen, seatAsked, finishing]);
+
   // Language changes clear messages written in the previous language.
   useEffect(() => {
     setErrorMsg('');
@@ -313,13 +325,17 @@ const AuthModal = () => {
     if (!isCurrent()) return;
     // The credentials are installed. Keep this attempt current until seat binding settles.
     bindingRef.current = true;
+    setBindingFailed(false);
     setFinishStep('binding');
     const installedGeneration = authService.getSessionGeneration();
     const sessionCurrent = (generation) => isCurrent() && authService.getSessionGeneration() === generation;
     try {
       const activeWaUser = await resolveActiveWhatsAppUser();
       if (!sessionCurrent(installedGeneration)) return;
-      if ((bindingRetry !== null || seatAsked) && !activeWaUser?.id) return;
+      if ((bindingRetry !== null || seatAsked) && !activeWaUser?.id) {
+        setBindingFailed(true);
+        return;
+      }
       if (activeWaUser?.id) {
         const confirmed = seatConfirmedRef.current;
         try {
@@ -715,6 +731,7 @@ const AuthModal = () => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="wapro-auth-modal-title"
+      aria-describedby={seatAsked && !finishing ? 'wapro-auth-seat-question' : undefined}
     >
       <div ref={dialogRef} tabIndex={-1} className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-gray-700 bg-[#FAF9FF] dark:bg-gray-800/80">
@@ -755,11 +772,14 @@ const AuthModal = () => {
         )}
         {!finishing && seatAsked && (
           <div className="p-6 space-y-3 text-sm text-gray-700 dark:text-gray-200">
-            <p role="status">{t('authSeatQuestion', { number: seatAsked.phone })}</p>
+            <p id="wapro-auth-seat-question" ref={seatQuestionRef} tabIndex={-1} className="outline-none">
+              {t('authSeatQuestion', { number: seatAsked.phone })}
+            </p>
             {seatAsked.seatLimit !== undefined && (
               <p>{t('authSeatsInUse', { used: seatAsked.seatsUsed, limit: seatAsked.seatLimit })}</p>
             )}
             <p className="text-xs text-gray-500 dark:text-gray-400">{t('authSeatCancelHint')}</p>
+            {bindingFailed && <p role="alert" className="text-[#B42318] dark:text-red-300">{t('authWhatsAppBindingFailed')}</p>}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={close} className="btn-secondary">{t('cancel')}</button>
               <button type="button" onClick={useSeat} className="btn-primary">{t('authSeatUse')}</button>

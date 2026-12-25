@@ -408,9 +408,60 @@ describe('AuthModal email code, reset and Google', () => {
       await signIn();
       whatsappService.getCurrentUser.mockResolvedValue({ id: '6580002222@c.us' });
       press('Use a seat');
-      expect(await screen.findByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
+      expect(await screen.findByText(/6580002222 is new in your workspace/)).toHaveFocus();
       expect(screen.queryByText(/seats are in use/)).not.toBeInTheDocument();
       expect(confirmations()).toEqual([false, false]);
+    });
+
+    it('has the focus and names the dialog, so that Enter presses nothing', async () => {
+      bind.mockRejectedValueOnce(asks());
+      await signIn();
+      expect(screen.getByText(question)).toHaveFocus();
+      expect(screen.getByRole('dialog')).toHaveAccessibleDescription(question);
+    });
+
+    it('stays open with a reason while the number cannot be read', async () => {
+      bind.mockRejectedValueOnce(asks()).mockResolvedValueOnce({});
+      await signIn();
+      whatsappService.getCurrentUser.mockResolvedValue(null);
+      press('Use a seat');
+      expect(await screen.findByRole('alert')).toHaveTextContent('WhatsApp could not connect.');
+      expect(screen.getByText(question)).toBeInTheDocument();
+      expect(bind).toHaveBeenCalledOnce();
+      whatsappService.getCurrentUser.mockResolvedValue({ id: '6580001111@c.us' });
+      press('Use a seat');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(confirmations()).toEqual([false, true]);
+    });
+
+    it('does not count for a sign-in that came after the yes', async () => {
+      bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({});
+      await signIn();
+      press('Use a seat');
+      await screen.findByRole('button', { name: 'Retry WhatsApp connection' });
+      generation += 1;
+      open({ mode: 'login' });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'eva@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      await waitFor(() => expect(confirmations()).toEqual([false, true, false]));
+    });
+
+    it('gives way to a newer question, a refusal and another sign-in', async () => {
+      const seatQuestion = { externalId: '6580001111@c.us', phone: '6580001111', seatsUsed: 2, seatLimit: 5 };
+      open({ mode: 'login', seatQuestion });
+      expect(await screen.findByText(question)).toBeInTheDocument();
+      open({ mode: 'login', seatQuestion: { externalId: '6580002222@c.us', phone: '6580002222' } });
+      expect(screen.getByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
+      open({ mode: 'login', noticeKey: 'authSeatDisabled' });
+      expect(screen.getByText(/seat of this WhatsApp number has been deactivated/)).toBeInTheDocument();
+      expect(screen.queryByText(/is new in your workspace/)).not.toBeInTheDocument();
+      open({ mode: 'login', seatQuestion });
+      generation += 1;
+      open({ mode: 'login' });
+      expect(screen.queryByText(question)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Password')).toBeInTheDocument();
+      expect(logout).not.toHaveBeenCalled();
     });
 
     it('keeps the session when the last free seat was taken meanwhile', async () => {

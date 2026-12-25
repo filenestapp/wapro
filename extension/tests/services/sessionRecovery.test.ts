@@ -177,6 +177,33 @@ describe('commercial startup during an API outage', () => {
     fetchMock.mockResolvedValueOnce(bound());
     await authService.bindWhatsApp(seat, 'en', { confirmNewSeat: true });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ externalId: seat.id, confirmNewSeat: true });
+    // The start goes on where it had stopped, without a restart of the panel.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(manager.getState()).toMatchObject({ authStatus: 'online', networkStatus: 'online' });
+    expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+    expect(manager.needsRestartForSync()).toBe(false);
+  });
+
+  it.each([
+    ['a sign-out', () => authService.logout()],
+    ['another account', () => (authService as any)._applyIfCurrent({ token: 'other', user: { id: 99 }, tenant, permissions: {} })],
+  ])('does not go online after the question with %s', async (_, change) => {
+    fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2 }, { status: 409 }));
+    await appStartupManager.initialize(seat);
+    change();
+    window.dispatchEvent(new Event('online'));
+    await tick();
+    expect(manager.getState().authStatus).toBe('offline');
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+  });
+
+  it('does not ask again when the network comes back during the question', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2 }, { status: 409 }));
+    await appStartupManager.initialize(seat);
+    window.dispatchEvent(new Event('online'));
+    await tick();
+    expect(calls()).toEqual(['bind-whatsapp']);
   });
 
   it('respects the seat limit without retrying or deleting the stored login', async () => {

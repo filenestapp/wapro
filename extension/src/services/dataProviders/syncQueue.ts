@@ -443,7 +443,7 @@ class SyncQueueManager {
     await this.load();
     do {
       this.askedAgain = null;
-      if (this.queue.length === 0 || !(await isCloudSyncTurnedOn())) return;
+      if (this.queue.length === 0 || !(await isCloudSyncTurnedOn()) || !authService.isNumberConfirmed()) return;
       debugLogger.log(`Processing sync queue with ${this.queue.length} items`);
       await this.sendItems(onlyDue);
       onlyDue = this.askedAgain === 'due';

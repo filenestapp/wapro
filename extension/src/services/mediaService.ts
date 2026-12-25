@@ -290,7 +290,7 @@ function assertSession(session: string) {
  * reach the server, and nobody could free their storage. The server answers for a visitor.
  */
 export async function mayUploadFiles(): Promise<boolean> {
-  return !authService.isAuthenticated() || isCloudSyncTurnedOn();
+  return !authService.isAuthenticated() || (authService.isNumberConfirmed() && isCloudSyncTurnedOn());
 }
 
 async function persistMedia(

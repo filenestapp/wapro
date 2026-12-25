@@ -1,3 +1,4 @@
+import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 import React, { StrictMode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -173,6 +174,8 @@ it('asks in the panel when a later bind would take one more seat', async () => {
   await act(async () => { releaseLanguage(); });
   await advance(200);
   vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('ask', 409, 'SEAT_CONFIRMATION_REQUIRED', { seatsUsed: 1 }, false));
+  const stopped = vi.spyOn(chatListSyncManager, 'stopInterval');
+  vi.mocked(websocketService.disconnect).mockClear();
   const opened = vi.fn();
   window.addEventListener('billing:open-auth', opened);
   let recovered;
@@ -182,6 +185,34 @@ it('asks in the panel when a later bind would take one more seat', async () => {
   expect(authService.isAuthenticated()).toBe(true);
   expect(opened).toHaveBeenCalledOnce();
   expect(opened.mock.calls[0][0].detail.seatQuestion).toMatchObject({ seatsUsed: 1 });
+  // Local until the answer, and no other request asks again.
+  expect(appStartupManager.getState().authStatus).toBe('offline');
+  expect(authService.getState().isOnline).toBe(false);
+  await act(async () => { recovered = await (apiClient as any).unauthorizedHandler(); });
+  expect(recovered).toBe(false);
+  expect(authService.bindWhatsApp).toHaveBeenCalledOnce();
+  expect(stopped).toHaveBeenCalled();
+  expect(websocketService.disconnect).toHaveBeenCalled();
+  requests.length = 0;
+  await advance(120_000);
+  expect(requests).toEqual([]);
+  view.unmount();
+});
+
+it('does not ask for an account that has signed out meanwhile', async () => {
+  apiReady = true;
+  const view = render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  vi.spyOn(authService, 'bindWhatsApp').mockImplementation(async () => {
+    authService.logout();
+    throw new APIError('ask', 409, 'SEAT_CONFIRMATION_REQUIRED', { seatsUsed: 1 }, false);
+  });
+  const opened = vi.fn();
+  window.addEventListener('billing:open-auth', opened);
+  await act(async () => { await (apiClient as any).unauthorizedHandler(); });
+  window.removeEventListener('billing:open-auth', opened);
+  expect(opened).not.toHaveBeenCalled();
   view.unmount();
 });
 

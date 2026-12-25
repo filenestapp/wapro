@@ -24,6 +24,7 @@ vi.mock('../../src/services/tagService', () => ({ tagService: { list: async () =
 vi.mock('../../src/services/authService', () => ({
   authService: {
     isAuthenticated: () => fx.signedIn,
+    isNumberConfirmed: () => true,
     generateUniqueId: (prefix) => prefix + '_fixture_' + crypto.randomUUID(),
     getSessionGeneration: () => fx.gen,
     getState: () => ({ userId: 10, userAuth: { tenant: { id: 8 } } }),
