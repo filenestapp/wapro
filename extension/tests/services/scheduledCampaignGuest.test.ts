@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ campaigns: new Map<string, any>(), sends: [] as string[] }));
-vi.mock('../../src/services/campaignService', () => ({
+vi.mock('../../src/services/campaignService', async () => ({
   campaignService: {
+    change: (await import('../helpers/campaignChange')).changeWith((id) => store.campaigns.get(id) ?? null, async (id, patch) => {
+      store.campaigns.set(id, { ...store.campaigns.get(id), ...patch });
+      return { ...store.campaigns.get(id) };
+    }),
     getCampaigns: vi.fn(async () => [...store.campaigns.values()].map((c) => ({ ...c }))),
     get: vi.fn(async (id: string) => (store.campaigns.has(id) ? { ...store.campaigns.get(id) } : null)),
     update: vi.fn(async (id: string, patch: any) => {
@@ -11,6 +15,7 @@ vi.mock('../../src/services/campaignService', () => ({
     }),
   },
 }));
+vi.mock('../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => ({ name: 'test' }) }));
 vi.mock('../../src/services/sendCampaignMessage', () => ({
   createSendCampaignMessage: (campaign: any) => ({
     process: async () => {

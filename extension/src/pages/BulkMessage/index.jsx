@@ -6,6 +6,9 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
 import { usePrompt } from '../../hooks/usePrompt';
 import { campaignService } from '../../services/campaignService';
+import { countUnconfirmed, DEVICE_OFFLINE, isOffline, WHATSAPP_NOT_ANSWERING } from '../../services/campaignResults';
+import { CampaignRun, notSent, pauseInterrupted } from '../../services/campaignRun';
+import { latestPausedCampaign } from '../../services/deletedCampaign';
 import whatsappService from '../../services/whatsapp';
 import { apiClient } from '../../services/apiClient';
 import { mayUploadFiles, uploadAndStoreMedia } from '../../services/mediaService';
@@ -139,6 +142,12 @@ import {
 //   // Fallback to contactIds with unknown status
 //   return (campaign.contactIds || []).map(id => ({ contactId: id, status: 'unknown' }));
 // };
+
+/** What the user has to know about a pause that nobody asked for. */
+const PAUSE_TEXTS = { [WHATSAPP_NOT_ANSWERING]: 'campaignNoAnswer', [DEVICE_OFFLINE]: 'campaignOffline' };
+
+/** Why a paused campaign does not go on here any more. */
+const ENDED_ELSEWHERE = { running: 'campaignSentElsewhere', cancelled: 'campaignCancelledElsewhere' };
 
 /**
  * BulkMessage Component (Refactored - Complete Version - Fixed)
@@ -395,19 +404,12 @@ const BulkMessage = () => {
       const pausedCampaigns = campaignsData.filter(c => c.status === 'paused');
       const runningCampaigns = campaignsData.filter(c => c.status === 'running');
 
-      for (const campaign of runningCampaigns) {
-        debugLogger.log('Found interrupted campaign:', campaign.id);
-        await campaignService.update(campaign.id, {
-          status: 'paused',
-          pausedAt: new Date().toISOString(),
-          failureReason: 'Browser refresh or page reload interrupted sending'
-        });
-
-        pausedCampaigns.push({
-          ...campaign,
-          status: 'paused',
-          pausedAt: new Date()
-        });
+      for (const { id } of runningCampaigns) {
+        // Not a campaign that is still being sent, such as a scheduled one or one of another tab.
+        const interrupted = await pauseInterrupted(id);
+        if (!interrupted) continue;
+        debugLogger.log('Found interrupted campaign:', id);
+        pausedCampaigns.push(interrupted);
       }
 
       if (pausedCampaigns.length > 0) {
@@ -506,7 +508,8 @@ const BulkMessage = () => {
   };
 
   // Helper function to send WhatsApp message (from original)
-  const sendWhatsAppMessage = async (contactOrContactId, message, type = 'text', media = null, listConfig = null, eventConfig = null) => {
+  // `beforeRequest` is called directly before WhatsApp gets the message.
+  const sendWhatsAppMessage = async (contactOrContactId, message, type = 'text', media = null, listConfig = null, eventConfig = null, beforeRequest = async () => {}) => {
     try {
       const session = captureBulkSession();
       session.assertCurrent();
@@ -528,6 +531,7 @@ const BulkMessage = () => {
         const live = await contactService.get(contactId);
         session.assertCurrent();
         if (!live || getRecipientSafetyFlags(live).isHardBlocked) throw new Error(t('csvBlockedRecipient'));
+        await beforeRequest();
         return whatsappService.request(action, payload);
       };
 
@@ -565,7 +569,7 @@ const BulkMessage = () => {
         });
 
         if (!result) {
-          throw new Error(`Failed to send list message to ${contact?.contactInfo?.name || contactId}`);
+          throw notSent(`Failed to send list message to ${contact?.contactInfo?.name || contactId}`);
         }
         return result;
       } else if (type === 'event' && eventConfig) {
@@ -597,7 +601,7 @@ const BulkMessage = () => {
         });
 
         if (!result) {
-          throw new Error(`Failed to send event message to ${contact?.contactInfo?.name || contactId}`);
+          throw notSent(`Failed to send event message to ${contact?.contactInfo?.name || contactId}`);
         }
         return result;
       } else if (type === 'media' && media) {
@@ -638,7 +642,7 @@ const BulkMessage = () => {
         });
 
         if (!result) {
-          throw new Error(`Failed to send file message to ${contact?.contactInfo?.name || contactId}`);
+          throw notSent(`Failed to send file message to ${contact?.contactInfo?.name || contactId}`);
         }
         return result;
       } else {
@@ -649,7 +653,7 @@ const BulkMessage = () => {
         });
 
         if (!result) {
-          throw new Error(`Failed to send text message to ${contact?.contactInfo?.name || contactId}`);
+          throw notSent(`Failed to send text message to ${contact?.contactInfo?.name || contactId}`);
         }
         return result;
       }
@@ -752,6 +756,7 @@ const BulkMessage = () => {
     let campaignId;
     let uploadedMedia = []; // Will be populated with uploaded media URLs
     let existingCampaign = null;// SendCampaignMessage instance
+    let run;
 
     try {
       // Load existing campaign first if in resume mode
@@ -781,10 +786,12 @@ const BulkMessage = () => {
         campaignId = resumeCampaignId;
 
         // Update campaign status to running
-        existingCampaign = await campaignService.updateCampaign(campaignId, {
-          status: 'running',
-          resumedAt: new Date()
-        });
+        run = new CampaignRun(campaignId, session);
+        existingCampaign = await run.claim(row => row.status === 'paused' ? { resumedAt: new Date(), failureReason: '' } : null);
+        if (!existingCampaign) {
+          showToast({ title: t('error'), message: t('pausedCampaignNotFound'), type: 'error' });
+          return;
+        }
         setPausedCampaign(existingCampaign);
       } else {
         // Validate based on message type
@@ -906,21 +913,21 @@ const BulkMessage = () => {
         }
 
         // Create campaign record
-        const newCampaign = await campaignService.addCampaign({
+        const created = await CampaignRun.create({
           ...(guestChargedOn ? { guestChargedOn } : {}),
           name: campaignName || `Campaign ${new Date().toLocaleDateString()}`,
           messageId: selectedTemplate,
           contactIds: Array.from(selectedContacts),
-          status: 'running',
           messageContent: savedMessageContent,
           messageMedia: uploadedMedia,
           messageType: null,
           listConfig: null,
           messageDelay: messageDelay,
           contactResults: contactResults
-        });
-        campaignId = newCampaign.id;
-        existingCampaign = newCampaign;
+        }, session);
+        run = created.run;
+        campaignId = created.campaign.id;
+        existingCampaign = created.campaign;
       }
 
       session.assertCurrent();
@@ -982,20 +989,25 @@ const BulkMessage = () => {
               const status = senderRef.current.getSendStatus();
               showToast({
                 title: t('sendingPaused'),
-                message: `Campaign paused. ${status.sentCount} messages sent, ${status.errorCount} failed.`,
-                type: 'info'
+                message: PAUSE_TEXTS[result.failureReason]
+                  ? t(PAUSE_TEXTS[result.failureReason])
+                  : `Campaign paused. ${status.sentCount} messages sent, ${status.errorCount} failed.`,
+                type: PAUSE_TEXTS[result.failureReason] ? 'warning' : 'info'
               });
               break;
             case 'completed':
               setIsSending(false);
               const finalStatus = senderRef.current.getSendStatus();
+              const unconfirmed = countUnconfirmed(result);
+              const summary = t('campaignCompletedMessage', {
+                sentCount: finalStatus.successCount,
+                errorCount: finalStatus.errorCount - unconfirmed
+              });
               showToast({
                 title: t('campaignCompleted'),
-                message: t('campaignCompletedMessage', {
-                  sentCount: finalStatus.successCount,
-                  errorCount: finalStatus.errorCount
-                }),
-                type: 'success'
+                // Somebody who reads only "failed" may send it to these people again.
+                message: unconfirmed ? `${summary} ${t('campaignUnconfirmed', { count: unconfirmed })}` : summary,
+                type: unconfirmed ? 'warning' : 'success'
               });
               senderRef.current = null;
 
@@ -1020,10 +1032,16 @@ const BulkMessage = () => {
               senderRef.current = null;
               await checkAndShowNextPausedCampaign();
               break;
+            case 'cancelled':
+              setIsSending(false);
+              senderRef.current = null;
+              await checkAndShowNextPausedCampaign();
+              break;
           }
 
         },
-        session
+        session,
+        run
       );
 
       // Set initial progress using the service's calculated status
@@ -1065,6 +1083,7 @@ const BulkMessage = () => {
       return processMessages();
     } catch (error) {
       debugLogger.error('Campaign error:', error);
+      run?.end();
       setIsSending(false);
 
       if (!session.current()) {
@@ -1266,14 +1285,35 @@ const BulkMessage = () => {
   };
 
   const resumePausedCampaign = async () => {
+    if (isOffline()) {
+      showToast({ type: 'warning', message: t('campaignOffline') });
+      return;
+    }
     const session = captureBulkSession();
     // Check the campaign as it is now (sync or another panel may have changed it), not the card.
-    const current = await campaignService.get(pausedCampaign.id).catch(() => null);
+    let current, isElsewhere;
+    try {
+      ({ campaign: current, isElsewhere } = await latestPausedCampaign(pausedCampaign.id));
+    } catch (error) {
+      debugLogger.warn('The campaign waits until the cloud answers:', error);
+      showToast({ type: 'warning', message: t(session.current() ? 'campaignCloudUnavailable' : 'bulkSessionChanged') });
+      return;
+    }
     if (!session.current()) {
       showToast({ type: 'warning', message: t('bulkSessionChanged') });
       return;
     }
+    if (isElsewhere) {
+      showToast({ type: 'warning', message: t('campaignSentElsewhere') });
+      setPausedCampaign(current);
+      return;
+    }
     if (!current || current.status !== 'paused') {
+      // The card disappears, so say why.
+      showToast({
+        type: 'info',
+        message: t(!current ? 'campaignDeletedStopped' : ENDED_ELSEWHERE[current.status] ?? 'campaignFinishedElsewhere'),
+      });
       await checkAndShowNextPausedCampaign();
       return;
     }
@@ -1300,7 +1340,7 @@ const BulkMessage = () => {
       // Best effort: if this cannot be saved, a later resume is counted again (never fewer).
       await campaignService.updateCampaign(pausedCampaign.id, {
         ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
-        failureReason: '',
+        ...(current.failureReason === GUEST_LIMIT_REASON ? { failureReason: '' } : {}),
       }).catch((error) => {
         debugLogger.warn('BulkMessage: could not update the resumed campaign:', error);
       });
@@ -1584,6 +1624,9 @@ const BulkMessage = () => {
 
             {cannotResumeCsv(pausedCampaign) && (
               <p role="alert" className="mb-2 text-sm text-yellow-900 dark:text-yellow-100">{t('csvRecoveryBlocked')}</p>
+            )}
+            {PAUSE_TEXTS[pausedCampaign.failureReason] && (
+              <p role="alert" className="mb-2 text-sm text-yellow-900 dark:text-yellow-100">{t(PAUSE_TEXTS[pausedCampaign.failureReason])}</p>
             )}
             {pausedCampaign.failureReason === GUEST_LIMIT_REASON && !cannotResumeCsv(pausedCampaign) && (
               <GuestQuotaPause campaign={pausedCampaign} t={t} />

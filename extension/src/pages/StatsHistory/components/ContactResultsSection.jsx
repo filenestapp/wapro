@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { isUnconfirmed } from '../../../services/campaignResults';
 import { debugLogger } from '../../../utils/debug';
 import { Search, Filter, ArrowUpDown, EyeIcon, CheckCircle, Clock } from 'lucide-react';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
@@ -237,7 +238,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
                   )}
                   {result.status === 'failed' && (
                     <span className="ml-2 text-red-600 dark:text-red-400">
-                      {typeof result.error === 'string' ? result.error : result.error?.message}
+                      {isUnconfirmed(result) ? t('sendUnconfirmed') : typeof result.error === 'string' ? result.error : result.error?.message}
                     </span>
                   )}
                 </span>

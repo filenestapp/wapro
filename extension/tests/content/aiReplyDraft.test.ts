@@ -326,9 +326,25 @@ describe('automatic send mode with synthetic bridge responses', () => {
       mode: 'send', useAnimation: false,
     });
     expect(await run()).toBe(reply.replyContent);
-    expect(workflow).toHaveBeenCalledOnce();
+    expect(workflow).toHaveBeenCalledExactlyOnceWith('lookup', expect.objectContaining({ automatic: true }));
     expect(proxy.mock.calls[1][0].payload.lastWorkflowResult).toEqual({ found: true });
     expect(host.sendMessage).toHaveBeenCalledExactlyOnceWith(chat, reply.replyContent, {});
+
+    // A Flow that did not send its message is told to the AI.
+    workflow.mockResolvedValueOnce({ code: -1, message: 'Waits', data: { campaignId: 'c' } } as any);
+    proxy.mockResolvedValueOnce(response({ type: 'workflow', workflowId: 'lookup' })).mockResolvedValueOnce(response(reply));
+    await run();
+    // The last round, in which it cannot start a Flow again.
+    expect(proxy.mock.calls.at(-1)![0].payload).toMatchObject({ round: 5, forceReply: true });
+    expect(proxy.mock.calls.at(-1)![0].payload.lastWorkflowResult).toEqual({ error: 'Workflow execution failed', success: false });
+    // Also if the AI wants to.
+    workflow.mockClear();
+    workflow.mockResolvedValue({ code: -1, message: 'Waits', data: null } as any);
+    proxy.mockResolvedValueOnce(response({ type: 'workflow', workflowId: 'lookup' })).mockResolvedValueOnce(response({ type: 'workflow', workflowId: 'lookup' }));
+    expect(await run()).toBeNull();
+    expect(workflow).toHaveBeenCalledOnce();
+    workflow.mockClear();
+    vi.mocked(host.sendMessage).mockClear();
 
     for (const invalid of [
       { ...reply, workflowId: 'action' },
@@ -338,7 +354,7 @@ describe('automatic send mode with synthetic bridge responses', () => {
       proxy.mockResolvedValueOnce(response(invalid));
       expect(await run()).toBeNull();
     }
-    expect(host.sendMessage).toHaveBeenCalledOnce();
-    expect(workflow).toHaveBeenCalledOnce();
+    expect(host.sendMessage).not.toHaveBeenCalled();
+    expect(workflow).not.toHaveBeenCalled();
   });
 });

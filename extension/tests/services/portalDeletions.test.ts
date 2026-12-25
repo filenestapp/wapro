@@ -209,7 +209,7 @@ describe('a campaign deleted in the portal', () => {
     campaigns.delete('local')
     for (const id of ['c', 'local']) {
       sent = []
-      await noDelay(createSendCampaignMessage((await db.campaigns.get(id))!, 10)).process()
+      await noDelay(createSendCampaignMessage((await hybridDataProvider.campaigns.update(id, { status: 'running' } as any))!, 10)).process()
       expect(sent).toEqual(contacts)
       expect((await db.campaigns.get(id))?.status).toBe('completed')
     }

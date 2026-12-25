@@ -4,6 +4,9 @@ import ContentPreview from './ContentPreview';
 import ContactResultsSection from './ContactResultsSection';
 import Confirm from '../../../components/ui/Confirm';
 
+/** Another device sends it. If that device never comes back, the campaign can only be ended from here. */
+const isRunningElsewhere = (campaign) => campaign?.status === 'running' && !campaign.runId;
+
 /**
  * CampaignCard Component
  * Handles display of individual campaign with expandable details
@@ -124,7 +127,7 @@ const CampaignCard = ({
           </div>
 
           {/* Cancel button in top right corner */}
-          {campaign.status === 'scheduled' && onCancelScheduledCampaign && (
+          {(campaign.status === 'scheduled' || isRunningElsewhere(campaign)) && onCancelScheduledCampaign && (
             <button
               onClick={(e) => {
                 e.stopPropagation(); // Prevent card expansion
@@ -292,8 +295,8 @@ const CampaignCard = ({
           setShowCancelConfirm(false);
           setCampaignToCancel(null);
         }}
-        title={t('confirmCancelCampaign') || 'Cancel Campaign'}
-        message={campaignToCancel
+        title={isRunningElsewhere(campaignToCancel) ? t('cancelRunningCampaign') : t('confirmCancelCampaign') || 'Cancel Campaign'}
+        message={isRunningElsewhere(campaignToCancel) ? t('cancelRunningCampaignMessage') : campaignToCancel
           ? (t('confirmCancelCampaignMessage') || `Are you sure you want to cancel the scheduled campaign "${campaignToCancel.name}"?`)
           : (t('confirmCancelCampaignMessage') || 'Are you sure you want to cancel this scheduled campaign?')
         }

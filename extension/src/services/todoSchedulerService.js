@@ -7,6 +7,7 @@ import whatsappService from './whatsapp';
 import { todoSyncManager } from './sync/todoSyncManager';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
+import { t } from '../utils/translation';
 import { captureWorkflowSession } from './bulkDispatchSession';
 import {
   captureOriginalDatabase,
@@ -481,7 +482,7 @@ class TodoSchedulerService {
           return false;
         }
         if (targetWorkflow && !targetWorkflow.isDefault) {
-          const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, 'Workflow run did not complete');
+          const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, t('flowNotFinished'));
           if (planCheck.status === 'context-changed') {
             return false;
           }
@@ -778,6 +779,7 @@ class TodoSchedulerService {
       todoId: todo.id,
       todoTitle: todo.title,
       contactIds: contactIds || [],
+      automatic: true,
     };
 
     // executeWorkflow reports failures (including access refusals) as a non-zero code rather
@@ -787,11 +789,11 @@ class TodoSchedulerService {
       result = await workflowService.executeWorkflow(executionConfig.workflowId, context);
     } catch (error) {
       debugLogger.error(`[TodoScheduler] Workflow execution failed:`, error);
-      throw new Error(error?.message || 'Workflow run did not complete');
+      throw new Error(error?.message || t('flowNotFinished'));
     }
 
     if (result?.code !== 0) {
-      throw new Error(result?.message || 'Workflow run did not complete');
+      throw new Error(result?.message || t('flowNotFinished'));
     }
 
     debugLogger.log(`[TodoScheduler] Workflow executed successfully:`, result);

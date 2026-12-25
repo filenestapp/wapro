@@ -14,13 +14,16 @@ const fixture = vi.hoisted(() => ({
 vi.mock('../../../src/services/authService', () => ({ authService: {
   getSessionGeneration: () => fixture.generation,
   isAuthenticated: () => fixture.authenticated,
+  generateUniqueId: () => 'campaign',
   getState: () => ({ lastPermissions: { operations: { 'bulk-message:send': fixture.allowed } } }),
 } }))
 vi.mock('../../../src/services/contactService', () => ({ contactService: {
   get: async (id: string) => fixture.contacts.get(id),
 } }))
-vi.mock('../../../src/services/campaignService', () => ({ campaignService: {
-  addCampaign: fixture.create,
+vi.mock('../../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => ({ name: 'test' }) }))
+vi.mock('../../../src/services/campaignService', async () => ({ campaignService: {
+  change: (await import('../../helpers/campaignChange')).changeWith(() => fixture.snapshot, (id, patch) => fixture.update(id, patch)),
+  create: fixture.create,
   updateCampaign: fixture.update,
   get: async () => fixture.snapshot,
 } }))
@@ -44,7 +47,8 @@ const admit = (recipientCount: number) => admitBulkDispatch({ tier: fixture.auth
 
 async function upload(text = csv, config: any = { messageContent: '{name}: {message}' }) {
   const alerts: any[] = []
-  const send = vi.fn(async (contact: any, template: string) => {
+  const send = vi.fn(async (contact: any, template: string, ...rest: any[]) => {
+    await rest.at(-1)()
     fixture.deliveries.push(replacePlaceholders(template, contact))
     return { messageSendResult: 'OK' }
   })
@@ -173,24 +177,33 @@ describe('local account, contacts and bulk acceptance', () => {
     await act(() => result.current.confirmCsvSend(admit))
     expect(fixture.deliveries).toEqual([])
     const save = fixture.update.getMockImplementation()!
-    fixture.update.mockImplementationOnce(async (...args) => {
-      const saved = await save(...args)
-      fixture.allowed = false
-      return saved
-    })
-    await act(() => result.current.confirmCsvSend(admit))
-    expect(fixture.deliveries).toEqual([])
+    // The first write starts the run, the second one takes the message.
+    for (const write of [1, 2]) {
+      const { result } = await upload()
+      fixture.allowed = true
+      let writes = 0
+      fixture.update.mockImplementation(async (...args) => {
+        const saved = await save(...args)
+        if (++writes === write) fixture.allowed = false
+        return saved
+      })
+      await act(() => result.current.confirmCsvSend(admit))
+      expect(fixture.deliveries).toEqual([])
+      expect(writes).toBeGreaterThanOrEqual(write)
+      expect(fixture.snapshot.contactResults[0].status).toBe('pending')
+    }
   })
 
   it('never replays an unconfirmed row after a session change during delivery', async () => {
     const { result, send } = await upload()
-    send.mockImplementationOnce(async () => {
+    send.mockImplementationOnce(async (...args) => {
+      await args.at(-1)()
       fixture.deliveries.push('First')
       fixture.generation++
-      return { messageSendResult: 'OK' }
+      throw new Error('Request timeout')
     })
     await act(() => result.current.confirmCsvSend(admit))
-    expect(fixture.snapshot.contactResults[0]).toMatchObject({ status: 'failed', error: 'csvUnconfirmed' })
+    expect(fixture.snapshot.contactResults[0]).toMatchObject({ status: 'failed', error: 'SEND_UNCONFIRMED' })
     expect(fixture.snapshot.contactResults[1].status).toBe('pending')
     fixture.snapshot.status = 'paused'
     const sender = createSendCampaignMessage(structuredClone(fixture.snapshot), 10, vi.fn(), captureBulkSession())
@@ -205,9 +218,10 @@ describe('local account, contacts and bulk acceptance', () => {
       contactResults: [{ contactId: id, status: 'pending', placeholders: {} }],
     }
     const sender = createSendCampaignMessage(structuredClone(fixture.snapshot), 10, vi.fn(), captureBulkSession())
-    vi.spyOn(sender, 'sendWhatsAppMessage').mockImplementationOnce(async () => {
+    vi.spyOn(sender, 'sendWhatsAppMessage').mockImplementationOnce(async (...args) => {
+      await args[5]!()
       fixture.generation++
-      return { messageSendResult: 'OK' }
+      throw new Error('Request timeout')
     })
     await expect(sender.resume()).rejects.toThrow()
     expect(fixture.snapshot.contactResults[0].status).toBe('failed')
@@ -296,6 +310,6 @@ describe('local account, contacts and bulk acceptance', () => {
     }
     await expect(createSendCampaignMessage(fixture.snapshot, 10, vi.fn(), captureBulkSession()).process()).rejects.toThrow()
     expect(fixture.deliveries).toEqual([])
-    expect(fixture.update).not.toHaveBeenCalled()
+    expect(Object.values(fixture.snapshot.contactResults).flat()).toMatchObject([{ status: 'pending' }])
   })
 })

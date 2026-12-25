@@ -6,7 +6,9 @@ import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
 import { parseContent, selectRandomText } from '../../../utils/functions';
 import { watchCampaignDeletion } from '../../../services/deletedCampaign';
-import { captureBulkSession, checkpointCsvAttempt } from '../../../services/bulkDispatchSession';
+import { captureBulkSession } from '../../../services/bulkDispatchSession';
+import { countUnconfirmed, hasWaiting, DEVICE_OFFLINE, isOffline, WHATSAPP_NOT_ANSWERING } from '../../../services/campaignResults';
+import { CampaignRun, RunEnded } from '../../../services/campaignRun';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
 import { parseBulkCsvWithPlaceholders } from '../utils/csvPlaceholders';
 
@@ -385,6 +387,7 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       failed: 0
     });
 
+    let run;
     try {
       // First, process contacts from CSV data
       const entries = csvData.map(row => ({
@@ -445,138 +448,72 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
 
       // Create campaign first
       const campaignName = `CSV Campaign ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`;
-      const newCampaign = await campaignService.addCampaign({
+      const created = await CampaignRun.create({
         name: campaignName,
         messageId: null, // No template used for CSV
         contactIds: contactResults.filter(r => r.contactId).map(r => r.contactId),
-        status: 'running',
         contactResults: contactResults,
         messageContent: campaignMessageContent,
         messageMedia: messageConfig.messageMedia || [],
         messageDelay: 2, // Fixed 2 second delay for CSV
         ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {})
-      });
-
-      const campaignId = newCampaign.id;
+      }, session);
+      run = created.run;
       session.assertCurrent();
-      const wasDeleted = watchCampaignDeletion(newCampaign);
-      let sentCount = 0;
-      let errorCount = 0;
+      const wasDeleted = watchCampaignDeletion(created.campaign);
+      let saved = await run.start();
 
       // Now send messages to valid contacts and update campaign
       for (let i = 0; i < contactResults.length; i++) {
         session.assertCurrent();
-        const contactResult = contactResults[i];
-
-        if (!contactResult.contactId) {
-          // Skip invalid phone numbers
-          errorCount++;
-          continue;
-        }
+        const { contactId, messageContent } = contactResults[i];
+        // Skip invalid phone numbers
+        if (!contactId) continue;
 
         const deleted = await wasDeleted();
         session.assertCurrent();
-        if (deleted) {
-          showAlert({ title: t('warning'), message: t('campaignDeletedStopped'), type: 'warning' });
-          if (onCampaignComplete) await onCampaignComplete();
-          return;
-        }
+        if (deleted) throw new RunEnded(null);
 
-        await checkpointCsvAttempt(contactResults, i, t('csvUnconfirmed'),
-          rows => campaignService.updateCampaign(campaignId, { contactResults: rows }));
-        session.assertCurrent();
-        try {
-          let messageSendResult;
-          const currentRow = csvData[i];
-          const currentContact = createCsvContact(currentRow);
+        if (isOffline()) throw new RunEnded(await run.change({ status: 'paused', pausedAt: new Date(), failureReason: run.offlineReason }));
 
-          // Send message based on type
-          if (csvMessageConfig.type === 'list') {
-            messageSendResult = await sendWhatsAppMessage(currentContact, null, 'list', null, csvMessageConfig.listConfig || csvMessageConfig.content);
-          } else if (csvMessageConfig.type === 'event') {
-            messageSendResult = await sendWhatsAppMessage(currentContact, null, 'event', null, null, csvMessageConfig.eventConfig || csvMessageConfig.content);
-          } else if (csvMessageConfig.type === 'media') {
-            messageSendResult = await sendWhatsAppMessage(currentContact, csvMessageConfig.content, 'media', csvMessageConfig.media);
-          } else {
-            const content = isRandomText ? contactResult.messageContent : csvMessageConfig.content;
-            messageSendResult = await sendWhatsAppMessage(currentContact, content);
+        const { campaign } = await run.send({ index: i }, take => {
+          const currentContact = createCsvContact(csvData[i]);
+          const { type, content } = csvMessageConfig;
+          if (type === 'list') {
+            return sendWhatsAppMessage(currentContact, null, type, null, csvMessageConfig.listConfig || content, null, take);
           }
-
-          // Update contact result based on send result
-          const isSuccess = messageSendResult.messageSendResult === 'OK';
-          contactResults[i] = {
-            ...contactResult,
-            status: isSuccess ? 'success' : 'failed',
-            error: isSuccess ? null : messageSendResult.messageSendResult || 'Unknown error',
-            sentAt: new Date()
-          };
-
-          if (isSuccess) {
-            sentCount++;
-          } else {
-            errorCount++;
+          if (type === 'event') {
+            return sendWhatsAppMessage(currentContact, null, type, null, null, csvMessageConfig.eventConfig || content, take);
           }
-
-          setCsvSendProgress(prev => ({
-            ...prev,
-            sent: i + 1,
-            success: prev.success + (isSuccess ? 1 : 0),
-            failed: prev.failed + (isSuccess ? 0 : 1)
-          }));
-
-        } catch (error) {
-          session.assertCurrent();
-          debugLogger.error(`Failed to send to ${contactResult.contactId}:`, error);
-
-          // Update contact result as failed
-          contactResults[i] = {
-            ...contactResult,
-            status: 'failed',
-            error: error.message || 'Unknown error',
-            sentAt: null
-          };
-
-          errorCount++;
-          setCsvSendProgress(prev => ({
-            ...prev,
-            sent: i + 1,
-            failed: prev.failed + 1
-          }));
-        }
-
-        session.assertCurrent();
-        // Update campaign with current progress
-        await campaignService.updateCampaign(campaignId, {
-          contactResults: contactResults,
-          successCount: sentCount,
-          failedCount: errorCount
+          if (type === 'media') {
+            return sendWhatsAppMessage(currentContact, content, type, csvMessageConfig.media, null, null, take);
+          }
+          return sendWhatsAppMessage(currentContact, isRandomText ? messageContent : content, 'text', null, null, null, take);
         });
+        saved = campaign;
+        setCsvSendProgress(prev => ({ ...prev, sent: i + 1, success: saved.successCount, failed: saved.failedCount }));
+        await run.publish();
 
         session.assertCurrent();
+        if (run.isUnanswered && hasWaiting(saved)) {
+          throw new RunEnded(await run.change({ status: 'paused', pausedAt: new Date(), failureReason: WHATSAPP_NOT_ANSWERING }));
+        }
         // Add delay between messages to avoid rate limiting
         if (i < contactResults.length - 1) {
           await new Promise(resolve => setTimeout(resolve, 2000)); // 2 second delay
         }
       }
 
-      session.assertCurrent();
       // Update campaign status as completed
-      await campaignService.updateCampaign(campaignId, {
-        status: 'completed',
-        completedAt: new Date(),
-        successCount: sentCount,
-        failedCount: errorCount,
-        contactResults: contactResults
-      });
+      const completed = await run.change({ status: 'completed', completedAt: new Date() });
 
       session.assertCurrent();
+      const { successCount: sentCount, failedCount: errorCount } = completed;
+      const unconfirmed = countUnconfirmed(completed);
+      const result = t('csvSendResult', { total: csvData.length, success: sentCount, failed: errorCount - unconfirmed });
       showAlert({
         title: t('csvSendComplete'),
-        message: t('csvSendResult', {
-          total: csvData.length,
-          success: sentCount,
-          failed: errorCount
-        }),
+        message: unconfirmed ? `${result} ${t('campaignUnconfirmed', { count: unconfirmed })}` : result,
         type: errorCount === 0 ? 'success' : 'warning'
       });
 
@@ -586,6 +523,14 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       }
 
     } catch (error) {
+      if (error instanceof RunEnded) {
+        // Deleted, paused because of WhatsApp, or paused, cancelled or taken over by another panel.
+        const message = !error.campaign ? 'campaignDeletedStopped'
+          : { [WHATSAPP_NOT_ANSWERING]: 'campaignNoAnswer', [DEVICE_OFFLINE]: 'campaignOffline' }[error.campaign.failureReason] ?? 'csvSendStopped';
+        showAlert({ title: t('warning'), message: t(message), type: 'warning' });
+        if (onCampaignComplete) await onCampaignComplete();
+        return;
+      }
       debugLogger.error('CSV sending error:', error);
       showAlert({
         title: t('error'),
@@ -593,6 +538,8 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         type: 'error'
       });
     } finally {
+      await run?.publish().catch(error => debugLogger.warn('Failed to upload the last results:', error));
+      run?.end();
       csvDispatching.current = false;
       setCsvSending(false);
       setCsvData([]);

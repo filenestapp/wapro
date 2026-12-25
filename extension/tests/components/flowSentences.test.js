@@ -1,3 +1,5 @@
+import React from 'react';
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   TRIGGERS,
@@ -8,6 +10,7 @@ import {
   flowType,
   groupFlows,
 } from '../../src/pages/Workflows/utils/flowSentences';
+import FlowRow from '../../src/pages/Workflows/components/FlowRow';
 import { buildActionData } from '../../src/pages/Workflows/utils/workflowHelpers';
 
 // Returns the key with its variables, so tests check meaning, not wording.
@@ -69,6 +72,21 @@ describe('flowSentence', () => {
   it('counts flow-chart steps without start and end', () => {
     const flow = { actionType: 'workflowGraph', action: { workflowGraph: { nodes: [{ type: 'start' }, { type: 'webhook' }, { type: 'confirm' }, { type: 'end' }] } } };
     expect(flowSentence(flow, t).then).toBe('fpDoGraph(2)');
+  });
+});
+
+describe('the row of a scheduled Flow', () => {
+  const text = (changes) => {
+    const workflow = { id: 'w', name: 'W', action: { customMessage: 'Hi', schedule: { enabled: true, intervalDays: 1, ...changes } } };
+    return render(React.createElement(FlowRow, { workflow, sentence: flowSentence(workflow, t), onOpen: () => {}, t })).container.textContent;
+  };
+
+  it('says why the last run was not completed', () => {
+    expect(text({ lastError: 'It waits' })).toContain('fpLastRunError(It waits)');
+    expect(text({ lastError: null })).not.toContain('fpLastRunError');
+    // Still running, or turned off.
+    expect(text({ lastError: 'It waits', lastClaimId: 'c' })).not.toContain('fpLastRunError');
+    expect(text({ lastError: 'It waits', enabled: false })).not.toContain('fpLastRunError');
   });
 });
 

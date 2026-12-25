@@ -485,6 +485,7 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
       incomingMessage,
       chatId,
       contextMessages: contextChatMessages,
+      automatic: true,
     };
 
     // Execute workflow via iframe workflow service

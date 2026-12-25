@@ -89,6 +89,8 @@ export interface DbCampaign {
   // Local day (YYYY-MM-DD) this campaign was counted as a guest BulkMessage send (contract
   // §4.1.2); resuming it the same day is not counted again.
   guestChargedOn?: string;
+  /** The run that sends it. Only on this device. */
+  runId?: string;
   failedAt?: Date;
   version?: number;
 }

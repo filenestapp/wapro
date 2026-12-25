@@ -1,3 +1,4 @@
+import type { WAProDatabase } from '../../utils/database/schema';
 import type { DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbAction, DbSetting, DbTimeBasedReply, WAContact, CampaignMedia, DbCustomTag, DbActionAction, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbCampaignContactResult, DbPlugin } from '../../types/whatsapp';
 
 export interface ContactFilter {
@@ -192,6 +193,8 @@ export interface CampaignCreatePayload {
   eventConfig?: any;
   listConfig?: any;
   version?: number;
+  /** Only on this device. */
+  runId?: string;
 }
 
 export interface CampaignUpdatePayload {
@@ -217,11 +220,23 @@ export interface CampaignUpdatePayload {
   updatedAt?: string;
 }
 
+/** Reads and changes a campaign in one step. It gets a copy, which it may change. Without a result nothing is written. */
+export type CampaignChange = (campaign: DbCampaign) => Partial<DbCampaign> | null | undefined;
+
+export interface CampaignChangeOptions {
+  /** Instead of the one that is open now. Only with `localOnly`. */
+  database?: WAProDatabase;
+  /** The cloud does not get it, and the version stays, so that a newer campaign from the cloud is still recognised. */
+  localOnly?: boolean;
+}
+
 export interface CampaignDataProvider {
   list(): Promise<DbCampaign[]>;
   get(id: string): Promise<DbCampaign | null>;
   create(payload: CampaignCreatePayload|DbCampaign): Promise<DbCampaign>;
   update(id: string, payload: CampaignUpdatePayload|DbCampaign): Promise<DbCampaign | null>;
+  /** Returns the campaign as it is afterwards, or null if there is none. */
+  change(id: string, change: CampaignChange, options?: CampaignChangeOptions): Promise<DbCampaign | null>;
   delete(id: string): Promise<void>;
   start(id: string): Promise<DbCampaign | null>;
   pause(id: string): Promise<DbCampaign | null>;

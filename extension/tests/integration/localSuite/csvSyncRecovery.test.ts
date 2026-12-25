@@ -18,13 +18,19 @@ vi.mock('../../../src/services/dataProvider', () => ({ getDataProvider: () => ({
 vi.mock('../../../src/services/contactService', () => ({ contactService: {
   get: async (id: string) => ({ id, contactInfo: { name: 'Stale address book entry' } }),
 } }))
+vi.mock('../../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => fixture.db }))
 vi.mock('../../../src/services/campaignService', () => {
   const get = (id: string) => fixture.db!.campaigns.get(id)
   const update = async (id: string, patch: Partial<DbCampaign>) => {
     await fixture.db!.campaigns.update(id, patch)
     return get(id)
   }
-  return { campaignService: { get, update, updateCampaign: update } }
+  const change = (id: string, change: (row: DbCampaign) => Partial<DbCampaign> | null) =>
+    fixture.db!.transaction('rw', fixture.db!.campaigns, async () => {
+      const patch = change((await get(id))!)
+      return patch ? update(id, patch) : get(id)
+    })
+  return { campaignService: { get, update, updateCampaign: update, change } }
 })
 
 const phone = '12025550101@c.us'

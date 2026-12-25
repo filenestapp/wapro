@@ -1,6 +1,8 @@
 import type { DbCampaign } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
 import type {
+  CampaignChange,
+  CampaignChangeOptions,
   CampaignCreatePayload,
   CampaignUpdatePayload,
 } from './dataProviders/types';
@@ -20,6 +22,10 @@ export const campaignService = {
 
   async update(id: string, payload: CampaignUpdatePayload): Promise<DbCampaign | null> {
     return getDataProvider().campaigns.update(id, payload);
+  },
+
+  async change(id: string, change: CampaignChange, options?: CampaignChangeOptions): Promise<DbCampaign | null> {
+    return getDataProvider().campaigns.change(id, change, options);
   },
 
   async delete(id: string): Promise<void> {

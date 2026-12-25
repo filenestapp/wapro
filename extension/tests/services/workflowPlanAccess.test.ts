@@ -824,6 +824,111 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(upgradePrompts).toHaveLength(0);
     });
 
+    it('a Flow that is started without a connection fails before it creates a campaign', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedContacts(wsA, [['111@c.us', 'Alice']]);
+      await seedAction(wsA, 'flow-offline', { customMessage: 'Hello {name}' });
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const result = await workflowService.executeWorkflow('flow-offline', { chatId: '111@c.us', incomingMessage: null });
+      expect(result).toMatchObject({ code: -1, message: translations.en.flowOffline });
+      expect(await getDatabaseForUser(wsA).campaigns.count()).toBe(0);
+      expect(sentTo).toEqual([]);
+    });
+
+    it.each(['schedule', 'todo', 'auto reply'])('a Flow that %s has started without a connection leaves a paused campaign', async (entry) => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedContacts(wsA, [['111@c.us', 'Alice']]);
+      await seedAction(wsA, 'flow-lost', {
+        customMessage: 'Hello {name}',
+        ...(entry === 'schedule' ? { schedule: { enabled: true, intervalMinutes: 60, nextRunAt: new Date(Date.now() - 60_000).toISOString() } } : {}),
+      });
+      const db = getDatabaseForUser(wsA);
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      if (entry === 'schedule') {
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+      } else if (entry === 'todo') {
+        await seedDueWorkflowTodo(wsA, 'todo-lost', 'flow-lost');
+        await todoSchedulerService.checkAndExecuteTodos();
+      } else {
+        await workflowService.executeWorkflow('flow-lost', { chatId: '111@c.us', incomingMessage: null, automatic: true });
+      }
+      expect(await db.campaigns.toArray()).toMatchObject([{ status: 'paused', failureReason: 'DEVICE_OFFLINE', failedCount: 0 }]);
+      expect(sentTo).toEqual([]);
+      const waits = translations.en.flowMessagePaused;
+      if (entry === 'schedule') expect(JSON.parse(String((await db.actions.get('flow-lost'))?.action)).schedule).toMatchObject({ lastError: waits });
+      if (entry === 'todo') expect(await db.todos.get('todo-lost')).toMatchObject({ completed: false, executionError: waits });
+    });
+
+    describe('a Flow with two messages', () => {
+      const run = async (automatic = true) => {
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        await seedContacts(wsA, [['111@c.us', 'Alice'], ['222@c.us', 'Ben']]);
+        await seedAction(wsA, 'flow-two', { workflowGraph: buildLinearGraph([
+          { id: 'm1', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'One' } },
+          { id: 'd', type: WORKFLOW_NODE_TYPES.DELAY, data: { duration: 2, unit: 'seconds' } },
+          { id: 'm2', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Two' } },
+        ]) });
+        return workflowService.executeWorkflow('flow-two', { chatId: '111@c.us', incomingMessage: null, automatic });
+      };
+      const campaigns = async () => (await getDatabaseForUser(wsA).campaigns.toArray()).map(({ messageContent, status, failedCount }) => [messageContent, status, failedCount]).sort();
+      /** What WhatsApp makes of each message. */
+      const answer = (send: () => unknown) => vi.mocked(whatsappService.request).mockImplementation(async (type: string) => type === 'SEND_MESSAGE' ? send() as any : { success: true });
+
+      it('ends when the first one waits, also if the connection is back for the second one', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        onFlowDelay = async () => { online.mockReturnValue(true); };
+        expect(await run()).toMatchObject({ code: -1, message: translations.en.flowMessagePaused });
+        expect(await campaigns()).toEqual([['One', 'paused', 0]]);
+        expect(sentTo).toEqual([]);
+      });
+
+      it('says so when the second one waits', async () => {
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+        onFlowDelay = async () => { online.mockReturnValue(false); };
+        expect(await run(false)).toMatchObject({ code: -1, message: translations.en.flowMessagePaused });
+        expect(await campaigns()).toEqual([['One', 'completed', 0], ['Two', 'paused', 0]]);
+      });
+
+      it.each([
+        ['has failed', () => ({ messageSendResult: 'ERROR_UNKNOWN' })],
+        ['has no answer', () => { throw new Error('Request timeout'); }],
+      ])('goes on when a single recipient %s', async (_, fail) => {
+        let asked = 0;
+        answer(() => (asked += 1) === 1 ? fail() : { messageSendResult: 'OK', id: `m${asked}` });
+        expect(await run()).toMatchObject({ code: 0 });
+        expect(await campaigns()).toEqual([['One', 'completed', 1], ['Two', 'completed', 0]]);
+      });
+
+      it('ends when the first one is cancelled', async () => {
+        const db = getDatabaseForUser(wsA);
+        answer(async () => {
+          await db.campaigns.toCollection().modify({ status: 'cancelled' });
+          return { messageSendResult: 'OK', id: 'm' };
+        });
+        expect(await run()).toMatchObject({ code: -1, message: translations.en.flowMessageNotSent });
+        expect((await campaigns()).map(([, status]) => status)).toEqual(['cancelled']);
+      });
+    });
+
+    it.each(['the same Flow', 'a linked Flow'])('a message of a later step in %s is kept when the connection is lost', async (place) => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedContacts(wsA, [['111@c.us', 'Alice']]);
+      const message = { id: 'm', type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hello {name}' } };
+      await seedAction(wsA, 'flow-linked', { workflowGraph: buildLinearGraph([message]) });
+      await seedAction(wsA, 'flow-steps', { workflowGraph: buildLinearGraph([
+        { id: 'c', type: WORKFLOW_NODE_TYPES.CONFIRM, data: { title: 'Go on' } },
+        place === 'the same Flow' ? message : { id: 'w', type: WORKFLOW_NODE_TYPES.WORKFLOW, data: { workflowId: 'flow-linked' } },
+      ]) });
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      await workflowService.executeWorkflow('flow-steps', { chatId: '111@c.us', incomingMessage: null, autoConfirm: true });
+      expect(await getDatabaseForUser(wsA).campaigns.toArray()).toMatchObject([{ status: 'paused', failureReason: 'DEVICE_OFFLINE' }]);
+
+      // As the first step it only fails: the user can start the Flow again.
+      const first = await workflowService.executeWorkflow('flow-linked', { chatId: '111@c.us', incomingMessage: null });
+      expect(first).toMatchObject({ code: -1, message: translations.en.flowOffline });
+      expect(await getDatabaseForUser(wsA).campaigns.count()).toBe(1);
+    });
+
     it('does not run or prompt when an ended trial date or expired lease cannot be refreshed', async () => {
       await seedContacts(wsA, [['111@c.us', 'Alice']]);
       await seedAction(wsA, 'flow-expired-trial', { customMessage: 'Expired trial {name}' });

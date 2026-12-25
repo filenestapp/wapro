@@ -5,6 +5,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import Modal from '../../../components/ui/Modal';
 import Pagination from '../../../components/ui/Pagination';
 import { getMessageType, parseContent, parseStructuredMessage } from '../../../utils/functions';
+import { isUnconfirmed } from '../../../services/campaignResults';
 import { convertArrayToMapFormat, convertContactIdFromKey, convertContactIdToKey } from '../../../utils/common';
 import { getMediaCaptionText, hasMediaCaptionText } from '../utils/mediaCaption';
 
@@ -103,7 +104,8 @@ const CampaignHistory = ({
           if (campaign.contactResults) {
             const contactResultsMap = getContactResultsMap(campaign);
             return Object.values(contactResultsMap).some(results =>
-              Array.isArray(results) ? results.some(result => result.status === 'failed') : (results ? results.status === 'failed' : false)
+              // A message that is being sent has no answer yet either.
+              [results].flat().some(result => result?.status === 'failed' && !(campaign.status === 'running' && isUnconfirmed(result)))
             );
           }
 
@@ -783,7 +785,7 @@ const CampaignHistory = ({
                                       </span>
                                     )}
                                     {result.status === 'failed' && (
-                                      <span className="ml-2 text-red-600 dark:text-red-400">{result.error}</span>
+                                      <span className="ml-2 text-red-600 dark:text-red-400">{isUnconfirmed(result) ? t('sendUnconfirmed') : result.error}</span>
                                     )}
                                   </span>
                                   <span className={`px-2 py-1 rounded-full text-xs font-medium ${

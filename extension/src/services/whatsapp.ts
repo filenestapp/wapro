@@ -1,5 +1,6 @@
 import ActionsConfig from '../config/actionsConfig';
 import { flowListItem } from '../utils/flowListItem';
+import { NO_ANSWER } from '../utils/noAnswer';
 import { debugLogger } from '../utils/debug';
 import {
   WAServiceEvent,
@@ -1184,56 +1185,32 @@ class WhatsAppService {
 	                  const messageId = indexEntry.messageId;
 	                  debugLogger.log('[MSG_ACK_CHANGE] Found message in index:', messageId, '→ campaign:', indexEntry.campaignId);
 
-                  // Update the campaign's contact results
-                  const campaign = await campaignService.get(indexEntry.campaignId);
-
-                  if (campaign && campaign.contactResults) {
-                    // Convert to Map format if needed
+                  // In one step, because the campaign may be sending.
+                  // The cloud does not store it, and would get older results if another device has gone on since.
+                  await campaignService.change(indexEntry.campaignId, (campaign) => {
+                    if (!campaign.contactResults) return null;
                     const contactResults = convertArrayToMapFormat(
                       campaign.contactResults,
                       campaign.messageContent?.trim() ? 1 : 0,
                       campaign.messageMedia?.length || 0
                     );
-
-                    // Find the specific contact result
-                    const contactKey = convertContactIdToKey(indexEntry.contactId);
-                    let contactMessages = contactResults[contactKey];
-                    let hasNew = false;
-                    if (contactMessages && Array.isArray(contactMessages)) {
-                      const fallbackIndex = contactMessages.findIndex((result: any) =>
-                        normalizeMessageId(result?.messageId) === indexEntry.messageId
-                      );
-                      let messageResultIndex = typeof indexEntry.messageIndex === 'number'
-                        ? indexEntry.messageIndex
-                        : fallbackIndex;
-                      let newResult = contactMessages[messageResultIndex];
-                      if (!newResult && fallbackIndex >= 0) {
-                        messageResultIndex = fallbackIndex;
-                        newResult = contactMessages[fallbackIndex];
-                      }
-                      if (!newResult) {
-                        debugLogger.warn('[MSG_ACK_CHANGE] Message result not found in campaign contactResults:', indexEntry);
-                        continue;
-                      }
-                      const ackPriority: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
-                      const oldAckStatus = newResult.ackStatus;
-                      if (oldAckStatus && ackPriority[oldAckStatus] > ackPriority[newAckStatus]) {
-                        debugLogger.log('[MSG_ACK_CHANGE] Skip ack downgrade:', oldAckStatus, '→', newAckStatus);
-                        continue;
-                      }
-                      newResult.ackStatus = newAckStatus;
-	                      newResult.ackTimestamp = Date.now();
-	                      contactMessages[messageResultIndex] = newResult;
-	                      contactResults[contactKey] = contactMessages;
-	                      hasNew = true;
-	                    }
-                    if (hasNew) {
-                      const updatedCampaign = await campaignService.updateCampaign(indexEntry.campaignId, {
-                        contactResults: contactResults
-                      });
-                      debugLogger.log('[MSG_ACK_CHANGE] Campaign saved successfully:', updatedCampaign?.id, contactResults);
+                    const contactMessages = contactResults[convertContactIdToKey(indexEntry.contactId)];
+                    if (!Array.isArray(contactMessages)) return null;
+                    const result = contactMessages[indexEntry.messageIndex ?? -1]
+                      ?? contactMessages.find((item: any) => normalizeMessageId(item?.messageId) === indexEntry.messageId);
+                    if (!result) {
+                      debugLogger.warn('[MSG_ACK_CHANGE] Message result not found in campaign contactResults:', indexEntry);
+                      return null;
                     }
-                  }
+                    const ackPriority: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
+                    if (result.ackStatus && ackPriority[result.ackStatus] > ackPriority[newAckStatus]) {
+                      debugLogger.log('[MSG_ACK_CHANGE] Skip ack downgrade:', result.ackStatus, '→', newAckStatus);
+                      return null;
+                    }
+                    result.ackStatus = newAckStatus;
+                    result.ackTimestamp = Date.now();
+                    return { contactResults };
+                  }, { localOnly: true });
                 } else {
                   debugLogger.log('[MSG_ACK_CHANGE] Message not found in index (should not happen with lookupMultiple)');
                 }
@@ -1483,7 +1460,8 @@ class WhatsAppService {
       debugLogger.log('Resolving request:', requestId, payload);
 
       if (payload && payload.error) {
-        reject(new Error(payload.error));
+        // Unlike a timeout, here or between the content script and the page, this is an answer.
+        reject(Object.assign(new Error(payload.error), payload.code === NO_ANSWER ? { code: NO_ANSWER } : { answered: true }));
       } else {
         resolve(payload);
       }

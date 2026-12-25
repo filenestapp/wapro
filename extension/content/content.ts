@@ -4,6 +4,7 @@
 import { MainUI } from './services/ui/MainUI';
 import { EventListener } from './listener/EventListener';
 import { postMessageToWindow } from './utils/utils';
+import { createWAProProxy } from './utils/waProProxy';
 import { TranslateService } from './services/TranslateService';
 import { debugLogger } from './utils/debug';
 
@@ -156,7 +157,7 @@ class WAProContentScript {
       this.currentUser = event.data.payload.user;
 
       // Create a proxy to communicate with the page script
-      this.WAPro = this.createWAProProxy();
+      this.WAPro = createWAProProxy();
 
       this.initWaPro();
       // Clean up the event listener
@@ -167,61 +168,6 @@ class WAProContentScript {
 
     
   }
-
-  // Create a proxy object to communicate with the page-injected WAPro
-  private createWAProProxy(): any {
-    return new Proxy({}, {
-      get: (_target, prop) => {
-        return (...args: any[]) => {
-          return new Promise((resolve, reject) => {
-            const requestId = postMessageToWindow({
-              type: 'WA_PLUS_REQUEST',
-              payload: {
-                method: prop,
-                args: args,
-              }
-            });
-
-            let timeoutId: NodeJS.Timeout;
-            let resolved = false;
-
-            // Listen for the response
-            const responseHandler = (event: MessageEvent) => {
-              if (event?.source && event.source !== window) return;
-              if (!event?.data || event.data.type !== 'WA_PLUS_RESPONSE') return;
-              if (event.data.requestId !== requestId) return;
-
-              if (resolved) return; // Prevent double resolution
-              resolved = true;
-
-              // Clean up
-              window.removeEventListener('message', responseHandler);
-              clearTimeout(timeoutId);
-
-              if (event.data.payload.error) {
-                reject(new Error(event.data.payload.error));
-              } else {
-                resolve(event.data.payload.result);
-              }
-            };
-
-            // Set up timeout (120 seconds for large contact lists)
-            timeoutId = setTimeout(() => {
-              if (resolved) return; // Already resolved
-              resolved = true;
-
-              // Clean up
-              window.removeEventListener('message', responseHandler);
-              reject(new Error(`WA Pro method '${String(prop)}' timed out after 120 seconds`));
-            }, 120000); // 120 seconds (2 minutes)
-
-            window.addEventListener('message', responseHandler);
-          });
-        };
-      }
-    });
-  }
-
 }
 
 // Initialize the content script

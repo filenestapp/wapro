@@ -1,9 +1,14 @@
-import Dexie from 'dexie';
+import Dexie, { type Transaction } from 'dexie';
+import { isSameRun, keepSentResults } from '../../services/campaignResults';
 import { reconcileCsvDownload } from '../../services/csvCampaignRecovery';
+import type { DbCampaign } from '../../types/whatsapp';
 import type { WAProDatabase } from './schema';
 import { normalizeDateValue, normalizeKnowledgeTags } from './normalizers';
 
 type VersionedEntity = { version?: number; updatedAt?: Date };
+
+/** A transaction whose changes the cloud does not get. They keep the version. */
+export type LocalChange = Transaction & { localOnly?: boolean };
 
 const ensureUpdatedAt = <T extends VersionedEntity>(modifications: Partial<T>) => {
   if (modifications.updatedAt === undefined) {
@@ -86,12 +91,16 @@ export const registerHooks = (db: WAProDatabase) => {
     return obj;
   });
 
-  db.campaigns.hook('updating', (modifications, _primKey, existing) => {
+  db.campaigns.hook('updating', (modifications, _primKey, existing, transaction) => {
+    if ((transaction as LocalChange).localOnly) return;
     ensureUpdatedAt(modifications);
-    const recovered = reconcileCsvDownload(existing, modifications);
+    const recovered = reconcileCsvDownload(existing, modifications) ?? keepSentResults(existing, modifications);
     // Dexie applies returned changes over the requested value. Include the
     // timestamp added to the diff above, and let CSV protections win last.
-    if (recovered) return { ...modifications, ...recovered };
+    // Another device sends it now, or has sent it, so this one must not pause it or go on with it.
+    const { version, resumedAt } = modifications as Partial<DbCampaign>;
+    const elsewhere = version !== undefined && !isSameRun(existing.resumedAt, resumedAt);
+    if (recovered || elsewhere) return { ...modifications, ...recovered, ...(elsewhere ? { runId: undefined } : {}) };
     return withVersionBump(modifications, existing);
   });
 

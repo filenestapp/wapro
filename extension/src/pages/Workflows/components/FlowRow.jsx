@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Clock, CornerDownRight, MoreHorizontal, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, Clock, CornerDownRight, MoreHorizontal, Trash2 } from 'lucide-react';
 import { getIcon } from '../../../config/iconConfig';
 
 const Chip = ({ icon: Icon, children }) => (
@@ -94,6 +94,12 @@ const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, o
             {nextName && <Chip icon={CornerDownRight}>{t('fpThenRuns', { name: nextName })}</Chip>}
             {sentence.nextRunAt && <Chip icon={Clock}>{t('fpNextRun', { time: sentence.nextRunAt.toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</Chip>}
             {workflow.description && <span className="truncate text-xs text-gray-400 dark:text-gray-500">{workflow.description}</span>}
+          </span>
+        )}
+        {!builtIn && sentence.lastError && (
+          <span className="mt-1 flex items-start gap-1 text-xs leading-5 text-[#B42318] dark:text-red-300">
+            <AlertCircle className="mt-1 h-3 w-3 flex-none" aria-hidden="true" />
+            <span className="min-w-0 break-words">{t('fpLastRunError', { reason: sentence.lastError })}</span>
           </span>
         )}
       </span>

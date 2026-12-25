@@ -8,10 +8,15 @@ import { replacePlaceholders } from '../../src/utils/functions'
 
 vi.mock('../../src/services/contactService', () => ({ contactService: {} }))
 vi.mock('../../src/services/deletedCampaign', () => ({ watchCampaignDeletion: vi.fn(() => async () => false) }))
-vi.mock('../../src/services/campaignService', () => ({
+vi.mock('../../src/utils/database', async original => ({ ...await original<object>(), getCurrentDatabase: () => ({ name: 'test' }) }))
+const store = vi.hoisted(() => ({ campaign: null as any, write: vi.fn() }))
+vi.mock('../../src/services/campaignService', async () => ({
   campaignService: {
-    addCampaign: vi.fn(async () => ({ id: 'csv-campaign' })),
-    updateCampaign: vi.fn(async (id, patch) => structuredClone({ id, status: 'running', ...patch })),
+    create: vi.fn(async (data) => structuredClone(store.campaign = structuredClone(data))),
+    change: (await import('../helpers/campaignChange')).changeWith(() => store.campaign, async (id, patch) => {
+      store.write(id, structuredClone(patch))
+      return structuredClone(store.campaign = { ...store.campaign, ...structuredClone(patch) })
+    }),
   },
 }))
 
@@ -80,7 +85,8 @@ describe('normalizePhoneNumber', () => {
 async function openCsvConfirmation(messageConfig: { messageContent: string; randomTexts: string[] }) {
   const showAlert = vi.fn()
   const messages: string[] = []
-  const sendMessage = vi.fn(async (contact: DbContact, message: string) => {
+  const sendMessage = vi.fn(async (contact: DbContact, message: string, ...rest: any[]) => {
+    await rest.at(-1)()
     messages.push(replacePlaceholders(message, contact))
     return { messageSendResult: 'OK' }
   })
@@ -112,10 +118,10 @@ describe('a CSV campaign that is deleted while it is sent', () => {
     } finally {
       vi.useRealTimers()
     }
-    expect(watchCampaignDeletion).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'csv-campaign' }))
+    expect(watchCampaignDeletion).toHaveBeenLastCalledWith(expect.objectContaining({ id: store.campaign.id }))
     expect(messages).toEqual(['Hi First'])
     expect(showAlert).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'campaignDeletedStopped' }))
-    expect(campaignService.updateCampaign).not.toHaveBeenCalledWith('csv-campaign', expect.objectContaining({ status: 'completed' }))
+    expect(store.write).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ status: 'completed' }))
     expect(result.current.csvSending).toBe(false)
   })
 })
@@ -142,12 +148,12 @@ describe('CSV confirmation in random text mode', () => {
     }
 
     expect(messages).toEqual(['First', 'Second2', 'Third3'])
-    expect(campaignService.updateCampaign).toHaveBeenCalledWith('csv-campaign', expect.objectContaining({
+    expect(store.write).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       contactResults: expect.arrayContaining([expect.objectContaining({
-        status: 'failed', error: 'csvUnconfirmed', messageContent: '{message}2',
+        status: 'failed', error: 'SEND_UNCONFIRMED', messageContent: '{message}2',
       })]),
     }))
-    expect(campaignService.addCampaign).toHaveBeenCalledWith(expect.objectContaining({
+    expect(campaignService.create).toHaveBeenCalledWith(expect.objectContaining({
       messageContent: JSON.stringify(variants),
     }))
   })
@@ -162,6 +168,6 @@ describe('CSV confirmation in random text mode', () => {
 
     expect(showAlert).toHaveBeenCalledWith(expect.objectContaining({ message: 'messageContentRequired' }))
     expect(messages).toEqual([])
-    expect(campaignService.addCampaign).not.toHaveBeenCalled()
+    expect(campaignService.create).not.toHaveBeenCalled()
   })
 })

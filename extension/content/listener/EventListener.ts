@@ -15,6 +15,13 @@ import { PermissionService } from '../services/PermissionService';
 import { ChatMessageObserverUI } from '../services/chatMessage/ChatMessageObserverUI';
 import { MessageForwardingService } from '../services/messageForwarding/MessageForwardingService';
 import { followUpEvent } from '../services/smartFollowUp/bridge';
+import { NO_ANSWER } from '../../src/utils/noAnswer';
+
+/** What the panel gets for a request that failed. */
+const errorAnswer = (error: unknown) => ({
+  error: error instanceof Error ? error.message : 'Unknown error',
+  ...((error as { code?: string } | null)?.code === NO_ANSWER ? { code: NO_ANSWER } : {}),
+});
 
 export class EventListener {
 
@@ -328,7 +335,7 @@ export class EventListener {
       this.mainUI.sendToIframe({
         type: 'WA_RESPONSE',
         requestId,
-        payload: { error: error instanceof Error ? error.message : 'Unknown error' }
+        payload: errorAnswer(error)
       });
     }
   }
@@ -517,7 +524,7 @@ export class EventListener {
 
     } catch (error) {
       debugLogger.error('WA inject script error:', error);
-      return { error: error instanceof Error ? error.message : 'Unknown error' };
+      return errorAnswer(error);
     }
   }
 

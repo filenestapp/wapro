@@ -214,13 +214,33 @@ export const convertArrayToMapFormat = (contactResults: any, messageMessageCount
     }
 
     const mapFormat: Record<string, Array<any>> = {};
+    const groups = new Map<string, any[]>();
 
     for (const result of contactResults) {
         const contactId = result?.contactId;
         if (!contactId) continue;
 
         const key = convertContactIdToKey(contactId);
-        if (!mapFormat[key]) mapFormat[key] = [];
+        const group = groups.get(key);
+        if (group) group.push(result);
+        else groups.set(key, [result]);
+    }
+
+    for (const [key, group] of groups) {
+        mapFormat[key] = [];
+        // The cloud has one result for each message, in their order.
+        if (group.length > 1) {
+            const textCount = messageMessageCount > 0 ? 1 : 0;
+            mapFormat[key] = group.map((result, i) => ({
+                status: result.status,
+                error: result.error,
+                sentAt: result.sentAt || result.timestamp,
+                mediaIndex: result.mediaIndex ?? i - textCount
+            }));
+            continue;
+        }
+        // One result for all messages of the contact.
+        const [result] = group;
         if (messageMessageCount > 0) {
             mapFormat[key].push({
                 status: result.status,
