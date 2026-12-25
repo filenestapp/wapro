@@ -163,7 +163,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const extraSeatAmounts = {
     credits: format.number(EXTRA_SEAT_AMOUNTS.aiCreditsMonthly),
-    storage: storage(EXTRA_SEAT_AMOUNTS.storageMb),
+    storage: storageSize(EXTRA_SEAT_AMOUNTS.storageMb, format.number),
   };
 
   const factText = ({ id, date, days }: BillingText) => t(id, { days: days ?? 0, date: date ? format.date(date) : '' });

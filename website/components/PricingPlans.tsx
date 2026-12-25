@@ -164,6 +164,7 @@ type CellValue = {kind: 'bool'; value: boolean} | {kind: 'text'; text: string};
 function ComparisonMatrix({interval}: {interval: BillingInterval}) {
   const t = useTranslations('pricing');
   const tComp = useTranslations('pricing.comparison');
+  const [freeCredits, proCredits] = PLANS.map((plan) => tComp('values.credits', {credits: plan.aiCreditsMonthly}));
 
   const proPrice =
     interval === 'year'
@@ -195,8 +196,8 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     },
     {
       label: tComp('rows.aiCredits'),
-      free: {kind: 'text', text: tComp('values.credits', {credits: 50})},
-      pro: {kind: 'text', text: tComp('values.credits', {credits: 2000})},
+      free: {kind: 'text', text: freeCredits},
+      pro: {kind: 'text', text: proCredits},
       business: {kind: 'text', text: tComp('values.businessCredits', EXTRA_SEAT_AMOUNTS)},
     },
     {

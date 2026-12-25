@@ -45,6 +45,14 @@ async function show(subscription, detail = { planCode: 'business' }) {
 const valueOf = (view, label) => view.getByText(label).nextSibling.textContent;
 
 describe('upgrade to Business', () => {
+  it('writes numbers in the format of the interface language', async () => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('pt-BR');
+    const plans = await show(trial, {});
+    expect(plans.getByText(/10\.000 .* \/ Mensal/)).toBeVisible();
+    cleanup();
+    expect((await show(trial)).getByText(/adiciona 2\.000 créditos de IA por mês e 2 GB/)).toBeVisible();
+  });
+
   it('shows what a trial user pays for the chosen seats and sends the total number of seats', async () => {
     const view = await show(trial);
     expect(valueOf(view, 'Due today')).toBe('$49');

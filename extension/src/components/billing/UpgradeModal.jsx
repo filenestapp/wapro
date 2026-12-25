@@ -459,7 +459,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                         </li>
                         <li className="flex items-center gap-2">
                           <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                          <span>{plan.aiCreditsMonthly.toLocaleString()} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
+                          <span>{plan.aiCreditsMonthly.toLocaleString(currentLanguage)} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
                         </li>
                       </ul>
                     </div>
