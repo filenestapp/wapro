@@ -3,6 +3,8 @@ import { FileIcon, ImageIcon, PlayCircle, Eye, ChevronDown, ChevronUp, MessageSq
 import ContentPreview from './ContentPreview';
 import ContactResultsSection from './ContactResultsSection';
 import Confirm from '../../../components/ui/Confirm';
+import { formatDateTime } from '../../../utils/localFormat';
+import { campaignTitle, valueLabel } from '../../../utils/valueLabels';
 
 /** Another device sends it. If that device never comes back, the campaign can only be ended from here. */
 const isRunningElsewhere = (campaign) => campaign?.status === 'running' && !campaign.runId;
@@ -34,7 +36,7 @@ const CampaignCard = ({
       case 'running': return 'bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400';
       case 'paused': return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400';
       case 'scheduled': return 'bg-[#F3F0FF] text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]';
-      default: return 'bg-gray-100 text-gray-800 dark:bg-gray-700';
+      default: return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200';
     }
   };
 
@@ -100,7 +102,7 @@ const CampaignCard = ({
   const mediaCount = campaign.messageMedia?.length || 0;
   const totalMessagesPerContact = messageContentCount + mediaCount;
   const totalMessages = contactCount * totalMessagesPerContact;
-  const campaignSummary = `${contactCount} ${t('contacts') || 'contacts'}, ${totalMessagesPerContact} ${t('messagesPerContact') || 'messages each'}, ${totalMessages} ${t('totalMessages') || 'total messages'}`;
+  const campaignSummary = t('campaignSummary', { contacts: contactCount, each: totalMessagesPerContact, total: totalMessages });
 
   return (
     <>
@@ -111,17 +113,17 @@ const CampaignCard = ({
             <div className="flex items-center justify-between mb-1">
               <div className="flex items-center space-x-2">
                 <h4 className="font-medium text-gray-900 dark:text-gray-100">
-                  {campaign.name}
+                  {campaignTitle(campaign, t)}
                 </h4>
                 <span className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(campaign.status)}`}>
-                  {campaign.status}
+                  {valueLabel('campaignStatus', campaign.status, t)}
                   {campaign.status === 'scheduled' && campaign.scheduledAt && (
-                    <span> - {new Date(campaign.scheduledAt).toLocaleString()}</span>
+                    <span> · {formatDateTime(campaign.scheduledAt)}</span>
                   )}
                 </span>
               </div>
               <div className="text-sm text-gray-600 dark:text-gray-400">
-                {new Date(campaign.createdAt).toLocaleString()}
+                {formatDateTime(campaign.createdAt)}
               </div>
             </div>
           </div>

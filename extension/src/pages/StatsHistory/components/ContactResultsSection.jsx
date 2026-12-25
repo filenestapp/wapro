@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { isUnconfirmed } from '../../../services/campaignResults';
-import { sendFailureText } from '../../../utils/sendFailureText';
+import { failureText } from '../../../utils/failureText';
 import { debugLogger } from '../../../utils/debug';
 import { Search, Filter, ArrowUpDown, EyeIcon, CheckCircle, Clock } from 'lucide-react';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
@@ -8,6 +8,8 @@ import { convertContactIdFromKey } from '../../../utils/common';
 import { contactService } from '../../../services/contactService';
 import whatsappService from '../../../services/whatsapp';
 import Pagination from '../../../components/ui/Pagination';
+import { formatDateTime } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 /**
  * Contact Results Section Component
@@ -19,20 +21,26 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
     switch (ackStatus) {
       case 'read':
         return {
-          label: t('read') || 'Read',
+          label: valueLabel('ackStatus', ackStatus, t),
           className: 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400',
           icon: CheckCircle
         };
       case 'delivered':
         return {
-          label: t('delivered') || 'Delivered',
+          label: valueLabel('ackStatus', ackStatus, t),
           className: 'bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400',
           icon: Clock
         };
       case 'sent':
         return {
-          label: t('sent') || 'Sent',
-          className: 'bg-gray-100 text-gray-800 dark:bg-gray-700',
+          label: valueLabel('ackStatus', ackStatus, t),
+          className: 'bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200',
+          icon: null
+        };
+      case 'failed':
+        return {
+          label: valueLabel('ackStatus', ackStatus, t),
+          className: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400',
           icon: null
         };
       default:
@@ -167,7 +175,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
             const contactResultsMap = getContactResultsMap(campaign);
             const totalResults = Object.values(contactResultsMap).reduce((sum, results) => sum + (Array.isArray(results) ? results.length : (results ? 1 : 0)), 0);
             const uniqueContacts = campaign.contactIds?.length || 0;
-            return `${t('contactResults') || 'Contact Results'} (${uniqueContacts} ${t('contacts') || 'contacts'}, ${totalResults} ${t('results') || 'results'})`;
+            return t('campaignResultsHeading', { contacts: uniqueContacts, results: totalResults });
           })()}
         </h5>
         <div className="flex items-center space-x-2">
@@ -207,7 +215,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
           <div className="flex items-center justify-between text-xs p-2 bg-blue-50 dark:bg-blue-900/20 rounded-md">
             <span className="text-blue-600 dark:text-blue-400">
               <Filter size={12} className="inline mr-1" />
-              {contactResultsData.filteredCount} / {contactResultsData.originalTotal * contactResultsData.messageCount} {t('results') || 'results'}
+              {t('campaignResultsFiltered', { shown: contactResultsData.filteredCount, total: contactResultsData.originalTotal * contactResultsData.messageCount })}
             </span>
             {phoneSearch && (
               <span className="text-blue-500 dark:text-blue-500">
@@ -231,7 +239,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
                   {result.totalResults > 1 && (
                     <span className="ml-2 text-gray-500 dark:text-gray-400">
                       ({result.resultIndex + 1}/{result.totalResults})
-                      {result.mediaIndex >= 0 ? ` [${t('mediaNumber', { number: result.mediaIndex })}]` : ` [${t('textMessageShort')}]`}
+                      {result.mediaIndex >= 0 ? ` [${t('mediaNumber', { number: result.mediaIndex + 1 })}]` : ` [${t('textMessageShort')}]`}
                     </span>
                   )}
                   {result.status === 'success' && (
@@ -239,7 +247,7 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
                   )}
                   {result.status === 'failed' && (
                     <span className="ml-2 text-red-600 dark:text-red-400">
-                      {isUnconfirmed(result) ? t('sendUnconfirmed') : sendFailureText(typeof result.error === 'string' ? result.error : result.error?.message, t)}
+                      {isUnconfirmed(result) ? t('sendUnconfirmed') : failureText(typeof result.error === 'string' ? result.error : result.error?.message, t)}
                     </span>
                   )}
                 </span>
@@ -265,15 +273,15 @@ const ContactResultsSection = ({ campaign, phoneSearch, setPhoneSearch, showFail
                       ? 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-400'
                       : result.status === 'failed'
                       ? 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-400'
-                      : 'bg-gray-100 text-gray-800 dark:bg-gray-700'
+                      : 'bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200'
                   }`}>
-                    {result.status}
+                    {valueLabel('sendStatus', result.status, t)}
                   </span>
                 </div>
               </div>
               {result.sentAt && (
                 <div className="text-xs text-gray-500 dark:text-gray-400">
-                  {new Date(result.sentAt).toLocaleString()}
+                  {formatDateTime(result.sentAt)}
                 </div>
               )}
             </div>

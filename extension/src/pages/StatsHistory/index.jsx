@@ -11,6 +11,7 @@ import CampaignCard from './components/CampaignCard';
 import { convertArrayToMapFormat, convertContactIdFromKey } from '../../utils/common';
 import { isUnconfirmed } from '../../services/campaignResults';
 import { campaignService } from '../../services/campaignService';
+import { valueLabel } from '../../utils/valueLabels';
 
 const PAGE_SIZE = 10;
 const PERIODS = ['daily', 'weekly', 'monthly'];
@@ -212,7 +213,7 @@ const StatsHistoryPage = () => {
                 const count = COUNTED_FILTERS.includes(option) ? countByStatus(option) : 0;
                 return (
                   <>
-                    {t(option)}
+                    {option === 'all' ? t('all') : valueLabel('campaignStatus', option, t)}
                     {count > 0 && <span className="ml-1.5 rounded-full bg-[#F3F0FF] px-1.5 text-xs text-[#4A2BC9] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">{count}</span>}
                   </>
                 );

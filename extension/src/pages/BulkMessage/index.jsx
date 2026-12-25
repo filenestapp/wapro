@@ -64,6 +64,8 @@ import {
   getRecipientSafetySummary,
   shouldBlockBulkSend
 } from './utils/recipientSafety';
+import { formatDate, formatDateTime } from '../../utils/localFormat';
+import { campaignFailure, shownError } from '../../utils/failureText';
 
 /**
  * Helper functions for contactResults format conversion
@@ -532,7 +534,7 @@ const BulkMessage = () => {
       const request = async (action, payload) => {
         const live = await contactService.get(contactId);
         session.assertCurrent();
-        if (!live || getRecipientSafetyFlags(live).isHardBlocked) throw new Error(t('csvBlockedRecipient'));
+        if (!live || getRecipientSafetyFlags(live).isHardBlocked) throw shownError(t('csvBlockedRecipient'));
         await beforeRequest();
         return whatsappService.request(action, payload);
       };
@@ -898,7 +900,7 @@ const BulkMessage = () => {
           // Schedule the message using the hook
           await scheduleMessage(
             {
-              name: campaignName || t('campaignDefaultName', { date: new Date().toLocaleDateString() }),
+              name: campaignName || t('campaignDefaultName', { date: formatDate(new Date()) }),
               messageId: selectedTemplate,
               contactIds: Array.from(selectedContacts),
               messageContent: savedMessageContent,
@@ -917,7 +919,7 @@ const BulkMessage = () => {
         // Create campaign record
         const created = await CampaignRun.create({
           ...(guestChargedOn ? { guestChargedOn } : {}),
-          name: campaignName || t('campaignDefaultName', { date: new Date().toLocaleDateString() }),
+          name: campaignName || t('campaignDefaultName', { date: formatDate(new Date()) }),
           messageId: selectedTemplate,
           contactIds: Array.from(selectedContacts),
           messageContent: savedMessageContent,
@@ -1025,8 +1027,7 @@ const BulkMessage = () => {
             case 'failed':
               setIsSending(false);
               showToast({
-                title: t('campaignFailed'),
-                message: t('campaignFailedReason', { reason: result.failureReason || t('unknownError') }),
+                ...campaignFailure(result.failureReason, t),
                 type: 'error'
               });
 
@@ -1074,8 +1075,7 @@ const BulkMessage = () => {
           debugLogger.error('Message sending failed:', error);
           setIsSending(false);
           showToast({
-            title: t('campaignFailed'),
-            message: t('campaignFailedReason', { reason: error.message }),
+            ...campaignFailure(error.message, t),
             type: 'error'
           });
           throw error;
@@ -1103,8 +1103,7 @@ const BulkMessage = () => {
       }
 
       showToast({
-        title: t('campaignFailed'),
-        message: t('campaignFailedReason', { reason: error.message }),
+        ...campaignFailure(error.message, t),
         type: 'error'
       });
     }
@@ -1561,7 +1560,7 @@ const BulkMessage = () => {
     {
       title: t('bsStep3'),
       sub: isScheduled && scheduledDateTime
-        ? t('bsStep3Scheduled', { time: new Date(scheduledDateTime).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
+        ? t('bsStep3Scheduled', { time: formatDateTime(scheduledDateTime, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })
         : t('bsStep3Now'),
       complete: false,
     },

@@ -3,6 +3,7 @@ import { debugLogger } from '../../../utils/debug';
 import { AlertTriangle, RefreshCw, X, CheckCircle, Clock, Users } from 'lucide-react';
 import { useSendingProtection } from '../hooks/useSendingProtection';
 import { campaignService } from '../../../services/campaignService';
+import { campaignTitle } from '../../../utils/valueLabels';
 
 const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
   const [recoveryData, setRecoveryData] = useState(null);
@@ -100,7 +101,7 @@ const SendingRecoveryDialog = ({ onRecover, onDismiss, t }) => {
             <div className="space-y-2 text-sm">
               <div className="flex items-center">
                 <span className="text-[#46435C] dark:text-gray-400 w-20">{t('name') || 'Name'}:</span>
-                <span className="font-medium text-[#16132B] dark:text-gray-100 truncate ml-2">{campaign.name}</span>
+                <span className="font-medium text-[#16132B] dark:text-gray-100 truncate ml-2">{campaignTitle(campaign, t)}</span>
               </div>
 
               <div className="flex items-center">

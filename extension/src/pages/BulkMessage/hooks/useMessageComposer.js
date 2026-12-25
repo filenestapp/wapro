@@ -4,6 +4,7 @@ import { authService } from '../../../services/authService';
 import { apiClient } from '../../../services/apiClient';
 import { parseRelativeTime } from '../../../utils/functions';
 import { calculateChecksumFromUrl, calculateFileChecksum, readFileAsDataURL } from '../../../utils/common';
+import { errorText } from '../../../utils/failureText';
 
 const LIBRARY_TYPE_MIME_MAP = {
   image: 'image/*',
@@ -349,7 +350,7 @@ export const useMessageComposer = (showAlert, t) => {
       debugLogger.error('Failed to generate caption variations:', error);
       showAlert({
         title: t('error'),
-        message: error.message || t('failedToGenerateVariations') || 'Failed to generate caption variations',
+        message: errorText(error, t, t('failedToGenerateVariations')),
         type: 'error'
       });
     }
@@ -624,7 +625,7 @@ export const useMessageComposer = (showAlert, t) => {
       debugLogger.error('Failed to generate variations:', error);
       showAlert({
         title: t('error'),
-        message: error.message || t('failedToGenerateVariations') || 'Failed to generate text variations',
+        message: errorText(error, t, t('failedToGenerateVariations')),
         type: 'error'
       });
     } finally {

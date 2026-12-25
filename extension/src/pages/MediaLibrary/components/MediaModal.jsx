@@ -8,6 +8,8 @@ import { contactService } from '../../../services/contactService';
 import { whatsappService } from '../../../services/whatsapp';
 import TagSelector from './TagSelector';
 import { tagService } from '../../../services/tagService';
+import { formatDate } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 /**
  * Media Modal Component
@@ -337,15 +339,15 @@ const MediaModal = ({ media, isOpen, mediaService, showAlert, onClose, onSave, o
           <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-sm">
             <div className="grid grid-cols-2 gap-2 text-gray-600 dark:text-gray-300">
               <div>
-                <span className="font-medium">{t('type')}:</span> {media.type}
+                <span className="font-medium">{t('type')}:</span> {valueLabel('mediaType', media.type, t)}
               </div>
               <div>
                 <span className="font-medium">{t('size')}:</span> {(media.size / 1024).toFixed(1)} KB
               </div>
               <div>
-                <span className="font-medium">{t('created')}:</span> {new Date(media.createdAt).toLocaleDateString()}
+                <span className="font-medium">{t('created')}:</span> {formatDate(media.createdAt)}
               </div>
-              {media.usedCount && (
+              {media.usedCount > 0 && (
                 <div>
                   <span className="font-medium">{t('used')}:</span> {t('usedTimes', { count: media.usedCount })}
                 </div>

@@ -7,6 +7,7 @@ import { countUnconfirmed, csvRowsOf, hasWaiting, isOffline, resultAt, WHATSAPP_
 import { t } from '../utils/translation';
 import { getRecipientSafetyFlags } from '../pages/BulkMessage/utils/recipientSafety';
 import { debugLogger } from '../utils/debug';
+import { shownError } from '../utils/failureText';
 import { convertContactIdToKey, convertUrlToBase64 } from "../utils/common";
 import { parseContent, replacePlaceholders } from "../utils/functions";
 import { campaignService } from "./campaignService";
@@ -575,7 +576,7 @@ class SendCampaignMessage {
             const isCsv = csvRowsOf(this.campaign) !== null;
             if (!isCsv) {
                 // Not only the text, without the file.
-                if (lacksFiles(this.campaign)) throw new Error(t('campaignFilesElsewhere'));
+                if (lacksFiles(this.campaign)) throw shownError(t('campaignFilesElsewhere'));
                 if (this.messageCount <= 0) throw new Error('Campaign has no sendable content');
             }
             this.run ??= new CampaignRun(this.campaign.id!, this.dispatchSession);

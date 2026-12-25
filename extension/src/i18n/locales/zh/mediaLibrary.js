@@ -1,7 +1,7 @@
 export default {
   // Media Library
   mediaLibraryTitle: '媒体',
-  mediaLibraryDescription: '管理您的媒体文件，用于批量消息和模板',
+  mediaLibraryDescription: '管理你的媒体文件，用于批量消息和模板',
 
   // Media Management
   mediaChooseFiles: "选择文件",
@@ -91,7 +91,7 @@ export default {
   deselectAll: '取消全选',
 
   // Pagination
-  showingItems: '显示 {start} 至 {end} 项，共 {total} 个文件',
+  showingItems: '显示第 {start} - {end} 项，共 {total} 项',
   itemsPerPage: '每页显示',
   goToPage: '前往页面',
   firstPage: '首页',
@@ -147,8 +147,8 @@ export default {
 
   // Confirmation Dialogs
   confirmDelete: '确认删除',
-  deleteMediaConfirmMessage: '您确定要删除这个媒体文件吗？使用该文件的聊天、模板和群发活动将无法再从云端打开它。此操作无法撤销。',
-  deleteMediasConfirmMessage: '您确定要删除 {count} 个媒体文件吗？使用这些文件的聊天、模板和群发活动将无法再从云端打开它们。此操作无法撤销。',
+  deleteMediaConfirmMessage: '你确定要删除这个媒体文件吗？使用该文件的聊天、模板和群发活动将无法再从云端打开它。此操作无法撤销。',
+  deleteMediasConfirmMessage: '你确定要删除 {count} 个媒体文件吗？使用这些文件的聊天、模板和群发活动将无法再从云端打开它们。此操作无法撤销。',
   confirmText: '删除',
   cancelText: '取消',
 
@@ -170,9 +170,9 @@ export default {
 
   // File Units
   unitBytes: '字节',
-  unitKB: 'KB字节',
-  unitMB: 'MB字节',
-  unitGB: 'GB字节',
+  unitKB: 'KB',
+  unitMB: 'MB',
+  unitGB: 'GB',
 
   // File Details
   previewNotAvailable: '此文件类型不支持预览',
@@ -216,7 +216,7 @@ export default {
 
   // Batch Operations
   batchOperationsFuture: '更多批量操作（标签管理、移动等）将在未来版本中提供',
-  confirmDeleteMediaMessage: '您确定要删除 {count} 个媒体文件吗？此操作无法撤销。',
+  confirmDeleteMediaMessage: '你确定要删除 {count} 个媒体文件吗？此操作无法撤销。',
   mediaFilesSelected: '已选择 {count} 个媒体文件',
   addTagsToSelected: '为选中项添加标签',
   removeTagsFromSelected: '从选中项移除标签',
@@ -242,7 +242,7 @@ export default {
 
   // Selection Limits
   selectionLimit: '选择限制',
-  maxSelectionsReached: '已达到最大选择数量限制。您最多只能选择 {count} 个文件。',
+  maxSelectionsReached: '已达到最大选择数量限制。你最多只能选择 {count} 个文件。',
   confirmSelectionWithCount: '选择 {current}/{max} 个文件',
 
   // Time Display

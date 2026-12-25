@@ -1,6 +1,7 @@
 import React from 'react';
 import { MessageSquare, Calendar, Sparkles } from 'lucide-react';
 import { parseContent } from '../../../utils/functions';
+import { formatDateTime } from '../../../utils/localFormat';
 
 /**
  * ContentPreview Component
@@ -49,7 +50,7 @@ const ContentPreview = ({ content, t }) => {
       if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timeString)) {
         try {
           const date = new Date(timeString);
-          return date.toLocaleString('en-US', {
+          return formatDateTime(date, {
             month: 'short',
             day: 'numeric',
             year: 'numeric',

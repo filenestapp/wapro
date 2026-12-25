@@ -20,6 +20,7 @@ import { openSignInPrompt } from '../../services/auth/signInPrompt';
 import { canRunModuleFullSync, runModuleFullSync } from '../../services/sync/moduleFullSyncService';
 import Prompt from '../ui/Prompt';
 import Toast from '../ui/Toast';
+import { formatDateTime } from '../../utils/localFormat';
 
 // Read the plan again before refusing: the user may have upgraded a moment ago.
 const ensureCloudSyncPlan = async () => {
@@ -269,7 +270,7 @@ const SyncTimeManager = () => {
     }
   };
 
-  const formatDateTime = (date) => {
+  const describeSyncTime = (date) => {
     if (!date) return t('neverSynced') || 'Never synced';
 
     const now = new Date();
@@ -280,11 +281,11 @@ const SyncTimeManager = () => {
     const days = Math.floor(hours / 24);
 
     if (days > 0) {
-      return `${t('daysAgo', {count: days})} (${date.toLocaleString()})`;
+      return `${t('daysAgo', {count: days})} (${formatDateTime(date)})`;
     } else if (hours > 0) {
-      return `${t('hoursAgo', {count: hours})} (${date.toLocaleString()})`;
+      return `${t('hoursAgo', {count: hours})} (${formatDateTime(date)})`;
     } else if (minutes > 0) {
-      return `${t('minutesAgo', {count: minutes})} (${date.toLocaleString()})`;
+      return `${t('minutesAgo', {count: minutes})} (${formatDateTime(date)})`;
     } else {
       return t('justNow') || 'Just now';
     }
@@ -487,7 +488,7 @@ const SyncTimeManager = () => {
                   {t('newestSync') || 'Latest Sync'}
                 </div>
                 <div className="text-xs font-medium text-gray-900 dark:text-gray-100">
-                  {summary.newestSync ? formatDateTime(summary.newestSync).split('(')[0].trim() : t('neverSynced') || 'Never'}
+                  {summary.newestSync ? describeSyncTime(summary.newestSync).split('(')[0].trim() : t('neverSynced') || 'Never'}
                 </div>
               </div>
             </div>
@@ -516,7 +517,7 @@ const SyncTimeManager = () => {
                   </div>
                   <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1">
                     <Clock size={12} />
-                    {formatDateTime(lastSyncTime)}
+                    {describeSyncTime(lastSyncTime)}
                   </div>
                 </div>
               </div>

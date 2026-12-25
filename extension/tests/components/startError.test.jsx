@@ -3,6 +3,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import StartError from '../../src/components/StartError';
+import { shownError } from '../../src/utils/failureText';
 import * as accountDatabase from '../../src/services/accountDatabase';
 
 const reload = vi.fn();
@@ -29,4 +30,10 @@ it.each([[true], [false]])('can sign out when the database of the account does n
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect(leave).toHaveBeenCalledExactlyOnceWith('1@c.us');
+});
+
+it('does not ask for more space when the WhatsApp account was not found', () => {
+  render(<StartError error={shownError('The WhatsApp account was not found.')} number={null} />);
+  expect(screen.getByRole('heading')).toHaveTextContent('No WhatsApp account found');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('space');
 });

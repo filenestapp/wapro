@@ -1,7 +1,7 @@
 export default {
   // Page Title
   messageStats: '指标',
-  messageStatsDescription: '追踪您的消息模式和响应时间',
+  messageStatsDescription: '追踪你的消息模式和响应时间',
 
   // Filters
   contact: '联系人',

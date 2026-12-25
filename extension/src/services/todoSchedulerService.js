@@ -611,7 +611,7 @@ class TodoSchedulerService {
         if (!messageContent) {
           throw new Error('Empty message content in template');
         }
-        return await whatsappService.sendMessage(contactId, messageContent);
+        return await whatsappService.request('SEND_MESSAGE', { contactId, message: messageContent });
       }
     }
 
@@ -642,7 +642,7 @@ class TodoSchedulerService {
         throw new Error('Empty message content');
       }
 
-      return await whatsappService.sendMessage(contactId, messageContent);
+      return await whatsappService.request('SEND_MESSAGE', { contactId, message: messageContent });
     }
   }
 
@@ -679,9 +679,8 @@ class TodoSchedulerService {
           });
         }
       } catch (error) {
-        if ((session && !session.current()) || (originalDb && !isCurrentDatabase(originalDb))) {
-          throw error;
-        }
+        // After a change of the account or the database this stops the run, as it does after a send that worked.
+        assertExecutionContext(session, originalDb);
         debugLogger.error(`[TodoScheduler] Failed to send message to ${contactId}:`, error);
         failedSends.push({
           contactId,

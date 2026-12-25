@@ -23,6 +23,7 @@ import {
   readCsvFile,
   readJsonFile,
 } from '../../../utils/configTransfer';
+import { errorText, shownError } from '../../../utils/failureText';
 
 const createDefaultListSection = () => ({
   title: '',
@@ -282,7 +283,7 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
       }
     } catch (error) {
       debugLogger.error('Error generating variations:', error);
-      showToast(error.message || t('failedToGenerateVariations') || 'Failed to generate text variations', 'error');
+      showToast(errorText(error, t, t('failedToGenerateVariations')), 'error');
     } finally {
       setIsGeneratingVariations(false);
     }
@@ -607,7 +608,7 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
         .filter((item) => item.template || item.content);
 
       if (importedTemplates.length === 0) {
-        throw new Error(t('noTemplatesToImport') || 'No valid message templates found');
+        throw shownError(t('noTemplatesToImport'));
       }
 
       await getDataProvider().messages.bulkUpsert(importedTemplates);
@@ -627,7 +628,7 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
       showToast(t('templatesImported', { count: importedTemplates.length }), 'success');
     } catch (error) {
       debugLogger.error('Failed to import message templates:', error);
-      showToast(error.message || t('importFailed') || 'Import failed', 'error');
+      showToast(errorText(error, t, t('importFailed')), 'error');
     }
   }, [showToast, t]);
 
@@ -1060,7 +1061,7 @@ export const useMessageTemplatesPage = ({ t, showToast, showConfirm, onPageChang
       }
     } catch (error) {
       debugLogger.error('Failed to generate caption variations:', error);
-      showToast(t('error') || 'Error', error.message || t('failedToGenerateVariations') || 'Failed to generate variations', 'error');
+      showToast(t('error') || 'Error', errorText(error, t, t('failedToGenerateVariations')), 'error');
     }
   }, [formData.messageMedia, showToast, t]);
 

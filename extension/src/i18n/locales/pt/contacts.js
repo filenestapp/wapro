@@ -27,7 +27,6 @@ export default {
     showSpamOnly: 'Spam',
     deselect: 'Deselecionar',
     searchContacts: 'Buscar Contatos',
-    showingItems: 'Mostrando {start} a {end} de {total} contatos',
 
   // Batch operations
     batchOperationsTitle: 'Operações em Lote ({count} contatos selecionados)',

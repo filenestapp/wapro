@@ -3,6 +3,9 @@
 export const MESSAGE_TYPES = ['chat', 'image', 'video', 'audio', 'document', 'sticker', 'album', 'location', 'vcard', 'event'];
 
 const TYPE_LABEL_KEYS = {
+  ptt: 'messageForwardingTypeAudio',
+  ptv: 'messageForwardingTypeVideo',
+  multi_vcard: 'messageForwardingTypeContact',
   chat: 'messageForwardingTypeText',
   image: 'messageForwardingTypeImage',
   video: 'messageForwardingTypeVideo',
@@ -15,7 +18,7 @@ const TYPE_LABEL_KEYS = {
   event: 'messageForwardingTypeEvent',
 };
 
-export const typeLabelKey = (type) => TYPE_LABEL_KEYS[type] || type;
+export const typeLabelKey = (type) => Object.hasOwn(TYPE_LABEL_KEYS, type) ? TYPE_LABEL_KEYS[type] : 'messageForwardingTypeOther';
 
 export const emptyMatcher = () => ({ senderId: '', containsText: '', regexText: '', messageTypes: [] });
 
@@ -49,7 +52,7 @@ export function describeMatch(rule, t) {
   const parts = [];
   if (first.containsText?.trim()) parts.push(t('fwSummaryContains', { text: first.containsText.trim() }));
   if (first.messageTypes?.length) {
-    parts.push(t('fwSummaryTypes', { types: first.messageTypes.map((type) => t(typeLabelKey(type))).join(', ') }));
+    parts.push(t('fwSummaryTypes', { types: first.messageTypes.map((type) => t(typeLabelKey(type))).join(t('arListSeparator')) }));
   }
   if (first.senderId?.trim()) parts.push(t('fwSummarySender'));
   if (first.regexText?.trim()) parts.push(t('fwSummaryPattern'));

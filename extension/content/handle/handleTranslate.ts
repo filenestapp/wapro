@@ -5,6 +5,7 @@ import { showLoadingOnButton, clearLoadingFromButton } from '../utils/buttonLoad
 import { ModalUtils } from '../utils/modal';
 import { findConversationComposeInput } from '../services/ui/translateButtonPlacement';
 import { t } from '../services/i18nService';
+import { failureText } from '../utils/failureText';
 
 let isTranslating = false;
 
@@ -131,7 +132,7 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
             });
         } else if (!result.accessPromptShown) {
             toast.error(result.error
-                ? t('translateFailedReason').replace('{0}', () => result.error as string)
+                ? t('translateFailedReason').replace('{0}', () => failureText(result.error, t))
                 : t('translateFailed'));
             debugLogger.error('HandleTranslate: Translation failed', result);
         }
@@ -151,7 +152,7 @@ export async function handleTranslate(waPro: any, translateBtn: HTMLElement, cha
             } else if (error.message.includes('timeout')) {
                 errorMessage = t('translateTimeout');
             } else {
-                errorMessage = t('errorWithReason').replace('{0}', () => error.message);
+                errorMessage = t('errorWithReason').replace('{0}', () => failureText(error, t));
             }
         }
         

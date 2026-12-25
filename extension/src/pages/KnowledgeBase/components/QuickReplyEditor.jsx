@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { MessageSquare, Trash2, Workflow, X } from 'lucide-react';
+import { formatDateTime } from '../../../utils/localFormat';
 
 /**
  * Side panel for one quick reply: its name, and either the text to send or the
@@ -139,7 +140,7 @@ const QuickReplyEditor = ({
 
         {!isNew && draft.createdAt && (
           <p className="text-xs text-gray-400 dark:text-gray-500">
-            {t('lbCreatedAt', { date: new Date(draft.createdAt).toLocaleString() })}
+            {t('lbCreatedAt', { date: formatDateTime(draft.createdAt) })}
           </p>
         )}
       </div>

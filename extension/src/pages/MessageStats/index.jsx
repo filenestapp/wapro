@@ -6,10 +6,10 @@ import { messageStatsService } from '../../services/messageStatsService';
 import DailyChart from './components/DailyChart';
 import { useReport } from './hooks/useReport';
 import { durationParts, percentChange } from './utils/reportModel';
+import { formatNumber } from '../../utils/localFormat';
 
 const PERIODS = [7, 30];
 
-const formatNumber = (value) => new Intl.NumberFormat().format(value);
 
 const Tile = ({ label, value, note, noteTone = 'muted' }) => (
   <div className="rounded-2xl border border-gray-200 bg-white px-4 py-3.5 dark:border-gray-700 dark:bg-gray-800">

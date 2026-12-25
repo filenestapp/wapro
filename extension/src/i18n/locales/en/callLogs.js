@@ -6,7 +6,6 @@ export default {
   searchPhoneNumber: 'Search phone number...',
   fetchCount: 'Count',
   callLogFetchCount: 'Number of recent call logs to fetch from device',
-  showingItems: 'Showing {start} to {end} of {total} call logs',
   of: 'of',
 
   // Status and Outcomes

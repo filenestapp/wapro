@@ -31,7 +31,7 @@ export default {
   campaignStatistics: '活动统计',
   campaignHistory: '活动历史',
   campaigns: '活动',
-  noCampaignsDescription: '暂无活动。创建您的第一个活动以开始发送批量消息。',
+  noCampaignsDescription: '暂无活动。创建你的第一个活动以开始发送批量消息。',
   createCampaign: '创建活动',
   messages: '消息',
   messagesPerContact: '条消息每人',
@@ -76,7 +76,7 @@ export default {
   usePlaceholders: '使用{name}、{phone}占位符',
 
   // BulkMessage additional strings
-  sendBulkMessagesDescription: '向您的WhatsApp联系人发送群发消息',
+  sendBulkMessagesDescription: '向你的WhatsApp联系人发送群发消息',
   template: '模板',
   mediaFilesOptional: '媒体文件（可选）- 支持多个文件',
   sendAt: '发送时间：',
@@ -91,7 +91,7 @@ export default {
   templateName: '模板名称',
   templateNameValidation: '模板名称至少需要2个字符',
   saveTemplateTitle: '保存模板',
-  enterTemplateName: '输入您的消息模板名称：',
+  enterTemplateName: '输入你的消息模板名称：',
   userCancelled: '用户取消',
   failedToProcessPhoneNumbers: '处理电话号码失败',
   failedToProcessCSVFile: '处理CSV文件失败',
@@ -146,9 +146,9 @@ export default {
   testMessage: '测试消息',
   testMessageSent: '测试消息已发送',
   read: '已读',
-  testMessageConfirm: '测试消息已成功发送给您自己。是否继续发送给所有选中的联系人？',
+  testMessageConfirm: '测试消息已成功发送给你自己。是否继续发送给所有选中的联系人？',
   testMessageFailed: '测试消息发送失败',
-  testMessageFailedDescription: '无法发送测试消息给您自己，请检查后重试。',
+  testMessageFailedDescription: '无法发送测试消息给你自己，请检查后重试。',
   continueSending: '继续发送',
 
   // Time related strings
@@ -185,7 +185,7 @@ export default {
   pausedCampaignAvailable: '有暂停的活动可以继续发送',
   pausedCampaignNotFound: '找不到暂停的活动',
   confirmCancelPausedCampaign: '取消暂停的活动',
-  confirmCancelPausedCampaignMessage: '您确定要取消这个暂停的活动吗？此操作无法撤销。',
+  confirmCancelPausedCampaignMessage: '你确定要取消这个暂停的活动吗？此操作无法撤销。',
   pausedCampaignCancelled: '暂停的活动已成功取消',
   failedToCancelCampaign: '取消活动失败',
 
@@ -240,7 +240,7 @@ export default {
   // Campaign management
   campaignCompleted: '活动已完成',
   campaignCompletedMessage: '活动已完成。{sentCount} 条消息发送成功，{errorCount} 条失败。',
-  campaignFailed: '活动失败',
+  campaignFailed: '群发失败',
   campaignNotFound: '找不到活动',
   noPendingContacts: '没有待恢复的联系人',
   failedToResumeCampaign: '恢复活动失败',
@@ -314,7 +314,7 @@ export default {
   confirmSend: '确认发送',
   confirmSchedule: '确认定时发送',
   confirmBulkSend: '确认批量发送',
-  bulkSendWarning: '您即将向{count}个联系人发送消息。请仅发送给明确需要或预期收到此消息的联系人。',
+  bulkSendWarning: '你即将向{count}个联系人发送消息。请仅发送给明确需要或预期收到此消息的联系人。',
   bulkSendSafetyNotice: '已启用收件人保护策略：最小间隔 10 秒、随机延迟、批次休息，并在失败率过高时自动暂停。',
   recipientSafetyReviewTitle: '收件人安全检查',
   recipientSafetyNotice: '发现 {highRisk} 个高风险收件人：{manual} 个手动/导入、{nonContact} 个非联系人、{noChat} 个无历史会话。{hardBlocked} 个收件人不可发送。',
@@ -500,7 +500,7 @@ export default {
 
   // Sending Recovery and Protection
   interruptedSendingDetected: '检测到发送中断',
-  sendingInterruptedMessage: '之前的发送过程被中断了。您可以选择恢复或忽略此提醒。',
+  sendingInterruptedMessage: '之前的发送过程被中断了。你可以选择恢复或忽略此提醒。',
   campaignDetails: '活动详情',
   name: '名称',
   status: '状态',

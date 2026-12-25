@@ -334,4 +334,13 @@ export const ja = {
   companionTimePassed: 'これからの日時を選択してください。',
   companionFollowUpFailed: 'リマインダーを保存できませんでした。もう一度お試しください。',
   stripFollowUp: 'フォローアップ：{0}',
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: '時間がかかりすぎました。もう一度お試しください',
+  failConnection: '接続できません。ネットワークを確認してもう一度お試しください',
+  failReload: 'WA Pro が更新されました。ページを再読み込みしてください',
+  failFlow: 'ワークフローの設定が正しくないか、削除されています',
+  failFlowStep: 'ワークフローの次のステップの設定が正しくありません: {0}',
+  failPanelGone: 'パネルとの接続が切れました。ページを再読み込みしてください',
+  failServer: 'サーバーで問題が発生しました',
+  failUnsure: '時間内に結果を受け取れませんでした。すでに実行されている可能性があります。確認してから、再実行するか決めてください',
 };

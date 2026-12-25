@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useMemo } from 'react';
+import { valueLabel } from '../../../utils/valueLabels';
 
 /**
  * Media Filters Hook
@@ -12,9 +13,7 @@ export const useMediaFilters = (mediaFiles, searchTerm, selectedType, selectedTa
       { value: 'all', label: t('allTypes'), count: mediaFiles.length },
       ...uniqueTypes.map(type => ({
         value: type,
-        label: ['image', 'video', 'audio', 'document', 'other'].includes(type)
-          ? t(`mlType_${type}`)
-          : type.charAt(0).toUpperCase() + type.slice(1),
+        label: valueLabel('mediaType', type, t),
         count: mediaFiles.filter(file => file.type === type).length
       }))
     ];

@@ -31,8 +31,8 @@ export const WORKFLOW_NODE_TRANSLATION_KEYS = {
 };
 
 export const getWorkflowNodeLabel = (type, t) => {
-  const key = WORKFLOW_NODE_TRANSLATION_KEYS[type];
-  return key && t ? t(key) : (WORKFLOW_NODE_LABELS[type] || type);
+  const key = Object.hasOwn(WORKFLOW_NODE_TRANSLATION_KEYS, type) ? WORKFLOW_NODE_TRANSLATION_KEYS[type] : undefined;
+  return t ? t(key || 'flowUnknownStep') : (WORKFLOW_NODE_LABELS[type] || type);
 };
 
 const START_NODE_ID = 'start';
@@ -181,11 +181,14 @@ export const getOrderedWorkflowNodes = (graph) => {
 export const validateWorkflowGraph = (graph, t) => {
   const normalized = normalizeWorkflowGraph(graph);
   const errors = [];
+  // The numbers of the steps with an error, as the editor shows them.
+  const steps = new Set();
   const ordered = getOrderedWorkflowNodes(normalized);
   const numbered = [...new Set([...ordered, ...normalized.nodes].map(node => node.id))];
   const nodeName = (node) => `${numbered.indexOf(node.id) + 1}. ${node.data?.label || getWorkflowNodeLabel(node.type, t)}`;
   const fail = (text, key, node) => {
     const known = typeof node === 'string' ? normalized.nodes.find(({ id }) => id === node) : node;
+    if (known) steps.add(numbered.indexOf(known.id) + 1);
     errors.push(t ? t(key, { node: known ? nodeName(known) : String(node) }) : text);
   };
   const nodeIds = new Set();
@@ -280,6 +283,7 @@ export const validateWorkflowGraph = (graph, t) => {
   return {
     valid: errors.length === 0,
     errors,
+    steps: [...steps].sort((a, b) => a - b),
   };
 };
 

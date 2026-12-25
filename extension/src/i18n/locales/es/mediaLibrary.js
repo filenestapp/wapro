@@ -91,7 +91,7 @@ export default {
   deselectAll: 'Deseleccionar Todo',
 
   // Pagination
-  showingItems: 'Mostrando {start} a {end} de {total} archivos',
+  showingItems: 'Mostrando {start} a {end} de {total}',
   itemsPerPage: 'Elementos por página',
   goToPage: 'Ir a página',
   firstPage: 'Primero',

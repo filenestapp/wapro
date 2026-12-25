@@ -52,12 +52,9 @@ describe('getWorkflowNodeLabel', () => {
     expect(getWorkflowNodeLabel('custom_type', null)).toBe('custom_type')
   })
 
-  it('returns the type string for an unknown node type when t is provided but key is undefined', () => {
-    // WORKFLOW_NODE_TRANSLATION_KEYS['custom_type'] is undefined, so `key` is
-    // falsy and the function falls through to WORKFLOW_NODE_LABELS[type] || type
-    expect(getWorkflowNodeLabel('custom_type', t)).toBe('custom_type')
-    // t should NOT have been called because the key lookup returned undefined
-    expect(t).not.toHaveBeenCalled()
+  it('names an unknown or missing node type in the language of the person', () => {
+    expect(getWorkflowNodeLabel('custom_type', t)).toBe('translated_flowUnknownStep')
+    expect(getWorkflowNodeLabel(undefined, t)).toBe('translated_flowUnknownStep')
   })
 
   it('handles empty string type by returning the type itself', () => {

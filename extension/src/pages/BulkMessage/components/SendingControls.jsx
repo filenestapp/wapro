@@ -4,6 +4,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import Switch from '../../../components/ui/Switch';
 import CampaignProgressBar from './CampaignProgressBar';
 import { getMediaCaptionText, hasMediaCaptionText } from '../utils/mediaCaption';
+import { formatDateTime } from '../../../utils/localFormat';
 
 /** Sent / succeeded / failed counts with a bar; shown while a campaign is sending. */
 export const SendingProgress = ({ progress, className = 'mb-3 pb-3 border-b border-gray-200 dark:border-gray-700' }) => {
@@ -331,7 +332,7 @@ const SendingControls = ({
                   <div className="flex items-center space-x-2 mb-2">
                     <Calendar className="w-4 h-4 text-gray-600 dark:text-gray-400" />
                     <span className="text-sm text-gray-600 dark:text-gray-400">
-                      {t('scheduledFor')}: {new Date(scheduledDateTime).toLocaleString()}
+                      {t('scheduledFor')}: {formatDateTime(scheduledDateTime)}
                     </span>
                   </div>
                 )}

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { X, Download, Calendar, Users, MessageSquare, CheckCircle } from 'lucide-react';
 import MarkdownRenderer from '../../../components/MarkdownRenderer';
+import { formatDateTime } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 const HistoryDetailModal = ({ t, isOpen, onClose, historyItem }) => {
   const [activeTab, setActiveTab] = useState('content');
@@ -42,15 +44,15 @@ const HistoryDetailModal = ({ t, isOpen, onClose, historyItem }) => {
           <div className="flex flex-wrap items-center gap-6 text-sm">
             <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400">
               <Calendar size={16} />
-              <span>{new Date(historyItem.createdAt).toLocaleString()}</span>
+              <span>{formatDateTime(historyItem.createdAt)}</span>
             </div>
             <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400">
               <Users size={16} />
-              <span>{historyItem.contacts?.length || 0} {t('contacts')}</span>
+              <span>{t('contactsNumber', { count: historyItem.contacts?.length || 0 })}</span>
             </div>
             <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400">
               <MessageSquare size={16} />
-              <span>{historyItem.messageCount} {t('messages')}</span>
+              <span>{t('messagesNumber', { count: historyItem.messageCount })}</span>
             </div>
             <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium ${
               historyItem.status === 'completed'
@@ -60,7 +62,7 @@ const HistoryDetailModal = ({ t, isOpen, onClose, historyItem }) => {
                   : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300'
             }`}>
               <CheckCircle size={14} />
-              <span>{t(historyItem.status)}</span>
+              <span>{valueLabel('reportStatus', historyItem.status, t)}</span>
             </div>
           </div>
         </div>

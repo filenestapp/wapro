@@ -334,4 +334,13 @@ export const ko = {
   companionTimePassed: '이후의 시간을 선택하세요.',
   companionFollowUpFailed: '알림이 저장되지 않았습니다. 다시 시도하세요.',
   stripFollowUp: '후속 연락: {0}',
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: '시간이 너무 오래 걸렸습니다. 다시 시도해 주세요',
+  failConnection: '연결할 수 없습니다. 네트워크를 확인한 후 다시 시도해 주세요',
+  failReload: 'WA Pro가 업데이트되었습니다. 페이지를 새로고침해 주세요',
+  failFlow: '워크플로 설정이 잘못되었거나 삭제되었습니다',
+  failFlowStep: '워크플로의 다음 단계 설정이 잘못되었습니다: {0}',
+  failPanelGone: '패널과의 연결이 끊어졌습니다. 페이지를 새로고침해 주세요',
+  failServer: '서버에 문제가 발생했습니다',
+  failUnsure: '제시간에 결과를 받지 못했습니다. 이미 실행되었을 수 있습니다. 먼저 확인한 후 다시 실행할지 결정해 주세요',
 };

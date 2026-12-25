@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import todoSchedulerService from '../../src/services/todoSchedulerService';
+import { isUnsure } from '../../src/utils/failureText';
 import { todoService } from '../../src/services/todoService';
 import { workflowService } from '../../src/services/workflowService';
 import { authService, type IdentifyUserResponse } from '../../src/services/authService';
@@ -469,6 +470,64 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       await todoSchedulerService.checkAndExecuteTodos();
       expect(sentTo).toEqual(['111@c.us']);
     });
+  });
+
+  describe('a message to-do whose send is not answered', () => {
+    const stored = () => getDatabaseForUser(wsA).todos.get('todo-lost');
+    const start = async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      await seedMessageTodo(wsA, 'todo-lost', ['111@c.us', '222@c.us', '333@c.us'], 'Ping');
+    };
+
+    it.each([
+      ['WhatsApp request timeout', true],
+      ['Contact not found', false],
+    ])('sends to the other contacts, is not completed, keeps the reason and is not sent again: %s', async (reason, unsure) => {
+      await start();
+      onSendMessage = (contactId) => { if (contactId === '222@c.us') throw new Error(reason); };
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(sentTo).toEqual(['111@c.us', '222@c.us', '333@c.us']);
+      const todo = await stored();
+      expect(todo).toMatchObject({ executed: true, completed: false, executionError: `Failed to send message to 1 contact(s): 222@c.us: ${reason}` });
+      expect(isUnsure(todo!.executionError)).toBe(unsure);
+
+      onSendMessage = null;
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(sentTo).toHaveLength(3);
+    });
+
+    it('is the same for the text of a template', async () => {
+      await start();
+      await getDatabaseForUser(wsA).todos.update('todo-lost', { contactIds: ['111@c.us'], executionConfig: { type: 'message', templateId: 't1' } as any });
+      vi.spyOn(todoSchedulerService, 'getTemplate').mockResolvedValue({ id: 't1', content: 'Hello' } as any);
+      onSendMessage = () => { throw new Error('WhatsApp request timeout'); };
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(whatsappService.request).toHaveBeenCalledWith('SEND_MESSAGE', { contactId: '111@c.us', message: 'Hello' });
+      expect((await stored())?.executionError).toBe('Failed to send message to 1 contact(s): 111@c.us: WhatsApp request timeout');
+    });
+
+    it('stops when the account changes while it waits', async () => {
+      await start();
+      onSendMessage = async () => {
+        await initializeDatabase(wsB, { skipDefaults: true });
+        throw new Error('WhatsApp request timeout');
+      };
+      const session = { current: () => true, assertCurrent: () => {} };
+      const run = todoSchedulerService.executeMessage({ contactIds: ['111@c.us', '222@c.us'], executionConfig: { type: 'message', customMessage: 'Ping' } } as any, session as any, getDatabaseForUser(wsA) as any);
+      await expect(run).rejects.toThrow('Todo execution stopped because the workspace database changed');
+      expect(sentTo).toEqual(['111@c.us']);
+    });
+  });
+
+  it('a flow with a step that is not valid names the step', async () => {
+    authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+    await seedAction(wsA, 'flow-step', { workflowGraph: {
+      nodes: [{ id: 'start', type: 'start' }, { id: 'd', type: 'delay', data: { duration: 0 } }, { id: 'end', type: 'end' }],
+      edges: [{ id: 'a', source: 'start', target: 'd' }, { id: 'b', source: 'd', target: 'end' }],
+    } });
+    const { code, message } = await workflowService.executeWorkflow('flow-step', { chatId: '111@c.us' } as any);
+    expect(code).toBe(-1);
+    expect(message).toBe('Invalid workflow graph (step 2): Delay node d requires a positive duration');
   });
 
   describe('reload during a run', () => {

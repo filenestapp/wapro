@@ -1689,16 +1689,6 @@ class WhatsAppService {
     }
   }
 
-  // Send message
-  async sendMessage(contactId: string, message: string): Promise<boolean> {
-    try {
-      return await this.request('SEND_MESSAGE', { contactId, message });
-    } catch (error) {
-      debugLogger.error('Error sending message:', error);
-      return false;
-    }
-  }
-
   // Get connection info
   getConnectionInfo(): { ready: boolean; user: WAContact | null } {
     return {

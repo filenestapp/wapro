@@ -5,11 +5,25 @@ const OUTCOME_KEYS: Record<string, string> = {
   completed: 'callOutcomeCompleted',
   rejected: 'callOutcomeRejected',
   acceptedelsewhere: 'callOutcomeAcceptedElsewhere',
+  connected: 'callOutcomeConnected',
+  accepted: 'callOutcomeConnected',
+  canceled: 'callOutcomeCancelled',
+  cancelled: 'callOutcomeCancelled',
+  failed: 'callOutcomeFailed',
+  unavailable: 'callOutcomeUnavailable',
+  busy: 'callOutcomeBusy',
+  abandoned: 'callOutcomeAbandoned',
+  ongoing: 'callOutcomeOngoing',
+  upcoming: 'callOutcomeUpcoming',
+  silenced: 'callOutcomeSilenced',
+  silencedbydnd: 'callOutcomeSilenced',
+  silencedunknowncaller: 'callOutcomeSilenced',
 };
 
-/** Translation key for a WhatsApp call outcome, or '' when it is unknown. */
+/** Translation key for a WhatsApp call outcome, or '' when there is none. */
 export function outcomeKey(outcome?: string | null): string {
-  return OUTCOME_KEYS[String(outcome || '').toLowerCase().replace(/[\s_-]/g, '')] || '';
+  const value = String(outcome || '').toLowerCase().replace(/[\s_-]/g, '');
+  return value && (Object.prototype.hasOwnProperty.call(OUTCOME_KEYS, value) ? OUTCOME_KEYS[value] : 'callOutcomeUnknown');
 }
 
 /** 65 -> "1:05", 3725 -> "1:02:05". Empty for missing or negative values. */

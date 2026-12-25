@@ -7,6 +7,7 @@ import { GetDisplayNameFromContact, isBirthdayToday } from '../../../utils/funct
 import { getLanguageName } from '../../../config/languageConfig';
 import { avatarTone, describeContract, initialOf } from '../contactsModel';
 import TagChip from './TagChip';
+import { formatDate, formatDateTime } from '../../../utils/localFormat';
 
 const Field = ({ icon: Icon, label, children }) => (
   <div className="flex gap-3 py-2">
@@ -248,7 +249,7 @@ const ContactDetail = ({
         )}
         {data.birthday && (
           <Field icon={Cake} label={t('birthday')}>
-            {new Date(data.birthday).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}
+            {formatDate(data.birthday, { month: 'long', day: 'numeric' })}
             {isBirthdayToday(data.birthday) && <span className="ml-2 text-[#B7791F]">{t('ctBirthdayToday')}</span>}
           </Field>
         )}
@@ -307,7 +308,7 @@ const ContactDetail = ({
                     {todo.title}
                     {todo.dueDate && (
                       <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">
-                        {new Date(todo.dueDate).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        {formatDateTime(todo.dueDate, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </span>
                     )}
                   </li>
@@ -323,7 +324,7 @@ const ContactDetail = ({
                 return (
                   <li key={call.id} className="flex items-center gap-2 py-1.5 text-sm text-[#16132B] dark:text-gray-100">
                     <Icon className="h-3.5 w-3.5 text-gray-400" aria-hidden="true" />
-                    <span>{new Date(call.timestamp).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                    <span>{formatDateTime(call.timestamp, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                     {call.callDuration > 0 && (
                       <span className="text-xs text-gray-500 dark:text-gray-400">{t('ctCallMinutes', { count: Math.max(1, Math.round(call.callDuration / 60)) })}</span>
                     )}

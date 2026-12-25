@@ -40,6 +40,7 @@ import { useExtensionPermissions } from '../../contexts/ExtensionPermissionConte
 import { todoService } from '../../services/todoService';
 import { callLogService } from '../../services/callLogService';
 import { BULK_PRESELECT_KEY, buildLabelCatalog, callsFor, labelIdOf, labelsByIdOf, todosFor } from './contactsModel';
+import { formatNumber } from '../../utils/localFormat';
 
 /**
  * Refactored Contacts Page
@@ -613,7 +614,7 @@ const Contacts = ({ onPageChange }) => {
           <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl font-semibold text-[#16132B] dark:text-gray-50">
               {t('ctTitle')}
-              <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{contacts.length.toLocaleString()}</span>
+              <span className="ml-2 text-base font-normal tabular-nums text-gray-500 dark:text-gray-400">{formatNumber(contacts.length)}</span>
             </h1>
             <div className="ml-auto flex flex-none items-center gap-2">
               <div className="relative" ref={ioMenuRef}>

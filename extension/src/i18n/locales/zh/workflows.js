@@ -132,7 +132,7 @@ export default {
     messageSource: '消息来源',
     selectMessageSource: '选择消息来源',
     customMessage: '自定义消息',
-    enterCustomMessage: '输入您的自定义消息...',
+    enterCustomMessage: '输入你的自定义消息...',
     // 联系人过滤器
     contactFilters: '联系人过滤',
     birthdayFilter: '生日筛选',

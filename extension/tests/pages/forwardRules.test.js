@@ -19,7 +19,7 @@ describe('forwardRules', () => {
       ],
     };
     expect(describeMatch(rule, t)).toBe(
-      'fwSummaryContains(order) · fwSummaryTypes(messageForwardingTypeImage, messageForwardingTypeVideo) · fwSummarySender · fwSummaryPattern · fwSummaryMore(1)',
+      'fwSummaryContains(order) · fwSummaryTypes(messageForwardingTypeImagearListSeparatormessageForwardingTypeVideo) · fwSummarySender · fwSummaryPattern · fwSummaryMore(1)',
     );
   });
 

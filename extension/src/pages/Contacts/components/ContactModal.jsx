@@ -6,6 +6,7 @@ import Modal from '../../../components/ui/Modal';
 import LanguageSelector from '../../../components/ui/LanguageSelector';
 import ActionsSelector from '../../../components/ui/ActionsSelector';
 import { changedFields, editContact, editTags } from '../utils/editContact';
+import { errorText } from '../../../utils/failureText';
 
 /**
  * ContactModal Component
@@ -120,7 +121,7 @@ const ContactModal = ({
       }));
       showAlert({
         title: t('error'),
-        message: error.message || t('failedToAddTag'),
+        message: errorText(error, t, t('failedToAddTag')),
         type: 'error'
       });
     }

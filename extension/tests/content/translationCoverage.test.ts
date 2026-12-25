@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { translations as panelTexts } from '../../src/i18n/translations';
 import { translations as contentTexts } from '../../content/i18n/translations';
-import { CONTENT_ENTRY, filesOf, hardcodedText, PANEL_ENTRY, ROOT, usedKeys } from '../helpers/uiTextScan';
+import { CONTENT_ENTRY, filesOf, hardcodedText, INJECT_ENTRY, PANEL_ENTRY, ROOT, usedKeys } from '../helpers/uiTextScan';
 
 /**
  * Fails when a person could meet a text that is not translated:
@@ -17,7 +17,7 @@ const panel = panelTexts as Texts;
 const content = contentTexts as Texts;
 
 const isContent = (file: string) => path.relative(ROOT, file).startsWith('content');
-const allFiles = [...new Set([...filesOf(PANEL_ENTRY), ...filesOf(CONTENT_ENTRY)])];
+const allFiles = [...new Set([PANEL_ENTRY, CONTENT_ENTRY, INJECT_ENTRY].flatMap(filesOf))];
 const show = (found: Array<{ file: string; line: number; text: string }>) =>
   found.map(({ file, line, text }) => `${file}:${line} ${text}`);
 
@@ -91,7 +91,7 @@ const ON_PURPOSE: Record<string, RegExp> = {
   'src/services/appStartupManager.ts': /^Untitled knowledge$/,
   // Goes to the content script, which shows its own text.
   'src/services/whatsapp.ts': /^API request failed$/,
-  // Stored in English and translated by sendFailureText.
+  // Stored in English and translated by failureText.
   'src/services/campaignRun.ts': /^Unknown error$/,
   'src/services/sendCampaignMessage.ts': /^(Contact not found|Skipped (contact marked as spam|blocked contact))$/,
   // For the AI.

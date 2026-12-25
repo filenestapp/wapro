@@ -12,7 +12,7 @@ export default {
   // Dashboard specific
     welcomeBack: '欢迎回来',
     readyToSend: '准备发送消息',
-    welcomeMessage: '欢迎使用 WA Pro - 管理您的 WhatsApp 群发消息',
+    welcomeMessage: '欢迎使用 WA Pro - 管理你的 WhatsApp 群发消息',
     activeCampaigns: '活跃活动',
     checkingConnection: '正在检查连接...',
 

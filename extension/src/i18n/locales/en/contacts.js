@@ -27,7 +27,6 @@ export default {
     showSpamOnly: 'Spam',
     deselect: 'Deselect',
     searchContacts: 'Search Contacts',
-    showingItems: 'Showing {start} to {end} of {total} contacts',
 
   // Batch operations
     batchOperationsTitle: 'Batch Operations ({count} contacts selected)',

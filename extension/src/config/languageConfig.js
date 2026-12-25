@@ -69,4 +69,17 @@ const flags = {
 
 export const languageFlag = code => flags[code] || '🌐';
 export const shortLanguage = ({ code }) => `${languageFlag(code)} ${code.toUpperCase()}`;
-export const fullLanguage = ({ nativeName, name }) => nativeName === name ? name : `${nativeName} (${name})`;
+/** The name of a language in the language on the screen, such as "法语" for French in Chinese. */
+export const localLanguageName = ({ code, name }, locale = 'en') => {
+  if (locale === 'en') return name;
+  try {
+    return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }).of(code) || name;
+  } catch {
+    return name;
+  }
+};
+
+export const fullLanguage = (language, locale) => {
+  const name = localLanguageName(language, locale);
+  return language.nativeName.toLowerCase() === name.toLowerCase() ? language.nativeName : `${language.nativeName} (${name})`;
+};

@@ -17,9 +17,9 @@ export default {
   buildTime: '构建时间',
 
   // Settings specific
-  customizeExperience: '自定义您的 WA Pro 体验',
-  themeDescription: '选择您偏好的配色方案',
-  languageDescription: '选择您偏好的语言',
+  customizeExperience: '自定义你的 WA Pro 体验',
+  themeDescription: '选择你偏好的配色方案',
+  languageDescription: '选择你偏好的语言',
   notificationsDescription: '管理通知偏好',
   enableNotificationsDescription: '为重要事件显示桌面通知',
   messaging: '消息发送',
@@ -29,7 +29,7 @@ export default {
   batchSizeDescription: '一次处理的联系人数量',
   autoSaveDescription: '工作时自动保存更改',
   dataManagement: '数据管理',
-  dataManagementDescription: '备份和管理您的数据',
+  dataManagementDescription: '备份和管理你的数据',
   exportDataDescription: '下载所有数据的备份',
   importDataDescription: '从备份文件恢复数据',
   clearDataDescription: '永久删除所有数据',

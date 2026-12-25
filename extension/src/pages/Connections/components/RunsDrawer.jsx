@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { integrationErrorText, integrationService, runFailureText } from '../../../services/integrationService';
 import { Drawer, hintText, problemText, secondaryButton } from './fields';
+import { formatDateTime } from '../../../utils/localFormat';
 
 const PAGE = 20;
 
@@ -48,7 +49,7 @@ const RunsDrawer = ({ action, actionName, userId, onClose, t }) => {
             <p className={`mt-0.5 ${hintText}`}>
               {[
                 run.test ? t('cnRunTest') : actionName(run.actionId) || t('fpUnknownAction'),
-                new Date(run.startedAt).toLocaleString(),
+                formatDateTime(run.startedAt),
                 run.result === 'unknown' ? '' : `${run.durationMs} ms`,
                 run.upstreamStatus ? `HTTP ${run.upstreamStatus}` : '',
                 userId && run.userId !== userId ? t('cnRunByMember', { id: run.userId }) : '',

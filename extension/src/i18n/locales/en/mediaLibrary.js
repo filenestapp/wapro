@@ -91,7 +91,7 @@ export default {
   deselectAll: 'Deselect All',
 
   // Pagination
-  showingItems: 'Showing {start} to {end} of {total} files',
+  showingItems: 'Showing {start} to {end} of {total}',
   itemsPerPage: 'Items per page',
   goToPage: 'Go to page',
   firstPage: 'First',

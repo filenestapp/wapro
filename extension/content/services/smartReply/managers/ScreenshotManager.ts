@@ -6,6 +6,7 @@ import { t } from '../../i18nService';
 import { WAProService } from '../../WAProService';
 import { RegionSelector, SelectedRegion } from '../utils/RegionSelector';
 import { ScreenshotCapture } from '../utils/ScreenshotCapture';
+import { failureText } from '../../../utils/failureText';
 
 /**
  * ScreenshotManager - Manages screenshot functionality
@@ -158,7 +159,7 @@ export class ScreenshotManager extends Singleton<ScreenshotManager> {
       } else if (error.message.includes('No active tab')) {
         toast.error(t('noActiveTab'));
       } else {
-        toast.error(`${t('screenshotFailed')}: ${error.message}`);
+        toast.error(`${t('screenshotFailed')}: ${failureText(error, t)}`);
       }
     } else {
       toast.error(t('screenshotFailed'));

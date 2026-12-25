@@ -47,6 +47,7 @@ import {
   normalizeExtensionPermissions,
   type ExtensionPermissionSet,
 } from './config/extensionPermissions';
+import { shownError } from './utils/failureText';
 
 type PageType =
 'dashboard' |
@@ -579,7 +580,7 @@ function App(): JSX.Element {
 
         if (!userId) {
           debugLogger.warn('No userId found in URL parameters');
-          setInitError(new Error(t('initNoUser')));
+          setInitError(shownError(t('initNoUser')));
           return;
         }
 
