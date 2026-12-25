@@ -1,0 +1,319 @@
+// Run from extension/ after "npm run build", with Playwright on NODE_PATH.
+// The packaged extension itself, with its content script, its page script and its panel, on a page that only
+// pretends to be WhatsApp. No real account, no real WhatsApp and no server: nothing leaves this computer.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const ME = '6580000000@c.us';
+const ANA = '6581110001@c.us';
+const BEN = '6581110002@c.us';
+
+// ---------- The server ----------
+const all = names => Object.fromEntries(names.map(name => [name, true]));
+const permissions = {
+  pages: all(['dashboard', 'contacts', 'todolist', 'settings', 'knowledge-base', 'workflow', 'plugins']),
+  operations: all(['contacts:create', 'contacts:update', 'todolist:create', 'todolist:update', 'todolist:delete', 'smartReply', 'settings:update']),
+};
+const subscription = {
+  tenantId: 1, planCode: 'pro', effectivePlanCode: 'pro', planName: 'Pro', status: 'active', billingInterval: 'month', seatLimit: 1, seatsUsed: 1,
+  aiCreditsLimit: 1000, aiCreditsUsed: 0, aiCreditsRemaining: 1000, storageLimitMb: 1000, periodKey: 'now', cancelAtPeriodEnd: false,
+  hasStripeCustomer: true, hasStripeSubscription: true, hasOpenInvoice: false, features: { ai: true }, ...permissions,
+};
+const analyses = [];
+/** Holds the next answer of the AI until it is called. */
+let hold;
+async function answer(route) {
+  const request = route.request();
+  const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+  const send = (status, value) => route.fulfill({
+    status, contentType: 'application/json', body: JSON.stringify(value),
+    headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization', 'access-control-allow-methods': '*' },
+  });
+  if (path === '/auth/identify') {
+    return send(200, { code: 0, data: {
+      token: 'test', expiresAt: Math.floor(Date.now() / 1000) + 86400, plan: 'pro', permissions, subscription, tenant: { id: 1, code: 't', name: 'Test' },
+      user: { id: 1, externalId: ME, displayName: 'Test', phone: '6580000000', locale: 'en', role: 'owner' },
+    } });
+  }
+  if (path === '/auth/permissions') return send(200, { code: 0, data: permissions });
+  if (path === '/billing/subscription') return send(200, { code: 0, data: subscription });
+  if (path === '/user/ai/assistant/analyze') {
+    const question = request.postDataJSON();
+    analyses.push(question);
+    const number = analyses.length;
+    if (hold) await hold;
+    // Nobody waits any more after the panel was loaded again.
+    return send(200, { code: 0, data: { type: 'reply', replyContent: `Answer ${number} to ${question.messageText}` } }).catch(() => undefined);
+  }
+  return send(404, { code: 404, message: 'Not here' });
+}
+
+// ---------- WhatsApp ----------
+const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Not WhatsApp</title><style>
+  html,body,#app{height:100%;margin:0} .page{display:flex;height:100%} .list{flex:0 0 30%} .chat{flex:1;min-width:0;height:100%}
+  #main{height:100%;display:flex;flex-direction:column} #main header{height:64px} .copyable-area{flex:1} footer{min-height:62px}
+</style><div id="app"><div class="page"><div class="list"><div id="side"></div></div><div class="chat"><main id="main"><header></header>
+<div class="copyable-area"><div tabindex="0"></div></div><footer><div class="lexical-rich-text-input"><div contenteditable="true" role="textbox" data-tab="10" aria-label="Type a message"></div></div></footer></main></div></div></div>`;
+
+function pretend([me, ana, ben]) {
+  const wid = id => ({ _serialized: id, user: id.split('@')[0], server: id.split('@')[1], toString: () => id });
+  const person = (id, name) => ({ id: wid(id), name, pushname: name, formattedName: name, isUser: () => true, isGroup: () => false, isMyContact: true, isWAContact: true, type: 'in' });
+  const people = { [me]: person(me, 'Me'), [ana]: person(ana, 'Ana'), [ben]: person(ben, 'Ben') };
+  const chats = Object.fromEntries([ana, ben].map(id => [id, { id: wid(id), formattedTitle: people[id].name, name: people[id].name, contact: people[id], isUser: true, msgs: [] }]));
+  const handlers = {};
+  let active;
+  let count = 0;
+  const fire = async (name, value) => { for (const run of handlers[name] || []) await run(value); };
+  const add = (chat, body, fromMe) => {
+    const id = `${fromMe}_${chat}_${++count}`;
+    const from = wid(fromMe ? me : chat);
+    const message = {
+      id: { _serialized: id, id: String(count), fromMe, remote: wid(chat) }, body, type: 'chat', t: Math.floor(Date.now() / 1000), from, to: wid(fromMe ? chat : me),
+      ack: 1, isNewMsg: true, chat: chats[chat], senderObj: people[fromMe ? me : chat], toJSON: () => ({}),
+    };
+    chats[chat].msgs.push(message);
+    return message;
+  };
+  const host = window.host = {
+    sent: [],
+    sendAnswer: true,
+    async open(id) { active = chats[id]; await fire('chat.active_chat', active); },
+    async write(id, body, fromMe = false) { await fire('chat.new_message', add(id, body, fromMe)); },
+    box: () => document.querySelector('footer [contenteditable]'),
+  };
+  add(ana, 'Hello', false);
+  add(ana, 'Is it in stock?', false);
+  add(ben, 'How much?', false);
+  const nothing = async () => undefined;
+  const WPP = {
+    isFullReady: true, isReady: true, isInjected: true,
+    conn: { getMyUserId: () => wid(me), isMainReady: () => true, isAuthenticated: () => true },
+    contact: { get: async id => people[id], list: async () => Object.values(people), getProfilePictureUrl: nothing, getStatus: nothing, queryExists: nothing },
+    blocklist: { all: () => [] },
+    labels: { getAllLabels: async () => [] },
+    profile: {},
+    whatsapp: { functions: {} },
+    ev: { on(name, run) { (handlers[name] ||= []).push(run); }, off() {} },
+    chat: {
+      getActiveChat: () => active,
+      get: id => chats[id],
+      list: async () => Object.values(chats),
+      getMessageById: async id => Object.values(chats).flatMap(chat => chat.msgs).find(message => message.id._serialized === id),
+      async getMessages(id, { count = 20, direction, id: near } = {}) {
+        const { msgs } = chats[id];
+        const end = direction === 'before' ? msgs.findIndex(message => message.id._serialized === near) : msgs.length;
+        return msgs.slice(count < 0 ? 0 : Math.max(0, end - count), end);
+      },
+      async setInputText(text) { host.box().textContent = text; },
+      async sendTextMessage(id, text) {
+        host.sent.push([id, text]);
+        const message = add(id, text, true);
+        await fire('chat.new_message', message);
+        return { id: message.id._serialized, ack: 1, sendMsgResult: { messageSendResult: 'OK' } };
+      },
+    },
+  };
+  // The real library is loaded too. It must not take the place of this one.
+  Object.defineProperty(window, 'WPP', { configurable: false, get: () => WPP, set() {} });
+}
+
+const profile = mkdtempSync(join(tmpdir(), 'wapro-packaged-'));
+const dist = resolve('dist');
+let context;
+try {
+  context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium', headless: true, viewport: { width: 1440, height: 900 }, locale: 'en-US',
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  context.setDefaultTimeout(20_000);
+  await context.route(url => url.pathname.startsWith('/api/'), answer);
+  await context.route('https://web.whatsapp.com/**', route => route.fulfill({ contentType: 'text/html', body: html }));
+  const page = context.pages()[0] || await context.newPage();
+  if (process.env.DEBUG) page.on('console', message => console.log(message.type(), message.text().slice(0, 300)));
+  await page.addInitScript(pretend, [ME, ANA, BEN]);
+  await page.goto('https://web.whatsapp.com/');
+
+  const root = page.locator('.wa-pro-companion');
+  const reply = root.locator('.wa-pro-companion-reply');
+  const act = name => reply.locator(`[data-act="${name}"]`);
+  const shot = name => (process.env.SCREENSHOT_DIR ? page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/packaged-${name}.png` }) : undefined);
+  const panel = () => page.frames().find(frame => frame.url().startsWith('chrome-extension://'));
+  const stored = (store, key) => panel().evaluate(async ([store, key]) => {
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise((done, failed) => { const open = indexedDB.open(name); open.onsuccess = () => done(open.result); open.onerror = failed; });
+      try {
+        if (!db.objectStoreNames.contains(store)) continue;
+        const rows = await new Promise((done, failed) => { const read = db.transaction(store).objectStore(store).getAll(); read.onsuccess = () => done(read.result); read.onerror = failed; });
+        const found = key ? rows.find(row => row.id === key) : rows;
+        if (key ? found : found.length) return found;
+      } finally { db.close(); }
+    }
+    return undefined;
+  }, [store, key]);
+  const save = settings => panel().evaluate(async settings => {
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise(done => { const open = indexedDB.open(name); open.onsuccess = () => done(open.result); });
+      if (db.objectStoreNames.contains('settings')) {
+        await new Promise((done, failed) => {
+          const change = db.transaction('settings', 'readwrite');
+          Object.entries(settings).forEach(([key, value]) => change.objectStore('settings').put({ key, value }));
+          change.oncomplete = done; change.onerror = failed;
+        });
+      }
+      db.close();
+    }
+  }, settings);
+  const until = async (what, check) => {
+    const end = Date.now() + 15_000;
+    let last;
+    while (Date.now() < end) {
+      last = await check();
+      if (last) return last;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Never happened: ${what}`);
+  };
+  const calm = () => page.waitForTimeout(700);
+  const sent = () => page.evaluate(() => window.host.sent);
+
+  // ---------- Step 1: the sidebar, tags and the note ----------
+  await page.waitForFunction(() => !!document.querySelector('#wa-plus-drawer iframe'));
+  await until('the panel has a database', () => panel()?.evaluate(async () => (await indexedDB.databases()).length > 0));
+  await page.evaluate(id => window.host.open(id), ANA);
+  await root.getByText('Ana', { exact: true }).waitFor();
+  await root.getByText('+ Tag').click();
+  await page.keyboard.type('VIP');
+  await page.keyboard.press('Enter');
+  await root.locator('.wa-pro-companion-tag', { hasText: 'VIP' }).waitFor();
+  const contact = id => stored('contacts', id);
+  await until('the tag is stored', async () => (await contact(ANA))?.customData?.customTags?.includes('VIP'));
+  await root.locator('.wa-pro-companion-note textarea').fill('Likes blue');
+  await until('the note is stored', async () => (await contact(ANA))?.customData?.notes === 'Likes blue');
+  await page.evaluate(id => window.host.open(id), BEN);
+  await root.getByText('Ben', { exact: true }).waitFor();
+  assert.doesNotMatch(await root.innerText(), /VIP|Likes blue/);
+  assert.equal(await root.locator('.wa-pro-companion-note textarea').inputValue(), '');
+  await page.evaluate(id => window.host.open(id), ANA);
+  await root.locator('.wa-pro-companion-tag', { hasText: 'VIP' }).waitFor();
+  assert.equal(await root.locator('.wa-pro-companion-note textarea').inputValue(), 'Likes blue');
+  console.log('Step 1: chat, tag and note passed.');
+
+  // ---------- Step 2: follow-up reminders ----------
+  await root.getByText('+ Add').click();
+  await root.locator('form textarea').fill('Ask about the colour');
+  await root.locator('form button[type="submit"]').click();
+  const row = root.locator('.wa-pro-companion-follow-up', { hasText: 'Ask about the colour' });
+  await row.waitFor();
+  const todos = async () => (await stored('todos')) || [];
+  await until('the reminder is stored', async () => (await todos()).some(todo => todo.title === 'Ask about the colour' && !todo.completed));
+  await shot('reminder');
+  await row.locator('input').click();
+  await until('the reminder is completed', async () => (await todos()).some(todo => todo.title === 'Ask about the colour' && todo.completed));
+  await root.getByText('Undo').click();
+  await row.waitFor();
+  await until('it is open again', async () => (await todos()).some(todo => todo.title === 'Ask about the colour' && !todo.completed));
+  console.log('Step 2: a reminder was added, completed and opened again.');
+
+  // ---------- Step 3: the suggested reply ----------
+  await act('write').click();
+  await act('setup').waitFor();
+  assert.equal(analyses.length, 0);
+  await save({ aiAssistantBotInfo: { role: 'Shop', workContent: 'Bags' } });
+  await calm();
+  await act('write').click();
+  const text = reply.locator('textarea');
+  await text.waitFor();
+  assert.equal(await text.inputValue(), 'Answer 1 to Is it in stock?');
+  assert.equal(analyses.length, 1);
+  assert.deepEqual(analyses[0].contextMessages.map(message => message.body), ['Hello']);
+  assert.deepEqual(await sent(), []);
+  await shot('reply');
+
+  // A new message comes: it is asked again.
+  await calm();
+  await page.evaluate(id => window.host.write(id, 'Hello?'), ANA);
+  await reply.getByText('There is a new message').waitFor();
+  await calm();
+  await text.fill('Yes, it is.');
+  await act('send').click();
+  await reply.getByText('Sent', { exact: true }).waitFor();
+  assert.deepEqual(await sent(), [[ANA, 'Yes, it is.']]);
+  await act('write').click({ delay: 0 });
+  await page.waitForTimeout(200);
+  assert.equal(analyses.length, 1);
+
+  // Into the message box, with a double click. From there the person sends it.
+  await page.evaluate(id => window.host.write(id, 'And in red?'), ANA);
+  await reply.getByText('Write a reply').waitFor();
+  await calm();
+  await act('write').click();
+  await text.waitFor();
+  await calm();
+  await act('fill').dblclick();
+  await until('it is in the message box', () => page.evaluate(() => window.host.box().textContent === 'Answer 2 to And in red?'));
+  await act('send').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  assert.doesNotMatch(await reply.innerText(), /already/);
+  await page.evaluate(async id => {
+    const box = window.host.box();
+    await window.host.write(id, box.textContent, true);
+    box.textContent = '';
+  }, ANA);
+  await reply.getByText('Write a reply').waitFor();
+
+  // The chat changes while a reply is written, and the panel is loaded again while another one is.
+  await calm();
+  let go;
+  hold = new Promise(done => { go = done; });
+  await act('write').click();
+  await until('the AI is asked', () => analyses.length === 3);
+  await page.evaluate(id => window.host.open(id), BEN);
+  await root.getByText('Ben', { exact: true }).waitFor();
+  go();
+  hold = undefined;
+  await page.waitForTimeout(500);
+  assert.equal(await text.count(), 0);
+  await page.evaluate(id => window.host.open(id), ANA);
+  await text.waitFor();
+  assert.match(await text.inputValue(), /^Answer 3/);
+  await page.evaluate(id => window.host.open(id), BEN);
+  await root.getByText('Ben', { exact: true }).waitFor();
+  hold = new Promise(done => { go = done; });
+  await calm();
+  await act('write').click();
+  await until('the AI is asked', () => analyses.length === 4);
+  await save({ autoReplyEnabled: true, autoReplyMessage: 'Back soon' });
+  await panel().evaluate(() => { setTimeout(() => location.reload()); });
+  // The new panel does not know the question, so nobody waits for its answer.
+  await reply.getByText('Write a reply').waitFor();
+  go();
+  hold = undefined;
+  await calm();
+  await act('write').click();
+  await text.waitFor();
+  assert.equal(await text.inputValue(), 'Answer 5 to How much?');
+  assert.deepEqual(await sent(), [[ANA, 'Yes, it is.']]);
+
+  // While AI answers a customer by itself, a reply is written for another one. Both arrive.
+  await page.waitForTimeout(3000);
+  hold = new Promise(done => { go = done; });
+  await page.evaluate(id => window.host.write(id, 'Anybody there?'), ANA);
+  await until('AI is asked for the automatic reply', () => analyses.length === 6);
+  await act('write').click();
+  await until('AI is asked for the other one', () => analyses.length === 7);
+  go();
+  hold = undefined;
+  await until('the automatic reply', async () => (await sent()).length === 2);
+  assert.deepEqual((await sent())[1], [ANA, 'Answer 6 to Anybody there?']);
+  await until('the suggested reply', async () => (await text.inputValue()) === 'Answer 7 to How much?');
+  assert.equal((await sent()).length, 2);
+  await shot('after-reload');
+  console.log('Step 3: written, changed, sent once, put into the message box, new message, other chat, new panel and automatic reply passed.');
+} finally {
+  await context?.close();
+  rmSync(profile, { recursive: true, force: true });
+}

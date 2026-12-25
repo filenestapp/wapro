@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventListener } from '../../content/listener/EventListener';
 import { ActiveChatService } from '../../content/services/ActiveChatService';
+import { ChatCompanionUI } from '../../content/services/chatCompanion/ChatCompanionUI';
+import { MessageService } from '../../content/services/message/MessageService';
 import { SmartReplyButtonsUI } from '../../content/services/ui/SmartReplyButtonsUI';
 import { MessageForwardingService } from '../../content/services/messageForwarding/MessageForwardingService';
 import { WAProService } from '../../content/services/WAProService';
@@ -43,6 +45,21 @@ describe('actions when the chat precedes panel initialization', () => {
     expect(host.sendToIframe).toHaveBeenCalledWith({ type: 'GET_CONTACT_DATA_REQUEST', payload: { contactId: 'a', startup: true } });
     await emit('CONTACT_DATA_RESPONSE', { chatId: 'a', contactData: {} }, 'initial');
     expect(activate).toHaveBeenCalledWith('a', {}, undefined);
+  });
+  it('tells the chat companion when the panel has started and when somebody writes', async () => {
+    const companion = ChatCompanionUI.getInstance() as any;
+    expect(await companion.wa.getOpenChatName()).toBe('');
+    const started = vi.spyOn(companion, 'onPanelStarted');
+    const written = vi.spyOn(companion, 'onNewMessage');
+    vi.spyOn(MessageForwardingService.getInstance(), 'handleNewMessage').mockResolvedValue(undefined as any);
+    vi.spyOn(MessageService.getInstance(), 'handleNewMessage').mockResolvedValue(undefined as any);
+    await emit('APP_READY', {});
+    expect(started).not.toHaveBeenCalled();
+    await emit('APP_READY', { btnConfig: {} });
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(written).not.toHaveBeenCalled();
+    await emit('NEW_MESSAGE_EVENT', { message: {} });
+    expect(written).toHaveBeenCalledTimes(1);
   });
   it('ignores late responses if the live chat changed during startup', async () => {
     readActive.mockResolvedValueOnce('a').mockResolvedValueOnce('b');

@@ -50,6 +50,18 @@ describe('chat companion in the panel', () => {
     vi.restoreAllMocks()
   })
 
+  it('says that somebody is blocked, but not to the closed companion', async () => {
+    await getCurrentDatabase().contacts.update(ANA, { contactInfo: { ...info(ANA, 'Ana'), isContactBlocked: true } } as any)
+    const answers: any[] = []
+    for (const [id, tagsOnly] of [[ANA, false], [ANA, true], [BEN, false]] as const) {
+      sent = []
+      companion.open(id, 'r1', tagsOnly)
+      await vi.waitFor(() => expect(last()).toBeDefined())
+      answers.push(last()![1].blocked)
+    }
+    expect(answers).toEqual([true, undefined, undefined])
+  })
+
   it('answers with the contact, the colours and all tags', async () => {
     companion.open(ANA, 'r1')
     await vi.waitFor(() => expect(last()).toBeDefined())

@@ -31,8 +31,20 @@ type AutoReplyDecision = {
   fallback: AutoReplyFallbackOption | null;
 };
 
-type DraftFailure = 'aiAssistantCancelled' | 'aiAssistantDraftFailed' | 'aiDraftCancelled' | 'aiDraftNoReply' |
+export type DraftFailure = 'aiAssistantCancelled' | 'aiAssistantDraftFailed' | 'aiDraftCancelled' | 'aiDraftNoReply' |
   'aiDraftOccupied' | 'aiDraftNotApplied' | 'aiDraftBusy' | 'accessPromptShown';
+
+interface DraftRequest {
+  wa: WAProService;
+  chatId: string;
+  text: string;
+  messageId: string;
+  count: number;
+  /** Asked before the metered request and after it. */
+  stop: () => Promise<DraftFailure | undefined>;
+}
+
+export type SuggestedText = { text: string; basis: string } | { failure: DraftFailure | 'aiDraftMissing' };
 
 interface AIAssistantConversationOptions {
   isDraftCurrent?: () => boolean;
@@ -65,7 +77,7 @@ function matchesDraft(editor: HTMLElement, reply: string): boolean {
 const PANEL_ANSWER_WAIT_MS = 3_000;
 
 export class MessageService extends Singleton<MessageService> {
-  private readonly pendingDrafts = new Set<string>();
+  private readonly pendingDrafts = new Map<string, symbol>();
   private mainUI: MainUI;
   private WAPro: WAProService | undefined;
   private apiProxyService: ApiProxyService;
@@ -325,63 +337,135 @@ export class MessageService extends Singleton<MessageService> {
     }
     if (!text.trim()) return fail('aiDraftNoReply');
     if (this.pendingDrafts.has(chatId)) return fail('aiDraftBusy');
-    this.pendingDrafts.add(chatId);
+    const done = this.startDraft(chatId);
     const current = () => !stopped() && this.WAPro === wa && options.isDraftCurrent?.() !== false &&
       SmartReplyButtonsUI.getInstance().isCurrentChat(chatId) && editor === findConversationComposeInput();
     const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
     try {
       if (!current()) return fail('aiDraftCancelled');
       if (occupied()) return fail('aiDraftOccupied');
-      const context = await TranslateService.getInstance().setWAPro(wa).getFormattedChatContext(
-        chatId, options.contextMessageId || message.id, options.contextCount ?? 10
-      );
-      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
-      if (occupied()) return fail('aiDraftOccupied');
-      const { payload } = await this.apiProxyService.sendToIframe({
-        type: 'AI_ASSISTANT_ANALYZE',
-        payload: {
-          mode: 'draft', chatId, messageText: text, round: 1, maxRounds: 1, forceReply: true,
-          contextMessages: context.filter(item => !item.chatId || isSameChatId(item.chatId, chatId)),
-        },
+      const stop = async (): Promise<DraftFailure | undefined> => {
+        if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return 'aiDraftCancelled';
+        return occupied() ? 'aiDraftOccupied' : undefined;
+      };
+      const { reply, failure } = await this.requestDraft({
+        wa, chatId, text, messageId: options.contextMessageId || message.id, count: options.contextCount ?? 10, stop,
       });
-      if (payload?.accessPromptShown) return fail('accessPromptShown');
-      if (payload?.error === 'Request cancelled') return fail('aiAssistantCancelled');
-      if (!current()) return fail('aiDraftCancelled');
-      if (payload?.success !== true || payload.error || payload.status === 'OFFLINE' ||
-          (payload.code != null && payload.code !== 0)) {
-        return fail(payload?.error === 'NO_REPLY' ? 'aiDraftNoReply' : 'aiAssistantDraftFailed');
-      }
-      const reply = this.getAIAssistantReplyText(payload.data);
-      if (!reply) return fail('aiDraftNoReply');
-
-      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
-      if (occupied()) return fail('aiDraftOccupied');
-      const result = await wa.setInputText(reply, chatId);
-      if (result === false || result === null || result === 'OFFLINE' || result?.status === 'OFFLINE' ||
-          result?.success === false || result?.error || (result?.code != null && result.code !== 0)) {
-        return fail('aiDraftNotApplied');
-      }
-      // The bridge may resolve even when no text was applied. Verify the
-      // same visible composer after the host has had a chance to render.
-      if (!occupied()) {
-        await new Promise<void>(resolve => {
-          const finish = () => {
-            observer.disconnect();
-            clearTimeout(timer);
-            resolve();
-          };
-          const observer = new MutationObserver(() => { if (occupied()) finish(); });
-          const timer = setTimeout(finish, 750);
-          observer.observe(editor, { subtree: true, characterData: true, childList: true });
-        });
-      }
-      if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return fail('aiDraftCancelled');
-      return matchesDraft(editor, reply) ? reply : fail('aiDraftNotApplied');
+      if (!reply) return fail(failure!);
+      const problem = await this.fillComposer(wa, chatId, reply, editor, current);
+      return problem ? fail(problem) : reply;
     } catch (error) {
-      return fail(error instanceof Error && (error.name === 'AbortError' || error.message === 'Request cancelled')
-        ? 'aiAssistantCancelled' : 'aiAssistantDraftFailed');
+      return fail(this.draftError(error));
     } finally {
-      this.pendingDrafts.delete(chatId);
+      done();
+    }
+  }
+
+  /** One draft at a time for each chat. Returns how to say that this one has ended. */
+  private startDraft(chatId: string): () => void {
+    const mark = Symbol(chatId);
+    this.pendingDrafts.set(chatId, mark);
+    return () => {
+      if (this.pendingDrafts.get(chatId) === mark) this.pendingDrafts.delete(chatId);
+    };
+  }
+
+  private draftError(error: unknown): DraftFailure {
+    return error instanceof Error && (error.name === 'AbortError' || error.message === 'Request cancelled')
+      ? 'aiAssistantCancelled' : 'aiAssistantDraftFailed';
+  }
+
+  /** One metered request. It returns a text and changes nothing in the chat. */
+  private async requestDraft({ wa, chatId, text, messageId, count, stop }: DraftRequest): Promise<{ reply?: string; failure?: DraftFailure }> {
+    const context = await TranslateService.getInstance().setWAPro(wa).getFormattedChatContext(chatId, messageId, count);
+    const before = await stop();
+    if (before) return { failure: before };
+    const { payload } = await this.apiProxyService.sendToIframe({
+      type: 'AI_ASSISTANT_ANALYZE',
+      payload: {
+        mode: 'draft', chatId, messageText: text, round: 1, maxRounds: 1, forceReply: true,
+        contextMessages: context.filter(item => !item.chatId || isSameChatId(item.chatId, chatId)),
+      },
+    });
+    if (payload?.accessPromptShown) return { failure: 'accessPromptShown' };
+    if (payload?.error === 'Request cancelled') return { failure: 'aiAssistantCancelled' };
+    const after = await stop();
+    if (after === 'aiDraftCancelled') return { failure: after };
+    if (payload?.success !== true || payload.error || payload.status === 'OFFLINE' ||
+        (payload.code != null && payload.code !== 0)) {
+      return { failure: payload?.error === 'NO_REPLY' ? 'aiDraftNoReply' : 'aiAssistantDraftFailed' };
+    }
+    const reply = this.getAIAssistantReplyText(payload.data);
+    if (!reply) return { failure: 'aiDraftNoReply' };
+    return after ? { failure: after } : { reply };
+  }
+
+  /** Writes a text into the empty box of the open chat. Returns why it did not. */
+  private async fillComposer(
+    wa: WAProService, chatId: string, reply: string, editor: HTMLElement, current: () => boolean
+  ): Promise<DraftFailure | undefined> {
+    const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
+    if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return 'aiDraftCancelled';
+    if (occupied()) return 'aiDraftOccupied';
+    const result = await wa.setInputText(reply, chatId);
+    if (result === false || result === null || result === 'OFFLINE' || result?.status === 'OFFLINE' ||
+        result?.success === false || result?.error || (result?.code != null && result.code !== 0)) {
+      return 'aiDraftNotApplied';
+    }
+    // The bridge may resolve even when no text was applied. Verify the
+    // same visible composer after the host has had a chance to render.
+    if (!occupied()) {
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          observer.disconnect();
+          clearTimeout(timer);
+          resolve();
+        };
+        const observer = new MutationObserver(() => { if (occupied()) finish(); });
+        const timer = setTimeout(finish, 750);
+        observer.observe(editor, { subtree: true, characterData: true, childList: true });
+      });
+    }
+    if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return 'aiDraftCancelled';
+    return matchesDraft(editor, reply) ? undefined : 'aiDraftNotApplied';
+  }
+
+  /** Writes a reply for a chat, only as a text. The chat need not stay open. Nothing is filled in or sent. */
+  public async suggestReply(wa: WAProService, chatId: string, signal?: AbortSignal): Promise<SuggestedText> {
+    const covered = watchPanel();
+    const stopped = () => covered() || !!signal?.aborted;
+    if (!chatId || stopped()) return { failure: 'aiAssistantDraftFailed' };
+    if (this.pendingDrafts.has(chatId)) return { failure: 'aiDraftBusy' };
+    const done = this.startDraft(chatId);
+    // A panel that has started again never answers, so nobody waits for that.
+    signal?.addEventListener('abort', done, { once: true });
+    try {
+      const messages = await wa.getChatMessage(chatId, { count: 10 });
+      const last = [...messages].reverse().find(item => this.getAIAssistantMessageBody(item));
+      if (!last) return { failure: 'aiDraftMissing' };
+      const { reply, failure } = await this.requestDraft({
+        wa, chatId, text: this.getAIAssistantMessageBody(last), messageId: last.id, count: 10,
+        stop: async () => (stopped() ? 'aiDraftCancelled' : undefined),
+      });
+      return reply ? { text: reply, basis: messages[messages.length - 1].id } : { failure: failure! };
+    } catch (error) {
+      return { failure: this.draftError(error) };
+    } finally {
+      done();
+      signal?.removeEventListener('abort', done);
+    }
+  }
+
+  /** Puts a text into the box of this chat if it is open and the box is empty. Returns why it did not. */
+  public async fillReply(wa: WAProService, chatId: string, text: string): Promise<DraftFailure | undefined> {
+    const stopped = watchPanel();
+    const editor = findConversationComposeInput();
+    if (!editor) return 'aiDraftNotApplied';
+    try {
+      return await this.fillComposer(wa, chatId, text, editor,
+        () => !stopped() && editor === findConversationComposeInput());
+    } catch {
+      return 'aiDraftNotApplied';
     }
   }
 

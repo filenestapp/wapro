@@ -1038,4 +1038,318 @@ describe('chat companion beside the chat', () => {
       strip.unmount()
     })
   })
+
+  describe('suggested reply', () => {
+    let host: any
+    const card = () => root().querySelector('.wa-pro-companion-reply') as HTMLElement
+    const act = (name: string) => card().querySelector(`[data-act="${name}"]`) as HTMLButtonElement
+    const text = () => card().querySelector('textarea') as HTMLTextAreaElement
+    const settle = () => vi.advanceTimersByTimeAsync(0)
+    const written = async () => {
+      act('write').click()
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+
+    beforeEach(() => {
+      const permissions = PermissionService.getInstance() as PermissionService
+      vi.spyOn(permissions, 'has').mockReturnValue(true)
+      host = (companion as any).desk.host
+      Object.assign(host, {
+        hasBotInfo: vi.fn(async () => true), write: vi.fn(async (id: string) => ({ text: `for ${id}`, basis: 'm1' })), fill: vi.fn(async () => undefined),
+        send: vi.fn(async () => true), isOpen: vi.fn(async () => true), lastMessage: vi.fn(async () => ({ id: 'm1', mine: false })),
+      })
+    })
+
+    it('does nothing by itself and names the price', async () => {
+      openChat(ANA)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(card().textContent).toContain('Uses 3 AI credits')
+      expect(host.write).not.toHaveBeenCalled()
+      expect(host.hasBotInfo).not.toHaveBeenCalled()
+    })
+
+    it('writes, is changed and is sent once', async () => {
+      openChat(ANA)
+      act('write').focus()
+      await written()
+      expect(document.activeElement).toBe(text())
+      text().value = 'better'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      const send = act('send')
+      send.click()
+      send.click()
+      await settle()
+      expect(host.send.mock.calls).toEqual([[ANA, 'better']])
+      expect(card().textContent).toContain('Sent')
+      expect(act('send')).toBeNull()
+    })
+
+    it('does not send with a double click that began on another button', async () => {
+      openChat(ANA)
+      act('write').click()
+      await settle()
+      act('send').click()
+      await settle()
+      expect(host.send).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      host.lastMessage.mockResolvedValue({ id: 'm2', mine: false })
+      act('send').click()
+      await settle()
+      expect(act('send').textContent).toBe('Send anyway')
+      act('send').click()
+      await settle()
+      expect(host.send).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      act('send').click()
+      await settle()
+      expect(host.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses no credits with the second click on "send"', async () => {
+      openChat(ANA)
+      await written()
+      act('send').click()
+      await settle()
+      expect(act('write').textContent).toBe('Write another one')
+      act('write').click()
+      await settle()
+      expect(host.write).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      act('write').click()
+      await settle()
+      expect(host.write).toHaveBeenCalledTimes(2)
+    })
+
+    it('waits again when one more message comes', async () => {
+      openChat(ANA)
+      await written()
+      for (const id of ['m2', 'm3']) {
+        host.lastMessage.mockResolvedValue({ id, mine: false })
+        companion.onNewMessage()
+        await settle()
+        act('send').click()
+        await settle()
+        expect(act('send').textContent).toBe('Send anyway')
+        expect(host.send).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      act('send').click()
+      await settle()
+      expect(host.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('always says that it is not clear whether it was sent', async () => {
+      host.send.mockResolvedValue(false)
+      host.fill.mockResolvedValue('aiDraftOccupied')
+      openChat(ANA)
+      await written()
+      act('send').click()
+      await vi.advanceTimersByTimeAsync(1000)
+      act('fill').click()
+      await settle()
+      expect(card().textContent).toContain('It is not clear whether this was sent')
+      expect(card().querySelector('.wa-pro-companion-reply-notice')!.textContent!.split('\n')).toHaveLength(2)
+    })
+
+    it('offers no "send" after the text was put into the message box', async () => {
+      openChat(ANA)
+      await written()
+      act('fill').click()
+      await settle()
+      expect(act('send')).toBeNull()
+      text().value = 'other'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      expect(act('send')).toBeNull()
+    })
+
+    it('cannot be changed while it is sent, also after another chat was open', async () => {
+      host.send.mockReturnValue(new Promise(() => undefined))
+      openChat(ANA)
+      await written()
+      expect(text().readOnly).toBe(false)
+      act('send').click()
+      await settle()
+      openChat(BEN)
+      openChat(ANA)
+      expect(text().readOnly).toBe(true)
+    })
+
+    it('names the price wherever it writes, and leads to the settings with the text still there', async () => {
+      openChat(ANA)
+      await written()
+      expect(card().textContent).toContain('Uses 3 AI credits')
+      expect(text().dir).toBe('auto')
+      host.hasBotInfo.mockResolvedValue(false)
+      await written()
+      expect(text().value).toBe('for ana@c.us')
+      expect(act('setup')).not.toBeNull()
+      act('send').click()
+      await settle()
+      expect(card().textContent).toContain('Uses 3 AI credits')
+    })
+
+    it('puts it into the message box once with a double click', async () => {
+      openChat(ANA)
+      await written()
+      act('fill').click()
+      await settle()
+      act('fill').click()
+      await settle()
+      expect(host.fill).toHaveBeenCalledTimes(1)
+    })
+
+    it('offers no "send" while it fills in', async () => {
+      let done!: (problem?: string) => void
+      host.fill.mockReturnValue(new Promise(resolve => { done = resolve }))
+      openChat(ANA)
+      await written()
+      act('fill').click()
+      expect(act('send').disabled).toBe(true)
+      text().value = ''
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      text().value = 'x'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      expect(act('send').disabled).toBe(true)
+      done('aiDraftOccupied')
+      await settle()
+      expect(act('send').disabled).toBe(false)
+    })
+
+    it('waits no longer for a panel that has started again', async () => {
+      host.write.mockReturnValue(new Promise(() => undefined))
+      openChat(ANA)
+      act('write').click()
+      await settle()
+      expect(card().textContent).toContain('Writing')
+      companion.onPanelStarted()
+      await settle()
+      expect(card().textContent).toContain('No reply could be written')
+      expect(act('write')).not.toBeNull()
+    })
+
+    it('asks before it replaces a changed text', async () => {
+      openChat(ANA)
+      await written()
+      text().value = 'mine'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      act('write').focus()
+      act('write').click()
+      expect(card().textContent).toContain('This replaces the text that you have changed.')
+      expect(document.activeElement).toBe(act('keep'))
+      act('write').click()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(host.write).toHaveBeenCalledTimes(1)
+      act('keep').click()
+      expect(card().textContent).not.toContain('This replaces')
+      expect([text().value, act('send').textContent]).toEqual(['mine', 'Send'])
+      await vi.advanceTimersByTimeAsync(1000)
+      act('write').click()
+      await vi.advanceTimersByTimeAsync(1000)
+      act('write').click()
+      await settle()
+      expect(host.write).toHaveBeenCalledTimes(2)
+      expect(text().value).toBe('for ana@c.us')
+    })
+
+    it('does not give "send" the focus, so that a key that is held down does not send', async () => {
+      openChat(ANA)
+      await written()
+      act('send').focus()
+      host.lastMessage.mockResolvedValue({ id: 'm2', mine: false })
+      companion.onNewMessage()
+      await settle()
+      expect(act('send').textContent).toBe('Send anyway')
+      expect(document.activeElement).toBe(text())
+    })
+
+    it('does not send with Enter in the text', async () => {
+      openChat(ANA)
+      await written()
+      key(text(), 'Enter')
+      key(text(), 'Enter', { ctrlKey: true })
+      await settle()
+      expect(host.send).not.toHaveBeenCalled()
+    })
+
+    it('sends no empty text', async () => {
+      openChat(ANA)
+      await written()
+      text().value = '  '
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      expect(act('send').disabled && act('fill').disabled).toBe(true)
+      text().value = 'x'
+      text().dispatchEvent(new Event('input', { bubbles: true }))
+      expect(act('send').disabled).toBe(false)
+    })
+
+    it('never shows the text of one customer to another, over many fast changes', async () => {
+      const waiting: Array<() => void> = []
+      host.write.mockImplementation((id: string) => new Promise(resolve => waiting.push(() => resolve({ text: `for ${id}`, basis: 'm1' }))))
+      const chats = Array.from({ length: 20 }, (_, i) => `person${i}@c.us`)
+      for (const id of chats) {
+        openChat(id)
+        act('write').click()
+        await settle()
+      }
+      waiting.reverse().forEach(done => done())
+      await vi.advanceTimersByTimeAsync(1000)
+      for (const id of chats) {
+        openChat(id)
+        expect(text().value).toBe(`for ${id}`)
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      act('send').click()
+      await settle()
+      expect(host.send.mock.calls).toEqual([['person19@c.us', 'for person19@c.us']])
+      expect(host.write).toHaveBeenCalledTimes(20)
+    })
+
+    it('keeps the place in the text when a new message comes', async () => {
+      openChat(ANA)
+      await written()
+      const box = text()
+      box.focus()
+      box.setSelectionRange(2, 2)
+      host.lastMessage.mockResolvedValue({ id: 'm2', mine: false })
+      companion.onNewMessage()
+      await settle()
+      expect(card().textContent).toContain('There is a new message')
+      expect(text()).toBe(box)
+      expect([document.activeElement, box.selectionStart]).toEqual([box, 2])
+    })
+
+    it('forgets the texts when the panel is covered', async () => {
+      openChat(ANA)
+      await written()
+      companion.onPanelCovered()
+      expect(root().textContent).not.toContain('for ana')
+      companion.onPanelReady()
+      answerOpen(data(ANA))
+      expect(text()).toBeNull()
+    })
+
+    it('leads to the settings without the business details', async () => {
+      host.hasBotInfo.mockResolvedValue(false)
+      openChat(ANA)
+      act('write').click()
+      await settle()
+      const posted = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+      act('setup').click()
+      expect(posted.mock.calls[0][0]).toMatchObject({ type: 'OPEN_SETTINGS' })
+      posted.mockRestore()
+      expect(host.write).not.toHaveBeenCalled()
+    })
+
+    it('is not there for groups, blocked people and without the right', () => {
+      openChat('1@g.us')
+      expect(card()).toBeNull()
+      openChat(BEN, { blocked: true })
+      expect(card()).toBeNull()
+      answerOpen(data(BEN))
+      expect(card()).not.toBeNull()
+      vi.mocked(PermissionService.getInstance().has).mockImplementation(name => name !== 'smartReply')
+      openChat(ANA)
+      expect(card()).toBeNull()
+    })
+  })
 })

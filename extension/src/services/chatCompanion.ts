@@ -118,6 +118,7 @@ async function readCompanion(contactId: string, session: string, { tagsOnly, may
       leftNote: left?.trim() === notes.trim() ? undefined : left,
     }),
     followUps: tagsOnly ? onlyNext(followUps) : followUps,
+    ...(contact?.contactInfo?.isContactBlocked && !tagsOnly ? { blocked: true } : {}),
   };
 }
 
