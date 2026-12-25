@@ -544,10 +544,13 @@ describe('chat companion beside the chat', () => {
     expect(left().hidden).toBe(true)
   })
 
-  it('does not add the note to itself when more was typed after it', () => {
-    openChat(ANA, { leftNote: 'note of ana@c.us and more' })
+  it.each([
+    ['likes blue', '  likes blue and red', '  likes blue and red'],
+    ['no', 'not interested', 'no\nnot interested'],
+  ])('adds a text to the note, but not the note to itself: %s + %s', (notes, leftNote, expected) => {
+    openChat(ANA, { notes, leftNote })
     ;(root().querySelector('.wa-pro-companion-left .wa-pro-companion-primary') as HTMLElement).click()
-    expect(box().value).toBe('note of ana@c.us and more')
+    expect(box().value).toBe(expected)
   })
 
   it.each(['data', 'refusal', 'save'])('starts again in a new session (%s)', async how => {

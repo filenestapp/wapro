@@ -392,6 +392,20 @@ describe('chat companion in the panel', () => {
       expect(await shown()).toBe('not interested\nno\ninterested')
     })
 
+    it('keeps both when the new one only begins with the same letters', async () => {
+      const left = async (text: string) => {
+        await companion.draft({ contactId: ANA, text })
+        start()
+        return shown()
+      }
+      expect(await left('no')).toBe('no')
+      expect(await left('not interested')).toBe('no\nnot interested')
+      expect(await left('  call again')).toBe('no\nnot interested\n  call again')
+      expect(await left('  call again')).toBe('no\nnot interested\n  call again')
+      // Everything that was left is in it already.
+      expect(await left('Monday\nno\nnot interested\ncall again')).toBe('Monday\nno\nnot interested\ncall again')
+    })
+
     it('waits without the right to edit or to open the contacts', async () => {
       await companion.draft({ contactId: ANA, text: 'typ' })
       mayEdit = false

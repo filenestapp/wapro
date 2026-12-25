@@ -1,5 +1,6 @@
 import type { CompanionAnswer, CompanionChange, CompanionData, CompanionDraft, CompanionRefusal } from '../../../src/types/chatCompanion';
 import type { PostMessage } from '../../../src/types/whatsapp';
+import { continues } from '../../../src/utils/sameNote';
 import { Singleton } from '../../utils/Singleton';
 import { toast } from '../../utils/toastUtils';
 import { postMessageToWindow } from '../../utils/utils';
@@ -589,7 +590,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       button('wa-pro-companion-primary', t('companionLeftNoteAdd'), () => {
         const [before, added] = [box.value.trim(), text.textContent!];
         // Often it is the note with more typed after it.
-        box.value = !before || added.trimStart().startsWith(before) ? added : `${before}\n${added}`;
+        box.value = !before || continues(added.trimStart(), before) ? added : `${before}\n${added}`;
         this.notes.type(contactId, box.value, this.data?.notes ?? '');
         this.fitNote();
         done();
