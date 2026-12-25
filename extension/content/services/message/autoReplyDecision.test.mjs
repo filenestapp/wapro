@@ -6,22 +6,31 @@ import {
 } from './autoReplyDecision.mjs';
 
 assert.equal(
-  canAutoReplyToIncomingMessage({ isGroupMsg: false }, '123@c.us', 'me@c.us'),
+  canAutoReplyToIncomingMessage({ isGroupMsg: false }, '123@c.us', ['me@c.us']),
   true,
   'personal messages should be eligible'
 );
 
 assert.equal(
-  canAutoReplyToIncomingMessage({ isGroupMsg: true, mentionedJidList: ['other@c.us'] }, 'g@g.us', 'me@c.us'),
+  canAutoReplyToIncomingMessage({ isGroupMsg: true, mentionedJidList: ['other@c.us'] }, 'g@g.us', ['me@c.us']),
   false,
   'group messages should require current user mention'
 );
 
 assert.equal(
-  canAutoReplyToIncomingMessage({ isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', 'me@c.us'),
+  canAutoReplyToIncomingMessage({ isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', ['me@c.us']),
   true,
   'mentioned group messages should be eligible'
 );
+
+// WhatsApp gives objects, in groups with the ID without the phone number, sometimes with the device.
+const lid = (user) => ({ user, server: 'lid', _serialized: `${user}@lid` });
+const inGroup = (mentionedJidList, myIds) => canAutoReplyToIncomingMessage({ mentionedJidList }, 'g@g.us', myIds);
+assert.equal(inGroup([lid('9'), lid('7')], ['me@c.us', '7:12@lid']), true, 'a mention of the hidden ID counts');
+assert.equal(inGroup([{ user: 'me', server: 'c.us' }], ['me@c.us']), true, 'an object without the whole ID counts');
+assert.equal(inGroup([lid('9')], ['me@c.us', '7@lid']), false, 'a mention of another person does not count');
+assert.equal(inGroup([{}, null, ''], [undefined, '']), false, 'empty IDs are never the same person');
+assert.equal(inGroup(undefined, ['me@c.us']), false, 'a group is known by its ID too');
 
 assert.deepEqual(
   resolveAutoReplyDecision({

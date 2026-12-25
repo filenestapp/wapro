@@ -98,6 +98,7 @@ export class EventListener {
         case 'ACTIVE_CHAT_CHANGED':
           this.chatChanged = true;
           ChatStripUI.getInstance().leave(message.payload.chatId);
+          ActiveChatService.getInstance().leave(message.payload.chatId);
           ChatCompanionUI.getInstance().show(message.payload.chatId, message.payload.name);
           break;
         case 'COMPANION_DATA':
@@ -195,9 +196,10 @@ export class EventListener {
           }, 300);
           break;
         case 'NEW_MESSAGE_EVENT':
+          const arrivedAt = Date.now();
           ChatCompanionUI.getInstance().onNewMessage();
           await MessageForwardingService.getInstance().handleNewMessage(message.payload?.message || {});
-          await MessageService.getInstance().setWAPro(this.WAPro).handleNewMessage(message);
+          await MessageService.getInstance().setWAPro(this.WAPro).handleNewMessage(message, arrivedAt);
           break;
         case 'ADD_TODO_REQUEST':
           this.mainUI.sendToIframe(message);
@@ -233,6 +235,7 @@ export class EventListener {
         case 'GOTO_EMPTY_CHAT':
           this.chatChanged = true;
           ChatStripUI.getInstance().unmount();
+          ActiveChatService.getInstance().leave('');
           ChatCompanionUI.getInstance().hide();
           break;
         case 'FUNCTION_CLICKED':

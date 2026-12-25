@@ -58,7 +58,7 @@ export class ExecutionTipManager extends Singleton<ExecutionTipManager> {
       font-size: 11px;
       font-weight: 500;
       box-shadow: 0 2px 8px rgba(0,0,0,0.12);
-      z-index: 2147483647;
+      z-index: 2147483645;
       display: flex;
       align-items: center;
       gap: 5px;

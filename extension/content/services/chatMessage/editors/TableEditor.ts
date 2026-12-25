@@ -68,6 +68,8 @@ export interface ExtraTableResult {
  * metadata tables with full CRUD operations.
  */
 export class TableEditor extends Singleton<TableEditor> {
+  private readonly containers = new WeakMap<TableData, HTMLElement>();
+
   /**
    * Create appropriate input control based on cell type definition
    * @param cellValue - Current cell value
@@ -551,7 +553,13 @@ export class TableEditor extends Singleton<TableEditor> {
     });
   }
 
-  private updateAmounts(tableData: TableData, root: ParentNode = document): void {
+  /** Only the own table: several windows can be open at once. */
+  private rootOf(tableData: TableData): ParentNode {
+    return this.containers.get(tableData) ?? document.createDocumentFragment();
+  }
+
+  private updateAmounts(tableData: TableData): void {
+    const root = this.rootOf(tableData);
     const extraAmountKey = this.getAutoCalculatedExtraAmountKey(tableData);
     if (!extraAmountKey) {
       return;
@@ -607,7 +615,7 @@ export class TableEditor extends Singleton<TableEditor> {
     return Number.isFinite(value) ? value.toFixed(2) : '';
   }
 
-  private findExtraValueInput(key: string, root: ParentNode = document): HTMLInputElement | null {
+  private findExtraValueInput(key: string, root: ParentNode): HTMLInputElement | null {
     const extraTbody = root.querySelector('tbody[data-table-type="extra"]');
     if (!extraTbody) {
       return null;
@@ -650,6 +658,7 @@ export class TableEditor extends Singleton<TableEditor> {
    */
   createEditableTable(tableData: TableData): HTMLElement {
     const container = document.createElement('div');
+    this.containers.set(tableData, container);
     container.style.cssText = `
       background: #f8f9fa;
       border: 1px solid #e9ecef;
@@ -814,8 +823,7 @@ export class TableEditor extends Singleton<TableEditor> {
         const confirmed = confirm(t('deleteRowConfirm'));
         if (!confirmed) return;
 
-        const itemsTbody = document.querySelector('tbody[data-table-type="items"]');
-        if (itemsTbody && itemsTbody.children.length > 1) {
+        if (tbody.children.length > 1) {
           tbody.removeChild(tr);
           this.updateAmounts(tableData);
           // Update row indices after deletion
@@ -846,7 +854,7 @@ export class TableEditor extends Singleton<TableEditor> {
 
     table.appendChild(tbody);
     itemsSection.appendChild(table);
-    this.updateAmounts(tableData, container);
+    this.updateAmounts(tableData);
 
     // Add "Add Row" button for items
     const addRowBtn = document.createElement('button');
@@ -1053,7 +1061,7 @@ export class TableEditor extends Singleton<TableEditor> {
           const confirmed = confirm(t('deleteFieldConfirm'));
           if (!confirmed) return;
 
-          const extraTbody = document.querySelector('tbody[data-table-type="extra"]');
+          const extraTbody = tr.parentElement;
           if (extraTbody) {
             extraTbody.removeChild(tr);
             // Update row indices after deletion
@@ -1159,7 +1167,7 @@ export class TableEditor extends Singleton<TableEditor> {
     const lines: string[] = [];
 
     // Collect extra metadata from DOM if exists
-    const extraTbody = document.querySelector('tbody[data-table-type="extra"]');
+    const extraTbody = this.rootOf(tableData).querySelector('tbody[data-table-type="extra"]');
     let hasExtraData = false;
     const extraData: { key: string; value: string }[] = [];
 
@@ -1189,12 +1197,13 @@ export class TableEditor extends Singleton<TableEditor> {
     }
 
     // Get current items rows from DOM (including dynamically added rows)
-    const itemsTbody = document.querySelector('tbody[data-table-type="items"]');
+    const itemsTbody = this.rootOf(tableData).querySelector('tbody[data-table-type="items"]');
     if (itemsTbody) {
       const rows = Array.from(itemsTbody.querySelectorAll('tr'));
 
-      rows.forEach((row, rowIndex) => {
-        lines.push(`📦 *Content ${rowIndex + 1}*`);
+      let count = 0;
+      rows.forEach((row) => {
+        const cells: string[] = [];
 
         tableData.keys.forEach((_key, colIndex) => {
           const td = row.children[colIndex] as HTMLElement;
@@ -1230,14 +1239,14 @@ export class TableEditor extends Singleton<TableEditor> {
 
           if (cellValue !== undefined && cellValue !== null && String(cellValue).trim() !== '') {
             if (typeof cellValue === 'object') {
-              lines.push(`  • ${fieldName}: ${JSON.stringify(cellValue)}`);
+              cells.push(`  • ${fieldName}: ${JSON.stringify(cellValue)}`);
             } else {
-              lines.push(`  • ${fieldName}: ${cellValue}`);
+              cells.push(`  • ${fieldName}: ${cellValue}`);
             }
           }
         });
 
-        lines.push(''); // Empty line between items
+        if (cells.length) lines.push(`📦 *Content ${++count}*`, ...cells, ''); // Empty line between items
       });
     }
 
@@ -1255,7 +1264,7 @@ export class TableEditor extends Singleton<TableEditor> {
     const extra: Record<string, any> = { ...(tableData.extra || {}) };
 
     // Collect extra metadata from DOM if exists
-    const extraTbody = document.querySelector('tbody[data-table-type="extra"]');
+    const extraTbody = this.rootOf(tableData).querySelector('tbody[data-table-type="extra"]');
     if (extraTbody) {
       Array.from(extraTbody.children).forEach((row) => {
         const keyInput = row.querySelector('input[data-field-type="key"]') as HTMLInputElement;
@@ -1272,7 +1281,7 @@ export class TableEditor extends Singleton<TableEditor> {
     }
 
     // Collect items from DOM (including dynamically added rows)
-    const itemsTbody = document.querySelector('tbody[data-table-type="items"]');
+    const itemsTbody = this.rootOf(tableData).querySelector('tbody[data-table-type="items"]');
     let items: any[] = [];
 
     if (itemsTbody) {
@@ -1466,7 +1475,7 @@ export class TableEditor extends Singleton<TableEditor> {
    * @param tableData - Table structure for column definitions
    */
   addTableRowToItems(tableData: TableData): void {
-    const tbody = document.querySelector('tbody[data-table-type="items"]');
+    const tbody = this.rootOf(tableData).querySelector('tbody[data-table-type="items"]');
     if (!tbody) {
       debugLogger.error('Items table body not found');
       return;
@@ -1571,7 +1580,7 @@ export class TableEditor extends Singleton<TableEditor> {
    * @param columnName - Display name for the new column
    */
   addTableColumnToItems(tableData: TableData, columnKey: string, columnName: string): void {
-    const table = document.querySelector('table[data-table-type="items"]');
+    const table = this.rootOf(tableData).querySelector('table[data-table-type="items"]');
     if (!table) {
       debugLogger.error('Items table not found');
       return;

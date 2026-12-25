@@ -2,6 +2,9 @@ import { Singleton } from '../../utils/Singleton';
 import { debugLogger } from '../../utils/debug';
 import { ApiProxyService } from '../ApiProxyService';
 import { watchPanel } from '../panelCover';
+import { NO_ANSWER } from '../../../src/utils/noAnswer';
+import { t } from '../i18nService';
+import { ERROR_TOAST_MIN_DURATION_MS, toast } from '../../utils/toastUtils';
 import {
   getMatchingForwardRules,
   normalizeMessageForwardRules,
@@ -9,10 +12,18 @@ import {
   type MessageForwardRule,
 } from '../../../src/services/messageForwardingMatcher';
 
+/** A rule that keeps failing tells it once in this time, not with every message. */
+const FAILURE_NOTICE_PAUSE_MS = 10 * 60_000;
+
 export class MessageForwardingService extends Singleton<MessageForwardingService> {
   private waPro?: any;
   private forwardedKeys = new Set<string>();
   private readonly maxForwardedKeys = 500;
+  /** When the user was last told this about a rule. */
+  private readonly failureNotices = new Map<string, number>();
+
+  /** The notices on the page now. A new one replaces the old one there, so it repeats them. */
+  private shownFailures: Array<{ at: number; text: string }> = [];
 
   initialize(waPro: any, _currentUser?: any): void {
     this.waPro = waPro;
@@ -55,10 +66,26 @@ export class MessageForwardingService extends Singleton<MessageForwardingService
           displayCaptionText: true,
         });
       } catch (error) {
-        this.forwardedKeys.delete(dedupeKey);
+        // Without an answer WhatsApp may have forwarded it, so it is not tried a second time.
+        const isUnsure = (error as { code?: string } | null)?.code === NO_ANSWER;
+        if (!isUnsure) this.forwardedKeys.delete(dedupeKey);
         debugLogger.error('[MessageForwarding] Failed to forward message:', error);
+        this.tellFailure(rule, isUnsure ? 'forwardUnsure' : 'forwardFailed');
       }
     }
+  }
+
+  private tellFailure(rule: MessageForwardRule, text: string): void {
+    const now = Date.now();
+    const key = `${text}:${rule.id}`;
+    const told = this.failureNotices.get(key);
+    if (told !== undefined && now - told < FAILURE_NOTICE_PAUSE_MS) return;
+    this.failureNotices.set(key, now);
+    this.shownFailures = [
+      ...this.shownFailures.filter(({ at }) => now - at < ERROR_TOAST_MIN_DURATION_MS),
+      { at: now, text: t(text).replace('{0}', () => rule.name) },
+    ];
+    toast.error(this.shownFailures.map(failure => failure.text).join('\n'));
   }
 
   private async loadRulesFromIframe(): Promise<MessageForwardRule[]> {

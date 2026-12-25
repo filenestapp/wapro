@@ -2,6 +2,8 @@ import React from 'react';
 import { Users } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { memberName, memberPhone } from '../../../utils/groupMembers';
+import { avatarTone, initialOf } from '../contactsModel';
 import Modal from '../../../components/ui/Modal';
 
 /**
@@ -12,6 +14,8 @@ import Modal from '../../../components/ui/Modal';
  * @param {Object} groupContact - Group contact object
  * @param {Array} members - Array of group member objects
  * @param {boolean} loading - Whether members are being loaded
+ * @param {boolean} failed - Whether the members could not be read
+ * @param {Function} onRetry - Handler for reading them again
  * @param {Function} onClose - Handler for closing modal
  */
 const GroupMembersModal = ({
@@ -19,6 +23,8 @@ const GroupMembersModal = ({
   groupContact,
   members,
   loading,
+  failed,
+  onRetry,
   onClose
 }) => {
   const { t } = useTranslation();
@@ -42,6 +48,17 @@ const GroupMembersModal = ({
             <div className="animate-spin w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full mb-4"></div>
             <p className="text-gray-600 dark:text-gray-400">{t('loadingGroupMembers')}</p>
           </div>
+        ) : failed ? (
+          <div className="py-8 text-center" role="alert">
+            <p className="text-gray-600 dark:text-gray-400">{t('ctMembersFailed')}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-4 rounded-full bg-[#5B3BEA] px-4 py-1.5 text-sm font-medium text-white hover:bg-[#4A2BC9]"
+            >
+              {t('ctMembersRetry')}
+            </button>
+          </div>
         ) : members.length > 0 ? (
           <>
             <div className="flex items-center justify-between mb-4">
@@ -52,33 +69,19 @@ const GroupMembersModal = ({
             <div className="max-h-96 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-lg">
               <div className="divide-y divide-gray-200 dark:divide-gray-700">
                 {members.map((member, index) => (
-                  <div key={index} className="p-4 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
+                  <div key={member.id || index} className="p-4 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
                     <div className="flex items-center space-x-3">
-                      {/* Avatar */}
-                      <div className="flex-shrink-0">
-                        {member.customData?.profilePicThumb || member.contactInfo?.profilePicThumb ? (
-                          <img
-                            src={member.customData?.profilePicThumb || member.contactInfo?.profilePicThumb}
-                            alt={member.name || member.pushname}
-                            className="w-10 h-10 rounded-full object-cover border-2 border-gray-200 dark:border-gray-600"
-                            onError={(e) => {
-                              e.target.style.display = 'none';
-                              e.target.nextElementSibling.style.display = 'flex';
-                            }}
-                          />
-                        ) : null}
-                        <div className={`w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 ${member.customData?.profilePicThumb || member.contactInfo?.profilePicThumb ? 'hidden' : 'flex'} items-center justify-center text-white font-semibold text-sm`}>
-                          {(member.name || member.pushname || member.id || '').charAt(0).toUpperCase()}
-                        </div>
-                      </div>
+                      <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-full text-sm font-semibold ${avatarTone(memberName(member) || member.id)}`} aria-hidden="true">
+                        {initialOf(memberName(member))}
+                      </span>
 
                       {/* Member Info */}
                       <div className="flex-1 min-w-0">
                         <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                          {member.name || member.pushname || member.id || t('unknown')}
+                          {memberName(member) || t('unknown')}
                         </h4>
                         <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
-                          {member.phone || member.number || member.id || ''}
+                          {memberPhone(member) || t('ctNumberHidden')}
                         </p>
 
                         {/* Member Badges */}

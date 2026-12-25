@@ -66,3 +66,11 @@ assert.equal(shouldBlockBulkSend({
 assert.equal(shouldBlockBulkSend({ ...summary, hardBlockedCount: 0 }, { sendTestMessage: false }), null);
 assert.equal(shouldBlockBulkSend({ ...summary, hardBlockedCount: 0, highRiskCount: 21 }, { sendTestMessage: true }).reason, 'too-many-high-risk');
 assert.equal(shouldBlockBulkSend({ ...summary, hardBlockedCount: 0, highRiskCount: 2 }, { sendTestMessage: true }), null);
+
+// WhatsApp says of groups that they are not in the address book.
+const group = (more = {}) => ({ id: '1@g.us', contactInfo: { isGroup: true, isMyContact: false, hasChat: true, ...more } });
+assert.equal(getRecipientSafetyFlags(group()).isHighRisk, false);
+assert.equal(shouldBlockBulkSend(getRecipientSafetySummary(Array.from({ length: 21 }, () => group()))), null);
+assert.equal(getRecipientSafetyFlags(group({ hasChat: false })).isHighRisk, true);
+assert.equal(getRecipientSafetyFlags(group({ spam: true })).isHardBlocked, true);
+assert.equal(getRecipientSafetyFlags({ id: '1@c.us', contactInfo: { isMyContact: false, hasChat: true } }).isHighRisk, true);

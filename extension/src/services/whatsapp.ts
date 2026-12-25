@@ -1657,16 +1657,6 @@ class WhatsAppService {
     }
   }
 
-  async getGroupParticipants(groupId: string): Promise<WAContact[]> {
-    try {
-      if (!groupId) return [];
-      return await this.request('GET_GROUP_PARTICIPANTS', { groupId });
-    } catch (error) {
-      debugLogger.error('Error getting group participants:', error);
-      return [];
-    }
-  }
-
   // Get contact profile picture
   async getProfilePicture(contactId: string): Promise<string | null> {
     try {

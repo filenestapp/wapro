@@ -1,97 +1,36 @@
 import { describe, it, expect } from 'vitest'
 
-const canAutoReplyToIncomingMessage = (incomingMessage: any, chatId: string, currentUserId: string): boolean => {
-  if (!chatId) return false
-  if (incomingMessage?.isGroupMsg) {
-    const mentionedJidList = incomingMessage?.mentionedJidList || []
-    return !!currentUserId && mentionedJidList.includes(currentUserId)
-  }
-  return true
-}
-
-const normalizeChatId = (chatId: string | null | undefined): string => {
-  if (!chatId || typeof chatId !== 'string') return ''
-  try {
-    return decodeURIComponent(chatId).trim()
-  } catch {
-    return chatId.trim()
-  }
-}
-
-const isSameChatId = (left: string, right: string): boolean => {
-  const l = normalizeChatId(left)
-  const r = normalizeChatId(right)
-  return !!l && !!r && l === r
-}
-
-const resolveAutoReplyDecision = (input: {
-  aiAssistantEnabled?: boolean
-  globalAutoReplyEnabled?: boolean
-  canProcessChat?: boolean
-  fallbackSource?: string | null
-  fallbackMessage?: string
-} = {}) => {
-  const {
-    aiAssistantEnabled = false,
-    globalAutoReplyEnabled = false,
-    canProcessChat = false,
-    fallbackSource = null,
-    fallbackMessage = '',
-  } = input
-
-  if (!canProcessChat) {
-    return { shouldUseAIAssistant: false, reason: 'chat-not-eligible', fallback: null }
-  }
-  if (aiAssistantEnabled) {
-    return {
-      shouldUseAIAssistant: true,
-      reason: 'contact-ai-assistant',
-      fallback: globalAutoReplyEnabled && fallbackMessage
-        ? { source: fallbackSource || 'autoReply', message: fallbackMessage }
-        : null,
-    }
-  }
-  if (globalAutoReplyEnabled) {
-    return {
-      shouldUseAIAssistant: true,
-      reason: 'global-auto-reply',
-      fallback: fallbackMessage
-        ? { source: fallbackSource || 'autoReply', message: fallbackMessage }
-        : null,
-    }
-  }
-  return { shouldUseAIAssistant: false, reason: 'disabled', fallback: null }
-}
+import { canAutoReplyToIncomingMessage, isSameChatId, normalizeChatId, resolveAutoReplyDecision } from '../../content/services/message/autoReplyDecision.mjs'
 
 describe('canAutoReplyToIncomingMessage', () => {
   it('allows personal messages', () => {
-    expect(canAutoReplyToIncomingMessage({ isGroupMsg: false }, 'chat@c.us', 'me@c.us')).toBe(true)
+    expect(canAutoReplyToIncomingMessage({ isGroupMsg: false }, 'chat@c.us', ['me@c.us'])).toBe(true)
   })
 
   it('rejects without chatId', () => {
-    expect(canAutoReplyToIncomingMessage({}, '', 'me@c.us')).toBe(false)
+    expect(canAutoReplyToIncomingMessage({}, '', ['me@c.us'])).toBe(false)
   })
 
   it('rejects group messages without mention', () => {
     expect(canAutoReplyToIncomingMessage(
-      { isGroupMsg: true, mentionedJidList: ['other@c.us'] }, 'g@g.us', 'me@c.us'
+      { isGroupMsg: true, mentionedJidList: ['other@c.us'] }, 'g@g.us', ['me@c.us']
     )).toBe(false)
   })
 
   it('allows group messages with current user mention', () => {
     expect(canAutoReplyToIncomingMessage(
-      { isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', 'me@c.us'
+      { isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', ['me@c.us']
     )).toBe(true)
   })
 
   it('rejects group messages without currentUserId', () => {
     expect(canAutoReplyToIncomingMessage(
-      { isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', ''
+      { isGroupMsg: true, mentionedJidList: ['me@c.us'] }, 'g@g.us', ['']
     )).toBe(false)
   })
 
   it('handles undefined message', () => {
-    expect(canAutoReplyToIncomingMessage(undefined, 'chat@c.us', 'me@c.us')).toBe(true)
+    expect(canAutoReplyToIncomingMessage(undefined, 'chat@c.us', ['me@c.us'])).toBe(true)
   })
 })
 

@@ -63,4 +63,16 @@ describe('toastUtils', () => {
     vi.advanceTimersByTime(5_000 + 300)
     expect(getToast()).toBeNull()
   })
+
+  it('stays while the pointer is on it, and leaves some time after that', () => {
+    toast.error('A long list')
+    getToast()!.dispatchEvent(new Event('mouseenter'))
+    vi.advanceTimersByTime(60_000)
+    expect(getToast()).not.toBeNull()
+    getToast()!.dispatchEvent(new Event('mouseleave'))
+    vi.advanceTimersByTime(ERROR_TOAST_MIN_DURATION_MS - 1)
+    expect(getToast()).not.toBeNull()
+    vi.advanceTimersByTime(1 + 300)
+    expect(getToast()).toBeNull()
+  })
 })

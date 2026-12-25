@@ -22,6 +22,10 @@ const EMPTY_BLOCKLIST_SURE_MS = 60_000;
 const CHATS_SURE_MS = 60_000;
 const NO_CHATS_SURE_MS = 300_000;
 
+/** WhatsApp Web refuses the quoted message with these, before it sends anything. */
+const UNUSABLE_QUOTE = new Set(['msg_not_found', 'invalid_quoted_msg', 'quoted_msg_can_not_reply']);
+const QUOTE_LOOKUP_MS = 10_000;
+
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
 
 export class WAProService extends Singleton<WAProService> {
@@ -325,6 +329,18 @@ export class WAProService extends Singleton<WAProService> {
     return this;
   }
 
+  /** The user's own IDs: with the phone number, and the one without it that groups use for mentions. */
+  public async getMyIds(): Promise<string[]> {
+    const conn = window.WPP?.conn as any;
+    return ['getMyUserId', 'getMyUserLid'].flatMap(method => {
+      try {
+        return serializedId(conn?.[method]?.()) || [];
+      } catch {
+        return []; // the account has none
+      }
+    });
+  }
+
   // Get current user information
   public async getCurrentUser(): Promise<WAContact | null> {
     try {
@@ -483,10 +499,7 @@ export class WAProService extends Singleton<WAProService> {
       const participants = await window?.WPP?.group?.getParticipants(groupId);
       debugLogger.log('getGroupParticipants', groupId, participants);
 
-      if (!participants || !Array.isArray(participants)) {
-        debugLogger.log('No participants found for group:', groupId);
-        return [];
-      }
+      if (!Array.isArray(participants)) throw new Error('The group members are not available');
 
       // Use Promise.all to wait for all async operations
       const contactPromises = participants
@@ -495,7 +508,8 @@ export class WAProService extends Singleton<WAProService> {
           try {
             const rawContact = participant.contact || participant;
             debugLogger.log('participant', rawContact);
-            const contact = await this.convertContact(rawContact, participant);
+            // No pictures: that would be one request to WhatsApp per member.
+            const contact = await this.convertContact(rawContact, undefined, false);
             contact.isAdmin = !!participant.isAdmin;
             contact.isSuperAdmin = !!participant.isSuperAdmin;
             debugLogger.log('contact', contact);
@@ -511,7 +525,7 @@ export class WAProService extends Singleton<WAProService> {
       return result.filter(contact => contact !== null);
     } catch (error) {
       debugLogger.error('Error getting group participants:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -545,14 +559,32 @@ export class WAProService extends Singleton<WAProService> {
         };
       }
 
+      if (typeof options?.quotedMsg === 'string') {
+        // Looked up first: nothing has been sent yet, so whatever goes wrong here, the text can still go alone.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const lookup = await Promise.race<{ found?: unknown; error: any }>([
+          Promise.resolve()
+            .then(() => window.WPP?.chat.getMessageById(options.quotedMsg))
+            .then(found => ({ found, error: 'msg_not_found' }), error => ({ error })),
+          new Promise(resolve => { timer = setTimeout(() => resolve({ error: 'quote lookup timeout' }), QUOTE_LOOKUP_MS); }),
+        ]);
+        clearTimeout(timer);
+        if (!lookup.found) {
+          debugLogger.warn('[WAProService] Quoted message not found, sending without quote:', lookup.error);
+          const sent = await this.sendMessage(contactId, message, { ...options, quotedMsg: undefined, quotedMsgPayload: undefined });
+          return { ...sent, quotedMsgFallback: true, quotedMsgError: lookup.error instanceof Error ? lookup.error.message : String(lookup.error || '') };
+        }
+      }
+
       const quotedAttempted = !!(options && (options.quotedMsg || options.quotedMsgPayload));
       let result: any;
       try {
         result = await window.WPP?.chat.sendTextMessage(contactId, message, options);
-      } catch (sendError) {
-        if (quotedAttempted) {
+      } catch (sendError: any) {
+        if (quotedAttempted && UNUSABLE_QUOTE.has(sendError?.code)) {
           // Quoted message could not be resolved (e.g. message no longer in WhatsApp Web local cache).
-          // Degrade to a plain message so the business flow is not blocked.
+          // Degrade to a plain message so the business flow is not blocked. After any other error the message
+          // may have left already, so it is not sent a second time.
           debugLogger.error('[WAProService] Quoted message send failed, retrying without quote:', sendError);
           const fallbackOptions = { ...(options || {}), quotedMsg: undefined, quotedMsgPayload: undefined };
           result = await window.WPP?.chat.sendTextMessage(contactId, message, fallbackOptions);
@@ -1160,6 +1192,15 @@ export class WAProService extends Singleton<WAProService> {
   }
 
   /**
+   * Whether the person with this ID, or with one that WhatsApp links with it, is blocked.
+   * Undefined while the list is not loaded, or if WhatsApp does not say clearly which IDs belong together.
+   */
+  public async isContactBlocked(id: string): Promise<boolean | undefined> {
+    const contact = await Promise.resolve(window.WPP?.contact.get(id)).catch(() => undefined);
+    return this.isBlockedPerson(contact ?? { id });
+  }
+
+  /**
    * The IDs of all blocked contacts. Waits a little for the block list, and returns null if WhatsApp does not say.
    * An empty list is not sure while it may still be loading. Of the `unsure` ones it does not say it now.
    */
@@ -1685,7 +1726,9 @@ export class WAProService extends Singleton<WAProService> {
         // Group context (with safe access)
         isGroupMsg: message.isGroupMsg,
         participant: message.id?.participant?._serialized || '',
-        mentionedJidList: message.mentionedJidList || [],
+        // Plain copies: the objects of WhatsApp may hold what cannot be sent to the content script.
+        mentionedJidList: (message.mentionedJidList || []).map((id: any) =>
+          (typeof id === 'string' ? id : { user: id?.user, server: id?.server, _serialized: id?._serialized })),
 
         // Business context (with safe access)
         bizPrivacyStatus: message.bizPrivacyStatus,
@@ -1950,6 +1993,21 @@ export class WAProService extends Singleton<WAProService> {
   public async getOpenChatName(chatId: string): Promise<string> {
     const chat = await window.WPP?.chat?.getActiveChat?.();
     return chat?.id?._serialized === chatId ? chat.formattedTitle || '' : '';
+  }
+
+  /** Who gets a message in this chat: its title, and the phone number if WhatsApp knows it. */
+  public async getRecipient(chatId: string): Promise<{ name: string; phone: string }> {
+    const chat = await window.WPP?.chat?.get?.(chatId);
+    const contact = await Promise.resolve(window.WPP?.contact?.get(chatId)).catch(() => undefined);
+    const numberId = [chatId, linkedIds([contact ?? { id: chatId }]).get(chatId)].find(id => id?.endsWith('@c.us'));
+    return { name: chat?.formattedTitle || '', phone: numberId ? `+${numberId.split('@')[0]}` : '' };
+  }
+
+  /** Whether WhatsApp links these two IDs with one person. */
+  public async isSamePerson(id: string, otherId: string): Promise<boolean> {
+    const contacts = await Promise.all([id, otherId].map(async one =>
+      await Promise.resolve(window.WPP?.contact?.get(one)).catch(() => undefined) ?? { id: one }));
+    return linkedIds(contacts).get(id) === otherId;
   }
 
   public initializeEventListeners(): void {

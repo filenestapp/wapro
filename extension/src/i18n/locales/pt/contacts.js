@@ -124,7 +124,6 @@ export default {
   // Group Members
     groupMembers: 'Membros do Grupo',
     loadingGroupMembers: 'Carregando membros do grupo...',
-    failedToGetGroupMembers: 'Falha ao obter membros do grupo',
     totalMembers: 'Total de membros: {count}',
     myContact: 'Meu Contato',
     admin: 'Administrador',

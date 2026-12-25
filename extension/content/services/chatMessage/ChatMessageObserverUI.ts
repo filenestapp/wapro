@@ -141,6 +141,28 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     this.currentChatId = undefined;
   }
 
+  /** Another chat is open. Its messages get their buttons when its data is there. */
+  public leaveChat(): void {
+    this.init();
+    document.querySelector('.wa-plus-actions-dropdown')?.remove();
+  }
+
+  /**
+   * Whether the message is one of this chat. The buttons can be a moment older or newer than the chat we know.
+   * `openAtClick` is the chat that was open in WhatsApp at the click.
+   */
+  private async isMessageOfChat(messageId: string, chatId: string, openAtClick: Promise<string | null | undefined>): Promise<boolean> {
+    const remote = /^(?:true|false)_([^_]+)_/.exec(messageId)?.[1];
+    if (remote) {
+      if (isSameChatId(remote, chatId)) return true;
+      // Only a person can have two IDs, one with the phone number and one without it.
+      const kinds = [remote, chatId].map(id => id.split('@')[1]).sort().join();
+      if (kinds !== 'c.us,lid') return false;
+      if (await this.waPro?.isSamePerson(remote, chatId).catch(() => false)) return true;
+    }
+    return isSameChatId(await openAtClick, chatId);
+  }
+
   public setCustomData(customData?: CustomData): void {
     this.customData = customData;
   }
@@ -378,13 +400,13 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     });
   }
 
-  private async resolveMessageIdForAction(messageId: string): Promise<string> {
-    if (!messageId || !this.currentChatId || !this.waPro) {
+  private async resolveMessageIdForAction(messageId: string, chatId: string | undefined): Promise<string> {
+    if (!messageId || !chatId || !this.waPro) {
       return messageId;
     }
     return this.idMappingService.resolve(
       messageId,
-      this.currentChatId,
+      chatId,
       (chatId, opts) => this.waPro!.getChatMessage(chatId, opts, false),
     );
   }
@@ -614,7 +636,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       button.title = t('aiAssistantThinking');
       if (!current()) return toast.warning(t('aiDraftCancelled'));
 
-      const id = await this.resolveMessageIdForAction(messageId);
+      const id = await this.resolveMessageIdForAction(messageId, chatId);
       // A cached short ID can resolve to a serialized key from another chat.
       const remote = /^(?:true|false)_([^_]+)_/.exec(id)?.[1];
       if (!current() || (remote && !isSameChatId(remote, chatId))) {
@@ -696,12 +718,16 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
   // Show actions dropdown
   private async showActionsDropdown(button: HTMLElement, messageId: string, messageElement: HTMLElement): Promise<void> {
+    const chatId = this.currentChatId;
+    // The buttons go away with their chat. A list that comes later must not open over the next one.
+    const isGone = () => this.currentChatId !== chatId || !button.isConnected;
     try {
       // Get all actions from iframe
       const response = await ApiProxyService.getInstance().sendToIframe({
         type: 'LIST_ACTIONS_REQUEST',
         response: 'LIST_ACTIONS_RESPONSE'
       });
+      if (isGone()) return;
 
       if (!response.payload?.success || !response.payload?.data) {
         toast.error(t('failedToLoadActions'));
@@ -769,10 +795,11 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // Create action items (max 8)
       for (const action of actionsToShow) {
-        const actionItem = await this.createActionItem(action, messageId, messageElement, dropdown, button);
+        const actionItem = await this.createActionItem(action, messageId, messageElement, dropdown, button, chatId);
         actionsContainer.appendChild(actionItem);
       }
 
+      if (isGone()) return;
       dropdown.appendChild(actionsContainer);
 
       // Insert to DOM first to measure
@@ -832,11 +859,11 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
     } catch (error) {
       debugLogger.error('Error showing actions dropdown:', error);
-      toast.error(t('failedToLoadActions'));
+      if (!isGone()) toast.error(t('failedToLoadActions'));
     }
   }
   // Create action item for dropdown
-  private async createActionItem(action: any, messageId: string, messageElement: HTMLElement, dropdown: HTMLElement, plusButton: HTMLElement): Promise<HTMLElement> {
+  private async createActionItem(action: any, messageId: string, messageElement: HTMLElement, dropdown: HTMLElement, plusButton: HTMLElement, chatId: string | undefined): Promise<HTMLElement> {
     const item = document.createElement('div');
     item.className = 'wa-plus-action-item';
 
@@ -932,7 +959,10 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       // Create a temporary button for feedback
       const tempButton = document.createElement('button');
       try {
-        await this.handleFunctionClick(action, tempButton, messageId, messageText, messageElement);
+        if (!await this.handleFunctionClick(action, tempButton, messageId, messageText, messageElement, chatId)) {
+          this.executionTipManager.removeTip(tipElement);
+          return;
+        }
         // Execution completed, change tip to success state
         await this.executionTipManager.updateToSuccess(tipElement);
 
@@ -954,15 +984,30 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     return item;
   }
 
-  // Handle function button click
-  private async handleFunctionClick(func: any, button: HTMLElement, messageId: string, messageText: string, _messageElement: HTMLElement): Promise<void> {
+  /**
+   * Handle function button click. `chatId` is the chat of the message: another one may be open before the result arrives,
+   * and what was written for this customer must never go to that one. Returns false if the function may not run;
+   * `onAllowed` is called just before it runs.
+   */
+  private async handleFunctionClick(
+    func: any, button: HTMLElement, messageId: string, messageText: string, _messageElement: HTMLElement,
+    chatId: string | undefined = this.currentChatId, onAllowed?: () => void
+  ): Promise<boolean> {
     try {
+      const isCopy = func?.name === 'copy';
+      const openAtClick = isCopy ? Promise.resolve(null) : Promise.resolve(this.waPro?.getActiveChatId()).catch(() => null);
       debugLogger.log('Function clicked:', func);
       const functionName = String(func?.name || '').toLowerCase();
       const needsResolvedMessageId = !['copy', 'todo', 'translate'].includes(functionName);
       const actionMessageId = needsResolvedMessageId
-        ? await this.resolveMessageIdForAction(messageId)
+        ? await this.resolveMessageIdForAction(messageId, chatId)
         : messageId;
+      // Checked after a short ID was resolved: only the full one names the chat.
+      if (!isCopy && !(chatId && await this.isMessageOfChat(actionMessageId, chatId, openAtClick))) {
+        toast.warning(t('chatJustChanged'));
+        return false;
+      }
+      onAllowed?.();
 
       postMessageToWindow({
         type: 'FUNCTION_CLICKED',
@@ -995,23 +1040,24 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
           }, 1000);
           break;
         case 'translate':
-          await this.handleTranslateMessage(func, button, actionMessageId, messageText, _messageElement);
+          await this.handleTranslateMessage(func, button, actionMessageId, messageText, _messageElement, chatId);
           break;
         case 'email':
           await this.handleEmailMessage(func, button, actionMessageId, messageText, _messageElement);
           break;
         case 'todo':
-          await this.handleTodo(func, button, actionMessageId, messageText);
+          await this.handleTodo(func, button, actionMessageId, messageText, chatId);
           break;
         default:
           // Handle other functions 
-          await this.handleDefaultFunction(func, button, actionMessageId, messageText, _messageElement);
+          await this.handleDefaultFunction(func, button, actionMessageId, messageText, _messageElement, chatId);
           break;
       }
 
     } catch (error) {
       debugLogger.error('Error handling function click:', error);
     }
+    return true;
   }
 
   // Handle translate message
@@ -1020,7 +1066,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     button: HTMLElement,
     messageId: string,
     messageText: string,
-    messageElement: HTMLElement
+    messageElement: HTMLElement,
+    chatId: string | undefined
   ): Promise<void> {
     try {
       debugLogger.log('Starting translation for message:', messageText.substring(0, 50) + '...');
@@ -1059,7 +1106,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         messageId,
         messageText,
         targetLanguage,
-        this.currentChatId || ''
+        chatId || ''
       );
 
       // Reset button state
@@ -1152,7 +1199,8 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     button: HTMLElement,
     messageId: string,
     messageText: string,
-    messageElement: HTMLElement
+    messageElement: HTMLElement,
+    chatId: string | undefined
   ): Promise<void> {
     // Show loading state
     const originalContent = button.innerHTML;
@@ -1165,15 +1213,15 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         const currentUser = MainUI.getInstance().currentUser;
         incomingMessage = {
           id: messageId,
-          fromMe: currentUser?.id === this.currentChatId ,
-          from: this.currentChatId,
+          fromMe: currentUser?.id === chatId,
+          from: chatId,
           to: currentUser?.id || '',
-          chatId: this.currentChatId || '',
+          chatId: chatId || '',
           body: messageText,
           type: 'chat',
         } as ChatMessage;
       }
-      incomingMessage = await this.hydrateQuotedMessage(incomingMessage, messageElement);
+      incomingMessage = await this.hydrateQuotedMessage(incomingMessage, messageElement, chatId);
 
 
       // Generate cache key for this function call
@@ -1214,12 +1262,13 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
             };
           }
 
-          // Create clear cache and re-execute function
+          // Create clear cache and re-execute function. False if it may not run: then the saved result stays.
           const clearCacheAndReexecute = async () => {
             try {
-              // Clear the cache
-              this.cacheService.deleteCachedFunctionResult(cacheKey);
-              debugLogger.log('[ChatMessage] Cache cleared for:', cacheKey);
+              const run = () => this.handleFunctionClick(func, button, messageId, messageText, messageElement, chatId, () => {
+                this.cacheService.deleteCachedFunctionResult(cacheKey);
+                debugLogger.log('[ChatMessage] Cache cleared for:', cacheKey);
+              });
 
               // Remove any existing execution tips before re-executing
               this.executionTipManager.removeAllTips();
@@ -1240,7 +1289,10 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
                 try {
                   // Re-execute the function
-                  await this.handleFunctionClick(func, button, messageId, messageText, messageElement);
+                  if (!await run()) {
+                    this.executionTipManager.removeTip(tipElement);
+                    return false;
+                  }
 
                   // Execution completed, change tip to success state
                   await this.executionTipManager.updateToSuccess(tipElement);
@@ -1261,8 +1313,9 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
               } else {
                 // Fallback: just execute without tip if plus button not found
                 debugLogger.warn('[ChatMessage] Plus button not found, executing without tip');
-                await this.handleFunctionClick(func, button, messageId, messageText, messageElement);
+                return await run();
               }
+              return true;
             } catch (error) {
               debugLogger.error('[ChatMessage] Error in clearCacheAndReexecute:', error);
               throw error;
@@ -1273,7 +1326,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
             dataToShow,
             incomingMessage,
             messageId,
-            this.currentChatId!,
+            chatId!,
             func,
             {
               isCached: true,
@@ -1301,7 +1354,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       let contextMessages: ChatMessage[] | undefined = undefined;
       if (contextCount > 0) {
         contextMessages = await this.translateService.getFormattedChatContext(
-          this.currentChatId || '',
+          chatId || '',
           messageId,
           contextCount
         );
@@ -1311,7 +1364,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       // Execute workflow via iframe workflow service
       const workflowContext: WorkflowContext = {
         incomingMessage,
-        chatId: this.currentChatId || '',
+        chatId: chatId || '',
         contextMessages,
       };
 
@@ -1355,7 +1408,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
             dataToShow,
             incomingMessage,
             messageId,
-            this.currentChatId!,
+            chatId!,
             func,
             {
               showWorkflowSelector: true,
@@ -1383,7 +1436,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     }
   }
 
-  private async hydrateQuotedMessage(message: ChatMessage, messageElement?: HTMLElement): Promise<ChatMessage> {
+  private async hydrateQuotedMessage(message: ChatMessage, messageElement?: HTMLElement, chatId?: string): Promise<ChatMessage> {
     if (!message?.quotedMsgId || message.quotedMsg) {
       return message;
     }
@@ -1397,7 +1450,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
           quotedMsg: {
             id: message.quotedMsgId,
             serialized: message.quotedMsgId,
-            chatId: message.chatId || this.currentChatId || '',
+            chatId: message.chatId || chatId || '',
             type: 'chat',
             body: quotedBody,
             timestamp: message.timestamp || Math.floor(Date.now() / 1000),
@@ -1494,22 +1547,21 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     _func: any,
     button: HTMLElement,
     messageId: string,
-    messageText: string
+    messageText: string,
+    chatId: string | undefined
   ): Promise<void> {
     // Show loading state
     const originalContent = button.innerHTML;
     const originalTitle = button.title;
 
     try {
-      // Get contact id of current chat
-      const contactId = this.currentChatId;
       const title = messageText?.trim() ? messageText.trim().slice(0, 500) : t('newTodoTitle');
 
       const payload = {
         title,
         messageId,
         messageText,
-        contactIds: contactId ? [contactId] : []
+        contactIds: chatId ? [chatId] : []
       };
 
       debugLogger.log('[ChatMessageObserverUI] Sending OPEN_TODO_LIST_WITH_CREATE:', payload);

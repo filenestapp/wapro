@@ -538,9 +538,9 @@ export class FieldEditor extends Singleton<FieldEditor> {
    * @returns Formatted text string ready for WhatsApp message
    */
   formatFieldsAsText(fields: EditableField[]): string {
-    const lines = fields.map(field => {
+    const lines = fields.flatMap(field => {
       const currentValue = field.selectElement?.value || field.inputElement.value;
-      return `${field.name}: ${currentValue}`;
+      return currentValue.trim() ? [`${field.name}: ${currentValue}`] : [];
     });
 
     const result = lines.join('\n');

@@ -11,12 +11,15 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const ME = '6580000000@c.us';
 const ANA = '6581110001@c.us';
 const BEN = '6581110002@c.us';
+const MY_LID = '7001@lid';
+const CARL = '7002@lid';
+const GROUP = '120363000000000001@g.us';
 
 // ---------- The server ----------
 const all = names => Object.fromEntries(names.map(name => [name, true]));
 const permissions = {
   pages: all(['dashboard', 'contacts', 'todolist', 'settings', 'knowledge-base', 'workflow', 'plugins']),
-  operations: all(['contacts:create', 'contacts:update', 'todolist:create', 'todolist:update', 'todolist:delete', 'smartReply', 'settings:update']),
+  operations: all(['contacts:create', 'contacts:update', 'todolist:create', 'todolist:update', 'todolist:delete', 'smartReply', 'messageFunctions', 'settings:update']),
 };
 const subscription = {
   tenantId: 1, planCode: 'pro', effectivePlanCode: 'pro', planName: 'Pro', status: 'active', billingInterval: 'month', seatLimit: 1, seatsUsed: 1,
@@ -65,46 +68,55 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Not Wh
   html,body,#app{height:100%;margin:0} .page{display:flex;height:100%} .list{flex:0 0 30%} .chat{flex:1;min-width:0;height:100%}
   #main{height:100%;display:flex;flex-direction:column} #main header{height:64px} .copyable-area{flex:1} footer{min-height:62px}
 </style><div id="app"><div class="page"><div class="list"><div id="side"></div></div><div class="chat"><main id="main"><header></header>
-<div class="copyable-area"><div tabindex="0"></div></div><footer><div class="lexical-rich-text-input"><div contenteditable="true" role="textbox" data-tab="10" aria-label="Type a message"></div></div></footer></main></div></div></div>`;
+<div class="copyable-area"><div tabindex="0"><div data-id="false_${ANA}_1"><div data-testid="msg-container">Hello</div></div></div></div><footer><div class="lexical-rich-text-input"><div contenteditable="true" role="textbox" data-tab="10" aria-label="Type a message"></div></div></footer></main></div></div></div>`;
 
-function pretend([me, ana, ben]) {
+function pretend([me, ana, ben, myLid, carl, group]) {
   const wid = id => ({ _serialized: id, user: id.split('@')[0], server: id.split('@')[1], toString: () => id });
   const person = (id, name) => ({ id: wid(id), name, pushname: name, formattedName: name, isUser: () => true, isGroup: () => false, isMyContact: true, isWAContact: true, type: 'in' });
   const people = { [me]: person(me, 'Me'), [ana]: person(ana, 'Ana'), [ben]: person(ben, 'Ben') };
   const chats = Object.fromEntries([ana, ben].map(id => [id, { id: wid(id), formattedTitle: people[id].name, name: people[id].name, contact: people[id], isUser: true, msgs: [] }]));
+  // In a group everybody has an ID without the phone number, and a mention is an object.
+  people[carl] = person(carl, 'Carl');
+  people[group] = { ...person(group, 'Shop group'), isUser: () => false, isGroup: () => true, isMyContact: false };
+  chats[group] = { id: wid(group), formattedTitle: 'Shop group', name: 'Shop group', contact: people[group], isGroup: true, msgs: [] };
   const handlers = {};
   let active;
   let count = 0;
   const fire = async (name, value) => { for (const run of handlers[name] || []) await run(value); };
-  const add = (chat, body, fromMe) => {
+  const add = (chat, body, fromMe, more) => {
     const id = `${fromMe}_${chat}_${++count}`;
     const from = wid(fromMe ? me : chat);
     const message = {
       id: { _serialized: id, id: String(count), fromMe, remote: wid(chat) }, body, type: 'chat', t: Math.floor(Date.now() / 1000), from, to: wid(fromMe ? chat : me),
-      ack: 1, isNewMsg: true, chat: chats[chat], senderObj: people[fromMe ? me : chat], toJSON: () => ({}),
+      ack: 1, isNewMsg: true, chat: chats[chat], senderObj: people[fromMe ? me : chat], toJSON: () => ({}), ...more,
     };
     chats[chat].msgs.push(message);
     return message;
   };
   const host = window.host = {
     sent: [],
-    sendAnswer: true,
+    quoted: [],
+    sendAnswer: 'OK',
     async open(id) { active = chats[id]; await fire('chat.active_chat', active); },
     async write(id, body, fromMe = false) { await fire('chat.new_message', add(id, body, fromMe)); },
+    async writeInGroup(body, mentions) {
+      await fire('chat.new_message', add(group, body, false, { isGroupMsg: true, author: wid(carl), senderObj: people[carl], mentionedJidList: mentions.map(wid) }));
+    },
     box: () => document.querySelector('footer [contenteditable]'),
   };
   add(ana, 'Hello', false);
   add(ana, 'Is it in stock?', false);
   add(ben, 'How much?', false);
   const nothing = async () => undefined;
+  const nothingNow = () => undefined;
   const WPP = {
     isFullReady: true, isReady: true, isInjected: true,
-    conn: { getMyUserId: () => wid(me), isMainReady: () => true, isAuthenticated: () => true },
+    conn: { getMyUserId: () => wid(me), getMyUserLid: () => wid(myLid), isMainReady: () => true, isAuthenticated: () => true },
     contact: { get: async id => people[id], list: async () => Object.values(people), getProfilePictureUrl: nothing, getStatus: nothing, queryExists: nothing },
-    blocklist: { all: () => [] },
+    blocklist: { all: () => [wid('6589990000@c.us')] },
     labels: { getAllLabels: async () => [] },
     profile: {},
-    whatsapp: { functions: {} },
+    whatsapp: { functions: {}, lidPnCache: { getPhoneNumber: nothingNow, getCurrentLid: nothingNow } },
     ev: { on(name, run) { (handlers[name] ||= []).push(run); }, off() {} },
     chat: {
       getActiveChat: () => active,
@@ -117,8 +129,10 @@ function pretend([me, ana, ben]) {
         return msgs.slice(count < 0 ? 0 : Math.max(0, end - count), end);
       },
       async setInputText(text) { host.box().textContent = text; },
-      async sendTextMessage(id, text) {
+      async sendTextMessage(id, text, options) {
+        if (host.sendAnswer !== 'OK') return { id: '', ack: 0, sendMsgResult: { messageSendResult: host.sendAnswer } };
         host.sent.push([id, text]);
+        host.quoted.push(options?.quotedMsg);
         const message = add(id, text, true);
         await fire('chat.new_message', message);
         return { id: message.id._serialized, ack: 1, sendMsgResult: { messageSendResult: 'OK' } };
@@ -142,7 +156,7 @@ try {
   await context.route('https://web.whatsapp.com/**', route => route.fulfill({ contentType: 'text/html', body: html }));
   const page = context.pages()[0] || await context.newPage();
   if (process.env.DEBUG) page.on('console', message => console.log(message.type(), message.text().slice(0, 300)));
-  await page.addInitScript(pretend, [ME, ANA, BEN]);
+  await page.addInitScript(pretend, [ME, ANA, BEN, MY_LID, CARL, GROUP]);
   await page.goto('https://web.whatsapp.com/');
 
   const root = page.locator('.wa-pro-companion');
@@ -351,6 +365,57 @@ try {
   assert.match(JSON.stringify(runs[2][1]), new RegExp(BEN.split('@')[0]));
   assert.equal((await sent()).length, 2);
   console.log('Step 4: details, a plugin card and its sync passed.');
+
+  // ---------- A group: only a mention gets an automatic reply ----------
+  await page.evaluate(([body, mentions]) => window.host.writeInGroup(body, mentions), ['Good morning all', []]);
+  await page.evaluate(([body, mentions]) => window.host.writeInGroup(body, mentions), ['Carl knows it', [CARL]]);
+  await page.waitForTimeout(3000);
+  assert.equal(analyses.length, 7);
+  await page.evaluate(([body, mentions]) => window.host.writeInGroup(body, mentions), ['Are you open today?', [MY_LID]]);
+  await until('the reply in the group', async () => (await sent()).length === 3);
+  assert.deepEqual((await sent())[2], [GROUP, 'Answer 8 to Are you open today?']);
+  await page.waitForTimeout(1000);
+  assert.equal(analyses.length, 8);
+  console.log('Group: a mention was answered once, other messages were not.');
+
+  // ---------- "Send" in a result window, after another chat was opened ----------
+  await page.evaluate(id => window.host.open(id), ANA);
+  await root.getByText('Ana', { exact: true }).waitFor();
+  const node = (id, type, data = {}) => ({ id, type, position: { x: 0, y: 0 }, data });
+  await put('actions', [{
+    id: 'wait', name: 'Wait a moment', label: 'frontend', isActive: 1, createdAt: Date.now(), updatedAt: Date.now(),
+    action: JSON.stringify({ workflowGraph: {
+      version: 1, nodes: [node('start', 'start'), node('d', 'delay', { duration: 2, unit: 'seconds' }), node('end', 'end')],
+      edges: [{ id: 'a', source: 'start', target: 'd' }, { id: 'b', source: 'd', target: 'end' }],
+    } }),
+  }]);
+  await page.locator('.wa-plus-function-more').press('Enter');
+  await page.locator('.wa-plus-action-item', { hasText: 'Wait a moment' }).click();
+  await page.evaluate(id => window.host.open(id), BEN);
+  const result = page.locator('.wa-send-btn');
+  await result.waitFor();
+  await page.getByText(`Send to: Ana · +${ANA.split('@')[0]}`).waitFor();
+  await shot('result');
+  // It is not clear whether it was sent. The message can be closed, the window stays, and it asks before it sends again.
+  await page.evaluate(() => { window.host.sendAnswer = 'ERROR_UNKNOWN'; });
+  await result.click();
+  await page.getByText('It is not clear whether this was sent').waitFor();
+  await page.locator('.wa-plus-toast-close').click();
+  await page.locator('.wa-plus-toast').waitFor({ state: 'detached' });
+  assert.equal(await result.count(), 1);
+  await page.evaluate(() => { window.host.sendAnswer = 'OK'; });
+  const questions = [];
+  page.once('dialog', dialog => { questions.push(dialog.message()); return dialog.accept(); });
+  await result.click();
+  await result.waitFor({ state: 'detached' });
+  await page.waitForTimeout(1000);
+  const messages = await sent();
+  assert.equal(questions.length, 1);
+  assert.equal(messages.length, 4);
+  assert.equal(messages[3][0], ANA);
+  assert.match(messages[3][1], /2000/);
+  assert.equal((await page.evaluate(() => window.host.quoted))[3], `false_${ANA}_1`);
+  console.log('Result window: sent once, to the customer it was made for, with the original quoted.');
 } finally {
   await context?.close();
   rmSync(profile, { recursive: true, force: true });

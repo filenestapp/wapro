@@ -14,6 +14,7 @@ import { MediaCacheService } from "../mediaCacheService";
 import { getCallLogMessageFields, stringifyCallLogMessageBody } from "../../../src/utils/callLogMessage";
 import {
   canAutoReplyToIncomingMessage,
+  isGroupMessage,
   isSameChatId,
   resolveAutoReplyDecision,
 } from "./autoReplyDecision.mjs";
@@ -75,9 +76,18 @@ function matchesDraft(editor: HTMLElement, reply: string): boolean {
 }
 
 const PANEL_ANSWER_WAIT_MS = 3_000;
+// Two accounts that answer each other's mentions would otherwise never stop.
+const GROUP_REPLY_LIMIT = 5;
+const GROUP_REPLY_WINDOW_MS = 10 * 60_000;
+// After a lost connection WhatsApp brings what was written meanwhile. Nobody in a group waits for that any more.
+const GROUP_REPLY_MAX_AGE_MS = 5 * 60_000;
+// The computer may also sleep between the mention and the answer. Checked again just before sending.
+const GROUP_REPLY_MAX_AGE_AT_SEND_MS = 15 * 60_000;
 
 export class MessageService extends Singleton<MessageService> {
   private readonly pendingDrafts = new Map<string, symbol>();
+  /** When each group got its last automatic replies. */
+  private readonly groupReplies = new Map<string, number[]>();
   private mainUI: MainUI;
   private WAPro: WAProService | undefined;
   private apiProxyService: ApiProxyService;
@@ -112,7 +122,26 @@ export class MessageService extends Singleton<MessageService> {
     }
   }
 
-  public async handleNewMessage(message: PostMessage): Promise<void> {
+  /**
+   * Whether the person who wrote in a group may get an automatic reply. The state of the chat says nothing about
+   * that person. WhatsApp is asked first, then the panel. Without an answer of either there is no reply.
+   */
+  private async isGroupSenderAllowed(senderId: string): Promise<boolean> {
+    const blocked = await this.WAPro?.isContactBlocked(senderId).catch(() => undefined) ?? await this.isBlockedInPanel(senderId);
+    return blocked === false;
+  }
+
+  /** Counts an automatic reply in a group. Returns false if the group has had enough of them for now. */
+  private takeGroupReply(groupId: string): boolean {
+    const now = Date.now();
+    const recent = (this.groupReplies.get(groupId) ?? []).filter(time => now - time < GROUP_REPLY_WINDOW_MS);
+    const isAllowed = recent.length < GROUP_REPLY_LIMIT;
+    this.groupReplies.set(groupId, isAllowed ? [...recent, now] : recent);
+    return isAllowed;
+  }
+
+  /** `arrivedAt`: when it came in. What is done with it before, such as forwarding, does not make it older. */
+  public async handleNewMessage(message: PostMessage, arrivedAt = Date.now()): Promise<void> {
     const stopped = watchPanel();
     if (stopped()) return;
     try {
@@ -205,11 +234,22 @@ export class MessageService extends Singleton<MessageService> {
       const aiAssistantEnabled = contactData?.aiAssistantEnabled || false;
       debugLogger.log('[handleNewMessage] AI Assistant enabled for this contact:', aiAssistantEnabled);
 
+      const isGroup = isGroupMessage(incomingMessage, chatId);
+      const myIds = isGroup ? await this.WAPro?.getMyIds().catch(() => []) ?? [] : [];
       const canProcessChat = canAutoReplyToIncomingMessage(
         incomingMessage,
         chatId,
-        this.mainUI.currentUser?.id
+        [this.mainUI.currentUser?.id, ...myIds]
       );
+      if (isGroup && incomingMessage.timestamp && arrivedAt - incomingMessage.timestamp * 1000 > GROUP_REPLY_MAX_AGE_MS) {
+        debugLogger.log('[handleNewMessage] The message in the group is too old for a reply');
+        return;
+      }
+      if (isGroup && canProcessChat && (aiAssistantEnabled || autoReplyEnabled) &&
+          !(await this.isGroupSenderAllowed(incomingMessage.from))) {
+        debugLogger.log('[handleNewMessage] No reply to this sender in the group');
+        return;
+      }
 
       let autoReplyFallback: {
         source: 'timeBased' | 'autoReply' | null;
@@ -241,6 +281,10 @@ export class MessageService extends Singleton<MessageService> {
       debugLogger.log('[handleNewMessage] Auto reply decision:', replyDecision);
 
       if (replyDecision.shouldUseAIAssistant && !stopped()) {
+        if (isGroup && !this.takeGroupReply(chatId)) {
+          debugLogger.warn('[handleNewMessage] Too many automatic replies in this group for now');
+          return;
+        }
         debugLogger.log('[handleNewMessage] Processing auto reply with AI Assistant conversation');
         const shouldAnimateAutoReplyToggle = autoReplyEnabled;
         if (shouldAnimateAutoReplyToggle) {
@@ -596,6 +640,13 @@ export class MessageService extends Singleton<MessageService> {
         const aiResult = response.payload.data;
         debugLogger.log('[AI Assistant] AI result:', aiResult);
 
+        // Before a reply and also before a workflow, which can send messages itself
+        if (chatId.endsWith('@g.us') && incomingMessage.isGroupMsg && incomingMessage.timestamp &&
+            Date.now() - incomingMessage.timestamp * 1000 > GROUP_REPLY_MAX_AGE_AT_SEND_MS) {
+          debugLogger.log('[AI Assistant] The message in the group is too old by now, nothing is done');
+          break;
+        }
+
         // Check if AI wants to execute workflow or send reply
         if (aiResult?.type === 'workflow' && typeof aiResult.workflowId === 'string' &&
             aiResult.workflowId.trim() && round < maxRounds &&
@@ -641,17 +692,17 @@ export class MessageService extends Singleton<MessageService> {
             continue;
           }
 
+          const isGroupChat = chatId.endsWith('@g.us');
           generatedReply = replyText;
 
           // Send reply directly
           debugLogger.log('[AI Assistant] Sending reply:', aiResult.replyContent);
 
-          const isGroupChat = chatId.endsWith('@g.us');
-
           const replyOptions: any = {};
 
           if (isGroupChat && incomingMessage.isGroupMsg) {
             replyOptions.mentionedList = [incomingMessage.from];
+            replyOptions.detectMentioned = false; // an "@all" in the text of the AI must not call everybody
 
             if (incomingMessage.id) {
               replyOptions.quotedMsg = incomingMessage.id;
