@@ -128,4 +128,14 @@ describe('WA Pro entry in the left nav rail', () => {
       expect.objectContaining({ type: 'AUTO_REPLY_TOGGLE_CHANGED', payload: { enabled: true } }),
     )
   })
+
+  it('leaves room beside the drawer in a narrow window', () => {
+    // jsdom drops min(), so read what is set.
+    const minWidth = vi.spyOn(CSSStyleDeclaration.prototype, 'minWidth', 'set')
+    const ui = MainUI.getInstance() as MainUI
+    ui.createDrawer()
+    expect(minWidth).toHaveBeenCalledWith('min(950px, 90vw)')
+    minWidth.mockRestore()
+    ui.destroyDrawer()
+  })
 })

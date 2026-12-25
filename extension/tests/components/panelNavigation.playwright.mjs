@@ -12,7 +12,7 @@ const stubs = {
     getSetting: async (key, fallback) => window.settings[key] ?? fallback,
     setSetting: async (key, value) => { window.settings[key] = value; }, get: async () => null
   };`,
-  database: `export const getCurrentDatabase = () => ({}), db = {}, dbUtils = new Proxy({}, { get: () => async () => [] });`,
+  database: `export const getCurrentDatabase = () => ({}), getDatabaseForUser = () => null, db = {}, dbUtils = new Proxy({}, { get: () => async () => [] });`,
   whatsapp: 'export default { getCurrentUser: async () => ({}), sendToContent() {}, request: async () => [], on() {}, off() {} };',
   contactService: `export const contactService = { list: async () => Array.from({length: 60}, (_, i) => ({
     id: '1555000' + (1000 + i) + '@c.us', contactInfo: { formattedName: 'Sample ' + i, phone: '1555000' + (1000 + i) }, customData: {}

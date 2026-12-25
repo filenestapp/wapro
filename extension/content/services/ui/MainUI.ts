@@ -354,7 +354,8 @@ export class MainUI extends Singleton<MainUI> {
         const defaultWidth = Math.floor(window.innerWidth * 0.5);
         this.drawer.style.width = `${defaultWidth}px`;
         // add min-width to drawer
-        this.drawer.style.minWidth = '950px';
+        // A narrow window keeps a strip of the overlay, because a click on it closes the panel.
+        this.drawer.style.minWidth = 'min(950px, 90vw)';
 
         // Create resize handle
         this.resizeHandle = document.createElement('div');

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 // @ts-expect-error - plain ESM build script without type declarations
 import { applyEndpointHosts } from '../../scripts/apply-endpoint-hosts.mjs';
 // @ts-expect-error - plain ESM build script without type declarations
-import { resolveEndpoints, DEFAULT_PRODUCTION_API_URL, DEFAULT_DEVELOPMENT_API_URL } from '../../scripts/endpoint-config.mjs';
+import { resolveAdminPortalUrl, resolveEndpoints, DEFAULT_PRODUCTION_API_URL, DEFAULT_DEVELOPMENT_API_URL } from '../../scripts/endpoint-config.mjs';
 
 const baseManifest = {
   host_permissions: ['https://web.whatsapp.com/*'],
@@ -61,5 +61,11 @@ describe('resolveEndpoints', () => {
       s3Url: 'https://media.acme.test',
       extraConnectOrigins: ['https://a.test', 'https://b.test'],
     });
+  });
+
+  it('opens the local Admin Portal only from development builds', () => {
+    expect(resolveAdminPortalUrl({}, false)).toBe('https://admin-portal.wapro.ai');
+    expect(resolveAdminPortalUrl({}, true)).toBe('http://localhost:5175');
+    expect(resolveAdminPortalUrl({ VITE_WA_PLUS_ADMIN_PORTAL_URL: ' https://portal.acme.test ' }, true)).toBe('https://portal.acme.test');
   });
 });

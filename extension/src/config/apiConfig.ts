@@ -17,3 +17,17 @@ export const getS3BaseUrl = (): string => {
 
 export const API_BASE_URL = getApiBaseUrl();
 export const S3_BASE_URL = getS3BaseUrl();
+
+const DEFAULT_ADMIN_PORTAL_URL = 'https://admin-portal.wapro.ai';
+
+/** The address of a page of the Admin Portal, for example `billing`. */
+export const adminPortalPage = (page: string): string => {
+  const configured = readString((globalThis as any).__WA_PLUS_ADMIN_PORTAL_URL) || DEFAULT_ADMIN_PORTAL_URL;
+  try {
+    const url = new URL(page, configured.replace(/\/*$/, '/'));
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost')) return url.href;
+  } catch {
+    // Not an address.
+  }
+  return `${DEFAULT_ADMIN_PORTAL_URL}/${page}`;
+};

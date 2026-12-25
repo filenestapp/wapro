@@ -39,11 +39,7 @@ export const loadVersionInfo = async (): Promise<any> => {
       return null;
     }
 
-    let data = await response.json();
-    if (data && data.buildTime) {
-      data.buildTime = new Date(data.buildTime).toLocaleString();
-    }
-    return data;
+    return await response.json();
   } catch (error) {
     // 静默失败，不影响用户体验
     debugLogger.warn('[VersionInfo] Version info unavailable (this is non-critical):', error instanceof Error ? error.message : error);

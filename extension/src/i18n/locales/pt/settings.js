@@ -14,7 +14,7 @@ export default {
   clearData: 'Limpar Dados',
   about: 'Sobre',
   version: 'Versão',
-  buildTime: 'Tempo de Compilação',
+  buildTime: 'Data da compilação',
 
   // Settings specific
   customizeExperience: 'Personalize sua experiência WA Pro',

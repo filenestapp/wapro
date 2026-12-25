@@ -11,7 +11,6 @@ import {
   BarChart3,
   Building2,
   Settings,
-  X,
   PanelLeftClose,
   PanelLeftOpen,
   Loader2,
@@ -131,7 +130,24 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     };
   }, [onPageChange]);
 
+  // The button that collapses the menu and the logo that expands it replace each other: keep the focus.
+  const toggleRef = useRef(null);
+  const toggledRef = useRef(false);
+  const toggleSidebar = () => {
+    toggledRef.current = true;
+    setIsSidebarCollapsed((collapsed) => !collapsed);
+  };
+  useLayoutEffect(() => {
+    if (toggledRef.current) toggleRef.current?.focus();
+    toggledRef.current = false;
+  }, [isSidebarCollapsed]);
+
   const rootRef = useRef(null);
+  // The panel has no close button. From the menu, Escape leaves it, but an open editor or
+  // dialog comes first and handles the key itself.
+  const leaveWithEscape = (event) => {
+    if (event.key === 'Escape' && !rootRef.current.querySelector('aside, dialog[open], [role="dialog"], .fixed.inset-0')) onClose?.();
+  };
   useEffect(() => attachHoverTips(rootRef.current), []);
 
   const activeGroup = findGroupForPage(currentPage);
@@ -203,7 +219,6 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
     focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#5B3BEA]
     ${isSidebarCollapsed ? 'justify-center px-0' : 'px-3'} py-2`;
   const idleClass = 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60';
-  const controlClass = `${rowClass} min-h-10 ${idleClass}`;
   const activeClass = 'bg-[#F3F0FF] text-[#4A2BC9] font-semibold dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]';
   // Settings, language and theme at the right end of the top bar.
   const topControlClass = `relative inline-flex h-8 min-w-8 items-center justify-center rounded-lg text-sm transition-colors
@@ -303,23 +318,41 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
       {/* Sidebar */}
       <nav
         aria-label="WA Pro"
+        onKeyDown={leaveWithEscape}
         className={`${isSidebarCollapsed ? 'w-16' : 'w-52'} flex-shrink-0 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col transition-[width] duration-200 ease-out relative z-10`}
       >
-        <div className={`flex shrink-0 items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between px-4'}`}>
-          <div className="flex items-center gap-2 min-w-0">
-            <img src="../assets/icon.svg" alt="" className="w-7 h-7 flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'} />
-            {!isSidebarCollapsed && <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">WA Pro</span>}
-          </div>
-          {!isSidebarCollapsed && (
+        <div className={`flex shrink-0 items-center h-12 border-b border-gray-200 dark:border-gray-700 ${isSidebarCollapsed ? 'justify-center' : 'justify-between pl-4 pr-2'}`}>
+          {isSidebarCollapsed ? (
             <button
               type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700"
-              data-wa-pro-tip={t('close')}
-              aria-label={t('close')}
+              ref={toggleRef}
+              onClick={toggleSidebar}
+              aria-expanded={false}
+              aria-label={t('expand')}
+              data-wa-pro-tip={t('expand')}
+              className="group relative flex h-10 w-10 items-center justify-center rounded-lg hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green dark:hover:bg-gray-700"
             >
-              <X size={16} />
+              <img src="../assets/icon.svg" alt="" className="h-7 w-7 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" />
+              <PanelLeftOpen size={18} aria-hidden="true" className="absolute text-gray-600 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-gray-300" />
             </button>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <img src="../assets/icon.svg" alt="" className="w-7 h-7 flex-shrink-0" title={versionInfo?.version ? `WA Pro ${versionInfo.version}` : 'WA Pro'} />
+                <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">WA Pro</span>
+              </div>
+              <button
+                type="button"
+                ref={toggleRef}
+                onClick={toggleSidebar}
+                aria-expanded
+                aria-label={t('collapse')}
+                data-wa-pro-tip={t('collapse')}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-wa-green dark:text-gray-400 dark:hover:bg-gray-700"
+              >
+                <PanelLeftClose size={18} aria-hidden="true" />
+              </button>
+            </>
           )}
         </div>
 
@@ -441,20 +474,6 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
               </div>
             )}
           </div>
-        </div>
-
-        <div className="shrink-0 border-t border-gray-200 p-2 dark:border-gray-700">
-          <button
-            type="button"
-            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            className={controlClass}
-            aria-expanded={!isSidebarCollapsed}
-            data-wa-pro-tip={isSidebarCollapsed ? t('expand') : t('collapse')}
-            aria-label={isSidebarCollapsed ? t('expand') : t('collapse')}
-          >
-            {isSidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-            {!isSidebarCollapsed && <span>{t('collapse')}</span>}
-          </button>
         </div>
       </nav>
 

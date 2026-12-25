@@ -10,12 +10,17 @@ const planState = snapshot => JSON.stringify([
 
 let stopWatching = null;
 
-/**
- * Opens a Stripe page in a new tab. The customer pays there, so the plan is read again when they
- * come back, and every few seconds because the panel can stay visible next to that tab.
- */
+/** Opens a Stripe page in a new tab. */
 export function openPaymentPage(url) {
   billingService.openExternalUrl(url);
+  watchPlan();
+}
+
+/**
+ * The customer changes the plan in another tab, so it is read again when they come back, and every
+ * few seconds because the panel can stay visible next to that tab.
+ */
+export function watchPlan() {
   stopWatching?.();
 
   const before = planState(getCachedSubscriptionSnapshot());

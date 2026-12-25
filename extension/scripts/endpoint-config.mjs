@@ -7,6 +7,7 @@
 //
 //   VITE_WA_PLUS_API_URL            API base URL, e.g. https://api.example.com/api
 //   S3_URL                          Public media base URL, e.g. https://media.example.com
+//   VITE_WA_PLUS_ADMIN_PORTAL_URL   Admin Portal that "My account" opens
 //   WA_PLUS_EXTRA_CONNECT_ORIGINS   Optional, comma separated extra origins the
 //                                   panel may connect to (e.g. an n8n instance)
 import { existsSync, readFileSync } from 'node:fs';
@@ -15,6 +16,9 @@ import { resolve } from 'node:path';
 export const DEFAULT_PRODUCTION_API_URL = 'https://api.wapro.ai/api';
 export const DEFAULT_DEVELOPMENT_API_URL = 'http://localhost:8080/api';
 export const DEFAULT_S3_URL = 'https://media.wapro.ai';
+
+export const DEFAULT_PRODUCTION_ADMIN_PORTAL_URL = 'https://admin-portal.wapro.ai';
+export const DEFAULT_DEVELOPMENT_ADMIN_PORTAL_URL = 'http://localhost:5175';
 
 export const parseEnvFile = (filePath) => {
   if (!existsSync(filePath)) return {};
@@ -57,3 +61,6 @@ export const resolveEndpoints = (env, isDev) => ({
     .map((value) => value.trim())
     .filter(Boolean),
 });
+
+export const resolveAdminPortalUrl = (env, isDev) => String(env.VITE_WA_PLUS_ADMIN_PORTAL_URL || '').trim()
+  || (isDev ? DEFAULT_DEVELOPMENT_ADMIN_PORTAL_URL : DEFAULT_PRODUCTION_ADMIN_PORTAL_URL);

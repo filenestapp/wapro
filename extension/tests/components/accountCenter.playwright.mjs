@@ -3,34 +3,40 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
+// What a stub does not name comes from the real module, so a new export does not break this script.
 const stubs = {
-  settingService: 'export const settingService = {getSetting: async key => window.settings[key]};',
-  database: 'export const getCurrentDatabase = () => ({});',
-  functions: 'export const GetTodoBadgeCount = async () => ({});',
-  common: 'export const loadVersionInfo = async () => ({});',
-  whatsapp: 'export default {getCurrentUser: async () => ({id:"seat@c.us"})};',
-  websocketService: 'export const websocketService = {connect: async () => {}, disconnect() {}};',
-  websocketEvents: 'export function initializeWebSocketEvents() {}',
-  apiClient: `
-    export const EMAIL_VERIFICATION_REQUIRED_EVENT = 'billing:email-verification-required';
+  'services/settingService': 'export const settingService = {getSetting: async key => window.settings[key]};',
+  'utils/database': 'export const getCurrentDatabase = () => ({}), getDatabaseForUser = () => null, db = {}, dbUtils = {};',
+  'utils/functions': 'export * from "real"; export const GetTodoBadgeCount = async () => ({});',
+  'utils/common': 'export * from "real"; export const loadVersionInfo = async () => ({});',
+  'services/whatsapp': 'export const whatsappService = {getCurrentUser: async () => ({id:"seat@c.us"}), sendToContent() {}}; export default whatsappService;',
+  'services/websocketService': 'export const websocketService = {connect: async () => {}, disconnect() {}};',
+  'services/websocketEvents': 'export function initializeWebSocketEvents() {}',
+  'services/appStartupManager': 'export const appStartupManager = new Proxy({}, {get: () => async () => {}});',
+  'services/apiClient': `
+    export * from 'real';
     let token;
-    export const apiClient = {
+    const calls = {
       setAuthToken(value) { token = value; }, getAuthToken: () => token,
-      setSignedInCheck() {}, setRefreshToken() {},
       request: async path => ({data: window.reply(path)})
-    };`,
+    };
+    // The other setters only configure real requests.
+    export const apiClient = new Proxy(calls, { get: (target, name) => target[name] || (() => {}) });`,
 };
 const { outputFiles } = await build({
-  bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+  bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   plugins: [{ name: 'synthetic-transport', setup(builder) {
-    builder.onResolve({ filter: /.*/ }, ({ path }) => {
-      const name = path.split('/').pop();
-      if (Object.hasOwn(stubs, name)) return { path: name, namespace: 'fixture' };
+    builder.onResolve({ filter: /^real$/ }, ({ importer }) =>
+      builder.resolve('./src/' + importer, { kind: 'import-statement', resolveDir: process.cwd(), pluginData: 'real' }));
+    builder.onResolve({ filter: /^\./ }, ({ path, resolveDir, pluginData }) => {
+      const name = resolve(resolveDir, path).replace(process.cwd() + '/src/', '');
+      if (pluginData !== 'real' && Object.hasOwn(stubs, name)) return { path: name, namespace: 'fixture' };
     });
-    builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: stubs[path] }));
+    builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: stubs[path], resolveDir: process.cwd() }));
   } }],
   stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
     import React from 'react';
@@ -39,6 +45,8 @@ const { outputFiles } = await build({
     import { TranslationProvider } from './src/hooks/useTranslation';
     import Layout from './src/components/Layout';
     import { translations } from './src/i18n/translations';
+    import { setOpenNumber } from './src/services/auth/sessionStore';
+    setOpenNumber('seat@c.us');
     window.copy = translations[window.settings.language];
     let id = 0;
     window.unexpected = [];
@@ -55,7 +63,7 @@ const { outputFiles } = await build({
         seatsUsed: 1, seatLimit: first ? 1 : 3, hasStripeCustomer: !first, hasStripeSubscription: !first,
       };
       if (path === '/auth/login' || path === '/auth/bind-whatsapp') return {
-        user: { id, role: 'user', externalId: 'seat@c.us', displayName: 'Chat alias', email: 'seat@example.invalid' },
+        user: { id, role: first ? 'user' : 'owner', externalId: 'seat@c.us', displayName: first ? 'Chat alias' : 'Bravo Lee', email: 'seat@example.invalid' },
         tenant: { id, name: first ? 'Studio North' : 'Orchid Lab' }, subscription, token: 'fixture'
       };
       if (path === '/billing/subscription') return subscription;
@@ -128,6 +136,7 @@ try {
         await page.evaluate(() => { window.verified = true; });
         await dialog.getByRole('button', { name: copy.accountCenterRefresh }).click();
         await dialog.getByText(copy.accountCenterVerified, { exact: true }).waitFor();
+        assert.equal(await dialog.getByRole('link').count(), 0);
         await capture('trial');
         await page.keyboard.press('Tab');
         assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
@@ -155,6 +164,8 @@ try {
         await dialog.getByText('b***@example.invalid').waitFor();
         assert.doesNotMatch(await dialog.innerText(), /Studio North|long-domain/);
         await dialog.getByRole('button', { name: copy.billingManageCta }).waitFor();
+        // Only the owner of a Business workspace can go to the Admin Portal.
+        assert.deepEqual(await dialog.getByRole('link').evaluateAll(links => links.map(link => new URL(link.href).pathname)), ['/billing', '/seats', '/dashboard']);
         await capture('paid');
         await page.context().setOffline(true);
         await dialog.getByText(copy.accountCenterOffline).waitFor();

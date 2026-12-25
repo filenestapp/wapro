@@ -9,6 +9,7 @@ import { TranslationProvider } from '../../src/hooks/useTranslation';
 import { authService } from '../../src/services/authService';
 import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { apiClient } from '../../src/services/apiClient';
+import * as paymentPage from '../../src/components/billing/paymentPage';
 import * as common from '../../src/utils/common';
 import { settingService } from '../../src/services/settingService';
 
@@ -74,7 +75,7 @@ describe('shared account center', () => {
     const view = open();
     expect(await view.findByText(verified.emailHint)).toBeVisible();
     expect(view.queryByText(/seat@|Chat alias/)).toBeNull();
-    for (const value of ['Studio', 'Member', '4', '13', '1,987', '2,000', '0 / 1']) expect(view.getByText(value)).toBeVisible();
+    for (const value of ['Studio', 'Member', '4', '13 / 2,000', '1,987 left', '0 / 1']) expect(view.getByText(value)).toBeVisible();
     const paid = { ...trial, status: 'active', currentPeriodEnd: '2030-06-12T12:00:00Z', hasStripeCustomer: true, hasStripeSubscription: true };
     event('billing:subscription-updated', paid);
     expect(view.getByText(/Jun 12, 2030/)).toBeVisible();
@@ -164,6 +165,46 @@ describe('shared account center', () => {
     }
   });
 
+  it('links the owner of a Business workspace to the Admin Portal, and nobody else', () => {
+    const business = { ...trial, planCode: 'business', effectivePlanCode: 'business', status: 'active', trialEndsAt: null, seatsUsed: 3, seatLimit: 3, hasStripeSubscription: true };
+    const as = (role, subscription) => ({ tenant: { id: 1, name: 'Studio' }, user: { id: 7, role, displayName: 'ana' }, subscription });
+    const watch = vi.spyOn(paymentPage, 'watchPlan').mockImplementation(() => {});
+    session = as('owner', business);
+    panel();
+    let view = open();
+    const links = view.getAllByRole('link');
+    expect(links.map(link => link.href)).toEqual(['billing', 'seats', 'dashboard'].map(page => `https://admin-portal.wapro.ai/${page}`));
+    for (const link of links) expect(link).toHaveAttribute('target', '_blank');
+    links[0].addEventListener('click', click => click.preventDefault());
+    fireEvent.click(links[0]);
+    expect(watch).toHaveBeenCalledTimes(1);
+
+    // The subscription ended, the paid time did not.
+    change(as('owner', { ...business, status: 'canceled', hasStripeSubscription: false }));
+    view = open();
+    expect(view.getAllByRole('link').map(link => new URL(link.href).pathname)).toEqual(['/seats', '/dashboard']);
+
+    for (const [role, subscription] of [
+      ['user', business], ['admin', business], [undefined, business], ['owner', { ...business, planCode: 'pro', effectivePlanCode: 'pro' }],
+      ['owner', { ...business, status: 'canceled', effectivePlanCode: 'free' }], ['owner', { ...business, emailVerificationRequired: true }],
+    ]) {
+      change(as(role, subscription));
+      view = open();
+      expect(view.getByText('Studio')).toBeVisible();
+      expect(view.queryByRole('link')).toBeNull();
+    }
+  });
+
+  it('marks used up credits, but not unknown ones', () => {
+    panel();
+    const view = open();
+    const bar = () => view.getByText('AI Credits').parentElement.nextElementSibling.firstElementChild.className;
+    event('billing:subscription-updated', { ...trial, aiCreditsRemaining: 0 });
+    expect(bar()).toContain('#B42318');
+    event('billing:subscription-updated', { ...trial, aiCreditsRemaining: null });
+    expect(bar()).not.toContain('#B42318');
+  });
+
   it('shows the storage of the workspace beside the credits', () => {
     panel();
     const view = open();
@@ -224,7 +265,7 @@ describe('shared account center', () => {
     event('billing:credits-updated', { remaining: 1987, limit: 2000 });
     expect(screen.queryByText(/Studio|1,?987|a\*\*\*|50 \/ 50/)).toBeNull();
     expect(next.getByText('Other')).toBeVisible();
-    expect(next.getAllByText('Unavailable').length).toBeGreaterThan(3);
+    expect(next.getAllByText('Unavailable').length).toBeGreaterThan(2);
     change(seat);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('Other')).toBeNull();
@@ -280,7 +321,7 @@ describe('shared account center', () => {
       panel();
       const view = open();
       expect(await view.findByText('Verified')).toBeVisible();
-      expect(view.getByText('34')).toBeVisible();
+      expect(view.getByText('34 / 2,000')).toBeVisible();
       expect(permissions).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener(eventName, permissions);
@@ -336,6 +377,7 @@ describe('shared account center', () => {
     session = seat;
     event('online');
     expect(await view.findByText('Verified')).toBeVisible();
-    expect(view.getAllByText('Pro')).toHaveLength(2);
+    expect(view.getByText('Pro')).toBeVisible();
+    expect(view.queryByText('Current access')).toBeNull();
   });
 });
