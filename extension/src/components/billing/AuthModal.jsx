@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
+import { isLeaving } from '../../services/access';
+import { waitsForOwner } from '../../services/accountDatabase';
+import { switchAccount } from '../../services/accountSwitch';
 import { GoogleAccountMismatchError, StaleSignInError, authService } from '../../services/authService';
 import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
 import { openPaymentPage } from './paymentPage';
@@ -221,7 +224,8 @@ const AuthModal = () => {
     setGoogleBusy(false);
     resetFields();
     setIsOpen(false);
-    const signedIn = noPayment && authService.isAuthenticated();
+    const signedIn = noPayment && authService.isAuthenticated() && !isLeaving();
+    if (isLeaving()) void switchAccount();
     window.dispatchEvent(new Event(signedIn ? 'auth:dialog-signed-in' : 'auth:dialog-dismissed'));
   };
 
@@ -340,8 +344,22 @@ const AuthModal = () => {
     }
   };
 
+  const completeSignIn = async (isCurrent, confirmNewSeat) => {
+    let noticeOpen = false;
+    try {
+      noticeOpen = await connectAndPay(isCurrent, confirmNewSeat);
+    } finally {
+      // Not before the payment page is open. With a notice, once it is closed.
+      if (isLeaving() && !noticeOpen) {
+        setIsOpen(false);
+        void switchAccount();
+      }
+    }
+  };
+
   // After any sign-in: bind the open WhatsApp account, refresh the plan, continue to checkout.
-  const completeSignIn = async (isCurrent, confirmNewSeat = false) => {
+  // Returns true when the dialog stays open with a notice about the payment.
+  const connectAndPay = async (isCurrent, confirmNewSeat = false) => {
     if (!isCurrent()) return;
     // The credentials are installed. Keep this attempt current until seat binding settles.
     bindingRef.current = true;
@@ -428,7 +446,7 @@ const AuthModal = () => {
     if (why) {
       // Closing the notice reports the sign-in.
       setNoPayment(why);
-      return;
+      return true;
     }
     setIsOpen(false);
 
@@ -459,7 +477,7 @@ const AuthModal = () => {
 
     // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
     // unless the user signed out or another sign-in started meanwhile.
-    if (checkoutCurrent()) {
+    if (checkoutCurrent() && !isLeaving()) {
       window.dispatchEvent(new CustomEvent('auth:dialog-signed-in'));
       if (reopenUpgrade && checkoutCurrent()) {
         window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: reopenUpgrade }));
@@ -879,6 +897,10 @@ const AuthModal = () => {
               <Info size={15} className="mt-0.5 flex-shrink-0" />
               <span>{notice.key ? t(notice.key, notice.params) : notice.text}</span>
             </div>
+          )}
+
+          {waitsForOwner() && mode !== 'reset' && (
+            <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">{t('authContentBefore')}</p>
           )}
 
           {successMsg && (

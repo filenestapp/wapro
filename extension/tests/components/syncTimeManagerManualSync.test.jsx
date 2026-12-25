@@ -32,7 +32,6 @@ const mocks = vi.hoisted(() => ({
   resetAllSyncTimes: vi.fn(),
   triggerSync: vi.fn(),
   triggerSyncWithResult: vi.fn(),
-  needsRestartForSync: vi.fn(),
   isAuthenticated: vi.fn(),
   openSignInPrompt: vi.fn(),
   canRunModuleFullSync: vi.fn(),
@@ -76,7 +75,6 @@ vi.mock('../../src/services/appStartupManager', () => ({
   appStartupManager: {
     triggerSync: mocks.triggerSync,
     triggerSyncWithResult: mocks.triggerSyncWithResult,
-    needsRestartForSync: mocks.needsRestartForSync,
   },
 }));
 
@@ -124,7 +122,6 @@ describe('SyncTimeManager manual sync feedback', () => {
     mocks.isAuthenticated.mockReturnValue(true);
     mocks.planAllowsCloudSync.mockReset().mockReturnValue(true);
     mocks.rereadPlan.mockResolvedValue(undefined);
-    mocks.needsRestartForSync.mockReturnValue(false);
     mocks.isCloudSyncTurnedOn.mockResolvedValue(true);
     mocks.canRunModuleFullSync.mockReturnValue(false);
     mocks.getAllSyncTimes.mockResolvedValue([

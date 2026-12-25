@@ -6,12 +6,12 @@ import { personFields } from '../../utils/database/hooks';
 import type { WAProDatabase } from '../../utils/database/schema';
 import { APIError, EMAIL_VERIFICATION_REQUIRED } from '../apiClient';
 import { authService } from '../authService';
-import { currentAccount, currentUser, isAccount } from '../currentAccount';
+import { changingAccount, currentAccount, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { changeStarts, deletionStarts } from '../sync/deletedHere';
 import { getModuleByKey, isCloudSyncTurnedOn, resetModuleSyncTime } from '../syncTimeManager';
 import { onlyRefused, sizeOf } from './ownRequests';
-import { addedContact, latest, queuedOperation } from './queuedOperation';
+import { queuedOperation } from './queuedOperation';
 import { moduleOf, recordType } from './recordType';
 
 const RETRY_MS = 30_000;
@@ -43,23 +43,17 @@ interface QueueItem {
   unsaved?: () => void;
   /** It is being saved after all. */
   saving?: Promise<void>;
-  /** Only this user can send it. For to-dos. */
-  user?: string;
-  /** Everything else is only sent by this workspace and user, with the database it was saved in. */
+  /** Only this workspace and user can send it, with the database it was saved in. */
   account: string;
   database: WAProDatabase;
 }
 
-type Change = Pick<QueueItem, 'operationType' | 'entityType' | 'entityId' | 'account' | 'database' | 'user'>;
+type Change = Pick<QueueItem, 'operationType' | 'entityType' | 'entityId' | 'account' | 'database'>;
 type Saved = Pick<DbSyncQueue, 'payload' | 'revision' | 'refused' | 'retryCount' | 'lastError'>;
 type NewQueueItem = Omit<QueueItem, 'retryCount' | 'account' | 'database'> & Partial<Pick<QueueItem, 'account' | 'database'>>;
 
-const userOf = (entityType: string, payload: any): string | undefined => entityType === 'todo' ? payload?.user : undefined;
-
 /** Otherwise it waits until its account is back. */
-const mayBeSentNow = (item: QueueItem): boolean => item.entityType === 'todo'
-  ? item.user === undefined || item.user === currentUser()
-  : item.account === currentAccount() && item.database === getCurrentDatabase();
+const mayBeSentNow = (item: QueueItem): boolean => item.account === currentAccount() && item.database === getCurrentDatabase();
 
 export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
@@ -77,7 +71,7 @@ export const isSettled = (operationType: string, error: unknown): boolean =>
 /** Changes several records, so the order matters for all records of the type. */
 const isWide = ({ operationType, entityId }: Change) => operationType === 'bulkUpsert' || operationType === 'sync' || entityId === undefined;
 const sameOwner = (a: Change, b: Change) => recordType(a.entityType) === recordType(b.entityType)
-  && (a.entityType === 'todo' ? a.user === b.user : a.account === b.account) && a.database === b.database;
+  && a.account === b.account && a.database === b.database;
 const sameRecord = (a: Change, b: Change) => sameOwner(a, b) && !isWide(a) && !isWide(b) && a.entityId === b.entityId;
 const mustKeepOrder = (a: Change, b: Change) => sameRecord(a, b) || (sameOwner(a, b) && (isWide(a) || isWide(b)));
 
@@ -110,8 +104,6 @@ function joined(older: QueueItem, newer: Change, payload: any): any {
   if (newer.operationType !== 'update') return null;
   // One of them brings a deleted contact back, the other one does not.
   if (!older.payload?.keepDeleted !== !payload?.keepDeleted) return null;
-  // One of them does not have the present values of the record.
-  if (!older.payload?.own !== !payload?.own) return null;
   // An undefined field means unchanged.
   const changed = Object.fromEntries(Object.entries(payload?.payload ?? {}).filter(([, value]) => value !== undefined));
   return {
@@ -161,13 +153,12 @@ class SyncQueueManager {
       lastError: item.lastError,
       payload,
       refused: item.refused || undefined,
-      user: userOf(item.entityType, payload),
-      account: item.account ?? currentAccount(),
+      account: item.account ?? changingAccount(),
       database: item.database ?? getCurrentDatabase(),
       retryCount: 0
     };
     // Nobody could send it.
-    if (queueItem.entityType !== 'todo' && !isAccount(queueItem.account)) return;
+    if (!isAccount(queueItem.account)) return;
 
     await this.loadBefore(queueItem);
     await this.saveUnsaved();
@@ -382,30 +373,6 @@ class SyncQueueManager {
     for (const item of deletions) await this.remove(item);
     this.announce();
     return { entry, unsent };
-  }
-
-  /**
-   * Call it before a contact changes here. A waiting change is sent with the present values of the contact. One that
-   * waits for its own sign-in keeps the values that it was made with.
-   */
-  async keepWaitingValues(id: string, account = currentAccount()): Promise<void> {
-    await this.load();
-    const database = getCurrentDatabase();
-    const others = this.queue.filter(item => recordType(item.entityType) === 'contact' && ['create', 'update'].includes(item.operationType)
-      && item.entityId === id && item.database === database && item.account !== account && !item.payload.own);
-    const row = others.length > 0 && await database.contacts.get(id);
-    if (!row) return;
-    for (const item of others) {
-      // Without this the change here must not be made either.
-      await this.edit(item, ({ payload }) => payload.own ? undefined : {
-        payload: item.operationType === 'create' ? { ...addedContact(row, payload), own: true } : {
-          ...payload,
-          payload: latest(payload.payload, row.customData ?? {}),
-          contactInfo: payload.contactInfo && row.contactInfo,
-          own: true,
-        },
-      });
-    }
   }
 
   private async resume(items: QueueItem[]): Promise<void> {
@@ -712,7 +679,7 @@ class SyncQueueManager {
     for (const item of items) {
       if (this.queue.some(({ id, database: own }) => id === item.id && own === database)) continue;
       // Without an account nobody may send it.
-      const operation = item.entityType === 'todo' || isAccount(item.account) ? queuedOperation(item) : null;
+      const operation = isAccount(item.account) ? queuedOperation(item) : null;
       if (!operation) {
         debugLogger.warn(`Could not rebuild operation for ${item.operationType} ${item.entityType}`);
         unusable.push(item.id);
@@ -722,7 +689,6 @@ class SyncQueueManager {
       this.queue = [...this.queue.filter(({ id }) => id !== item.id), {
         ...item,
         operation,
-        user: userOf(item.entityType, item.payload),
         account: item.account ?? '',
         database
       }];

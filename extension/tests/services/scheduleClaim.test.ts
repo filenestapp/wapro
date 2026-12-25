@@ -1190,8 +1190,8 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       await syncQueue.clearQueue();
       const queued = { operationType: 'delete', entityType: 'todo', timestamp: 1, retryCount: 0 };
       await dbA.syncQueue.bulkAdd([
-        { ...queued, id: 'q1', entityId: 'mine', payload: { id: 'mine', user: '1' } },
-        { ...queued, id: 'q2', entityId: 'theirs', payload: { id: 'theirs', user: '2' } },
+        { ...queued, id: 'q1', account: '10:1', entityId: 'mine', payload: { id: 'mine' } },
+        { ...queued, id: 'q2', account: '10:2', entityId: 'theirs', payload: { id: 'theirs' } },
       ] as any);
       let online = false;
       const sent: string[] = [];

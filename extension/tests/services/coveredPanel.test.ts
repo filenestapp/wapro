@@ -7,7 +7,7 @@ import { authService } from '../../src/services/authService';
 import { captureBulkSession, captureWorkflowSession } from '../../src/services/bulkDispatchSession';
 import { campaignService } from '../../src/services/campaignService';
 import { SCHEDULE_MISSED } from '../../src/services/campaignResults';
-import { LEFT_AT_KEY } from '../../src/services/lastAccount';
+import { LEFT_AT_KEY } from '../../src/services/missedCampaigns';
 import { noteLeft, pauseMissedCampaigns } from '../../src/services/missedCampaigns';
 import { sendReady, watchCover } from '../../src/services/panelReady';
 import { settingService } from '../../src/services/settingService';

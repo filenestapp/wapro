@@ -29,7 +29,7 @@ vi.mock('../../src/services/sendCampaignMessage', () => ({
 import { closeUserDatabase, db, initializeDatabase } from '../../src/utils/database';
 import { setConnection, setCover } from '../../src/services/access';
 import { SCHEDULE_MISSED } from '../../src/services/campaignResults';
-import { LEFT_AT_KEY } from '../../src/services/lastAccount';
+import { LEFT_AT_KEY } from '../../src/services/missedCampaigns';
 import { noteLeft } from '../../src/services/missedCampaigns';
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager';
 import { authService } from '../../src/services/authService';

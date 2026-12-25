@@ -3,6 +3,7 @@ import { appStartupManager } from '../../src/services/appStartupManager';
 import { StaleSignInError, authService } from '../../src/services/authService';
 import { apiClient } from '../../src/services/apiClient';
 import { getConnection, getCover } from '../../src/services/access';
+import { switchAccount } from '../../src/services/accountSwitch';
 import { beginDispatch } from '../../src/services/bulkDispatchSession';
 import { cacheSubscriptionSnapshot, getCachedSubscriptionSnapshot } from '../../src/services/billingService';
 import * as settings from '../../src/services/syncTimeManager';
@@ -11,6 +12,8 @@ import { websocketService } from '../../src/services/websocketService';
 import {
   readSession, readSignIn, sessionKey, setOpenNumber, signInKey, type StoredSession,
 } from '../../src/services/auth/sessionStore';
+
+vi.mock('../../src/services/accountSwitch', () => ({ switchAccount: vi.fn(async () => {}) }));
 
 const manager = appStartupManager as any;
 const ONE = { id: '6580001111@c.us', name: 'One' } as any;
@@ -52,6 +55,7 @@ const stored = (number = ONE.id): StoredSession | null => readSession(number);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.mocked(switchAccount).mockClear();
   vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
   vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
   vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue(ONE);
@@ -284,7 +288,6 @@ describe('a new sign-in that the server refuses at the start', () => {
     expect(authService.getUserId()).toBe(1);
     expect(manager.getState().authStatus).toBe('online');
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it('names the account that has to sign in again', async () => {
@@ -414,7 +417,6 @@ describe('giving up a new sign-in', () => {
     await appStartupManager.giveUpSignIn(ONE);
     expect(during).toEqual(['offline', 1]);
     expect(authService.getUserId()).toBe(1);
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledTimes(2);
   });
 
@@ -434,7 +436,6 @@ describe('giving up a new sign-in', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(manager.getState().authStatus).toBe('online');
     expect(authService.getUserId()).toBe(1);
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledTimes(2);
   });
 
@@ -451,7 +452,6 @@ describe('giving up a new sign-in', () => {
     answer.resolve(ok({ ...account(1), user: { id: 1, externalId: ONE.id } }));
     await done;
     expect(manager.getState().authStatus).toBe('online');
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
     expect(bindings()).toEqual(['token-5', 'token-1']);
   });
@@ -476,7 +476,6 @@ describe('giving up a new sign-in', () => {
     await done;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(manager.getState().authStatus).toBe('online');
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledTimes(2);
     expect(bindings()).toEqual(['token-1', 'token-1', ...(first ? [] : ['token-1'])]);
   });
@@ -502,7 +501,6 @@ describe('giving up a new sign-in', () => {
     window.dispatchEvent(new Event('auth:network-recovered'));
     await vi.advanceTimersByTimeAsync(0);
     expect(manager.getState().authStatus).toBe('online');
-    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it('does not fail loudly when going online fails', async () => {
@@ -603,12 +601,10 @@ describe('the seat question at the start', () => {
     expect(authService.getUserId()).toBe(1);
     expect(manager.getState().authStatus).toBe('online');
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(false);
     // The question is over: a later change does not count as its answer.
     await authService.bindWhatsApp(ONE);
     await vi.advanceTimersByTimeAsync(0);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it('replaces the former account after a yes', async () => {
@@ -748,13 +744,14 @@ describe('a late answer after another tab connected another account', () => {
     ['a question', () => refuse(409, 'SEAT_CONFIRMATION_REQUIRED', { seatsUsed: 1 })],
     ['a refused token', () => refuse(401)],
     ['no answer for now', () => refuse(503)],
-  ])('%s: the panel stays as it is until it is loaded again', async (_, answer) => {
+  ])('%s: the panel stays as it is and is loaded again', async (_, answer) => {
     const upgrade = vi.fn();
     window.addEventListener('billing:paywall-required', upgrade);
     await lateAnswer(answer);
     await vi.advanceTimersByTimeAsync(300_000);
     window.removeEventListener('billing:paywall-required', upgrade);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
+    expect(switchAccount).toHaveBeenCalled();
     expect(appStartupManager.isWaitingForSeat()).toBe(false);
     expect(upgrade).not.toHaveBeenCalled();
     expect(bindings()).toEqual(['token-1', 'token-1']);
@@ -764,10 +761,11 @@ describe('a late answer after another tab connected another account', () => {
 
   it.each([
     ['a full workspace', () => refuse(402, 'SEAT_LIMIT_REACHED')], ['a refused token', () => refuse(401)], ['yes', () => ok(account(1))],
-  ])('%s, before the browser has told this tab: the panel has to be loaded again', async (_, answer) => {
+  ])('%s, before the browser has told this tab: the panel is loaded again', async (_, answer) => {
     await lateAnswer(answer, put);
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
+    expect(switchAccount).toHaveBeenCalled();
     expect(bindings()).toEqual(['token-1', 'token-1']);
     expect(authService.getUserId()).toBe(1);
     expect(stored()?.user.id).toBe(2);
@@ -778,7 +776,8 @@ describe('a late answer after another tab connected another account', () => {
     expect(getConnection()).toBe('waiting');
     elsewhere(sessionKey(ONE.id), account(2, 8));
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
+    expect(switchAccount).toHaveBeenCalled();
     expect(bindings()).toEqual(['token-1', 'token-1']);
 
     reload();
@@ -788,7 +787,8 @@ describe('a late answer after another tab connected another account', () => {
     expect(readSignIn(ONE.id)?.user.id).toBe(5);
     put(sessionKey(ONE.id), account(2, 8));
     await appStartupManager.giveUpSignIn(ONE);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
+    expect(switchAccount).toHaveBeenCalled();
     // It would come first when the panel is loaded again.
     expect(readSignIn(ONE.id)).toBeNull();
   });
@@ -996,7 +996,8 @@ describe('while the panel is starting or going online', () => {
     await start(later);
     elsewhere(sessionKey(ONE.id), account(2, 8));
     await finish();
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
+    expect(switchAccount).toHaveBeenCalled();
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
@@ -1010,17 +1011,11 @@ describe('while the panel is starting or going online', () => {
 });
 
 describe('a sign-in while the panel is starting', () => {
-  it.each([
-    ['goes online once afterwards', 'as a visitor'], ['waits for a restart when the panel started for another account', 'with a saved account'],
-  ])('%s (%s)', async (_, start) => {
+  it('goes online once afterwards', async () => {
     const slow = deferred<void>();
     answers.login = [() => ok(account(2))];
-    answers['bind-whatsapp'] = [() => ok(account(start === 'as a visitor' ? 2 : 1)), () => ok(account(2))];
-    if (start === 'as a visitor') vi.spyOn(manager, 'handleOfflineInitialization').mockReturnValue(slow.promise);
-    else {
-      put(sessionKey(ONE.id), account(1));
-      vi.mocked(manager.rebuildSyncQueue).mockReturnValueOnce(slow.promise);
-    }
+    answers['bind-whatsapp'] = [() => ok(account(2))];
+    vi.spyOn(manager, 'handleOfflineInitialization').mockReturnValue(slow.promise);
     const starting = appStartupManager.initialize(ONE);
     await vi.advanceTimersByTimeAsync(0);
     await signIn();
@@ -1029,9 +1024,7 @@ describe('a sign-in while the panel is starting', () => {
     await starting;
     await vi.advanceTimersByTimeAsync(0);
     expect(manager.getState()).toMatchObject({ isInitialized: true, authStatus: 'online' });
-    // Sync for another account than the one of the start needs a restart.
-    expect(manager.handleOnlineInitialization).toHaveBeenCalledTimes(start === 'as a visitor' ? 1 : 0);
-    expect(appStartupManager.needsRestartForSync()).toBe(start !== 'as a visitor');
+    expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
   });
 });
 
@@ -1079,7 +1072,6 @@ describe('two tabs with the same sign-in that is not connected yet', () => {
     late.resolve(again());
     await vi.advanceTimersByTimeAsync(30_000);
     expect(manager.getState().authStatus).toBe('online');
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
   });
 

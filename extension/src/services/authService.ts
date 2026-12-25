@@ -17,11 +17,14 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
+import { accountOf } from './account';
+import { claimDatabase, needsAnotherDatabase } from './accountDatabase';
+import { reloadDone } from './auth/reloadOnce';
 import { getConnection, getCover, isUndecided, mayWorkLocally, setConnection, setCover } from './access';
 import { bindResult } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
 import {
-  SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
+  ACCOUNT_REPLACED_EVENT, SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
   type StoredSession,
 } from './auth/sessionStore';
 
@@ -332,6 +335,7 @@ export const authService = {
     this._sessionGeneration += 1;
     // An account that is refused stays covered until the server has answered for the new sign-in.
     if (numberConfirmed) setCover(null);
+    else this._coverOther(data);
     setConnection(!data.token || data.guest ? 'none' : numberConfirmed ? 'connected' : 'connecting');
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
@@ -370,6 +374,12 @@ export const authService = {
       this.startPermissionsUpdate();
     }
     return data;
+  },
+
+  /** The panel is covered until the server has connected an account that needs another database. */
+  _coverOther(session: Pick<StoredSession, 'user' | 'tenant'>): void {
+    if (needsAnotherDatabase(session)) setCover(getCover() ?? 'CONNECTING');
+    else if (getCover() === 'CONNECTING') setCover(null);
   },
 
   _buildGuestFallback(currentUser: WAContact, locale?: string, startupManaged = false): IdentifyUserResponse {
@@ -436,6 +446,7 @@ export const authService = {
     this._state.lastIdentifyResult = this._state.userAuth;
     this._state.userId = session.user.id;
     this._state.isAuthenticated = true;
+    this._coverOther(session);
     setConnection('connecting');
     this._emitPermissionsUpdated(permissions);
     this._emitSessionChanged(startupManaged);
@@ -448,8 +459,8 @@ export const authService = {
   },
 
   /**
-   * Whether another tab has saved another account than the one that this page has worked for. Then the panel stops and has
-   * to be loaded again. The sign-in of this page that is not connected yet is over.
+   * Whether another tab has saved another account than the one that this page has worked for. Then the panel stops and is
+   * loaded again. The sign-in of this page that is not connected yet is over.
    */
   stopIfChangedElsewhere(): boolean {
     if (!this._savedAs || !this._workedFor) return false;
@@ -458,7 +469,8 @@ export const authService = {
     if (!stored || this._workedFor.number !== number || sameAccount(stored, this._workedFor.session)) return false;
     if (signInId && readSignIn(number)?.id === signInId) remove(signInKey(number));
     this.stopPermissionsUpdate();
-    setCover('CHANGED_ELSEWHERE');
+    if (getCover() !== 'CHANGED_ELSEWHERE') setCover('SWITCHING');
+    window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
     return true;
   },
 
@@ -665,6 +677,7 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
+  /** Afterwards the panel may be covered as `SWITCHING`: the account is connected, and the caller calls `switchAccount`. */
   async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { startupManaged?: boolean; confirmNewSeat?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     // It is saved for one number, and another tab may have ended it.
@@ -706,15 +719,23 @@ export const authService = {
     const answeredNumber = response.data?.user?.externalId;
     const answeredTenant = response.data?.tenant?.id;
     // The seat may be another user of the same workspace.
-    if (!response.data || (answeredNumber && answeredNumber !== currentUser.id) ||
+    if (!response.data?.user?.id || (answeredNumber && answeredNumber !== currentUser.id) ||
         (answeredTenant && answeredTenant !== this._state.userAuth?.tenant?.id)) {
       const error = new Error('WhatsApp binding response was not for this number');
       this._onBindFailed(error);
       throw error;
     }
-    if (options?.isCurrent && !options.isCurrent()) throw new StaleSignInError();
-    const session = this._applyAuthenticatedSession(response.data, options?.startupManaged);
+    const isWanted = () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()) && options?.isCurrent?.() !== false;
+    if (!isWanted()) throw new StaleSignInError();
+    const isOpen = await claimDatabase(currentUser.id, accountOf(response.data)).catch((error) => {
+      if (isWanted()) this._onBindFailed(error);
+      throw error;
+    });
+    if (!isWanted()) throw new StaleSignInError();
+    if (!isOpen) setCover('SWITCHING');
+    const session = this._applyAuthenticatedSession(response.data, options?.startupManaged, isOpen);
     this._saveConnected();
+    if (isOpen) reloadDone();
     return session;
   },
 
@@ -722,13 +743,15 @@ export const authService = {
   _onBindFailed(error: unknown): void {
     const result = bindResult(error);
     if (result === 'ended') return;
+    // The panel is covered meanwhile.
+    const open = this._state.userAuth && needsAnotherDatabase(this._state.userAuth) ? 'CONNECTING' : null;
     if (result === 'asked') {
-      setCover(null);
+      setCover(open);
       setConnection('asked');
       return;
     }
     const known = getCover() === result;
-    setCover(result === 'temporary' ? null : result);
+    setCover(result === 'temporary' ? open : result);
     setConnection('waiting');
     // Opens the upgrade dialog, but not again with each try. The page has a button for it.
     if (result === 'SEAT_LIMIT_REACHED' && !known) (error as APIError).dispatchErrorEvent({ includeApiError: false });
@@ -790,17 +813,18 @@ export const authService = {
       const data = response.data;
       // The answer is not saved, and must not be written over a saved sign-in either.
       this._savedAs = null;
-      if (data?.token) {
+      if (data?.token && await claimDatabase(currentUser.id, accountOf(data))) {
+        if (!current()) throw new StaleSignInError();
         return this._applyAuthenticatedSession(data, Boolean(startupCurrent));
       }
 
       // Guest Free mode returned by backend (requiresAuth=true, token="")
-      const permissions = withGuestBulkAllowance(normalizeExtensionPermissions(data?.permissions));
+      const permissions = withGuestBulkAllowance(normalizeExtensionPermissions(data?.token ? undefined : data?.permissions));
       const guestResult: IdentifyUserResponse = {
         guest: true,
         requiresAuth: data?.requiresAuth ?? true,
         plan: data?.plan || 'free',
-        user: data?.user || {
+        user: (!data?.token && data?.user) || {
           id: 0,
           externalId: currentUser.id,
           displayName: currentUser.displayName || currentUser.name || 'User',
@@ -950,7 +974,16 @@ export const authService = {
   /** Another tab changed something in the storage. A new sign-in there counts only once it is connected. */
   _onStorageChanged(key: string | null): void {
     const session = this._state.userAuth;
-    if (!this._savedAs || !session) return;
+    if (!this._savedAs || !session) {
+      const number = getOpenNumber();
+      const stored = number && (key === null || key === sessionKey(number)) ? readSession(number) : null;
+      // Signed out here, and the account that works with the number now has another database.
+      if (stored && needsAnotherDatabase(stored)) {
+        setCover('SWITCHING');
+        window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
+      }
+      return;
+    }
     if (this._savedAs.signInId) {
       if (!this.isStillSaved()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
       return;

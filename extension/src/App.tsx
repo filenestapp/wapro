@@ -3,8 +3,6 @@ import { ThemeProvider } from './hooks/useTheme';
 import { TranslationProvider, useTranslation } from './hooks/useTranslation';
 import { NotificationProvider } from './contexts/NotificationContext';
 import {
-  initializeDatabase,
-  closeUserDatabase,
   getCurrentDatabase,
 } from './utils/database';
 import { attachCrashLoggerToDB } from './utils/crashLogger';
@@ -39,6 +37,7 @@ import { createScheduledCampaignManager } from './services/scheduledCampaignMana
 import { translationUtil } from './utils/translation';
 import { debugLogger } from './utils/debug';
 import { getCover } from './services/access';
+import { openDatabaseFor } from './services/accountDatabase';
 import { sendReady, watchCover } from './services/panelReady';
 import { useCover } from './hooks/useAccess';
 import { websocketService } from './services/websocketService';
@@ -248,13 +247,8 @@ function AppContent(): JSX.Element {
       if (userId && userId !== currentDbUserId) {
         debugLogger.log(`Initializing database for user: ${userId}`);
         try {
-          // Close previous user's database if different
-          if (currentDbUserId) {
-            await closeUserDatabase(currentDbUserId);
-          }
-
-          // Initialize new user's database with defaults
-          await initializeDatabase(userId, { skipDefaults: false });
+          // Only another number closes the one that is open.
+          await openDatabaseFor(userId);
           setCurrentDbUserId(userId);
 
           // Attach crash logger to DB for fatal error persistence
@@ -591,7 +585,7 @@ function App(): JSX.Element {
         debugLogger.log('Phase 1: Initializing database for user:', userId);
 
         // Initialize database
-        await initializeDatabase(userId, { skipDefaults: false });
+        await openDatabaseFor(userId);
         debugLogger.log('Database initialized successfully');
 
         // Attach crash logger to DB for fatal error persistence

@@ -137,6 +137,45 @@ describe('the page instead of the content', () => {
   });
 });
 
+describe('while an account is connected or opened', () => {
+  const open = (cover, connection) => {
+    setCover(cover);
+    setConnection(connection);
+    render(<AccountCover cover={cover} />);
+  };
+
+  it.each([['connecting', number], ['waiting', null]])('offers nothing before there is an answer (%s, number %s)', (connection, id) => {
+    setOpenNumber(id);
+    open('CONNECTING', connection);
+    expect(screen.getByRole('heading', { name: 'accessConnectingTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessConnecting: ana@example.com')).toBeInTheDocument();
+    expect(buttons()).toEqual(id ? ['accessOtherAccount', 'billingSignOut'] : []);
+  });
+
+  it('can be tried again while the server does not answer, or left', () => {
+    vi.spyOn(authService, 'hasFormerSession').mockReturnValue(true);
+    open('CONNECTING', 'waiting');
+    expect(screen.getByText('accessWaiting')).toBeInTheDocument();
+    expect(buttons()).toEqual(['accountEmailRetry', 'accessOtherAccount', 'accessGoBack', 'billingSignOut']);
+  });
+
+  it('goes on with the question about the seat', () => {
+    const ask = vi.spyOn(appStartupManager, 'askAgain').mockImplementation(() => {});
+    open('CONNECTING', 'asked');
+    expect(screen.getByText('accessAsked')).toBeInTheDocument();
+    press('accessContinue');
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it('has nothing to decide while the panel is loaded again', () => {
+    open('SWITCHING', 'connected');
+    expect(screen.getByRole('heading', { name: 'accessSwitchingTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessSwitching: ana@example.com')).toBeInTheDocument();
+    expect(screen.queryByText('accessStopped')).not.toBeInTheDocument();
+    expect(buttons()).toEqual([]);
+  });
+});
+
 describe('the line above the content', () => {
   it.each(['none', 'connecting', 'connected'])('is not there while the account is %s', (connection) => {
     setConnection(connection);
@@ -173,6 +212,7 @@ describe('the line above the content', () => {
 it('has every text in each language', () => {
   const keys = ['authSeatsFull', 'authSeatDisabled', 'authWhatsAppMismatch', 'authWorkspaceInactive', 'accessRefusedTitle', 'accessStopped',
     'accessStillRefused', 'accessBuySeats', 'accessOtherAccount', 'accessGoBack', 'accessChangedTitle', 'accessChangedElsewhere', 'accessReload',
-    'accessWaiting', 'accessAsked', 'accessContinue', 'accountEmailRetry', 'billingSignOut'];
+    'accessWaiting', 'accessAsked', 'accessContinue', 'accountEmailRetry', 'billingSignOut', 'accessConnectingTitle', 'accessConnecting', 'accessSwitchingTitle', 'accessSwitching',
+    'accessStartedEmpty', 'authContentBefore'];
   for (const texts of [en, es, pt, zh]) expect(keys.filter((key) => !texts[key])).toEqual([]);
 });

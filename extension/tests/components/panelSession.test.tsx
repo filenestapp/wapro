@@ -16,6 +16,7 @@ import { timeBasedReplyService } from '../../src/services/timeBasedReplyService'
 import { contactService } from '../../src/services/contactService';
 import { translationUtil } from '../../src/utils/translation';
 import * as syncSettings from '../../src/services/syncTimeManager';
+import * as accountDatabase from '../../src/services/accountDatabase';
 import * as db from '../../src/utils/database';
 import * as badge from '../../src/utils/functions';
 import * as crash from '../../src/utils/crashLogger';
@@ -56,7 +57,7 @@ beforeEach(() => {
   localStorage.clear();
   saveSession({ ...session, token: 'fixture-access', refreshToken: 'fixture-refresh' }, seat.id);
   vi.spyOn(syncSettings, 'isCloudSyncEnabled').mockResolvedValue(false);
-  vi.spyOn(db, 'initializeDatabase').mockResolvedValue(undefined as any);
+  vi.spyOn(accountDatabase, 'openDatabaseFor').mockResolvedValue(undefined);
   vi.spyOn(db, 'getCurrentDatabase').mockReturnValue({} as any);
   vi.spyOn(crash, 'attachCrashLoggerToDB').mockResolvedValue(undefined as any);
   vi.spyOn(translationUtil, 'initialize').mockResolvedValue(undefined);

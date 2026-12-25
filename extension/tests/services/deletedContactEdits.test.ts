@@ -8,7 +8,7 @@ import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvi
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { CONTACTS_CHANGED_EVENT, contactSyncManager } from '../../src/services/sync/contactSyncManager';
 import { closeAllDatabases, db, dbUtils, getCurrentDatabase, initializeDatabase, switchUserDatabase } from '../../src/utils/database';
-import { rememberAccount } from '../../src/services/lastAccount';
+import { setOwner } from '../../src/services/accountDatabase';
 import { refreshBlockedContacts } from '../../src/services/sync/blockedContacts';
 import { DefaultCustomData } from '../../src/utils/functions';
 import { ContactCloud } from './contactCloud';
@@ -23,8 +23,6 @@ const old = { ...DefaultCustomData(), customTags: ['Old'], notes: 'Old note' };
 let cloud: ContactCloud;
 let workspace = 10;
 let signedIn = true;
-/** The WhatsApp number that the server knows for the one who is signed in. */
-let externalId = '15550000012@c.us';
 const inCloud = () => cloud.contacts.get(id)!;
 const here = async () => (await db.contacts.get(id))!;
 
@@ -34,17 +32,17 @@ beforeEach(async () => {
   await syncQueue.clearQueue();
   await db.settings.clear();
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
+  await setOwner('10:1');
   hybridDataProvider.setOnlineStatus(true);
   hybridDataProvider.setSyncEnabled(true);
   const state = authService.getState();
-  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: signedIn ? 1 : 0, isOnline: true, userAuth: { tenant: { id: workspace }, user: { id: 1, externalId } } }) as any);
+  vi.spyOn(authService, 'getState').mockImplementation(() => ({ ...state, userId: signedIn ? 1 : 0, isOnline: true, userAuth: { tenant: { id: workspace }, user: { id: 1 } } }) as any);
   vi.spyOn(authService, 'isAuthenticated').mockImplementation(() => signedIn);
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue({} as any);
   vi.mocked(planAllowsCloudWrite).mockReturnValue(true);
   vi.mocked(refreshBlockedContacts).mockResolvedValue(true);
   workspace = 10;
   signedIn = true;
-  externalId = '15550000012@c.us';
   cloud = new ContactCloud();
   cloud.add(id, old, { version: 5 });
   vi.spyOn(apiClient, 'request').mockImplementation(((...args: [string, any]) => cloud.request(...args)) as any);
@@ -142,26 +140,6 @@ describe('a contact that the cloud has as deleted and WhatsApp still reports', (
     await dbUtils.syncWhatsAppContacts([contactInfo]);
     await bringBack();
     expect(inCloud().deleted).toBe(false);
-    const before = changes();
-    await automatic();
-    expect(changes()).toBe(before + 1);
-  });
-
-  it('is not noted for an account that signs in before the answer', async () => {
-    vi.mocked(apiClient.request).mockImplementation((async (path: string, options: any) => {
-      if (options?.method === 'PATCH') workspace = 11;
-      return cloud.request(path, options);
-    }) as any);
-    await automatic();
-    const before = changes();
-    await automatic();
-    expect(changes()).toBe(before + 1);
-  });
-
-  it('is asked for again in another account', async () => {
-    await contactSyncManager.performSync();
-    await dbUtils.syncWhatsAppContacts([contactInfo]);
-    workspace = 11;
     const before = changes();
     await automatic();
     expect(changes()).toBe(before + 1);
@@ -385,17 +363,24 @@ describe('a contact that the cloud has', () => {
     }
   });
 
-  it('gets an edit made while signed out, also after another sign-in in between', async () => {
-    workspace = 20;
-    externalId = 'acct:another';
-    await rememberAccount();
+  it('gets an edit made while signed out', async () => {
     signedIn = false;
     await contactService.updateCustomData(id, { notes: 'Mine' });
     expect(await db.syncQueue.toArray()).toMatchObject([{ account: '10:1' }]);
-    workspace = 10;
-    externalId = '15550000012@c.us';
     signedIn = true;
     await contactSyncManager.performSync();
+    expect(inCloud().customData.notes).toBe('Mine');
+  });
+
+  it('gets an edit later that is made here while another account signs in', async () => {
+    workspace = 20;
+    cloud.requests = [];
+    await contactService.updateCustomData(id, { notes: 'Mine' });
+    await syncQueue.processQueue();
+    expect(cloud.requests).toEqual([]);
+    expect(await db.syncQueue.toArray()).toMatchObject([{ account: '10:1' }]);
+    workspace = 10;
+    await syncQueue.processQueue();
     expect(inCloud().customData.notes).toBe('Mine');
   });
 
@@ -426,17 +411,6 @@ describe('a contact that the cloud has', () => {
     await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
     for (let round = 0; round < 2; round += 1) await contactSyncManager.performSync();
     for (const { customData } of [inCloud(), await here()]) expect(customData.notes).toBe('Old note');
-  });
-
-  it('keeps an edit that waits with its own values apart from a later one', async () => {
-    hybridDataProvider.setOnlineStatus(false);
-    await contactService.updateCustomData(id, { notes: 'One' });
-    workspace = 20;
-    await contactService.updateCustomData(id, { notes: 'There', linkId: 'there' });
-    workspace = 10;
-    await contactService.updateCustomData(id, { email: 'a@example.com' });
-    const waiting = (await db.syncQueue.toArray()).filter(({ account }) => account === '10:1').sort((a, b) => a.timestamp - b.timestamp);
-    expect(waiting.map(({ payload }) => [!!payload.own, payload.payload])).toEqual([[true, { notes: 'One' }], [false, { email: 'a@example.com' }]]);
   });
 
   it('saves an edit that did not fit in the queue with the next edit, and by itself after a while', async () => {
@@ -485,22 +459,6 @@ describe('a contact that the cloud has', () => {
     workspace = 10;
     await syncQueue.processQueue();
     expect(inCloud().customData.notes).toBe('Mine');
-  });
-
-  it('keeps an edit that is made here while an older one is sent after another sign-in', async () => {
-    hybridDataProvider.setOnlineStatus(false);
-    await contactService.updateCustomData(id, { notes: 'Mine' });
-    workspace = 20;
-    await contactService.updateCustomData(id, { notes: 'There' });
-    await syncQueue.dropOlder({ operationType: 'delete', entityType: 'contact', entityId: id, account: '20:1', database: getCurrentDatabase() });
-    workspace = 10;
-    vi.mocked(apiClient.request).mockImplementationOnce((async (path: string, options: any) => {
-      const result = await cloud.request(path, options);
-      await dbUtils.updateContactCustomData(id, { email: 'now@example.com' });
-      return result;
-    }) as any);
-    await reconnect();
-    expect((await here()).customData).toMatchObject({ notes: 'Mine', email: 'now@example.com' });
   });
 
   it('gets an edit after a restart that could not be saved in the queue at first', async () => {

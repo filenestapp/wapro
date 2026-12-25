@@ -25,6 +25,9 @@ export const signInKey = (number: string) => `wapro_signin:${number}`;
 /** Sent when another tab has ended or connected the new sign-in that this page also uses. */
 export const SIGN_IN_LOST_EVENT = 'auth:sign-in-lost';
 
+/** Sent when another tab has connected another account, so this page cannot go on. */
+export const ACCOUNT_REPLACED_EVENT = 'auth:account-replaced';
+
 /** Sent once the panel knows its WhatsApp number. */
 export const NUMBER_KNOWN_EVENT = 'auth:number-known';
 

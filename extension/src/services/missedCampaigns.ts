@@ -4,7 +4,9 @@ import { getCover } from './access';
 import { campaignService } from './campaignService';
 import { lacksFiles } from './campaignMedia';
 import { SCHEDULE_MISSED } from './campaignResults';
-import { LEFT_AT_KEY } from './lastAccount';
+
+/** Since when the panel does not work for its account. */
+export const LEFT_AT_KEY = 'leftAt';
 
 // A campaign that is less late than this is sent.
 const LATE_MS = 3 * 60 * 60_000;

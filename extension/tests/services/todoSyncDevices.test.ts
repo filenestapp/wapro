@@ -5,6 +5,7 @@ import { closeAllDatabases, db, initializeDatabase } from '../../src/utils/datab
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider'
 import { websocketService } from '../../src/services/websocketService'
 import { billingService } from '../../src/services/billingService'
+import { setOwner } from '../../src/services/accountDatabase'
 import { syncQueue } from '../../src/services/dataProviders/syncQueue'
 import { todoSyncManager } from '../../src/services/sync/todoSyncManager'
 import { resetModuleSyncTime, getModuleByKey } from '../../src/services/syncTimeManager'
@@ -345,7 +346,7 @@ describe('one to-do on several devices (#243)', () => {
     let queued: any[] = []
     cloud.before = async method => { if (method === 'DELETE') queued = await db.syncQueue.toArray() }
     await hybridDataProvider.todos.delete('a')
-    expect(queued).toMatchObject([{ entityId: 'a', entityType: 'todo', operationType: 'delete', payload: { id: 'a', user: '1' } }])
+    expect(queued).toMatchObject([{ entityId: 'a', entityType: 'todo', operationType: 'delete', payload: { id: 'a' }, account: '10:1' }])
     expect(await db.syncQueue.count()).toBe(0)
     expect(cloud.rows.get('a').deleted).toBe(true)
   })
@@ -452,11 +453,14 @@ describe('one to-do on several devices (#243)', () => {
       expect(await db.syncQueue.count()).toBe(1)
     })
 
-    it('is sent after its user moved to another workspace', async () => {
+    it('waits for its own workspace, also for the same user', async () => {
       tenant = 20
       hybridDataProvider.setOnlineStatus(true)
       await syncQueue.processQueue()
-      await vi.waitFor(async () => expect(await db.syncQueue.count()).toBe(0))
+      expect(cloud.requests).not.toContain('DELETE /user/todos/a')
+      tenant = 10
+      await syncQueue.processQueue()
+      expect(await db.syncQueue.count()).toBe(0)
       expect(cloud.rows.get('a').deleted).toBe(true)
     })
 
@@ -469,7 +473,6 @@ describe('one to-do on several devices (#243)', () => {
       await syncQueue.processQueue()
       await sync()
       expect(await todo()).toMatchObject({ title: 'Of the second user' })
-      await expect(todoSyncManager.sendDeletion('a', '1')).rejects.toThrow('another user')
       expect(cloud.requests).not.toContain('DELETE /user/todos/a')
       expect(write).not.toHaveBeenCalled()
       expect((await db.syncQueue.toArray())[0].retryCount).toBe(0)
@@ -478,7 +481,7 @@ describe('one to-do on several devices (#243)', () => {
 
   describe('a to-do deleted while nothing can be sent (#265)', () => {
     const turnedOn = (value: boolean) => db.settings.put({ key: 'cloudSyncEnabled', value } as any)
-    const signOut = async () => { user = '0'; tenant = 0; vi.mocked(authService.isAuthenticated).mockReturnValue(false) }
+    const signOut = async () => { await setOwner('10:1'); user = '0'; tenant = 0; vi.mocked(authService.isAuthenticated).mockReturnValue(false) }
     const signIn = async (as = '1') => { user = as; tenant = 10; vi.mocked(authService.isAuthenticated).mockReturnValue(true) }
     const restart = async () => {
       (syncQueue as any).queue = []
@@ -559,50 +562,8 @@ describe('one to-do on several devices (#243)', () => {
       expect(await db.syncQueue.count()).toBe(0)
     })
 
-    // The first user made it, but it did not reach the cloud. The second one takes it over.
-    describe('sent for two users of this number', () => {
-      let first: Cloud
-      beforeEach(async () => {
-        first = cloud
-        cloud.before = method => { if (method === 'POST') throw new Error('offline') }
-        await plan()
-        expect(await todo()).toMatchObject({ sentBy: '10:1' })
-        await signOut()
-        cloud = new Cloud()
-        await signIn('2')
-      })
-      const expectDeletedForSecond = async () => {
-        await syncQueue.processQueue()
-        expect(cloud.rows.get('a').deleted).toBe(true)
-        expect(first.requests).not.toContain('DELETE /user/todos/a')
-        expect(await db.syncQueue.count()).toBe(0)
-        await sync()
-        expect(await todo()).toBeUndefined()
-      }
-
-      it('it is deleted for the second one when the answer to that upload was lost', async () => {
-        cloud.after = method => { if (method === 'POST') throw new Error('lost') }
-        expect(await todoSyncManager.performSync()).toEqual({ status: 'failed' })
-        cloud.after = null
-        expect(await todo()).toMatchObject({ sentBy: '10:2' })
-        await hybridDataProvider.todos.delete('a')
-        await expectDeletedForSecond()
-      })
-
-      it('it is deleted for the second one during that upload', async () => {
-        let deletion: Promise<void> | undefined
-        cloud.after = async method => {
-          if (method !== 'POST' || deletion) return
-          deletion = hybridDataProvider.todos.delete('a')
-          await vi.waitUntil(async () => !(await todo()))
-        }
-        await todoSyncManager.performSync()
-        await deletion
-        await expectDeletedForSecond()
-      })
-    })
-
-    it('deleted by another user of this number, it is deleted for its own user', async () => {
+    it('deleted while another account signs in, it is deleted for the account of the database', async () => {
+      await setOwner('10:1')
       await plan()
       await sync()
       const first = cloud

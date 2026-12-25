@@ -21,11 +21,11 @@ async function stored(table: string, ids: string[]): Promise<any[]> {
 const notThere = () => new APIError('The record does not exist any more', 404, 404, null, false);
 
 /** A contact that was added by hand as it is now. The contacts of WhatsApp do not say how it was added. */
-export const addedContact = (row: any, added: any) =>
+const addedContact = (row: any, added: any) =>
   added.contactInfo?.isManual ? { ...row, contactInfo: { ...row.contactInfo, isManual: true } } : row;
 
 /** The present values of the changed fields. An undefined field was not changed. */
-export const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {})
+const latest = (fields: any, row: any) => Object.fromEntries(Object.entries(fields ?? {})
   .filter(([, old]) => old !== undefined)
   // Null: the field was cleared after this change.
   .map(([field]) => [field, row[field] ?? null]));
@@ -79,13 +79,11 @@ const allOperations = (): Record<string, Record<string, Send>> => {
   return {
     contact: {
       ...records('contacts', cloud.contacts as any),
-      // `own`: the record has changed for another reason, so the change keeps the values that it had before.
       create: async payload => {
-        const row = payload.own ? payload : (await stored('contacts', [payload.id]))[0];
+        const [row] = await stored('contacts', [payload.id]);
         if (row) await cloud.contacts.create(addedContact(row, payload));
       },
-      update: async ({ id, payload, contactInfo, former, keepDeleted, own }) => {
-        if (own) return cloud.contacts.update(id, payload, contactInfo, { former, keepDeleted, own });
+      update: async ({ id, payload, contactInfo, former, keepDeleted }) => {
         const [row] = await stored('contacts', [id]);
         if (!row) throw notThere();
         return cloud.contacts.update(id, latest(payload, row.customData ?? {}), contactInfo && row.contactInfo, { former, keepDeleted });
@@ -98,7 +96,7 @@ const allOperations = (): Record<string, Record<string, Send>> => {
     knowledge: { ...records('knowledgeEntries', cloud.knowledge as any), bulkUpsert: bulk('knowledgeEntries', 'entries', entries => cloud.knowledge.bulkUpsert(entries)) },
     message: { ...records('messages', cloud.messages as any), bulkUpsert: bulk('messages', 'messages', messages => cloud.messages.bulkUpsert(messages)) },
     // Created and changed to-dos are not queued, the sync finds them.
-    todo: { delete: ({ id, user }) => todoSyncManager.sendDeletion(id, user) },
+    todo: { delete: ({ id }) => todoSyncManager.sendDeletion(id) },
     campaign: {
       ...records('campaigns', cloud.campaigns as any),
       create: ({ id }) => cloud.campaigns.createOnce(id),

@@ -250,7 +250,7 @@ describe('another tab connects another account', () => {
     setConnection('connected');
     authService.startPermissionsUpdate();
     save(2);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
     // Its timer stops too.
     expect(authService.getState().permissionsUpdateInterval).toBeNull();
     await expect(apiClient.request('/user/contacts')).rejects.toMatchObject({ code: 'NUMBER_NOT_CONFIRMED' });

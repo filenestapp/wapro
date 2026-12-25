@@ -6,7 +6,6 @@ import { DefaultCustomData } from '../../utils/functions';
 import { withoutBlockedText } from '../../utils/blockedContact';
 import { apiClient } from '../apiClient';
 import { currentAccount, watchAccount } from '../currentAccount';
-import { rememberAccount } from '../lastAccount';
 import { syncQueue } from '../dataProviders/syncQueue';
 import { AUTOMATIC_CONTACT_FIELDS, isMessagePosition } from '../../utils/database/hooks';
 import { refreshBlockedContacts } from './blockedContacts';
@@ -103,7 +102,6 @@ class ContactSyncManager {
     this.syncing = true;
     try {
       const isSame = watchAccount();
-      await rememberAccount();
       const mayPush = await refreshBlockedContacts();
       if (!isSame()) return { status: 'skipped' };
       const lastSyncIso = (await dbUtils.getSetting(this.storageKey, null)) as string | null;
@@ -265,7 +263,6 @@ class ContactSyncManager {
       return;
     }
 
-    if (existing) await syncQueue.keepWaitingValues(item.id);
     if (item.deleted) {
       if (existing) {
         await dbUtils.deleteContact(item.id);

@@ -409,6 +409,8 @@ export const initializeDatabase = async (
   userId: string,
   options?: {
     skipDefaults?: boolean;
+    /** Settings that a new database starts with instead of the usual ones. */
+    defaults?: Record<string, unknown>;
   }
 ) => {
   try {
@@ -497,8 +499,8 @@ export const initializeDatabase = async (
     if (!skipDefaults) {
       
       const defaultSettings = [
-        { key: 'theme', value: 'system' },
-        { key: 'language', value: 'en' },
+        { key: 'theme', value: options?.defaults?.theme ?? 'system' },
+        { key: 'language', value: options?.defaults?.language ?? 'en' },
         { key: 'autoSave', value: true },
         { key: 'notificationsEnabled', value: true },
         { key: 'messageDelay', value: 2000 },

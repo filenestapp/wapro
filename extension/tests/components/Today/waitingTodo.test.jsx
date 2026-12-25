@@ -13,8 +13,9 @@ vi.mock('../../../src/services/todoService', () => ({
   todoService: { list: async () => { env.onList?.(); return [...env.todos]; }, create: (payload) => env.create(payload) },
 }));
 vi.mock('../../../src/utils/database', () => ({
-  getCurrentDatabase: () => env.db, getDatabaseForUser: () => env.own,
+  getCurrentDatabase: () => env.db,
 }));
+vi.mock('../../../src/services/accountDatabase', () => ({ isDatabaseOf: () => env.db === env.own }));
 vi.mock('../../../src/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
 import { WaitingTodoDialog } from '../../../src/pages/Today/WaitingTodoDialog';

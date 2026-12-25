@@ -24,8 +24,8 @@ window.addEventListener(SHARED_CONTENT_EVENT, () => { if (kept?.status === 'miss
 const turnOnCloudSync = async () => {
   try {
     const result = await setCloudSyncEnabled(true);
-    // Signed in or changed the account after this panel started: sync starts after a restart.
-    if (result?.sessionChanged || appStartupManager.needsRestartForSync()) return 'restart';
+    // Signed in or out while it ran: sync starts after a restart.
+    if (result?.sessionChanged) return 'restart';
     if (result?.ran && result.sharedContentRead) return 'done';
   } catch (error) {
     debugLogger.error('Failed to turn on cloud sync:', error);

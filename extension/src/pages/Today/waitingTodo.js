@@ -1,7 +1,8 @@
+import { isDatabaseOf } from '../../services/accountDatabase';
 import { account } from '../../services/smartFollowUp';
 import { authService } from '../../services/authService';
 import { todoService } from '../../services/todoService';
-import { getCurrentDatabase, getDatabaseForUser } from '../../utils/database';
+import { getCurrentDatabase } from '../../utils/database';
 
 const KEEP_MS = 14 * 86400000;
 const storageKey = (scope) => `wapro.waitingTodo.v1.${scope.key}`;
@@ -41,7 +42,7 @@ export async function saveWaitingTodo(scope, chat, title, dueDate) {
     const db = getCurrentDatabase();
     const ensure = () => {
       if (account().session !== scope.session || getCurrentDatabase() !== db ||
-          db !== getDatabaseForUser(scope.owner)) throw new Error('account');
+          !isDatabaseOf(scope.owner)) throw new Error('account');
     };
     ensure();
     const todos = await todoService.list();

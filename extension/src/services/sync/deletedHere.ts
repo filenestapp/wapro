@@ -75,9 +75,7 @@ export async function changeIsRefused(entityType: string, id: string): Promise<b
 
 /** The fields that other changes of a contact in the queue send later. */
 export async function waitingFields(id: string, sent?: object): Promise<string[]> {
-  const items = (await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(currentAccount(), 'contact')).toArray())
-    // The values of these are not here any more.
-    .filter(({ payload }) => !payload?.own);
+  const items = await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(currentAccount(), 'contact')).toArray();
   // A tag that is renamed everywhere is one of the former tags.
   const fields = items.filter(({ payload }) => !payload?.keepDeleted).flatMap(({ operationType, payload }) =>
     // A contact that was added by hand is sent with all that was typed.

@@ -80,7 +80,6 @@ describe('commercial startup during an API outage', () => {
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer access-fixture');
     expect(token()).toBe('bound-fixture');
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
     await tick();
@@ -186,7 +185,6 @@ describe('commercial startup during an API outage', () => {
     expect(manager.getState()).toMatchObject({ authStatus: 'online', networkStatus: 'online' });
     expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it.each([
@@ -278,7 +276,6 @@ describe('commercial startup during an API outage', () => {
       await yes();
       await yes();
       expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-      expect(manager.needsRestartForSync()).toBe(false);
     });
 
     it('forgets the question when the panel closes', async () => {
@@ -437,7 +434,6 @@ describe('commercial startup during an API outage', () => {
         expect(authService.isNumberConfirmed()).toBe(true);
         expect(manager.getState().authStatus).toBe('online');
         expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-        expect(manager.needsRestartForSync()).toBe(false);
       });
 
       it('stops while the question is open', async () => {

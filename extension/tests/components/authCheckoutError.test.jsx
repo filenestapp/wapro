@@ -6,6 +6,9 @@ import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import UpgradeModal from '../../src/components/billing/UpgradeModal';
+import { setCover } from '../../src/services/access';
+import * as accountDatabase from '../../src/services/accountDatabase';
+import * as accountSwitch from '../../src/services/accountSwitch';
 import { authService } from '../../src/services/authService';
 import { PLAN_READ_WAIT_MS, billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
@@ -109,6 +112,62 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     } finally {
       window.removeEventListener('auth:dialog-signed-in', signedIn);
     }
+  });
+
+  describe('when the panel is loaded again for the account', () => {
+    let steps;
+    beforeEach(() => {
+      steps = [];
+      vi.spyOn(accountSwitch, 'switchAccount').mockImplementation(async () => { steps.push('reload'); });
+      vi.spyOn(window, 'open').mockImplementation(() => { steps.push('payment page'); return null; });
+      vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://checkout.stripe.com/c/pay/cs_1');
+      authService.bindWhatsApp.mockImplementation(async () => { setCover('SWITCHING'); return {}; });
+    });
+    afterEach(() => setCover(null));
+    const signIn = async (pendingUpgrade) => {
+      const signedIn = vi.fn();
+      window.addEventListener('auth:dialog-signed-in', signedIn, { once: true });
+      renderBillingModals();
+      dispatchEvent('billing:open-auth', { mode: 'login', pendingUpgrade });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      return () => {
+        window.removeEventListener('auth:dialog-signed-in', signedIn);
+        expect(signedIn).not.toHaveBeenCalled();
+      };
+    };
+
+    it('opens the payment page first', async () => {
+      signInSucceeds('login');
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['payment page', 'reload']));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      nobodyGoesOn();
+    });
+
+    it('waits until the notice about the payment is closed', async () => {
+      signInSucceeds('login', { planCode: 'pro', effectivePlanCode: 'pro', status: 'active' });
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      expect(await screen.findByText(/already/i)).toBeInTheDocument();
+      expect(steps).toEqual([]);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(steps).toEqual(['reload']);
+      nobodyGoesOn();
+    });
+  });
+
+  it('says that the content made before will belong to the first account', async () => {
+    const waits = vi.spyOn(accountDatabase, 'waitsForOwner').mockReturnValue(true);
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', { mode: 'login' });
+    expect(await screen.findByText(translations.en.authContentBefore)).toBeInTheDocument();
+    cleanup();
+    waits.mockReturnValue(false);
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', { mode: 'login' });
+    await screen.findByLabelText('Email');
+    expect(screen.queryByText(translations.en.authContentBefore)).not.toBeInTheDocument();
   });
 
   it('opens no payment page while the plan of the account is unknown', async () => {

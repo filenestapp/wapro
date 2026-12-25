@@ -31,6 +31,7 @@ import { attachHoverTips } from './ui/hoverTip';
 import { GetTodoBadgeCount } from '../utils/functions';
 import AccountCover from './AccountCover';
 import ConnectionBanner from './ConnectionBanner';
+import NewDatabaseNotice from './NewDatabaseNotice';
 import { useCover } from '../hooks/useAccess';
 import ApiErrorToast from './ui/ApiErrorToast';
 import AuthModal from './billing/AuthModal';
@@ -561,6 +562,7 @@ const Layout = ({ children, currentPage, onPageChange, onClose, pagePermissions 
           </div>
         </div>
         <ConnectionBanner />
+        <NewDatabaseNotice />
         <div ref={contentRef} className="flex-1 flex flex-col overflow-hidden relative">
           {isCurrentAllowed ? children : (
             <section className="flex flex-1 items-center justify-center overflow-y-auto p-4">
