@@ -137,6 +137,8 @@ export class PluginCards {
       }
     };
     const node = button('wa-pro-companion-link', t('companionSync'), () => void sync());
+    // Enter that is held down syncs once.
+    node.addEventListener('keydown', event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); });
     actions.append(node);
     // Built again during a sync: wait for the same answer.
     if (chatPlugins.isSyncing(pluginId, this.chatId)) void sync();

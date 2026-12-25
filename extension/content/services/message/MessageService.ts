@@ -1,7 +1,7 @@
 import { ChatMessage, PostMessage, WorkflowContext } from "../../../src/types/whatsapp";
 import { debugLogger } from '../../utils/debug';
 import { Singleton } from "../../utils/Singleton";
-import { findConversationComposeInput } from '../ui/translateButtonPlacement';
+import { findConversationComposeInput, isComposerOccupied } from '../ui/translateButtonPlacement';
 import { MainUI } from "../ui/MainUI";
 import { AutoReplyService } from "../AutoReplyService";
 import { ApiProxyService } from "../ApiProxyService";
@@ -340,7 +340,7 @@ export class MessageService extends Singleton<MessageService> {
     const done = this.startDraft(chatId);
     const current = () => !stopped() && this.WAPro === wa && options.isDraftCurrent?.() !== false &&
       SmartReplyButtonsUI.getInstance().isCurrentChat(chatId) && editor === findConversationComposeInput();
-    const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
+    const occupied = () => isComposerOccupied(editor);
     try {
       if (!current()) return fail('aiDraftCancelled');
       if (occupied()) return fail('aiDraftOccupied');
@@ -400,16 +400,21 @@ export class MessageService extends Singleton<MessageService> {
     return after ? { failure: after } : { reply };
   }
 
-  /** Writes a text into the empty box of the open chat. Returns why it did not. `written`: it can be there all the same. */
+  /** Writes a text into the empty box of the open chat. Returns why it did not. `written`: it can be there all the same. After `until` it is not written any more. */
   private async fillComposer(
     wa: WAProService, chatId: string, reply: string, editor: HTMLElement, current: () => boolean,
-    progress: { written: boolean } = { written: false }
+    progress: { written: boolean; until?: number } = { written: false }
   ): Promise<DraftFailure | undefined> {
-    const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
+    const occupied = () => isComposerOccupied(editor);
     if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return 'aiDraftCancelled';
     if (occupied()) return 'aiDraftOccupied';
     progress.written = true;
-    const result = await wa.setInputText(reply, chatId);
+    const result = progress.until === undefined
+      ? await wa.setInputText(reply, chatId) : await wa.fillEmptyInput(reply, chatId, progress.until);
+    if (result === 'OCCUPIED') {
+      progress.written = false;
+      return 'aiDraftOccupied';
+    }
     if (result === false || result === null || result === 'OFFLINE' || result?.status === 'OFFLINE' ||
         result?.success === false || result?.error || (result?.code != null && result.code !== 0)) {
       progress.written = false;
@@ -461,13 +466,15 @@ export class MessageService extends Singleton<MessageService> {
 
   /**
    * Puts a text into the box of this chat if it is open and the box is empty. Returns why it did not.
-   * `unclear`: it was put there, but was not found there afterwards. After `signal` it is not put there any more.
+   * `unclear`: it was put there, but was not found there afterwards. After `signal` or `until` it is not put there any more.
    */
-  public async fillReply(wa: WAProService, chatId: string, text: string, signal: AbortSignal): Promise<DraftFailure | 'unclear' | undefined> {
+  public async fillReply(
+    wa: WAProService, chatId: string, text: string, signal: AbortSignal, until: number
+  ): Promise<DraftFailure | 'unclear' | undefined> {
     const stopped = watchPanel();
     const editor = findConversationComposeInput();
     if (!editor) return 'aiDraftNotApplied';
-    const progress = { written: false };
+    const progress = { written: false, until };
     try {
       const problem = await this.fillComposer(wa, chatId, text, editor,
         () => !stopped() && !signal.aborted && editor === findConversationComposeInput(), progress);

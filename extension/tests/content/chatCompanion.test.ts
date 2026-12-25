@@ -715,6 +715,15 @@ describe('chat companion beside the chat', () => {
     companion.onPanelReady()
     companion.onPanelReady()
     expect(ask).toHaveBeenCalledTimes(3)
+
+    // Without an open chat too: the last one can be opened again.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chatPlugins.get(ANA)).toHaveLength(0)
+    companion.hide()
+    vi.mocked(permissions.has).mockImplementation((_name, key) => (key === 'plugins' ? before : true))
+    companion.onPanelReady()
+    expect(chatPlugins.get(ANA)).toBeUndefined()
+    expect(ask).toHaveBeenCalledTimes(3)
   })
 
   it('keeps the details open or folded in the next chat', () => {

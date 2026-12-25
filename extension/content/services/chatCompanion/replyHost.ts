@@ -2,7 +2,7 @@ import { ApiProxyService } from '../ApiProxyService';
 import { MessageService } from '../message/MessageService';
 import { isSameChatId } from '../message/autoReplyDecision.mjs';
 import type { WAProService } from '../WAProService';
-import type { ReplyHost } from './replyDesk';
+import { FILL_WAIT_MS, type ReplyHost } from './replyDesk';
 
 const messages = () => MessageService.getInstance() as MessageService;
 
@@ -17,7 +17,7 @@ export const createReplyHost = (wa: () => WAProService): Omit<ReplyHost, 'onChan
     return !!payload.data?.role?.trim() && !!payload.data?.workContent?.trim();
   },
   write: async (chatId, signal) => messages().suggestReply(wa(), chatId, signal),
-  fill: async (chatId, text, signal) => messages().fillReply(wa(), chatId, text, signal),
+  fill: async (chatId, text, signal) => messages().fillReply(wa(), chatId, text, signal, Date.now() + FILL_WAIT_MS),
   async send(chatId, text) {
     const { messageSendResult } = await wa().sendMessage(chatId, text);
     return messageSendResult === 'OK';

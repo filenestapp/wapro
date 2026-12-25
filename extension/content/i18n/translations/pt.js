@@ -130,7 +130,6 @@ export const pt = {
   viewMore: 'Ver mais',
   syncing: 'Sincronizando…',
   synced: 'Sincronizado!',
-  syncFailedReason: 'Falha na sincronização. {0}',
 
   // Quick replies
   quickReplyTitle: 'Respostas rápidas',

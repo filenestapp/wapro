@@ -130,7 +130,6 @@ export const es = {
   viewMore: 'Ver más',
   syncing: 'Sincronizando…',
   synced: '¡Sincronizado!',
-  syncFailedReason: 'Error al sincronizar. {0}',
 
   // Quick replies
   quickReplyTitle: 'Respuestas rápidas',

@@ -9,6 +9,8 @@ import { Singleton } from '../utils/Singleton';
 import { serializeMessageKey } from '../utils/messageKey';
 import { resolveCurrentAccountBusinessStatus } from '../utils/businessAccount';
 import { postMessageToWindow } from '../utils/utils';
+import { isSameChatId } from './message/autoReplyDecision.mjs';
+import { findConversationComposeInput, isComposerOccupied } from './ui/translateButtonPlacement';
 import { MediaCacheService } from './mediaCacheService';
 import { getCallLogMessageFields } from '../../src/utils/callLogMessage';
 import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation';
@@ -1061,6 +1063,19 @@ export class WAProService extends Singleton<WAProService> {
       debugLogger.error('Error opening chat:', error);
       return null;
     }
+  }
+
+  /**
+   * Puts a text into the box of the open chat, only if this is the chat, the box is empty and it is not too late.
+   * All in one step: the caller asks from another place, and meanwhile the person can have typed something.
+   */
+  public async fillEmptyInput(text: string, chatId: string, until: number): Promise<any> {
+    const chat = window.WPP?.chat?.getActiveChat?.();
+    const editor = findConversationComposeInput();
+    if (!editor || Date.now() >= until || !isSameChatId(chat?.id?._serialized, chatId)) return false;
+    if (isComposerOccupied(editor)) return 'OCCUPIED';
+    // With an ID, WhatsApp would look for the chat first and write later.
+    return this.setInputText(text);
   }
 
   // Set input text

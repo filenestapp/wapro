@@ -255,7 +255,6 @@ export const ko = {
   viewMore: '더 보기',
   syncing: '동기화 중…',
   synced: '동기화됨',
-  syncFailedReason: '동기화하지 못했습니다. {0}',
 
   // Quick replies
   quickReplyTitle: '빠른 답장',

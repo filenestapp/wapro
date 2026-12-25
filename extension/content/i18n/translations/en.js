@@ -64,7 +64,6 @@ export const en = {
   viewMore: 'View More',
   syncing: 'Syncing…',
   synced: 'Synced!',
-  syncFailedReason: 'Sync failed. {0}',
 
   // Quick replies
   quickReplyTitle: 'Quick Reply - Knowledge Base',

@@ -71,13 +71,13 @@ it('shows the reason as text when the sync failed, and allows another try', asyn
   const { button, alert } = openTooltip();
   button.click();
   answer({ success: false, error: 'Several contacts <b>match</b>' });
-  await vi.waitFor(() => expect(alert()).toBe('Sync failed. Several contacts <b>match</b>'));
+  await vi.waitFor(() => expect(alert()).toBe('Several contacts <b>match</b>'));
   expect(button.textContent).toBe('🔄 Sync');
 
   button.click();
   expect(alert()).toBeUndefined();
   answer({ success: false });
-  await vi.waitFor(() => expect(alert()).toBe('Sync failed.'));
+  await vi.waitFor(() => expect(alert()).toBe('Not synced.'));
 });
 
 it('goes through the desktop bridge in the desktop app', async () => {
@@ -115,7 +115,7 @@ it('gives up after a while, and when the panel restarts', async () => {
   const { button, alert } = openTooltip();
   button.click();
   await vi.advanceTimersByTimeAsync(310000);
-  expect(alert()).toBe('Sync failed. No answer.');
+  expect(alert()).toBe('No result arrived in time. It may have run already. Check first, then decide whether to run it again');
 
   button.click();
   fromWindow(panel, { type: 'APP_READY', payload: { permissions: {} } });
@@ -123,7 +123,7 @@ it('gives up after a while, and when the panel restarts', async () => {
   expect(button.textContent).toBe('Syncing…');
   fromWindow(panel, { type: 'APP_READY', payload: { btnConfig: {} } });
   await vi.advanceTimersByTimeAsync(0);
-  expect(alert()).toBe('Sync failed. WA Pro restarted. Please try again.');
+  expect(alert()).toBe('No result arrived in time. It may have run already. Check first, then decide whether to run it again');
 });
 
 it('keeps a sync running when the tooltip closes, and shows it when opened again', async () => {
@@ -148,7 +148,7 @@ it('keeps a sync running when the tooltip closes, and shows it when opened again
   third.button.click();
   expect(requests()).toHaveLength(2);
   answer({ success: false, error: 'No' });
-  await vi.waitFor(() => expect(third.alert()).toBe('Sync failed. No'));
+  await vi.waitFor(() => expect(third.alert()).toBe('No'));
   expect(openTooltip().button.textContent).toBe('🔄 Sync');
 });
 
@@ -198,7 +198,7 @@ it('notices a restart also when the panel was still starting at the click', asyn
   await Promise.resolve();
   expect(button.textContent).toBe('Syncing…');
   fromWindow(panel, ready);
-  await vi.waitFor(() => expect(alert()).toBe('Sync failed. WA Pro restarted. Please try again.'));
+  await vi.waitFor(() => expect(alert()).toBe('No result arrived in time. It may have run already. Check first, then decide whether to run it again'));
 });
 
 it('keeps two plugins apart, and the chat the tooltip was opened for', async () => {
@@ -210,7 +210,7 @@ it('keeps two plugins apart, and the chat the tooltip was opened for', async () 
   const [one, two] = requests();
   expect(one.payload).toEqual({ pluginId: 'one', chatId: '111@c.us' });
   answer({ success: false, error: 'No' }, two.requestId);
-  await vi.waitFor(() => expect(second.alert()).toBe('Sync failed. No'));
+  await vi.waitFor(() => expect(second.alert()).toBe('No'));
   expect(first.button.textContent).toBe('Syncing…');
   answer({ success: true }, one.requestId);
   await vi.waitFor(() => expect(first.button.textContent).toBe('✓ Synced!'));

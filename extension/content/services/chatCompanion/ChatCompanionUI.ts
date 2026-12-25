@@ -178,6 +178,8 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     const mayUsePlugins = PermissionService.getInstance().has('pages', 'plugins');
     const isChanged = this.mayUsePlugins !== undefined && this.mayUsePlugins !== mayUsePlugins;
     this.mayUsePlugins = mayUsePlugins;
+    // Also without an open chat: the last one can be opened again.
+    if (isChanged) chatPlugins.clear();
     if (!this.chatId) return;
     // Without the plan the plugins answer only why they cannot be used.
     if (isChanged && !isPanelCovered()) chatPlugins.reload(this.chatId);
