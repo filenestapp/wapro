@@ -36,6 +36,7 @@ import messages from './messages.js';
 import messageForwarding from './messageForwarding.js';
 import navigation from './navigation.js';
 import pauseResume from './pauseResume.js';
+import ownContacts from './ownContacts.js';
 import phoneInput from './phoneInput.js';
 import placeholders from './placeholders.js';
 import settings from './settings.js';
@@ -91,6 +92,7 @@ export default {
   ...messageForwarding,
   ...navigation,
   ...pauseResume,
+  ...ownContacts,
   ...phoneInput,
   ...placeholders,
   ...settings,

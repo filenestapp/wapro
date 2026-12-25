@@ -6,6 +6,7 @@ import Modal from '../../../components/ui/Modal';
 import LanguageSelector from '../../../components/ui/LanguageSelector';
 import ActionsSelector from '../../../components/ui/ActionsSelector';
 import { changedFields, editContact, editTags } from '../utils/editContact';
+import { isOwnContact } from '../../../utils/ownContacts';
 import { errorText } from '../../../utils/failureText';
 
 /**
@@ -163,7 +164,8 @@ const ContactModal = ({
         // It can be deleted in the admin portal and still be here, for example because of a new message.
         if (await contactService.get(contactId)) await contactService.refresh(contactId);
 
-        if (await contactService.get(contactId)) {
+        const saved = await contactService.get(contactId);
+        if (saved && isOwnContact(saved)) {
           showAlert({
             title: t('error'),
             message: t('contactAlreadyExists'),

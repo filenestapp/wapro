@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Clock, GitBranch, Globe, MessageSquare, Settings2 } from 'lucide-react';
 import ActionSelect from '../../../../components/integrations/ActionSelect';
 import { sendsMessages } from '../../../../components/integrations/actionInputs';
+import RecipientCount from '../RecipientCount';
 import { getWorkflowNodeLabel, WORKFLOW_NODE_TYPES } from '../../utils/workflowGraph';
 
 const WorkflowNodeProperties = ({
@@ -12,6 +13,7 @@ const WorkflowNodeProperties = ({
   actions = null,
   actionsProblem = '',
   messageTemplates = [],
+  countRecipients,
   readOnly = false,
   t,
 }) => {
@@ -87,6 +89,7 @@ const WorkflowNodeProperties = ({
 
         {node.type === WORKFLOW_NODE_TYPES.MESSAGE && (
           <MessageFields
+            countRecipients={countRecipients}
             node={node}
             updateData={updateData}
             messageTemplates={messageTemplates}
@@ -157,8 +160,9 @@ const IntegrationFields = ({ node, updateData, actions, actionsProblem, readOnly
   </>
 );
 
-const MessageFields = ({ node, updateData, messageTemplates, readOnly, t }) => (
+const MessageFields = ({ node, updateData, messageTemplates, countRecipients, readOnly, t }) => (
   <>
+    <RecipientCount filters={node.data?.contactFilters} countRecipients={countRecipients} t={t} />
     <Field label={t('messageSource') || 'Message Source'}>
       <select
         value={node.data?.messageTemplateId || 'custom'}

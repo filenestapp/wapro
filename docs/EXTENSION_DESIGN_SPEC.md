@@ -49,7 +49,7 @@
 ## 3. Known Workflows Runtime Pitfalls (Stage 3 Audit)
 
 1. **Infer flow type from content, not `actionType`**: `src/services/workflowService.ts` determines flow type in order: `workflowGraph` present → diagram flow; template or text present → send message; otherwise → integration action (`actionId`). Saved flows may omit `actionType`.
-2. **Unfiltered send-message flows**: If a send-message flow has no contact filter criteria configured, it targets all personal contacts — keep the red warning notice in the editor.
+2. **Unfiltered send-message flows**: If a send-message flow has no contact filter criteria configured, it targets all of the user's own contacts (saved, chatted with, added by hand, or with a note, tag or date; never blocked ones) — keep the red warning notice in the editor and the number of people who get it now. Members of groups without any contact are not included. Lists leave them out too, but say how many and show them with one click.
 3. **Integration actions run on the server**: Flows and plugins hold only an `actionId`, never an address, key or token. `src/services/integrationService.ts` runs actions over HTTP only, because a request repeated after a WebSocket timeout could write twice. See `COMMERCIAL_CONTRACT.md` §4.4.
 4. **"Run next" behavior**: Only pre-selects the next flow inside the result modal; it does not auto-execute without user confirmation. An integration action in that flow gets the original message, not the text edited in the modal.
 

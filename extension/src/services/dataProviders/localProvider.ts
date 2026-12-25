@@ -71,7 +71,7 @@ class LocalContactProvider implements ContactDataProvider {
     if (!contact.id) {
       throw new Error('Local provider requires contact.id');
     }
-    await dbUtils.addContact(contact as DbContact);
+    if (!contact.contactInfo?.isManual || !(await dbUtils.markAddedByHand(contact as DbContact))) await dbUtils.addContact(contact as DbContact);
     const created = await dbUtils.getContact(contact.id);
     return created || (contact as DbContact);
   }

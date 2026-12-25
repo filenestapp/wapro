@@ -75,6 +75,25 @@ describe('bulk recipient picker', () => {
     expect(person(4)).not.toBeChecked();
   });
 
+  it('lists people without any contact only when asked for, and selects them only then', async () => {
+    const member = { id: '99@lid', contactInfo: { name: 'Person 99', hasChat: false }, customData: { customTags: [] } };
+    contactService.list.mockResolvedValue([...people, member, team]);
+    await openPicker();
+    expect(button(/^Personal/)).toHaveTextContent('23');
+    fireEvent.click(button('Select all matches (21)'));
+    expect(button('Selected (21)')).toBeEnabled();
+    expect(screen.getByText('Not listed: people without any contact, mostly members of groups (1).')).toBeVisible();
+    fireEvent.click(button('Show them'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    fireEvent.click(person(99));
+    expect(button('Selected (22)')).toBeEnabled();
+    fireEvent.click(button('Back to my contacts'));
+    expect(button('1 selected outside results')).toBeVisible();
+    fireEvent.click(button('1 selected outside results'));
+    fireEvent.click(button('Next page'));
+    expect(person(99)).toBeChecked();
+  });
+
   it('returns to the previous page after removing the final item on a selected page', async () => {
     await openPicker();
     fireEvent.click(button('Select all matches (21)'));

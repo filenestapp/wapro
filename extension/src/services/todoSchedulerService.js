@@ -480,8 +480,9 @@ class TodoSchedulerService {
       // Decide Flow plan access before claiming workflow to-dos so an unknown plan keeps
       // the to-do pending for the next check.
       let refusedError = null;
+      let targetWorkflow = null;
       if (current.executionConfig?.type === 'workflow' && current.executionConfig.workflowId) {
-        const targetWorkflow = await this.getWorkflowFromDb(originalDb, current.executionConfig.workflowId);
+        targetWorkflow = await this.getWorkflowFromDb(originalDb, current.executionConfig.workflowId);
         if (!isClaimContextActive(session, originalDb)) {
           return false;
         }
@@ -506,6 +507,14 @@ class TodoSchedulerService {
       // It waits for the connection, or it would count as executed without having sent anything.
       if (!refusedError && isOffline()) {
         return true;
+      }
+
+      // It waits until all contacts are known, or a flow for everybody would leave some out.
+      if (!refusedError && targetWorkflow && await workflowService.needsChats(targetWorkflow)) {
+        return true;
+      }
+      if (!isClaimContextActive(session, originalDb)) {
+        return false;
       }
 
       const claim = await this.claimTodoRun(originalDb, todo.id, new Date(), { refusedError });

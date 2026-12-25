@@ -15,7 +15,7 @@ const stubs = {
   database: `export const getCurrentDatabase = () => ({}), getDatabaseForUser = () => null, initializeDatabase = async () => {}, closeUserDatabase = async () => {}, db = {}, dbUtils = new Proxy({}, { get: () => async () => [] });`,
   whatsapp: 'export default { getCurrentUser: async () => ({}), sendToContent() {}, request: async () => [], on() {}, off() {} };',
   contactService: `export const contactService = { list: async () => Array.from({length: 60}, (_, i) => ({
-    id: '1555000' + (1000 + i) + '@c.us', contactInfo: { formattedName: 'Sample ' + i, phone: '1555000' + (1000 + i) }, customData: {}
+    id: '1555000' + (1000 + i) + '@c.us', contactInfo: { formattedName: 'Sample ' + i, phone: '1555000' + (1000 + i), isMyContact: true }, customData: {}
   })) };`,
   campaignService: 'export const campaignService = new Proxy({}, { get: () => async () => [] });',
   authService: 'export class StaleSignInError extends Error {} export const authService = { isAuthenticated: () => false };',

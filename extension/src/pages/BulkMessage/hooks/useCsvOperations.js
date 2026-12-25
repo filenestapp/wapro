@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
+import { isOwnContact } from '../../../utils/ownContacts';
 import { campaignService } from '../../../services/campaignService';
 import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
@@ -156,7 +157,8 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
         if (normalizedPhone) {
           // It's a valid phone number
           const contactId = `${normalizedPhone}@c.us`;
-          if (contactsCache.has(contactId)) {
+          // One that is only here because WhatsApp reported it is added like a new one.
+          if (contactsCache.has(contactId) && isOwnContact(contactsCache.get(contactId))) {
             existingCount++;
           } else {
             try {
@@ -197,9 +199,8 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
       dispatchSession?.assertCurrent();
       if (newlyCreatedContacts.length > 0) {
         setContacts(prev => {
-          const existingIds = new Set(prev.map(contact => contact.id));
-          const toAppend = newlyCreatedContacts.filter(contact => !existingIds.has(contact.id));
-          return toAppend.length > 0 ? [...prev, ...toAppend] : prev;
+          const added = new Map(newlyCreatedContacts.map(contact => [contact.id, contact]));
+          return [...prev.filter(contact => !added.has(contact.id)), ...added.values()];
         });
       }
 

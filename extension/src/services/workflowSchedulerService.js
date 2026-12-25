@@ -440,6 +440,15 @@ class WorkflowSchedulerService {
         return true;
       }
 
+      // It waits until all contacts are known. The page of the flows says so.
+      if (!refusedError && await workflowService.needsChats(current)) {
+        return true;
+      }
+      if (!isClaimContextActive(session, originalDb)) {
+        this.clearCache();
+        return false;
+      }
+
       const claim = await this.claimWorkflowRun(originalDb, workflow.id, new Date(), { refusedError });
       this.cacheExpiry = null;
 

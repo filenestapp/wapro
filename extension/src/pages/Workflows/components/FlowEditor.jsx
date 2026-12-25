@@ -3,6 +3,7 @@ import { ChevronDown, GitBranch, Trash2, X } from 'lucide-react';
 import { AVAILABLE_ICONS, getIcon } from '../../../config/iconConfig';
 import ActionSelect from '../../../components/integrations/ActionSelect';
 import { sendsMessages } from '../../../components/integrations/actionInputs';
+import RecipientCount from './RecipientCount';
 import { TRIGGERS, applyTrigger, describeAudience, flowTrigger } from '../utils/flowSentences';
 
 const EMPTY_FILTERS = {
@@ -77,7 +78,7 @@ const ChipToggle = ({ on, onClick, children }) => (
 );
 
 /** Who receives a "send a message" flow. */
-const AudienceFields = ({ filters, onChange, labels, tags, t }) => {
+const AudienceFields = ({ filters, onChange, countRecipients, labels, tags, t }) => {
   const f = { ...EMPTY_FILTERS, ...(filters || {}) };
   const set = (patch) => onChange({ ...f, ...patch });
   const toggle = (key, value) => {
@@ -92,6 +93,7 @@ const AudienceFields = ({ filters, onChange, labels, tags, t }) => {
       <p className={`text-sm ${everyone ? 'text-[#B42318] dark:text-red-300' : 'text-[#16132B] dark:text-gray-100'}`}>
         {everyone ? t('fpEveryoneWarning') : t('fpAudienceNow', { who: describeAudience(f, t, labelName) })}
       </p>
+      <RecipientCount filters={filters} countRecipients={countRecipients} t={t} />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('fpBirthday')} htmlFor="fp-birthday">
@@ -158,6 +160,7 @@ const FlowEditor = ({
   locked = false,
   integrationsAllowed = false,
   workflows,
+  countRecipients,
   messageTemplates,
   labels,
   tags,
@@ -360,7 +363,7 @@ const FlowEditor = ({
                     />
                   )}
                   <Field label={t('fpWho')}>
-                    <AudienceFields filters={form.contactFilters} onChange={(filters) => change({ contactFilters: filters })} labels={labels} tags={tags} t={t} />
+                    <AudienceFields filters={form.contactFilters} onChange={(filters) => change({ contactFilters: filters })} countRecipients={countRecipients} labels={labels} tags={tags} t={t} />
                   </Field>
                 </>
               )}

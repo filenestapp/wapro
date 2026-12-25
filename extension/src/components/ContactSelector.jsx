@@ -5,6 +5,8 @@ import { useTranslation } from '../hooks/useTranslation';
 import UnifiedTabs from './ui/UnifiedTabs';
 import whatsappService from '../services/whatsapp';
 import { filterContactsByCED, getCedFilterOptions } from '../utils/contactSortFilter';
+import OtherContactsNotice from './OtherContactsNotice';
+import { isOwnContact } from '../utils/ownContacts';
 import {
   getContactDisplayName,
   getContactPhone,
@@ -42,6 +44,7 @@ const ContactSelector = ({
   const [selectedCustomTags, setSelectedCustomTags] = useState([]);
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [showOthers, setShowOthers] = useState(false);
   const [whatsappLabels, setWhatsappLabels] = useState([]);
   const [labelsLoading, setLabelsLoading] = useState(false);
   const [enableCedFilter, setEnableCedFilter] = useState(false);
@@ -197,7 +200,7 @@ const ContactSelector = ({
     return base;
   }, [contacts, activeTab, selectedCustomTags, selectedLabels]);
 
-  const filtered = useMemo(() => {
+  const matching = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     let base = tabFiltered;
 
@@ -212,6 +215,11 @@ const ContactSelector = ({
     // Sort by priority: pin > ced (asc) > preview timestamp (desc) > hasChat > others
     return sortContactsForSelector(base);
   }, [tabFiltered, debouncedQuery, enableCedFilter, cedFilterDays]);
+
+  // People that the user never had contact with are only listed when asked for, or if they are already selected.
+  const others = useMemo(() => matching.filter(c => !isOwnContact(c)), [matching]);
+  const filtered = useMemo(() => (showOthers ? others : matching.filter(c => isOwnContact(c) || value?.includes(c.id))),
+    [matching, others, showOthers, value]);
 
   // Calculate paginated contacts
   const paginatedContacts = useMemo(() => {
@@ -228,7 +236,12 @@ const ContactSelector = ({
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [tabFiltered.length, debouncedQuery, selectedCustomTags, selectedLabels, enableCedFilter, cedFilterDays]);
+  }, [tabFiltered.length, debouncedQuery, selectedCustomTags, selectedLabels, enableCedFilter, cedFilterDays, showOthers]);
+
+  // Another tab or filter starts with the own contacts again
+  useEffect(() => {
+    setShowOthers(false);
+  }, [activeTab, selectedCustomTags, selectedLabels, enableCedFilter]);
 
   // Pagination handlers - memoized with useCallback
   const handlePageChange = useCallback((page) => {
@@ -356,7 +369,7 @@ const ContactSelector = ({
       </div> */}
       <UnifiedTabs
         tabs={[
-          { key: 'personal', label: t('Personal'), count: contacts.filter(isPersonalContact).length },
+          { key: 'personal', label: t('Personal'), count: contacts.filter(contact => isPersonalContact(contact) && isOwnContact(contact)).length },
           { key: 'group', label: t('Groups'), count: contacts.filter(isGroupContact).length }
         ]}
         activeTab={activeTab}
@@ -507,6 +520,7 @@ const ContactSelector = ({
           </button>
         </div>
       </div>
+      <OtherContactsNotice count={others.length} showing={showOthers} onChange={setShowOthers} />
       <div className="max-h-64 overflow-auto flex flex-col gap-1">
         {labelsLoading || filtered.length === 0 ? (
           <div className="text-xs text-gray-500 flex items-center justify-center gap-2">

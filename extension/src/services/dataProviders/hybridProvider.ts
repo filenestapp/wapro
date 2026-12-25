@@ -251,7 +251,7 @@ export class HybridDataProvider implements DataProvider {
         const result = await localDataProvider.contacts.create(contact);
         // 异步同步到远程
         await this.syncToRemote(
-          () => remoteDataProvider.contacts.create(contact),
+          () => remoteDataProvider.contacts.create({ ...contact, contactInfo: result.contactInfo }),
           'create',
           'contact',
           result.id,

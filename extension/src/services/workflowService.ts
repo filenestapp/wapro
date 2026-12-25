@@ -23,6 +23,9 @@ import {
   hasPlaceholders
 } from '../utils/functions';
 import { convertContactIdToKey } from '../utils/common';
+import { isOwnRecipient } from '../utils/ownContacts';
+import { sendsToEverybody } from '../pages/Workflows/utils/flowAudience';
+import { areChatsKnown, waitForChats } from './chatsKnown';
 import {
   getExecutableWorkflowNodes,
   validateWorkflowGraph,
@@ -44,6 +47,8 @@ import { shownError } from '../utils/failureText';
 /**
  * Workflow Service - Executes workflow actions
  */
+/** WhatsApp's chats are known about a minute after its start. */
+const CHATS_WAIT_MS = 120_000;
 /** A Flow has its own text when an action did not run: the steps before it may have run. */
 const FLOW_TEXTS: Record<string, string> = {
   INTEGRATION_STOPPING: 'cnErrStoppingFlow',
@@ -117,6 +122,13 @@ class WorkflowService {
         throw new WorkflowIntegrationAccessError();
       }
       session.assertCurrent();
+
+      // Before any step, so that none is repeated when the user starts the flow again. The schedulers have checked it.
+      if (checkFlowPlan && await this.needsChats(action)) {
+        const areKnown = await waitForChats(context.automatic ? CHATS_WAIT_MS : 0);
+        session.assertCurrent();
+        if (!areKnown) return { data: null, message: t('flowChatsLoading'), code: -1 };
+      }
 
       // Step 3: Execute the action
       const result = await this.executeAction(actionConfig, context, functionId, visitedWorkflowIds, session);
@@ -435,7 +447,7 @@ class WorkflowService {
     session.assertCurrent();
 
     // Step 1: Filter contacts based on contactFilters
-    const filteredContacts = await this.filterContactsByConfig(actionConfig.contactFilters);
+    const filteredContacts = await this.getRecipients(actionConfig.contactFilters);
     session.assertCurrent();
 
     if (!filteredContacts || filteredContacts.length === 0) {
@@ -584,12 +596,22 @@ class WorkflowService {
     }
   }
 
+  /** Whether a flow for everybody would leave out customers whose chats WhatsApp has not loaded yet. */
+  async needsChats(action: DbAction): Promise<boolean> {
+    return !areChatsKnown() && sendsToEverybody(action, await hybridDataProvider.actions.list());
+  }
+
+  /** Who gets a message now. Also counted in the editor. Without conditions these are the user's own contacts. */
+  async getRecipients(contactFilters: any): Promise<any[]> {
+    return (await this.filterContactsByConfig(contactFilters)).filter(isOwnRecipient);
+  }
+
   /**
    * Filter contacts based on contactFilters configuration
    */
   private async filterContactsByConfig(contactFilters: any): Promise<any[]> {
     if (!contactFilters) {
-      // If no filters, return all personal contacts
+      // Without conditions these are all people. getRecipients keeps the own contacts.
       const allContacts = await contactService.list();
       return allContacts.filter(c => {
         const serverName = c.contactInfo?.serverName || '';
