@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
+	"gorm.io/datatypes"
 )
 
 func TestAdminCallLogParticipantConditionsRequireAtLeastOneParty(t *testing.T) {
@@ -322,6 +323,7 @@ func TestAdminCallLogContactMappingKeysIncludeLookupAliases(t *testing.T) {
 		UserID:            395,
 		ContactExternalID: "263019636490321@lid",
 		Phone:             "6593424397",
+		ContactInfo:       datatypes.JSON(`{"duplicateIds":["6593424397@c.us"]}`),
 	}
 	mappings := []models.CloudContactMapping{
 		{
@@ -344,5 +346,24 @@ func TestAdminCallLogContactMappingKeysIncludeLookupAliases(t *testing.T) {
 		if mapped.ID != 323478 || mapped.Phone != "6593424397" {
 			t.Fatalf("unexpected mapped contact for %s: %#v", lookup, mapped)
 		}
+	}
+}
+
+func TestAdminCallLogContactMappingsPreferTheExactID(t *testing.T) {
+	contact := func(id uint, externalID, info string) models.CloudContact {
+		return models.CloudContact{BaseModel: models.BaseModel{ID: id}, ContactExternalID: externalID, ContactInfo: datatypes.JSON(info)}
+	}
+	number := contact(1, "1@c.us", `{"duplicateIds":["2@lid"]}`)
+	hidden := contact(2, "2@lid", `{}`)
+	several := contact(3, "3@lid", `{"duplicateIds":["4@lid","5@lid"]}`)
+	result := mapAdminCallLogContactsByMappings([]models.CloudContact{hidden}, []models.CloudContactMapping{
+		{LookupValue: "2@lid", Contact: number},
+		{LookupValue: "4@lid", Contact: several},
+	})
+	if got := result[adminCallLogContactKey(0, 0, "2@lid")]; got.ID != hidden.ID {
+		t.Fatalf("a contact with this ID comes first, got %d", got.ID)
+	}
+	if got, ok := result[adminCallLogContactKey(0, 0, "4@lid")]; ok {
+		t.Fatalf("unexpected contact %d", got.ID)
 	}
 }

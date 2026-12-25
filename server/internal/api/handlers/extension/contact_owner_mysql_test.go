@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,4 +504,64 @@ func TestContactSyncOfTwoIDsMySQL(t *testing.T) {
 		t.Fatalf("deleted: %+v", result)
 	}
 	expect(hidden, hidden, "Hidden")
+}
+
+// A list of duplicates counts only if it is one pair of IDs.
+func TestContactDuplicateListsMySQL(t *testing.T) {
+	db := contactTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.AutoMigrate(&models.CloudContact{}, &models.CloudContactMapping{}))
+	check(db.Exec("CREATE TABLE users(id BIGINT PRIMARY KEY, tenant_id BIGINT)").Error)
+	check(db.Exec("INSERT INTO users VALUES (1,1)").Error)
+	ctx := t.Context()
+	user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1}
+	service := services.NewCloudContactService(repositories.NewCloudContactRepository(db))
+	create := func(id string, info map[string]any) *models.CloudContact {
+		t.Helper()
+		c, err := service.CreateContactByUser(ctx, user, services.CreateContactInput{ExternalID: id, ContactInfo: info, IsActive: true})
+		check(err)
+		return c
+	}
+	aliases := func(id uint) (values []string) {
+		t.Helper()
+		check(db.Model(&models.CloudContactMapping{}).Where("contact_id = ?", id).Order("lookup_value").Pluck("lookup_value", &values).Error)
+		return values
+	}
+	gone := func(id string) {
+		t.Helper()
+		if _, err := service.GetContactByUser(ctx, user, id); !errors.Is(err, services.ErrCloudContactNotFound) {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+
+	// A list and its mappings from before.
+	kept := create("1@lid", map[string]any{"phone": "1"})
+	check(db.Exec(`UPDATE cloud_contacts SET contact_info = '{"phone":"1","duplicateIds":["2@lid","3@lid","4@c.us"]}' WHERE id = ?`, kept.ID).Error)
+	for _, id := range []string{"2@lid", "3@lid", "4@c.us"} {
+		check(db.Create(&models.CloudContactMapping{TenantID: 1, UserID: 1, ContactID: kept.ID, LookupValue: id, LookupType: "whatsapp_id", ContactExternalID: "1@lid"}).Error)
+	}
+	gone("3@lid")
+	if c := create("2@lid", map[string]any{"formattedPhone": "Unknown user"}); c.ContactExternalID != "2@lid" || c.Phone != "" {
+		t.Fatalf("another contact: %s, phone %q", c.ContactExternalID, c.Phone)
+	}
+
+	// The import of a device sends an empty list with the same version.
+	_, err := service.PushByUser(ctx, user, []services.CloudContactUpsert{{ID: "1@lid", Version: 1, IsActive: true, ContactInfo: map[string]any{"duplicateIds": []string{}}}})
+	check(err)
+	if values := aliases(kept.ID); !slices.Equal(values, []string{"1", "1@lid"}) {
+		t.Fatalf("after the correction: %v", values)
+	}
+
+	// A correct one still leads to the same person.
+	create("5@c.us", map[string]any{"phone": "5", "duplicateIds": []string{"6@lid"}})
+	c, err := service.GetContactByUser(ctx, user, "6@lid")
+	check(err)
+	if c.ContactExternalID != "5@c.us" {
+		t.Fatal(c.ContactExternalID)
+	}
 }

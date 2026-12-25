@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,7 +36,6 @@ type CloudContactRepository interface {
 // ContactWriter is bound to one owner and one database transaction.
 // Find includes exact tombstones so a retry never inserts over a deletion.
 type ContactWriter interface {
-	Find(externalID string) (*models.CloudContact, error)
 	// FindExact ignores aliases. Another contact with the ID as an alias has its own content.
 	FindExact(externalID string) (*models.CloudContact, error)
 	Create(contact *models.CloudContact) error
@@ -83,10 +83,6 @@ func (r *cloudContactRepository) WithOwner(ctx context.Context, tenantID, userID
 		}
 		return fn(&contactWriter{repo: &cloudContactRepository{db: tx}, ctx: ctx, tenantID: tenantID, userID: userID})
 	})
-}
-
-func (w *contactWriter) Find(externalID string) (*models.CloudContact, error) {
-	return w.repo.FindOwned(w.ctx, w.tenantID, w.userID, externalID)
 }
 
 func (w *contactWriter) FindExact(externalID string) (*models.CloudContact, error) {
@@ -188,6 +184,9 @@ func (r *cloudContactRepository) FindOwned(ctx context.Context, tenantID, userID
 		Take(&contact).Error
 	if err != nil {
 		return nil, err
+	}
+	if !isCloudContactIdentifier(&contact, externalID) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &contact, nil
 }
@@ -318,9 +317,7 @@ func cloudContactMappingIdentifiers(contact *models.CloudContact) []string {
 
 	var contactInfo map[string]any
 	if len(contact.ContactInfo) > 0 && json.Unmarshal(contact.ContactInfo, &contactInfo) == nil {
-		for _, value := range extractCloudContactDuplicateIDs(contactInfo) {
-			add(value)
-		}
+		add(sureCloudContactDuplicateID(contact.ContactExternalID, extractCloudContactDuplicateIDs(contactInfo)))
 	}
 
 	for _, identifier := range append([]string{}, identifiers...) {
@@ -330,6 +327,35 @@ func cloudContactMappingIdentifiers(contact *models.CloudContact) []string {
 	}
 
 	return identifiers
+}
+
+// isCloudContactIdentifier tells whether a mapping is still right. The contact can have been saved under other rules.
+func isCloudContactIdentifier(contact *models.CloudContact, value string) bool {
+	return slices.Contains(cloudContactMappingIdentifiers(contact), strings.TrimSpace(value))
+}
+
+// sureCloudContactDuplicateID returns the other ID of the person. WhatsApp has one with the phone number (@c.us) and one
+// without it (@lid). Any other list is not used.
+func sureCloudContactDuplicateID(externalID string, duplicateIDs []string) string {
+	other := ""
+	for _, id := range duplicateIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || id == other || id == strings.TrimSpace(externalID) {
+			continue
+		}
+		if other != "" {
+			return ""
+		}
+		other = id
+	}
+	number, hidden := strings.TrimSpace(externalID), other
+	if strings.HasSuffix(number, "@lid") {
+		number, hidden = hidden, number
+	}
+	if !strings.HasSuffix(number, "@c.us") || !strings.HasSuffix(hidden, "@lid") {
+		return ""
+	}
+	return other
 }
 
 func extractCloudContactDuplicateIDs(contactInfo map[string]any) []string {

@@ -193,7 +193,8 @@ func extractContactIndexedFields(contactInfo map[string]any) (server string, dis
 
 	server = firstStringValue(contactInfo, "server")
 	displayName = firstStringValue(contactInfo, "displayName", "formattedName", "name", "pushname", "shortName", "notifyName", "verifiedName")
-	phone = firstPhoneValue(contactInfo, "phone", "formattedPhone")
+	// formattedPhone is only a text to show. Many people can have the same one.
+	phone = firstPhoneValue(contactInfo, "phone")
 	if phone == "" {
 		if phoneNumber, ok := contactInfo["phoneNumber"].(map[string]any); ok {
 			phone = firstPhoneValue(phoneNumber, "phoneNumber.user", "phoneNumber._serialized")
@@ -322,7 +323,8 @@ func (s *cloudContactService) CreateContactByUser(ctx context.Context, user *mod
 	var c *models.CloudContact
 	err := s.contacts.WithOwner(ctx, user.TenantID, user.ID, func(tx repositories.ContactWriter) error {
 		var err error
-		c, err = tx.Find(input.ExternalID)
+		// Not the contact that lists this ID as its duplicate: that list can be out of date.
+		c, err = tx.FindExact(input.ExternalID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c, err = insertContact(tx, user, input)
 			return err

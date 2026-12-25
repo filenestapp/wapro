@@ -62,3 +62,22 @@ func TestCloudContactMappingIdentifiersNormalizePhoneFromDuplicateID(t *testing.
 		t.Fatalf("unexpected mapping identifiers: got %#v want %#v", identifiers, expected)
 	}
 }
+
+func TestCloudContactMappingIdentifiersUseOnlyPairsOfIDs(t *testing.T) {
+	for name, test := range map[string]struct{ id, duplicates string }{
+		"several":              {"1@c.us", `["2@lid","3@lid"]`},
+		"two without a number": {"1@lid", `["2@lid"]`},
+		"two with a number":    {"1@c.us", `["2@c.us"]`},
+		"no list":              {"1@lid", `"2@c.us"`},
+		"an empty list":        {"1@lid", `[]`},
+		"a group":              {"1@g.us", `["2@lid"]`},
+		"the own ID":           {"1@lid", `["1@lid"]`},
+	} {
+		contact := &models.CloudContact{ContactExternalID: test.id, ContactInfo: datatypes.JSON(`{"duplicateIds":` + test.duplicates + `}`)}
+		for _, identifier := range cloudContactMappingIdentifiers(contact) {
+			if identifier != test.id && identifier != "1" {
+				t.Errorf("%s: %q", name, identifier)
+			}
+		}
+	}
+}
