@@ -4,6 +4,7 @@ import { toast } from '../../../utils/toastUtils';
 import { showLoadingOnButton, clearLoadingFromButton } from '../../../utils/buttonLoading';
 import { postMessageToWindow } from '../../../utils/utils';
 import { t } from '../../i18nService';
+import { sendText } from '../../../utils/sendText';
 import { confirmOpenChat } from '../../../utils/openChat';
 
 /**
@@ -22,6 +23,15 @@ export interface KnowledgeEntriesResponse {
   knowledgeEntries: KnowledgeEntry[];
 }
 
+/**
+ * A reply that runs a flow holds the ID of the flow as its answer. That must never get into a chat. A reply that was
+ * changed from a flow to a text can still have the ID of the former flow beside its text.
+ */
+export const isTextReply = (entry: KnowledgeEntry): boolean => {
+  const type = entry.answerType || entry.type;
+  return type ? type === 'text' && (!entry.workflowId || entry.answer !== entry.workflowId) : !entry.workflowId;
+};
+
 export async function applyQuickReplySelection(
   waPro: any,
   chatId: string,
@@ -29,7 +39,7 @@ export async function applyQuickReplySelection(
   directReply: boolean,
 ): Promise<void> {
   if (directReply) {
-    await waPro.sendMessage(chatId, message);
+    if (await sendText(waPro, chatId, message) === 'unsure') toast.error(t('companionReplyUnsure'));
     return;
   }
 
@@ -101,11 +111,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
       const knowledge = await this.getKnowledgeEntriesFromIframe();
       const allKnowledgeEntries = knowledge?.knowledgeEntries || [];
 
-      // Filter out workflow-type entries, only show text-type entries
-      const knowledgeEntries = allKnowledgeEntries.filter((entry: KnowledgeEntry) => {
-        // If entry has no type field or is text-type, include it
-        return !entry.type || entry.type === 'text';
-      });
+      const knowledgeEntries = allKnowledgeEntries.filter(isTextReply);
 
       if (knowledgeEntries.length === 0) {
         toast.warning(t('quickReplyNone'));

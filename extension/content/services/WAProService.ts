@@ -6,6 +6,7 @@ import { debugLogger } from '../utils/debug';
 import { getReadableServerName } from '../../src/utils/common';
 import { compressImage } from '../utils/imageUtils';
 import { Singleton } from '../utils/Singleton';
+import { composerText } from '../utils/composerText';
 import { serializeMessageKey } from '../utils/messageKey';
 import { resolveCurrentAccountBusinessStatus } from '../utils/businessAccount';
 import { postMessageToWindow } from '../utils/utils';
@@ -1163,6 +1164,18 @@ export class WAProService extends Singleton<WAProService> {
       }
       return null;
     }
+  }
+
+  /** Takes a text we have shown in the box of a chat away again, also if another chat is open. What the user has written stays. */
+  public async removeInputText(text: string, chatId: string): Promise<void> {
+    const chat: any = window.WPP?.chat?.get?.(chatId);
+    const isOpen = isSameChatId(window.WPP?.chat?.getActiveChat?.()?.id?._serialized, chatId);
+    const editor = isOpen ? findConversationComposeInput() : null;
+    // A mention, for example, would be lost with a new text. Without a box, during a recording for example, WhatsApp keeps the text.
+    if (editor?.querySelector('img:not([alt]), [contenteditable="false"]')) return;
+    const written = editor ? composerText(editor) : String(chat?.getComposeContents?.()?.text ?? '');
+    // Without an ID it is written at once, see fillEmptyInput.
+    if (written.includes(text)) await this.setInputText(written.replace(text, '').trimStart(), isOpen ? undefined : chatId);
   }
 
   // Get message by ID

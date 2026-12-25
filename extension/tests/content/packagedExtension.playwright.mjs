@@ -418,11 +418,12 @@ try {
   console.log('Result window: sent once, to the customer it was made for, with the original quoted.');
 
   // ---------- A quick reply, sent directly ----------
-  await put('knowledgeEntries', [{ id: 'k1', title: 'Price list', question: '', answer: 'Ten euros', tags: [], createdAt: new Date(), updatedAt: new Date() }]);
+  await put('knowledgeEntries', [{ id: 'k1', title: 'Price list', question: '', answer: 'Ten euros', tags: [], createdAt: new Date(), updatedAt: new Date() }, { id: 'k2', title: 'Price flow', question: '', answer: 'flow_1', answerType: 'workflow', workflowId: 'flow_1', tags: [], createdAt: new Date(), updatedAt: new Date() }]);
   const quick = page.locator('[data-wa-plus-button="quick-reply"]');
   const choose = async () => {
     await quick.click();
     await page.getByText('Price list').waitFor();
+    assert.equal(await page.locator('.quick-reply-entry').count(), 1); // not the one that runs a flow
     await page.locator('label', { hasText: 'Send immediately when selecting a reply' }).check();
   };
   await choose();

@@ -402,6 +402,8 @@ class WhatsAppService {
             id: entry.id,
             title: entry.title,
             answer: entry.answer,
+            answerType: entry.answerType,
+            workflowId: entry.workflowId,
             tags: Array.isArray(entry.tags) ? entry.tags : [],
             createdAt: entry.createdAt ? new Date(entry.createdAt).toISOString() : null,
             updatedAt: entry.updatedAt ? new Date(entry.updatedAt).toISOString() : null

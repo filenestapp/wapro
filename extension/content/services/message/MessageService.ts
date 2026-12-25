@@ -3,6 +3,7 @@ import { ChatMessage, PostMessage, WorkflowContext } from "../../../src/types/wh
 import { debugLogger } from '../../utils/debug';
 import { Singleton } from "../../utils/Singleton";
 import { findConversationComposeInput, isComposerOccupied } from '../ui/translateButtonPlacement';
+import { matchesDraft } from '../../utils/composerText';
 import { MainUI } from "../ui/MainUI";
 import { AutoReplyService } from "../AutoReplyService";
 import { ApiProxyService } from "../ApiProxyService";
@@ -56,24 +57,6 @@ interface AIAssistantConversationOptions {
   contextMessageId?: string;
   useAnimation?: boolean;
   autoReplyFallback?: AutoReplyFallbackOption | null;
-}
-
-// Some composer versions render emoji as images and each line as a
-// paragraph. Read a detached copy without modifying the live editor.
-function matchesDraft(editor: HTMLElement, reply: string): boolean {
-  const normalize = (value: string) => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim();
-  const expected = normalize(reply);
-  // innerText inserts its own paragraph spacing and omits image alt text.
-  if (!editor.querySelector('p, img') && normalize(editor.innerText ?? editor.textContent ?? '') === expected) return true;
-  const copy = editor.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll('img[alt]').forEach(image => image.replaceWith(image.getAttribute('alt')!));
-  // A final BR holds the caret. Keep earlier breaks and count each paragraph once.
-  copy.querySelectorAll('p').forEach(line => {
-    if (line.lastChild?.nodeName === 'BR') line.lastChild.remove();
-    line.append('\n');
-  });
-  copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
-  return normalize(copy.textContent ?? '') === expected;
 }
 
 const PANEL_ANSWER_WAIT_MS = 3_000;
@@ -739,7 +722,7 @@ export class MessageService extends Singleton<MessageService> {
     } finally {
       // Stop AI Assistant animation
       if (useVisualFeedback) {
-        smartReplyUI.stopAIAssistantAnimation(true, chatId);
+        smartReplyUI.stopAIAssistantAnimation();
       }
     }
   }

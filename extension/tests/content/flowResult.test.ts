@@ -141,7 +141,7 @@ describe('two result windows at once', () => {
     second.shown.querySelector<HTMLElement>('label span')!.click(); // no quote, in this window only
     second.execute();
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    expect(send).toHaveBeenLastCalledWith('2@c.us', 'Changed for Ben', undefined);
+    expect(send).toHaveBeenLastCalledWith('2@c.us', 'Changed for Ben');
     first.execute();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send).toHaveBeenLastCalledWith('1@c.us', 'For Ana', { quotedMsg: 'm' });
