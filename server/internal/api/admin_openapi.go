@@ -203,6 +203,8 @@ func adminOpenAPISchemas() gin.H {
 				"aiCreditsRemaining": gin.H{"type": "integer", "description": "Remaining AI credits in current period.", "example": 1880},
 				"storageLimitMb":     gin.H{"type": "integer", "description": "Cloud storage of the workspace in MB.", "example": 2048},
 				"storageUsedBytes":   gin.H{"type": "integer", "format": "int64", "description": "What the files of the workspace take.", "example": 734003200},
+				"currentPeriodStart": gin.H{"type": "string", "format": "date-time", "description": "Start of the last paid billing period or of the trial. Left out when there is none.", "example": "2026-12-14T08:00:00Z"},
+				"currentPeriodEnd":   gin.H{"type": "string", "format": "date-time", "description": "End of the last paid billing period or of the trial. Left out when there is none.", "example": "2027-01-14T08:00:00Z"},
 			},
 		},
 		"BillingCheckoutRequest": gin.H{
@@ -224,10 +226,21 @@ func adminOpenAPISchemas() gin.H {
 		},
 		"BillingSeatsRequest": gin.H{
 			"type":        "object",
-			"required":    []string{"seats"},
+			"required":    []string{"seats", "current"},
 			"description": "Payload for changing the number of seats of a Business plan.",
 			"properties": gin.H{
-				"seats":     gin.H{"type": "integer", "description": "New total number of seats, 3 to 100.", "example": 5},
+				"seats": gin.H{"type": "integer", "description": "New total number of seats, 3 to 100.", "example": 6},
+				"current": gin.H{
+					"type":        "object",
+					"required":    []string{"seats", "interval", "cancelAtPeriodEnd"},
+					"description": "What the customer saw when choosing. It is compared with the subscription in Stripe.",
+					"properties": gin.H{
+						"seats":             gin.H{"type": "integer", "description": "Total number of seats (seatLimit).", "example": 5},
+						"interval":          gin.H{"type": "string", "enum": []string{"month", "year"}, "example": "month"},
+						"periodEnd":         gin.H{"type": "string", "format": "date-time", "nullable": true, "description": "End of the paid period (currentPeriodEnd). Null when the customer saw no such date; it is then not compared.", "example": "2027-01-14T08:00:00Z"},
+						"cancelAtPeriodEnd": gin.H{"type": "boolean", "description": "Whether the plan ends at the end of the period.", "example": false},
+					},
+				},
 				"returnUrl": gin.H{"type": "string", "description": "URL to return to after the confirmation.", "example": "https://admin-portal.wapro.ai/billing"},
 			},
 		},
@@ -1158,6 +1171,11 @@ func operationResponses(method, path string) gin.H {
 		responses["409"] = errorResponse("Conflict", "EMAIL_IN_USE, INVITATION_EXISTS, the seat of the owner or a disabled workspace.")
 		responses["429"] = errorResponse("Too Many Requests", "RESEND_COOLDOWN with retryAfterSeconds.")
 		responses["503"] = errorResponse("Service Unavailable", "Emails cannot be sent (EMAIL_CODE_UNAVAILABLE).")
+	}
+	if method == http.MethodPost && path == "/admin/billing/seats" {
+		responses["402"] = errorResponse("Payment Required", "The workspace has no paid Business plan (UPGRADE_REQUIRED).")
+		responses["409"] = errorResponse("Conflict", "SUBSCRIPTION_PAYMENT_DUE, SEAT_CHANGE_SCHEDULED or SUBSCRIPTION_CHANGED.")
+		responses["503"] = errorResponse("Service Unavailable", "Stripe is not configured or could not be read.")
 	}
 	if method == http.MethodPost && path == "/admin/users" {
 		responses["402"] = errorResponse("Payment Required", "All seats are in use (SEAT_LIMIT_REACHED) or the workspace has no Business plan (UPGRADE_REQUIRED).")
@@ -2141,7 +2159,7 @@ func requestExample(method, path string) gin.H {
 	case "BillingPortalRequest":
 		return gin.H{"returnUrl": "https://admin-portal.wapro.ai/billing"}
 	case "BillingSeatsRequest":
-		return gin.H{"seats": 5, "returnUrl": "https://admin-portal.wapro.ai/billing"}
+		return gin.H{"seats": 6, "current": gin.H{"seats": 5, "interval": "month", "periodEnd": "2027-01-14T08:00:00Z", "cancelAtPeriodEnd": false}, "returnUrl": "https://admin-portal.wapro.ai/billing"}
 	case "AdminMCPRequest":
 		return gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": gin.H{}}
 	case "ChangePasswordRequest":

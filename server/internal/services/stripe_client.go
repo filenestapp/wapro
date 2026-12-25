@@ -159,6 +159,12 @@ func (s *StripeSubscriptionObject) firstPaymentRunning() bool {
 		s.LatestInvoice.PaymentIntent.Status == "processing"
 }
 
+// renewing tells that Stripe has started a new period and not charged it yet. The invoice stays a
+// draft for about an hour.
+func (s *StripeSubscriptionObject) renewing() bool {
+	return s.LatestInvoice != nil && s.LatestInvoice.Status == "draft"
+}
+
 // paymentDue tells that the customer has to pay an invoice before the subscription can change.
 func (s *StripeSubscriptionObject) paymentDue() bool {
 	return s.Status != "active" && s.Status != "trialing" || s.givenUp() || s.LatestInvoice != nil && s.LatestInvoice.Status == "open"

@@ -12,6 +12,7 @@ import EmptyState from '../components/portal/EmptyState';
 import RefreshButton from '../components/portal/RefreshButton';
 import StatusBadge from '../components/portal/StatusBadge';
 import TenantSelect from '../components/portal/TenantSelect';
+import SeatCount from '../components/SeatCount';
 import {
   BUSINESS_SEATS,
   EXTRA_SEAT_AMOUNTS,
@@ -21,6 +22,7 @@ import {
   canCheckout,
   findPlan,
   isPaidPlanCode,
+  openSeatChange,
   parseBillingInterval,
   paymentNotice,
   planCatalog,
@@ -29,7 +31,6 @@ import {
   planPrice,
   proBlocked,
   refusalText,
-  seatChange,
   seatsToBuy,
   statusBadge,
   storageSize,
@@ -37,6 +38,7 @@ import {
   withoutEndedBusiness,
   type BillingText,
   type PlanCatalogEntry,
+  type SeenSubscription,
 } from '../config/billingPlans';
 
 const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
@@ -57,7 +59,8 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const [subscription, setSubscription] = useState<SubscriptionSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<{ cause: unknown } | null>(null);
-  const [actionError, setActionError] = useState<{ cause: unknown } | null>(null);
+  const [actionError, setActionError] = useState<{ cause: unknown; text?: string } | null>(null);
+  const [seatsRefused, setSeatsRefused] = useState<unknown>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   // Until the customer picks one, the prices show the interval of the link or of the current plan.
   const [pickedInterval, setPickedInterval] = useState<BillingInterval | null>(() => {
@@ -80,21 +83,25 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const loadSubscription = useCallback(async () => {
     const current = ++latestLoad.current;
     setLoadError(null);
+    // The input appears again after each load. Only a refusal moves the focus there.
+    setSeatsRefused(null);
     if (isSuperAdmin && !tenantId) {
       setSubscription(null);
       setLoading(false);
-      return;
+      return null;
     }
     setLoading(true);
     try {
       const snapshot = await apiService.getBillingSubscription(isSuperAdmin ? Number(tenantId) : undefined);
-      if (current !== latestLoad.current) return;
+      if (current !== latestLoad.current) return null;
       setSubscription(withoutEndedBusiness(snapshot));
       onSubscription?.(snapshot);
+      return withoutEndedBusiness(snapshot);
     } catch (error) {
-      if (current !== latestLoad.current) return;
+      if (current !== latestLoad.current) return null;
       setSubscription(null);
       setLoadError({ cause: error });
+      return null;
     } finally {
       if (current === latestLoad.current) setLoading(false);
     }
@@ -105,14 +112,20 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
     return () => { latestLoad.current += 1; };
   }, [loadSubscription]);
 
-  // Back from the Stripe page: the browser may restore this page with its button still loading.
+  // The total was chosen for another number of seats: 6 was more than 5 but is fewer than 8.
+  useEffect(() => { setNewSeats(undefined); }, [subscription?.seatLimit]);
+
+  // Back from the Stripe page: the browser may restore this page as it was before the payment.
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setPendingAction(null);
+      if (!event.persisted) return;
+      setPendingAction(null);
+      setNewSeats(undefined);
+      loadSubscription();
     };
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
-  }, []);
+  }, [loadSubscription]);
 
   const clearParams = (...keys: string[]) => {
     const next = new URLSearchParams(searchParams);
@@ -153,9 +166,19 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const openPortal = () => goToStripe('portal', async () => (await apiService.createBillingPortalSession(billingUrl())).portalUrl);
 
-  const changeSeats = (seats: number) => goToStripe('seats', async () => (
-    await apiService.createBillingSeatChange(seats, billingUrl())
-  ).portalUrl);
+  const changeSeats = async (seats: number, seen: SeenSubscription) => {
+    setActionError(null);
+    setPendingAction('seats');
+    const result = await openSeatChange(seen, () => apiService.createBillingSeatChange(seats, seen, billingUrl()), loadSubscription);
+    if ('url' in result) {
+      window.location.assign(result.url);
+      return;
+    }
+    if (result.startOver) setNewSeats(undefined);
+    setActionError(result);
+    setSeatsRefused(result);
+    setPendingAction(null);
+  };
 
   const currentPlanCode = subscription?.effectivePlanCode || subscription?.planCode || 'free';
   const canChangeSeats = !readOnly && manageViaPortal && currentPlanCode === 'business';
@@ -220,38 +243,20 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
     );
   };
 
-  const renderSeatChange = (current: SubscriptionSnapshot) => {
-    const { shown, seats, changed } = seatChange(newSeats, current.seatLimit);
-    const extra = current.seatsUsed - seats;
-    return (
-      <section className="portal-card portal-dashboard-panel">
-        <h2>{t('billing.seats.title')}</h2>
-        <div className="portal-billing-seats">
-          <InputNumber
-            min={BUSINESS_SEATS}
-            max={MAX_BUSINESS_SEATS}
-            precision={0}
-            aria-label={t('billing.seats.total')}
-            value={shown}
-            onChange={setNewSeats}
-          />
-          <strong>{price(businessPrice(seats, parseBillingInterval(current.billingInterval)), parseBillingInterval(current.billingInterval))}</strong>
-          <Button
-            type="primary"
-            onClick={() => changeSeats(seats)}
-            loading={pendingAction === 'seats'}
-            disabled={!!pendingAction || !changed}
-          >
-            {t(seats < current.seatLimit ? 'billing.seats.reduce' : 'billing.seats.add')}
-          </Button>
-        </div>
-        <p className="portal-record__meta">{t('billing.seats.help', extraSeatAmounts)}</p>
-        {extra > 0 && (
-          <Alert type="warning" showIcon message={t('billing.seats.over', { used: current.seatsUsed, extra })} />
-        )}
-      </section>
-    );
-  };
+  const renderSeatChange = (current: SubscriptionSnapshot) => (
+    <section className="portal-card portal-dashboard-panel">
+      <h2>{t('billing.seats.title')}</h2>
+      <SeatCount
+        subscription={current}
+        input={newSeats}
+        onInput={setNewSeats}
+        loading={pendingAction === 'seats'}
+        disabled={!!pendingAction}
+        refused={seatsRefused}
+        onConfirm={changeSeats}
+      />
+    </section>
+  );
 
   const renderPlanAction = (plan: PlanCatalogEntry) => {
     if (!subscription || readOnly) return null;
@@ -347,7 +352,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
   const notice = subscription && paymentNotice(subscription, !readOnly);
   const loadErrorText = loadError && errorText(loadError.cause, 'billing.loadFailed');
-  const refusal = actionError && refusalText(actionError.cause);
+  const refusal = actionError && (actionError.text || refusalText(actionError.cause));
   const actionErrorText = actionError && (refusal ? t(refusal) : errorText(actionError.cause, 'billing.actionFailed'));
 
   return (
