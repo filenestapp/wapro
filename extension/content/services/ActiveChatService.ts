@@ -36,6 +36,7 @@ export class ActiveChatService extends Singleton<ActiveChatService> {
     this.clearActivationTimer();
     this.currentActiveChatId = null;
     this.ChatMessageObserverUI?.leaveChat();
+    SlashReplyUI.getInstance().close();
   }
 
   public handleActiveChatChange(chatId : string, customData: CustomData, contactInfo: WAContact): void {

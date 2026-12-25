@@ -416,6 +416,26 @@ try {
   assert.match(messages[3][1], /2000/);
   assert.equal((await page.evaluate(() => window.host.quoted))[3], `false_${ANA}_1`);
   console.log('Result window: sent once, to the customer it was made for, with the original quoted.');
+
+  // ---------- A quick reply, sent directly ----------
+  await put('knowledgeEntries', [{ id: 'k1', title: 'Price list', question: '', answer: 'Ten euros', tags: [], createdAt: new Date(), updatedAt: new Date() }]);
+  const quick = page.locator('[data-wa-plus-button="quick-reply"]');
+  const choose = async () => {
+    await quick.click();
+    await page.getByText('Price list').waitFor();
+    await page.locator('label', { hasText: 'Send immediately when selecting a reply' }).check();
+  };
+  await choose();
+  await page.evaluate(id => window.host.open(id), ANA);
+  await page.locator('.quick-reply-entry').click();
+  await page.getByText('The chat has just changed').waitFor();
+  assert.equal((await sent()).length, 4);
+  await page.evaluate(id => window.host.open(id), BEN);
+  await choose();
+  await page.locator('.quick-reply-entry').click();
+  await until('the quick reply', async () => (await sent()).length === 5);
+  assert.deepEqual((await sent())[4], [BEN, 'Ten euros']);
+  console.log('Quick reply: sent once, to the open chat.');
 } finally {
   await context?.close();
   rmSync(profile, { recursive: true, force: true });

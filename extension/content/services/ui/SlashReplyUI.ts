@@ -1,3 +1,4 @@
+import { ActiveChatService } from '../ActiveChatService';
 import { Singleton } from '../../utils/Singleton';
 import { debugLogger } from '../../utils/debug';
 import { toast } from '../../utils/toastUtils';
@@ -222,9 +223,10 @@ export class SlashReplyUI extends Singleton<SlashReplyUI> {
   private async choose(index: number): Promise<void> {
     const entry = this.items[index];
     if (!entry) return;
+    const chatId = ActiveChatService.getInstance().getCurrentActiveChatId() || undefined;
     this.close();
     try {
-      await QuickReplyManager.getInstance().applyQuickReply(String(entry.answer || ''), false);
+      await QuickReplyManager.getInstance().applyQuickReply(String(entry.answer || ''), false, chatId);
     } catch (error) {
       debugLogger.error('[SlashReply] Failed to insert quick reply', error);
       toast.error(t('slashInsertFailed'));
