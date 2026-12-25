@@ -777,6 +777,11 @@ class LocalAIPromptProvider implements AIPromptDataProvider {
   }
 }
 
+/** Another upload or window has just created an entry for the file. */
+export class MediaListedError extends Error {
+  constructor(readonly entry: DbMedia) { super('The file is listed already'); }
+}
+
 class LocalMediaProvider implements MediaDataProvider {
   async list(filter: MediaFilter = {}): Promise<DbMedia[]> {
     return await dbUtils.getMedia({
@@ -796,8 +801,12 @@ class LocalMediaProvider implements MediaDataProvider {
     return await dbUtils.getMediaById(id);
   }
 
+  /** Throws a `MediaListedError` if the same file is listed already. */
   async create(payload: DbMedia): Promise<DbMedia> {
-    return await dbUtils.createMedia(payload);
+    const id = payload.id || authService.generateUniqueId('media');
+    const entry = await dbUtils.createMedia({ ...payload, id }, true);
+    if (entry.id !== id) throw new MediaListedError(entry);
+    return entry;
   }
 
   async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {

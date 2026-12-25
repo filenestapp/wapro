@@ -796,6 +796,10 @@ func TestDeletionReachesTheOtherDevicesMySQL(t *testing.T) {
 	if status, _ := device.send("PATCH", "/user/media/a", "application/json", strings.NewReader(`{"name":"stale","version":9}`)); status != 404 {
 		t.Errorf("a change of a deleted entry: %d", status)
 	}
+	// The app sends the whole entry when a change of it gets a 404 after an upload.
+	if status, _ := device.send("POST", "/user/media", "application/json", strings.NewReader(mediaEntry("a", url)+"}")); status != 404 {
+		t.Errorf("a creation of a deleted entry: %d", status)
+	}
 	want("", map[string]string{"a": "deleted"})
 	device.wantUsed(4) // of the colleague
 

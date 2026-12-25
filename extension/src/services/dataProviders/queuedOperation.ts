@@ -74,7 +74,7 @@ const customTagInCloud = async (id?: string) => (await cloud.customTags.list()).
 /** Read at the first use: the providers import each other. */
 let operations: Record<string, Partial<Record<string, Send>>> | undefined;
 const allOperations = (): Record<string, Record<string, Send>> => {
-  const media = records('media', cloud.media as any, id => cloud.media.get(id));
+  const media = records('media', cloud.media as any);
   const mediaTags = records('mediaTags', cloud.mediaTags as any, id => cloud.mediaTags.get(id));
   return {
     contact: {
@@ -140,7 +140,6 @@ const allOperations = (): Record<string, Record<string, Send>> => {
     media: {
       ...media,
       create: ({ id }) => cloud.media.createOnce(id),
-      // Without a look first: the server answers for an entry that it does not have.
       delete: ({ id, deletedAt }) => cloud.media.delete(id, deletedAt),
       incrementUsageCount: ({ id, ...counts }) => media.update({ id, payload: counts }),
       bulkUpsert: bulk('media', 'media', media => cloud.media.bulkUpsert(media)),

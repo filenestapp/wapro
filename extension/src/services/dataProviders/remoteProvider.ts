@@ -1890,6 +1890,7 @@ class RemoteMediaProvider implements MediaDataProvider {
   }
 
   async update(id: string, payload: Partial<DbMedia>): Promise<DbMedia> {
+    const still = sameAccount();
     try {
       const response = await cloud.request<{ data: DbMedia }>(`/user/media/${id}`, {
         method: 'PATCH',
@@ -1897,6 +1898,13 @@ class RemoteMediaProvider implements MediaDataProvider {
       });
       return response.data?.data!;
     } catch (error) {
+      // With a link the file was just uploaded. If the cloud does not list it, it gets the whole entry, and refuses one
+      // that was deleted after the upload.
+      if (payload.url && error instanceof APIError && error.status === 404) {
+        const entry = await localDataProvider.media.get(id);
+        still();
+        if (entry) return this.create(entry);
+      }
       debugLogger.error('Failed to update media:', error);
       throw error;
     }

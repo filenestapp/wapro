@@ -98,14 +98,21 @@ export const createMediaOps = ({ db, log }: Deps) => ({
     }
   },
 
-  async createMedia(mediaData: DbMedia): Promise<DbMedia> {
+  /** `once`: returns the entry of the same file instead, also if another upload or window has just created it. */
+  async createMedia(mediaData: DbMedia, once = false): Promise<DbMedia> {
     try {
       const media: DbMedia = {
         ...mediaData,
         id: mediaData.id || authService.generateUniqueId('media'),
       };
 
-      await db.media.add(media);
+      const isSameFile = ({ checksum, url }: DbMedia) => (!!checksum && checksum === media.checksum) || (!!url && url === media.url);
+      const listed = await db.transaction('rw', db.media, async () => {
+        const same = once ? await db.media.filter(isSameFile).first() : undefined;
+        if (!same) await db.media.add(media);
+        return same;
+      });
+      if (listed) return listed;
       await log('info', `Media file created: ${media.name}`, { mediaId: media.id });
 
       const created = await db.media.get(media.id);

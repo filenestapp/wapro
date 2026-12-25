@@ -1,4 +1,5 @@
 import { getDataProvider } from './dataProvider';
+import { MediaListedError } from './dataProviders/localProvider';
 import { debugLogger } from '../utils/debug';
 import { apiClient } from './apiClient';
 import type { DbMedia } from '../types/whatsapp';
@@ -296,26 +297,32 @@ async function persistMedia(
   file: MediaFile, metadata: Partial<MediaFile> | undefined, session: string
 ): Promise<StoredMediaResult> {
   assertSession(session);
-  const existing = await mediaService.findByChecksum(file.checksum);
+  let existing = await mediaService.findByChecksum(file.checksum);
   assertSession(session);
-  if (existing) {
-    // Another device may have deleted the file or its entry since. The change brings both back on the server, now or
-    // with the next sync. For that it has to count as one, also with the same link. A saved name, description and tags stay.
-    const updated = await mediaService.update(existing.id, {
-      url: file.url,
-      updatedAt: new Date(),
-      chatId: metadata?.chatId ?? existing.chatId,
-      messageId: metadata?.messageId ?? existing.messageId
-    });
-    assertSession(session);
-    return { file: updated, isDuplicate: true };
+  if (!existing) {
+    try {
+      const created = await mediaService.create({
+        ...file, ...metadata, id: file.id,
+        createdAt: new Date(file.createdAt), updatedAt: new Date()
+      });
+      assertSession(session);
+      return { file: created, isDuplicate: false };
+    } catch (error) {
+      if (!(error instanceof MediaListedError)) throw error;
+      assertSession(session);
+      existing = error.entry;
+    }
   }
-  const created = await mediaService.create({
-    ...file, ...metadata, id: file.id,
-    createdAt: new Date(file.createdAt), updatedAt: new Date()
+  // Another device may have deleted the file or its entry since. The change brings both back on the server, now or
+  // with the next sync. For that it has to count as one, also with the same link. A saved name, description and tags stay.
+  const updated = await mediaService.update(existing.id, {
+    url: file.url,
+    updatedAt: new Date(),
+    chatId: metadata?.chatId ?? existing.chatId,
+    messageId: metadata?.messageId ?? existing.messageId
   });
   assertSession(session);
-  return { file: created, isDuplicate: false };
+  return { file: updated, isDuplicate: true };
 }
 
 export async function storeMediaInLibrary(
