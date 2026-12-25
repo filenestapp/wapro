@@ -31,17 +31,20 @@ jobs:
           commit="$(jq -r .commit extension/vendor/wa-js/source.json)"
           version="$(jq -r .version extension/vendor/wa-js/source.json)"
           gh api "repos/wppconnect-team/wa-js/compare/$commit...main" > compare.json
-          latest="$(gh api repos/wppconnect-team/wa-js/releases/latest --jq .tag_name)"
+          latest="$(gh api 'repos/wppconnect-team/wa-js/releases?per_page=1' --jq '.[0].tag_name // "none"')"
           sources="$(jq '[.files[].filename | select(startswith("src/"))] | length' compare.json)"
           echo "Bundled: $version ($commit). Latest release: $latest. Changed source files: $sources." | tee -a "$GITHUB_STEP_SUMMARY"
           [[ "$sources" -gt 0 ]] || exit 0
 
+          # The marker keeps the workflow away from Issues that a person opened under the same title.
+          marker='<!-- wa-js-updates -->'
           {
+            echo "$marker"
             echo "The extension bundles WA-JS $version at \`${commit:0:10}\`. WA-JS main is $(jq .ahead_by compare.json) commits ahead and changes $sources source files. The latest release is $latest."
             echo
             echo "[Compare the changes](https://github.com/wppconnect-team/wa-js/compare/$commit...main). To update, run \`npm run update:wa-js\` in \`extension/\` on a task branch and follow \`extension/vendor/wa-js/README.md\`."
           } > body.md
-          number="$(gh issue list --state open --limit 200 --search "in:title \"$TITLE\"" --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")"
+          number="$(gh issue list --state open --limit 200 --search "in:title \"$TITLE\"" --json number,body --jq "[.[] | select(.body | startswith(\"$marker\"))][0].number // empty")"
           if [[ -n "$number" ]]; then
             gh issue edit "$number" --body-file body.md
           else

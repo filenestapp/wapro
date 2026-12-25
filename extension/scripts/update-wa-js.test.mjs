@@ -9,6 +9,6 @@ test('the checked-in WA-JS files are the ones that source.json records', () => {
   for (const [name, expected] of Object.entries(record.sha256)) {
     assert.equal(sha256(paths[name]), expected, `${paths[name]} changed without "npm run update:wa-js"`);
   }
-  assert.deepEqual(Object.keys(record.sha256).sort(), ['bundle', 'changes', 'license', 'notices']);
+  assert.deepEqual(Object.keys(record.sha256).sort(), ['bundle', 'changes', 'license', 'notices', 'packages']);
   assert.ok(readFileSync(paths.bundle, 'utf8').includes(`wppconnect-team/wa-js v${record.version} */`));
 });

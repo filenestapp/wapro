@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,6 +17,7 @@ export const paths = {
   notices: resolve(extensionDirectory, 'content/wppconnect-wa.js.LICENSE.txt'),
   changes: resolve(extensionDirectory, 'vendor/wa-js/wapro-changes.diff'),
   license: resolve(extensionDirectory, 'vendor/wa-js/LICENSE'),
+  packages: resolve(extensionDirectory, 'vendor/wa-js/THIRD-PARTY-LICENSES'),
   record: resolve(extensionDirectory, 'vendor/wa-js/source.json'),
 };
 
@@ -38,7 +39,7 @@ function run(command, args, cwd, { capture = false, allowFailure = false } = {})
 }
 
 const git = (cwd, args, options) =>
-  run('git', ['-c', 'user.name=WAPro', '-c', 'user.email=wapro@localhost', '-c', 'commit.gpgsign=false', ...args], cwd, options);
+  run('git', ['-c', 'user.name=WAPro', '-c', 'user.email=wapro@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], cwd, options);
 const head = (cwd) => git(cwd, ['rev-parse', 'HEAD'], { capture: true }).trim();
 
 /** Checks out `target` with the WAPro changes as one commit on top of it. */
@@ -65,22 +66,48 @@ function prepareSource(directory, record, target) {
   }
 }
 
+/** The license texts of the packages that Webpack put into the bundle, some of which carry no notice in the code. */
+function packageLicenses(directory, statsFile) {
+  const names = new Set();
+  const collect = (modules = []) => {
+    for (const module of modules) {
+      const name = /.*node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(module.name ?? '')?.[1];
+      if (name) names.add(name);
+      collect(module.modules);
+    }
+  };
+  collect(JSON.parse(readFileSync(statsFile, 'utf8')).modules);
+  if (names.size === 0) throw new Error('The build statistics name no packages.');
+
+  const texts = [...names].sort().map((name) => {
+    const packageDirectory = join(directory, 'node_modules', name);
+    const { version, license } = JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
+    const file = readdirSync(packageDirectory).find((entry) => /^licen[sc]e(\.|$)/i.test(entry));
+    if (!file) throw new Error(`${name} ${version} is in the bundle but has no license file.`);
+    const text = readFileSync(join(packageDirectory, file), 'utf8').replace(/\r\n/g, '\n').trim();
+    return `${name} ${version} (${license})\n\n${text}\n`;
+  });
+  return texts.join(`\n${'-'.repeat(72)}\n\n`);
+}
+
 function build(directory) {
   // The packages need no install scripts, and WA-JS's own "prepare" would build twice.
   run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], directory);
-  run('npm', ['run', 'build:prd'], directory);
+  const stats = join(directory, 'dist/stats.json');
+  run('npm', ['run', 'build:prd', '--', `--json=${stats}`], directory);
   const bundle = join(directory, 'dist/wppconnect-wa.js');
   const notices = `${bundle}.LICENSE.txt`;
   run(process.execPath, ['--check', bundle], directory);
   if (!existsSync(notices)) throw new Error(`The build has no license notices: ${notices}`);
-  return { bundle, notices };
+  const packages = join(directory, 'dist/THIRD-PARTY-LICENSES');
+  writeFileSync(packages, packageLicenses(directory, stats));
+  return { bundle, notices, packages };
 }
 
 function verify(record, output) {
-  const actual = { bundle: sha256(output.bundle), notices: sha256(output.notices) };
-  for (const name of Object.keys(actual)) {
-    if (actual[name] !== record.sha256[name]) {
-      throw new Error(`The rebuilt ${name} is ${actual[name]}, but source.json records ${record.sha256[name]}`);
+  for (const [name, file] of Object.entries(output)) {
+    if (sha256(file) !== record.sha256[name]) {
+      throw new Error(`The rebuilt ${name} is ${sha256(file)}, but source.json records ${record.sha256[name]}`);
     }
   }
   console.info(`WA-JS ${record.version} (${record.commit}) rebuilds to the recorded files.`);
@@ -88,10 +115,10 @@ function verify(record, output) {
 
 function save(record, directory, output) {
   const commit = git(directory, ['rev-parse', 'HEAD~1'], { capture: true }).trim();
-  const changes = git(directory, ['diff', '--binary', '--full-index', 'HEAD~1', 'HEAD'], { capture: true });
+  // Unlike "git diff", diff-tree ignores personal settings such as diff.noprefix.
+  const changes = git(directory, ['diff-tree', '-p', '--binary', '--full-index', 'HEAD~1', 'HEAD'], { capture: true });
   writeFileSync(paths.changes, changes);
-  copyFileSync(output.bundle, paths.bundle);
-  copyFileSync(output.notices, paths.notices);
+  for (const [name, file] of Object.entries(output)) copyFileSync(file, paths[name]);
   copyFileSync(join(directory, 'LICENSE'), paths.license);
   const { version } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
   const next = {
@@ -99,11 +126,28 @@ function save(record, directory, output) {
     commit,
     version,
     sha256: Object.fromEntries(
-      ['bundle', 'notices', 'changes', 'license'].map((name) => [name, sha256(paths[name])])
+      ['bundle', 'notices', 'packages', 'changes', 'license'].map((name) => [name, sha256(paths[name])])
     ),
   };
   writeFileSync(paths.record, `${JSON.stringify(next, null, 2)}\n`);
   console.info(`content/wapro.js is now WA-JS ${version} (${commit}) with the WAPro changes.`);
+}
+
+/** The parent of HEAD has to be a published WA-JS commit, so that source.json does not name a local one. */
+function checkSingleCommit(directory, record) {
+  const parent = git(directory, ['rev-parse', 'HEAD~1'], { capture: true }).trim();
+  const probe = mkdtempSync(join(tmpdir(), 'wapro-wa-js-probe-'));
+  try {
+    git(probe, ['init', '--quiet']);
+    if (!git(probe, ['fetch', '--quiet', '--depth=1', record.repository, parent], { allowFailure: true })) {
+      throw new Error(
+        `${parent}, the parent of HEAD in ${directory}, is not a WA-JS commit. ` +
+          'Squash the WAPro changes into one commit on top of a WA-JS commit.'
+      );
+    }
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
 }
 
 function main() {
@@ -114,6 +158,9 @@ function main() {
       'work-dir': { type: 'string' },
     },
   });
+  if (!values.ref || values.ref.startsWith('-')) {
+    throw new Error(`Not a WA-JS branch, tag or commit: ${values.ref}`);
+  }
   const record = readRecord();
   if (!values.verify && git(extensionDirectory, ['branch', '--show-current'], { capture: true }).trim() === 'main') {
     throw new Error('Run this on a task branch in a worktree, not on main.');
@@ -126,6 +173,8 @@ function main() {
     prepareSource(directory, record, values.verify ? record.commit : values.ref);
   } else if (git(directory, ['status', '--porcelain'], { capture: true }).trim()) {
     throw new Error(`Commit the changes in ${directory} first.`);
+  } else {
+    checkSingleCommit(directory, record);
   }
 
   const output = build(directory);

@@ -72,6 +72,7 @@ test('uses the configured local WA-JS project and bundle', () => {
     assert.equal(read(outputDirectory, 'wppconnect-wa.js.LICENSE.txt'), 'local notices');
     assert.match(read(outputDirectory, 'wa-js.LICENSE'), /Apache License\s+Version 2\.0/);
     assert.match(read(outputDirectory, 'wa-js.NOTICE'), /modified by WAPro/);
+    assert.match(read(outputDirectory, 'wa-js.THIRD-PARTY-LICENSES'), /eventemitter2 [\d.]+ \(MIT\)/);
     assert.equal(read(contentDirectory, 'wapro.js'), 'fallback bundle', 'a build leaves the checked-in bundle alone');
 
     const project = resolveLocalWaJsProject({

@@ -6,9 +6,9 @@
 
 | File | Content |
 | --- | --- |
-| `source.json` | The WA-JS commit and version, and the checksums of the files |
+| `source.json` | The WA-JS commit, the version in its `package.json`, and the checksums of the files. The commit can be newer than the release with that version |
 | `wapro-changes.diff` | Every change WAPro makes to that commit |
-| `LICENSE`, `NOTICE` | The WA-JS license and the notice of the changes, shipped with the extension |
+| `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES` | The WA-JS license, the notice of the changes and the licenses of the packages in the build, shipped with the extension |
 
 Run these commands in `extension/`, on a task branch:
 
@@ -26,6 +26,14 @@ continue the cherry-pick, and run the command again with `--work-dir`.
 To change WA-JS itself, prefer a pull request to the WA-JS project. For a change
 WAPro has to keep, start from a checkout with the WA-JS commit and one commit of
 WAPro changes on top, amend that commit, and pass the checkout with `--work-dir`.
+
+A reviewer of an update has to run `--verify`, because the checksums alone only
+show that the files match the record. The recorded commit also has to be on the
+WA-JS main branch. This prints `identical` or `ahead` when it is:
+
+```bash
+gh api "repos/wppconnect-team/wa-js/compare/$(jq -r .commit vendor/wa-js/source.json)...main" --jq .status
+```
 
 `npm test` checks the files against `source.json`. It cannot test WhatsApp Web:
 before merging an update, check signing in, reading chats and sending a message

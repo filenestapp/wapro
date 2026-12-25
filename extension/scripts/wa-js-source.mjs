@@ -77,7 +77,7 @@ export function copyWaJsBundle(source, targetDirectory) {
   mkdirSync(targetDirectory, { recursive: true });
   copyFileSync(source.bundlePath, resolve(targetDirectory, 'wapro.js'));
   copyFileSync(source.licensePath, resolve(targetDirectory, 'wppconnect-wa.js.LICENSE.txt'));
-  for (const name of ['LICENSE', 'NOTICE']) {
+  for (const name of ['LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES']) {
     copyFileSync(resolve(waJsVendorDirectory, name), resolve(targetDirectory, `wa-js.${name}`));
   }
 }
