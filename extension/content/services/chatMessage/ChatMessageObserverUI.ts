@@ -184,7 +184,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       messageId,
       chatId,
       {
-        name: options?.title || options?.nodeId || 'Workflow confirmation',
+        name: options?.title || options?.nodeId || t('workflowConfirmation'),
         action: null,
       },
       {
@@ -703,7 +703,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       });
 
       if (!response.payload?.success || !response.payload?.data) {
-        toast.error('Failed to load actions');
+        toast.error(t('failedToLoadActions'));
         return;
       }
 
@@ -715,7 +715,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       const availableActions = allActions.filter((action: any) => !existingFunctionNames.has(action.name));
 
       if (availableActions.length === 0) {
-        toast.info('No more actions available');
+        toast.info(t('noMoreActions'));
         return;
       }
 
@@ -831,7 +831,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
     } catch (error) {
       debugLogger.error('Error showing actions dropdown:', error);
-      toast.error('Failed to load actions');
+      toast.error(t('failedToLoadActions'));
     }
   }
   // Create action item for dropdown
@@ -1026,7 +1026,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // Validate input
       if (!messageText?.trim()) {
-        this.translationUIManager.showTranslationError(messageElement, 'No text to translate');
+        this.translationUIManager.showTranslationError(messageElement, t('translateNoText'));
         return;
       }
 
@@ -1041,7 +1041,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         // Set SVG dimensions for consistency
         this.iconManager.setSVGDimensions(button);
 
-        button.title = isVisible ? 'Show Translation' : 'Hide Translation';
+        button.title = isVisible ? t('translationShow') : t('translationHide');
         return;
       }
 
@@ -1079,19 +1079,19 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         // Set SVG dimensions for consistency
         this.iconManager.setSVGDimensions(button);
 
-        button.title = 'Hide Translation';
+        button.title = t('translationHide');
         // scrollChat(messageElement, 40);
       } else if (!result.accessPromptShown) {
-        toast.error(`Translation failed: ${result.error || 'Unknown error'}`);
+        toast.error(t('translateFailedReason').replace('{0}', () => result.error || t('unknownError')));
       }
     } catch (error) {
       debugLogger.error('Translation error:', error);
 
       // Reset button state
       const translateIcon = await this.iconManager.loadSVGIcon('translate');
-      this.buttonManager.resetButtonState(button, translateIcon, 'Translate Message');
+      this.buttonManager.resetButtonState(button, translateIcon, t('msgActionTranslate'));
 
-      this.translationUIManager.showTranslationError(messageElement, 'Translation service unavailable');
+      this.translationUIManager.showTranslationError(messageElement, t('translateUnavailable'));
     }
   }
 
@@ -1138,9 +1138,10 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
 
       // Reset button state
       const emailIcon = await this.iconManager.loadSVGIcon('email');
-      this.buttonManager.resetButtonState(button, emailIcon, 'Email Message');
+      this.buttonManager.resetButtonState(button, emailIcon, t('msgActionEmail'));
 
-      toast.error(`Failed to compose email: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      const reason = error instanceof Error ? error.message : t('unknownError');
+      toast.error(t('composeEmailFailed').replace('{0}', () => reason));
     }
   }
 
@@ -1502,7 +1503,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
     try {
       // Get contact id of current chat
       const contactId = this.currentChatId;
-      const title = messageText?.trim() ? messageText.trim().slice(0, 500) : 'New Todo';
+      const title = messageText?.trim() ? messageText.trim().slice(0, 500) : t('newTodoTitle');
 
       const payload = {
         title,

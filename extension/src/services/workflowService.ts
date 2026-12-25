@@ -135,7 +135,7 @@ class WorkflowService {
       debugLogger.error('WorkflowService: Execution failed', error);
       return {
         data: null,
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: error instanceof Error ? error.message : t('unknownError'),
         code: -1
       };
     }
@@ -264,7 +264,7 @@ class WorkflowService {
 
     return lastResult || {
       data: null,
-      message: 'Workflow graph completed',
+      message: t('flowCompleted'),
       code: 0
     };
   }
@@ -293,7 +293,7 @@ class WorkflowService {
         session.assertCurrent();
         return {
           data: { delayedMs },
-          message: 'Delay completed',
+          message: t('flowDelayCompleted'),
           code: 0
         };
       }
@@ -332,7 +332,7 @@ class WorkflowService {
       // Emulate the user clicking the confirmation window's confirm button.
       return {
         code: 0,
-        message: 'Workflow confirmation accepted',
+        message: t('flowConfirmAccepted'),
         data: {
           confirmed: true,
           nodeId: node.id,
@@ -344,10 +344,10 @@ class WorkflowService {
     const confirmation = await whatsappService.requestContent('WORKFLOW_CONFIRMATION_REQUEST', {
       nodeId: node.id,
       nodeType: node.type,
-      title: nodeConfig.title || nodeConfig.label || 'Confirm workflow step',
-      message: nodeConfig.message || 'Do you want to continue this workflow?',
-      confirmText: nodeConfig.confirmText || 'Continue',
-      cancelText: nodeConfig.cancelText || 'Cancel',
+      title: nodeConfig.title || nodeConfig.label || t('workflowConfirmTitlePlaceholder'),
+      message: nodeConfig.message || t('workflowConfirmMessage'),
+      confirmText: nodeConfig.confirmText || t('continue'),
+      cancelText: nodeConfig.cancelText || t('cancel'),
       showPreviousResult: nodeConfig.showPreviousResult !== false,
       previousNodeResult: (context as any).previousNodeResult || null,
       workflowGraph: (context as any).workflowGraph || null,
@@ -360,7 +360,7 @@ class WorkflowService {
     if (confirmation?.confirmed) {
       return {
         code: 0,
-        message: 'Workflow confirmation accepted',
+        message: t('flowConfirmAccepted'),
         data: {
           confirmed: true,
           nodeId: node.id,
@@ -371,7 +371,7 @@ class WorkflowService {
 
     return {
       code: -1,
-      message: confirmation?.message || 'Workflow confirmation cancelled',
+      message: confirmation?.message || t('flowConfirmCancelled'),
       data: {
         confirmed: false,
         nodeId: node.id,
@@ -414,7 +414,7 @@ class WorkflowService {
       if (context.run) context.run.hasSent = true;
       const { output } = await integrationService.runAction(actionConfig.actionId, input);
       session.assertCurrent();
-      return { code: 0, message: 'Integration action completed', data: output };
+      return { code: 0, message: t('flowActionCompleted'), data: output };
     } catch (error) {
       session.assertCurrent();
       if (error instanceof WorkflowIntegrationAccessError) throw error;
@@ -475,7 +475,7 @@ class WorkflowService {
     if (!messageContent && messageMedia.length === 0) {
       return {
         data: null,
-        message: 'Failed to get message content or media files',
+        message: t('flowNoContent'),
         code: -1
       };
     }
@@ -570,7 +570,7 @@ class WorkflowService {
           messageContent: messageContent,
           hasPlaceholders: messageContent ? hasPlaceholders(messageContent) : false
         },
-        message: `Campaign created and started for ${filteredContacts.length} contacts`,
+        message: t('flowCampaignStarted', { count: filteredContacts.length }),
         code: 0
       };
     } finally {

@@ -1,4 +1,5 @@
 import { translations } from '../i18n/translations';
+import { browserLanguage, getCurrentLanguage, setCurrentLanguage } from '../i18n/currentLanguage';
 import { debugLogger } from '../utils/debug';
 import { dbUtils } from './database';
 
@@ -7,7 +8,6 @@ import { dbUtils } from './database';
  * Reuses the same translation system as useTranslation hook
  */
 class TranslationUtil {
-  private currentLanguage = 'en';
   private initialized = false;
 
   // Ensure the language key is one of the supported languages
@@ -19,16 +19,16 @@ class TranslationUtil {
     if (this.initialized) return;
 
     try {
-      this.currentLanguage = await dbUtils.getSetting('language', 'en');
+      setCurrentLanguage((await dbUtils.getSetting('language', null)) || browserLanguage());
       this.initialized = true;
     } catch (error: any) {
       // Database not ready yet - silently use default language
       if (error?.message?.includes('not initialized')) {
-        debugLogger.log('Database not initialized yet, using default language (en)');
+        debugLogger.log('Database not initialized yet, using the browser language');
       } else {
         debugLogger.warn('Failed to load language setting:', error);
       }
-      this.currentLanguage = 'en';
+      setCurrentLanguage(browserLanguage());
       this.initialized = true;
     }
   }
@@ -36,26 +36,24 @@ class TranslationUtil {
   async setLanguage(languageCode: string): Promise<void> {
     try {
       await dbUtils.setSetting('language', languageCode);
-      this.currentLanguage = languageCode;
+      setCurrentLanguage(languageCode);
     } catch (error) {
       debugLogger.error('Failed to save language setting:', error);
     }
   }
 
   t(key: string, variables: Record<string, string | number> = {}, defaultValue?: string): string {
-    // Ensure we have a language loaded (fallback to 'en' if not initialized)
-    const lang = this.initialized ? this.currentLanguage : 'en';
-    const safeLang = this.getSupportedLang(lang);
+    const safeLang = this.getSupportedLang(getCurrentLanguage());
     const translation = translations[safeLang];
     let text: string;
 
     if (!translation) {
       const enMap = translations.en as Record<string, string | string[]>;
-      text = (enMap[key] as string) || defaultValue || key;
+      text = (enMap[key] as string) || (defaultValue ?? key);
     } else {
       const tMap = translation as Record<string, string | string[]>;
       const enMap = translations.en as Record<string, string | string[]>;
-      text = (tMap[key] as string) || (enMap[key] as string) || defaultValue || key;
+      text = (tMap[key] as string) || (enMap[key] as string) || (defaultValue ?? key);
     }
 
     // Replace variables in the format {variableName}
@@ -69,7 +67,7 @@ class TranslationUtil {
   }
 
   getCurrentLanguage(): string {
-    return this.currentLanguage;
+    return getCurrentLanguage();
   }
 }
 

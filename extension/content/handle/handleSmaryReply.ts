@@ -42,14 +42,14 @@ export async function handleSmartReply(wpPlus: any, smartReplyBtn: HTMLElement, 
         if (response.success && response.data.data) {
             showSmartRepliesPopup(response.data.data, wpPlus, chatId);
         } else if (response.error === 'No chat records available') {
-            toast.error('No chat records available');
+            toast.error(contentI18n.t('smartReply.noRecords'));
         } else {
-            toast.error(response.error || 'Failed to generate smart replies');
+            toast.error(response.error || contentI18n.t('smartReplyFailed'));
         }
         
     } catch (error) {
         debugLogger.error('Error in handleSmartReply:', error);
-        toast.error(error instanceof Error ? error.message : 'Unknown error occurred');
+        toast.error(error instanceof Error ? error.message : contentI18n.t('unknownError'));
     } finally {
         // Restore button state (original icon and styles)
         clearLoadingFromButton(smartReplyBtn);

@@ -10,4 +10,6 @@ export default {
     screenshotButtonDescription: 'Mostrar botão de captura de tela',
     quickReplyButton: 'Botão de Resposta Rápida',
     quickReplyButtonDescription: 'Mostrar botão de resposta rápida da base de conhecimento',
+  aiAnalysisButton: 'Botão de análise com IA',
+  aiAnalysisButtonDescription: 'Mostrar o botão de análise com IA nas conversas',
 };

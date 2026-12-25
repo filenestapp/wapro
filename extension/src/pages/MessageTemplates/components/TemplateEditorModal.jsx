@@ -456,8 +456,8 @@ const TemplateEditorModal = ({
                 onChange={(e) => setStartTimeRelative(prev => ({ ...prev, base: e.target.value }))}
                 className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-wa-green focus:border-transparent bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
               >
-                <option value="TODAY">TODAY</option>
-                <option value="NOW">NOW</option>
+                <option value="TODAY">{t('today')}</option>
+                <option value="NOW">{t('now')}</option>
               </select>
               <span className="flex items-center self-center dark:text-gray-100">+</span>
               <input
@@ -677,7 +677,7 @@ const TemplateEditorModal = ({
             </button>
             <img
               src={previewImageUrl}
-              alt="Preview"
+              alt={t('preview')}
               className="max-w-full max-h-[80vh] object-contain rounded-lg"
               onClick={(e) => e.stopPropagation()}
             />

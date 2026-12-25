@@ -1,4 +1,5 @@
 import React, { useRef, useEffect } from 'react';
+import { t } from '../../utils/translation';
 
 /**
  * Unified Tab Component
@@ -108,7 +109,7 @@ const UnifiedTabs = ({
         ref={containerRef}
         className="-mb-px flex space-x-4 overflow-x-auto scrollbar-thin scrollbar-thumb-gray-300 dark:scrollbar-thumb-gray-600 scrollbar-track-transparent whitespace-nowrap pt-2"
         style={{ overflowY: 'visible' }}
-        aria-label="Tabs"
+        aria-label={t('tabsLabel')}
       >
         {tabs.map((tab) => {
           const count = tab.count || 0;

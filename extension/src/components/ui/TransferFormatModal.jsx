@@ -1,18 +1,19 @@
 import React from 'react';
 import { Download, FileJson, FileSpreadsheet, Upload } from 'lucide-react';
 import Modal from './Modal';
+import { t } from '../../utils/translation';
 
 const formatItems = [
   {
     key: 'json',
     label: 'JSON',
-    description: 'Structured data with full field fidelity',
+    descriptionKey: 'formatJsonHint',
     icon: FileJson,
   },
   {
     key: 'csv',
     label: 'CSV',
-    description: 'Spreadsheet-friendly flat table format',
+    descriptionKey: 'formatCsvHint',
     icon: FileSpreadsheet,
   },
 ];
@@ -64,7 +65,7 @@ const TransferFormatModal = ({
                       <ActionIcon size={14} className="text-wa-green" />
                     </div>
                     <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                      {item.description}
+                      {t(item.descriptionKey)}
                     </p>
                   </div>
                 </div>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, CheckCircle, X, Info } from 'lucide-react';
+import { t } from '../../utils/translation';
 
 const Prompt = ({
   isOpen,
@@ -9,8 +10,8 @@ const Prompt = ({
   title,
   message,
   type = 'confirm', // 'confirm', 'input', 'alert'
-  confirmText = 'Confirm',
-  cancelText = 'Cancel',
+  confirmText = t('confirm'),
+  cancelText = t('cancel'),
   placeholder = '',
   defaultValue = '',
   inputType = 'text',
@@ -51,7 +52,7 @@ const Prompt = ({
     if (type === 'input') {
       // Validate required field
       if (required && !inputValue.trim()) {
-        setError('This field is required');
+        setError(t('fieldRequired'));
         return;
       }
 
@@ -59,7 +60,7 @@ const Prompt = ({
       if (validation) {
         const validationResult = validation(inputValue);
         if (validationResult !== true) {
-          setError(validationResult || 'Invalid input');
+          setError(validationResult || t('invalidInput'));
           return;
         }
       }
@@ -167,7 +168,7 @@ const Prompt = ({
           <button
             onClick={handleCancel}
             className="ml-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-            aria-label="Close dialog"
+            aria-label={t('closeDialog')}
           >
             <X size={20} />
           </button>

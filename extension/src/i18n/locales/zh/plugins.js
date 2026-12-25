@@ -64,4 +64,6 @@ export default {
   pluginSyncAction: '「同步」按钮的动作',
   pluginSyncActionHint: '只在有人点「同步」时运行。',
   pluginNoSync: '不显示「同步」按钮',
+  enterIconName: '输入图标名称（例如 Zap、Puzzle）',
+  selectIcon: '选择图标',
 };

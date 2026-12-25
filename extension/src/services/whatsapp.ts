@@ -548,7 +548,7 @@ class WhatsAppService {
             uniqueContactIds.push(contactIds);
           }
           await todoService.create({
-            title: title || 'New Todo',
+            title: title || t('newTodoTitle'),
             completed: false,
             contactIds: uniqueContactIds,
             dueDate: dueDate ? new Date(dueDate) : undefined

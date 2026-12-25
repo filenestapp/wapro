@@ -12,7 +12,7 @@ import {
   createEmptyWorkflowGraph,
   createWorkflowNode,
   getWorkflowNodeLabel,
-  getLinearWorkflowPath,
+  getOrderedWorkflowNodes,
   insertNodeBeforeEnd,
   validateWorkflowGraph,
   WORKFLOW_NODE_TYPES,
@@ -94,18 +94,11 @@ const WorkflowDesigner = ({
   );
 
   const validation = useMemo(
-    () => graph ? validateWorkflowGraph(graph) : { valid: false, errors: [t('noWorkflowGraphSelected')] },
+    () => graph ? validateWorkflowGraph(graph, t) : { valid: false, errors: [t('noWorkflowGraphSelected')] },
     [graph, t]
   );
 
-  const orderedNodes = useMemo(() => {
-    if (!graph) return [];
-    try {
-      return getLinearWorkflowPath(graph);
-    } catch (err) {
-      return graph.nodes;
-    }
-  }, [graph]);
+  const orderedNodes = useMemo(() => graph ? getOrderedWorkflowNodes(graph) : [], [graph]);
 
   const updateSelectedNode = (nextNode) => {
     setGraph(prev => ({
@@ -116,7 +109,7 @@ const WorkflowDesigner = ({
 
   const addMobileNode = (type) => {
     if (!nodeTypes.includes(type)) return;
-    const node = createWorkflowNode(type, { x: 280, y: 160 + (graph?.nodes.length || 0) * 90 }, getDefaultNodeData(type));
+    const node = createWorkflowNode(type, { x: 280, y: 160 + (graph?.nodes.length || 0) * 90 }, getDefaultNodeData(type, t));
     setGraph(prev => insertNodeBeforeEnd(prev, node));
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
@@ -391,7 +384,7 @@ const WorkflowDesigner = ({
   );
 };
 
-const getDefaultNodeData = (type) => {
+const getDefaultNodeData = (type, t) => {
   switch (type) {
     case WORKFLOW_NODE_TYPES.WEBHOOK:
       return { actionId: '', contextCount: 5 };
@@ -401,10 +394,10 @@ const getDefaultNodeData = (type) => {
       return { duration: 5, unit: 'seconds' };
     case WORKFLOW_NODE_TYPES.CONFIRM:
       return {
-        title: 'Confirm workflow step',
-        message: 'Do you want to continue this workflow?',
-        confirmText: 'Continue',
-        cancelText: 'Cancel',
+        title: t('workflowConfirmTitlePlaceholder'),
+        message: t('workflowConfirmMessage'),
+        confirmText: t('continue'),
+        cancelText: t('cancel'),
         showPreviousResult: true,
       };
     case WORKFLOW_NODE_TYPES.WORKFLOW:

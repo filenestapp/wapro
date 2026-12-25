@@ -4,6 +4,7 @@ import { postMessageToWindow } from '../../../utils/utils';
 import { IconManager } from './IconManager';
 import { ChatStripUI } from '../../ui/ChatStripUI';
 import { MainUI } from '../../ui/MainUI';
+import { t } from '../../i18nService';
 
 /**
  * Plugin data interface
@@ -654,7 +655,7 @@ export class PluginManager extends Singleton<PluginManager> {
         }
       } else {
         // No content, show placeholder
-        contentDiv.textContent = 'No content available';
+        contentDiv.textContent = t('noContentAvailable');
         debugLogger.log(`[Plugins] No content to display`);
       }
 
@@ -675,7 +676,7 @@ export class PluginManager extends Singleton<PluginManager> {
 
         if (link) {
           const detailsLink = document.createElement('a');
-          detailsLink.textContent = `View More →`;
+          detailsLink.textContent = `${t('viewMore')} →`;
           detailsLink.href = link;
           detailsLink.target = '_blank';
           detailsLink.rel = 'noopener noreferrer';
@@ -702,7 +703,7 @@ export class PluginManager extends Singleton<PluginManager> {
         // Add copy button for text content (including "0")
         if (content.content && typeof content.content === 'string') {
           const copyButton = document.createElement('button');
-          copyButton.textContent = '📋 Copy';
+          copyButton.textContent = `📋 ${t('msgActionCopy')}`;
           copyButton.style.cssText = `
             background: ${isDarkMode ? '#3a3a3a' : '#f0f0f0'};
             border: 1px solid ${isDarkMode ? '#4a4a4a' : '#d0d0d0'};
@@ -726,11 +727,11 @@ export class PluginManager extends Singleton<PluginManager> {
           copyButton.addEventListener('click', async () => {
             try {
               await navigator.clipboard.writeText(content.content);
-              copyButton.textContent = '✓ Copied!';
+              copyButton.textContent = `✓ ${t('copied')}`;
               copyButton.style.background = isDarkMode ? '#2d5a2d' : '#90EE90';
               copyButton.style.color = isDarkMode ? '#e9e9e9' : '#333';
               setTimeout(() => {
-                copyButton.textContent = '📋 Copy';
+                copyButton.textContent = `📋 ${t('msgActionCopy')}`;
                 copyButton.style.background = isDarkMode ? '#3a3a3a' : '#f0f0f0';
                 copyButton.style.color = isDarkMode ? '#e9e9e9' : '#333';
               }, 2000);
@@ -747,7 +748,7 @@ export class PluginManager extends Singleton<PluginManager> {
         // Add sync button if content.sync exists
         if (content && content.sync) {
           const syncButton = document.createElement('button');
-          syncButton.textContent = '🔄 Sync';
+          syncButton.textContent = `🔄 ${t('sync')}`;
           syncButton.style.cssText = `
             background: ${isDarkMode ? '#3a3a3a' : '#f0f0f0'};
             border: 1px solid ${isDarkMode ? '#4a4a4a' : '#d0d0d0'};
@@ -784,18 +785,19 @@ export class PluginManager extends Singleton<PluginManager> {
 
           const sync = async () => {
             syncButton.disabled = true;
-            showSyncButton('Syncing…');
+            showSyncButton(t('syncing'));
             syncError.remove();
             try {
               await this.syncToPlugin(pluginId, chatId);
               if (closed.signal.aborted) return;
-              showSyncButton('✓ Synced!', isDarkMode ? '#2d5a2d' : '#90EE90');
-              resetTimer = setTimeout(() => showSyncButton('🔄 Sync'), 2000);
+              showSyncButton(`✓ ${t('synced')}`, isDarkMode ? '#2d5a2d' : '#90EE90');
+              resetTimer = setTimeout(() => showSyncButton(`🔄 ${t('sync')}`), 2000);
             } catch (error) {
               if (closed.signal.aborted) return;
               debugLogger.error('[Plugins] Sync failed:', pluginId);
-              showSyncButton('🔄 Sync');
-              syncError.textContent = `Sync failed. ${error instanceof Error ? error.message : ''}`.trim();
+              showSyncButton(`🔄 ${t('sync')}`);
+              const reason = error instanceof Error ? error.message : '';
+              syncError.textContent = t('syncFailedReason').replace('{0}', () => reason).trim();
               linkContainer.appendChild(syncError);
             } finally {
               syncButton.disabled = false;

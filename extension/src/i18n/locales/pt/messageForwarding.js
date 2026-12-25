@@ -46,4 +46,11 @@ export default {
   messageForwardingTypeLocation: "Localização",
   messageForwardingTypeContact: "Contato",
   messageForwardingTypeEvent: "Evento",
+  messageForwardingMatchers: 'Regras de correspondência',
+  messageForwardingMatchersHint: 'Uma mensagem é encaminhada quando atende a qualquer uma das regras. Dentro de uma regra, todas as condições devem ser atendidas.',
+  messageForwardingMatcher: 'Regra',
+  messageForwardingAddMatcher: 'Adicionar regra',
+  messageForwardingDeleteMatcher: 'Excluir regra',
+  messageForwardingMessageTypes: 'Tipos de mensagem (opcional)',
+  messageForwardingMessageTypesHint: 'Deixe vazio para incluir todos os tipos de mensagem.',
 };

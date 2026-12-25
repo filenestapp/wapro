@@ -308,11 +308,11 @@ const ContactModal = ({
                 <span className="ml-2 text-blue-700 dark:text-blue-300">{contact.contactInfo.id}</span>
               </div> */}
               <div>
-                <span className="font-medium text-blue-800 dark:text-blue-200">notifyName:</span>
+                <span className="font-medium text-blue-800 dark:text-blue-200">{t('notifyName')}:</span>
                 <span className="ml-2 text-blue-700 dark:text-blue-300">{contact.contactInfo.notifyName}</span>
               </div>
               <div>
-                <span className="font-medium text-blue-800 dark:text-blue-200">pushname:</span>
+                <span className="font-medium text-blue-800 dark:text-blue-200">{t('pushName')}:</span>
                 <span className="ml-2 text-blue-700 dark:text-blue-300">{contact.contactInfo.pushname}</span>
               </div>
               <div>
@@ -322,7 +322,7 @@ const ContactModal = ({
               <div>
                 <span className="font-medium text-blue-800 dark:text-blue-200">{t('type')}:</span>
                 <span className="ml-2 text-blue-700 dark:text-blue-300">
-                  {contact.contactInfo.isGroup ? 'Group' : 'Contact'}
+                  {contact.contactInfo.isGroup ? t('group') : t('contact')}
                 </span>
               </div>
               {contact.contactInfo.serverName && (
@@ -471,7 +471,7 @@ const ContactModal = ({
 
             {whatsappLabels.length > 0 && (
               <div className="mb-3">
-                <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">Click to assign/unassign labels:</p>
+                <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">{t('clickToAssignLabels')}</p>
                 <div className="flex flex-wrap gap-2">
                   {whatsappLabels.map((label) => {
                     const isSelected = selectedWhatsappLabels.includes(label.id);
@@ -505,7 +505,7 @@ const ContactModal = ({
 
             {whatsappLabels.length === 0 && (
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                No WhatsApp labels available. Create labels first using the label manager above.
+                {t('noWhatsAppLabels')}
               </p>
             )}
           </div>

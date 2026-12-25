@@ -62,7 +62,7 @@ export const useBatchOperations = (
 
         showAlert({
           title: t('batchOperationComplete'),
-          message: `${successCount.success} contacts updated successfully${successCount.failed > 0 ? `, ${successCount.failed} failed` : ''}`,
+          message: t(successCount.failed > 0 ? 'csvContactsUpdatedPartly' : 'csvContactsUpdated', { count: successCount.success, failed: successCount.failed }),
           type: successCount.failed === 0 ? 'success' : 'warning'
         });
 
@@ -113,7 +113,7 @@ export const useBatchOperations = (
 
         showAlert({
           title: t('batchOperationComplete'),
-          message: `${successCount.success} contacts updated successfully${successCount.failed > 0 ? `, ${successCount.failed} failed (non-WhatsApp contacts)` : ''}`,
+          message: t(successCount.failed > 0 ? 'contactsUpdatedNotWhatsApp' : 'csvContactsUpdated', { count: successCount.success, failed: successCount.failed }),
           type: successCount.failed === 0 ? 'success' : 'warning'
         });
       }

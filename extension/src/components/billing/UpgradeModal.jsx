@@ -380,7 +380,7 @@ const UpgradeModal = ({ subscription: stored = null, pagePermissions, reasonFor 
             <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
               <div
                 role="radiogroup"
-                aria-label="Billing interval"
+                aria-label={t('billingInterval')}
                 className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F0FF] dark:bg-gray-900"
               >
                 {[

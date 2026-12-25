@@ -516,4 +516,13 @@ export default {
   campaignRecovered: '活动已恢复',
   campaignReadyToResume: '活动 "{campaignName}" 已准备好恢复。',
   failedToRecoverCampaign: '恢复活动失败',
+  captions: '说明',
+  singleMode: '单条模式',
+  variation: '变体',
+  addVariation: '添加变体',
+  autoGenerate: '自动生成',
+  enableVariations: '启用变体',
+  captionVariationsGenerated: '说明变体已生成',
+  pleaseEnterCaptionFirst: '请先填写说明，再生成变体',
+  captionVariations: '说明变体',
 };

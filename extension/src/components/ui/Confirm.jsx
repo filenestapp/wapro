@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { t } from '../../utils/translation';
 
 const Confirm = ({ 
   isOpen, 
@@ -7,8 +8,8 @@ const Confirm = ({
   onConfirm, 
   title, 
   message, 
-  confirmText = 'Confirm', 
-  cancelText = 'Cancel',
+  confirmText = t('confirm'),
+  cancelText = t('cancel'),
   type = 'warning',
   loading = false 
 }) => {

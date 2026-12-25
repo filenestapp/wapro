@@ -231,19 +231,19 @@ const CampaignCard = ({
                                 <div className="flex items-center gap-2">
                                   <div className="w-8 h-8 bg-gray-100 dark:bg-gray-700 rounded flex items-center justify-center flex-shrink-0">
                                     {isImage && m.data ? (
-                                      <img src={m.data} alt={m.name || m.fileName || `Media ${idx + 1}`} className="w-full h-full object-cover" crossOrigin="anonymous" />
+                                      <img src={m.data} alt={m.name || m.fileName || t('mediaNumber', { number: idx + 1 })} className="w-full h-full object-cover" crossOrigin="anonymous" />
                                     ) : (
                                       <MediaIcon size={14} className="text-gray-500" />
                                     )}
                                   </div>
                                   <div className="flex-1 min-w-0">
                                     <p className="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
-                                      {m.name || m.fileName || `Media ${idx + 1}`}
+                                      {m.name || m.fileName || t('mediaNumber', { number: idx + 1 })}
                                     </p>
                                     <p className="text-xs text-gray-500 dark:text-gray-400">
                                       {m.size ? `${(m.size / 1024 / 1024).toFixed(2)} MB` :
                                         m.fileSize ? `${(m.fileSize / 1024 / 1024).toFixed(2)} MB` :
-                                          'Unknown size'}
+                                          t('unknownSize')}
                                     </p>
                                   </div>
                                 </div>

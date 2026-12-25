@@ -1,4 +1,5 @@
 // Toast notification utility for user feedback
+import { t } from '../services/i18nService';
 
 export type ToastType = 'success' | 'warning' | 'error' | 'info';
 
@@ -86,7 +87,7 @@ export function showToast(message: string, options: ToastOptions = {}): void {
     const closeButton = document.createElement('button');
     closeButton.type = 'button';
     closeButton.className = 'wa-plus-toast-close';
-    closeButton.setAttribute('aria-label', 'Close');
+    closeButton.setAttribute('aria-label', t('close'));
     closeButton.textContent = '×';
     closeButton.style.cssText = `
       margin-left: 12px;

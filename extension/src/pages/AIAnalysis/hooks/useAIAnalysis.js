@@ -383,7 +383,7 @@ export const useAIAnalysis = (t) => {
         messageCount: analysisRequest.messageCount,
         markdownContent: fullMarkdownContent,
         results: {
-          summary: 'AI Analysis completed successfully',
+          summary: t('analysisComplete'),
           insights: [],
           recommendations: [],
           metrics: {
@@ -398,7 +398,7 @@ export const useAIAnalysis = (t) => {
           const stats = aiChatService.getMessageStats(cm.messages);
           return {
             contactId: cm.contactId,
-            contactName: contact?.name || 'Unknown',
+            contactName: contact?.name || t('unknown'),
             messageCount: cm.messages.length,
             stats: {
               totalMessages: stats.totalMessages,
@@ -469,7 +469,7 @@ export const useAIAnalysis = (t) => {
 
       const rawMessage = typeof error?.message === 'string' ? error.message : '';
       let errorMessage = t('analysisFailed') || 'Analysis failed';
-      let errorDetails = rawMessage || 'Unknown error occurred';
+      let errorDetails = rawMessage || t('unknownError');
 
       if (error?.code === 'STREAM_INTERRUPTED' || keptPart) {
         errorMessage = t('analysisInterrupted');

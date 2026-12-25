@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { t } from '../../utils/translation';
 
 /**
  * Unified Modal Component
@@ -226,7 +227,7 @@ const Modal = ({
               <button
                 onClick={onClose}
                 className="absolute top-4 right-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
-                aria-label="Close modal"
+                aria-label={t('closeDialog')}
               >
                 <X size={24} />
               </button>
@@ -255,7 +256,7 @@ const Modal = ({
           <div
             className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-20"
             onMouseDown={handleResizeStart}
-            title="Drag to resize"
+            title={t('dragToResize')}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
           >

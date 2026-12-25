@@ -1,6 +1,7 @@
 import { IconManager } from './IconManager';
 import { debugLogger } from '../../../utils/debug';
 import { Singleton } from '../../../utils/Singleton';
+import { t } from '../../i18nService';
 
 /**
  * ButtonStyleManager - Manages button states, styling, and visual feedback
@@ -41,7 +42,7 @@ export class ButtonStyleManager extends Singleton<ButtonStyleManager> {
       button.style.color = '#2196F3';
       button.style.opacity = '0.8';
       (button as HTMLButtonElement).disabled = true;
-      button.title = 'Loading...';
+      button.title = t('loading');
     } catch (error) {
       debugLogger.warn('Failed to load spinner SVG, using fallback', error);
       // Fallback to simple loading text
@@ -49,7 +50,7 @@ export class ButtonStyleManager extends Singleton<ButtonStyleManager> {
       button.style.color = '#2196F3';
       button.style.opacity = '0.8';
       (button as HTMLButtonElement).disabled = true;
-      button.title = 'Loading...';
+      button.title = t('loading');
     }
   }
 
@@ -103,7 +104,7 @@ export class ButtonStyleManager extends Singleton<ButtonStyleManager> {
   /**
    * Disable button with visual feedback
    */
-  disableButton(button: HTMLElement, reason: string = 'Disabled'): void {
+  disableButton(button: HTMLElement, reason: string = t('disabled')): void {
     (button as HTMLButtonElement).disabled = true;
     button.style.opacity = '0.5';
     button.style.cursor = 'not-allowed';

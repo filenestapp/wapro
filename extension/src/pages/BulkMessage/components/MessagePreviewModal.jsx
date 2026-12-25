@@ -56,11 +56,11 @@ const MessagePreviewModal = ({
                 {selectedContacts.size > 0
                   ? `${t('previewForContact')}: ${GetDisplayNameFromContact(
                       contact.contactInfo,
-                      'Unknown Contact'
+                      t('unknownContact')
                     )}`
                   : `${t('previewForContact')}: ${GetDisplayNameFromContact(
                       contact.contactInfo,
-                      'Unknown Contact'
+                      t('unknownContact')
                     )} (${t('usingFirstContact')})`
                 }
               </>
@@ -123,7 +123,7 @@ const MessagePreviewModal = ({
                   >
                     <div className="flex items-center space-x-2">
                       <FileIcon size={16} />
-                      <span className="font-medium">{media.name || `Media ${index + 1}`}</span>
+                      <span className="font-medium">{media.name || t('mediaNumber', { number: index + 1 })}</span>
                     </div>
                     {captionDisplay && (
                       <div className="ml-6 mt-1">

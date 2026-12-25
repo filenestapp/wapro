@@ -1,5 +1,6 @@
 import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
+import { t } from '../../i18nService';
 
 /**
  * Email content structure
@@ -170,13 +171,13 @@ export class EmailComposer extends Singleton<EmailComposer> {
 
     // Title
     const title = document.createElement('h3');
-    title.textContent = 'Attachment Instructions';
+    title.textContent = t('attachmentTitle');
     title.style.cssText = 'margin-top: 0; color: #333;';
     content.appendChild(title);
 
     // Instructions text
     const instructions = document.createElement('p');
-    instructions.textContent = 'The email client has been opened with the message content. Due to browser security limitations, attachments cannot be automatically added. Please follow these steps:';
+    instructions.textContent = t('attachmentIntro');
     instructions.style.cssText = 'color: #666; margin-bottom: 15px;';
     content.appendChild(instructions);
 
@@ -193,10 +194,10 @@ export class EmailComposer extends Singleton<EmailComposer> {
     stepsList.style.cssText = 'margin: 0; padding-left: 20px; color: #495057;';
 
     const steps = [
-      'Right-click on each media file in the WhatsApp message',
-      'Select "Save image/video/audio as..."',
-      'Save the files to your computer',
-      'Attach them to your email manually'
+      t('attachmentStepOpen'),
+      t('attachmentStepSaveAs'),
+      t('attachmentStepSave'),
+      t('attachmentStepAttach')
     ];
 
     steps.forEach(step => {
@@ -213,7 +214,7 @@ export class EmailComposer extends Singleton<EmailComposer> {
     attachmentInfo.style.cssText = 'color: #666; font-size: 14px; margin-bottom: 20px;';
 
     const strong = document.createElement('strong');
-    strong.textContent = `Attachments found (${attachments.length}):`;
+    strong.textContent = t('attachmentFound').replace('{0}', String(attachments.length));
     attachmentInfo.appendChild(strong);
     attachmentInfo.appendChild(document.createElement('br'));
 
@@ -228,7 +229,7 @@ export class EmailComposer extends Singleton<EmailComposer> {
     // Close button
     const closeBtn = document.createElement('button');
     closeBtn.id = 'close-attachment-modal';
-    closeBtn.textContent = 'Got it!';
+    closeBtn.textContent = t('gotIt');
     closeBtn.style.cssText = `
       background: #5B3BEA;
       color: white;

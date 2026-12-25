@@ -92,24 +92,24 @@ const KnowledgeEntriesManager = ({
         workflowName = workflow ? workflow.name : (candidate || 'N/A');
 
         if (!workflow) {
-          errors.push(`Line ${index + 2}: Workflow "${candidate}" not found`);
+          errors.push(t('importLineNoFlow', { line: index + 2, name: candidate }));
         }
       }
 
       if (!title) {
-        errors.push(`Line ${index + 2}: Title is required`);
+        errors.push(t('importLineNoTitle', { line: index + 2 }));
       } else if (knownTitleKeys.has(titleKey)) {
-        errors.push(`Line ${index + 2}: Duplicate title will be skipped`);
+        errors.push(t('importLineDuplicate', { line: index + 2 }));
       } else {
         knownTitleKeys.add(titleKey);
       }
 
       if (!answer) {
-        errors.push(`Line ${index + 2}: Answer is required`);
+        errors.push(t('importLineNoAnswer', { line: index + 2 }));
       }
 
       if ((entry.answerType || 'text') === 'workflow' && !workflowId) {
-        errors.push(`Line ${index + 2}: Valid workflow is required for workflow type`);
+        errors.push(t('importLineFlowNeeded', { line: index + 2 }));
       }
 
       return {
@@ -181,7 +181,7 @@ const KnowledgeEntriesManager = ({
       if (totalErrors > 0) {
         showToast({
           type: 'warning',
-          message: `Import data has ${totalErrors} errors. Preview will show details.`
+          message: t('importHasErrors', { count: totalErrors })
         });
       }
 
@@ -242,7 +242,7 @@ const KnowledgeEntriesManager = ({
           debugLogger.error('Failed to create entry:', createError);
           showToast({
             type: 'error',
-            message: `Failed to import "${entry.title}": ${createError.message || createError}`
+            message: t('importEntryFailed', { title: entry.title, reason: createError.message || String(createError) })
           });
         }
       }
@@ -720,7 +720,7 @@ const KnowledgeEntriesManager = ({
                         {entry.title}
                       </td>
                       <td className="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">
-                        {entry.answerType === 'text' ? entry.answer : 'Workflow'}
+                        {entry.answerType === 'text' ? entry.answer : t('workflow')}
                       </td>
                       <td className="px-4 py-2 text-sm">
                         <span className={`inline-flex items-center px-2 py-1 text-xs font-medium rounded ${
@@ -728,7 +728,7 @@ const KnowledgeEntriesManager = ({
                             ? 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200'
                             : 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
                         }`}>
-                          {entry.answerType === 'workflow' ? 'Workflow' : 'Text'}
+                          {entry.answerType === 'workflow' ? t('workflow') : t('textMessageShort')}
                         </span>
                       </td>
                       <td className="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">
@@ -788,8 +788,8 @@ const KnowledgeEntriesManager = ({
         mode={transferDialog.mode}
         title={transferDialog.mode === 'export' ? (t('export') || 'Export') : (t('import') || 'Import')}
         description={transferDialog.mode === 'export'
-          ? 'Choose the format to export knowledge entries.'
-          : 'Choose the format of the knowledge file you want to import.'}
+          ? t('exportKnowledgeHint')
+          : t('importKnowledgeHint')}
         onClose={closeTransferDialog}
         onSelect={handleTransferFormatSelect}
       />

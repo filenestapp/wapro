@@ -35,7 +35,7 @@ export class ButtonStateManager {
 
     this.isLoading = true;
     this.button.disabled = true;
-    this.button.innerHTML = '<span class="loading-spinner"></span> Processing...';
+    this.button.innerHTML = `<span class="loading-spinner"></span> ${t('processing')}`;
     this.button.style.cursor = 'wait';
     this.button.style.pointerEvents = 'none';
     this.button.style.opacity = '0.7';

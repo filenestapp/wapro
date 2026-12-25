@@ -499,20 +499,20 @@ export const useMessageComposer = (showAlert, t) => {
         const parsedStartTime = new Date(eventConfig.startTime).getTime();
         if (isNaN(parsedStartTime)) {
           debugLogger.log('Invalid absolute start time format', eventConfig.startTime);
-          setEventTimeError('Invalid start time format');
+          setEventTimeError(t('eventStartTimeFormat'));
           return false;
         }
 
         const parsedEndTime = new Date(eventConfig.endTime).getTime();
         if (isNaN(parsedEndTime)) {
           debugLogger.log('Invalid absolute end time format', eventConfig.endTime);
-          setEventTimeError('Invalid end time format');
+          setEventTimeError(t('eventEndTimeFormat'));
           return false;
         }
 
         // Validate end time is after start time
         if (parsedEndTime <= parsedStartTime) {
-          setEventTimeError('End time must be later than start time');
+          setEventTimeError(t('eventEndTimeInvalid'));
           return false;
         }
       } else {
@@ -523,7 +523,7 @@ export const useMessageComposer = (showAlert, t) => {
         const parsedStartTime = parseRelativeTime(startTimeString);
         if (!parsedStartTime) {
           debugLogger.log('Invalid relative start time format', startTimeString);
-          setEventTimeError('Invalid relative start time format');
+          setEventTimeError(t('eventStartTimeFormat'));
           return false;
         }
 
@@ -532,13 +532,13 @@ export const useMessageComposer = (showAlert, t) => {
         const parsedEndTime = parseRelativeTime(endTimeString, endTimeReference);
         if (!parsedEndTime) {
           debugLogger.log('Invalid relative end time format', endTimeString, 'reference:', endTimeReference);
-          setEventTimeError('Invalid relative end time format');
+          setEventTimeError(t('eventEndTimeFormat'));
           return false;
         }
 
         // Validate end time is after start time
         if (parsedEndTime <= parsedStartTime) {
-          setEventTimeError('End time must be later than start time');
+          setEventTimeError(t('eventEndTimeInvalid'));
           return false;
         }
       }
@@ -546,10 +546,10 @@ export const useMessageComposer = (showAlert, t) => {
       return true;
     } catch (error) {
       debugLogger.error('Error validating event times:', error);
-      setEventTimeError('Invalid time format');
+      setEventTimeError(t('eventTimeFormat'));
       return false;
     }
-  }, [eventConfig.startTime, eventConfig.endTime, startTimeMode, endTimeMode, startTimeRelative, endTimeRelative]);
+  }, [eventConfig.startTime, eventConfig.endTime, startTimeMode, endTimeMode, startTimeRelative, endTimeRelative, t]);
 
   // Random text handlers
   const addRandomText = useCallback(() => {

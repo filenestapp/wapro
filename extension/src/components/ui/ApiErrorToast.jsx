@@ -3,6 +3,7 @@ import Toast from './Toast';
 import { authService } from '../../services/authService';
 import { translations } from '../../i18n/translations';
 import { settingService } from '../../services/settingService';
+import { t } from '../../utils/translation';
 
 function resolveFallbackLang() {
   const nav = (typeof navigator !== 'undefined' && (navigator.language || navigator.userLanguage)) || 'en';
@@ -70,12 +71,12 @@ const ApiErrorToast = () => {
       }
 
       // Format error message
-      let title = 'API Error';
+      let title = t('apiErrorTitle');
       if (status) {
-        title = `Error ${status}`;
+        title = t('apiErrorStatus', { status });
       }
 
-      let displayMessage = message || 'An unexpected error occurred';
+      let displayMessage = message || t('apiErrorUnexpected');
       if (message === 'error.route.notFound') {
         displayMessage =
           translations[lang]?.apiErrorRouteNotFound ||

@@ -78,4 +78,5 @@ export default {
     randomTextMessage: 'Mensagem de Texto Aleatório',
     variations: 'Variações',
     randomTextPreview: 'Visualização',
+  mediaMessage: 'Mensagem de mídia',
 };

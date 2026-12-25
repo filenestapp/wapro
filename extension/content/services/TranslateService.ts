@@ -3,6 +3,7 @@
 import { AccessPromptShown, ApiProxyService } from './ApiProxyService';
 import { debugLogger } from '../utils/debug';
 import { TranslationCacheService } from './TranslationCacheService';
+import { t } from './i18nService';
 import { Singleton } from '../utils/Singleton';
 import { ChatMessage } from '../../src/types/whatsapp';
 import { MessageService } from './message/MessageService';
@@ -81,7 +82,7 @@ export class TranslateService extends Singleton<TranslateService> {
                     success: false,
                     originalText,
                     targetLanguage,
-                    error: 'Empty text cannot be translated',
+                    error: t('translateInputEmpty'),
                     messageId,
                     timestamp,
                 };
@@ -158,7 +159,7 @@ export class TranslateService extends Singleton<TranslateService> {
                     success: false,
                     originalText,
                     targetLanguage,
-                    error: apiResponse.error || 'Translation API failed',
+                    error: apiResponse.error || t('unknownError'),
                     accessPromptShown: apiResponse.accessPromptShown,
                     messageId,
                     timestamp,
@@ -170,7 +171,7 @@ export class TranslateService extends Singleton<TranslateService> {
                 success: false,
                 originalText,
                 targetLanguage,
-                error: error instanceof Error ? error.message : 'Unknown translation error',
+                error: error instanceof Error ? error.message : t('unknownError'),
                 messageId,
                 timestamp,
             };

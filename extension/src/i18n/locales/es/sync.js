@@ -94,9 +94,6 @@ export default {
     syncTimeManagement: 'Gestión del Tiempo de Sincronización',
     syncTimeManagementDescription: 'Ver y administrar la última sincronización de cada módulo',
     neverSynced: 'Nunca sincronizado',
-    daysAgo: 'hace días',
-    hoursAgo: 'hace horas',
-    minutesAgo: 'hace minutos',
     justNow: 'Justo ahora',
     resetSyncTime: 'Restablecer tiempo de sincronización',
     reset: 'Restablecer',
@@ -157,4 +154,7 @@ export default {
     sharedContentDone: 'La sincronización está activada y el contenido compartido está al día.',
     sharedContentOn: 'La sincronización en la nube está activada',
     sharedContentNotTurnedOn: 'No se pudo activar la sincronización en la nube. Inténtalo de nuevo.',
+  fullSyncModule: 'Sincronizar por completo este módulo',
+  moduleFullSyncSuccess: 'Sincronización completa de {module} terminada',
+  moduleFullSyncError: 'No se pudo sincronizar por completo {module}',
 };

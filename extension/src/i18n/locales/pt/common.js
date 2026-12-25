@@ -74,4 +74,8 @@ export default {
   of: 'de',
   broadcast: 'transmissão',
   settings: 'Configurações',
+  cache: 'Em cache',
+  clickToRefresh: 'Clique para atualizar',
+  refreshing: 'Atualizando...',
+  noSearchResultsDescription: 'Nenhum resultado para "{term}"',
 };

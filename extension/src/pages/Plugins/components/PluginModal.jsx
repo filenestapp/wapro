@@ -86,10 +86,10 @@ const PluginModal = ({
           // Set the uploaded file URL as the icon
           setPlugin({ ...plugin, icon: uploadedMedia.url });
           debugLogger.log('[PluginModal] Icon uploaded successfully:', uploadedMedia.url);
-          showToast.success(t('success'), 'Icon uploaded successfully');
+          showToast.success(t('success'), t('iconUploaded'));
         } catch (uploadError) {
           debugLogger.error('[PluginModal] Failed to upload icon:', uploadError);
-          showToast.error(t('error'), uploadRefusalText(t, uploadError?.code) || 'Failed to upload icon. Please try again.');
+          showToast.error(t('error'), uploadRefusalText(t, uploadError?.code) || t('iconUploadFailed'));
         } finally {
           setIsUploading(false);
         }
@@ -98,14 +98,14 @@ const PluginModal = ({
       reader.onerror = () => {
         debugLogger.error('[PluginModal] Failed to read file');
         setIsUploading(false);
-        showToast.error(t('error'), 'Failed to read file. Please try again.');
+        showToast.error(t('error'), t('fileReadFailed'));
       };
 
       reader.readAsDataURL(file);
     } catch (error) {
       debugLogger.error('[PluginModal] File upload error:', error);
       setIsUploading(false);
-      showToast.error(t('error'), 'Failed to process file. Please try again.');
+      showToast.error(t('error'), t('fileProcessFailed'));
     }
   };
 

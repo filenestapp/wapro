@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { Ban } from 'lucide-react';
 import { AVAILABLE_ICONS } from '../config/iconConfig';
+import { t } from '../utils/translation';
 
 /**
  * IconPicker Component
@@ -45,7 +46,7 @@ const IconPicker = ({ selectedIcon, onSelectIcon, onClose, allowEmpty = true }) 
                 ? 'bg-wa-green text-white hover:bg-wa-green-dark'
                 : 'text-gray-700 dark:text-gray-300'
             }`}
-            title="None"
+            title={t('none')}
           >
             <Ban size={20} />
           </button>
@@ -65,7 +66,7 @@ const IconPicker = ({ selectedIcon, onSelectIcon, onClose, allowEmpty = true }) 
                 ? 'bg-wa-green text-white hover:bg-wa-green-dark'
                 : 'text-gray-700 dark:text-gray-300'
             }`}
-            title={name}
+            title={t(`icon_${name}`)}
           >
             <IconComponent size={20} />
           </button>

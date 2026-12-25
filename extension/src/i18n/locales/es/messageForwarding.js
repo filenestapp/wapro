@@ -46,4 +46,11 @@ export default {
   messageForwardingTypeLocation: "Ubicación",
   messageForwardingTypeContact: "Contacto",
   messageForwardingTypeEvent: "Evento",
+  messageForwardingMatchers: 'Reglas de coincidencia',
+  messageForwardingMatchersHint: 'Un mensaje se reenvía cuando cumple cualquiera de las reglas. Dentro de una regla deben cumplirse todas las condiciones.',
+  messageForwardingMatcher: 'Regla',
+  messageForwardingAddMatcher: 'Añadir regla',
+  messageForwardingDeleteMatcher: 'Eliminar regla',
+  messageForwardingMessageTypes: 'Tipos de mensaje (opcional)',
+  messageForwardingMessageTypesHint: 'Déjalo vacío para incluir todos los tipos de mensaje.',
 };

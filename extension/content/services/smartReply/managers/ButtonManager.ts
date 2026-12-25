@@ -140,7 +140,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       e.preventDefault();
       const perms = PermissionService.getInstance();
       if (!perms.has('smartReply')) {
-        toast.error('No permission');
+        toast.error(t('noPermission'));
         return;
       }
       onClick(smartReplyBtn);
@@ -192,7 +192,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       if (!container.isConnected || !isCurrent()) return;
       const perms = PermissionService.getInstance();
       if (!perms.has('translate')) {
-        toast.error('No permission');
+        toast.error(t('noPermission'));
         return;
       }
       onClick(translateBtn, langSelect.value || 'en');
@@ -253,7 +253,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       e.preventDefault();
       const perms = PermissionService.getInstance();
       if (!perms.has('screenshot')) {
-        toast.error('No permission');
+        toast.error(t('noPermission'));
         return;
       }
       debugLogger.log('ButtonManager: Screenshot button clicked', {
@@ -286,7 +286,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       e.preventDefault();
       const perms = PermissionService.getInstance();
       if (!perms.has('quickReply')) {
-        toast.error('No permission');
+        toast.error(t('noPermission'));
         return;
       }
       debugLogger.log('ButtonManager: Quick reply button clicked', {
@@ -324,14 +324,14 @@ export class ButtonManager extends Singleton<ButtonManager> {
       const perms = PermissionService.getInstance();
       if (!perms.has('contactSettings')) {
         debugLogger.error('[Settings Button] No permission');
-        toast.error('No permission');
+        toast.error(t('noPermission'));
         return;
       }
 
       // Validate chatId
       if (!this.chatId) {
         debugLogger.error('[Settings Button] No chatId available');
-        toast.error('Please select a chat first');
+        toast.error(t('pleaseSelectChatFirst'));
         return;
       }
 

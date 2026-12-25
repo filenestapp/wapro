@@ -83,7 +83,7 @@ const LabelManager = ({
       // Show confirmation dialog
       const confirmed = await showConfirm({
         title: t('confirmDelete'),
-        message: 'Are you sure you want to delete this WhatsApp label? This action cannot be undone.',
+        message: t('confirmDeleteWhatsAppLabel'),
         type: 'danger',
         confirmText: t('delete'),
         cancelText: t('cancel')
@@ -173,7 +173,7 @@ const LabelManager = ({
 
               {whatsappLabels.length > 0 && (
                 <>
-                  <p className="text-sm text-[#46435C] dark:text-[#B9A8FF] mb-3">Existing WhatsApp Labels:</p>
+                  <p className="text-sm text-[#46435C] dark:text-[#B9A8FF] mb-3">{t('existingWhatsAppLabels')}</p>
                   <div className="space-y-2">
                     {whatsappLabels.map((label) => (
                       <div key={label.id} className="flex items-center justify-between bg-white dark:bg-gray-700 rounded-lg px-3 py-2">
@@ -207,14 +207,14 @@ const LabelManager = ({
                               <button
                                 onClick={() => handleSaveEdit(label.id, editingValues[label.id], label.colorHex)}
                                 className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title="Save"
+                                title={t('save')}
                               >
                                 <Check size={16} />
                               </button>
                               <button
                                 onClick={() => handleCancelEdit(label.id)}
                                 className="text-xs text-gray-600 hover:text-gray-700"
-                                title="Cancel"
+                                title={t('cancel')}
                               >
                                 <X size={16} />
                               </button>
@@ -224,14 +224,14 @@ const LabelManager = ({
                               <button
                                 onClick={() => handleEditLabel(label.id, label.name)}
                                 className="text-xs text-wa-green hover:text-wa-green-dark dark:text-[#B9A8FF]"
-                                title="Edit"
+                                title={t('edit')}
                               >
                                 <Edit size={16} />
                               </button>
                               <button
                                 onClick={() => handleDeleteLabel(label)}
                                 className="text-xs text-red-600 hover:text-red-700"
-                                title="Delete"
+                                title={t('delete')}
                               >
                                 <Trash2 size={16} />
                               </button>

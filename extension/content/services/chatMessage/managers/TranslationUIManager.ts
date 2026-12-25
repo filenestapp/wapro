@@ -1,5 +1,6 @@
 import { Singleton } from '../../../utils/Singleton';
 import { debugLogger } from '../../../utils/debug';
+import { t } from '../../i18nService';
 
 /**
  * Translation result data
@@ -163,7 +164,7 @@ export class TranslationUIManager extends Singleton<TranslationUIManager> {
     const confidenceInfo = result.confidence ? ` (${Math.round(result.confidence * 100)}%)` : '';
 
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = `Translation ${languageInfo}${confidenceInfo}`;
+    titleSpan.textContent = t('translationHeader').replace('{0}', `${languageInfo}${confidenceInfo}`);
     headerDiv.appendChild(titleSpan);
 
     // Close button

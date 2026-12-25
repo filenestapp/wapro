@@ -1,3 +1,5 @@
+import { t } from '../services/i18nService';
+
 const READINESS_RELOAD_STORAGE_KEY = 'wa-pro-readiness-reload-at';
 const READINESS_RELOAD_COOLDOWN_MS = 5 * 60 * 1000;
 
@@ -66,17 +68,11 @@ export function recoverFromReadinessFailure(
     lastReloadAt > 0 &&
     now - lastReloadAt < READINESS_RELOAD_COOLDOWN_MS
   ) {
-    showNonBlockingNotice(
-      runtime,
-      'WA Pro could not reconnect to WhatsApp. Please reload the page manually if the problem continues.',
-    );
+    showNonBlockingNotice(runtime, t('readinessReloadManually'));
     return false;
   }
 
-  showNonBlockingNotice(
-    runtime,
-    'WA Pro could not initialize WhatsApp. Reloading automatically to reconnect...',
-  );
+  showNonBlockingNotice(runtime, t('readinessReloading'));
 
   try {
     runtime.sessionStorage.setItem(
