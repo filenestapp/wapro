@@ -8,6 +8,12 @@ import {mediaUrl} from '@/lib/media';
 // Phones get a picture of the column beside the chat instead: the whole window would be too small to read.
 const WIDE = '(min-width: 640px)';
 
+// Browsers start a video by themselves only when it is muted, and React does not write that attribute.
+const play = (element: HTMLVideoElement) => {
+  element.muted = true;
+  element.play().catch(() => undefined);
+};
+
 /**
  * The real product at work. The picture is there at once; the video is loaded after it and lies on top.
  * It starts by itself only while it is on the screen, and not with reduced motion or a data saver.
@@ -32,7 +38,7 @@ export default function HeroVideo({locale}: {locale: string}) {
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry.isIntersecting) element.pause();
-        else if (!paused.current && window.matchMedia(WIDE).matches) element.play().catch(() => undefined);
+        else if (!paused.current && window.matchMedia(WIDE).matches) play(element);
       },
       {threshold: 0.25},
     );
@@ -44,7 +50,7 @@ export default function HeroVideo({locale}: {locale: string}) {
     const element = video.current;
     if (!element) return;
     paused.current = !element.paused;
-    if (element.paused) element.play().catch(() => undefined);
+    if (element.paused) play(element);
     else element.pause();
   };
 

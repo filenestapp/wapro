@@ -144,7 +144,8 @@
     "closing": {
       "title": "Experimente nas suas próprias conversas",
       "body": "Instale a extensão grátis e abra o WhatsApp Web."
-    }
+    },
+    "picturesNote": "As imagens mostram o WA Pro em inglês, com clientes e números fictícios."
   },
   "pricing": {
     "metaTitle": "Preços: planos Grátis, Pro e Business | WA Pro",
@@ -401,8 +402,8 @@
       "pricing": "Comparar planos"
     },
     "scene": {
-      "label": "WA Pro ao lado de uma conversa no WhatsApp Web: resposta sugerida, etiquetas, uma nota e um lembrete para o cliente",
-      "caption": "Gravado no WA Pro em inglês, com clientes fictícios.",
+      "label": "WA Pro no WhatsApp Web: resposta sugerida, etiquetas e uma nota para o cliente",
+      "caption": "Gravado no WA Pro em inglês, com clientes e mensagens fictícios. Lembretes e tarefas exigem o Pro ou o Business.",
       "play": "Reproduzir o vídeo",
       "pause": "Pausar o vídeo",
       "translate": "Traduzir",
@@ -454,7 +455,7 @@
     "faq": {
       "title": "O que saber antes de instalar",
       "q1": "Onde ficam os meus dados?",
-      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, você mesmo pode ativar a sincronização na nuvem. Com ela ativada, dados como contatos, modelos, tarefas, chamadas e arquivos também ficam guardados nos nossos servidores, para uso em outros dispositivos. As mensagens das conversas também passam a ficar guardadas nos nossos servidores. Em um espaço de trabalho Business, os administradores podem ver os dados que os membros sincronizaram, como conversas, contatos, chamadas, tarefas e campanhas.",
+      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, você mesmo pode ativar a sincronização na nuvem. Com ela ativada, dados como contatos, modelos, tarefas, chamadas e arquivos também ficam guardados nos nossos servidores, para uso em outros dispositivos. As mensagens das conversas também passam a ficar guardadas nos nossos servidores. Se você a desativar, novos dados não são sincronizados; os já sincronizados continuam nos nossos servidores. Em um espaço de trabalho Business, os administradores podem ver os dados que os membros sincronizaram, como conversas, contatos, chamadas, tarefas e campanhas.",
       "q2": "O que a IA vê?",
       "a2": "Quando uma função de IA é usada, como tradução, rascunho, resposta automática com IA ou análise de conversas, as mensagens necessárias vão para o nosso servidor e de lá para um provedor de IA. Essas funções exigem uma conta.",
       "q3": "O WhatsApp pode restringir a minha conta?",

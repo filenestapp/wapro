@@ -102,8 +102,11 @@ function FeaturesContent({locale}: {locale: string}) {
               </ul>
               {t.has(`${key}.planNote`) && <p className="mt-5 max-w-[46ch] text-[0.9375rem] text-ink-mute">{t(`${key}.planNote`)}</p>}
             </div>
-            <div className="rounded-[1.75rem] bg-paper p-4 sm:p-8">
-              {key === 'reply' ? <ReplyTabs /> : <Shot name={key} locale={locale} alt={t(`${key}.shot`)} />}
+            <div>
+              <div className="rounded-[1.75rem] bg-paper p-4 sm:p-8">
+                {key === 'reply' ? <ReplyTabs /> : <Shot name={key} locale={locale} alt={t(`${key}.shot`)} />}
+              </div>
+              {index === 0 && <p className="mt-4 text-center text-sm text-ink-mute">{t('picturesNote')}</p>}
             </div>
           </section>
         ))}

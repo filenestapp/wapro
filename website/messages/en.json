@@ -144,7 +144,8 @@
     "closing": {
       "title": "Try it on your own chats",
       "body": "Install the free extension and open WhatsApp Web."
-    }
+    },
+    "picturesNote": "The pictures show WA Pro with made-up customers and numbers."
   },
   "plugins": {
     "metaTitle": "WhatsApp plugins: your own buttons and webhooks in chats | WA Pro",
@@ -401,8 +402,8 @@
       "pricing": "Compare plans"
     },
     "scene": {
-      "label": "WA Pro beside a chat in WhatsApp Web: a suggested reply, tags, a note and a follow-up reminder for the customer",
-      "caption": "Recorded in WA Pro with made-up customers.",
+      "label": "WA Pro in WhatsApp Web: a suggested reply, tags and a note for the customer",
+      "caption": "Recorded in WA Pro with made-up customers and messages. Follow-up reminders and to-dos need Pro or Business.",
       "play": "Play the video",
       "pause": "Pause the video",
       "translate": "Translate",
@@ -454,7 +455,7 @@
     "faq": {
       "title": "Good to know before you install",
       "q1": "Where is my data stored?",
-      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. While it is on, data such as contacts, templates, to-dos, call logs and files is also stored on our servers, so your other devices can use it. Chat messages are then stored on our servers too. In a Business workspace, the administrators can see data that members have synced, such as chats, contacts, call logs, to-dos and campaigns.",
+      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. While it is on, data such as contacts, templates, to-dos, call logs and files is also stored on our servers, so your other devices can use it. Chat messages are then stored on our servers too. Turning it off stops new syncing; data already synced stays on our servers. In a Business workspace, the administrators can see data that members have synced, such as chats, contacts, call logs, to-dos and campaigns.",
       "q2": "What does the AI see?",
       "a2": "When an AI function runs, such as translation, a reply draft, an automatic AI reply or chat analysis, the messages it needs are sent to our server and from there to an AI provider. AI functions need an account.",
       "q3": "Can WhatsApp restrict my account?",
