@@ -6,7 +6,7 @@ import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { isCloudSyncEnabled } from './syncTimeManager';
-import { removeDuplicates, withKnownIds } from './contactDuplicates';
+import { removeDuplicates, withKnownIds, withSureDuplicates } from './contactDuplicates';
 
 // Profile picture update queue
 const PROFILE_PICTURE_UPDATE_QUEUE = new Map<string, Promise<void>>();
@@ -232,9 +232,10 @@ export const contactService = {
     }
 
     const contactsProvider = getDataProvider().contacts;
-    const contacts = reported.some(({ duplicateIds }) => duplicateIds?.length)
-      ? withKnownIds(reported, await contactsProvider.list())
-      : reported;
+    const sure = withSureDuplicates(reported);
+    const contacts = sure.some(({ duplicateIds }) => duplicateIds?.length)
+      ? withKnownIds(sure, await contactsProvider.list())
+      : sure;
     const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
 
     let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };

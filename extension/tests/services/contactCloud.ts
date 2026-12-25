@@ -21,16 +21,17 @@ export class ContactCloud {
   edit(id: string, customData: any) { this.save(this.contacts.get(id)!, { customData }); }
   remove(id: string) { this.save(this.contacts.get(id)!, {}, true); }
 
-  /** For an ID without a contact of its own the cloud takes the one that lists it as a duplicate, except to change or delete it. */
+  /** To read an ID without a contact of its own the cloud takes the one that lists it as the only other ID of the person. */
   private find = (id: string) => this.contacts.get(id)
-    ?? [...this.contacts.values()].find(({ deleted, contactInfo }) => !deleted && contactInfo.duplicateIds?.includes(id));
+    ?? [...this.contacts.values()].find(({ id: own, deleted, contactInfo }) => !deleted && contactInfo.duplicateIds?.join() === id
+      && [own, id].some(each => each.endsWith('@c.us')) && [own, id].some(each => each.endsWith('@lid')));
 
   request = async (path: string, { method = 'GET', body: sent }: any = {}) => {
     const body = sent && copy(sent);
     this.requests.push({ method, path, body });
     if (path.startsWith('/user/sync/contacts')) return { code: 0, data: method === 'GET' ? { contacts: this.all(new URLSearchParams(path.split('?')[1]).get('since') ?? '') } : this.push(body.contacts) };
     const id = method === 'POST' ? body.id : decodeURIComponent(path.split('/').at(-1)!);
-    const saved = method === 'PATCH' || method === 'DELETE' ? this.contacts.get(id) : this.find(id);
+    const saved = method === 'GET' ? this.find(id) : this.contacts.get(id);
     if (!saved && method === 'POST') this.add(id, body.customData, { contactInfo: body.contactInfo });
     else if (!saved) throw notFound();
     else if (method === 'PATCH') return { code: 0, data: this.patch(saved, body) };

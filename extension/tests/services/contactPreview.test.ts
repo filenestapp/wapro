@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAProService } from '../../content/services/WAProService';
 import { apiClient, APIError } from '../../src/services/apiClient';
 import { authService } from '../../src/services/authService';
 import { localDataProvider } from '../../src/services/dataProviders/localProvider';
@@ -316,5 +317,69 @@ describe('whether a contact is blocked', () => {
       expect(body).toContain('"isContactBlocked":false');
       expect(body).toContain('text 20');
     }
+  });
+});
+
+it('holds back uploads after an import before the block list is loaded, if a contact itself says that it is blocked', async () => {
+  const blockedId = '9@lid';
+  const service = new (WAProService as any)();
+  service.mainReadySince = Date.now() - 20_000; // long enough for an empty list, but not to be sure
+  vi.stubGlobal('WPP', {
+    blocklist: { all: () => [] },
+    contact: { list: async () => [{ id: { _serialized: blockedId, user: '9', server: 'lid' }, isContactBlocked: true, isUser: () => true, isGroup: () => false }] },
+    chat: { list: async () => [] },
+  });
+  try {
+    await dbUtils.syncWhatsAppContacts(await service.getAllContacts());
+    vi.mocked(whatsappService.requestContent).mockImplementation(() => service.getBlockedContacts());
+    expect(await refreshBlockedContacts()).toBe(false);
+    expect((await db.contacts.get(blockedId))!.contactInfo.isContactBlocked).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('stays blocked if WhatsApp cannot say it of this contact now', async () => {
+  const other = 'b@c.us';
+  await db.contacts.update(id, { 'contactInfo.isContactBlocked': true } as any);
+  await db.contacts.add({ id: other, contactInfo: { id: other, isContactBlocked: true }, customData: {} } as any);
+  vi.spyOn(apiClient, 'request').mockResolvedValue({ code: 0, data: {} } as any);
+  vi.mocked(whatsappService.requestContent).mockResolvedValue({ ids: [], isSure: true, unsure: [id] });
+  await refreshBlockedContacts();
+  expect((await contactInfo()).isContactBlocked).toBe(true);
+  expect((await db.contacts.get(other))!.contactInfo.isContactBlocked).toBe(false);
+});
+
+describe('a new message of a person without a contact under this ID', () => {
+  const number = '5@c.us';
+  const receiveFrom = (chatId: string, waContact: any) => {
+    vi.spyOn(whatsappService, 'getContact').mockResolvedValue(waContact);
+    return whatsappService.handleMessage(new MessageEvent('message', {
+      source: window,
+      data: { type: 'NEW_MESSAGE_EVENT', payload: { blocked: false, message: { id: 'm1', chatId, timestamp: 20, body: 'Hello', type: 'chat' } } },
+    }));
+  };
+  beforeEach(async () => {
+    await db.contacts.add({ id: number, contactInfo: { id: number, name: 'Ann', phone: '5', duplicateIds: ['7@lid', '8@lid'] }, customData: { notes: 'Ann' } } as any);
+  });
+
+  it('goes to the contact with the phone number that WhatsApp gives, which then lists only this ID', async () => {
+    const update = vi.spyOn(contactService, 'update').mockResolvedValue();
+    await receiveFrom('9@lid', { id: '9@lid', phone: '5', formattedPhone: '+5' });
+    expect(update).toHaveBeenCalledWith(number, {}, expect.objectContaining({ duplicateIds: ['9@lid'] }));
+    expect(await db.contacts.get('9@lid')).toBeUndefined();
+  });
+
+  it('gets a contact of its own if it is no hidden ID', async () => {
+    await receiveFrom('3@newsletter', { id: '3@newsletter', phone: '5' });
+    expect(await db.contacts.get('3@newsletter')).toBeDefined();
+  });
+
+  it('gets a contact of its own if WhatsApp hides the number', async () => {
+    const update = vi.spyOn(contactService, 'update').mockResolvedValue();
+    // Without a number the phone is the one of the hidden ID, here the same as the number of another person.
+    await receiveFrom('5@lid', { id: '5@lid', phone: '5', formattedPhone: '+65 ∙∙∙∙ ∙∙12' });
+    expect((await db.contacts.get('5@lid'))!.contactInfo.id).toBe('5@lid');
+    expect(update).not.toHaveBeenCalledWith(number, expect.anything(), expect.anything());
   });
 });

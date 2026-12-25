@@ -220,6 +220,11 @@ export interface WPP {
     functions?: {
       msgFindCallLog(params?: any): Promise<any[]>;
     };
+    /** What WhatsApp knows about the two IDs of a person. */
+    lidPnCache?: {
+      getPhoneNumber?(lid: any): any;
+      getCurrentLid?(phoneNumber: any): any;
+    };
   };
   util?: {
     blobToBase64(blob: Blob): Promise<string>;

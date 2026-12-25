@@ -26,7 +26,7 @@ export async function refreshBlockedContacts(): Promise<boolean> {
     if (!isSame()) return false;
     // An empty list may still be loading, so it does not clear what is saved.
     if (Array.isArray(answer?.ids) && (answer.isSure || !(await dbUtils.hasBlockedContacts()))) {
-      await dbUtils.saveBlockedContacts(answer.ids);
+      await dbUtils.saveBlockedContacts(answer.ids, answer.unsure);
       if (!isSame()) return false;
       await dbUtils.setSetting(BLOCKED_CONTACTS_READ_KEY, { isRead: true });
       await updateBlockedText(isSame).catch(error => debugLogger.warn('Failed to update the text of blocked contacts:', error));

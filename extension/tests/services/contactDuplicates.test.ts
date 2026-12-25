@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { APIError, apiClient } from '../../src/services/apiClient';
 import { authService } from '../../src/services/authService';
 import { billingService, planAllowsCloudSync, planAllowsCloudWrite } from '../../src/services/billingService';
-import { removeDuplicates, withKnownIds } from '../../src/services/contactDuplicates';
+import { MAX_DUPLICATES_AT_ONCE, removeDuplicates, withKnownIds, withSureDuplicates } from '../../src/services/contactDuplicates';
 import { contactService } from '../../src/services/contactService';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { currentAccount } from '../../src/services/currentAccount';
@@ -348,7 +348,7 @@ describe('one person with two IDs in WhatsApp', () => {
       expect(await here()).toContain(hidden);
     });
 
-    it('is not taken for added if another device lists the ID again', async () => {
+    it('is added although another device lists the ID again', async () => {
       cloud.add(phone, content(note), listing(phone));
       await addHere(phone, note);
       await addHere(hidden);
@@ -358,11 +358,8 @@ describe('one person with two IDs in WhatsApp', () => {
         return answer;
       });
       await removeDuplicates([report(hidden, true)]);
-      expect(inCloud()).toEqual([phone]);
-      expect((await db.contacts.get(hidden))!.customData.notes).toBe('');
-      online();
-      await start(report(hidden, true));
       expect([await here(), inCloud()]).toEqual([[hidden], [hidden]]);
+      expect(cloud.contacts.get(hidden)!.customData).toMatchObject(note);
     });
 
     it('is added although the other one was deleted in the cloud before', async () => {
@@ -770,4 +767,109 @@ it('the same duplicate is not saved again at every start', async () => {
   expect(local).not.toHaveBeenCalled();
   await contactService.syncWhatsAppContacts([{ ...report(hidden, true), duplicateIds: [phone, '7000000000012@lid'] }]);
   expect(local).toHaveBeenCalledTimes(1);
+});
+
+describe('lists of duplicates that are not one pair of IDs', () => {
+  const others = Array.from({ length: 30 }, (_, i) => `80000000000${100 + i}@lid`);
+  const kept = '7000000000099@lid';
+  const wrong = { id: kept, name: 'Kim', phone: '7000000000099', hasChat: true, duplicateIds: others } as any;
+  const deletions = () => cloud.requests.filter(({ method }) => method === 'DELETE');
+  beforeEach(() => {
+    for (const id of [kept, ...others]) noteInCloud(currentAccount(), id, false);
+    for (const id of others) cloud.add(id, content({ notes: id }));
+  });
+
+  it('remove and change nothing', async () => {
+    cloud.add(kept, content({ notes: 'Kim' }));
+    await start(wrong);
+    await start({ ...wrong, duplicateIds: others.slice(0, 1) });
+    expect((await here()).sort()).toEqual([kept, ...others].sort());
+    expect([inCloud().length, deletions()]).toEqual([31, []]);
+    expect(cloud.contacts.get(kept)!.customData.notes).toBe('Kim');
+  });
+
+  it('are emptied here and in the cloud if they were saved before', async () => {
+    cloud.add(kept, content({ notes: 'Kim' }), { contactInfo: wrong });
+    await contactSyncManager.performSync();
+    expect((await db.contacts.get(kept))!.contactInfo.duplicateIds).toHaveLength(30);
+    // The first contact has no list at all.
+    await start({ id: others[0], name: 'Ann' } as any, { ...wrong, duplicateIds: [] });
+    await settle();
+    expect((await db.contacts.get(kept))!.contactInfo.duplicateIds).toEqual([]);
+    expect(cloud.contacts.get(kept)!.contactInfo.duplicateIds).toEqual([]);
+    expect([(await here()).length, inCloud().length, deletions()]).toEqual([31, 31, []]);
+  });
+
+  it.each([true, false])('are not used in the first import, before the contacts of the cloud are here; one pair of IDs is joined: %s', async isPair => {
+    cloud.add(kept, content({ notes: 'Kim' }), { contactInfo: wrong });
+    await db.contacts.put({ id: kept, contactInfo: wrong, customData: content({ notes: 'Kim' }), version: 1 } as any);
+    for (const id of others) cloud.edit(id, { notes: `${id} again` });
+    if (isPair) {
+      cloud.add(phone, content({ notes: 'Pair' }));
+      await addHere(phone, { notes: 'Pair' });
+      cloud.add(hidden, content({}));
+      await addHere(hidden);
+    }
+    const reported = [{ ...wrong, duplicateIds: [] }, ...others.map(id => ({ id, name: 'Ann', duplicateIds: [] })), ...(isPair ? [report(hidden, true)] : [])] as any[];
+    await contactService.syncWhatsAppContacts(reported);
+    await removeDuplicates([]);
+    await settle();
+    expect(deletions().map(({ path }) => decodeURIComponent(path.split('/').at(-1)!))).toEqual(isPair ? [phone] : []);
+    for (let round = 0; round < 2; round += 1) await start(...reported);
+    const expected = [kept, ...others, ...(isPair ? [hidden] : [])].sort();
+    expect([(await here()).sort(), inCloud().sort()]).toEqual([expected, expected]);
+    for (const id of others) {
+      expect([cloud.contacts.get(id)!.customData.notes, (await db.contacts.get(id))!.customData.notes]).toEqual([`${id} again`, `${id} again`]);
+    }
+    expect(cloud.contacts.get(kept)!.customData.notes).toBe('Kim');
+    expect([cloud.contacts.get(kept)!, (await db.contacts.get(kept))!].map(({ contactInfo }) => contactInfo.duplicateIds)).toEqual([[], []]);
+    expect(deletions()).toHaveLength(isPair ? 1 : 0);
+  });
+
+  it('are checked again right before anything is removed', async () => {
+    cloud.add(kept, content({ notes: 'Kim' }));
+    await contactSyncManager.performSync();
+    for (const duplicateIds of [others.slice(0, 2), others.slice(0, 1)]) await removeDuplicates([{ ...wrong, duplicateIds }]);
+    expect([(await here()).length, inCloud().length, deletions()]).toEqual([31, 31, []]);
+  });
+
+  it('are not used if an ID is in two of them, or is reported itself', () => {
+    const lists = (...contacts: Array<[string, string[]]>) =>
+      withSureDuplicates(contacts.map(([id, duplicateIds]) => ({ id, duplicateIds }) as any)).map(({ duplicateIds }) => duplicateIds);
+    expect(lists(['1@lid', ['5@c.us']], ['2@lid', ['5@c.us']])).toEqual([[], []]);
+    expect(lists(['1@lid', ['5@c.us']], ['5@c.us', []])).toEqual([[], []]);
+    expect(lists(['1@lid', ['5@c.us']], ['6@c.us', ['1@lid']])).toEqual([[], []]);
+    expect(lists(['1@c.us', ['5@c.us']], ['3@c.us', ['5@lid', '6@lid']])).toEqual([[], []]);
+    expect(lists(['1@lid', ['5@c.us']], ['3@c.us', ['5@lid']])).toEqual([['5@c.us'], ['5@lid']]);
+  });
+});
+
+describe('many duplicates at once', () => {
+  it('count only if both contacts are here', async () => {
+    const pairs = Array.from({ length: MAX_DUPLICATES_AT_ONCE + 1 }, (_, i) => pair(i));
+    for (const [number, hiddenId] of pairs) {
+      noteInCloud(currentAccount(), number, false);
+      cloud.add(hiddenId, content({}));
+      await addHere(hiddenId);
+    }
+    cloud.add(pairs[0][0], content({}));
+    await addHere(pairs[0][0]);
+    await removeDuplicates(pairs.map(([number, hiddenId]) => ({ id: hiddenId, hasChat: true, duplicateIds: [number] }) as any));
+    expect((await here()).sort()).toEqual(pairs.map(([, hiddenId]) => hiddenId));
+  });
+
+  const pair = (i: number) => [`155500001${10 + i}@c.us`, `70000000001${10 + i}@lid`];
+  it.each([
+    ['are removed up to the limit', MAX_DUPLICATES_AT_ONCE, MAX_DUPLICATES_AT_ONCE],
+    ['are all left alone above it', MAX_DUPLICATES_AT_ONCE + 1, 2 * (MAX_DUPLICATES_AT_ONCE + 1)],
+  ])('%s', async (_name, count, left) => {
+    const pairs = Array.from({ length: count }, (_, i) => pair(i));
+    for (const id of pairs.flat()) {
+      noteInCloud(currentAccount(), id, false);
+      cloud.add(id, content({}));
+      await addHere(id);
+    }
+    await removeDuplicates(pairs.map(([number, hiddenId]) => ({ id: hiddenId, hasChat: true, duplicateIds: [number] }) as any));
+    expect([(await here()).length, inCloud().length]).toEqual([left, left]);
+  });
 });

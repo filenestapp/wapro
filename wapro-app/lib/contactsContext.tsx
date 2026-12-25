@@ -3,6 +3,7 @@
 import { createContext, useContext, ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import { hasUnread, markAsRead } from './unreadTracker';
 import { apiClient } from '@/lib/api';
+import { getOtherIds } from '@/lib/contactIds';
 
 export interface ContactInfo {
   id: string;
@@ -30,11 +31,9 @@ interface ContactsContextType {
   contactsLoading: boolean;
   contactsRefreshing: boolean;
   contactsError: string | null;
-  duplicateIdsMap: Map<string, string[]>;
   contactsMap: Map<string, ContactInfo>;
   unreadMap: Map<string, boolean>;
   getContactById: (id: string) => ContactInfo | undefined;
-  getMainIdsByDuplicateId: (duplicateId: string) => string[];
   markChatAsRead: (chatId: string) => void;
   refreshUnread: () => void;
   refreshContacts: (isRefresh?: boolean) => Promise<void>;
@@ -125,7 +124,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsRefreshing, setContactsRefreshing] = useState(false);
   const [contactsError, setContactsError] = useState<string | null>(null);
-  const [duplicateIdsMap, setDuplicateIdsMap] = useState<Map<string, string[]>>(new Map());
+  const [otherIds, setOtherIds] = useState<Map<string, string>>(new Map());
   const [contactsMap, setContactsMap] = useState<Map<string, ContactInfo>>(new Map());
   const [unreadMap, setUnreadMap] = useState<Map<string, boolean>>(new Map());
   const contactPreviewsRef = useRef<Map<string, { timestamp: number; lastMessage: string }>>(new Map());
@@ -162,7 +161,6 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
           const rawContacts = response.data || [];
           const newContactsMap = new Map<string, ContactInfo>();
           const previews = new Map<string, { timestamp: number; lastMessage: string }>();
-          const newDuplicateIdsMap = new Map<string, string[]>();
 
           rawContacts.forEach((c: any) => {
             newContactsMap.set(c.id, {
@@ -177,20 +175,11 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
             if (ts > 0) {
               previews.set(c.id, { timestamp: ts, lastMessage: body });
             }
-
-            if (c.duplicateIds && c.duplicateIds.length > 0) {
-              c.duplicateIds.forEach((dupId: string) => {
-                if (!newDuplicateIdsMap.has(dupId)) {
-                  newDuplicateIdsMap.set(dupId, []);
-                }
-                newDuplicateIdsMap.get(dupId)?.push(c.id);
-              });
-            }
           });
 
           contactPreviewsRef.current = previews;
           setContactsMap(newContactsMap);
-          setDuplicateIdsMap(newDuplicateIdsMap);
+          setOtherIds(getOtherIds(rawContacts));
           setContacts(transformContactsData(rawContacts));
           hasLoadedRef.current = true;
           computeUnreadMap();
@@ -221,13 +210,10 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     }
   }, [ensureContactsLoaded]);
 
+  // The contact with this ID comes first. Otherwise it is the one of the same person under the other ID.
   const getContactById = useCallback((id: string): ContactInfo | undefined => {
-    return contactsMap.get(id);
-  }, [contactsMap]);
-
-  const getMainIdsByDuplicateId = useCallback((duplicateId: string): string[] => {
-    return duplicateIdsMap.get(duplicateId) || [];
-  }, [duplicateIdsMap]);
+    return contactsMap.get(id) ?? contactsMap.get(otherIds.get(id) ?? '');
+  }, [contactsMap, otherIds]);
 
   const markChatAsRead = useCallback((chatId: string) => {
     markAsRead(chatId);
@@ -249,11 +235,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
         contactsLoading,
         contactsRefreshing,
         contactsError,
-        duplicateIdsMap,
         contactsMap,
         unreadMap,
         getContactById,
-        getMainIdsByDuplicateId,
         markChatAsRead,
         refreshUnread,
         refreshContacts,
