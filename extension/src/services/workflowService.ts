@@ -10,7 +10,7 @@ import { contactService } from './contactService';
 import whatsappService from './whatsapp';
 import { messageService } from './messageService';
 import { CampaignRun } from './campaignRun';
-import { isOffline } from './campaignResults';
+import { countUnconfirmed, isOffline } from './campaignResults';
 import { createSendCampaignMessage } from './sendCampaignMessage';
 import { captureWorkflowSession, type DispatchSession } from './bulkDispatchSession';
 import { localClaimRecovery } from './scheduledCampaignManager';
@@ -234,7 +234,7 @@ class WorkflowService {
     let lastResult: ApiResponse<any> | null = null;
     let previousNode: any = null;
 
-    for (const node of nodes) {
+    for (const [index, node] of nodes.entries()) {
       session.assertCurrent();
       const nodeContext = {
         ...createWorkflowNodeContext(context, node, lastResult, previousNode),
@@ -243,7 +243,10 @@ class WorkflowService {
       lastResult = await this.executeWorkflowNode(node, nodeContext, nextVisited, session);
       session.assertCurrent();
       if (lastResult.code !== 0) {
-        return lastResult;
+        // Nothing to do is only fine if nothing comes after it.
+        return lastResult.data?.noRecipients && index < nodes.length - 1
+          ? { ...lastResult, data: null, message: `${lastResult.message} ${t('flowStepsNotRun')}` }
+          : lastResult;
       }
       previousNode = node;
     }
@@ -397,6 +400,7 @@ class WorkflowService {
       // Access can change while the values are collected.
       session.assertCurrent();
       assertWorkflowIntegrationAccess();
+      if (context.run) context.run.hasSent = true;
       const { output } = await integrationService.runAction(actionConfig.actionId, input);
       session.assertCurrent();
       return { code: 0, message: 'Integration action completed', data: output };
@@ -421,8 +425,8 @@ class WorkflowService {
 
     if (!filteredContacts || filteredContacts.length === 0) {
       return {
-        data: null,
-        message: 'No contacts found matching the filter criteria',
+        data: { noRecipients: true },
+        message: t('flowNoRecipients'),
         code: -1
       };
     }
@@ -533,13 +537,17 @@ class WorkflowService {
       session.assertCurrent();
 
       // Step 4: Execute campaign (SendCampaignMessage will handle placeholder replacement)
-      const { status } = await this.executeCampaignWithProgress(campaign, session, run);
+      const ended = await this.executeCampaignWithProgress(campaign, session, run);
 
-      debugLogger.log('WorkflowService: Campaign execution ended', { campaignId: campaign.id, status });
+      debugLogger.log('WorkflowService: Campaign execution ended', { campaignId: campaign.id, status: ended.status });
+
+      // A message without an answer may have arrived.
+      if (context.run && (ended.successCount || countUnconfirmed(ended))) context.run.hasSent = true;
 
       // The next steps may only follow messages that were sent. Single recipients that failed do not stop them.
-      if (status !== 'completed') {
-        return { data: { campaignId: campaign.id }, message: t(status === 'paused' ? 'flowMessagePaused' : 'flowMessageNotSent'), code: -1 };
+      if (ended.status !== 'completed' || !ended.successCount) {
+        const reason = ended.status === 'paused' ? 'flowMessagePaused' : ended.status === 'completed' ? 'flowNobodyReached' : 'flowMessageNotSent';
+        return { data: { campaignId: campaign.id }, message: t(reason), code: -1 };
       }
 
       return {

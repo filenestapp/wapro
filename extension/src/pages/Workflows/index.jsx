@@ -12,6 +12,7 @@ import { normalizeField, parseNumber, readCsvFile, readJsonFile } from '../../ut
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import whatsappService from '../../services/whatsapp';
 import { customTagService } from '../../services/customTagService';
+import { hybridDataProvider } from '../../services/dataProviders/hybridProvider';
 import { messageService } from '../../services/messageService';
 import workflowSchedulerService from '../../services/workflowSchedulerService';
 import FlowEditor from './components/FlowEditor';
@@ -24,6 +25,9 @@ import { actionBlockedFor, flowBlockedFor, graphBlockedFor, useWorkflowAccess } 
 import { flowSentence, flowType, groupFlows } from './utils/flowSentences';
 
 const GROUPS = ['schedule', 'chat', 'backend'];
+
+/** A Flow can have run while it was open here. With its old times it would run again. */
+const storedAction = async (workflow) => (await hybridDataProvider.actions.get(workflow.id))?.action || workflow.action;
 
 /** The editor's form for a stored flow. */
 const toForm = (workflow) => {
@@ -143,18 +147,22 @@ const Workflows = () => {
       warning(t('warning'), t('fpNoPermission'));
       return;
     }
-    const payload = buildWorkflowPayload({ ...draft, label: draft.label || 'frontend', description: draft.description || '' }, editor.original?.action || null);
-    if (editorLocked || actionBlockedFor(access, payload.action)) {
-      warning(t('warning'), t('fpIntegrationLocked'));
-      return;
-    }
     setSaving(true);
     try {
+      const current = editor.original ? await storedAction(editor.original) : null;
+      const payload = buildWorkflowPayload({ ...draft, label: draft.label || 'frontend', description: draft.description || '' }, current);
+      if (editorLocked || actionBlockedFor(access, payload.action)) {
+        warning(t('warning'), t('fpIntegrationLocked'));
+        return;
+      }
       const ok = editor.mode === 'create' ? await createWorkflow(payload) : await updateWorkflow(draft.id, payload);
       if (ok) {
         setEditor(null);
         await refreshScheduler();
       }
+    } catch (err) {
+      debugLogger.error('[Flows] Failed to read the stored flow:', err);
+      error(t('error'), t('failedToUpdateWorkflow'));
     } finally {
       setSaving(false);
     }
@@ -261,7 +269,7 @@ const Workflows = () => {
       return;
     }
     try {
-      await updateWorkflow(workflow.id, { action: JSON.stringify(graphActionData(parseActionData(workflow.action), graph)) });
+      await updateWorkflow(workflow.id, { action: JSON.stringify(graphActionData(parseActionData(await storedAction(workflow)), graph)) });
       await refreshScheduler();
     } catch (err) {
       debugLogger.error('[Flows] Failed to save flow chart:', err);

@@ -83,6 +83,9 @@ export const flowSentence = (workflow, t, helpers = {}) => {
     nextWorkflowId: action.nextWorkflowId || '',
     // During a run it only says that the run has not ended yet.
     lastError: (trigger === 'schedule' && !action.schedule.lastClaimId && action.schedule.lastError) || '',
+    // Skipped, because the run before it was late.
+    skippedRunAt: trigger === 'schedule' && action.schedule?.skippedRunAt && action.schedule.lastRunAt ? new Date(action.schedule.skippedRunAt) : null,
+    lastRunAt: action.schedule?.lastRunAt ? new Date(action.schedule.lastRunAt) : null,
     nextRunAt: trigger === 'schedule' && action.schedule?.nextRunAt ? new Date(action.schedule.nextRunAt) : null,
   };
 };

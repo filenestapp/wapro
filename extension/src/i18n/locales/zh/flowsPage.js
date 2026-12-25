@@ -34,6 +34,7 @@ export default {
   fpThenRuns: "接着可运行「{name}」",
   fpNextRun: "下次 {time}",
   fpLastRunError: "上次没有完成：{reason}",
+  fpSkippedRun: "已跳过 {time}，因为 {ran} 刚补运行过",
   fpWhenSchedule: "每隔 {interval}",
   fpNoInterval: "（还没设间隔）",
   fpWhen_manual: "在聊天里点它时",

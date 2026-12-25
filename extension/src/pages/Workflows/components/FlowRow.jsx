@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, Clock, CornerDownRight, MoreHorizontal, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, Clock, CornerDownRight, Info, MoreHorizontal, Trash2 } from 'lucide-react';
 import { getIcon } from '../../../config/iconConfig';
 
-const Chip = ({ icon: Icon, children }) => (
-  <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+const Chip = ({ icon: Icon, title, children }) => (
+  <span title={title} className="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">
     <Icon className="h-3 w-3 flex-none" aria-hidden="true" />
     <span className="truncate">{children}</span>
   </span>
@@ -71,10 +71,13 @@ const RowMenu = ({ onMoveUp, onMoveDown, onDelete, t }) => {
   );
 };
 
+const shortTime = (date) => date.toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 /** One flow as a plain sentence. Built-in flows are shown but not editable. */
 const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, onDelete, t }) => {
   const Icon = getIcon(workflow.icon);
   const builtIn = workflow.isDefault;
+  const skipped = sentence.skippedRunAt && t('fpSkippedRun', { time: shortTime(sentence.skippedRunAt), ran: shortTime(sentence.lastRunAt) });
   const body = (
     <>
       <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-[#F3F0FF] text-[#5B3BEA] dark:bg-[#7C63F7]/20 dark:text-[#B9A8FF]">
@@ -92,7 +95,8 @@ const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, o
         {!builtIn && (nextName || sentence.nextRunAt || workflow.description) && (
           <span className="mt-1 flex flex-wrap gap-1.5">
             {nextName && <Chip icon={CornerDownRight}>{t('fpThenRuns', { name: nextName })}</Chip>}
-            {sentence.nextRunAt && <Chip icon={Clock}>{t('fpNextRun', { time: sentence.nextRunAt.toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</Chip>}
+            {sentence.nextRunAt && <Chip icon={Clock}>{t('fpNextRun', { time: shortTime(sentence.nextRunAt) })}</Chip>}
+            {skipped && <Chip icon={Info} title={skipped}>{skipped}</Chip>}
             {workflow.description && <span className="truncate text-xs text-gray-400 dark:text-gray-500">{workflow.description}</span>}
           </span>
         )}

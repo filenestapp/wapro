@@ -337,6 +337,20 @@ describe('when a shared Flow runs next', () => {
     expect(await now()).toMatchObject({ intervalHours: 2, lastClaimId: 'claim' })
   })
 
+  it('a late run counts only for the times it had, and only on this side', async () => {
+    const marks = { lateRunAt: '2030-01-08T08:00:00.000Z', skippedRunAt: '2030-01-08T09:00:00.000Z' }
+    await save(marks)
+    config.flows[0].name = 'New name'
+    config.flows[0].action.schedule = { ...schedule, lateRunAt: 'other', skippedRunAt: 'other' }
+    await apply()
+    expect(await now()).toMatchObject(marks)
+    config.flows[0].action.schedule = { ...config.flows[0].action.schedule, intervalHours: 2 }
+    await apply()
+    expect(await now()).toMatchObject({ intervalHours: 2 })
+    expect(await now()).not.toHaveProperty('lateRunAt')
+    expect(await now()).not.toHaveProperty('skippedRunAt')
+  })
+
   it('is set for a new one', async () => {
     expect(Date.parse((await now()).nextRunAt)).toBeGreaterThan(Date.now())
   })

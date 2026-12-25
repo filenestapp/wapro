@@ -524,6 +524,56 @@ describe('Flows page boundary', () => {
   });
 });
 
+describe('a scheduled flow that runs while it is open', () => {
+  const at = (nextRunAt, workflowGraph) => JSON.stringify({ customMessage: 'Hi', ...(workflowGraph && { workflowGraph }), schedule: { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt } });
+  const before = '2020-01-06T09:00:00.000Z';
+  const after = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const saved = () => { const { action } = hybridDataProvider.actions.update.mock.calls[0][1]; return (typeof action === 'string' ? JSON.parse(action) : action).schedule; };
+
+  it('keeps its new time when it is saved in the editor', async () => {
+    renderFlows(PRO, [{ ...messageFlow, action: at(before) }]);
+    vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue({});
+    fireEvent.click(await screen.findByText('Synthetic birthday note'));
+    hybridDataProvider.actions.get.mockResolvedValue({ ...messageFlow, action: at(after) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(hybridDataProvider.actions.update).toHaveBeenCalled());
+    expect(saved().nextRunAt).toBe(after);
+  });
+
+  it('is saved once on a double click, and not at all when it cannot be read', async () => {
+    renderFlows(PRO, [{ ...messageFlow, action: at(before) }]);
+    vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue({});
+    fireEvent.click(await screen.findByText('Synthetic birthday note'));
+    hybridDataProvider.actions.get.mockRejectedValueOnce(new Error('Closed'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(translations.en.failedToUpdateWorkflow)).toBeInTheDocument();
+    expect(hybridDataProvider.actions.update).not.toHaveBeenCalled();
+
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await waitFor(() => expect(hybridDataProvider.actions.update).toHaveBeenCalled());
+    await settle();
+    expect(hybridDataProvider.actions.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its new time when its flow chart is saved', async () => {
+    const { workflowGraph } = JSON.parse(FLOWS['flow-graph-message'].action);
+    const flow = { ...FLOWS['flow-graph-message'], action: at(before, workflowGraph) };
+    renderFlows(PRO, [flow]);
+    vi.spyOn(hybridDataProvider.actions, 'update').mockResolvedValue({});
+    await settle();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Flow chart' }));
+    hybridDataProvider.actions.get.mockResolvedValue({ ...flow, action: at(after, workflowGraph) });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(hybridDataProvider.actions.update).toHaveBeenCalled());
+    expect(saved().nextRunAt).toBe(after);
+  });
+});
+
 describe('shared content that arrives while the page is open', () => {
   it('is listed without closing the designer or losing what is typed in it', async () => {
     renderFlows(BUSINESS, []);

@@ -108,6 +108,10 @@ export interface DbActionSchedule {
   runCount?: number;
   failureCount?: number;
   lastError?: string;
+  /** When the last run started, if it was late. The regular run right after it is skipped. */
+  lateRunAt?: Date;
+  /** The regular run that was skipped after a late one. */
+  skippedRunAt?: Date;
 }
 
 export interface DbActionAction {

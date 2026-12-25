@@ -19,4 +19,6 @@ export interface WorkflowContext {
   automatic?: boolean;
   /** A step before this one has been carried out, also one of the Flow that links to this one. */
   hasRunStep?: boolean;
+  /** Shared by all steps of a run: whether a message may have arrived or an integration action was called. */
+  run?: { hasSent: boolean };
 }
