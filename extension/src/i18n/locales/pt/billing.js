@@ -181,6 +181,7 @@ export default {
   flowMessagePaused: 'A mensagem ainda está aguardando ou sendo enviada em “Envio em massa”. Se estiver pausada, continue-a lá. Os passos seguintes não foram executados.',
   flowMessageNotSent: 'A campanha deste fluxo terminou antes de enviar todas as mensagens. Os passos seguintes não foram executados.',
   flowNoRecipients: 'Nenhum contato atende às condições deste passo.',
+  flowChatsLoading: 'O WhatsApp ainda está carregando as conversas e nem todos os contatos são conhecidos, por isso este passo não enviou nada. Execute novamente em alguns minutos.',
   flowStepsNotRun: 'Os passos seguintes não foram executados.',
   flowNobodyReached: 'Não há confirmação de que alguém tenha recebido a mensagem deste passo. Os passos seguintes não foram executados.',
   flowPlanCheckUnavailable: "Não foi possível verificar seu plano. Tente novamente em instantes.",

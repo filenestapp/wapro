@@ -181,6 +181,7 @@ export default {
   flowMessagePaused: 'The message is still waiting or being sent under “Bulk send”. If it is paused, continue it there. The steps after it were not run.',
   flowMessageNotSent: 'The campaign of this Flow ended before all messages were sent. The steps after it were not run.',
   flowNoRecipients: 'No contact matches the conditions of this step.',
+  flowChatsLoading: 'WhatsApp is still loading the chats, so not all contacts are known yet and this step did not send anything. Run it again in a few minutes.',
   flowStepsNotRun: 'The steps after it were not run.',
   flowNobodyReached: 'It is not confirmed that anyone received the message of this step. The steps after it were not run.',
   flowPlanCheckUnavailable: "Your plan could not be checked. Try again in a moment.",

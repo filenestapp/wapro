@@ -15,6 +15,7 @@ import { customTagService } from '../../services/customTagService';
 import { hybridDataProvider } from '../../services/dataProviders/hybridProvider';
 import { messageService } from '../../services/messageService';
 import workflowSchedulerService from '../../services/workflowSchedulerService';
+import { workflowService } from '../../services/workflowService';
 import FlowEditor from './components/FlowEditor';
 import FlowRow from './components/FlowRow';
 import WorkflowDesigner from './components/designer/WorkflowDesigner';
@@ -22,12 +23,16 @@ import { useWorkflows } from './hooks/useWorkflows';
 import { buildWorkflowPayload, initialWorkflowState, parseActionData } from './utils/workflowHelpers';
 import { getTerminalLinkedWorkflowId } from './utils/workflowGraph';
 import { actionBlockedFor, flowBlockedFor, graphBlockedFor, useWorkflowAccess } from './utils/workflowAccess';
+import { useChatsKnown } from '../../hooks/useChatsKnown';
+import { sendsToEverybody } from './utils/flowAudience';
 import { flowSentence, flowType, groupFlows } from './utils/flowSentences';
 
 const GROUPS = ['schedule', 'chat', 'backend'];
 
 /** A Flow can have run while it was open here. With its old times it would run again. */
 const storedAction = async (workflow) => (await hybridDataProvider.actions.get(workflow.id))?.action || workflow.action;
+
+const countRecipients = async (filters) => (await workflowService.getRecipients(filters)).length;
 
 /** The editor's form for a stored flow. */
 const toForm = (workflow) => {
@@ -46,6 +51,7 @@ const toForm = (workflow) => {
 };
 
 const Workflows = () => {
+  const chatsKnown = useChatsKnown();
   const { t } = useTranslation();
   const { toasts, hideToast, success, error, warning } = useToast();
   const { hasOperation, pagePermissions } = useExtensionPermissions();
@@ -311,6 +317,7 @@ const Workflows = () => {
             workflow={workflow}
             sentence={sentence}
             nextName={sentence?.nextWorkflowId ? flowName(sentence.nextWorkflowId) || t('fpMissingFlow') : ''}
+            waitsForChats={!chatsKnown && !!sentence?.nextRunAt && sentence.nextRunAt <= new Date() && sendsToEverybody(workflow, workflows)}
             onOpen={() => openEdit(workflow)}
             onMoveUp={canUpdate && index > 0 ? () => changePriority(workflow.id, 'up') : null}
             onMoveDown={canUpdate && index < list.length - 1 ? () => changePriority(workflow.id, 'down') : null}
@@ -410,6 +417,7 @@ const Workflows = () => {
               actions={actions}
               actionsProblem={actionsProblem}
               messageTemplates={messageTemplates}
+              countRecipients={countRecipients}
               availableLabels={labels}
               availableCustomTags={tags}
             />
@@ -491,6 +499,7 @@ const Workflows = () => {
               locked={editorLocked}
               integrationsAllowed={access.integrations}
               workflows={workflows}
+              countRecipients={countRecipients}
               messageTemplates={messageTemplates}
               labels={labels}
               tags={tags}

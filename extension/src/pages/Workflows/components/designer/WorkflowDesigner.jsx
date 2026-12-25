@@ -39,6 +39,7 @@ const WorkflowDesigner = ({
   actions,
   actionsProblem,
   messageTemplates,
+  countRecipients,
   availableLabels,
   availableCustomTags,
 }) => {
@@ -371,6 +372,7 @@ const WorkflowDesigner = ({
                 actions={actions}
                 actionsProblem={actionsProblem}
                 messageTemplates={messageTemplates}
+                countRecipients={countRecipients}
                 availableLabels={availableLabels}
                 availableCustomTags={availableCustomTags}
                 readOnly={!canSaveCurrentWorkflow}

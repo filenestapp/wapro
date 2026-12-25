@@ -181,6 +181,7 @@ export default {
   flowMessagePaused: '消息还在“群发”里等待或发送。如果已暂停，请到那里继续。后面的步骤没有执行。',
   flowMessageNotSent: '这个自动流程的群发在全部发完之前就结束了。后面的步骤没有执行。',
   flowNoRecipients: '没有符合这一步条件的联系人。',
+  flowChatsLoading: 'WhatsApp 的聊天还在加载，现在还不能确定所有联系人，所以这一步没有发送。请过几分钟再运行。',
   flowStepsNotRun: '后面的步骤没有执行。',
   flowNobodyReached: '没有确认有人收到这一步的消息，后面的步骤没有执行。',
   flowPlanCheckUnavailable: "暂时无法确认你的套餐，请稍后再试。",

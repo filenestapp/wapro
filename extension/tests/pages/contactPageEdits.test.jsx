@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ContactModal from '../../src/pages/Contacts/components/ContactModal';
 import { useBatchOperations } from '../../src/pages/Contacts/hooks/useBatchOperations';
 import { useCsvOperations } from '../../src/pages/Contacts/hooks/useCsvOperations';
@@ -119,4 +119,27 @@ it.each([[false, 'refused'], [true, 'added']])('adding a contact that is here, d
     expect(contactService.create).not.toHaveBeenCalled();
     expect(stored[id].customData.notes).toBe('By the team');
   }
+});
+
+describe('a person who is only here because WhatsApp reported them', () => {
+  const reported = { id, contactInfo: { ...contactInfo, name: '', hasChat: false }, customData: {} };
+  beforeEach(() => { stored = { [id]: reported }; contactService.refresh.mockReset(); });
+
+  it('can be added with the form', async () => {
+    const { onSave } = open(null);
+    type('enterContactName', 'Anna');
+    type('enterPhoneNumber', '+65 8000 1111');
+    fireEvent.click(screen.getByRole('button', { name: 'save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(contactService.create.mock.calls[0][0]).toMatchObject({ id, contactInfo: { name: 'Anna', isManual: true } });
+  });
+
+  it('is added by a CSV file that has only the name and the number', async () => {
+    const { result } = renderHook(() => useCsvOperations([reported], contactService, vi.fn(), vi.fn(), t));
+    const file = new File(['Name,Phone\nAnna,6580001111'], 'a.csv', { type: 'text/csv' });
+    act(() => result.current.handleCsvUpload({ target: { files: [file], value: '' } }));
+    await waitFor(() => expect(result.current.showCsvConfirm).toBe(true));
+    await act(() => result.current.confirmCsvUpload());
+    expect(contactService.create.mock.calls[0][0]).toEqual({ id, contactInfo: { ...reported.contactInfo, name: 'Anna', formattedName: 'Anna', isManual: true }, customData: {} });
+  });
 });

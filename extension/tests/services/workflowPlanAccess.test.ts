@@ -32,6 +32,9 @@ import {
 } from '../../src/pages/Workflows/utils/workflowAccess';
 import { translations } from '../../src/i18n/translations';
 
+// WhatsApp has reported all chats.
+vi.mock('../../src/services/chatsKnown', async (original) => ({ ...(await original<object>()), areChatsKnown: () => true, waitForChats: async () => true }));
+
 let testDbCounter = 0;
 
 function uniqueDbId(prefix: string): string {

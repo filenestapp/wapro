@@ -811,3 +811,34 @@ it('while Cloud Sync is off, the edit of a contact and the deletion of a file wa
   await contactService.delete(id);
   expect(await waiting()).toEqual(['delete media']);
 });
+
+describe('what this device knows about a contact', () => {
+  const info = async () => (await here()).contactInfo as any;
+  const add = (more: object) => db.contacts.add({ id, contactInfo: { ...contactInfo, ...more }, customData: old, version: 1 } as any);
+
+  it('stays when the cloud sends the contact without it', async () => {
+    const chat = { hasChat: true, pin: true, spam: false, preview: { id: 'm', t: 9, body: 'Hi' } };
+    await add({ ...chat, isManual: true });
+    Object.assign(inCloud().contactInfo, { hasChat: false, pin: false, isManual: false, preview: null, name: 'Portal' });
+    await contactSyncManager.performSync();
+    expect(await info()).toMatchObject({ ...chat, isManual: true, name: 'Portal' });
+  });
+
+  it('a chat that was deleted here does not come back', async () => {
+    await add({ hasChat: false, preview: null });
+    Object.assign(inCloud().contactInfo, { hasChat: true, preview: { id: 'm', t: 9 } });
+    await contactSyncManager.performSync();
+    expect(await info()).toMatchObject({ hasChat: false, preview: null });
+  });
+
+  it('a contact that was added by hand is marked in the cloud, and there it stays when a device without the mark syncs', async () => {
+    await add({ hasChat: false });
+    await contactService.create({ id, contactInfo: { ...contactInfo, name: 'Anna', isManual: true } } as any);
+    expect(inCloud().contactInfo).toMatchObject({ name: 'Anna', isManual: true });
+    await db.contacts.update(id, { contactInfo: { ...contactInfo, isManual: false, hasChat: false }, version: 5, updatedAt: new Date(Date.now() + 1000) } as any);
+    await contactSyncManager.performSync();
+    expect(inCloud().contactInfo.isManual).toBe(true);
+    // Although the version is the same.
+    expect((await info()).isManual).toBe(true);
+  });
+});

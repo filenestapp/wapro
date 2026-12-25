@@ -4,6 +4,7 @@ import { getFilteredContact } from '../../../utils/common';
 import { getDaysUntilBirthday, isBirthdayToday, isBirthdayThisWeek, isBirthdayThisMonth } from '../../../utils/functions';
 import { hasAnyLabel, tagsOf } from '../utils/recipientFilters';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
+import { isOwnContact } from '../../../utils/ownContacts';
 
 const PAGE_SIZE = 20;
 const emptyList = [];
@@ -25,6 +26,7 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   const [tags, setTags] = useState([]);
   const [labels, setLabels] = useState([]);
   const [birthday, setBirthday] = useState('');
+  const [showOthers, setShowOthers] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const reviewing = selectedOnly && selected.size > 0;
@@ -51,8 +53,12 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
     hasAnyLabel(contact, labels) &&
     (!birthday || birthdays[birthday](contact.customData?.birthday))
   ).sort(priority), [tabContacts, tags, labels, birthday]);
-  const results = useMemo(() => search.trim()
-    ? getFilteredContact(matching, search.trim().toLowerCase()) : matching, [matching, search]);
+  // People that the user never had contact with are only listed when asked for. "Select all" then takes only them.
+  const [own, others] = useMemo(() => {
+    const found = search.trim() ? getFilteredContact(matching, search.trim().toLowerCase()) : matching;
+    return [found.filter(isOwnContact), found.filter(contact => !isOwnContact(contact))];
+  }, [matching, search]);
+  const results = showOthers ? others : own;
 
   // The review view includes every selected ID, even on another tab or
   // outside the filters. A missing contact can still be explicitly removed.
@@ -77,14 +83,17 @@ export function useContactFilters(contacts, groups, activeTab, selected, contact
   const currentPage = Math.min(page, totalPages);
   const offset = (currentPage - 1) * PAGE_SIZE;
 
-  useEffect(() => { setPage(1); }, [activeTab, search, tags, labels, birthday, reviewing]);
+  useEffect(() => { setPage(1); }, [activeTab, search, tags, labels, birthday, reviewing, showOthers]);
+  // Another tab or filter starts with the own contacts again.
+  useEffect(() => { setShowOthers(false); }, [activeTab, tags, labels, birthday, reviewing]);
   useEffect(() => { if (!selected.size) setSelectedOnly(false); }, [selected.size]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   return {
     search, setSearch, tags, setTags, labels, setLabels, birthday, setBirthday,
     filterCount, reviewing, setSelectedOnly, hiddenCount, tabContacts, filteredContacts, recipientTags,
-    peopleCount: people.length, groupCount: groups.length, eligible,
+    othersCount: others.length, showOthers, setShowOthers,
+    peopleCount: people.filter(isOwnContact).length, groupCount: groups.length, eligible,
     currentPage, totalPages, setPage, offset,
     rows: filteredContacts.slice(offset, offset + PAGE_SIZE),
   };

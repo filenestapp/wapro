@@ -21,6 +21,9 @@ import {
 import { invalidateContactCache } from '../../src/utils/database/contactCache';
 import { WORKFLOW_NODE_TYPES } from '../../src/pages/Workflows/utils/workflowGraph';
 
+// WhatsApp has reported all chats.
+vi.mock('../../src/services/chatsKnown', async (original) => ({ ...(await original<object>()), areChatsKnown: () => true, waitForChats: async () => true }));
+
 let testDbCounter = 0;
 
 function uniqueDbId(prefix: string): string {

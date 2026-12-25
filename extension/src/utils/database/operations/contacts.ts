@@ -7,7 +7,8 @@ import type { DbContact, WAContact } from '../../../types/whatsapp';
 import type { WAProDatabase } from '../schema';
 import type { LogFn } from '../logger';
 import { contactCache, getCacheKey, invalidateContactCache } from '../contactCache';
-import { AUTOMATIC_CONTACT_FIELDS, isMessagePosition } from '../hooks';
+import { AUTOMATIC_CONTACT_FIELDS, isFilled, isMessagePosition } from '../hooks';
+import { typedNames } from '../../ownContacts';
 
 type Deps = { db: WAProDatabase; log: LogFn };
 
@@ -22,6 +23,18 @@ export const createContactOps = ({ db, log }: Deps) => ({
       await log('error', 'Failed to add contact', { error: error.message });
       throw error;
     }
+  },
+
+  /** Adds what the user typed to a contact that WhatsApp has reported before. Returns false if it is not here. */
+  async markAddedByHand({ id, contactInfo, customData }: DbContact): Promise<boolean> {
+    const typed = Object.fromEntries(Object.entries(customData ?? {}).filter(([, value]) => isFilled(value)));
+    const found = await db.contacts.where('id').equals(id).modify(contact => {
+      contact.contactInfo = { ...contact.contactInfo, ...typedNames(contactInfo), isManual: true } as WAContact;
+      contact.customData = { ...contact.customData, ...typed };
+      contact.isActive = true;
+    });
+    if (found) invalidateContactCache();
+    return found > 0;
   },
 
   async putContact(contact: Omit<DbContact, 'createdAt' | 'updatedAt'>): Promise<string> {

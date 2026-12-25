@@ -2,103 +2,113 @@ import type { DbContact, WAContact } from '../types/whatsapp';
 import { getDataProvider } from './dataProvider';
 import type { ContactFilter, ContactSyncOptions, ContactUpdateOptions } from './dataProviders/types';
 import whatsappService from './whatsapp';
+import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { isCloudSyncEnabled } from './syncTimeManager';
+import { watchAccount } from './currentAccount';
+import { getCover } from './access';
+import { areChatsKnown, setChatsKnown } from './chatsKnown';
+import { CONTACTS_CHANGED_EVENT } from './sync/contactSyncManager';
+import { isOwnContact, typedNames } from '../utils/ownContacts';
 import { removeDuplicates, withKnownIds, withSureDuplicates } from './contactDuplicates';
 
-// Profile picture update queue
-const PROFILE_PICTURE_UPDATE_QUEUE = new Map<string, Promise<void>>();
 const PROFILE_PICTURE_UPDATE_DELAY = 200; // 200ms delay between updates
-let activeUpdateCount = 0; // Track number of updates that pass 1-day check
+const PROFILE_PICTURE_MAX_AGE = 24 * 60 * 60 * 1000;
 
-// Async queue for single profile picture update
-async function queueProfilePictureUpdate(contactId: string): Promise<void> {
-  const contact = await contactService.get(contactId);
+/** The contacts whose pictures are still loaded, for one account. */
+type PictureRun = { isSame: () => boolean; ids: Set<string>; done: Promise<void> };
+let pictureRun: PictureRun | null = null;
 
-  if (!contact) {
-    //debugLogger.log(`Contact ${contactId} not found, skipping profile picture update`);
-    return;
+/** Loads the pictures one after the other. That can take minutes, and ends when the account changes. */
+function updateProfilePictures(ids: string[]): Promise<void> {
+  const before = pictureRun;
+  if (before?.isSame()) {
+    ids.forEach(id => before.ids.add(id));
+    return before.done;
   }
-
-  // Check if already in queue
-  if (PROFILE_PICTURE_UPDATE_QUEUE.has(contactId)) {
-    return PROFILE_PICTURE_UPDATE_QUEUE.get(contactId);
-  }
-
-  const updatePromise = (async () => {
-    try {
-
-      // Check 1-day rule to reduce API calls
-      const lastUpdate = contact.customData?.lastProfilePictureUpdate;
-      const oneDayAgo = Date.now() - 1 * 24 * 60 * 60 * 1000;
-
-      if (lastUpdate && lastUpdate > oneDayAgo) {
-        // debugLogger.log(`Skipping profile picture update for ${contactId} (updated within 1 day)`);
-        return;
+  const run: PictureRun = { isSame: watchAccount(), ids: new Set(ids), done: Promise.resolve() };
+  pictureRun = run;
+  run.done = (async () => {
+    await before?.done;
+    // It also reaches the ones that are added meanwhile.
+    for (const id of run.ids) {
+      if (!run.isSame()) break;
+      try {
+        if (await updateProfilePicture(id, run.isSame)) await new Promise(resolve => setTimeout(resolve, PROFILE_PICTURE_UPDATE_DELAY));
+      } catch (error) {
+        debugLogger.warn(`Failed to update profile picture for ${id}:`, error);
       }
-
-      // Increment counter for actual updates
-      const currentIndex = activeUpdateCount++;
-
-      // Add delay before actual update (except for first one)
-      if (currentIndex > 0) {
-        await new Promise(resolve => setTimeout(resolve, PROFILE_PICTURE_UPDATE_DELAY));
-      }
-
-      // Fetch profile picture from WhatsApp
-      debugLogger.log(`Fetching profile picture for ${contactId}`);
-      const profilePicUrl = await whatsappService.getProfilePicture(contactId);
-
-      // Update contact with new profile picture in customData (for reliable updates)
-      await contactService.update(contactId, {
-        lastProfilePictureUpdate: Date.now(),
-        profilePicThumb: profilePicUrl || contact.customData?.profilePicThumb || ''
-      });
-
-      debugLogger.log(`Profile picture updated for ${contactId}`, profilePicUrl);
-
-    } catch (error) {
-      debugLogger.warn(`Failed to update profile picture for ${contactId}:`, error);
-    } finally {
-      // Remove from queue after completion
-      PROFILE_PICTURE_UPDATE_QUEUE.delete(contactId);
+      run.ids.delete(id);
     }
+    if (pictureRun === run) pictureRun = null;
   })();
-
-  PROFILE_PICTURE_UPDATE_QUEUE.set(contactId, updatePromise);
-  return updatePromise;
+  return run.done;
 }
 
-// Batch queue profile picture updates for multiple contacts
-async function queueUpdates(contacts: WAContact[]): Promise<void> {
-  if (!contacts?.length) {
-    return;
+/** At most once a day, and only for own contacts. Returns whether WhatsApp was asked. */
+async function updateProfilePicture(contactId: string, isSame: () => boolean): Promise<boolean> {
+  const contact = await contactService.get(contactId);
+  if (!contact || !isOwnContact(contact) || !isSame()) return false;
+  const lastUpdate = contact.customData?.lastProfilePictureUpdate;
+  if (lastUpdate && lastUpdate > Date.now() - PROFILE_PICTURE_MAX_AGE) return false;
+
+  const profilePicUrl = await whatsappService.getProfilePicture(contactId);
+  if (isSame()) {
+    await contactService.update(contactId, {
+      lastProfilePictureUpdate: Date.now(),
+      profilePicThumb: profilePicUrl || contact.customData?.profilePicThumb || ''
+    });
   }
+  return true;
+}
 
-  debugLogger.log(`Queueing profile picture updates for ${contacts.length} contacts`);
+// Pictures and message statistics of the contacts
+async function queueUpdates(contacts: WAContact[]): Promise<void> {
+  const found = (contacts ?? []).filter(contact => contact?.id);
+  await Promise.all([
+    updateProfilePictures(found.map(({ id }) => id)),
+    ...found.map(contact => queueMessageStatsUpdatesForContact(contact).catch(error => {
+      debugLogger.warn(`Message stats update failed for ${contact.id}:`, error);
+    })),
+  ]);
+}
 
-  // Reset counter for new batch
-  activeUpdateCount = 0;
+/** After which times the contacts are read again while WhatsApp still loads the chats. The last one repeats. */
+const READ_AGAIN_AFTER_MS = [30_000, 60_000, 120_000, 300_000];
+/** Once more after the chats are known: a very large account may still have been loading them. */
+const READ_LAST_AFTER_MS = 300_000;
+let readAgainTimer: ReturnType<typeof setTimeout> | undefined;
+/** The database for which the last reading is done. */
+let readLastFor: string | undefined;
 
-  // Queue all updates in parallel
-  // Only contacts that pass 1-day check will have delays
-  const updatePromises = contacts.map((contact) => {
-    if (!contact?.id) return Promise.resolve();
-    return Promise.all([
-      queueProfilePictureUpdate(contact.id).catch(error => {
-        debugLogger.warn(`Profile picture update failed for ${contact.id}:`, error);
-      }),
-      queueMessageStatsUpdatesForContact(contact).catch(error => {
-        debugLogger.warn(`Message stats update failed for ${contact.id}:`, error);
-      })
-    ]);
-  });
-
-  await Promise.all(updatePromises);
-
-  debugLogger.log('All updates processed (profile pictures + message stats)');
+/** Goes on after a sign-in or sign-out: the contacts belong to the WhatsApp number. */
+function readAgain(attempt = 0): void {
+  clearTimeout(readAgainTimer);
+  const database = getCurrentDatabase().name;
+  if (readLastFor === database) return;
+  const isLast = areChatsKnown();
+  readAgainTimer = setTimeout(async () => {
+    const isSameNumber = () => getCurrentDatabase().name === database;
+    if (!isSameNumber()) return;
+    // A covered panel waits until it goes on.
+    const isCovered = !!getCover();
+    if (!isCovered) {
+      try {
+        const isSame = watchAccount();
+        const contacts = await whatsappService.getAllContacts();
+        if (isSame()) {
+          await syncContacts(contacts, undefined, true);
+          if (isLast && contacts.length > 0 && isSameNumber()) readLastFor = database;
+          window.dispatchEvent(new CustomEvent(CONTACTS_CHANGED_EVENT));
+        }
+      } catch (error) {
+        debugLogger.warn('Failed to read the contacts again:', error);
+      }
+    }
+    if (isSameNumber()) readAgain(isCovered ? attempt : attempt + 1);
+  }, isLast ? READ_LAST_AFTER_MS : READ_AGAIN_AFTER_MS[Math.min(attempt, READ_AGAIN_AFTER_MS.length - 1)]);
 }
 
 /**
@@ -227,37 +237,16 @@ export const contactService = {
     reported: WAContact[],
     options?: ContactSyncOptions
   ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
-    if (!reported?.length) {
-      return { syncedCount: 0, addedCount: 0, updatedCount: 0 };
+    try {
+      return await syncContacts(reported, options);
+    } finally {
+      this.readAgainLater();
     }
+  },
 
-    const contactsProvider = getDataProvider().contacts;
-    const sure = withSureDuplicates(reported);
-    const contacts = sure.some(({ duplicateIds }) => duplicateIds?.length)
-      ? withKnownIds(sure, await contactsProvider.list())
-      : sure;
-    const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
-
-    let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };
-    if (contactsToSync.length > 0) {
-      // Perform main sync (excluding profile pictures for performance)
-      result = await contactsProvider.syncWhatsAppContacts(contactsToSync, {
-        ...options,
-        skipProfilePicture: true // Skip profile picture fetching during main sync
-      });
-    }
-
-    removeDuplicates(contacts).catch(error => {
-      debugLogger.warn('Failed to remove duplicate contacts:', error);
-    });
-
-    // After main sync, queue profile picture updates asynchronously for ALL contacts
-    // The 1-day rule inside queueUpdate will reduce unnecessary API calls
-    queueUpdates(contacts).catch(error => {
-      debugLogger.warn('Profile picture update queue error:', error);
-    });
-
-    return result;
+  /** Until the chats are known, and then once more. */
+  readAgainLater(): void {
+    readAgain();
   },
 
   /**
@@ -279,6 +268,61 @@ export const contactService = {
   },
 
 };
+
+async function syncContacts(
+  reported: WAContact[],
+  options?: ContactSyncOptions,
+  isReadAgain = false
+): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
+  if (!reported?.length) {
+    return { syncedCount: 0, addedCount: 0, updatedCount: 0 };
+  }
+
+  const isSame = watchAccount();
+  const contactsProvider = getDataProvider().contacts;
+  const saved = await contactsProvider.list();
+  const contacts = withSavedState(withKnownIds(withSureDuplicates(reported), saved), saved);
+  const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
+
+  let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };
+  if (contactsToSync.length > 0) {
+    // Perform main sync (excluding profile pictures for performance)
+    result = await contactsProvider.syncWhatsAppContacts(contactsToSync, {
+      ...options,
+      skipProfilePicture: true // Skip profile picture fetching during main sync
+    });
+  }
+  // Only once they are saved. What was known stays known: a list that is not complete replaces nothing.
+  if (isSame() && reported.every(({ hasChat }) => hasChat !== undefined)) setChatsKnown(true);
+
+  removeDuplicates(contacts).catch(error => {
+    debugLogger.warn('Failed to remove duplicate contacts:', error);
+  });
+
+  // Not awaited: pictures and statistics take longer than the contacts.
+  queueUpdates(isReadAgain ? contactsToSync : contacts).catch(error => {
+    debugLogger.warn('Profile picture update queue error:', error);
+  });
+
+  return result;
+}
+
+/**
+ * What WhatsApp does not say stays as it was saved: everything about a chat that may not be loaded yet, and that a person
+ * was added by hand, with the name. That matters until there is a chat or the number is saved on the phone.
+ */
+function withSavedState(contacts: WAContact[], saved: DbContact[]): WAContact[] {
+  const infos = new Map(saved.map(({ id, contactInfo }) => [id, contactInfo]));
+  return contacts.map(contact => {
+    const info = infos.get(contact.id);
+    const added = [contact.id, ...contact.duplicateIds ?? []].map(id => infos.get(id)).find(other => other?.isManual);
+    return {
+      ...contact,
+      ...(info && contact.hasChat === undefined && { hasChat: info.hasChat, preview: info.preview, pin: info.pin, spam: info.spam }),
+      ...(added && !contact.hasChat && !contact.isMyContact && { isManual: true, ...typedNames(added) }),
+    };
+  });
+}
 
 async function getContactsNeedingSync(
   listContacts: () => Promise<DbContact[]>,

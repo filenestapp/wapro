@@ -1,5 +1,6 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
+import { CHATS_KNOWN_EVENT } from '../../../services/chatsKnown';
 import { contactService } from '../../../services/contactService';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { tagsOf } from '../utils/recipientFilters';
@@ -20,24 +21,35 @@ export const useContacts = (showAlert, t) => {
   const [whatsappLabels, setWhatsappLabels] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  const readContacts = useCallback(async () => {
+    const contactsData = await contactService.list();
+
+    // Separate personal contacts and groups
+    const personalContacts = contactsData.filter(c =>
+      c.id && !isGroupContact(c) && c.id !== '0@c.us'
+    );
+    const groupContacts = contactsData.filter(c =>
+      c.id && isGroupContact(c)
+    );
+
+    setContacts(personalContacts);
+    setGroups(groupContacts);
+
+    const tags = new Set(contactsData.flatMap(tagsOf));
+    setAvailableTags([...tags]);
+  }, []);
+
+  // While the page is open WhatsApp may finish loading the chats.
+  useEffect(() => {
+    const reload = () => readContacts().catch(error => debugLogger.warn('Failed to load contacts again:', error));
+    window.addEventListener(CHATS_KNOWN_EVENT, reload);
+    return () => window.removeEventListener(CHATS_KNOWN_EVENT, reload);
+  }, [readContacts]);
+
   const loadContacts = useCallback(async () => {
     setLoading(true);
     try {
-      const contactsData = await contactService.list();
-
-      // Separate personal contacts and groups
-      const personalContacts = contactsData.filter(c =>
-        c.id && !isGroupContact(c) && c.id !== '0@c.us'
-      );
-      const groupContacts = contactsData.filter(c =>
-        c.id && isGroupContact(c)
-      );
-
-      setContacts(personalContacts);
-      setGroups(groupContacts);
-
-      const tags = new Set(contactsData.flatMap(tagsOf));
-      setAvailableTags([...tags]);
+      await readContacts();
     } catch (error) {
       debugLogger.error('Failed to load contacts:', error);
       showAlert({
@@ -59,7 +71,7 @@ export const useContacts = (showAlert, t) => {
       debugLogger.warn('Failed to load WhatsApp labels:', labelError);
       setWhatsappLabels([]);
     }
-  }, [showAlert, t]);
+  }, [readContacts, showAlert, t]);
 
   const getContactById = useCallback((contactId) => {
     return contactMap.get(contactId);
