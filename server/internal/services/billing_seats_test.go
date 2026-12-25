@@ -223,8 +223,10 @@ func TestSeatsChangeOnlyFromWhatTheCustomerSaw(t *testing.T) {
 		return remote
 	}
 	later := end.Add(30 * 24 * time.Hour)
+	ending := func(r *StripeSubscriptionObject) { r.CancelAtPeriodEnd = true }
 	for _, test := range []struct {
 		name     string
+		shown    func(*StripeSubscriptionObject)
 		now      func(*StripeSubscriptionObject)
 		seen     func(*SeenSubscription)
 		seats    int
@@ -238,7 +240,7 @@ func TestSeatsChangeOnlyFromWhatTheCustomerSaw(t *testing.T) {
 		{name: "yearly now", now: func(r *StripeSubscriptionObject) {
 			r.Items.Data[0].Price.ID, r.Items.Data[0].Price.Recurring.Interval = "price_business_year", "year"
 		}, seats: 6, err: ErrSubscriptionChanged, stored: 5, interval: "year"},
-		{name: "ends now", now: func(r *StripeSubscriptionObject) { r.CancelAtPeriodEnd = true }, seats: 6, err: ErrSubscriptionChanged, stored: 5},
+		{name: "ends now", now: ending, seats: 6, err: ErrSubscriptionChanged, stored: 5},
 		{name: "next period", now: func(r *StripeSubscriptionObject) { r.CurrentPeriodEnd = later.Unix() }, seats: 6, err: ErrSubscriptionChanged, stored: 5},
 		{name: "period on the item only", now: func(r *StripeSubscriptionObject) {
 			r.CurrentPeriodEnd, r.Items.Data[0].CurrentPeriodEnd = 0, r.CurrentPeriodEnd
@@ -260,10 +262,18 @@ func TestSeatsChangeOnlyFromWhatTheCustomerSaw(t *testing.T) {
 		}, seats: 6, err: ErrPaymentDue, stored: 5},
 		{name: "a scheduled change comes first", now: func(r *StripeSubscriptionObject) { r.Items.Data[0].Quantity, r.Schedule = 8, "sub_sched_7" },
 			seats: 6, err: ErrSeatChangeScheduled, stored: 5},
+		// Stripe would resume the renewal with the change.
+		{name: "more seats without a renewal", shown: ending, seats: 6, err: ErrRenewalCanceled, stored: 5},
+		{name: "fewer seats without a renewal", shown: ending, seats: 3, err: ErrRenewalCanceled, stored: 5},
+		{name: "renews again, event not here yet", shown: ending, now: func(r *StripeSubscriptionObject) { r.CancelAtPeriodEnd = false },
+			seats: 6, err: ErrSubscriptionChanged, stored: 5},
 		{name: "the same number", seats: 5, err: ErrInvalidSeatCount, stored: 5},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			stripe := &fakeStripeClient{portalURL: "https://confirm.example.test", remoteSub: business(5)}
+			if test.shown != nil {
+				test.shown(stripe.remoteSub)
+			}
 			s, repo := seatBilling(t, stripe)
 			if err := s.applyStripeSubscriptionObject(ctx, 7, stripe.remoteSub, false); err != nil {
 				t.Fatal(err)
@@ -294,7 +304,16 @@ func TestSeatsChangeOnlyFromWhatTheCustomerSaw(t *testing.T) {
 			if test.err != ErrSubscriptionChanged || stripe.remoteSub.LatestInvoice != nil {
 				return
 			}
+			if sub.CancelAtPeriodEnd != stripe.remoteSub.CancelAtPeriodEnd {
+				t.Errorf("stored cancelAtPeriodEnd %v", sub.CancelAtPeriodEnd)
+			}
 			// The page reads the plan again, and the customer confirms the new numbers.
+			if stripe.remoteSub.CancelAtPeriodEnd {
+				if _, err := s.CreateSeatChangeSession(ctx, 7, seatRequest(stripe.remoteSub, 9)); !errors.Is(err, ErrRenewalCanceled) {
+					t.Errorf("after the refusal: %v", err)
+				}
+				return
+			}
 			if _, err := s.CreateSeatChangeSession(ctx, 7, seatRequest(stripe.remoteSub, 9)); err != nil || stripe.subscriptionUpdate.Quantity != 9 {
 				t.Errorf("after the refusal: %v %+v", err, stripe.subscriptionUpdate)
 			}

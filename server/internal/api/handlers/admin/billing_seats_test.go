@@ -119,6 +119,7 @@ func TestChangeSeatsAnswers(t *testing.T) {
 		{nil, `{"seats":5,"current":{}}`, http.StatusBadRequest, ""},
 		{nil, `{"seats":5,"current":{"seats":4,"interval":"month"}}`, http.StatusBadRequest, ""},
 		{services.ErrSubscriptionChanged, seatsBody, http.StatusConflict, `"code":"SUBSCRIPTION_CHANGED"`},
+		{services.ErrRenewalCanceled, seatsBody, http.StatusConflict, `"code":"RENEWAL_CANCELED"`},
 		{fmt.Errorf("%w: private detail", services.ErrStripeUnreadable), seatsBody, http.StatusServiceUnavailable, ""},
 		{services.ErrInvalidSeatCount, strings.Replace(seatsBody, "5", "2", 1), http.StatusBadRequest, "at least"},
 		{services.ErrUpgradeRequired, seatsBody, http.StatusPaymentRequired, `"code":"UPGRADE_REQUIRED","feature":"extra_seats"`},

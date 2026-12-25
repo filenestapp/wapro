@@ -7,7 +7,7 @@ import apiService, { ApiError, type Seat, type SeatInvitation, type SeatList, ty
 import { useAuth } from '../contexts/AuthContext';
 import { useLocale } from '../contexts/LocaleContext';
 import { useFormat, useT } from '../i18n/useT';
-import { BUSINESS_SEATS, canChangeSeats, missingPayment, openSeatChange, withoutEndedBusiness, type SeenSubscription } from '../config/billingPlans';
+import { BUSINESS_SEATS, openSeatChange, seatsBlocked, withoutEndedBusiness, type SeenSubscription } from '../config/billingPlans';
 import { useErrorText } from '../i18n/errorText';
 import { trimEmail } from '../utils/email';
 import { daysLeft, seatNumber, seatState, waitParts } from '../utils/seats';
@@ -190,10 +190,11 @@ const SeatManagement: React.FC = () => {
     setNewSeats(undefined);
     try {
       const latest = await readPlan();
-      if (canChangeSeats(latest)) setPlan(latest);
-      // The billing page says what is missing and how to pay it, and sells a new plan when Business is over.
-      else if (missingPayment(latest) || latest.effectivePlanCode !== 'business') navigate('/billing');
-      else message.info(t('seats.adjust.unavailable'));
+      const blocked = seatsBlocked(latest);
+      if (!blocked) setPlan(latest);
+      else if (blocked === 'billing.error.subscriptionEnded') message.info(t('seats.adjust.unavailable'));
+      // The billing page says how to pay or to resume the renewal, and sells a new plan when Business is over.
+      else navigate('/billing');
     } catch (error) {
       message.error(billingErrorText(error, 'billing.loadFailed'));
     } finally {

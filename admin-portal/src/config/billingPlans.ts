@@ -77,9 +77,19 @@ export const seatsToBuy = (input: number | null) => input ?? BUSINESS_SEATS;
 
 export const canCheckout = (planCode: PlanCode, seatInput: number | null) => planCode !== 'business' || seatInput !== null;
 
-/** Whether the number of seats of this workspace can change now. An unpaid invoice comes first. */
-export const canChangeSeats = (plan: PlanState & { hasStripeSubscription: boolean }) =>
-  plan.hasStripeSubscription && (plan.effectivePlanCode || plan.planCode) === 'business' && !missingPayment(plan);
+/** Why the number of seats of this workspace cannot change now, as the ID of a text. Null: it can. */
+export const seatsBlocked = (plan: PlanState & { hasStripeSubscription: boolean }): string | null => {
+  const missing = missingPayment(plan);
+  if ((plan.effectivePlanCode || plan.planCode) !== 'business') {
+    // After a failed renewal the subscription is still there and a payment brings Business back.
+    return missing ? 'billing.error.paymentDue' : 'billing.error.planEnded';
+  }
+  // Stripe ended the subscription before the paid period was over.
+  if (!plan.hasStripeSubscription) return 'billing.error.subscriptionEnded';
+  if (missing) return 'billing.error.paymentDue';
+  // Stripe would resume the renewal with the change.
+  return plan.cancelAtPeriodEnd ? 'billing.error.renewalCanceled' : null;
+};
 
 /**
  * A new total of seats and what it costs. Input undefined: the customer has not touched it. Null: it
@@ -100,7 +110,7 @@ export const seatChange = (plan: SeatPlan, input: number | null | undefined, now
     const end = Date.parse(until);
     today = Math.ceil((newPrice - price) * Math.min(1, (end - now) / (end - start)));
   }
-  return { shown, valid, seats, added: seats - plan.seatLimit, interval, price, newPrice, today, until, ends: plan.cancelAtPeriodEnd };
+  return { shown, valid, seats, added: seats - plan.seatLimit, interval, price, newPrice, today, until };
 };
 
 /** What the customer saw when choosing the new total. The server compares it with Stripe. */
@@ -282,6 +292,7 @@ const refusals: Record<string, string> = {
   SUBSCRIPTION_PAYMENT_DUE: 'billing.error.paymentDue',
   BUSINESS_PLAN_ACTIVE: 'billing.proLater',
   SUBSCRIPTION_CHANGED: 'billing.error.subscriptionChanged',
+  RENEWAL_CANCELED: 'billing.error.renewalCanceled',
 };
 
 /** The text for a refused payment step, if the page has its own. */
@@ -295,8 +306,8 @@ const isRenewing = (plan: SeatPlan, now: number) =>
 /**
  * Asks for the Stripe page of a new total of seats. A refusal because of the subscription reads the plan
  * again and says what is new. `startOver`: the total was chosen for other numbers, so the customer
- * chooses again. A total that was more seats can be fewer now. `ended`: these seats
- * cannot change any more, or not before a payment, and the billing page says how to go on.
+ * chooses again. A total that was more seats can be fewer now. `ended`: the seats
+ * cannot change now, and the billing page says how to go on.
  */
 export const openSeatChange = async (
   seen: SeenSubscription,
@@ -310,14 +321,11 @@ export const openSeatChange = async (
     const code = (cause as { code?: unknown } | null | undefined)?.code;
     const changed = code === 'SUBSCRIPTION_CHANGED';
     const text = refusalText(cause);
-    const latest = changed || code === 'SUBSCRIPTION_PAYMENT_DUE' || code === 'UPGRADE_REQUIRED' ? await reread().catch(() => null) : null;
+    const about = ['SUBSCRIPTION_CHANGED', 'SUBSCRIPTION_PAYMENT_DUE', 'UPGRADE_REQUIRED', 'RENEWAL_CANCELED'].includes(String(code));
+    const latest = about ? await reread().catch(() => null) : null;
     if (!latest) return { cause, text, startOver: changed, ended: false };
-    if ((latest.effectivePlanCode || latest.planCode) !== 'business') {
-      // After a failed renewal the subscription is still there and a payment brings Business back.
-      return { cause, text: missingPayment(latest) ? 'billing.error.paymentDue' : 'billing.error.planEnded', startOver: true, ended: true };
-    }
-    // Stripe ended the subscription before the paid period was over.
-    if (!latest.hasStripeSubscription) return { cause, text: 'billing.error.subscriptionEnded', startOver: true, ended: true };
+    const blocked = seatsBlocked(latest);
+    if (blocked) return { cause, text: blocked, startOver: true, ended: true };
     const at = now ?? Date.now();
     return {
       cause,

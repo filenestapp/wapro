@@ -24,7 +24,7 @@ const SeatCount: React.FC<SeatCountProps> = ({ subscription, input, onInput, loa
   useEffect(() => { if (refused) inputRef.current?.focus(); }, [refused]);
   const t = useT();
   const format = useFormat();
-  const { shown, valid, seats, added, interval, price, newPrice, today, until, ends } = seatChange(subscription, input);
+  const { shown, valid, seats, added, interval, price, newPrice, today, until } = seatChange(subscription, input);
   const extra = subscription.seatsUsed - seats;
 
   const dollars = (amount: number) => `$${format.number(amount)}`;
@@ -65,15 +65,12 @@ const SeatCount: React.FC<SeatCountProps> = ({ subscription, input, onInput, loa
                 <dd><strong>{today === null ? t('billing.seats.onStripe') : t('billing.seats.about', { price: dollars(today) })}</strong></dd>
               </div>
             )}
-            {!ends && (
-              <div>
-                <dt>{later}</dt>
-                <dd>{perPeriod(price)} → {perPeriod(newPrice)}</dd>
-              </div>
-            )}
+            <div>
+              <dt>{later}</dt>
+              <dd>{perPeriod(price)} → {perPeriod(newPrice)}</dd>
+            </div>
           </dl>
         )}
-        {ends && until && <p className="portal-record__meta">{t('billing.seats.ends', { date: format.date(until) })}</p>}
         {added < 0 && extra > 0 && (
           <Alert type="warning" showIcon message={t('billing.seats.over', { used: subscription.seatsUsed, extra })} />
         )}

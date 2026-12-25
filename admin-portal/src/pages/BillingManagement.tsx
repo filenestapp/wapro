@@ -31,6 +31,7 @@ import {
   planPrice,
   proBlocked,
   refusalText,
+  seatsBlocked,
   seatsToBuy,
   statusBadge,
   storageSize,
@@ -181,7 +182,10 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   };
 
   const currentPlanCode = subscription?.effectivePlanCode || subscription?.planCode || 'free';
-  const canChangeSeats = !readOnly && manageViaPortal && currentPlanCode === 'business';
+  const seatsBlock = subscription && seatsBlocked(subscription);
+  const renewalCanceled = seatsBlock === 'billing.error.renewalCanceled';
+  // The notice about a missing payment and the plans below say how to go on in the other cases.
+  const showSeats = !readOnly && !!subscription && (!seatsBlock || renewalCanceled);
 
   const price = (amount: number, per: BillingInterval) =>
     t(per === 'year' ? 'billing.price.year' : 'billing.price.month', { price: `$${format.number(amount)}` });
@@ -246,15 +250,17 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const renderSeatChange = (current: SubscriptionSnapshot) => (
     <section className="portal-card portal-dashboard-panel">
       <h2>{t('billing.seats.title')}</h2>
-      <SeatCount
-        subscription={current}
-        input={newSeats}
-        onInput={setNewSeats}
-        loading={pendingAction === 'seats'}
-        disabled={!!pendingAction}
-        refused={seatsRefused}
-        onConfirm={changeSeats}
-      />
+      {renewalCanceled ? <p className="portal-record__meta">{t('billing.error.renewalCanceled')}</p> : (
+        <SeatCount
+          subscription={current}
+          input={newSeats}
+          onInput={setNewSeats}
+          loading={pendingAction === 'seats'}
+          disabled={!!pendingAction}
+          refused={seatsRefused}
+          onConfirm={changeSeats}
+        />
+      )}
     </section>
   );
 
@@ -448,7 +454,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
 
         {loading && <div className="portal-card portal-dashboard-panel"><Skeleton active paragraph={{ rows: 4 }} /></div>}
         {!loading && subscription && renderSubscription(subscription)}
-        {!loading && subscription && canChangeSeats && renderSeatChange(subscription)}
+        {!loading && subscription && showSeats && renderSeatChange(subscription)}
         {!loading && !subscription && loadError === null && (
           <EmptyState
             title={t(isSuperAdmin ? 'common.chooseWorkspace' : 'billing.none')}

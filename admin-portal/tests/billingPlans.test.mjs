@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
-  businessPrice, canChangeSeats, canCheckout, findPlan, missingPayment, openSeatChange, paidUntil, paymentNotice, planChange, planFacts, planPrice, proBlocked, refusalText, seatChange, seenSubscription,
+  businessPrice, canCheckout, findPlan, missingPayment, openSeatChange, paidUntil, paymentNotice, planChange, planFacts, planPrice, proBlocked, refusalText, seatChange, seatsBlocked, seenSubscription,
   seatsToBuy, statusBadge, storageSize, storageUsage, withoutEndedBusiness,
 } from '../src/config/billingPlans.ts';
 
@@ -60,7 +60,7 @@ test('more seats cost their own price, today only for the rest of the period', (
   const now = Date.parse('2027-01-01T00:00:00Z');
   const to = (seats, plan = {}, at = now) => seatChange({ ...businessPlan, ...plan }, seats, at);
   const two = to(7);
-  assert.deepEqual([two.seats, two.added, two.price, two.newPrice, two.ends], [7, 2, 89, 129, false]);
+  assert.deepEqual([two.seats, two.added, two.price, two.newPrice], [7, 2, 89, 129]);
   // 15 of 31 days of $40 are $19.35.
   assert.equal(two.today, 20);
   assert.equal(to(7, {}, Date.parse('2026-12-16T00:00:00Z')).today, 40);
@@ -69,7 +69,6 @@ test('more seats cost their own price, today only for the rest of the period', (
   assert.deepEqual([year.price, year.newPrice, year.today], [854, 1046, 96]);
   // The period of Stripe counts, also when the billing day is the last one of a month: 21 of 31 days are $13.55.
   assert.equal(to(6, { currentPeriodStart: '2027-02-28T00:00:00Z', currentPeriodEnd: '2027-03-31T00:00:00Z' }, Date.parse('2027-03-10T00:00:00Z')).today, 14);
-  assert.equal(to(6, { cancelAtPeriodEnd: true }).ends, true);
   // Without a running period the page names no amount.
   assert.deepEqual([to(6, { currentPeriodEnd: null }).today, to(6, { currentPeriodStart: null }).today], [null, null]);
   const over = to(6, {}, Date.parse('2027-02-01'));
@@ -90,12 +89,16 @@ test('only a whole total from 3 to 100 can be chosen', () => {
   for (const input of [2, 101, 500, 0, -1, 4.5]) assert.deepEqual(pick(input), { shown: input, valid: false, seats: 5, added: 0 });
 });
 
-test('the number of seats changes only for a paid Business plan without a missing payment', () => {
-  const can = change => canChangeSeats({ ...businessPlan, ...change });
-  for (const change of [{}, { cancelAtPeriodEnd: true }, { seatLimit: 100 }]) assert.equal(can(change), true);
-  for (const change of [
-    { hasStripeSubscription: false }, { planCode: 'pro', effectivePlanCode: 'pro' }, { effectivePlanCode: 'free' }, { hasOpenInvoice: true }, { status: 'past_due' },
-  ]) assert.equal(can(change), false, JSON.stringify(change));
+test('the page says why the number of seats cannot change', () => {
+  const blocked = change => seatsBlocked({ ...businessPlan, ...change });
+  for (const change of [{}, { seatLimit: 100 }]) assert.equal(blocked(change), null);
+  for (const [text, ...changes] of [
+    ['subscriptionEnded', { hasStripeSubscription: false }, { status: 'canceled', hasStripeSubscription: false, cancelAtPeriodEnd: true }],
+    ['planEnded', { planCode: 'pro', effectivePlanCode: 'pro' }, { effectivePlanCode: 'free' }],
+    ['paymentDue', { hasOpenInvoice: true }, { status: 'past_due' }, { status: 'past_due', cancelAtPeriodEnd: true }, { status: 'unpaid', effectivePlanCode: 'free' }],
+    // Stripe would resume the renewal with the change.
+    ['renewalCanceled', { cancelAtPeriodEnd: true }],
+  ]) for (const change of changes) assert.deepEqual(checkIds([blocked(change)]), [`billing.error.${text}`], JSON.stringify(change));
 });
 
 test('a refused change says what is new and lets the customer choose again', async () => {
@@ -109,7 +112,7 @@ test('a refused change says what is new and lets the customer choose again', asy
     if (result.text) checkIds([result.text]);
     return result;
   };
-  for (const change of [{ seatLimit: 8 }, { billingInterval: 'year' }, { cancelAtPeriodEnd: true }, { currentPeriodEnd: '2027-02-16T00:00:00Z' }, null]) {
+  for (const change of [{ seatLimit: 8 }, { billingInterval: 'year' }, { currentPeriodEnd: '2027-02-16T00:00:00Z' }, null]) {
     assert.deepEqual(await refuse('SUBSCRIPTION_CHANGED', change), { text: 'billing.error.subscriptionChanged', startOver: true, ended: false }, JSON.stringify(change));
   }
   assert.deepEqual(await refuse('SUBSCRIPTION_CHANGED', {}), { text: 'billing.error.stillChanging', startOver: true, ended: false });
@@ -118,11 +121,17 @@ test('a refused change says what is new and lets the customer choose again', asy
   const renewal = Date.parse('2027-01-16T00:10:00Z');
   const due = (change, at) => refuse('SUBSCRIPTION_PAYMENT_DUE', change, at);
   assert.deepEqual(await due({}, renewal), { text: 'billing.error.renewing', startOver: false, ended: false });
-  assert.equal((await due({ hasOpenInvoice: true }, renewal)).text, 'billing.error.paymentDue');
-  assert.equal((await due({ status: 'past_due' }, renewal)).text, 'billing.error.paymentDue');
+  for (const change of [{ hasOpenInvoice: true }, { status: 'past_due' }]) {
+    assert.deepEqual(await due(change, renewal), { text: 'billing.error.paymentDue', startOver: true, ended: true });
+  }
   assert.equal((await due({}, now)).text, 'billing.error.paymentDue');
   // A total for other numbers is dropped here too: 6 would be fewer seats than 8.
   assert.deepEqual(await due({ seatLimit: 8 }, now), { text: 'billing.error.paymentDue', startOver: true, ended: false });
+
+  // The renewal was canceled elsewhere.
+  for (const code of ['SUBSCRIPTION_CHANGED', 'RENEWAL_CANCELED']) {
+    assert.deepEqual(await refuse(code, { cancelAtPeriodEnd: true }), { text: 'billing.error.renewalCanceled', startOver: true, ended: true }, code);
+  }
 
   // The plan ended while the page was open. That is no payment problem.
   const ended = { planCode: 'business', effectivePlanCode: 'free', status: 'canceled', hasStripeSubscription: false };

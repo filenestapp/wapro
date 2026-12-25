@@ -27,6 +27,7 @@ var (
 	ErrInvalidSeatCount    = fmt.Errorf("choose a new total of at least 3 and at most %d seats", MaxBusinessSeats)
 	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
 	ErrSubscriptionChanged = errors.New("the subscription is not the one that the customer saw")
+	ErrRenewalCanceled     = errors.New("the subscription is set to end and does not renew")
 	ErrStripeUnreadable    = errors.New("the subscription could not be read from stripe")
 	ErrPlanUnchanged       = errors.New("the workspace already has this plan, interval and number of seats")
 	ErrYearlyPlanOnly      = errors.New("a yearly Pro plan can only change to a yearly Business plan")
@@ -969,6 +970,10 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 			log.Printf("ERROR billing: store the changed stripe subscription %s of tenant %d: %v", remote.ID, tenantID, err)
 		}
 		return "", ErrSubscriptionChanged
+	}
+	// Stripe resumes the renewal when the customer confirms a change, and says so only in small print.
+	if remote.CancelAtPeriodEnd {
+		return "", ErrRenewalCanceled
 	}
 	if req.Seats == currentSeats {
 		return "", ErrInvalidSeatCount

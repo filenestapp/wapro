@@ -1174,7 +1174,7 @@ func operationResponses(method, path string) gin.H {
 	}
 	if method == http.MethodPost && path == "/admin/billing/seats" {
 		responses["402"] = errorResponse("Payment Required", "The workspace has no paid Business plan (UPGRADE_REQUIRED).")
-		responses["409"] = errorResponse("Conflict", "SUBSCRIPTION_PAYMENT_DUE, SEAT_CHANGE_SCHEDULED or SUBSCRIPTION_CHANGED.")
+		responses["409"] = errorResponse("Conflict", "SUBSCRIPTION_PAYMENT_DUE, SEAT_CHANGE_SCHEDULED, SUBSCRIPTION_CHANGED or RENEWAL_CANCELED.")
 		responses["503"] = errorResponse("Service Unavailable", "Stripe is not configured or could not be read.")
 	}
 	if method == http.MethodPost && path == "/admin/users" {
