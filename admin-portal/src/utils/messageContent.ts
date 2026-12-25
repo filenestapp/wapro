@@ -99,9 +99,13 @@ export const callOutcome = (value: unknown, fromMe?: boolean): string | undefine
 };
 
 // The text of these types is what a person wrote or chose, also when it is JSON.
-const TEXT_TYPES = new Set(['chat', 'buttons_response', 'list_response', 'template_button_reply']);
+const TEXT_TYPES = new Set([
+  'chat', 'text', 'hsm', 'comment', 'buttons_response', 'list_response', 'template_button_reply',
+]);
 
-const BASE64_RE = /^[A-Za-z0-9+/]{100,}={0,2}$/;
+const DATA_URL_RE = /^data:[\w.+-]+\/[\w.+-]+;/i;
+// A JPEG, PNG, WebP or GIF file as text, also with line breaks.
+const PICTURE_RE = /^(?:\/9j\/|iVBORw0KGgo|UklGR|R0lGOD)[A-Za-z0-9+/\r\n]{80,}={0,2}$/;
 const LOOKS_LIKE_JSON_RE = /^(\{\s*["}]|\[\s*[\]{"[])/;
 
 const parseFields = (body: string): Fields | null => {
@@ -117,8 +121,11 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '
 const flagOf = (value: unknown) => (typeof value === 'boolean' ? value : undefined);
 const positive = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined);
 
+/** Whether the text is a file and not something that a person wrote. */
+export const isFileData = (value: string) => DATA_URL_RE.test(value) || PICTURE_RE.test(value);
+
 /** The text without a picture that WhatsApp puts in its place, such as the map of a location. */
-const writtenText = (value: string) => (BASE64_RE.test(value) || value.startsWith('data:') ? undefined : textOf(value));
+const writtenText = (value: string) => (isFileData(value) ? undefined : textOf(value));
 
 /** The extension stores the fields of a call as JSON in the text. Any of them can be missing. */
 const readCall = (fields: Fields, isFromMe?: boolean): MessageContent => {
@@ -145,16 +152,49 @@ const readList = (fields: Fields): MessageContent => (
   { kind: 'list', text: textOf(fields.title) || textOf(fields.description) }
 );
 
+/** =E5=BC=A0 is one character in UTF-8. Old contact files write names like this. */
+const decodeQuotedPrintable = (value: string, charset: string) => {
+  const encoder = new TextEncoder();
+  const bytes = value.split(/(=[0-9A-F]{2})/i).flatMap((part, index) => (
+    index % 2 ? [parseInt(part.slice(1), 16)] : [...encoder.encode(part)]
+  ));
+  try {
+    return new TextDecoder(charset).decode(new Uint8Array(bytes));
+  } catch {
+    return new TextDecoder().decode(new Uint8Array(bytes)); // A charset that the browser does not know.
+  }
+};
+
 /** The values of one property of a contact file. A property can have a group and parameters: item1.TEL;type=CELL:+1 */
-const cardValues = (body: string, name: string) => (
-  [...body.matchAll(new RegExp(`^(?:[\\w-]+\\.)?${name}(?:;[^:\\r\\n]*)?:(.*)$`, 'gim'))]
-    .map(match => match[1].replace(/\\([,;\\])/g, '$1').trim())
-    .filter(Boolean)
-);
+const cardValues = (body: string, name: string) => {
+  // A line that starts with a space continues the one before.
+  const lines = body.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
+  const values: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^(?:[\w-]+\.)?([\w-]+)((?:;[^:]*)?):(.*)$/.exec(lines[index]);
+    if (match?.[1].toUpperCase() !== name) continue;
+    const parameters = match[2];
+    let value = match[3];
+    if (/QUOTED-PRINTABLE/i.test(parameters)) {
+      while (value.endsWith('=') && index + 1 < lines.length) {
+        index += 1;
+        value = value.slice(0, -1) + lines[index];
+      }
+      value = decodeQuotedPrintable(value, /CHARSET="?([\w-]+)/i.exec(parameters)?.[1] || 'utf-8');
+    }
+    values.push(value.replace(/\\([,;\\])/g, '$1').trim());
+  }
+  return values.filter(Boolean);
+};
 
 const readContact = (body: string): MessageContent => {
   const phones = cardValues(body, 'TEL');
-  return { kind: 'contact', text: cardValues(body, 'FN').join(', ') || undefined, phone: phones.length === 1 ? phones[0] : undefined };
+  const cards = body.match(/^BEGIN:VCARD/gim)?.length;
+  return {
+    kind: 'contact',
+    text: cardValues(body, 'FN').join(', ') || undefined,
+    phone: cards === 1 && phones.length === 1 ? phones[0] : undefined,
+  };
 };
 
 /** Without the type: the extension always stores the ID of the message with a call. */
@@ -239,7 +279,7 @@ export const messageDetails = (
   dateTime: (value: string) => string,
 ): string => [
   // The name of an event or a contact alone does not say what it is.
-  text && ['event', 'list', 'contact', 'poll', 'product', 'order', 'invite'].includes(kind) && t(`chat.kind.${kind}`),
+  text && ['event', 'list', 'contact', 'location', 'poll', 'product', 'order', 'invite'].includes(kind) && t(`chat.kind.${kind}`),
   phone,
   // Older records can have milliseconds.
   startsAt && startsAt < 1e14 && dateTime(new Date(startsAt < 1e12 ? startsAt * 1000 : startsAt).toISOString()),

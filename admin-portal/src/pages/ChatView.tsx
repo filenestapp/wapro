@@ -39,6 +39,7 @@ import {
 } from '../utils/messageBody';
 import {
   captionOf,
+  isFileData,
   isMissedCall,
   messageDetails,
   messageTitle,
@@ -100,7 +101,7 @@ const decode = (value: string) => {
 
 /** Address of a file in the message, also of one stored inside the text. */
 const mediaUrlOf = (body: string) => (
-  getImageSourceFromBody(body) || getRenderableBodyUrl(body) || (body.startsWith('data:') ? body : '')
+  getImageSourceFromBody(body) || getRenderableBodyUrl(body) || (isFileData(body) && body.startsWith('data:') ? body : '')
 );
 
 const ChatView: React.FC = () => {
@@ -265,15 +266,21 @@ const ChatView: React.FC = () => {
     return intl.formatDate(date, { year: 'numeric', month: 'short', day: 'numeric' });
   };
 
-  // The text beside it says the same.
-  const renderIcon = (icon: React.ReactNode) => <span aria-hidden="true">{icon}</span>;
+  // Without a label, the text beside the icon says the same.
+  const renderIcon = (icon: React.ReactNode, label?: string) => (
+    label ? <span role="img" aria-label={label}>{icon}</span> : <span aria-hidden="true">{icon}</span>
+  );
 
   /** A file without an address: its caption, or what it is. */
-  const renderLabel = (kind: MessageKind, body: string) => (
-    <span className="portal-chat__label">
-      {renderIcon(KIND_ICONS[kind])} <span className="portal-pre">{captionOf(body) || t(`chat.kind.${kind}`)}</span>
-    </span>
-  );
+  const renderLabel = (kind: MessageKind, body: string) => {
+    const caption = captionOf(body);
+    const name = t(`chat.kind.${kind}`);
+    return (
+      <span className="portal-chat__label">
+        {renderIcon(KIND_ICONS[kind], caption && name)} <span className="portal-pre">{caption || name}</span>
+      </span>
+    );
+  };
 
   const renderContent = (content: MessageContent) => {
     const details = messageDetails(content, t, format.dateTime);
@@ -389,7 +396,7 @@ const ChatView: React.FC = () => {
                   {renderBody(item)}
                   <span className="portal-chat__time">
                     {intl.formatDate(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
-                    {item.isFromMe && item.type !== 'call_log' && renderReceipt(item.ack)}
+                    {item.isFromMe && messageTypeKind(item.type) !== 'call' && renderReceipt(item.ack)}
                   </span>
                 </div>
               </React.Fragment>
