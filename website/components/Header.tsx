@@ -8,6 +8,7 @@ import {useEffect, useState} from 'react';
 import LanguageSwitcher from './LanguageSwitcher';
 import BrandMark from './BrandMark';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 import {ADMIN_PORTAL_LOGIN_URL} from '@/lib/plans';
 
 export default function Header() {
@@ -18,10 +19,10 @@ export default function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navigation = [
-    {name: t('features'), href: `/${locale}/features`},
-    {name: t('pricing'), href: `/${locale}/pricing`},
-    {name: t('plugins'), href: `/${locale}/plugins`},
-    {name: t('download'), href: `/${locale}/download`},
+    {name: t('features'), href: localePath(locale, 'features')},
+    {name: t('pricing'), href: localePath(locale, 'pricing')},
+    {name: t('plugins'), href: localePath(locale, 'plugins')},
+    {name: t('download'), href: localePath(locale, 'download')},
   ];
 
   useEffect(() => {
@@ -31,7 +32,7 @@ export default function Header() {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-line/70 bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70">
       <nav className="mx-auto flex h-[4.5rem] max-w-6xl items-center justify-between px-5 sm:px-8" aria-label="Main">
-        <Link href={`/${locale}`} className="shrink-0 rounded-full" aria-label="WA Pro">
+        <Link href={localePath(locale)} className="shrink-0 rounded-full" aria-label="WA Pro">
           <BrandMark />
         </Link>
 
@@ -109,7 +110,7 @@ export default function Header() {
             <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary">
               {tCta('installExtension')}
             </a>
-            <Link href={`/${locale}/download`} className="btn-secondary">
+            <Link href={localePath(locale, 'download')} className="btn-secondary">
               {tCta('downloadDesktop')}
             </Link>
             <a href={ADMIN_PORTAL_LOGIN_URL} className="btn-secondary">

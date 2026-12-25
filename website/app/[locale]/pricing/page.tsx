@@ -5,7 +5,8 @@ import {getTranslations, setRequestLocale} from 'next-intl/server';
 import {Monitor, Plus} from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
 import PricingPlans from '@/components/PricingPlans';
-import {createPageMetadata, SITE_ORIGIN} from '@/lib/seo';
+import {createPageMetadata, localizedPageUrl} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 import {EXTRA_SEAT_AMOUNTS, EXTRA_SEAT_PRICES, PLANS} from '@/lib/plans';
 
 export const dynamic = 'force-static';
@@ -36,7 +37,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
     description: t('metaDescription'),
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Chrome, Windows, macOS',
-    url: `${SITE_ORIGIN}/${locale}/pricing`,
+    url: localizedPageUrl(locale, 'pricing'),
     offers: PLANS.flatMap((plan) => {
       const billing = [{price: plan.priceMonthly, duration: 'P1M', label: t('billing.monthly')}];
       if (plan.priceYearly > 0) billing.push({price: plan.priceYearly, duration: 'P1Y', label: t('billing.yearly')});
@@ -51,7 +52,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
           priceCurrency: 'USD',
           billingDuration: duration,
         },
-        url: `${SITE_ORIGIN}/${locale}/pricing`,
+        url: localizedPageUrl(locale, 'pricing'),
       }));
     }),
   };
@@ -81,7 +82,7 @@ function PricingContent({locale}: {locale: string}) {
           <Monitor className="h-5 w-5 text-grape-600" aria-hidden="true" />
           {t('desktopNote')}
           <Link
-            href={`/${locale}/download`}
+            href={localePath(locale, 'download')}
             className="font-semibold text-grape-700 underline decoration-grape-200 decoration-2 underline-offset-4 hover:decoration-grape-600"
           >
             {t('desktopLink')}

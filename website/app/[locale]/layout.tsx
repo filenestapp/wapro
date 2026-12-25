@@ -25,14 +25,14 @@ const siteStructuredData = {
       '@type': 'Organization',
       '@id': `${SITE_ORIGIN}/#organization`,
       name: 'Wapro.ai',
-      url: `${SITE_ORIGIN}/en/`,
+      url: localizedPageUrl('en'),
       sameAs: [CHROME_WEB_STORE_URL],
     },
     {
       '@type': 'WebSite',
       '@id': `${SITE_ORIGIN}/#website`,
       name: 'Wapro.ai',
-      url: `${SITE_ORIGIN}/en/`,
+      url: localizedPageUrl('en'),
       publisher: {'@id': `${SITE_ORIGIN}/#organization`},
     },
   ],
@@ -42,7 +42,10 @@ const siteStructuredData = {
 export const dynamic = 'force-static';
 
 export function generateStaticParams() {
-  return routing.locales.map((locale) => ({locale}));
+  // English is served by the (en) group, without a prefix.
+  return routing.locales
+    .filter((locale) => locale !== routing.defaultLocale)
+    .map((locale) => ({locale}));
 }
 
 export async function generateMetadata({

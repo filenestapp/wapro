@@ -2,6 +2,7 @@
 
 import {useLocale} from 'next-intl';
 import {Check, Globe} from 'lucide-react';
+import {localePath} from '@/lib/locale-path';
 import {useState, useRef, useEffect} from 'react';
 
 const languages = [
@@ -40,9 +41,9 @@ export default function LanguageSwitcher({align = 'right'}: {align?: 'left' | 'r
   const handleLanguageChange = (newLocale: string) => {
     const {pathname, search, hash} = window.location;
 
-    // Remove the existing /en, /zh, /es, /pt prefix before applying the new locale.
-    const pathWithoutLocale = pathname.replace(/^\/(en|zh|es|pt)(\/|$)/, '/');
-    const basePath = `/${newLocale}${pathWithoutLocale === '/' ? '' : pathWithoutLocale}`;
+    // Drop the current locale prefix, if any, before applying the new locale.
+    const page = pathname.replace(/^\/(en|zh|es|pt)(?=\/|$)/, '').replace(/^\/+|\/+$/g, '');
+    const basePath = localePath(newLocale, page);
 
     // Preserve query parameters and hash anchors across locale switches.
     window.location.href = `${basePath}${search}${hash}`;

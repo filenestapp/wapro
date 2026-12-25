@@ -6,6 +6,7 @@ import HeroScene from '@/components/home/HeroScene';
 import FeatureGrid from '@/components/home/FeatureGrid';
 import CtaBand from '@/components/CtaBand';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 
 export const dynamic = 'force-static';
 
@@ -43,7 +44,7 @@ function HomeContent({locale}: {locale: string}) {
               <Chrome className="h-5 w-5" aria-hidden="true" />
               {cta('installExtension')}
             </a>
-            <Link href={`/${locale}/download`} className="btn-secondary min-h-[3.25rem] px-7">
+            <Link href={localePath(locale, 'download')} className="btn-secondary min-h-[3.25rem] px-7">
               <Monitor className="h-5 w-5" aria-hidden="true" />
               {cta('downloadDesktop')}
             </Link>
@@ -145,7 +146,7 @@ function HomeContent({locale}: {locale: string}) {
               ))}
             </ul>
             <div className="mt-auto pt-9">
-              <Link href={`/${locale}/download`} className="btn bg-white text-ink hover:bg-mint">
+              <Link href={localePath(locale, 'download')} className="btn bg-white text-ink hover:bg-mint">
                 {cta('downloadDesktop')}
               </Link>
             </div>
@@ -201,7 +202,7 @@ function HomeContent({locale}: {locale: string}) {
         locale={locale}
         title={t('closing.title')}
         body={t('closing.body')}
-        extraLink={{href: `/${locale}/pricing`, label: t('closing.pricing')}}
+        extraLink={{href: localePath(locale, 'pricing'), label: t('closing.pricing')}}
       >
         <p className="mt-10 flex max-w-2xl items-start gap-2.5 text-[0.9375rem] text-white/75">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />

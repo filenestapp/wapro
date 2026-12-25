@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
 import {CHROME_WEB_STORE_URL, createPageMetadata} from '@/lib/seo';
+import {localePath} from '@/lib/locale-path';
 
 export const dynamic = 'force-static';
 
@@ -68,7 +69,7 @@ function PluginsContent({locale}: {locale: string}) {
               <Chrome className="h-5 w-5" aria-hidden="true" />
               {cta('installExtension')}
             </a>
-            <Link href={`/${locale}/features`} className="btn-secondary min-h-[3.25rem] px-7">
+            <Link href={localePath(locale, 'features')} className="btn-secondary min-h-[3.25rem] px-7">
               {t('seeFeatures')}
             </Link>
           </div>
@@ -138,7 +139,7 @@ function PluginsContent({locale}: {locale: string}) {
           locale={locale}
           title={t('closing.title')}
           body={t('closing.body')}
-          extraLink={{href: `/${locale}/pricing`, label: t('closing.pricing')}}
+          extraLink={{href: localePath(locale, 'pricing'), label: t('closing.pricing')}}
         />
       </div>
     </>
