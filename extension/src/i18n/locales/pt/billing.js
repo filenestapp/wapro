@@ -154,6 +154,7 @@ export default {
   authErrorRateLimited: "Muitas solicitações. Aguarde um pouco e tente de novo.",
   authErrorCheckDetails: "Confira os dados. A senha precisa de pelo menos 8 caracteres.",
   authErrorNetwork: "Não foi possível conectar ao servidor. Verifique a conexão.",
+  authErrorServer: "Algo deu errado. Tente novamente mais tarde.",
   authErrorFailed: "Algo deu errado. Tente novamente.",
   guestBulkLimitRecipients: "Sem conta, cada envio em massa vai para no máximo {limit} destinatários (você escolheu {count}). Entre para enviar para até {freeLimit} ou escolha o Pro para enviar sem limite.",
   guestBulkLimitDaily: "Sem conta, você pode fazer {limit} envios em massa por dia. Entre ou crie um espaço grátis para continuar hoje.",

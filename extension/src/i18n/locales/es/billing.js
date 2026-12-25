@@ -154,6 +154,7 @@ export default {
   authErrorRateLimited: "Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.",
   authErrorCheckDetails: "Revisa los datos. La contraseña necesita al menos 8 caracteres.",
   authErrorNetwork: "No se puede conectar con el servidor. Revisa la conexión.",
+  authErrorServer: "Algo salió mal. Inténtalo de nuevo más tarde.",
   authErrorFailed: "Algo salió mal. Inténtalo de nuevo.",
   guestBulkLimitRecipients: "Sin cuenta, cada envío masivo admite como máximo {limit} destinatarios (seleccionaste {count}). Inicia sesión para llegar a {freeLimit} o elige Pro para enviar sin límite.",
   guestBulkLimitDaily: "Sin cuenta, puedes hacer {limit} envíos masivos al día. Inicia sesión o crea un espacio gratis para seguir enviando hoy.",

@@ -154,6 +154,7 @@ export default {
   authErrorRateLimited: "请求过于频繁，请稍后再试。",
   authErrorCheckDetails: "请检查填写的信息，密码至少 8 位。",
   authErrorNetwork: "无法连接服务器，请检查网络后重试。",
+  authErrorServer: "服务器出现问题，请稍后再试。",
   authErrorFailed: "出错了，请重试。",
   guestBulkLimitRecipients: "未登录时每次群发最多 {limit} 位收件人（你选了 {count} 位）。登录后最多 {freeLimit} 位，Pro 版没有这个限制。",
   guestBulkLimitDaily: "未登录时每天最多群发 {limit} 次。登录或免费创建工作空间即可今天继续发送。",
