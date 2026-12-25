@@ -27,6 +27,8 @@ interface AuthContextType {
   user: User | null;
   permissions: string[];
   loading: boolean;
+  // Why the stored session could not be checked; null when it was.
+  restoreError: unknown;
   // Sign-in calls resolve true when they set the session, false when the attempt was cancelled
   // (cancelPendingSignIn or a newer sign-in); errors of a cancelled attempt are dropped.
   login: (username: string, password: string, tenantCode?: string) => Promise<boolean>;
@@ -65,6 +67,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [restoreError, setRestoreError] = useState<unknown>(null);
   // Every sign-in attempt takes a number; only the latest attempt may set the session.
   const attemptRef = useRef(0);
   const beginAttempt = () => {
@@ -125,15 +128,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const checkAuth = async () => {
     try {
-      // An expired session shows the login page at the requested address, not at /login.
-      const result = await apiService.me({ skipAuthRedirect: true });
-      setUser(result.user);
-      setPermissions(result.permissions);
+      const result = await apiService.restoreSession();
+      if (result) {
+        setUser(result.user);
+        setPermissions(result.permissions);
+      }
     } catch (error) {
-      // Token is invalid, clear it
-      apiService.clearAuth();
-      setUser(null);
-      setPermissions([]);
+      setRestoreError(error);
     } finally {
       setLoading(false);
     }
@@ -191,6 +192,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       apiService.clearAuth();
       setUser(null);
       setPermissions([]);
+      setRestoreError(null);
     }
   };
 
@@ -208,6 +210,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     user,
     permissions,
     loading,
+    restoreError,
     login,
     registerWorkspace,
     loginWithGoogle,

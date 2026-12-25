@@ -16,12 +16,14 @@ let backend;
 let vite;
 let api;
 let auth;
+let authErrorMessage;
 
 before(async () => {
   backend = createHttpServer((request, response) => {
     requests.push(request.url);
+    if (!answer) return void request.destroy();
     response.writeHead(answer.status, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify(answer.body));
+    response.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body));
   });
   await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
   const location = { reload: () => went.push('reload') };
@@ -34,6 +36,7 @@ before(async () => {
   });
   vite = await createServer({ root, configFile: false, mode: 'production', logLevel: 'silent', server: { middlewareMode: true, ws: false, hmr: false }, appType: 'custom', optimizeDeps: { noDiscovery: true } });
   api = (await vite.ssrLoadModule('/src/services/api.ts')).default;
+  ({ authErrorMessage } = await vite.ssrLoadModule('/src/utils/authErrors.ts'));
   const { AuthProvider, useAuth } = await vite.ssrLoadModule('/src/contexts/AuthContext.tsx');
   renderToString(createElement(AuthProvider, null, createElement(() => { auth = useAuth(); return null; })));
 });
@@ -69,10 +72,46 @@ test('signing out of an ended session leaves the way to the caller', async () =>
   assert.deepEqual(went, []);
 });
 
-test('checking a stored session leaves the address', async () => {
-  api.setAuthToken('ended');
-  await assert.rejects(api.me({ skipAuthRedirect: true }));
+test('a stored session that is over is dropped at the same address', async () => {
+  for (const body of [answer.body, '<html>']) {
+    answer = { status: 401, body };
+    api.setAuthToken('ended');
+    assert.equal(await api.restoreSession(), null);
+    assert.equal(stored.has('admin_token'), false);
+  }
+  assert.deepEqual(requests, ['/admin/me', '/admin/me']);
   assert.deepEqual(went, []);
+});
+
+const intl = { formatMessage: ({ id }) => id };
+
+test('a server problem keeps the stored session and says so', async () => {
+  for (const [status, body] of [[500, { code: 500, message: 'x' }], [500, { code: 401, message: 'error.auth.invalidToken' }], [502, '<html>'], [503, { message: 'x' }]]) {
+    answer = { status, body };
+    api.setAuthToken('kept');
+    const error = await api.restoreSession().then(() => assert.fail('no error'), problem => problem);
+    assert.equal(authErrorMessage(intl, error, 'fallback'), 'error.server', status);
+    assert.equal(stored.get('admin_token'), 'kept');
+    // Also while the portal is open.
+    await assert.rejects(api.getAdminUsers());
+    assert.equal(stored.get('admin_token'), 'kept');
+  }
+  assert.deepEqual(went, []);
+});
+
+test('no answer keeps the stored session', async () => {
+  answer = null;
+  api.setAuthToken('kept');
+  const error = await api.restoreSession().then(() => assert.fail('no error'), problem => problem);
+  assert.equal(authErrorMessage(intl, error, 'fallback'), 'auth.error.NETWORK');
+  assert.equal(stored.get('admin_token'), 'kept');
+});
+
+test('a sign-in tells a server problem from wrong details', async () => {
+  const message = async () => authErrorMessage(intl, await auth.login('a', 'b').catch(problem => problem), 'fallback', 'login');
+  assert.equal(await message(), 'auth.error.INVALID_CREDENTIALS');
+  answer = { status: 500, body: { code: 500, message: 'Sign-in failed. Please try again.' } };
+  assert.equal(await message(), 'error.server');
 });
 
 test('Google signs in through the portal route and signs up through the account route', async () => {

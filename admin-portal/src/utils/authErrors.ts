@@ -69,14 +69,19 @@ export const authErrorMessage = (intl: IntlShape, err: unknown, fallback: string
   if (typeof code === 'string' && AUTH_ERROR_MESSAGES[code]) {
     return intl.formatMessage(AUTH_ERROR_MESSAGES[code]);
   }
-  const status = err instanceof ApiError ? err.status ?? (typeof code === 'number' ? code : undefined) : undefined;
+  const axiosError = err as { isAxiosError?: boolean; response?: { status?: number } };
+  const status = err instanceof ApiError
+    ? err.status ?? (typeof code === 'number' ? code : undefined)
+    : axiosError?.response?.status;
   if (status === 401 && operation === 'login') {
     return intl.formatMessage({ id: 'auth.error.INVALID_CREDENTIALS', defaultMessage: 'Incorrect email, username or password.' });
   }
   if (status !== undefined && STATUS_MESSAGES[status]) {
     return intl.formatMessage(STATUS_MESSAGES[status]);
   }
-  const axiosError = err as { isAxiosError?: boolean; response?: unknown };
+  if (status !== undefined && status >= 500) {
+    return intl.formatMessage({ id: 'error.server', defaultMessage: 'The server had a problem. Please try again later.' });
+  }
   if (!(err instanceof ApiError) && axiosError?.isAxiosError && !axiosError.response) {
     return intl.formatMessage({ id: 'auth.error.NETWORK', defaultMessage: 'Cannot reach the server. Check your connection and try again.' });
   }
