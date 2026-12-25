@@ -95,6 +95,11 @@ export class HybridDataProvider implements DataProvider {
     }
   }
 
+  /** Whether a change can go to the cloud now. Otherwise it waits. */
+  private maySendNow(): boolean {
+    return this.syncEnabled && this.isOnline && authService.isNumberConfirmed();
+  }
+
   /** Whether a change of this type goes to the cloud at all. */
   private async mayWrite(operationType: string, entityType: string, entityId?: any): Promise<boolean> {
     if (!authService.isAuthenticated()) {
@@ -174,7 +179,7 @@ export class HybridDataProvider implements DataProvider {
     // An older change of the same record must arrive first, or it would replace this one later.
     const behindOlder = await syncQueue.mustWait(change);
     const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
-    if (changed || !this.syncEnabled || !this.isOnline) {
+    if (changed || !this.maySendNow()) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
       // The contact here can change before the change is sent.
       const rest = changed && entityType === 'contact' && operationType !== 'delete' ? { ...payload, own: true } : payload;
@@ -242,7 +247,7 @@ export class HybridDataProvider implements DataProvider {
 
     /** Afterwards the contact is not here any more if it was deleted in the cloud. */
     refresh: async (id: string): Promise<void> => {
-      if (!this.syncEnabled || !this.isOnline || !(await this.mayWrite('sync', 'contacts', id)) || await changeWaits('contact', id)) return;
+      if (!this.maySendNow() || !(await this.mayWrite('sync', 'contacts', id)) || await changeWaits('contact', id)) return;
       await contactSyncManager.syncContact(id);
     },
 
@@ -534,7 +539,7 @@ export class HybridDataProvider implements DataProvider {
           { id, user }
         );
         await localDataProvider.todos.delete(id);
-        if (later || !this.syncEnabled || !this.isOnline) return;
+        if (later || !this.maySendNow()) return;
         try {
           await operation();
         } catch (error) {
@@ -560,7 +565,7 @@ export class HybridDataProvider implements DataProvider {
    */
   private async uploadTodos(ids: string[]): Promise<void> {
     if (ids.length === 0 || !this.syncEnabled || !(await this.mayWrite('update', 'todo', ids))) return;
-    if (!this.isOnline) {
+    if (!this.maySendNow()) {
       todoSyncManager.syncSoon();
       return;
     }

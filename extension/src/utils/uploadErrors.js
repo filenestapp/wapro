@@ -6,5 +6,6 @@ export const uploadRefusalText = (t, code) => {
   if (code === 'FILE_TOO_LARGE') return t('fileTooLarge', { maxSize: formatBytes(MAX_FILE_BYTES) });
   if (code === 'STORAGE_LIMIT_REACHED') return t('billingModalTitleStorageFull');
   if (code === 'CLOUD_SYNC_OFF') return t('uploadNeedsCloudSync');
+  if (code === 'NUMBER_NOT_CONFIRMED') return t('numberNotConnected');
   return undefined;
 };

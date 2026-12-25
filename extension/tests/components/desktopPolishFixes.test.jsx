@@ -231,6 +231,16 @@ describe('desktop CDP polish fixes', () => {
     expect(tablist.parentElement.className).toContain('h-12');
   });
 
+  it('shows no error for a change that waits for the seat answer', async () => {
+    render(<ApiErrorToast />);
+    for (const detail of [{ status: 0, code: 'NUMBER_NOT_CONFIRMED', message: 'waits' }, { status: 500, code: 500, message: 'broken' }]) {
+      window.dispatchEvent(new CustomEvent('api:error', { detail }));
+      if (detail.message === 'waits') await new Promise((resolve) => setTimeout(resolve, 20));
+      if (detail.message === 'waits') expect(screen.queryByText('waits')).toBeNull();
+    }
+    expect(await screen.findByText('broken')).toBeTruthy();
+  });
+
   it('translates error.route.notFound cleanly', async () => {
     render(<ApiErrorToast />);
     window.dispatchEvent(

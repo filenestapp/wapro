@@ -11,6 +11,7 @@ vi.mock('../../../src/services/dataProvider', () => {
 })
 vi.mock('../../../src/utils/database', () => ({ getCurrentDatabase: () => fixture.current }))
 vi.mock('../../../src/services/authService', () => ({ authService: {
+  isWaitingForNumber: () => false,
   getSessionGeneration: () => fixture.generation,
   isAuthenticated: () => true,
   getState: () => ({ lastPermissions: { operations: { 'bulk-message:send': true } } }),

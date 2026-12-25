@@ -5,6 +5,21 @@ export interface DispatchSession {
   assertCurrent(): void
 }
 
+// What this panel sends at the moment: campaigns, Flows and to-dos.
+let running = 0
+
+/** Marks the start of something that connecting the account to the number would interrupt. Call the result at its end. */
+export function beginDispatch(): () => void {
+  let ended = false
+  running += 1
+  return () => {
+    if (!ended) running -= 1
+    ended = true
+  }
+}
+
+export const isDispatching = (): boolean => running > 0
+
 function captureSessionIdentity() {
   const signedIn = authService.isAuthenticated()
   const state = authService.getState()

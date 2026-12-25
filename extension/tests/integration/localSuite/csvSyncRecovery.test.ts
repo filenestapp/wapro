@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('../../../src/services/whatsapp', () => ({ default: { request: fixture.send } }))
 vi.mock('../../../src/services/guestBulkGate', () => ({ admitBulkDispatch: fixture.admit }))
 vi.mock('../../../src/services/authService', () => ({ authService: {
+  isWaitingForNumber: () => false,
   getSessionGeneration: () => 1, isAuthenticated: () => false,
   getState: () => ({ lastPermissions: { operations: { 'bulk-message:send': true } } }),
 } }))

@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({ generation: 1, syncOn: true }));
 vi.mock('../../src/services/authService', () => ({
   authService: {
     isAuthenticated: () => true,
+    isNumberConfirmed: () => true,
     generateUniqueId: () => 'media-1',
     getSessionGeneration: () => state.generation,
     getState: () => ({ userAuth: { tenant: { id: 3 } }, userId: 7 }),

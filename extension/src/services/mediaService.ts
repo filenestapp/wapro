@@ -1,7 +1,7 @@
 import { getDataProvider } from './dataProvider';
 import { MediaListedError } from './dataProviders/localProvider';
 import { debugLogger } from '../utils/debug';
-import { apiClient } from './apiClient';
+import { APIError, apiClient } from './apiClient';
 import type { DbMedia } from '../types/whatsapp';
 import type { MediaFilter } from './dataProviders/types';
 import { authService } from './authService';
@@ -290,7 +290,14 @@ function assertSession(session: string) {
  * reach the server, and nobody could free their storage. The server answers for a visitor.
  */
 export async function mayUploadFiles(): Promise<boolean> {
-  return !authService.isAuthenticated() || isCloudSyncTurnedOn();
+  return !authService.isAuthenticated() || (authService.isNumberConfirmed() && isCloudSyncTurnedOn());
+}
+
+/** Stops an upload that has to wait, and names what the person can do. */
+export async function assertMayUpload(): Promise<void> {
+  if (await mayUploadFiles()) return;
+  if (authService.isNumberConfirmed()) throw new APIError('Cloud Sync is turned off', 403, 'CLOUD_SYNC_OFF', undefined, false);
+  throw new APIError('The WhatsApp number is not connected yet', 403, 'NUMBER_NOT_CONFIRMED', undefined, false);
 }
 
 async function persistMedia(
@@ -335,9 +342,7 @@ type PreparedMedia = Parameters<typeof uploadMediaFiles>[0];
 const pendingUploads = new Map<string, Promise<StoredMediaResult>>();
 
 async function uploadOne(media: PreparedMedia, metadata: Partial<MediaFile> | undefined, session: string) {
-  if (!(await mayUploadFiles())) {
-    throw Object.assign(new Error('Cloud Sync is turned off'), { code: 'CLOUD_SYNC_OFF' });
-  }
+  await assertMayUpload();
   assertSession(session);
   // Also for a file in the local library: only the server knows whether it still has it. It stores it once.
   const uploaded = await uploadMediaFiles(media);

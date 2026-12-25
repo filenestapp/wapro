@@ -3,7 +3,8 @@ import { rereadPlan } from './billingService';
 import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { setNetworkStatus, setSyncEnabled, getSyncStatus } from './dataProvider';
-import { apiClient } from './apiClient';
+import { apiClient, type APIError } from './apiClient';
+import { isDispatching } from './bulkDispatchSession';
 import { syncQueue } from './dataProviders/syncQueue';
 import { localDataProvider } from './dataProviders/localProvider';
 import { contactSyncManager } from './sync/contactSyncManager';
@@ -13,6 +14,7 @@ import { knowledgeSyncManager } from './sync/knowledgeSyncManager';
 import { campaignSyncManager } from './sync/campaignSyncManager';
 import { timeBasedReplySyncManager } from './sync/timeBasedReplySyncManager';
 import { actionSyncManager } from './sync/actionSyncManager';
+import { websocketService } from './websocketService';
 import { networkManager } from './networkManager';
 import whatsappService from './whatsapp';
 import { customTagSyncManager } from './sync/customTagSyncManager';
@@ -29,7 +31,7 @@ import { rememberAccount } from './lastAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
-import { seatRefusalKey } from './auth/seatRefusal';
+import { askForSeat, isTemporaryBindFailure, seatQuestion, seatRefusalKey, type SeatQuestion } from './auth/seatRefusal';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
@@ -39,15 +41,6 @@ interface PendingSeat {
   externalId: string;
   locale?: string;
   generation: number;
-}
-
-// A missing response (including a browser abort) is not a credential rejection.
-function isTemporaryBindFailure(error: unknown): boolean {
-  const failure = error as { status?: number; code?: string | number } | null;
-  if (failure?.code === 'SEAT_LIMIT_REACHED' || failure?.code === 'EMAIL_VERIFICATION_REQUIRED') return false;
-  const status = failure?.status ?? Number(failure?.code);
-  // Only a definitive client rejection should enter the existing denial path.
-  return !(status >= 400 && status < 500) || status === 408 || status === 429;
 }
 
 export type ModuleSyncStatus = 'succeeded' | 'failed' | 'skipped';
@@ -131,6 +124,10 @@ class AppStartupManager {
 
   private options: StartupOptions = {};
   private pendingSeat?: PendingSeat;
+  // The session (see authService.getSessionGeneration) whose person is asked about a further seat.
+  private askedGeneration?: number;
+  private monitoring = false;
+  private connecting?: ReturnType<typeof setTimeout>;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
@@ -222,6 +219,11 @@ class AppStartupManager {
             return;
           }
           this.pendingSeat = undefined;
+          const question = seatQuestion(bindError, currentUser);
+          if (question) {
+            this.waitForSeat(question);
+            return;
+          }
           if (bindError?.code === 'SEAT_LIMIT_REACHED') {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
@@ -302,19 +304,109 @@ class AppStartupManager {
       callLogSyncManager.stopInterval();
     }
 
-    // 启动权限定时更新 - Always enabled for auth and permission checks
-    if (this.options.enablePermissionsUpdate !== false) {
-      this.startPermissionsMonitoring();
-    }
+    // Going online again goes on with the listeners of the first time.
+    if (!this.monitoring) {
+      this.monitoring = true;
+      // 启动权限定时更新 - Always enabled for auth and permission checks
+      if (this.options.enablePermissionsUpdate !== false) {
+        this.startPermissionsMonitoring();
+      }
 
-    // 启动网络状态监控
-    this.startNetworkMonitoring();
+      // 启动网络状态监控
+      this.startNetworkMonitoring();
+    }
 
     // Start workflow scheduler
     if (this.options.enableSync !== false) {
       await workflowSchedulerService.start();
       debugLogger.log('AppStartupManager: Workflow scheduler started');
     }
+  }
+
+  /** Stays local until the person has answered. The dialog binds the number, and the work goes on, or signs out. */
+  waitForSeat(question: SeatQuestion): void {
+    clearTimeout(this.connecting);
+    this.askedGeneration = authService.getSessionGeneration();
+    authService.keepSessionOffline(question.externalId);
+    authService.stopPermissionsUpdate();
+    websocketService.disconnect();
+    this.updateState({ authStatus: 'offline', networkStatus: 'online' });
+    this.stopSync();
+    askForSeat(question);
+  }
+
+  /**
+   * Connects a sign-in of this panel to the number later, when the dialog could not. Tries every 30 seconds until there
+   * is an answer, another session or a new start of the panel.
+   */
+  keepConnecting(): void {
+    clearTimeout(this.connecting);
+    const startup = this.startupGeneration;
+    const generation = authService.getSessionGeneration();
+    const sameSession = () => startup === this.startupGeneration && this.isCurrentSession(generation);
+    // The start tries by itself while it has a pending seat.
+    const waits = () => sameSession() && authService.isWaitingForNumber() && !this.pendingSeat;
+    // Connecting starts a new session, which would end what is being sent.
+    const mayConnect = () => waits() && !isDispatching();
+    if (!waits()) return;
+    this.connecting = setTimeout(async () => {
+      const user = await whatsappService.getCurrentUser(true).catch(() => null);
+      if (user && user.id && mayConnect()) {
+        try {
+          await authService.bindWhatsApp(user, undefined, { isCurrent: mayConnect, background: true });
+        } catch (error) {
+          if (!sameSession()) return;
+          // Every answer would interrupt what was started meanwhile. The next try gets it again.
+          if (isDispatching()) return this.keepConnecting();
+          const question = seatQuestion(error, user);
+          if (question) {
+            this.waitForSeat(question);
+            return;
+          }
+          if (!isTemporaryBindFailure(error)) this.explainRefusal(error as APIError);
+        }
+      }
+      if (sameSession()) this.keepConnecting();
+    }, 30_000);
+  }
+
+  private explainRefusal(error: APIError): void {
+    // The upgrade dialog and the email dialog open by themselves.
+    if (error.code === 'SEAT_LIMIT_REACHED' || error.code === 'EMAIL_VERIFICATION_REQUIRED') return;
+    const noticeKey = seatRefusalKey(error);
+    if (noticeKey || error.status === 401 || error.status === 403) {
+      // As at the start: this account cannot be used with the open number, or its sign-in is over.
+      authService.logout();
+      window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey: noticeKey ?? 'authSignInToContinue' } }));
+    } else {
+      // The server may also answer like this to an error of its own, so the person stays signed in.
+      error.dispatchErrorEvent();
+    }
+  }
+
+  isWaitingForSeat(): boolean {
+    return this.askedGeneration !== undefined && this.askedGeneration === authService.getSessionGeneration();
+  }
+
+  // What the start left out until the account is connected to the number.
+  private async continueOnline(stopped: () => boolean = () => false): Promise<void> {
+    const startup = this.startupGeneration;
+    const generation = authService.getSessionGeneration();
+    await this.rebuildSyncQueue();
+    // It counted the wait as an outage, and would be asked again only within a minute.
+    await networkManager.checkNetworkStatus();
+    if (startup === this.startupGeneration && !stopped() && !this.sessionChangedSinceStartup && this.isCurrentSession(generation)) {
+      await this.handleOnlineInitialization();
+    }
+  }
+
+  private stopSync(): void {
+    setNetworkStatus(false);
+    setSyncEnabled(false);
+    this.stopPublicConfigSync();
+    chatListSyncManager.stopInterval();
+    callLogSyncManager.setDeviceLogFetcher(null);
+    callLogSyncManager.stopInterval();
   }
 
   /**
@@ -327,6 +419,14 @@ class AppStartupManager {
     const onSessionChanged = (event: Event) => {
       // Startup itself decides the first state; only later changes are followed here.
       if (!this.state.isInitialized || (event as CustomEvent).detail?.startupManaged) return;
+      const asked = this.askedGeneration !== undefined;
+      this.askedGeneration = undefined;
+      if (asked && !this.sessionChangedSinceStartup && authService.isAuthenticated() && authService.isNumberConfirmed()) {
+        // The person said yes: the start goes on with the same account.
+        this.updateState({ authStatus: 'online', networkStatus: 'online' });
+        void this.continueOnline().catch(error => debugLogger.warn('AppStartupManager: Going online failed:', error));
+        return;
+      }
       this.pendingSeat = undefined;
       // From now on this panel's sync state belongs to a session that is gone: no recovery path
       // may start sync again before the panel restarts.
@@ -334,12 +434,7 @@ class AppStartupManager {
       void rememberAccount();
       if (!(event as CustomEvent).detail?.isAuthenticated && this.state.authStatus === 'online') {
         this.updateState({ authStatus: 'offline' });
-        setNetworkStatus(false);
-        setSyncEnabled(false);
-        this.stopPublicConfigSync();
-        chatListSyncManager.stopInterval();
-        callLogSyncManager.setDeviceLogFetcher(null);
-        callLogSyncManager.stopInterval();
+        this.stopSync();
       }
     };
     this.addStartupWindowListener('auth:session-changed', onSessionChanged);
@@ -365,12 +460,7 @@ class AppStartupManager {
     debugLogger.log('AppStartupManager: Starting offline initialization...');
 
     // 禁用远程同步
-    setNetworkStatus(false);
-    setSyncEnabled(false);
-    this.stopPublicConfigSync();
-    chatListSyncManager.stopInterval();
-    callLogSyncManager.setDeviceLogFetcher(null);
-    callLogSyncManager.stopInterval();
+    this.stopSync();
 
     // 启动网络恢复检测
     this.startNetworkRecoveryMonitoring();
@@ -411,6 +501,9 @@ class AppStartupManager {
   private cleanupStartupListeners(): void {
     this.startupGeneration++;
     this.pendingSeat = undefined;
+    this.askedGeneration = undefined;
+    this.monitoring = false;
+    clearTimeout(this.connecting);
     while (this.startupCleanupTasks.length > 0) {
       const cleanup = this.startupCleanupTasks.pop();
       cleanup?.();
@@ -431,7 +524,7 @@ class AppStartupManager {
   }
 
   private async readPublicConfig(force: boolean): Promise<boolean> {
-    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
+    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online' || !authService.isNumberConfirmed()) {
       return false;
     }
 
@@ -446,7 +539,8 @@ class AppStartupManager {
       return false;
     }
 
-    const isCurrent = watchAccount();
+    const sameAccount = watchAccount();
+    const isCurrent = () => sameAccount() && authService.isNumberConfirmed();
     const storageKey = this.getPublicConfigStorageKey();
     const notify = (changed: boolean) => window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT, { detail: { changed } }));
     try {
@@ -975,8 +1069,9 @@ class AppStartupManager {
         debugLogger.log('AppStartupManager: Network recovered, checking auth status');
 
         // 网络恢复时，如果之前是离线状态，尝试重新认证
-        // (not after a sign-in/out in this panel: sync starts again only after a restart)
-        if (this.state.authStatus === 'offline' && !this.sessionChangedSinceStartup) {
+        // (not after a sign-in/out in this panel: sync starts again only after a restart;
+        // nor while the person is asked: the answer decides)
+        if (this.state.authStatus === 'offline' && !this.sessionChangedSinceStartup && !this.isWaitingForSeat()) {
           this.handleNetworkRecovery();
         }
       };
@@ -997,7 +1092,7 @@ class AppStartupManager {
     let running = false;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const current = () => !stopped && !this.sessionChangedSinceStartup && this.state.authStatus === 'offline';
+    const current = () => !stopped && !this.sessionChangedSinceStartup && !this.isWaitingForSeat() && this.state.authStatus === 'offline';
     const needsRetry = () => current() && (this.pendingSeat !== undefined || this.state.networkStatus === 'offline');
 
     const recover = async () => {
@@ -1021,11 +1116,7 @@ class AppStartupManager {
           stopped = true;
         }
         if (stopped || this.sessionChangedSinceStartup || this.state.authStatus !== 'online') return;
-        const generation = authService.getSessionGeneration();
-        await this.rebuildSyncQueue();
-        if (!stopped && !this.sessionChangedSinceStartup && this.isCurrentSession(generation)) {
-          await this.handleOnlineInitialization();
-        }
+        await this.continueOnline(() => stopped);
       } catch (error) {
         debugLogger.warn('AppStartupManager: Network recovery initialization failed:', error);
       } finally {

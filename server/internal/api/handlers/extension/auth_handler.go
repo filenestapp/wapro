@@ -193,7 +193,18 @@ func (h *AuthHandler) BindWhatsApp(c *gin.Context) {
 
 	res, err := h.auth.BindAuthenticatedWhatsAppAccount(c.Request.Context(), user, req)
 	if err != nil {
+		var question *services.SeatConfirmationError
 		switch {
+		case errors.As(err, &question):
+			body := gin.H{
+				"code":      "SEAT_CONFIRMATION_REQUIRED",
+				"seatsUsed": question.SeatsUsed,
+				"message":   "This WhatsApp number is new in your workspace and will use one more seat. Please confirm to continue.",
+			}
+			if question.SeatLimit != nil {
+				body["seatLimit"] = *question.SeatLimit
+			}
+			c.JSON(http.StatusConflict, body)
 		case errors.Is(err, services.ErrInvalidToken):
 			response.UnauthorizedError(c, "Invalid token")
 		case errors.Is(err, services.ErrSeatLimitReached):

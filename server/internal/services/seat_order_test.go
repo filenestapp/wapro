@@ -100,6 +100,8 @@ func TestBindNumbersOfAWorkspace(t *testing.T) {
 		{"new member, number of another seat", "joined", taken, ErrWhatsAppMismatch, 4},
 		{"new member, number of an inactive seat", "joined", disabled, ErrSeatDisabled, 0},
 		{"owner, number of an extra seat", "bound owner", taken, nil, 4},
+		{"owner, another number", "bound owner", free, nil, 7},
+		{"owner, first number", "owner", free, nil, 1},
 		{"owner, own number", "bound owner", ownerNumber, nil, 1},
 		{"owner, number of an inactive seat", "owner", disabled, ErrSeatDisabled, 0},
 		{"owner, number of a member", "bound owner", ownNumber, ErrWhatsAppMismatch, 2},
@@ -117,7 +119,7 @@ func TestBindNumbersOfAWorkspace(t *testing.T) {
 			}
 			auth, _, repo := seatFixture(t, 10, all...)
 			who := map[string]*models.User{"bound owner": owner, "owner": owner, "member": member, "joined": joined, "extra": extra}[tc.who]
-			_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, who, BindWhatsAppRequest{ExternalID: tc.number})
+			_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, who, BindWhatsAppRequest{ExternalID: tc.number, ConfirmNewSeat: true})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -130,6 +132,65 @@ func TestBindNumbersOfAWorkspace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBindAsksBeforeAFurtherSeat(t *testing.T) {
+	ctx := context.Background()
+	const ownNumber, extraNumber, disabled, free = "6580000001@c.us", "6580000002@c.us", "6580000003@c.us", "6580000004@c.us"
+	for _, tc := range []struct {
+		name   string
+		who    int // index of the signed-in user
+		number string
+		limit  int
+		want   error // nil when the answer is not the question
+		asked  bool
+	}{
+		{"owner, further number", 0, free, 3, nil, true},
+		{"extra seat, further number", 1, free, 3, nil, true},
+		{"owner, further number, no free seat", 0, free, 2, ErrSeatLimitReached, false},
+		{"owner, own number", 0, ownNumber, 3, nil, false},
+		{"owner, number of an extra seat", 0, extraNumber, 3, nil, false},
+		{"owner, number of an inactive seat", 0, disabled, 3, ErrSeatDisabled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			all := []*models.User{seatUser(1, ownNumber, "owner", "o@example.test", "active"),
+				seatUser(2, extraNumber, "user", "", "active"), seatUser(3, disabled, "user", "", "inactive")}
+			auth, _, repo := seatFixture(t, tc.limit, all...)
+			_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, all[tc.who], BindWhatsAppRequest{ExternalID: tc.number, DisplayName: "Changed"})
+			var question *SeatConfirmationError
+			if errors.As(err, &question) != tc.asked || (!tc.asked && !errors.Is(err, tc.want)) {
+				t.Fatalf("got %v", err)
+			}
+			if tc.asked && (question.SeatsUsed != 2 || question.SeatLimit == nil || *question.SeatLimit != 3) {
+				t.Fatalf("got %+v", question)
+			}
+			if len(repo.users) != len(all) {
+				t.Fatal("a seat was added without a confirmation")
+			}
+			if tc.asked && all[tc.who].DisplayName == "Changed" {
+				t.Fatal("the question changed the profile")
+			}
+		})
+	}
+
+	t.Run("member, second number", func(t *testing.T) {
+		member := seatUser(2, extraNumber, "user", "m@example.test", "active")
+		auth, _, _ := seatFixture(t, 3, seatUser(1, ownNumber, "owner", "o@example.test", "active"), member)
+		if _, err := auth.BindAuthenticatedWhatsAppAccount(ctx, member, BindWhatsAppRequest{ExternalID: free}); !errors.Is(err, ErrWhatsAppMismatch) {
+			t.Fatalf("a member was asked about a seat: %v", err)
+		}
+	})
+
+	t.Run("plan cannot be read", func(t *testing.T) {
+		owner := seatUser(1, ownNumber, "owner", "o@example.test", "active")
+		auth, _, _ := seatFixture(t, 3, owner)
+		auth.SetBillingService(failingSnapshotBilling{})
+		_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: free})
+		var question *SeatConfirmationError
+		if !errors.As(err, &question) || question.SeatLimit != nil || question.SeatsUsed != 1 {
+			t.Fatalf("got %+v, %v", question, err)
+		}
+	})
 }
 
 func holderID(u *models.User) uint {

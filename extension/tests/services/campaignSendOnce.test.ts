@@ -4,7 +4,7 @@ import { useCsvOperations } from '../../src/pages/BulkMessage/hooks/useCsvOperat
 import { apiClient } from '../../src/services/apiClient'
 import { authService } from '../../src/services/authService'
 import { cacheSubscriptionSnapshot } from '../../src/services/billingService'
-import { captureBulkSession } from '../../src/services/bulkDispatchSession'
+import { captureBulkSession, isDispatching } from '../../src/services/bulkDispatchSession'
 import { CampaignRun, isBeingSent, pauseInterrupted, RunEnded } from '../../src/services/campaignRun'
 import { latestPausedCampaign } from '../../src/services/deletedCampaign'
 import ScheduledCampaignManager from '../../src/services/scheduledCampaignManager'
@@ -68,6 +68,16 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 afterAll(() => closeAllDatabases())
 
 describe('a campaign', () => {
+  // The first test, because later ones leave runs behind that never end.
+  it('counts as being sent until it ends', async () => {
+    const during: boolean[] = []
+    answer = async () => { during.push(isDispatching()); return ok }
+    await plan()
+    await (await sender()).process()
+    expect(during).toEqual([true, true, true])
+    expect(isDispatching()).toBe(false)
+  })
+
   it('does not send a message again that WhatsApp did not answer', async () => {
     await plan()
     answer = id => id === contacts[1] ? timeout() : Promise.resolve(ok)
@@ -219,15 +229,20 @@ describe('a campaign', () => {
     expect(await statuses()).toEqual(['success', 'pending', 'pending'])
   })
 
-  it('that is scheduled waits for the connection', async () => {
-    await plan({ status: 'scheduled', scheduledAt: new Date(Date.now() - 1000) })
-    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  it.each([
+    ['the connection', () => vi.spyOn(navigator, 'onLine', 'get')],
+    ['the answer', () => vi.spyOn(authService, 'isWaitingForNumber')],
+  ])('that is scheduled waits for %s, and is sent once afterwards', async (missing, watch) => {
+    await plan({ status: 'scheduled', scheduledAt: new Date(Date.now() - 1000), contactIds: contacts.slice(0, 1), contactResults: [] })
+    const watched = watch().mockReturnValue(missing === 'the answer')
     await new ScheduledCampaignManager().checkScheduledCampaigns()
     expect((await read()).status).toBe('scheduled')
-    online.mockReturnValue(true)
-    vi.spyOn(CampaignRun.prototype, 'claim').mockResolvedValue(null)
+    expect(sent).toEqual([])
+    watched.mockReturnValue(missing !== 'the answer')
     await new ScheduledCampaignManager().checkScheduledCampaigns()
-    expect(CampaignRun.prototype.claim).toHaveBeenCalledOnce()
+    await new ScheduledCampaignManager().checkScheduledCampaigns()
+    await vi.waitFor(async () => expect((await read()).status).toBe('completed'))
+    expect(sent).toEqual(contacts.slice(0, 1))
   })
 
   it('that is scheduled is not sent if it is cancelled right before it is claimed', async () => {

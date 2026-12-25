@@ -443,7 +443,7 @@ class SyncQueueManager {
     await this.load();
     do {
       this.askedAgain = null;
-      if (this.queue.length === 0 || !(await isCloudSyncTurnedOn())) return;
+      if (this.queue.length === 0 || !(await isCloudSyncTurnedOn()) || !authService.isNumberConfirmed()) return;
       debugLogger.log(`Processing sync queue with ${this.queue.length} items`);
       await this.sendItems(onlyDue);
       onlyDue = this.askedAgain === 'due';
@@ -453,10 +453,12 @@ class SyncQueueManager {
 
   private async sendItems(onlyDue: boolean): Promise<void> {
     const waiting: QueueItem[] = [];
+    // The account or its connection to the number can change while the queue is sent. That is no failed try.
+    const maySend = (item: QueueItem) => mayBeSentNow(item) && authService.isNumberConfirmed();
     // Another window can have made it one.
     const isNoContactEdit = (item: QueueItem) => ({ payload }: Saved) => !isContactEdit({ ...item, payload });
     for (const item of [...this.queue]) {
-      if (item.refused || !this.queue.includes(item) || !mayBeSentNow(item)) continue;
+      if (item.refused || !this.queue.includes(item) || !maySend(item)) continue;
       // A change of many records that keeps failing must not hold up all others.
       const holdUpLater = () => { if (!(isWide(item) && item.retryCount >= TELL_AFTER)) waiting.push(item); };
       if (waiting.some(older => mustKeepOrder(older, item)) || (onlyDue && (item.nextTry ?? 0) > Date.now())) {
@@ -475,14 +477,13 @@ class SyncQueueManager {
       const deletionEnds = item.operationType === 'delete' && item.entityId ? deletionStarts(item.account, item.entityType, item.entityId) : undefined;
       try {
         // Another tab can have sent it, joined a change, or got a refusal.
-        if (await this.edit(item, () => undefined) === 'gone' || item.refused || !mayBeSentNow(item)) continue;
+        if (await this.edit(item, () => undefined) === 'gone' || item.refused || !maySend(item)) continue;
         sent = item.revision;
         await item.operation();
         if (!(await this.remove(item, isSent))) this.askedAgain ??= 'due';
         debugLogger.log(`Successfully synced ${item.operationType} ${item.entityType}`);
       } catch (error) {
-        // The account changed during the request.
-        if (!mayBeSentNow(item)) continue;
+        if (!maySend(item)) continue;
         if (await isCloudSyncRefusal(error)) {
           if (!(await this.remove(item, isNoContactEdit(item)))) {
             item.nextTry = Date.now() + MAX_RETRY_MS;

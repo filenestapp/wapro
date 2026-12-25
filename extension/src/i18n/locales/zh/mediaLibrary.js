@@ -102,6 +102,7 @@ export default {
   // Errors
   fileTooLarge: '文件过大（最大 {maxSize}）',
   uploadNeedsCloudSync: '请先开启云端同步，再添加文件',
+  numberNotConnected: '这个 WhatsApp 号码还没有连接到你的账号。请先完成登录，或重新加载 WhatsApp 后再试。',
   invalidFileType: '无效的文件类型',
   failedToLoadMedia: '加载媒体文件失败',
   failedToDeleteMedia: '删除媒体文件失败',

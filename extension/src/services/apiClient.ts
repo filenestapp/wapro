@@ -44,6 +44,11 @@ export function isAiPath(path: string): boolean {
   return sanitizeApiPath(path).split('?')[0].includes('/user/ai/');
 }
 
+/** Requests that send or change the content of the account. AI requests only read what they get. */
+function isDataPath(path: string): boolean {
+  return !isAiPath(path) && /^\/(user|sync|events|upload|integrations)(\/|$)/.test(sanitizeApiPath(path));
+}
+
 export function isPublicAuthPath(path: string): boolean {
   const clean = sanitizeApiPath(path).split('?')[0].replace(/\/+$/, '');
   return PUBLIC_AUTH_PATHS.some((suffix) => clean.endsWith(suffix));
@@ -182,6 +187,7 @@ export class APIError extends Error {
 const CODE_STATUS: Record<string, number> = {
   UPGRADE_REQUIRED: 402,
   SEAT_LIMIT_REACHED: 402,
+  SEAT_CONFIRMATION_REQUIRED: 409,
   [EMAIL_VERIFICATION_REQUIRED]: 403,
   AI_QUOTA_EXCEEDED: 429,
   STORAGE_LIMIT_REACHED: 402,
@@ -193,7 +199,7 @@ function errorFromAnswer(answer: Partial<ServerErrorResponse>, httpStatus?: numb
   const { code, message, data } = answer;
   const isStatus = typeof code === 'number' && code >= 100 && code < 600;
   const status = httpStatus ?? (isStatus ? code : CODE_STATUS[String(code)] ?? 500);
-  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds'] as const)
+  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds', 'seatsUsed', 'seatLimit'] as const)
     .filter(key => answer[key] !== undefined).map(key => [key, answer[key]]));
   return new APIError(message || 'Request failed', status, code || status,
     { ...(typeof data === 'object' && data !== null ? data : { rawData: data }), ...extra }, false);
@@ -249,8 +255,12 @@ class APIClient {
 
   // Set by authService: whether a user is signed in (a token alone may be a guest's).
   private signedInCheck: () => boolean = () => Boolean(this.getAuthToken());
+  private numberConfirmedCheck: () => boolean = () => true;
   setSignedInCheck(check: () => boolean): void {
     this.signedInCheck = check;
+  }
+  setNumberConfirmedCheck(check: () => boolean): void {
+    this.numberConfirmedCheck = check;
   }
   private isSignedIn(): boolean {
     return this.signedInCheck();
@@ -400,6 +410,7 @@ class APIClient {
     this.requireAccountForAi(path);
     // The page scripts pass on the method as they got it.
     if (options.method) options = { ...options, method: options.method.toUpperCase() as HttpMethod };
+    this.requireConfirmedNumber(path, options.method);
 
     let errorToThrow: unknown;
 
@@ -499,6 +510,13 @@ class APIClient {
     }
     // Fallback to HTTP request
     return this._requestViaHTTP<TResponse, TBody>(path, options);
+  }
+
+  /** The callers wait as well. This holds back what does not ask first. */
+  private requireConfirmedNumber(path: string, method: string = 'GET'): void {
+    if (method !== 'GET' && isDataPath(path) && !this.numberConfirmedCheck()) {
+      throw new APIError('The WhatsApp number is not connected yet', 0, 'NUMBER_NOT_CONFIRMED', null, false);
+    }
   }
 
   // Option A: AI features are metered per account. Without one, ask the user to sign in instead
@@ -610,6 +628,7 @@ class APIClient {
     options: RequestOptions<TBody>
   ): Promise<ApiResponse<TResponse>> {
     const method = options.method ?? 'GET';
+    this.requireConfirmedNumber(path, method);
     const trace = this.startTrace(method, path, 'websocket');
 
     // Convert HTTP request to WebSocket action format
@@ -675,6 +694,7 @@ class APIClient {
    * Make request via HTTP (original implementation)
    */
   private async _requestViaHTTP<TResponse, TBody>(path: string, options: RequestOptions<TBody>): Promise<ApiResponse<TResponse>> {
+    this.requireConfirmedNumber(path, options.method);
     let url = '';
     if (path.startsWith('http')) {
       url = path;

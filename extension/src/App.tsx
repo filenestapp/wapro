@@ -14,7 +14,7 @@ import { timeBasedReplyService } from './services/timeBasedReplyService';
 import whatsappService from './services/whatsapp';
 import { authService } from './services/authService';
 import { apiClient } from './services/apiClient';
-import { seatRefusalKey } from './services/auth/seatRefusal';
+import { seatQuestion, seatRefusalKey } from './services/auth/seatRefusal';
 import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvider';
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
@@ -238,12 +238,16 @@ function AppContent(): JSX.Element {
         if (!latestUser) {
           return false;
         }
+        // The answer of the person decides, not another try.
+        if (appStartupManager.isWaitingForSeat()) return false;
         if (authService.isAuthenticated()) {
           const generation = authService.getSessionGeneration();
           try {
             const boundResult = await authService.bindWhatsApp(latestUser, currentLanguage);
             return Boolean(boundResult?.token);
           } catch (error) {
+            const question = seatQuestion(error, latestUser);
+            if (question && generation === authService.getSessionGeneration()) appStartupManager.waitForSeat(question);
             const noticeKey = seatRefusalKey(error);
             if (noticeKey && generation === authService.getSessionGeneration()) {
               // As at the start: this account cannot be used with the open number.

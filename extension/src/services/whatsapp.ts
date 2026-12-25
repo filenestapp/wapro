@@ -18,7 +18,7 @@ import { todoService } from './todoService';
 import { contactService } from './contactService';
 import { apiClient, APIError } from './apiClient';
 import { websocketService } from './websocketService';
-import { MediaFile, mayUploadFiles, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
+import { MediaFile, assertMayUpload, mediaService, mediaSession, storeMediaInLibrary } from './mediaService';
 import { DefaultCustomData, GetTodoBadgeCount } from '../utils/functions';
 import knowledgeTranslationService from './knowledgeTranslationService';
 import { hybridDataProvider } from './dataProvider';
@@ -1715,7 +1715,7 @@ class WhatsAppService {
           const known = await mediaService.findByChecksum(checksum);
           assertUploadable(file.size, Boolean(known));
         }
-        if (!(await mayUploadFiles())) throw new APIError('Cloud Sync is turned off', 403, 'CLOUD_SYNC_OFF', undefined, false);
+        await assertMayUpload();
         assertSession();
       }
 

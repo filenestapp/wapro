@@ -17,6 +17,7 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
+import { isTemporaryBindFailure } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
 
 const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
@@ -127,6 +128,8 @@ interface BindWhatsAppPayload {
   phone?: string;
   locale?: string;
   profileImage?: string;
+  // The person agreed that a further number uses one more seat (contract §4.1 item 4).
+  confirmNewSeat?: true;
 }
 
 const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => ({
@@ -233,6 +236,10 @@ export const authService = {
   // under an older value must not install its answer.
   _sessionGeneration: 0,
   _permissionRequest: 0,
+  // Whether the server has connected this session to the open WhatsApp number.
+  _numberConfirmed: true,
+  // Whether that is still open: from the sign-in or the start until the server has answered with yes or no.
+  _waitingForNumber: false,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -259,7 +266,17 @@ export const authService = {
     }
   },
 
-  _applyAuthenticatedSession(data: IdentifyUserResponse, startupManaged = false): IdentifyUserResponse {
+  /** Local changes go to the cloud only when the account is connected to the open number. */
+  isNumberConfirmed(): boolean {
+    return this._numberConfirmed;
+  },
+
+  /** What runs by schedule waits so long. After a final no, such as a full workspace, it runs on this device as before. */
+  isWaitingForNumber(): boolean {
+    return this._waitingForNumber;
+  },
+
+  _applyAuthenticatedSession(data: IdentifyUserResponse, startupManaged = false, numberConfirmed = true): IdentifyUserResponse {
     if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
       throw new Error('Unexpected sign-in response');
     }
@@ -267,6 +284,8 @@ export const authService = {
       throw new Error('Workspace mismatch in sign-in response');
     }
     this._sessionGeneration += 1;
+    this._numberConfirmed = numberConfirmed;
+    this._waitingForNumber = !numberConfirmed;
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
     const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
@@ -289,13 +308,15 @@ export const authService = {
         debugLogger.warn('AuthService: Failed to persist auth session:', storageError);
       }
 
-      websocketService.connect(data.token, true)
+      if (numberConfirmed) websocketService.connect(data.token, true)
         .then(() => {
           initializeWebSocketEvents();
         })
         .catch((error) => {
           debugLogger.error('AuthService: Failed to connect WebSocket:', error);
         });
+      // It opens once the number is connected.
+      else websocketService.disconnect();
     }
 
     this._state.lastIdentifyResult = data;
@@ -354,6 +375,8 @@ export const authService = {
     const session = this._state.userAuth;
     if (!session) return;
     this._state.isOnline = false;
+    this._numberConfirmed = false;
+    this._waitingForNumber = true;
     onlineGrants.delete(session);
     this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
@@ -387,6 +410,8 @@ export const authService = {
         this._state.lastIdentifyResult = this._state.userAuth;
         this._state.userId = parsed?.user?.id || 0;
         this._state.isAuthenticated = true;
+        this._numberConfirmed = false;
+        this._waitingForNumber = true;
         this._emitPermissionsUpdated(permissions);
         this._emitSessionChanged();
       }
@@ -523,7 +548,7 @@ export const authService = {
 
   // Applies a sign-in answer only if the form that asked for it still wants it (the user may have
   // closed the dialog or started another sign-in meanwhile).
-  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): IdentifyUserResponse {
+  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions, numberConfirmed = false): IdentifyUserResponse {
     if (options?.isCurrent && !options.isCurrent()) {
       throw new StaleSignInError();
     }
@@ -533,7 +558,7 @@ export const authService = {
         throw new GoogleAccountMismatchError();
       }
     }
-    return this._applyAuthenticatedSession(data as IdentifyUserResponse);
+    return this._applyAuthenticatedSession(data as IdentifyUserResponse, false, numberConfirmed);
   },
 
   // Google sign-in with an ID token (extension, contract §4.1 item 8).
@@ -574,19 +599,28 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean }): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
       timeout: 15_000,
+      // Nobody asked for a try in the background. Only a full workspace opens its dialog.
+      ...(options?.background ? { suppressErrorToast: true, keepPaywallEvent: true } : {}),
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,
         phone: currentUser.phone,
         locale,
         profileImage: currentUser.profilePicThumb,
+        ...(options?.confirmNewSeat ? { confirmNewSeat: true as const } : {}),
       },
+    }).catch((error) => {
+      const comesLater = options?.background && options.isCurrent?.() === false;
+      if (!comesLater && generation === this._sessionGeneration && !isTemporaryBindFailure(error) && error?.code !== 'SEAT_CONFIRMATION_REQUIRED') {
+        this._waitingForNumber = false;
+      }
+      throw error;
     });
     if (!response.data) {
       throw new Error('WhatsApp binding response was empty');
@@ -602,11 +636,13 @@ export const authService = {
       }
       return this._applyAuthenticatedSession(response.data, true);
     }
-    return this._applyIfCurrent(response.data, options);
+    return this._applyIfCurrent(response.data, options, true);
   },
 
   logout(options?: { startupManaged: boolean }): void {
     this._sessionGeneration += 1;
+    this._numberConfirmed = true;
+    this._waitingForNumber = false;
     this.stopPermissionsUpdate();
     apiClient.setAuthToken(null);
     apiClient.setRefreshToken(null);
@@ -898,6 +934,7 @@ export const authService = {
 
 // The AI gate asks whether a user is signed in (a guest may also hold a token).
 apiClient.setSignedInCheck(() => authService.isAuthenticated());
+apiClient.setNumberConfirmedCheck(() => authService.isNumberConfirmed());
 
 export type { IdentifyUserResponse };
 

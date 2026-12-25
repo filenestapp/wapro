@@ -51,6 +51,8 @@ const ApiErrorToast = () => {
         // Explained in the sign-in dialog.
         code === 'SEAT_DISABLED' ||
         code === 'WHATSAPP_MISMATCH' ||
+        code === 'SEAT_CONFIRMATION_REQUIRED' ||
+        code === 'NUMBER_NOT_CONFIRMED' ||
         code === 'UPGRADE_REQUIRED' ||
         code === 'SEAT_LIMIT_REACHED' ||
         code === 'AI_QUOTA_EXCEEDED' ||

@@ -50,6 +50,7 @@ Standard success responses wrap data as:
 | `403` | `OWNER_REQUIRED` | Someone other than the workspace owner opens checkout or the billing portal from a client (§4.2), or changes the account names (§4.1 item 13) | Ask the person to contact the workspace owner or administrator |
 | `403` | `SEAT_DISABLED` | `POST /api/auth/bind-whatsapp` with the number of an inactive seat of the workspace, or `POST /api/auth/login` with the right password of an inactive seat (§4.1 item 3) | Ask the person to contact the workspace administrator |
 | `409` | `WHATSAPP_MISMATCH` | A member binds a second number or the number of another seat, or anyone binds the number of another account that has its own email (§4.1 item 4) | Ask the person to sign in with the account of this number or to open WhatsApp with their own number |
+| `409` | `SEAT_CONFIRMATION_REQUIRED` | `POST /api/auth/bind-whatsapp` without `confirmNewSeat: true`, when the signed-in account (the owner, or a seat without its own email) already has a number, the sent number is new in the workspace and a seat is free (§4.1 item 4) | Ask the person whether this number may use one more seat. If yes, send the same request again with `confirmNewSeat: true`. If no, do not bind |
 | `409` | `SEAT_CHANGE_SCHEDULED` | A change of the subscription already waits for the end of the billing period (§4.2 item 3, §5 item 5) | Say so and offer the Stripe billing portal, where the customer can remove it |
 | `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
 | `402` | `STORAGE_LIMIT_REACHED` | An uploaded file does not fit into the cloud storage of the workspace (§4.5) | Stop uploading files, keep syncing text, tell the user once and offer the upgrade |
@@ -90,6 +91,18 @@ Clients handle `402 SEAT_LIMIT_REACHED` by its status and code. The message iden
 ```
 
 A refused request changes nothing. The administrator of the workspace manages its capacity.
+
+Payload returned on `409 SEAT_CONFIRMATION_REQUIRED`:
+```json
+{
+  "code": "SEAT_CONFIRMATION_REQUIRED",
+  "seatsUsed": 2,
+  "seatLimit": 5,
+  "message": "This WhatsApp number is new in your workspace and will use one more seat. Please confirm to continue."
+}
+```
+
+`seatsUsed` is counted as in `GET /api/billing/subscription`, invitations that have not expired included, and does not count the new seat. `seatLimit` is the effective limit of §4.1 item 10. It is omitted only when the plan cannot be read and email verification is not enforced. While verification is enforced, a plan that cannot be read answers `402 SEAT_LIMIT_REACHED`. The request changes nothing, and no seat is reserved.
 
 Payload returned on `402 STORAGE_LIMIT_REACHED`:
 ```json
@@ -165,9 +178,10 @@ Payload returned on `429 AI_QUOTA_EXCEEDED`:
    - Response `data`: Same shape as `/api/auth/register` (`adminToken` omitted).
    - An inactive seat answers `403 SEAT_DISABLED` when the password is right. A wrong password answers `401`.
 4. **`POST /api/auth/bind-whatsapp`** (Bearer JWT required)
-   - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "..." }`
+   - Request: `{ "externalId": "6580001111@c.us", "displayName": "...", "phone": "6580001111", "locale": "en", "profileImage": "...", "confirmNewSeat": false }`
    - Response `data`: Same shape as `/api/auth/login` with seat-scoped `token` & updated `subscription.seatsUsed`; returns `402 SEAT_LIMIT_REACHED` if the effective limit in item 10 would be exceeded. A new seat gets the default WhatsApp role of the workspace. The owner's own account has no role.
    - The owner can bind more than one number. A member, an account with its own email that is not the owner, has one number: another number, or the number of another seat, answers `409 WHATSAPP_MISMATCH`. The number of an account with its own email, the owner's included, answers the same to every other account of the workspace: its user signs in with that email. The number of an inactive seat answers `403 SEAT_DISABLED`.
+   - A binding that would add a seat for a further number needs `"confirmNewSeat": true`. Without it, the answer is `409 SEAT_CONFIRMATION_REQUIRED` and nothing is written. A missing field means `false`. No confirmation is needed for a number of an active seat that this account may use, or for the first number of an account. A member already has a seat. The first number of the owner's own account takes a free seat without a question, or answers `402` when none is free. After the checks of the token and the workspace, the checks run in this order: `409 WHATSAPP_MISMATCH`, `403 SEAT_DISABLED`, `402 SEAT_LIMIT_REACHED`, `409 SEAT_CONFIRMATION_REQUIRED`. So a person is never asked to confirm a seat that is not free. The server does not remember a confirmation. A client may repeat a confirmed request with the field when no answer arrived; the same number never takes a second seat. If the last free seat is taken in between, the confirmed request answers `402`. `confirmNewSeat` has no effect when no confirmation is needed.
 5. **`GET /api/auth/permissions`** (Bearer JWT required)
    - Response `data`: `{ "pages": Record<string, boolean>, "operations": Record<string, boolean> }` (role permissions intersected with plan entitlements).
    - If an assigned role cannot be read or either stored permission map is malformed, this response and sign-in, identification and binding permissions include `"roleUnavailable": true` and explicitly deny all role-controlled pages and operations. Retain sign-in, retry and sign-out. Do not lift the restriction from a plan, cached lease or failed retry. A successful fresh permissions read restores only the role and plan intersection. The field is omitted otherwise. Guests, unassigned users, a confirmed absent permission row and valid legacy roles retain their existing behavior. The admin role permissions editor receives HTTP 503 on an unreadable permission row and must retry before editing.

@@ -3,7 +3,7 @@ import { getCurrentDatabase } from '../utils/database';
 import { convertArrayToMapFormat, convertContactIdToKey } from '../utils/common';
 import { debugLogger } from '../utils/debug';
 import { parseContent } from '../utils/functions';
-import type { DispatchSession } from './bulkDispatchSession';
+import { beginDispatch, type DispatchSession } from './bulkDispatchSession';
 import { countResults, csvRowsOf, DEVICE_OFFLINE, isUnconfirmed, resultAt, SEND_UNCONFIRMED, UNANSWERED_LIMIT, WHATSAPP_NOT_ANSWERING, type ResultMap, type ResultSlot } from './campaignResults';
 import { authService } from './authService';
 import { campaignService } from './campaignService';
@@ -54,6 +54,7 @@ const messageOf = (error: unknown) => (error instanceof Error && error.message) 
 async function announceSending(id: string): Promise<() => void> {
   const name = lockName(id);
   sending.set(name, (sending.get(name) ?? 0) + 1);
+  const endDispatch = beginDispatch();
   let release: () => void = () => {};
   if (typeof navigator !== 'undefined' && navigator.locks) {
     await new Promise<void>(held => {
@@ -64,6 +65,7 @@ async function announceSending(id: string): Promise<() => void> {
   return () => {
     const left = (sending.get(name) ?? 1) - 1;
     if (left > 0) sending.set(name, left); else sending.delete(name);
+    endDispatch();
     release();
   };
 }

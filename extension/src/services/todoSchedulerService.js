@@ -1,6 +1,7 @@
 import { debugLogger } from '../utils/debug';
 import { runsHere } from './todoDevice';
 import { todoService } from './todoService';
+import { authService } from './authService';
 import { messageService } from './messageService';
 import { workflowService } from './workflowService';
 import whatsappService from './whatsapp';
@@ -8,7 +9,7 @@ import { todoSyncManager } from './sync/todoSyncManager';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { parseContent, parseRelativeTime } from '../utils/functions';
 import { t } from '../utils/translation';
-import { captureWorkflowSession } from './bulkDispatchSession';
+import { beginDispatch, captureWorkflowSession } from './bulkDispatchSession';
 import { isOffline } from './campaignResults';
 import {
   captureOriginalDatabase,
@@ -456,6 +457,7 @@ class TodoSchedulerService {
       return true;
     }
     inFlightTodoKeys.add(inFlightKey);
+    const endDispatch = beginDispatch();
 
     try {
       let current;
@@ -493,6 +495,11 @@ class TodoSchedulerService {
           }
           refusedError = planCheck.refusedError;
         }
+      }
+
+      // It waits for the answer, and is still due then.
+      if (authService.isWaitingForNumber()) {
+        return true;
       }
 
       // It waits for the connection, or it would count as executed without having sent anything.
@@ -558,6 +565,7 @@ class TodoSchedulerService {
 
       return await this.finalizeTodoRun(originalDb, todo.id, claim.executedAt, executionSuccess, errorMessage, session);
     } finally {
+      endDispatch();
       inFlightTodoKeys.delete(inFlightKey);
     }
   }

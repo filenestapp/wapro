@@ -342,9 +342,10 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 
 	// Bind seat #2 (empty Email)
 	res2, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
-		ExternalID:  "6586424504@c.us",
-		DisplayName: "Seat Two",
-		Phone:       "6586424504",
+		ExternalID:     "6586424504@c.us",
+		DisplayName:    "Seat Two",
+		ConfirmNewSeat: true,
+		Phone:          "6586424504",
 	})
 	if err != nil {
 		t.Fatalf("expected seat #2 bind to succeed, got %v", err)
@@ -370,9 +371,10 @@ func TestBindWhatsAppAccountMultiSeatAndIdempotentRebind(t *testing.T) {
 
 	// Bind seat #3 (second empty-email seat in the same tenant)
 	res3, err := auth.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{
-		ExternalID:  "6599990003@c.us",
-		DisplayName: "Seat Three",
-		Phone:       "6599990003",
+		ExternalID:     "6599990003@c.us",
+		DisplayName:    "Seat Three",
+		ConfirmNewSeat: true,
+		Phone:          "6599990003",
 	})
 	if err != nil {
 		t.Fatalf("expected seat #3 with empty email to succeed without collision, got %v", err)

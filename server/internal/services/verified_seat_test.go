@@ -38,7 +38,7 @@ func TestVerifiedSeatAllowance(t *testing.T) {
 			if err != nil || snapshot.SeatLimit != 3 || snapshot.SeatsUsed != 1 || snapshot.EmailVerificationRequired != tc.blocked {
 				t.Fatalf("incorrect informational snapshot: %+v, %v", snapshot, err)
 			}
-			_, err = f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: "2000@c.us"})
+			_, err = f.svc.BindAuthenticatedWhatsAppAccount(ctx, owner, BindWhatsAppRequest{ExternalID: "2000@c.us", ConfirmNewSeat: true})
 			if tc.blocked {
 				if !errors.Is(err, ErrSeatLimitReached) {
 					t.Fatalf("second seat must be refused, got %v", err)

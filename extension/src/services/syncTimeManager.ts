@@ -1,3 +1,4 @@
+import { authService } from './authService';
 import { db } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { dbUtils } from '../utils/database';
@@ -222,10 +223,10 @@ export async function isCloudSyncTurnedOn(): Promise<boolean> {
 }
 
 /**
- * Whether cloud sync runs: turned on by the user and included in the plan.
+ * Whether cloud sync runs: turned on by the user, included in the plan, and the account is connected to the open number.
  */
 export async function isCloudSyncEnabled(): Promise<boolean> {
-  return (await isCloudSyncTurnedOn()) && planAllowsCloudSync();
+  return (await isCloudSyncTurnedOn()) && planAllowsCloudSync() && authService.isNumberConfirmed();
 }
 
 /**
