@@ -6,7 +6,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
 import { usePrompt } from '../../hooks/usePrompt';
 import { campaignService } from '../../services/campaignService';
-import { countUnconfirmed, DEVICE_OFFLINE, isOffline, WHATSAPP_NOT_ANSWERING } from '../../services/campaignResults';
+import { countUnconfirmed, DEVICE_OFFLINE, isOffline, SCHEDULE_MISSED, WHATSAPP_NOT_ANSWERING } from '../../services/campaignResults';
 import { CampaignRun, notSent, pauseInterrupted } from '../../services/campaignRun';
 import { latestPausedCampaign } from '../../services/deletedCampaign';
 import whatsappService from '../../services/whatsapp';
@@ -144,7 +144,9 @@ import {
 // };
 
 /** What the user has to know about a pause that nobody asked for. */
-const PAUSE_TEXTS = { [WHATSAPP_NOT_ANSWERING]: 'campaignNoAnswer', [DEVICE_OFFLINE]: 'campaignOffline' };
+const PAUSE_TEXTS = {
+  [WHATSAPP_NOT_ANSWERING]: 'campaignNoAnswer', [DEVICE_OFFLINE]: 'campaignOffline', [SCHEDULE_MISSED]: 'campaignScheduleMissed',
+};
 
 /** Why a paused campaign does not go on here any more. */
 const ENDED_ELSEWHERE = { running: 'campaignSentElsewhere', cancelled: 'campaignCancelledElsewhere' };

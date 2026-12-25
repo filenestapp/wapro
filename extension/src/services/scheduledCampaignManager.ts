@@ -1,3 +1,5 @@
+import { startTimer } from './access';
+import { pauseMissedCampaigns } from './missedCampaigns';
 import { isOffline } from './campaignResults';
 import { DbCampaign } from "../types/whatsapp";
 import { debugLogger } from '../utils/debug';
@@ -61,7 +63,7 @@ class ScheduledCampaignManager {
 
     public async start() {
         if (this.intervalId) return;
-        this.intervalId = setInterval(() => this.checkScheduledCampaigns(), this.frequency);
+        this.intervalId = startTimer('local', () => this.checkScheduledCampaigns(), this.frequency);
     }
     public stop() {
         if (this.intervalId) {
@@ -72,7 +74,10 @@ class ScheduledCampaignManager {
 
     public async checkScheduledCampaigns() {
         debugLogger.log('check scheduled campaign');
+        // While it is open whether the account is connected to the number, nobody knows what may be sent.
+        if (authService.isWaitingForNumber()) return;
         try {
+            await pauseMissedCampaigns();
             const campaigns = await campaignService.getCampaigns();
             const dueCampaigns = campaigns.filter(c =>
                 c.status === 'scheduled' &&

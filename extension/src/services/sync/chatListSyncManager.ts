@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { ChatMessage, DbContact } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { db, dbUtils, getCurrentDatabase } from '../../utils/database';
@@ -124,7 +125,7 @@ const untilAborted = async (promise: Promise<unknown>, signal?: AbortSignal): Pr
 
 class ChatListSyncManager {
   private syncing = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
   private uploads = new Map<string, { result: Promise<UploadResult>; newOnly: boolean; sameAccount: () => boolean }>();
   private runningUploads = 0;
   private waitingUploads: Array<() => void> = [];
@@ -163,7 +164,7 @@ class ChatListSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(() => void this.syncAll(), this.syncInterval);
+    this.intervalId = startTimer('cloud', () => void this.syncAll(), this.syncInterval);
     debugLogger.log(`ChatListSyncManager: started interval sync every ${this.syncInterval}ms`);
   }
 

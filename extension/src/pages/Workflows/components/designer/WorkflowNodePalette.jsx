@@ -31,7 +31,7 @@ const paletteItems = [
 ];
 
 const WorkflowNodePalette = ({ t, collapsed = false, onToggle, nodeTypes = null }) => (
-  <aside className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-sm transition-all ${collapsed ? 'p-2' : 'p-4'}`}>
+  <div className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-sm transition-all ${collapsed ? 'p-2' : 'p-4'}`}>
     <div className={`flex items-center ${collapsed ? 'flex-col gap-2' : 'gap-2'} mb-4`}>
       {!collapsed && (
         <div className="w-9 h-9 rounded-xl bg-wa-green/10 text-wa-green flex items-center justify-center">
@@ -93,7 +93,7 @@ const WorkflowNodePalette = ({ t, collapsed = false, onToggle, nodeTypes = null 
         );
       })}
     </div>
-  </aside>
+  </div>
 );
 
 export default WorkflowNodePalette;

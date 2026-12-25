@@ -471,7 +471,7 @@ describe('Flows page boundary', () => {
   it('Pro: the flow chart offers no integration step and locks saved charts that have one', async () => {
     renderFlows(PRO, [graphMessageThenIntegration, messageFlow]);
     fireEvent.click(await screen.findByRole('radio', { name: 'Flow chart' }));
-    const palette = (await screen.findByText('Node Library')).closest('aside');
+    const palette = (await screen.findByText('Node Library')).closest('.rounded-2xl');
     expect(within(palette).getByText('Send Message')).toBeInTheDocument();
     expect(within(palette).queryByText('Integration action')).toBeNull();
     expect(screen.getByRole('note')).toHaveTextContent('needs WAPro Business');
@@ -505,7 +505,7 @@ describe('Flows page boundary', () => {
   it('Business: the flow chart offers the integration step', async () => {
     renderFlows(BUSINESS_NO_KEYS, [graphMessageThenIntegration]);
     fireEvent.click(await screen.findByRole('radio', { name: 'Flow chart' }));
-    const palette = (await screen.findByText('Node Library')).closest('aside');
+    const palette = (await screen.findByText('Node Library')).closest('.rounded-2xl');
     expect(within(palette).getByText('Integration action')).toBeInTheDocument();
   });
 

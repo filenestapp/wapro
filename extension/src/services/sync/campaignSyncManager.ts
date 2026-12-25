@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { withoutLocalFiles } from '../campaignMedia';
 import type { DbCampaign } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
@@ -557,7 +558,7 @@ class CampaignSyncManager {
       return;
     }
     // 5分钟间隔
-    this.intervalId = setInterval(() => {
+    this.intervalId = startTimer('cloud', () => {
       if (!this.issyncing) {
         this.performSync().catch(error => {
           debugLogger.error('Scheduled campaign sync failed:', error);

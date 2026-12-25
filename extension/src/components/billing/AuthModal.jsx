@@ -26,7 +26,7 @@ import {
 import SignUpPlan from './SignUpPlan';
 import { NUMBER_KNOWN_EVENT, getOpenNumber } from '../../services/auth/sessionStore';
 import { appStartupManager } from '../../services/appStartupManager';
-import { isRefusalKey, seatQuestion, seatRefusalKey } from '../../services/auth/seatRefusal';
+import { bindResult, seatQuestion } from '../../services/auth/seatRefusal';
 
 const CODE_PATTERN = /^\d{6}$/;
 
@@ -93,8 +93,6 @@ const AuthModal = () => {
   const seatAskedRef = useRef(null);
   seatAskedRef.current = seatAsked;
   const seatQuestionRef = useRef(null);
-  // The question that was answered with yes. A repeated request does not ask again.
-  const seatConfirmedRef = useRef(null);
   // Signed in, but the chosen payment page is not needed: { key, params } tells why.
   const [noPayment, setNoPayment] = useState(null);
   const errorFocusRef = useRef(null);
@@ -149,7 +147,6 @@ const AuthModal = () => {
     setFieldError(null);
     setBindingRetry(null);
     setSeatAsked(null);
-    seatConfirmedRef.current = null;
     setNoPayment(null);
     setFinishStep(null);
     errorFocusRef.current = null;
@@ -165,7 +162,7 @@ const AuthModal = () => {
     setCodeError('');
   };
 
-  const dropRefusalNotice = () => setNotice((previous) => (isRefusalKey(previous?.key) ? null : previous));
+  const dropRefusalNotice = () => setNotice((previous) => (previous?.key === 'authSignInAgain' ? null : previous));
 
   const switchMode = (next) => {
     attemptRef.current += 1;
@@ -180,7 +177,7 @@ const AuthModal = () => {
       const detail = event?.detail || {};
       const asked = seatAskedRef.current;
       // The question stays until it is answered, unless it is asked again or its session is gone.
-      if (asked && !detail.seatQuestion && !isRefusalKey(detail.noticeKey) && authService.getSessionGeneration() === asked.generation) return;
+      if (asked && !detail.seatQuestion && detail.noticeKey !== 'authSignInAgain' && authService.getSessionGeneration() === asked.generation) return;
       // Opening again replaces any sign-in still waiting for the browser.
       if (googleBusyRef.current) cancelGoogleCredentialRequest();
       attemptRef.current += 1;
@@ -216,11 +213,8 @@ const AuthModal = () => {
 
   const close = () => {
     attemptRef.current += 1;
-    // Without a yes the account is not used with this number.
-    const asked = seatAskedRef.current;
-    if (asked && authService.getSessionGeneration() === asked.generation) void appStartupManager.giveUpSignIn({ id: asked.externalId }, currentLanguage);
-    // Without the dialog nobody would try again.
-    else appStartupManager.keepConnecting();
+    // Without the dialog nobody would try again. The question can be opened again in the panel.
+    appStartupManager.keepConnecting();
     if (googleBusyRef.current) cancelGoogleCredentialRequest();
     setSubmitting(false);
     googleBusyRef.current = false;
@@ -229,6 +223,12 @@ const AuthModal = () => {
     setIsOpen(false);
     const signedIn = noPayment && authService.isAuthenticated();
     window.dispatchEvent(new Event(signedIn ? 'auth:dialog-signed-in' : 'auth:dialog-dismissed'));
+  };
+
+  // The person said no: the account is not used with this number.
+  const refuseSeat = () => {
+    if (authService.getSessionGeneration() === seatAsked.generation) void appStartupManager.giveUpSignIn({ id: seatAsked.externalId }, currentLanguage);
+    close();
   };
 
   // The question and the retry belong to one sign-in. They end with it, also when another tab ended it.
@@ -341,7 +341,7 @@ const AuthModal = () => {
   };
 
   // After any sign-in: bind the open WhatsApp account, refresh the plan, continue to checkout.
-  const completeSignIn = async (isCurrent) => {
+  const completeSignIn = async (isCurrent, confirmNewSeat = false) => {
     if (!isCurrent()) return;
     // The credentials are installed. Keep this attempt current until seat binding settles.
     bindingRef.current = true;
@@ -354,11 +354,10 @@ const AuthModal = () => {
       if (!sessionCurrent(installedGeneration)) return;
       // The name and the picture may come later. The number is enough to connect the account.
       const activeWaUser = found?.id === openNumber ? found : { id: openNumber };
-      const confirmed = seatConfirmedRef.current;
       try {
         await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', {
           isCurrent: () => sessionCurrent(installedGeneration),
-          confirmNewSeat: confirmed?.generation === installedGeneration,
+          confirmNewSeat,
         });
       } catch (bindErr) {
         if (!sessionCurrent(installedGeneration)) {
@@ -366,31 +365,31 @@ const AuthModal = () => {
           if (isCurrent()) close();
           return;
         }
-        const question = seatQuestion(bindErr, activeWaUser);
-        if (question) {
+        const result = bindResult(bindErr);
+        if (result === 'asked') {
+          const question = seatQuestion(bindErr, activeWaUser);
           resetCredentials();
           setSeatAsked({ ...question, generation: installedGeneration });
-        } else if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
-          seatAskedRef.current = null;
-          close();
+          appStartupManager.waitForSeat(question, true);
         } else if (bindErr instanceof StaleSignInError) {
           // As above, before the browser has told this tab.
-          seatAskedRef.current = null;
           void appStartupManager.giveUpSignIn(activeWaUser, currentLanguage);
           close();
-        } else if (seatRefusalKey(bindErr) || bindErr?.status === 401) {
-          // As at the next start: this account cannot be used with the open number, or its sign-in is over.
-          const message = t(seatRefusalKey(bindErr) || 'authSignInAgain', { account: authService.getAccountName() });
+        } else if (result === 'ended') {
+          const message = t('authSignInAgain', { account: authService.getAccountName() });
           // Not awaited: if the former account cannot be connected either, its notice comes later.
           void appStartupManager.giveUpSignIn(activeWaUser, currentLanguage);
           setMode('login');
           resetFields();
           setNotice(null);
           setErrorMsg(message);
-        } else {
+        } else if (result === 'temporary') {
           setSeatAsked(null);
           setBindingRetry(installedGeneration);
           resetCredentials();
+        } else {
+          // The panel says why, with everything that can be done about it.
+          close();
         }
         return;
       }
@@ -483,8 +482,7 @@ const AuthModal = () => {
       close();
       return;
     }
-    seatConfirmedRef.current = seatAsked;
-    await completeSignIn(beginAttempt()).catch((error) => showError(error, 'login'));
+    await completeSignIn(beginAttempt(), true).catch((error) => showError(error, 'login'));
   };
 
   const beginAttempt = () => {
@@ -809,7 +807,7 @@ const AuthModal = () => {
               <p className="text-xs text-gray-500 dark:text-gray-400">{t('authSeatCancelHint')}</p>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={close} className="btn-secondary">{t('cancel')}</button>
+              <button type="button" onClick={refuseSeat} className="btn-secondary">{t('cancel')}</button>
               <button type="button" onClick={useSeat} className="btn-primary">{t('authSeatUse')}</button>
             </div>
           </div>

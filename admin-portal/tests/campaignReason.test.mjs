@@ -8,6 +8,7 @@ test('the reasons that the extension stores have a text', () => {
   assert.deepEqual(campaignReason('GUEST_BULK_LIMIT'), { id: 'campaigns.reason.guestLimit' });
   assert.deepEqual(campaignReason('WHATSAPP_NOT_ANSWERING'), { id: 'campaigns.reason.noAnswer' });
   assert.deepEqual(campaignReason('DEVICE_OFFLINE'), { id: 'campaigns.reason.offline' });
+  assert.deepEqual(campaignReason('SCHEDULE_MISSED'), { id: 'campaigns.reason.scheduleMissed' });
   assert.deepEqual(campaignReason('CSV_RECOVERY_BLOCKED'), { id: 'campaigns.reason.csv' });
   for (const reason of ['toString', 'Failed to fetch', '']) assert.equal(campaignReason(reason), null, reason);
 });

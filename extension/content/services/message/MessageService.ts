@@ -5,6 +5,7 @@ import { findConversationComposeInput } from '../ui/translateButtonPlacement';
 import { MainUI } from "../ui/MainUI";
 import { AutoReplyService } from "../AutoReplyService";
 import { ApiProxyService } from "../ApiProxyService";
+import { watchPanel } from '../panelCover';
 import { TranslateService } from "../TranslateService";
 import { WAProService } from "../WAProService";
 import { SmartReplyButtonsUI } from "../ui/SmartReplyButtonsUI";
@@ -100,6 +101,8 @@ export class MessageService extends Singleton<MessageService> {
   }
 
   public async handleNewMessage(message: PostMessage): Promise<void> {
+    const stopped = watchPanel();
+    if (stopped()) return;
     try {
       debugLogger.log('[handleNewMessage] Processing NEW_MESSAGE_EVENT', message);
 
@@ -113,6 +116,7 @@ export class MessageService extends Singleton<MessageService> {
       if (!mayUpload && newMessage.isMedia) newMessage.body = newMessage.caption || '';
       const incomingMessage = await this.parseMessage(newMessage, true, mayUpload);
 
+      if (stopped()) return;
       this.mainUI.sendToIframe(message);
 
       if (blocked) {
@@ -224,7 +228,7 @@ export class MessageService extends Singleton<MessageService> {
 
       debugLogger.log('[handleNewMessage] Auto reply decision:', replyDecision);
 
-      if (replyDecision.shouldUseAIAssistant) {
+      if (replyDecision.shouldUseAIAssistant && !stopped()) {
         debugLogger.log('[handleNewMessage] Processing auto reply with AI Assistant conversation');
         const shouldAnimateAutoReplyToggle = autoReplyEnabled;
         if (shouldAnimateAutoReplyToggle) {
@@ -312,6 +316,7 @@ export class MessageService extends Singleton<MessageService> {
       options.onDraftFailure?.(reason);
       return null;
     };
+    const stopped = watchPanel();
     const wa = this.WAPro;
     const editor = findConversationComposeInput();
     if (!wa || !editor) return fail('aiDraftNotApplied');
@@ -321,7 +326,7 @@ export class MessageService extends Singleton<MessageService> {
     if (!text.trim()) return fail('aiDraftNoReply');
     if (this.pendingDrafts.has(chatId)) return fail('aiDraftBusy');
     this.pendingDrafts.add(chatId);
-    const current = () => this.WAPro === wa && options.isDraftCurrent?.() !== false &&
+    const current = () => !stopped() && this.WAPro === wa && options.isDraftCurrent?.() !== false &&
       SmartReplyButtonsUI.getInstance().isCurrentChat(chatId) && editor === findConversationComposeInput();
     const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
     try {
@@ -397,6 +402,7 @@ export class MessageService extends Singleton<MessageService> {
     if (options.mode === 'draft') {
       return this.draftReply(incomingMessage, messageBody, chatId, options);
     }
+    const stopped = watchPanel();
     const contextCount = options.contextCount ?? 10;
     const contextMessageId = options.contextMessageId || incomingMessage.id;
     const useAnimation = options.useAnimation !== false;
@@ -446,7 +452,7 @@ export class MessageService extends Singleton<MessageService> {
 
         // Check if request was cancelled
         const abortSignal = useVisualFeedback ? smartReplyUI.getAIAssistantAbortSignal() : undefined;
-        if (abortSignal?.aborted) {
+        if (abortSignal?.aborted || stopped()) {
           debugLogger.log('[AI Assistant] Request was cancelled by user');
           break;
         }
@@ -472,7 +478,7 @@ export class MessageService extends Singleton<MessageService> {
 
         // Check if request was cancelled during processing
         const currentAbortSignal = useVisualFeedback ? smartReplyUI.getAIAssistantAbortSignal() : undefined;
-        if (currentAbortSignal?.aborted) {
+        if (currentAbortSignal?.aborted || stopped()) {
           debugLogger.log('[AI Assistant] Request was cancelled during processing');
           break;
         }
@@ -768,6 +774,7 @@ export class MessageService extends Singleton<MessageService> {
    * When a call ends (state=13), check if it was missed or rejected, then process with AI Assistant
    */
   public async handleCallStateChange(message: PostMessage): Promise<void> {
+    const stopped = watchPanel();
     try {
       const { id, stats } = message.payload;
 
@@ -830,6 +837,7 @@ export class MessageService extends Singleton<MessageService> {
           contactId: chatId,
         }
       });
+      if (stopped()) return;
       const callAutoReplyConfig = resolveCallAutoReplyConfig({
         callOutcome: callInfo.callOutcome,
         settings: AutoReplyService.getInstance().getCallAutoReplySettings(),

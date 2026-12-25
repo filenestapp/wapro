@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { db, dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbAIPrompt } from '../../types/whatsapp';
@@ -41,7 +42,7 @@ interface SyncPushResponse {
 
 class AIPromptSyncManager {
   private syncing = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
 
   private get module(): SyncModule {
     return getModuleByKey('aiPrompts') || {
@@ -61,7 +62,7 @@ class AIPromptSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(() => void this.syncAll(), this.syncInterval);
+    this.intervalId = startTimer('cloud', () => void this.syncAll(), this.syncInterval);
   }
 
   stopInterval() {

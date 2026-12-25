@@ -1,3 +1,4 @@
+import { isPanelCovered } from '../panelCover';
 import { PostMessage } from "../../../src/types/whatsapp";
 import { debugLogger } from '../../utils/debug';
 import { Singleton } from "../../utils/Singleton";
@@ -157,6 +158,8 @@ export class MainUI extends Singleton<MainUI> {
     }
 
     public async saveAutoReplyState(enabled: boolean, sendToIframe: boolean = true): Promise<void> {
+        // The panel would not save it.
+        if (isPanelCovered()) return;
         try {
             this.autoReplyEnabled = enabled;
             // Send message to iframe to sync the setting

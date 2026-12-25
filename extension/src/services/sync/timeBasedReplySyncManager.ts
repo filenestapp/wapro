@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import type { DbTimeBasedReply } from '../../types/whatsapp';
 import type { RemoteTimeBasedReply } from '../dataProviders/types';
 import { debugLogger } from '../../utils/debug';
@@ -441,7 +442,7 @@ class TimeBasedReplySyncManager {
       return;
     }
     // 5分钟间隔
-    this.intervalId = setInterval(() => {
+    this.intervalId = startTimer('cloud', () => {
       if (!this.issyncing) {
         this.performSync().catch(error => {
           debugLogger.error('Scheduled time-based reply sync failed:', error);

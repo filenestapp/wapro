@@ -1,3 +1,4 @@
+import { startTimer } from './access';
 import { debugLogger } from '../utils/debug';
 import { runsHere } from './todoDevice';
 import { todoService } from './todoService';
@@ -70,7 +71,7 @@ class TodoSchedulerService {
       debugLogger.warn('[TodoScheduler] Failed to preload cache:', error);
     });
 
-    this.intervalId = setInterval(() => {
+    this.intervalId = startTimer('local', () => {
       this.checkAndExecuteTodos();
     }, this.checkInterval);
 

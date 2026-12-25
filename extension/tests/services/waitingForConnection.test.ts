@@ -209,12 +209,13 @@ describe('while the account is not connected to the number', () => {
     }
   });
 
-  it('still reads, uses AI and manages the account', async () => {
+  it('only manages the account: it neither reads nor uses AI', async () => {
     await signIn();
-    await apiClient.request('/user/storage');
-    await apiClient.request('/user/ai/translator', { method: 'POST', body: {} });
+    sent.length = 0;
+    await expect(apiClient.request('/user/storage')).rejects.toMatchObject({ code: 'NUMBER_NOT_CONFIRMED' });
+    await expect(apiClient.request('/user/ai/translator', { method: 'POST', body: {} })).rejects.toMatchObject({ code: 'NUMBER_NOT_CONFIRMED' });
     await apiClient.request('/billing/portal-session', { method: 'POST', body: {} });
-    expect(sent.map((request) => request.split('/').at(-1))).toEqual(['translator', 'portal-session']);
+    expect(sent.map((request) => request.split('/').at(-1))).toEqual(['portal-session']);
   });
 
   it('opens no live connection yet', async () => {

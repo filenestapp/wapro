@@ -11,6 +11,7 @@ import ApiErrorToast from '../../src/components/ui/ApiErrorToast';
 import AuthModal from '../../src/components/billing/AuthModal';
 import { ThemeProvider } from '../../src/hooks/useTheme';
 import Layout from '../../src/components/Layout';
+import WorkflowNodePalette from '../../src/pages/Workflows/components/designer/WorkflowNodePalette';
 import { authService } from '../../src/services/authService';
 import { apiClient } from '../../src/services/apiClient';
 import { billingService } from '../../src/services/billingService';
@@ -262,7 +263,8 @@ describe('desktop CDP polish fixes', () => {
       fireEvent.keyDown(document.activeElement, { key: 'Escape' });
       expect(onClose).not.toHaveBeenCalled();
     }
-    rerender(panel(<div />));
+    // The list of steps in the Flow designer is no open editor.
+    rerender(panel(<WorkflowNodePalette t={(key) => key} />));
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

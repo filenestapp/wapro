@@ -328,9 +328,8 @@ describe('AuthModal email code, reset and Google', () => {
   });
 
   it.each([
-    [403, 'SEAT_DISABLED', /has been deactivated/],
-    [409, 'WHATSAPP_MISMATCH', /cannot be used with this WhatsApp number/],
-  ])('signs out and explains a number that the account cannot use (%s %s)', async (status, code, text) => {
+    [402, 'SEAT_LIMIT_REACHED'], [403, 'SEAT_DISABLED'], [403, 403], [409, 'WHATSAPP_MISMATCH'],
+  ])('closes for a number that the account cannot use, which the panel explains (%s %s)', async (status, code) => {
     vi.spyOn(authService, 'login').mockResolvedValue({});
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '1@c.us' });
     vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('private diagnostic', status, code, null, false));
@@ -342,12 +341,8 @@ describe('AuthModal email code, reset and Google', () => {
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
-    expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(logout).toHaveBeenCalledOnce();
-    expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry WhatsApp connection' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Password')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' })).toBeEnabled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(logout).not.toHaveBeenCalled();
     window.removeEventListener('auth:dialog-signed-in', signedIn);
     expect(signedIn).not.toHaveBeenCalled();
   });
@@ -391,23 +386,26 @@ describe('AuthModal email code, reset and Google', () => {
       expect(logout).not.toHaveBeenCalled();
     });
 
-    it.each(['Cancel', 'Close', 'Escape'])('is not bound after %s, which signs out', async (way) => {
+    it.each(['Cancel', 'Close', 'Escape'])('is not bound after %s, and only Cancel is an answer', async (way) => {
+      const wait = vi.spyOn(appStartupManager, 'waitForSeat').mockImplementation(() => {});
       bind.mockRejectedValueOnce(asks());
       await signIn();
+      expect(wait).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ externalId: '6580001111@c.us', seatsUsed: 2 }), true);
       if (way === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
       else press(way);
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(bind).toHaveBeenCalledOnce();
-      expect(logout).toHaveBeenCalledOnce();
+      expect(logout).toHaveBeenCalledTimes(way === 'Cancel' ? 1 : 0);
     });
 
-    it('is not asked about again when the answer to the yes is missing', async () => {
+    it('can be tried again when the answer to the yes is missing', async () => {
       bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({});
       await signIn();
       press('Use a seat');
       fireEvent.click(await screen.findByRole('button', { name: 'Retry WhatsApp connection' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(confirmations()).toEqual([false, true, true]);
+      // The yes belongs to the sign-in, see authService.
+      expect(confirmations()).toEqual([false, true, false]);
     });
 
     it('has the focus and names the dialog, so that Enter presses nothing', async () => {
@@ -430,7 +428,7 @@ describe('AuthModal email code, reset and Google', () => {
       await waitFor(() => expect(confirmations()).toEqual([false, true, false]));
     });
 
-    it('gives way to a newer question, a refusal and another sign-in', async () => {
+    it('gives way to a newer question, an ended sign-in and another one', async () => {
       const seatQuestion = { externalId: '6580001111@c.us', phone: '6580001111', seatsUsed: 2, seatLimit: 5 };
       open({ mode: 'login', seatQuestion });
       expect(await screen.findByText(question)).toBeInTheDocument();
@@ -438,8 +436,8 @@ describe('AuthModal email code, reset and Google', () => {
       expect(screen.getByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
       open({ mode: 'login', noticeKey: 'authRequiredAi' });
       expect(screen.getByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
-      open({ mode: 'login', noticeKey: 'authSeatDisabled' });
-      expect(screen.getByText(/seat of this WhatsApp number has been deactivated/)).toBeInTheDocument();
+      open({ mode: 'login', noticeKey: 'authSignInAgain', noticeParams: { account: 'ana@example.com' } });
+      expect(screen.getByText(/sign-in of ana@example.com is over/)).toBeInTheDocument();
       expect(screen.queryByText(/is new in your workspace/)).not.toBeInTheDocument();
       open({ mode: 'login', seatQuestion });
       generation += 1;
@@ -529,7 +527,6 @@ describe('AuthModal email code, reset and Google', () => {
     });
 
     it.each([
-      ['a refusal', () => new APIError('no', 403, 'SEAT_DISABLED', null, false), /has been deactivated/],
       ['an ended sign-in', () => new APIError('no', 401, 401, null, false), 'The sign-in of ana@example.com is over. Please sign in again.'],
       ['the end in another tab', () => new StaleSignInError(), null],
     ])('goes back to the former account after %s', async (_, error, message) => {
@@ -584,21 +581,21 @@ describe('AuthModal email code, reset and Google', () => {
     });
   });
 
-  it('drops the notice of a refused number at the next attempt and on the other tab', async () => {
+  it('drops the notice of an ended sign-in at the next attempt and on the other tab', async () => {
     vi.spyOn(authService, 'login').mockRejectedValue(new APIError('no', 401, 401, null, false));
     renderModal();
-    const refused = { mode: 'login', noticeKey: 'authWhatsAppMismatch' };
+    const refused = { mode: 'login', noticeKey: 'authSignInAgain' };
     open(refused);
-    expect(await screen.findByText(/cannot be used with this WhatsApp number/)).toBeInTheDocument();
+    expect(await screen.findByText(/is over\. Please sign in again/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrongpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.queryByText(/cannot be used with this WhatsApp number/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is over\. Please sign in again/)).not.toBeInTheDocument();
     open(refused);
-    expect(screen.getByText(/cannot be used with this WhatsApp number/)).toBeInTheDocument();
+    expect(screen.getByText(/is over\. Please sign in again/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'Sign up' }));
-    expect(screen.queryByText(/cannot be used with this WhatsApp number/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is over\. Please sign in again/)).not.toBeInTheDocument();
     // Any other notice still says why to sign in.
     open({ mode: 'login', noticeKey: 'authRequiredAi' });
     fireEvent.click(screen.getByRole('radio', { name: 'Sign up' }));
@@ -627,7 +624,7 @@ describe('AuthModal email code, reset and Google', () => {
     const bind = vi.spyOn(authService, 'bindWhatsApp').mockImplementationOnce(
       (_user, _locale, options) => new Promise((resolve, reject) => {
         finish = () => {
-          if (outcome === 'seat refusal') reject({ code: 'SEAT_LIMIT_REACHED' });
+          if (outcome === 'seat refusal') reject({ status: 402, code: 'SEAT_LIMIT_REACHED' });
           else if (outcome === 'retry') reject(new Error('Binding unavailable'));
           else if (options.isCurrent()) resolve({});
           else reject(new Error('Binding was superseded'));

@@ -5,6 +5,7 @@ export default {
     sendUnconfirmed: 'Delivery could not be confirmed. Check the chat before sending this message again.',
     campaignNoAnswer: 'WhatsApp did not answer several messages in a row, so sending was paused. These people may have received the message, and it is not sent to them again when you continue. Check their chats and that WhatsApp works, then continue.',
     campaignOffline: 'There is no internet connection, so sending was paused. Continue when you are connected again.',
+    campaignScheduleMissed: 'The planned time passed while sending was not possible. Check the campaign and continue it if you still want to send it.',
     campaignUnconfirmed: 'WhatsApp did not answer for {count} messages. They may have arrived. Check the chats before you send them again.',
     campaignFinishedElsewhere: 'This campaign was finished in another window or on another device.',
     campaignCancelledElsewhere: 'This campaign was cancelled in another window or on another device.',

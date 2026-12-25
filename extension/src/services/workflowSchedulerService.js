@@ -1,3 +1,4 @@
+import { startTimer } from './access';
 import { debugLogger } from '../utils/debug';
 import { t } from '../utils/translation';
 import { authService } from './authService';
@@ -71,7 +72,7 @@ class WorkflowSchedulerService {
     // Stopped meanwhile, and perhaps started again.
     if (!this.isRunning || start !== this.startCount) return;
 
-    this.intervalId = setInterval(() => {
+    this.intervalId = startTimer('local', () => {
       this.checkAndExecuteWorkflows();
     }, this.checkInterval);
 

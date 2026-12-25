@@ -1,26 +1,29 @@
-const NOTICE_KEYS: Record<string, string> = {
-  SEAT_DISABLED: 'authSeatDisabled',
-  WHATSAPP_MISMATCH: 'authWhatsAppMismatch',
+import type { CoverReason } from '../access';
+
+const REFUSALS: Record<string, { status: number; reason: CoverReason }> = {
+  SEAT_LIMIT_REACHED: { status: 402, reason: 'SEAT_LIMIT_REACHED' },
+  SEAT_DISABLED: { status: 403, reason: 'SEAT_DISABLED' },
+  WHATSAPP_MISMATCH: { status: 409, reason: 'WHATSAPP_MISMATCH' },
+  // An inactive workspace has no name of its own.
+  403: { status: 403, reason: 'WORKSPACE_INACTIVE' },
 };
 
-/** Whether a text tells why the former sign-in ended. It is over once the person tries again. */
-export const isRefusalKey = (key?: string): boolean => [...Object.values(NOTICE_KEYS), 'authSignInAgain', 'authNoFreeSeat', 'authSeatsFull'].includes(key ?? '');
-
-/** The text for a bind that was refused because this account cannot use the open WhatsApp number (contract §4.1 item 4). */
-export const seatRefusalKey = (error: unknown): string | undefined =>
-  NOTICE_KEYS[String((error as { code?: unknown } | null)?.code)];
-
-// A missing response (including a browser abort) is not a credential rejection.
-export function isTemporaryBindFailure(error: unknown): boolean {
-  const failure = error as { status?: number; code?: string | number } | null;
-  if (failure?.code === 'SEAT_LIMIT_REACHED' || failure?.code === 'EMAIL_VERIFICATION_REQUIRED') return false;
-  const status = failure?.status ?? Number(failure?.code);
-  // Only a definitive client rejection should enter the existing denial path.
-  return !(status >= 400 && status < 500) || status === 408 || status === 429;
+/**
+ * What a failed bind means (contract §4.1 item 4). `ended`: the sign-in is over. `asked`: the person has to answer
+ * first. A reason: this account cannot be used with the number now. Everything else may be an error of the server or of
+ * the network, so it is `temporary` and tried again. Only the HTTP status counts, not a number in the body.
+ */
+export function bindResult(error: unknown): 'ended' | 'asked' | 'temporary' | CoverReason {
+  const { status, code, withoutCode } = (error ?? {}) as { status?: number; code?: string | number; withoutCode?: boolean };
+  if (status === 401) return 'ended';
+  if (code === 'SEAT_CONFIRMATION_REQUIRED') return 'asked';
+  // Not every 403 comes from the server itself.
+  const refusal = withoutCode ? undefined : REFUSALS[String(code)];
+  return refusal && refusal.status === status ? refusal.reason : 'temporary';
 }
 
-/** Opens the sign-in form with the reason why it is needed. */
-export const openSignIn = (noticeKey: string, noticeParams?: Record<string, string>): void => {
+/** Opens the sign-in form, with the reason if it is needed. */
+export const openSignIn = (noticeKey?: string, noticeParams?: Record<string, string>): void => {
   window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey, ...(noticeParams && { noticeParams }) } }));
 };
 

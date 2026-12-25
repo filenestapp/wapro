@@ -864,6 +864,7 @@
   "campaigns.reason.guestLimit": "未登录时的群发数量已达上限。",
   "campaigns.reason.noAnswer": "已自动暂停：WhatsApp 连续几条消息没有回应。",
   "campaigns.reason.offline": "已自动暂停：设备没有网络连接。",
+  "campaigns.reason.scheduleMissed": "已自动暂停：计划时间已过，当时无法发送。请检查后再决定是否继续。",
   "campaigns.reason.csv": "从文件导入的收件人不在这台设备上，无法继续发送。",
   "campaigns.reason.failureRate": "已自动暂停：前 {count} 条消息中有 {percent}% 发送失败。",
   "billing.error.changeScheduled": "已有一项套餐改动等本期结束后生效。请先在“付款方式与发票”里取消它。",

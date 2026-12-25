@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { DbMedia, DbSyncQueue } from '../../types/whatsapp';
 import { debugLogger } from '../../utils/debug';
 import { getCurrentDatabase } from '../../utils/database';
@@ -594,7 +595,7 @@ class SyncQueueManager {
       clearInterval(this.intervalId);
     }
 
-    this.intervalId = setInterval(() => {
+    this.intervalId = startTimer('cloud', () => {
       void this.saveUnsaved();
       this.processQueue(true).catch(error => {
         debugLogger.error('Error during periodic queue processing:', error);

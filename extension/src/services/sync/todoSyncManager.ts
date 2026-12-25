@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbTodo } from '../../types/whatsapp';
@@ -99,7 +100,7 @@ class TodoSyncManager {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryDelay = RETRY_MS;
   private cancelledRetries = 0;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
   /** To-dos that the server cannot store, in the form that was sent. They are not sent again until they change or the panel starts again. */
   private readonly skipped = new Map<string, string>();
 
@@ -121,7 +122,7 @@ class TodoSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(() => void this.syncAll(), this.syncInterval);
+    this.intervalId = startTimer('cloud', () => void this.syncAll(), this.syncInterval);
   }
 
   stopInterval() {

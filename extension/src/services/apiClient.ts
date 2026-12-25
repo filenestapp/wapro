@@ -3,6 +3,7 @@ import { debugLogger } from '../utils/debug';
 import { API_BASE_URL } from '../config/apiConfig';
 import { websocketService } from './websocketService';
 import { openSignInPrompt } from './auth/signInPrompt';
+import { mayUseCloud } from './access';
 
 type RefreshOutcome = 'complete' | 'rejected' | 'unavailable';
 
@@ -44,10 +45,31 @@ export function isAiPath(path: string): boolean {
   return sanitizeApiPath(path).split('?')[0].includes('/user/ai/');
 }
 
-/** Requests that send or change the content of the account. AI requests only read what they get. */
-function isDataPath(path: string): boolean {
-  return !isAiPath(path) && /^\/(user|sync|events|upload|integrations)(\/|$)/.test(sanitizeApiPath(path));
-}
+/**
+ * What a signed-in person can use before the account is connected to the WhatsApp number: the sign-in itself, the
+ * account and the payment. Every other request waits for the connection.
+ */
+export const PATHS_WITHOUT_NUMBER: readonly string[] = [
+  ...PUBLIC_AUTH_PATHS,
+  '/auth/bind-whatsapp',
+  '/auth/identify',
+  '/auth/refresh-token',
+  '/auth/permissions',
+  '/auth/profile',
+  '/auth/email/verification',
+  '/auth/email/verification/send-code',
+  '/auth/email/verification/confirm',
+  '/auth/email/attach/send-code',
+  '/auth/email/attach/confirm',
+  '/billing/plans',
+  '/billing/subscription',
+  '/billing/checkout-session',
+  '/billing/portal-session',
+];
+
+/** The sign-in changed while a request was on its way. Its answer is dropped, and it is not sent again. */
+export const SESSION_CHANGED = 'SESSION_CHANGED';
+const sessionChanged = () => new APIError('The sign-in changed', 0, SESSION_CHANGED, null, false);
 
 export function isPublicAuthPath(path: string): boolean {
   const clean = sanitizeApiPath(path).split('?')[0].replace(/\/+$/, '');
@@ -125,6 +147,8 @@ export class APIError extends Error {
   status: number;
   code: number | string;
   data?: any;
+  /** The answer named no code, such as the one of a proxy. `code` is only its HTTP status. */
+  withoutCode = false;
 
   constructor(message: string, status: number, code: number | string, data?: any, dispatchError = true) {
     super(message);
@@ -176,7 +200,8 @@ export class APIError extends Error {
 
   toApiResponse<T>(): ApiResponse<T> {
     return {
-      code: typeof this.code === 'number' ? this.code : this.status,
+      // 0 would mean that it worked.
+      code: (typeof this.code === 'number' ? this.code : this.status) || -1,
       data: this.data,
       message: this.message,
     };
@@ -201,9 +226,14 @@ function errorFromAnswer(answer: Partial<ServerErrorResponse>, httpStatus?: numb
   const status = httpStatus ?? (isStatus ? code : CODE_STATUS[String(code)] ?? 500);
   const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds', 'seatsUsed', 'seatLimit'] as const)
     .filter(key => answer[key] !== undefined).map(key => [key, answer[key]]));
-  return new APIError(message || 'Request failed', status, code || status,
+  const error = new APIError(message || 'Request failed', status, code || status,
     { ...(typeof data === 'object' && data !== null ? data : { rawData: data }), ...extra }, false);
+  error.withoutCode = !code;
+  return error;
 }
+
+/** The account is not connected to the WhatsApp number, so the request was not sent. */
+export const NUMBER_NOT_CONFIRMED = 'NUMBER_NOT_CONFIRMED';
 
 /** The code of a write that may or may not have reached the server. */
 export const UNKNOWN_OUTCOME = -3;
@@ -255,12 +285,22 @@ class APIClient {
 
   // Set by authService: whether a user is signed in (a token alone may be a guest's).
   private signedInCheck: () => boolean = () => Boolean(this.getAuthToken());
-  private numberConfirmedCheck: () => boolean = () => true;
+  // The workspace and user that is signed in, or '' without one. The same after a renewed token or a repeated bind.
+  private accountCheck: () => string = () => '';
+  private tokenRenewedHandler: (token: string, expiresAt?: number) => void = () => {};
+  // Many pages show the text of an error as it is.
+  private numberText: () => string = () => 'The WhatsApp number is not connected yet';
+  setNumberText(text: () => string): void {
+    this.numberText = text;
+  }
   setSignedInCheck(check: () => boolean): void {
     this.signedInCheck = check;
   }
-  setNumberConfirmedCheck(check: () => boolean): void {
-    this.numberConfirmedCheck = check;
+  setAccountCheck(check: () => string): void {
+    this.accountCheck = check;
+  }
+  setTokenRenewedHandler(handler: (token: string, expiresAt?: number) => void): void {
+    this.tokenRenewedHandler = handler;
   }
   private isSignedIn(): boolean {
     return this.signedInCheck();
@@ -391,12 +431,7 @@ class APIClient {
           this.setTokenExpiresAt(response.data.expiresAt);
         }
 
-        // Dispatch event for listeners
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('api:token-refreshed', {
-            detail: { token: response.data.token, expiresAt: response.data.expiresAt }
-          }));
-        }
+        this.tokenRenewedHandler(response.data.token, response.data.expiresAt);
       }
       return 'complete';
     } catch (error) {
@@ -410,19 +445,23 @@ class APIClient {
     this.requireAccountForAi(path);
     // The page scripts pass on the method as they got it.
     if (options.method) options = { ...options, method: options.method.toUpperCase() as HttpMethod };
-    this.requireConfirmedNumber(path, options.method);
+    this.requireNumber(path);
+    const account = this.accountCheck();
+    // The answers of the sign-in form are checked by the form: they come before there is an account.
+    const sameAccount = () => isPublicAuthPath(path) || this.accountCheck() === account;
+    const ownRequest: RequestOptions<TBody> = { ...options, maySend: () => sameAccount() && options.maySend?.() !== false };
 
     let errorToThrow: unknown;
 
     try {
-      return await this.requestOnce<TResponse, TBody>(path, options);
+      return await this.requestOnce<TResponse, TBody>(path, ownRequest, sameAccount);
     } catch (error) {
       errorToThrow = error;
       // Nothing waits for a cancelled request, so it does not start a sign-in.
       if (!options.signal?.aborted && this.canReauthenticate(path) && this.isUnauthorizedError(error)) {
         if (await this.reauthenticate()) {
           try {
-            return await this.requestOnce<TResponse, TBody>(path, options);
+            return await this.requestOnce<TResponse, TBody>(path, ownRequest, sameAccount);
           } catch (retryError) {
             errorToThrow = retryError;
           }
@@ -432,7 +471,7 @@ class APIClient {
 
     if (errorToThrow instanceof APIError) {
       notifyIfEmailVerificationRequired(errorToThrow.code);
-      if (!isPublicAuthPath(path)) {
+      if (!isPublicAuthPath(path) && errorToThrow.code !== SESSION_CHANGED && errorToThrow.code !== NUMBER_NOT_CONFIRMED) {
         if (options.suppressErrorToast) {
           if (options.keepPaywallEvent) {
             errorToThrow.dispatchErrorEvent({ includeApiError: false });
@@ -445,7 +484,16 @@ class APIClient {
     throw errorToThrow;
   }
 
-  private async requestOnce<TResponse, TBody = unknown>(path: string, options: RequestOptions<TBody>): Promise<ApiResponse<TResponse>> {
+  /** Neither an answer nor an error reaches the caller, the window or a dialog after the account has changed. */
+  private async requestOnce<TResponse, TBody = unknown>(path: string, options: RequestOptions<TBody>, sameAccount: () => boolean): Promise<ApiResponse<TResponse>> {
+    try {
+      return await this.sendOnce<TResponse, TBody>(path, options, sameAccount);
+    } catch (error) {
+      throw sameAccount() ? error : sessionChanged();
+    }
+  }
+
+  private async sendOnce<TResponse, TBody>(path: string, options: RequestOptions<TBody>, sameAccount: () => boolean): Promise<ApiResponse<TResponse>> {
     // Check if token is expired or about to expire before making request
     // Skip refresh if explicitly requested (to prevent infinite loop)
     if (!options.skipTokenRefresh && this.isTokenExpired() && this.refreshToken) {
@@ -466,7 +514,7 @@ class APIClient {
     // Try WebSocket first if connected (unless skipped)
     if (!options.skipWebSocket && '/upload' !== path && websocketService.isConnected()) {
       try {
-        return await this._requestViaWebSocket<TResponse, TBody>(path, options);
+        return await this._requestViaWebSocket<TResponse, TBody>(path, options, sameAccount);
       } catch (wsError) {
         // The server answered.
         if (wsError instanceof APIError) throw wsError;
@@ -498,7 +546,7 @@ class APIClient {
         }
         if (method === 'DELETE' && !(wsError as any).notSent) {
           try {
-            return await this._requestViaHTTP<TResponse, TBody>(path, options);
+            return await this._requestViaHTTP<TResponse, TBody>(path, options, sameAccount);
           } catch (error) {
             // The first request deleted it.
             if (error instanceof APIError && error.status === 404) return { code: 0, data: undefined };
@@ -509,14 +557,21 @@ class APIClient {
       }
     }
     // Fallback to HTTP request
-    return this._requestViaHTTP<TResponse, TBody>(path, options);
+    return this._requestViaHTTP<TResponse, TBody>(path, options, sameAccount);
   }
 
   /** The callers wait as well. This holds back what does not ask first. */
-  private requireConfirmedNumber(path: string, method: string = 'GET'): void {
-    if (method !== 'GET' && isDataPath(path) && !this.numberConfirmedCheck()) {
-      throw new APIError('The WhatsApp number is not connected yet', 0, 'NUMBER_NOT_CONFIRMED', null, false);
+  private requireNumber(path: string): void {
+    const clean = sanitizeApiPath(path).replace(this.baseUrl, '').replace(/\/+$/, '');
+    if (!mayUseCloud() && !PATHS_WITHOUT_NUMBER.includes(clean)) {
+      throw new APIError(this.numberText(), 0, NUMBER_NOT_CONFIRMED, null, false);
     }
+  }
+
+  /** Directly before each send. Renewing the token or a first try may have taken a while. */
+  private requireSendable(path: string, options: RequestOptions<any>): void {
+    if (options.maySend?.() === false) throw sessionChanged();
+    this.requireNumber(path);
   }
 
   // Option A: AI features are metered per account. Without one, ask the user to sign in instead
@@ -625,10 +680,11 @@ class APIClient {
    */
   private async _requestViaWebSocket<TResponse, TBody>(
     path: string,
-    options: RequestOptions<TBody>
+    options: RequestOptions<TBody>,
+    sameAccount: () => boolean
   ): Promise<ApiResponse<TResponse>> {
     const method = options.method ?? 'GET';
-    this.requireConfirmedNumber(path, method);
+    this.requireSendable(path, options);
     const trace = this.startTrace(method, path, 'websocket');
 
     // Convert HTTP request to WebSocket action format
@@ -657,6 +713,7 @@ class APIClient {
     };
     try {
       const response = await websocketService.request<any>(action, params, undefined, timeout, metadata);
+      if (!sameAccount()) throw sessionChanged();
       // An answer without a body, such as 204.
       const responseData: ApiResponse<TResponse> = response.data ?? { code: 0, data: undefined };
       if (responseData.code !== 0) throw errorFromAnswer(responseData);
@@ -693,8 +750,8 @@ class APIClient {
   /**
    * Make request via HTTP (original implementation)
    */
-  private async _requestViaHTTP<TResponse, TBody>(path: string, options: RequestOptions<TBody>): Promise<ApiResponse<TResponse>> {
-    this.requireConfirmedNumber(path, options.method);
+  private async _requestViaHTTP<TResponse, TBody>(path: string, options: RequestOptions<TBody>, sameAccount: () => boolean): Promise<ApiResponse<TResponse>> {
+    this.requireSendable(path, options);
     let url = '';
     if (path.startsWith('http')) {
       url = path;
@@ -753,6 +810,7 @@ class APIClient {
         clearTimeout(timeoutId);
       }
 
+      if (!sameAccount()) throw sessionChanged();
       const remainingHeader = response.headers.get('X-AI-Credits-Remaining');
       const limitHeader = response.headers.get('X-AI-Credits-Limit');
       if (typeof window !== 'undefined' && remainingHeader !== null && limitHeader !== null) {
@@ -772,7 +830,9 @@ class APIClient {
         // Without a readable body, only the status is known.
         const answer: Partial<ServerErrorResponse> | null = isJson ? await response.json().catch(() => null) : null;
         if (answer) throw errorFromAnswer(answer, response.status);
-        throw new APIError(isJson ? 'Request failed' : await response.text(), response.status, response.status, null, false);
+        const error = new APIError(isJson ? 'Request failed' : await response.text(), response.status, response.status, null, false);
+        error.withoutCode = true;
+        throw error;
       }
 
       if (response.status === 204) {
@@ -782,6 +842,7 @@ class APIClient {
 
       if (isJson) {
         const serverResponse: ApiResponse<TResponse> = await response.json();
+        if (!sameAccount()) throw sessionChanged();
         if(serverResponse.code !== 0) {
           throw errorFromAnswer(serverResponse as Partial<ServerErrorResponse>);
         }
@@ -796,6 +857,7 @@ class APIClient {
 
       // For non-JSON responses, wrap in our format
       const textData = await response.text();
+      if (!sameAccount()) throw sessionChanged();
       this.logTraceSuccess(trace, { status: response.status, code: 0 });
       return { code: 0, data: textData as TResponse };
     } catch (error) {
@@ -911,6 +973,9 @@ class APIClient {
     // Resolve URL (string or function) and handle relative/absolute paths
     const path = typeof urlOrFn === 'string' ? urlOrFn : urlOrFn();
     this.requireAccountForAi(path);
+    this.requireNumber(path);
+    const account = this.accountCheck();
+    const maySend = () => this.accountCheck() === account;
     const url = path.startsWith('http') ? path : `${this.baseUrl}${path}`;
 
     const initialToken = this.getAuthToken();
@@ -962,8 +1027,9 @@ class APIClient {
     };
 
     const serializedBody = JSON.stringify(body);
-    const sendFetch = (authToken: string) =>
-      fetch(url, {
+    const sendFetch = async (authToken: string) => {
+      this.requireSendable(path, { maySend });
+      return fetch(url, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${authToken}`,
@@ -975,6 +1041,7 @@ class APIClient {
         body: serializedBody,
         signal: controller.signal,
       });
+    };
 
     const createUnrecoverableAuthError = (recovery?: AuthRecoveryResult): APIError => {
       let dialogOpened = Boolean(recovery?.dialogOpened);
@@ -1044,6 +1111,11 @@ class APIClient {
           }
         }
 
+        if (!maySend()) {
+          response.body?.cancel().catch(() => undefined);
+          throw sessionChanged();
+        }
+
         if (!response.ok) {
           // Keep the gate's structured code (contract §4.1.2) before failing the stream.
           const errBody = await response.json().catch(() => null);
@@ -1077,6 +1149,7 @@ class APIClient {
         try {
           while (true) {
             const { done, value } = await readNext();
+            if (!maySend()) throw sessionChanged();
 
             // A complete answer ends with an "end" event, which returns below.
             if (done) throw streamInterrupted();
@@ -1146,7 +1219,7 @@ class APIClient {
         } catch (error) {
           logFailure(error);
           debugLogger.error('[APIClient] SSE stream interrupted:', getSafeErrorDetails(error));
-          const interrupted = streamInterrupted();
+          const interrupted = !maySend() ? sessionChanged() : error instanceof APIError ? error : streamInterrupted();
           // Reject first: a callback that throws must not leave the caller waiting.
           reject(interrupted);
           controller.abort();
@@ -1161,8 +1234,9 @@ class APIClient {
         }
       };
 
-      run().catch((error: any) => {
-        logFailure(error);
+      run().catch((cause: any) => {
+        const error = maySend() ? cause : sessionChanged();
+        logFailure(cause);
         const errorMessage = error instanceof Error ? error.message : 'Failed to connect to server';
         // Reject first: a callback that throws must not leave the caller waiting.
         const fail = (message: string, reason: unknown) => {

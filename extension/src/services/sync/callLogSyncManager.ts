@@ -1,3 +1,4 @@
+import { startTimer } from '../access';
 import { db, dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import type { DbCallLog, wid } from '../../types/whatsapp';
@@ -38,7 +39,7 @@ interface SyncPushResponse {
 
 class CallLogSyncManager {
   private syncing = false;
-  private intervalId: number | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
   private deviceLogFetcher: ((count: number) => Promise<any[]>) | null = null;
 
   private get module(): SyncModule {
@@ -63,7 +64,7 @@ class CallLogSyncManager {
 
   startInterval() {
     if (this.intervalId !== null) return;
-    this.intervalId = window.setInterval(
+    this.intervalId = startTimer('cloud',
       () => void this.syncRecentFromDevice(RECENT_CALL_LOG_SYNC_COUNT),
       this.syncInterval
     );
