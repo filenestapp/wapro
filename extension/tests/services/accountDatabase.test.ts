@@ -17,6 +17,7 @@ import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY, onAccountRenamed } from '../../src/services/account';
 import { sendReady, watchCover } from '../../src/services/panelReady';
 import { websocketService } from '../../src/services/websocketService';
+import { keepDraft, leaveDraft, readDrafts } from '../../src/services/companionDrafts';
 import { whatsappService } from '../../src/services/whatsapp';
 import { planSettingsSync } from '../../src/services/sync/settingsSyncManager';
 import { db, dbUtils, getCurrentDatabase } from '../../src/utils/database';
@@ -154,6 +155,20 @@ describe('the database of an account', () => {
     expect(await setting(STARTED_EMPTY_KEY)).toBeUndefined();
   });
 
+  it('has only its own unsaved notes of the chat companion', async () => {
+    localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(1)));
+    await start();
+    await keepDraft('c1', 'typed by the first');
+    await leaveDraft('c2', 'left by the first');
+    localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(2)));
+    await start();
+    expect(await readDrafts()).toEqual({ typing: {}, left: {} });
+    await keepDraft('c1', 'typed by the second');
+    localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(1)));
+    await start();
+    expect(await readDrafts()).toEqual({ typing: { c1: 'typed by the first' }, left: { c2: 'left by the first' } });
+  });
+
   it('uploads nothing that was copied, until the person changes it', async () => {
     localStorage.setItem(sessionKey(ONE.id), JSON.stringify(account(1)));
     await start();
@@ -179,6 +194,7 @@ describe('the database of an account', () => {
     await start();
     await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
     await signIn(1);
+    await keepDraft('c1', 'typed before the answer');
     await syncQueue.addToQueue({ id: 'q', operation: vi.fn(), operationType: 'update', entityType: 'contact', entityId: 'c1', timestamp: 1, refused: true }, { payload: { notes: 'x' } });
     await db.syncQueue.add({ ...(await db.syncQueue.toArray())[0], id: 'other', account: '7:3' });
     const { queue } = syncQueue as any;
@@ -203,6 +219,7 @@ describe('the database of an account', () => {
     await during;
     await late('after', 'c3');
     expect(databaseOwner()).toBe('7:9');
+    expect((await readDrafts()).typing).toEqual({ c1: 'typed before the answer' });
     const ids = ['after', 'during', 'q'];
     expect((await db.syncQueue.toArray()).map(row => [row.id, row.account])).toEqual(ids.map(id => [id, '7:9']));
     expect((syncQueue as any).queue.filter((item: any) => ids.includes(item.id) && item.account === '7:9')).toHaveLength(3);

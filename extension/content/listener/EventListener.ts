@@ -6,6 +6,7 @@ import { toast } from '../utils/toastUtils';
 import { MainUI } from '../services/ui/MainUI';
 import { SmartReplyButtonsUI } from '../services/ui/SmartReplyButtonsUI';
 import { ChatStripUI } from '../services/ui/ChatStripUI';
+import { ChatCompanionUI } from '../services/chatCompanion/ChatCompanionUI';
 import { sendMessageByMock } from '../utils/utils';
 import { AutoReplyService } from '../services/AutoReplyService';
 import { MessageService } from '../services/message/MessageService';
@@ -92,6 +93,17 @@ export class EventListener {
         case 'WA_REQUEST':
           this.handleWARequest(message);
           break;
+        case 'ACTIVE_CHAT_CHANGED':
+          this.chatChanged = true;
+          ChatStripUI.getInstance().leave(message.payload.chatId);
+          ChatCompanionUI.getInstance().show(message.payload.chatId, message.payload.name);
+          break;
+        case 'COMPANION_DATA':
+          ChatCompanionUI.getInstance().receive(message);
+          break;
+        case 'COMPANION_SAVED':
+          ChatCompanionUI.getInstance().saved(message);
+          break;
         case 'GET_CONTACT_DATA_REQUEST':
           this.chatChanged = true;
           let timeout = 0;
@@ -108,6 +120,9 @@ export class EventListener {
             this.startupRequest = undefined;
             const activeId = await this.WAPro.getActiveChatId().catch(() => null);
             if (this.chatChanged || activeId !== chatId) break;
+            const companion = ChatCompanionUI.getInstance();
+            companion.show(chatId);
+            void this.WAPro.getOpenChatName(chatId).then(name => companion.setName(chatId, name), () => undefined);
           }
           const activeChatService = ActiveChatService.getInstance();
           activeChatService.setWAPro(this.WAPro, this.currentUser);
@@ -118,7 +133,7 @@ export class EventListener {
           break;
         case 'APP_READY':
           this.mainUI.setAppReady(true);
-          if (typeof message.payload.covered === 'boolean') this.setPanelCovered(message.payload.covered);
+          if (typeof message.payload.covered === 'boolean') this.setPanelCovered(message.payload.covered, message.payload.reason);
           if (message.payload.permissions) {
             await PermissionService.getInstance().save(message.payload.permissions);
             this.mainUI.setPermissions(PermissionService.getInstance().getPermissions());
@@ -128,6 +143,7 @@ export class EventListener {
           }
 
           this.mainUI.updateLanguageUI();
+          ChatCompanionUI.getInstance().onPanelReady();
           if (message.payload.pendingCount !== undefined) {
             this.mainUI.updateTodoBadge(message.payload.pendingCount, message.payload?.overdueCount || 0);
           }
@@ -153,6 +169,7 @@ export class EventListener {
               // Update all UI components with new language
               this.mainUI.updateLanguageUI();
               SmartReplyButtonsUI.getInstance().updateLanguageUI();
+              ChatCompanionUI.getInstance().updateLanguageUI();
               ChatStripUI.getInstance().updateLanguageUI();
               // Note: ChatMessageObserverUI doesn't have persistent UI elements,
               // so it doesn't need language update
@@ -211,6 +228,7 @@ export class EventListener {
         case 'GOTO_EMPTY_CHAT':
           this.chatChanged = true;
           ChatStripUI.getInstance().unmount();
+          ChatCompanionUI.getInstance().hide();
           break;
         case 'FUNCTION_CLICKED':
           this.mainUI.sendToIframe(message);
@@ -283,12 +301,13 @@ export class EventListener {
   }
 
   // Before anything else is awaited: what the page is writing for a person ends here.
-  private setPanelCovered(covered: boolean): void {
+  private setPanelCovered(covered: boolean, reason?: string): void {
     if (covered === isPanelCovered()) return;
     setPanelCovered(covered);
     if (covered) {
       AutoReplyService.getInstance().clearAllContexts();
       ChatStripUI.getInstance().unmount();
+      ChatCompanionUI.getInstance().onPanelCovered(reason);
     } else {
       // The open chat gets its tools back.
       this.chatChanged = false;

@@ -1,3 +1,4 @@
+import { COMPANION_DRAFTS_KEY } from '../companionDrafts';
 import type { DbSetting } from '../../types/whatsapp';
 import { dbUtils } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
@@ -44,6 +45,7 @@ const LOCAL_ONLY_SETTING_KEYS = new Set([
   'cloudTimeBasedRepliesLastSync',
   'chatListLastSync',
   'chatSyncTracking',
+  COMPANION_DRAFTS_KEY,
   'sharedContent',
 ]);
 

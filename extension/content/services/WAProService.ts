@@ -1994,6 +1994,12 @@ export class WAProService extends Singleton<WAProService> {
     return chat?.id?._serialized || null;
   }
 
+  /** Its title in the chat list, if this chat is open. */
+  public async getOpenChatName(chatId: string): Promise<string> {
+    const chat = await window.WPP?.chat?.getActiveChat?.();
+    return chat?.id?._serialized === chatId ? chat.formattedTitle || '' : '';
+  }
+
   public initializeEventListeners(): void {
     if (!this.isWAReady || this.eventsInitialized) return;
 
@@ -2004,6 +2010,11 @@ export class WAProService extends Singleton<WAProService> {
       window.WPP?.ev.on('chat.active_chat', async (chat: any) => {
         debugLogger.log('Active chat changed:', chat);
         if (chat) {
+          // First of all: the contact below can take a moment, and the page must not show the customer before.
+          postMessageToWindow({
+            type: 'ACTIVE_CHAT_CHANGED',
+            payload: { chatId: chat.id._serialized, name: chat.formattedTitle || '' },
+          });
           //this.setToIframe(chat); 
           //GET_CONTACT_DATA_REQUEST
           // window.postMessage({

@@ -138,7 +138,7 @@ export class HybridDataProvider implements DataProvider {
     { owner = presentOwner(), whenOff }: SendOptions = {}
   ): Promise<void> {
     // The time is taken here, because a request can fail after a newer change was queued.
-    const change = { ...owner, operationType, entityType, entityId, timestamp: syncQueue.nextTimestamp() };
+    const change = { ...owner, operationType, entityType, entityId, payload, timestamp: syncQueue.nextTimestamp() };
     const wasDeleted = watchDeletion(owner.account, entityType, entityId);
     const wait = (lastError: string, refused = false, rest = payload) => {
       // The record can be here again, for example from WhatsApp. The change is not about that one.
@@ -169,36 +169,38 @@ export class HybridDataProvider implements DataProvider {
       return;
     }
 
-    // An older change of the same record must arrive first, or it would replace this one later.
-    const behindOlder = await syncQueue.mustWait(change);
-    const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
-    if (changed || !this.maySendNow()) {
-      // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      await wait(changed ? 'The account changed' : 'Offline or sync disabled');
-      return;
-    }
-    if (behindOlder) {
-      await wait('An older change is waiting');
-      void syncQueue.processQueue(true);
-      return;
-    }
-
-    const sendingEnds = syncQueue.sendingStarts({ ...change, payload });
+    const sendingEnds = syncQueue.sendingStarts(change);
     try {
-      await operation();
-      if (operationType === 'delete') await syncQueue.dropOlder(change);
-    } catch (error) {
-      debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
-      if (await isCloudSyncRefusal(error)) {
-        if (whenOff) await wait('Cloud Sync is off', false, whenOff);
+      // An older change of the same record must arrive first, or it would replace this one later.
+      const behindOlder = await syncQueue.mustWait(change);
+      const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
+      if (changed || !this.maySendNow()) {
+        // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
+        await wait(changed ? 'The account changed' : 'Offline or sync disabled');
         return;
       }
-      if (isSettled(operationType, error)) {
+      if (behindOlder) {
+        await wait('An older change is waiting');
+        void syncQueue.processQueue(true);
+        return;
+      }
+
+      try {
+        await operation();
         if (operationType === 'delete') await syncQueue.dropOlder(change);
-        return;
+      } catch (error) {
+        debugLogger.warn(`Failed to sync ${operationType} ${entityType}:`, error);
+        if (await isCloudSyncRefusal(error)) {
+          if (whenOff) await wait('Cloud Sync is off', false, whenOff);
+          return;
+        }
+        if (isSettled(operationType, error)) {
+          if (operationType === 'delete') await syncQueue.dropOlder(change);
+          return;
+        }
+        // 同步失败，加入队列（包含payload用于恢复）
+        await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
       }
-      // 同步失败，加入队列（包含payload用于恢复）
-      await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
     } finally {
       sendingEnds();
     }
@@ -266,7 +268,7 @@ export class HybridDataProvider implements DataProvider {
     update: async (id: string, payload: any, contactInfo?: WAContact, { keepDeleted }: ContactUpdateOptions = {}): Promise<any> => {
       const still = sameAccount();
       const owner = presentOwner();
-      const ends = changeStarts(owner.account, 'contact', id);
+      const ends = changeStarts(owner.account, 'contact', id, personFields(payload));
       try {
         const before = await localDataProvider.contacts.get(id);
         still();
@@ -960,13 +962,15 @@ export class HybridDataProvider implements DataProvider {
       return localDataProvider.customTags.get(id);
     },
     create: async (payload: any) => {
+      const owner = presentOwner();
       const result = await localDataProvider.customTags.create(payload);
       await this.syncToRemote(
         () => remoteDataProvider.customTags.create(result),
         'create',
         'customTag',
         result.id,
-        result
+        result,
+        { owner }
       );
 
       return result;

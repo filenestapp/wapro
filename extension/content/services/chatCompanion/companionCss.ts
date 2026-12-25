@@ -1,0 +1,229 @@
+import { COMPANION_WIDTH } from './companionLayout';
+
+export const COMPANION_CSS = `
+:root { --wapro-note: #FFF4D6; --wapro-note-text: #4B4022; --wapro-note-mute: #6E5F33; }
+html[data-wa-pro-theme="dark"] { --wapro-note: #3A3118; --wapro-note-text: #F3E3B4; --wapro-note-mute: #CDBD8C; }
+
+/* The whole WhatsApp page gets narrower, and its chat list with it. Its own structure stays as it is. */
+html[data-wa-pro-companion="beside"] #app {
+  width: calc(100% - var(--wapro-companion-width)) !important;
+  margin-right: var(--wapro-companion-width) !important;
+}
+html[data-wa-pro-companion="beside"] [data-wa-pro-column="list"] {
+  box-sizing: border-box !important;
+  flex: 0 0 var(--wapro-list-width) !important;
+  width: var(--wapro-list-width) !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+html[data-wa-pro-companion="beside"] [data-wa-pro-column="chat"] {
+  flex: 1 1 0 !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}
+.wa-pro-companion {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9000;
+  width: var(--wapro-companion-width, ${COMPANION_WIDTH}px);
+  max-width: calc(100vw - 48px);
+  box-sizing: border-box;
+  display: none;
+  flex-direction: column;
+  background: var(--wapro-strip);
+  border-left: 1px solid var(--wapro-border);
+  color: var(--wapro-text);
+  font: 400 14px/1.5 var(--wapro-font);
+  text-align: left;
+}
+html[data-wa-pro-companion="beside"] .wa-pro-companion,
+html[data-wa-pro-companion="over"] .wa-pro-companion { display: flex; }
+html[data-wa-pro-companion="over"] .wa-pro-companion { box-shadow: var(--wapro-shadow); }
+.wa-pro-companion * { box-sizing: border-box; }
+.wa-pro-companion :focus-visible { outline: 2px solid var(--wapro-grape-text); outline-offset: 2px; }
+.wa-pro-companion button { font-family: inherit; cursor: pointer; }
+.wa-pro-companion [hidden] { display: none !important; }
+
+/* In the strip: long tags get shorter before the button that opens the companion is cut off. */
+.wa-pro-strip-left > .wa-pro-chip {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wa-pro-strip-customer { color: var(--wapro-grape-text); }
+
+.wa-pro-companion-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--wapro-border);
+  font-size: 16px;
+  font-weight: 600;
+}
+.wa-pro-companion-collapse {
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wapro-mute);
+}
+.wa-pro-companion-collapse:hover { background: var(--wapro-hover); color: var(--wapro-text); }
+.wa-pro-companion-collapse svg { display: block; width: 20px; height: 20px; }
+.wa-pro-companion-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+.wa-pro-companion-name { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
+.wa-pro-companion-mute { margin: 2px 0 0; color: var(--wapro-mute); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+
+.wa-pro-companion-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.wa-pro-companion-tag, .wa-pro-companion-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 1px solid var(--wapro-border);
+  border-radius: 14px;
+  background: var(--wapro-surface);
+  color: var(--wapro-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.wa-pro-companion-tag > span:not(.wa-pro-companion-dot) { min-width: 0; overflow-wrap: anywhere; }
+.wa-pro-companion-tag.is-editable { padding-right: 3px; }
+.wa-pro-companion-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.wa-pro-companion-untag {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wapro-mute);
+  font-size: 16px;
+  line-height: 20px;
+}
+.wa-pro-companion-untag:hover { background: var(--wapro-hover); color: var(--wapro-text); }
+.wa-pro-companion-add { border-style: dashed; border-color: var(--wapro-line); color: var(--wapro-grape-text); }
+.wa-pro-companion-add:hover { background: var(--wapro-tint); }
+
+.wa-pro-companion-picker {
+  margin-top: 8px;
+  border: 1px solid var(--wapro-line);
+  border-radius: 12px;
+  background: var(--wapro-surface);
+  overflow: hidden;
+}
+.wa-pro-companion-picker input {
+  display: block;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--wapro-text);
+  font: 400 14px/1.4 var(--wapro-font);
+}
+.wa-pro-companion-picker input:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.wa-pro-companion-picker input::placeholder { color: var(--wapro-mute); opacity: 1; }
+.wa-pro-companion-options { max-height: 208px; overflow-y: auto; padding: 0 6px 6px; }
+.wa-pro-companion-options:empty { display: none; }
+.wa-pro-companion-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.wa-pro-companion-option[aria-selected="true"], .wa-pro-companion-option:hover { background: var(--wapro-tint); }
+
+.wa-pro-companion-note {
+  margin-top: 12px;
+  padding: 12px 14px 8px;
+  border-radius: 12px;
+  background: var(--wapro-note);
+  color: var(--wapro-note-text);
+}
+.wa-pro-companion-note:focus-within { outline: 2px solid var(--wapro-grape-text); outline-offset: 2px; }
+.wa-pro-companion-note textarea {
+  display: block;
+  width: 100%;
+  min-height: 68px;
+  max-height: 45vh;
+  padding: 0;
+  border: none;
+  outline: none !important;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: 400 14px/1.6 var(--wapro-font);
+}
+.wa-pro-companion-note textarea::placeholder { color: var(--wapro-note-mute); opacity: 1; }
+.wa-pro-companion-note p { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wa-pro-companion-left { margin-bottom: 12px; color: var(--wapro-text); }
+.wa-pro-companion-note .wa-pro-companion-left-text { max-height: 120px; margin: 0; overflow-y: auto; }
+.wa-pro-companion-left .wa-pro-companion-link { margin: 12px 0 0 14px; }
+.wa-pro-companion-status { min-height: 18px; color: var(--wapro-note-mute); font-size: 12px; line-height: 18px; }
+.wa-pro-companion-status button {
+  margin-left: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: 600 12px/18px var(--wapro-font);
+  text-decoration: underline;
+}
+.wa-pro-companion-status.is-failed { color: var(--wapro-danger); }
+
+.wa-pro-companion-link {
+  margin-top: 14px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--wapro-grape-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.wa-pro-companion-link:hover { text-decoration: underline; }
+.wa-pro-companion-card {
+  padding: 14px;
+  border: 1px solid var(--wapro-border);
+  border-radius: 14px;
+  background: var(--wapro-surface);
+}
+.wa-pro-companion-card p { margin: 0; }
+.wa-pro-companion-card strong { display: block; margin-bottom: 6px; font-weight: 600; }
+.wa-pro-companion-primary {
+  min-height: 36px;
+  margin-top: 12px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--wapro-grape);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wa-pro-companion-primary:hover { background: var(--wapro-grape-hover); }
+.wa-pro-companion-skeleton { height: 12px; margin-top: 12px; border-radius: 6px; background: var(--wapro-tint-strong); }
+`;

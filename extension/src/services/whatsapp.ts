@@ -16,6 +16,7 @@ import { knowledgeService } from './knowledgeService';
 import { timeBasedReplyService } from './timeBasedReplyService';
 import { todoService } from './todoService';
 import { contactService } from './contactService';
+import { ChatCompanionService } from './chatCompanion';
 import { getCover } from './access';
 import { apiClient, APIError, NUMBER_NOT_CONFIRMED } from './apiClient';
 import { t } from '../utils/translation';
@@ -30,6 +31,7 @@ import { authService } from './authService';
 import { assertUploadable, noteStorageRefusal } from './storageQuota';
 import { STORAGE_CHANGED_EVENT } from '../config/uploadLimits';
 import { showMessageAccess } from './messageAccess';
+import { normalizeExtensionPermissions } from '../config/extensionPermissions';
 import { dbUtils } from '../utils/database';
 import { pluginService } from './pluginService';
 import messageIndexService, { normalizeMessageId } from './messageIndexService';
@@ -62,6 +64,13 @@ const ANSWERS: Record<string, string> = {
   SYNC_TO_PLUGIN: 'SYNC_TO_PLUGIN_RESPONSE',
 };
 
+/** The companion shows what the contact page shows, and needs the same rights. */
+const companionRights = () => {
+  const { pages, operations } = normalizeExtensionPermissions(authService.getState().lastPermissions);
+  const open = pages.contacts === true;
+  return { open, edit: open && operations['contacts:update'] === true };
+};
+
 /** What the WhatsApp page needs to show a plugin. */
 const pluginBadge = ({ id, name, icon, position }: any, content: any) => ({ id, name, icon, position, content });
 
@@ -76,6 +85,7 @@ class WhatsAppService {
   private lastCheckStatusTime: number = 0;
   private readonly CHECK_STATUS_DEBOUNCE_MS = 2000; 
   private readonly boundHandleMessage = (event: MessageEvent) => this.handleMessage(event);
+  private companionService?: ChatCompanionService;
 
   constructor() {
     // Listen for messages from content script
@@ -83,6 +93,17 @@ class WhatsAppService {
 
     // Don't check status immediately - wait for inject script to be ready
     debugLogger.log('WhatsApp service initialized, waiting for inject script to be ready');
+  }
+
+  // Created when it is needed: the modules of the two import each other.
+  private get companion(): ChatCompanionService {
+    this.companionService ??= new ChatCompanionService({
+      send: (type, payload, requestId) => this.sendToContent(type, payload, requestId),
+      getContact: contactId => this.getContact(contactId),
+      mayOpen: () => companionRights().open,
+      mayEdit: () => companionRights().edit,
+    });
+    return this.companionService;
   }
 
   // Expose current permissions
@@ -152,6 +173,7 @@ class WhatsAppService {
 
   cleanup(): void {
     window.removeEventListener('message', this.boundHandleMessage);
+    this.companionService?.close();
     for (const pending of this.pendingRequests.values()) {
       if (pending.timeoutId) {
         clearTimeout(pending.timeoutId);
@@ -182,7 +204,7 @@ class WhatsAppService {
     const answer = response || ANSWERS[type];
     if (!answer || requestId === undefined) return;
     const text = t('numberNotConnected');
-    this.sendToContent(answer, { success: false, code: NUMBER_NOT_CONFIRMED, error: text, message: text }, requestId);
+    this.sendToContent(answer, { success: false, code: NUMBER_NOT_CONFIRMED, reason: getCover(), error: text, message: text }, requestId);
   }
 
   // Handle messages from content script
@@ -267,6 +289,18 @@ class WhatsAppService {
         }
         break;
       }
+      case 'COMPANION_OPEN':
+        this.companion.open(message.payload?.contactId, message.requestId, message.payload?.tagsOnly === true);
+        break;
+      case 'COMPANION_CLOSE':
+        this.companion.close();
+        break;
+      case 'COMPANION_DRAFT':
+        await this.companion.draft(message.payload);
+        break;
+      case 'COMPANION_SAVE':
+        await this.companion.save(message.payload, message.requestId);
+        break;
       case 'GET_AI_ASSISTANT_BOT_INFO': {
         try {
           debugLogger.log('[whatsapp.ts] GET_AI_ASSISTANT_BOT_INFO received');

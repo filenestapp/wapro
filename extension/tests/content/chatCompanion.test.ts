@@ -1,0 +1,611 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChatCompanionUI } from '../../content/services/chatCompanion/ChatCompanionUI'
+import { contentI18n } from '../../content/services/i18nService'
+import { PermissionService } from '../../content/services/PermissionService'
+import { ChatStripUI } from '../../content/services/ui/ChatStripUI'
+import { MainUI } from '../../content/services/ui/MainUI'
+import { Singleton } from '../../content/utils/Singleton'
+
+const ANA = 'ana@c.us'
+const BEN = 'ben@c.us'
+
+let chatWidth: number
+const data = (contactId: string, more = {}) => ({
+  success: true, contactId, name: contactId === ANA ? 'Ana' : 'Ben', phone: '+65 8111 0001', tags: [{ name: 'VIP' }], notes: `note of ${contactId}`,
+  knownTags: [{ name: 'VIP' }, { name: 'Wholesale', color: '#0A7A55' }, { name: 'Late payer' }], session: 's1', ...more,
+})
+
+describe('chat companion beside the chat', () => {
+  let sent: any[]
+  let companion: ChatCompanionUI
+  const root = () => document.querySelector('.wa-pro-companion') as HTMLElement
+  const box = () => root().querySelector('textarea') as HTMLTextAreaElement
+  const mode = () => document.documentElement.getAttribute('data-wa-pro-companion')
+  const tags = () => [...root().querySelectorAll('.wa-pro-companion-tag > span')].map(tag => tag.textContent)
+  const of = (type: string) => sent.filter(message => message.type === type)
+  const answerOpen = (payload: any) => companion.receive({ type: 'COMPANION_DATA', requestId: of('COMPANION_OPEN').at(-1).requestId, payload })
+  const answerSave = (index: number, payload: any = { success: true }) =>
+    companion.saved({ type: 'COMPANION_SAVED', requestId: of('COMPANION_SAVE').at(index).requestId, payload })
+  const openChat = (id: string, more = {}) => {
+    companion.show(id, 'From WhatsApp')
+    answerOpen(data(id, more))
+  }
+  const type = (text: string) => {
+    box().value = text
+    box().dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const key = (target: HTMLElement, name: string, init = {}) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(event)
+    return event
+  }
+  const resize = (width: number) => {
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    ;(Singleton as any).instances = new Map()
+    localStorage.clear()
+    document.documentElement.removeAttribute('data-wa-pro-companion')
+    document.body.innerHTML = '<div id="app"><div id="main"><header></header></div></div>'
+    chatWidth = 900
+    // A page that gets narrower as it is told to.
+    document.querySelector('#main')!.getBoundingClientRect = () => {
+      const companion = mode() === 'beside' ? parseInt(document.documentElement.style.getPropertyValue('--wapro-companion-width')) : 0
+      return { width: chatWidth - companion, right: window.innerWidth - companion } as DOMRect
+    }
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    contentI18n.setLanguage('en')
+    sent = []
+    const main = MainUI.getInstance() as MainUI
+    main.setAppReady(true)
+    main.sendToIframe = (message: any) => {
+      const full = { ...message, requestId: `r${sent.length}` }
+      sent.push(full)
+      return full
+    }
+    companion = ChatCompanionUI.getInstance() as ChatCompanionUI
+  })
+  afterEach(() => {
+    companion.hide()
+    // Every companion of this file hears when the window closes.
+    ;(companion as any).notes.forgetAll()
+    vi.useRealTimers()
+  })
+
+  it('is not there without a chat and in channels', () => {
+    expect(mode()).toBeNull()
+    companion.show('123@newsletter')
+    expect(mode()).toBeNull()
+    openChat(ANA)
+    expect(mode()).toBe('beside')
+    companion.hide()
+    expect(mode()).toBeNull()
+    expect(root().textContent).not.toContain('Ana')
+    expect(of('COMPANION_CLOSE')).toHaveLength(1)
+  })
+
+  it('shows the customer', () => {
+    openChat(ANA)
+    expect(root().querySelector('h2')!.textContent).toBe('Ana')
+    expect(tags()).toEqual(['VIP'])
+    expect(box().value).toBe('note of ana@c.us')
+  })
+
+  it('clears the customer before at once and ignores a late answer', () => {
+    openChat(ANA)
+    const early = of('COMPANION_OPEN')[0].requestId
+    companion.show(BEN, 'Ben')
+    expect(root().textContent).not.toContain('Ana')
+    expect(root().querySelector('textarea')).toBeNull()
+    companion.receive({ type: 'COMPANION_DATA', requestId: early, payload: data(ANA) })
+    expect(root().querySelector('textarea')).toBeNull()
+    answerOpen(data(BEN))
+    expect(box().value).toBe('note of ben@c.us')
+  })
+
+  it('saves a note that is being typed to the customer before', () => {
+    openChat(ANA)
+    type('for Ana')
+    openChat(BEN)
+    expect(of('COMPANION_SAVE').map(message => message.payload)).toEqual([{ contactId: ANA, notes: 'for Ana', session: 's1' }])
+    expect(box().value).toBe('note of ben@c.us')
+  })
+
+  it('does not write over a note while somebody types', async () => {
+    openChat(ANA)
+    type('my text ')
+    answerOpen(data(ANA, { notes: 'from the panel', tags: [] }))
+    expect(box().value).toBe('my text ')
+    expect(tags()).toEqual([])
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(root().querySelector('.wa-pro-companion-status')!.textContent).toBe('Saved')
+    answerOpen(data(ANA, { notes: 'my text' }))
+    expect(box().value).toBe('my text ')
+    answerOpen(data(ANA, { notes: 'changed in the panel' }))
+    expect(box().value).toBe('changed in the panel')
+  })
+
+  it('keeps a note that was not saved, also after another chat', async () => {
+    openChat(ANA)
+    type('important')
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(0, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    const status = root().querySelector('.wa-pro-companion-status')!
+    expect(status.classList.contains('is-failed')).toBe(true)
+    openChat(BEN)
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    openChat(ANA)
+    expect(box().value).toBe('important')
+    ;(root().querySelector('.wa-pro-companion-status button') as HTMLElement).click()
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, notes: 'important', ifNotes: ['note of ana@c.us', 'important', 'important'], session: 's1' })
+  })
+
+  it('keeps the box when the panel only says again that it is ready', () => {
+    openChat(ANA)
+    const before = box()
+    before.focus()
+    companion.onPanelReady()
+    answerOpen(data(ANA))
+    expect(box()).toBe(before)
+    expect(document.activeElement).toBe(before)
+  })
+
+  it('adds and removes tags with the keyboard', () => {
+    openChat(ANA)
+    const add = root().querySelector('.wa-pro-companion-add') as HTMLElement
+    add.click()
+    const input = root().querySelector('input') as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    const options = () => [...root().querySelectorAll('[role="option"]')].map(option => option.textContent)
+    expect(options()).toEqual(['Wholesale', 'Late payer'])
+    key(input, 'ArrowDown')
+    key(input, 'Enter')
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, addTags: ['Wholesale'], session: 's1' })
+    expect(tags()).toContain('Wholesale')
+
+    input.value = 'late'
+    input.dispatchEvent(new Event('input'))
+    expect(options()).toEqual(['Late payer', 'New tag “late”'])
+    // Enter that confirms a word of an input method is not an answer.
+    key(input, 'Enter', { isComposing: true })
+    expect(of('COMPANION_SAVE')).toHaveLength(1)
+    input.value = 'one，LATE PAYER, vip'
+    key(input, 'Enter')
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, addTags: ['one', 'Late payer'], session: 's1' })
+
+    key(input, 'Escape')
+    expect(document.activeElement).toBe(root().querySelector('.wa-pro-companion-add'))
+    ;(root().querySelector('[aria-label="Remove tag “VIP”"]') as HTMLElement).click()
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, removeTag: 'VIP', session: 's1' })
+    expect(tags()).not.toContain('VIP')
+  })
+
+  it('shows the stored tags again when a change was not saved', async () => {
+    openChat(ANA)
+    ;(root().querySelector('.wa-pro-companion-untag') as HTMLElement).click()
+    expect(tags()).toEqual([])
+    answerSave(0, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    answerOpen(data(ANA))
+    expect(tags()).toEqual(['VIP'])
+    expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('not saved')
+  })
+
+  it('writes names and tags as text', () => {
+    openChat(ANA, { name: '<img src=x onerror=alert(1)>', tags: [{ name: '<b>x</b>', color: 'red;background:url(x)' }], notes: '</textarea><i>' })
+    expect(root().querySelector('.wa-pro-companion-body')!.querySelector('img, b, i')).toBeNull()
+    expect(root().querySelector('.wa-pro-companion-dot')).toBeNull()
+  })
+
+  it('is empty while the panel is covered', async () => {
+    openChat(ANA)
+    type('half a note')
+    companion.onPanelReady()
+    answerOpen({ success: false, code: 'NUMBER_NOT_CONFIRMED' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(of('COMPANION_SAVE')).toHaveLength(0)
+    expect(root().textContent).not.toContain('Ana')
+    expect(root().textContent).toContain('WA Pro is paused')
+    companion.onPanelReady()
+    answerOpen(data(ANA, { notes: 'note of today' }))
+    expect(box().value).toBe('note of today')
+  })
+
+  it('starts again after the panel was covered', async () => {
+    openChat(ANA)
+    type('half a note')
+    const early = of('COMPANION_OPEN')[0].requestId
+    companion.onPanelCovered()
+    companion.receive({ type: 'COMPANION_DATA', requestId: early, payload: data(ANA) })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(root().textContent).not.toContain('Ana')
+    expect(of('COMPANION_SAVE')).toHaveLength(0)
+    companion.onPanelReady()
+    answerOpen(data(ANA))
+    expect(box().value).toBe('note of ana@c.us')
+  })
+
+  it('offers to try again when the panel does not answer', () => {
+    companion.show(ANA, 'Ana')
+    vi.advanceTimersByTime(10_000)
+    ;(root().querySelector('.wa-pro-companion-primary') as HTMLElement).click()
+    expect(of('COMPANION_OPEN')).toHaveLength(2)
+    answerOpen(data(ANA))
+    expect(box()).not.toBeNull()
+  })
+
+  it('has nothing to edit without the right', () => {
+    const permissions = PermissionService.getInstance() as PermissionService
+    vi.spyOn(permissions, 'hasOperation').mockReturnValue(false)
+    openChat(ANA)
+    expect(root().querySelector('textarea, input:not([hidden] input), .wa-pro-companion-untag, .wa-pro-companion-add')).toBeNull()
+    expect(root().textContent).toContain('note of ana@c.us')
+    vi.mocked(permissions.hasOperation).mockReturnValue(true)
+    companion.onPanelReady()
+    expect(box()).not.toBeNull()
+  })
+
+  it('remembers that it was collapsed', () => {
+    openChat(ANA)
+    ;(root().querySelector('.wa-pro-companion-collapse') as HTMLElement).click()
+    expect(mode()).toBe('collapsed')
+    companion.hide()
+    openChat(BEN)
+    expect(mode()).toBe('collapsed')
+    companion.open()
+    expect(mode()).toBe('beside')
+  })
+
+  it('lies over the chat in a small window and does not change what was remembered', () => {
+    resize(1100)
+    openChat(ANA)
+    expect(mode()).toBe('collapsed')
+    companion.open()
+    expect(mode()).toBe('over')
+    answerOpen(data(ANA))
+    const escape = key(box(), 'Escape')
+    expect(escape.defaultPrevented).toBe(true)
+    expect(mode()).toBe('collapsed')
+    companion.open()
+    document.querySelector('#main')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(mode()).toBe('collapsed')
+    resize(1440)
+    expect(mode()).toBe('beside')
+  })
+
+  it('makes room for the contact info of WhatsApp and comes back', () => {
+    openChat(ANA)
+    chatWidth = 700
+    vi.advanceTimersByTime(1000)
+    expect(mode()).toBe('collapsed')
+    vi.advanceTimersByTime(5000)
+    expect(mode()).toBe('collapsed')
+    chatWidth = 900
+    vi.advanceTimersByTime(1000)
+    expect(mode()).toBe('beside')
+  })
+
+  it('lies over the chat when WhatsApp does not get narrower', () => {
+    document.querySelector('#main')!.getBoundingClientRect = () => ({ width: 900, right: 1440 }) as DOMRect
+    openChat(ANA)
+    expect(mode()).toBe('collapsed')
+    companion.open()
+    expect(mode()).toBe('over')
+  })
+
+  it('keeps its keys from the shortcuts of WhatsApp', () => {
+    openChat(ANA)
+    const shortcut = vi.fn()
+    document.addEventListener('keydown', shortcut)
+    key(box(), 'a')
+    expect(shortcut).not.toHaveBeenCalled()
+    ;(MainUI.getInstance() as MainUI).isDrawerOpen = true
+    key(box(), 'Escape')
+    expect(shortcut).toHaveBeenCalledTimes(1)
+    document.removeEventListener('keydown', shortcut)
+  })
+
+  it('shows the tags in the strip only while it is collapsed, as they are now', () => {
+    const strip = ChatStripUI.getInstance() as ChatStripUI
+    strip.mount(ANA, { customTags: ['old'] } as any)
+    openChat(ANA)
+    const text = () => document.querySelector('.wa-pro-strip-left')!.textContent
+    expect(text()).toBe('')
+    companion.collapse()
+    expect(text()).toBe('VIPCustomer details')
+    expect(document.activeElement!.textContent).toBe('Customer details')
+    answerOpen(data(ANA, { tags: [{ name: 'New' }] }))
+    expect(text()).toBe('NewCustomer details')
+    expect(document.activeElement!.textContent).toBe('Customer details')
+    ;(document.querySelector('.wa-pro-strip-customer') as HTMLElement).click()
+    expect(mode()).toBe('beside')
+    strip.unmount()
+  })
+
+  it('does not show the tags of the chat before in the strip', () => {
+    const strip = ChatStripUI.getInstance() as ChatStripUI
+    openChat(ANA)
+    companion.collapse()
+    strip.mount(ANA, { customTags: ['tag of Ana'] } as any)
+    // WhatsApp builds a new header for Ben, the strip of Ana goes with the old one.
+    document.querySelector('#main')!.innerHTML = '<header></header>'
+    companion.show(BEN, 'Ben')
+    answerOpen(data(BEN, { tags: [] }))
+    expect(document.querySelector('.wa-pro-strip-left')?.textContent ?? '').not.toContain('tag of Ana')
+    strip.unmount()
+  })
+
+  it('keeps the name from WhatsApp for a contact that is not stored', () => {
+    openChat(ANA, { name: '', phone: '', tags: [], notes: '' })
+    expect(root().querySelector('h2')!.textContent).toBe('From WhatsApp')
+  })
+
+  it('does not name another chat when the right to edit ends while typing', async () => {
+    openChat(ANA)
+    type('half')
+    vi.spyOn(PermissionService.getInstance() as PermissionService, 'hasOperation').mockReturnValue(false)
+    companion.onPanelReady()
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(-1, { success: false, error: 'No permission' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.wa-plus-toast')?.textContent ?? '').toContain('no longer edit contacts')
+    // The panel shows it again once it may be edited.
+    expect(of('COMPANION_DRAFT').at(-1).payload).toEqual({ contactId: ANA, text: 'half', session: 's1' })
+    expect(root().textContent).toContain('note of ana@c.us')
+  })
+
+  it('has nothing of the customer in the page while it is collapsed, except the tags', () => {
+    openChat(ANA)
+    companion.collapse()
+    expect((companion as any).data).toMatchObject({ name: '', phone: '', notes: '', tags: [{ name: 'VIP' }] })
+    expect(root().textContent).not.toMatch(/Ana|8111/)
+    expect(box()).toBeNull()
+    expect(of('COMPANION_OPEN').map(message => message.payload.tagsOnly)).toEqual([false, true])
+    answerOpen(data(ANA))
+    expect(box()).toBeNull()
+    expect((companion as any).data).toMatchObject({ name: '', phone: '', notes: '', knownTags: [] })
+    companion.open()
+    expect(box()).toBeNull()
+    expect(of('COMPANION_OPEN').at(-1).payload).toEqual({ contactId: ANA, tagsOnly: false })
+    answerOpen(data(ANA))
+    expect(box().value).toBe('note of ana@c.us')
+  })
+
+  it('saves at once when it is collapsed and when the box is left', async () => {
+    openChat(ANA)
+    type('left')
+    box().dispatchEvent(new Event('blur'))
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, notes: 'left', session: 's1' })
+    answerSave(-1)
+    await vi.advanceTimersByTimeAsync(0)
+    type('collapsed')
+    companion.collapse()
+    expect(of('COMPANION_SAVE').at(-1).payload.notes).toBe('collapsed')
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('Open the customer details')
+    companion.open()
+    answerOpen(data(ANA))
+    expect(box().value).toBe('collapsed')
+    type('no room any more')
+    resize(1100)
+    expect(mode()).toBe('collapsed')
+    expect(of('COMPANION_SAVE').at(-1).payload.notes).toBe('no room any more')
+  })
+
+  it('asks nothing before the panel has started', () => {
+    const main = MainUI.getInstance() as MainUI
+    main.setAppReady(false)
+    companion.show(ANA, 'Ana')
+    expect(of('COMPANION_OPEN')).toHaveLength(0)
+    main.setAppReady(true)
+    companion.onPanelReady()
+    answerOpen(data(ANA))
+    expect(box().value).toBe('note of ana@c.us')
+  })
+
+  it('tries a failed note once more when the right to edit ends, and then says why', async () => {
+    openChat(ANA)
+    type('failed')
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    vi.spyOn(PermissionService.getInstance() as PermissionService, 'hasOperation').mockReturnValue(false)
+    companion.onPanelReady()
+    expect(of('COMPANION_SAVE')).toHaveLength(2)
+    answerSave(-1, { success: false, code: 'NO_PERMISSION' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('no longer edit contacts')
+  })
+
+  it('asks when a failed note was changed meanwhile, and does not send it again once the panel has it', async () => {
+    openChat(ANA)
+    type('late')
+    await vi.advanceTimersByTimeAsync(800)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(root().querySelector('.wa-pro-companion-status')!.classList.contains('is-failed')).toBe(true)
+    answerOpen(data(ANA, { notes: 'late' }))
+    expect(root().querySelector('.wa-pro-companion-status')!.textContent).toBe('Saved')
+    answerOpen(data(ANA, { notes: 'newer' }))
+    expect(box().value).toBe('newer')
+    openChat(BEN)
+    expect(of('COMPANION_SAVE')).toHaveLength(1)
+
+    openChat(ANA)
+    type('mine')
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    answerOpen(data(ANA, { notes: 'theirs' }))
+    ;(root().querySelector('.wa-pro-companion-status button') as HTMLElement).click()
+    answerSave(-1, { success: false, code: 'NOTE_CHANGED' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(box().value).toBe('theirs')
+    expect(root().querySelector('.wa-pro-companion-status')!.textContent).toBe('')
+  })
+
+  it('keeps what is typed while a second try is refused, and asks about it too', async () => {
+    openChat(ANA)
+    type('mine')
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    ;(root().querySelector('.wa-pro-companion-status button') as HTMLElement).click()
+    type('mine and more')
+    answerOpen(data(ANA, { notes: 'theirs', leftNote: 'mine' }))
+    answerSave(-1, { success: false, code: 'NOTE_CHANGED' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(box().value).toBe('mine and more')
+    await vi.advanceTimersByTimeAsync(800)
+    expect(of('COMPANION_SAVE').at(-1).payload).toMatchObject({ notes: 'mine and more', ifNotes: ['note of ana@c.us', 'mine', 'mine'] })
+    answerSave(-1, { success: false, code: 'NOTE_CHANGED' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(box().value).toBe('theirs')
+  })
+
+  it('tells about a changed note also while it is collapsed', async () => {
+    openChat(ANA)
+    type('mine')
+    await vi.advanceTimersByTimeAsync(800)
+    answerSave(-1, { success: false, error: 'x' })
+    await vi.advanceTimersByTimeAsync(0)
+    companion.collapse()
+    document.querySelectorAll('.wa-plus-toast').forEach(toast => toast.remove())
+    answerSave(-1, { success: false, code: 'NOTE_CHANGED' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('Open the customer details')
+  })
+
+  it('leaves the text of this session when an earlier one is refused late', async () => {
+    openChat(ANA)
+    type('one')
+    await vi.advanceTimersByTimeAsync(800)
+    answerOpen(data(ANA, { session: 's2' }))
+    type('two')
+    answerSave(0, { success: false, code: 'OTHER_SESSION' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(box().value).toBe('two')
+  })
+
+  it('shows a name that comes later', () => {
+    companion.show(ANA)
+    companion.setName(BEN, 'Ben')
+    companion.setName(ANA, 'Ana from WhatsApp')
+    answerOpen(data(ANA, { name: '', phone: '' }))
+    expect(root().querySelector('h2')!.textContent).toBe('Ana from WhatsApp')
+    companion.show(BEN)
+    answerOpen(data(BEN, { name: '', phone: '' }))
+    companion.setName(BEN, 'Ben from WhatsApp')
+    expect(root().querySelector('h2')!.textContent).toBe('Ben from WhatsApp')
+  })
+
+  it('says nothing about a tag of an earlier session', async () => {
+    openChat(ANA)
+    ;(root().querySelector('.wa-pro-companion-untag') as HTMLElement).click()
+    answerSave(-1, { success: false, code: 'OTHER_SESSION' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(document.querySelector('.wa-plus-toast')).toBeNull()
+  })
+
+  it('tells the panel about every key', async () => {
+    openChat(ANA)
+    type('one')
+    await vi.advanceTimersByTimeAsync(800)
+    type('one two')
+    expect(of('COMPANION_DRAFT').map(message => message.payload)).toEqual([
+      { contactId: ANA, text: 'one', session: 's1' },
+      { contactId: ANA, text: 'one two', session: 's1' },
+    ])
+    window.dispatchEvent(new Event('pagehide'))
+    expect(of('COMPANION_SAVE').at(-1).payload.notes).toBe('one two')
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain('one')
+  })
+
+  it.each([['Add to the note', 'note of ana@c.us\n<b>last time</b>'], ['Discard', 'note of ana@c.us']])('shows what was not saved: %s', (action, note) => {
+    openChat(ANA, { leftNote: '<b>last time</b>' })
+    const left = () => root().querySelector('.wa-pro-companion-left') as HTMLElement
+    expect(left().hidden).toBe(false)
+    expect(left().textContent).toContain('This note was not saved<b>last time</b>')
+    ;([...left().querySelectorAll('button')].find(node => node.textContent === action) as HTMLElement).click()
+    expect(left().hidden).toBe(true)
+    expect(box().value).toBe(note)
+    expect(document.activeElement).toBe(box())
+    expect(of('COMPANION_DRAFT').at(-1).payload).toEqual({ contactId: ANA, left: true, session: 's1' })
+    vi.advanceTimersByTime(800)
+    expect(of('COMPANION_SAVE').map(message => message.payload.notes)).toEqual(action === 'Discard' ? [] : [note])
+    openChat(BEN)
+    expect(left().hidden).toBe(true)
+  })
+
+  it('does not add the note to itself when more was typed after it', () => {
+    openChat(ANA, { leftNote: 'note of ana@c.us and more' })
+    ;(root().querySelector('.wa-pro-companion-left .wa-pro-companion-primary') as HTMLElement).click()
+    expect(box().value).toBe('note of ana@c.us and more')
+  })
+
+  it.each(['data', 'refusal', 'save'])('starts again in a new session (%s)', async how => {
+    openChat(ANA)
+    type('half a note')
+    if (how === 'save') {
+      await vi.advanceTimersByTimeAsync(800)
+      answerSave(-1, { success: false, code: 'OTHER_SESSION' })
+    } else if (how === 'refusal') answerOpen({ success: false, code: 'OTHER_SESSION' })
+    if (how !== 'data') expect(box()).toBeNull()
+    const saves = of('COMPANION_SAVE').length
+    answerOpen(data(ANA, { notes: 'now', session: 's2' }))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(box().value).toBe('now')
+    expect(of('COMPANION_SAVE')).toHaveLength(saves)
+    type('new')
+    await vi.advanceTimersByTimeAsync(800)
+    expect(of('COMPANION_SAVE').at(-1).payload).toEqual({ contactId: ANA, notes: 'new', session: 's2' })
+  })
+
+  it('is not there without the contacts page, and comes back with it', () => {
+    const permissions = PermissionService.getInstance() as PermissionService
+    const pages = (contacts: boolean) => { (permissions as any).permissions = permissions.withDefaults({ pages: { contacts } }) }
+    const strip = ChatStripUI.getInstance() as ChatStripUI
+    openChat(ANA)
+    strip.mount(ANA, undefined)
+    type('half a note')
+    pages(false)
+    companion.onPanelReady()
+    expect(mode()).toBeNull()
+    expect(root().textContent).not.toContain('Ana')
+    expect(document.querySelector('.wa-pro-strip-customer')).toBeNull()
+    expect((companion as any).notes.unsaved(ANA)).toBeUndefined()
+    expect(document.querySelector('.wa-plus-toast')!.textContent).toContain('no longer edit contacts')
+    const count = sent.length
+    vi.advanceTimersByTime(5000)
+    companion.show(BEN, 'Ben')
+    companion.open()
+    expect(mode()).toBeNull()
+    expect(sent.slice(count)).toEqual([])
+    pages(true)
+    companion.onPanelReady()
+    answerOpen(data(BEN))
+    expect(mode()).toBe('beside')
+    // The panel can know it earlier than the page.
+    answerOpen({ success: false, code: 'NO_ACCESS' })
+    expect(mode()).toBeNull()
+    expect(root().textContent).not.toContain('Ben')
+    expect(companion.getTags(BEN)).toBeUndefined()
+    strip.unmount()
+  })
+
+  it('says why the panel is covered', () => {
+    openChat(ANA)
+    companion.onPanelCovered('SEAT_LIMIT_REACHED')
+    expect(root().textContent).toContain('All seats are in use')
+    companion.onPanelReady()
+    answerOpen({ success: false, code: 'NUMBER_NOT_CONFIRMED', reason: 'SEAT_DISABLED' })
+    expect(root().textContent).toContain('Your seat is deactivated')
+  })
+})

@@ -21,7 +21,7 @@ describe('actions when the chat precedes panel initialization', () => {
     vi.spyOn(SmartReplyButtonsUI.getInstance(), 'updateButtons').mockImplementation(() => {});
     vi.spyOn(ActiveChatService.getInstance(), 'handleActiveChatChange').mockImplementation(activate);
     vi.spyOn(ActiveChatService.getInstance(), 'setWAPro').mockImplementation(() => {});
-    const listener = new EventListener(host as any, { getActiveChatId: readActive } as any, {});
+    const listener = new EventListener(host as any, { getActiveChatId: readActive, getOpenChatName: async () => '' } as any, {});
     const spy = vi.spyOn(window, 'addEventListener');
     listener.init();
     handler = spy.mock.calls.find(row => row[0] === 'message')![1];
