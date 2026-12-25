@@ -152,6 +152,33 @@ describe('commercial startup during an API outage', () => {
     expect(opened.mock.calls).toEqual([[{ mode: 'login', noticeKey }]]);
   });
 
+  it('asks before a further number takes a seat, and stays local until the answer', async () => {
+    const opened = vi.fn();
+    const onOpen = (event: Event) => opened((event as CustomEvent).detail);
+    window.addEventListener('billing:open-auth', onOpen);
+    fetchMock.mockResolvedValueOnce(Response.json({
+      code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2, seatLimit: 5, message: 'private diagnostic',
+    }, { status: 409 }));
+    await appStartupManager.initialize(seat);
+    await tick();
+    window.removeEventListener('billing:open-auth', onOpen);
+    expect(calls()).toEqual(['bind-whatsapp']);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('confirmNewSeat');
+    expect(opened.mock.calls).toEqual([[{
+      mode: 'login', seatQuestion: { externalId: seat.id, phone: expect.any(String), seatsUsed: 2, seatLimit: 5 },
+    }]]);
+    expect(authService.isAuthenticated()).toBe(true);
+    expect(authService.getState().isOnline).toBe(false);
+    // The network works, so nothing tries again by timer.
+    expect(manager.getState()).toMatchObject({ authStatus: 'offline', networkStatus: 'online' });
+    expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    expect(manager.rebuildSyncQueue).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(bound());
+    await authService.bindWhatsApp(seat, 'en', { confirmNewSeat: true });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ externalId: seat.id, confirmNewSeat: true });
+  });
+
   it('respects the seat limit without retrying or deleting the stored login', async () => {
     fetchMock.mockResolvedValueOnce(http(402, {}, 'SEAT_LIMIT_REACHED'))
       .mockResolvedValueOnce(http(200, { guest: true }));

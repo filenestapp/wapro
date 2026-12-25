@@ -14,6 +14,16 @@ var (
 	ErrSeatDisabled = errors.New("the seat is inactive")
 )
 
+// SeatConfirmationError answers a binding that would take one more free seat. The person has to
+// agree first. Nothing was written.
+type SeatConfirmationError struct {
+	SeatsUsed int64
+	// SeatLimit is nil when no limit applies because the plan could not be read.
+	SeatLimit *int
+}
+
+func (e *SeatConfirmationError) Error() string { return "a further number needs a confirmation" }
+
 // SeatPolicy says how many WhatsApp seats a workspace may use. Read it before a transaction,
 // because billing uses its own connection, and apply it under the seat locks.
 type SeatPolicy struct {

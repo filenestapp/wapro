@@ -96,6 +96,8 @@ type BindWhatsAppRequest struct {
 	Phone        string `json:"phone"`
 	Locale       string `json:"locale"`
 	ProfileImage string `json:"profileImage"`
+	// ConfirmNewSeat says that the person agreed that a further number uses one more seat.
+	ConfirmNewSeat bool `json:"confirmNewSeat"`
 }
 
 type SelfServeAuthResult struct {
@@ -900,13 +902,22 @@ func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user
 		}
 
 		// The first number of a member uses the seat that the member has already.
-		if limit, limited := policy.Limit(verified); limited && (bound || !repositories.TakesWhatsAppSeat(current)) {
+		limit, limited := policy.Limit(verified)
+		ask := bound && !req.ConfirmNewSeat
+		if ask || (limited && (bound || !repositories.TakesWhatsAppSeat(current))) {
 			used, err := repo.CountBoundWhatsAppSeatsByTenant(ctx, current.TenantID)
 			if err != nil {
 				return err
 			}
-			if used >= int64(limit) {
+			if limited && used >= int64(limit) {
 				return ErrSeatLimitReached
+			}
+			if ask {
+				question := &SeatConfirmationError{SeatsUsed: used}
+				if limited {
+					question.SeatLimit = &limit
+				}
+				return question
 			}
 		}
 

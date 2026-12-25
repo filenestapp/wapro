@@ -104,7 +104,7 @@ func testConcurrentBinds(t *testing.T, db *gorm.DB) {
 		for _, id := range []string{a, b} {
 			go func(external string) {
 				<-start
-				_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, caller, BindWhatsAppRequest{ExternalID: external})
+				_, err := auth.BindAuthenticatedWhatsAppAccount(ctx, caller, BindWhatsAppRequest{ExternalID: external, ConfirmNewSeat: true})
 				results <- err
 			}(id)
 		}
@@ -198,7 +198,7 @@ func TestNewSeatGetsTheDefaultRoleMySQL(t *testing.T) {
 		return *u.WhatsAppRoleID
 	}
 	for i, id := range []string{"8000@c.us", "8001@c.us"} {
-		res, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: id})
+		res, err := auth.BindWhatsAppAccount(ctx, owner.ID, BindWhatsAppRequest{ExternalID: id, ConfirmNewSeat: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -127,6 +127,8 @@ interface BindWhatsAppPayload {
   phone?: string;
   locale?: string;
   profileImage?: string;
+  // The person agreed that a further number uses one more seat (contract §4.1 item 4).
+  confirmNewSeat?: true;
 }
 
 const buildPayload = (user: WAContact, locale?: string): IdentifyUserPayload => ({
@@ -574,7 +576,7 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean }): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; confirmNewSeat?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
@@ -586,6 +588,7 @@ export const authService = {
         phone: currentUser.phone,
         locale,
         profileImage: currentUser.profilePicThumb,
+        ...(options?.confirmNewSeat ? { confirmNewSeat: true as const } : {}),
       },
     });
     if (!response.data) {

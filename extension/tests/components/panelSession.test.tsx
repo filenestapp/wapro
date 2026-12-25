@@ -167,6 +167,24 @@ it('cancels an offline retry on real panel unmount', async () => {
   expect(websocketService.connect).not.toHaveBeenCalled();
 });
 
+it('asks in the panel when a later bind would take one more seat', async () => {
+  apiReady = true;
+  const view = render(<StrictMode><App /></StrictMode>);
+  await act(async () => { releaseLanguage(); });
+  await advance(200);
+  vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('ask', 409, 'SEAT_CONFIRMATION_REQUIRED', { seatsUsed: 1 }, false));
+  const opened = vi.fn();
+  window.addEventListener('billing:open-auth', opened);
+  let recovered;
+  await act(async () => { recovered = await (apiClient as any).unauthorizedHandler(); });
+  window.removeEventListener('billing:open-auth', opened);
+  expect(recovered).toBe(false);
+  expect(authService.isAuthenticated()).toBe(true);
+  expect(opened).toHaveBeenCalledOnce();
+  expect(opened.mock.calls[0][0].detail.seatQuestion).toMatchObject({ seatsUsed: 1 });
+  view.unmount();
+});
+
 it.each(['SEAT_DISABLED', 'WHATSAPP_MISMATCH'])('signs out and opens the sign-in form when a later bind answers %s', async code => {
   apiReady = true;
   const view = render(<StrictMode><App /></StrictMode>);

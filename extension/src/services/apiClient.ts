@@ -182,6 +182,7 @@ export class APIError extends Error {
 const CODE_STATUS: Record<string, number> = {
   UPGRADE_REQUIRED: 402,
   SEAT_LIMIT_REACHED: 402,
+  SEAT_CONFIRMATION_REQUIRED: 409,
   [EMAIL_VERIFICATION_REQUIRED]: 403,
   AI_QUOTA_EXCEEDED: 429,
   STORAGE_LIMIT_REACHED: 402,
@@ -193,7 +194,7 @@ function errorFromAnswer(answer: Partial<ServerErrorResponse>, httpStatus?: numb
   const { code, message, data } = answer;
   const isStatus = typeof code === 'number' && code >= 100 && code < 600;
   const status = httpStatus ?? (isStatus ? code : CODE_STATUS[String(code)] ?? 500);
-  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds'] as const)
+  const extra = Object.fromEntries((['feature', 'remaining', 'limit', 'usedBytes', 'limitBytes', 'retryAfterSeconds', 'seatsUsed', 'seatLimit'] as const)
     .filter(key => answer[key] !== undefined).map(key => [key, answer[key]]));
   return new APIError(message || 'Request failed', status, code || status,
     { ...(typeof data === 'object' && data !== null ? data : { rawData: data }), ...extra }, false);

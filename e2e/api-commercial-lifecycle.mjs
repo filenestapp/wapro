@@ -335,7 +335,7 @@ async function runLiveLifecycle() {
     features: PLANS.business.features,
   });
 
-  const bind2RetryRes = await requestJson(`${apiBaseUrl}/api/auth/bind-whatsapp`, {
+  const bindSeat2 = (extra) => requestJson(`${apiBaseUrl}/api/auth/bind-whatsapp`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -346,8 +346,16 @@ async function runLiveLifecycle() {
       displayName: 'E2E Seat 2',
       phone: phone2,
       locale: 'en',
+      ...extra,
     }),
   });
+  const bind2AskRes = await bindSeat2();
+  assert.equal(bind2AskRes.status, 409, `Seat #2 must be confirmed first: ${JSON.stringify(bind2AskRes.body)}`);
+  assert.equal(bind2AskRes.body?.code, 'SEAT_CONFIRMATION_REQUIRED');
+  assert.equal(bind2AskRes.body?.seatsUsed, 1);
+  assert.ok(bind2AskRes.body?.seatLimit >= 4);
+
+  const bind2RetryRes = await bindSeat2({ confirmNewSeat: true });
   assert.equal(bind2RetryRes.status, 200, `Seat #2 bind after Business upgrade failed: ${JSON.stringify(bind2RetryRes.body)}`);
   assertSubscriptionSnapshot(
     assertSuccessEnvelope(bind2RetryRes.body, 'bind-whatsapp seat #2').subscription,

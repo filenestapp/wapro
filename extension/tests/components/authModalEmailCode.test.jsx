@@ -345,6 +345,102 @@ describe('AuthModal email code, reset and Google', () => {
     expect(signedIn).not.toHaveBeenCalled();
   });
 
+  describe('a number that would take one more seat', () => {
+    const asks = (data = { seatsUsed: 2, seatLimit: 5 }) => new APIError('private diagnostic', 409, 'SEAT_CONFIRMATION_REQUIRED', data, false);
+    const question = /6580001111 is new in your workspace/;
+    let bind;
+    let logout;
+    let generation;
+    beforeEach(() => {
+      generation = 1;
+      cacheSubscriptionSnapshot({ planCode: 'business', status: 'active' });
+      vi.spyOn(authService, 'getSessionGeneration').mockImplementation(() => generation);
+      vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+      vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580001111@c.us' });
+      bind = vi.spyOn(authService, 'bindWhatsApp');
+      logout = vi.spyOn(authService, 'logout').mockImplementation(() => { generation += 1; });
+      renderModal();
+    });
+    const confirmations = () => bind.mock.calls.map(([, , options]) => options.confirmNewSeat);
+    const signIn = async () => {
+      vi.spyOn(authService, 'login').mockResolvedValue({});
+      open({ mode: 'login' });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      expect(await screen.findByText(question)).toBeInTheDocument();
+    };
+    const press = (name) => fireEvent.click(screen.getByRole('button', { name }));
+
+    it('is bound after a yes', async () => {
+      bind.mockRejectedValueOnce(asks()).mockResolvedValueOnce({});
+      await signIn();
+      expect(screen.getByText(/^2 of 5 seats are in use/)).toBeInTheDocument();
+      expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+      press('Use a seat');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(confirmations()).toEqual([false, true]);
+      expect(logout).not.toHaveBeenCalled();
+    });
+
+    it.each(['Cancel', 'Close', 'Escape'])('is not bound after %s, which signs out', async (way) => {
+      bind.mockRejectedValueOnce(asks());
+      await signIn();
+      if (way === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+      else press(way);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(bind).toHaveBeenCalledOnce();
+      expect(logout).toHaveBeenCalledOnce();
+    });
+
+    it('is not asked about again when the answer to the yes is missing', async () => {
+      bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce({});
+      await signIn();
+      press('Use a seat');
+      fireEvent.click(await screen.findByRole('button', { name: 'Retry WhatsApp connection' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(confirmations()).toEqual([false, true, true]);
+    });
+
+    it('is asked about again when another number is open by then', async () => {
+      bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(asks({ seatsUsed: 2 }));
+      await signIn();
+      whatsappService.getCurrentUser.mockResolvedValue({ id: '6580002222@c.us' });
+      press('Use a seat');
+      expect(await screen.findByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
+      expect(screen.queryByText(/seats are in use/)).not.toBeInTheDocument();
+      expect(confirmations()).toEqual([false, false]);
+    });
+
+    it('keeps the session when the last free seat was taken meanwhile', async () => {
+      bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(new APIError('full', 402, 'SEAT_LIMIT_REACHED', null, false));
+      await signIn();
+      press('Use a seat');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(logout).not.toHaveBeenCalled();
+    });
+
+    it('is asked about for a session that was signed in before, and never for a newer one', async () => {
+      const seatQuestion = { externalId: '6580001111@c.us', phone: '6580001111', seatsUsed: 2, seatLimit: 5 };
+      open({ mode: 'login', seatQuestion });
+      expect(await screen.findByText(question)).toBeInTheDocument();
+      // Another request to sign in does not hide the question.
+      open({ mode: 'register' });
+      expect(screen.getByText(question)).toBeInTheDocument();
+      generation += 1;
+      press('Use a seat');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(bind).not.toHaveBeenCalled();
+      expect(logout).not.toHaveBeenCalled();
+      bind.mockResolvedValueOnce({});
+      open({ mode: 'login', seatQuestion });
+      press('Use a seat');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(confirmations()).toEqual([true]);
+    });
+  });
+
   it('drops the notice of a refused number at the next attempt and on the other tab', async () => {
     vi.spyOn(authService, 'login').mockRejectedValue(new APIError('no', 401, 401, null, false));
     renderModal();

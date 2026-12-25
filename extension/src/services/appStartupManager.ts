@@ -29,7 +29,7 @@ import { rememberAccount } from './lastAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
-import { seatRefusalKey } from './auth/seatRefusal';
+import { askForSeat, seatQuestion, seatRefusalKey } from './auth/seatRefusal';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
@@ -222,6 +222,14 @@ class AppStartupManager {
             return;
           }
           this.pendingSeat = undefined;
+          const question = seatQuestion(bindError, currentUser);
+          if (question) {
+            // Stay local until the person has answered. The dialog binds the number or signs out.
+            authService.keepSessionOffline(currentUser.id);
+            this.updateState({ authStatus: 'offline', networkStatus: 'online' });
+            askForSeat(question);
+            return;
+          }
           if (bindError?.code === 'SEAT_LIMIT_REACHED') {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
