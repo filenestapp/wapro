@@ -102,6 +102,7 @@ export default {
   // Errors
   fileTooLarge: 'File too large (max {maxSize})',
   uploadNeedsCloudSync: 'Turn on Cloud Sync to add files',
+  numberNotConnected: 'This WhatsApp number is not connected to your account yet. Finish signing in, or reload WhatsApp and try again.',
   invalidFileType: 'Invalid file type',
   failedToLoadMedia: 'Failed to load media files',
   failedToDeleteMedia: 'Failed to delete media file',

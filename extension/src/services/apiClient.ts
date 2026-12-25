@@ -46,7 +46,7 @@ export function isAiPath(path: string): boolean {
 
 /** Requests that send or change the content of the account. AI requests only read what they get. */
 function isDataPath(path: string): boolean {
-  return !isAiPath(path) && /^\/(user|sync|events|upload)(\/|$)/.test(sanitizeApiPath(path));
+  return !isAiPath(path) && /^\/(user|sync|events|upload|integrations)(\/|$)/.test(sanitizeApiPath(path));
 }
 
 export function isPublicAuthPath(path: string): boolean {
@@ -410,10 +410,7 @@ class APIClient {
     this.requireAccountForAi(path);
     // The page scripts pass on the method as they got it.
     if (options.method) options = { ...options, method: options.method.toUpperCase() as HttpMethod };
-    // The callers wait as well. This holds back what does not ask first.
-    if (options.method && options.method !== 'GET' && isDataPath(path) && !this.numberConfirmedCheck()) {
-      throw new APIError('The WhatsApp number is not connected yet', 0, 'NUMBER_NOT_CONFIRMED', null, false);
-    }
+    this.requireConfirmedNumber(path, options.method);
 
     let errorToThrow: unknown;
 
@@ -513,6 +510,13 @@ class APIClient {
     }
     // Fallback to HTTP request
     return this._requestViaHTTP<TResponse, TBody>(path, options);
+  }
+
+  /** The callers wait as well. This holds back what does not ask first. */
+  private requireConfirmedNumber(path: string, method: string = 'GET'): void {
+    if (method !== 'GET' && isDataPath(path) && !this.numberConfirmedCheck()) {
+      throw new APIError('The WhatsApp number is not connected yet', 0, 'NUMBER_NOT_CONFIRMED', null, false);
+    }
   }
 
   // Option A: AI features are metered per account. Without one, ask the user to sign in instead
@@ -624,6 +628,7 @@ class APIClient {
     options: RequestOptions<TBody>
   ): Promise<ApiResponse<TResponse>> {
     const method = options.method ?? 'GET';
+    this.requireConfirmedNumber(path, method);
     const trace = this.startTrace(method, path, 'websocket');
 
     // Convert HTTP request to WebSocket action format
@@ -689,6 +694,7 @@ class APIClient {
    * Make request via HTTP (original implementation)
    */
   private async _requestViaHTTP<TResponse, TBody>(path: string, options: RequestOptions<TBody>): Promise<ApiResponse<TResponse>> {
+    this.requireConfirmedNumber(path, options.method);
     let url = '';
     if (path.startsWith('http')) {
       url = path;

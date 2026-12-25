@@ -173,7 +173,7 @@ const AuthModal = () => {
       const detail = event?.detail || {};
       const asked = seatAskedRef.current;
       // The question stays until it is answered, unless it is asked again or its session is gone.
-      if (asked && !detail.seatQuestion && !detail.noticeKey && authService.getSessionGeneration() === asked.generation) return;
+      if (asked && !detail.seatQuestion && !isSeatRefusalKey(detail.noticeKey) && authService.getSessionGeneration() === asked.generation) return;
       // Opening again replaces any sign-in still waiting for the browser.
       if (googleBusyRef.current) cancelGoogleCredentialRequest();
       attemptRef.current += 1;

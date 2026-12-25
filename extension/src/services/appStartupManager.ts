@@ -134,6 +134,7 @@ class AppStartupManager {
   private pendingSeat?: PendingSeat;
   // The session (see authService.getSessionGeneration) whose person is asked about a further seat.
   private askedGeneration?: number;
+  private monitoring = false;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
@@ -310,13 +311,17 @@ class AppStartupManager {
       callLogSyncManager.stopInterval();
     }
 
-    // 启动权限定时更新 - Always enabled for auth and permission checks
-    if (this.options.enablePermissionsUpdate !== false) {
-      this.startPermissionsMonitoring();
-    }
+    // Going online again goes on with the listeners of the first time.
+    if (!this.monitoring) {
+      this.monitoring = true;
+      // 启动权限定时更新 - Always enabled for auth and permission checks
+      if (this.options.enablePermissionsUpdate !== false) {
+        this.startPermissionsMonitoring();
+      }
 
-    // 启动网络状态监控
-    this.startNetworkMonitoring();
+      // 启动网络状态监控
+      this.startNetworkMonitoring();
+    }
 
     // Start workflow scheduler
     if (this.options.enableSync !== false) {
@@ -333,6 +338,7 @@ class AppStartupManager {
     websocketService.disconnect();
     this.updateState({ authStatus: 'offline', networkStatus: 'online' });
     this.stopSync();
+    workflowSchedulerService.stop();
     askForSeat(question);
   }
 
@@ -345,6 +351,8 @@ class AppStartupManager {
     const startup = this.startupGeneration;
     const generation = authService.getSessionGeneration();
     await this.rebuildSyncQueue();
+    // It counted the wait as an outage, and would be asked again only within a minute.
+    await networkManager.checkNetworkStatus();
     if (startup === this.startupGeneration && !stopped() && !this.sessionChangedSinceStartup && this.isCurrentSession(generation)) {
       await this.handleOnlineInitialization();
     }
@@ -452,6 +460,7 @@ class AppStartupManager {
     this.startupGeneration++;
     this.pendingSeat = undefined;
     this.askedGeneration = undefined;
+    this.monitoring = false;
     while (this.startupCleanupTasks.length > 0) {
       const cleanup = this.startupCleanupTasks.pop();
       cleanup?.();
@@ -472,7 +481,7 @@ class AppStartupManager {
   }
 
   private async readPublicConfig(force: boolean): Promise<boolean> {
-    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online') {
+    if (this.state.authStatus !== 'online' || this.state.networkStatus !== 'online' || !authService.isNumberConfirmed()) {
       return false;
     }
 
@@ -487,7 +496,8 @@ class AppStartupManager {
       return false;
     }
 
-    const isCurrent = watchAccount();
+    const sameAccount = watchAccount();
+    const isCurrent = () => sameAccount() && authService.isNumberConfirmed();
     const storageKey = this.getPublicConfigStorageKey();
     const notify = (changed: boolean) => window.dispatchEvent(new CustomEvent(SHARED_CONTENT_EVENT, { detail: { changed } }));
     try {
@@ -1016,8 +1026,9 @@ class AppStartupManager {
         debugLogger.log('AppStartupManager: Network recovered, checking auth status');
 
         // 网络恢复时，如果之前是离线状态，尝试重新认证
-        // (not after a sign-in/out in this panel: sync starts again only after a restart)
-        if (this.state.authStatus === 'offline' && !this.sessionChangedSinceStartup) {
+        // (not after a sign-in/out in this panel: sync starts again only after a restart;
+        // nor while the person is asked: the answer decides)
+        if (this.state.authStatus === 'offline' && !this.sessionChangedSinceStartup && !this.isWaitingForSeat()) {
           this.handleNetworkRecovery();
         }
       };

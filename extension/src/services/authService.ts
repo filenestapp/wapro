@@ -306,6 +306,8 @@ export const authService = {
         .catch((error) => {
           debugLogger.error('AuthService: Failed to connect WebSocket:', error);
         });
+      // It opens once the number is connected.
+      else websocketService.disconnect();
     }
 
     this._state.lastIdentifyResult = data;

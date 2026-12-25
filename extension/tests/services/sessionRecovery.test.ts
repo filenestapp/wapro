@@ -3,6 +3,8 @@ import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { SUBSCRIPTION_STORAGE_KEY } from '../../src/services/billingService';
 import { apiClient } from '../../src/services/apiClient';
+import { networkManager } from '../../src/services/networkManager';
+import workflowSchedulerService from '../../src/services/workflowSchedulerService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { websocketService } from '../../src/services/websocketService';
 import { defaultExtensionOperations } from '../../src/config/extensionPermissions';
@@ -204,6 +206,86 @@ describe('commercial startup during an API outage', () => {
     window.dispatchEvent(new Event('online'));
     await tick();
     expect(calls()).toEqual(['bind-whatsapp']);
+  });
+
+  describe('during the question', () => {
+    const question = () => Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2 }, { status: 409 });
+    const yes = async () => {
+      fetchMock.mockResolvedValueOnce(bound());
+      await authService.bindWhatsApp(seat, 'en', { confirmNewSeat: true });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const start = async () => {
+      fetchMock.mockResolvedValueOnce(question());
+      await appStartupManager.initialize(seat);
+      expect(appStartupManager.isWaitingForSeat()).toBe(true);
+    };
+    const reallyGoOnline = () => {
+      manager.handleOnlineInitialization.mockRestore();
+      const run = vi.spyOn(workflowSchedulerService, 'start').mockResolvedValue(undefined);
+      vi.spyOn(manager, 'performBidirectionalSync').mockResolvedValue(undefined);
+      vi.spyOn(manager, 'syncPublicConfig').mockResolvedValue(true);
+      return run;
+    };
+
+    it('is fully online after a yes that took more than a minute', async () => {
+      const run = reallyGoOnline();
+      await start();
+      // What its timer does every minute.
+      expect(await networkManager.checkNetworkStatus()).toBe(false);
+      await yes();
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+      expect(networkManager.getNetworkState().isOnline).toBe(true);
+      expect(manager.getState()).toMatchObject({ authStatus: 'online', networkStatus: 'online' });
+    });
+
+    it('goes on once after a question in the middle of the work', async () => {
+      const run = reallyGoOnline();
+      const stop = vi.spyOn(workflowSchedulerService, 'stop');
+      const permissions = vi.spyOn(authService, 'getPermissions').mockResolvedValue({} as any);
+      fetchMock.mockResolvedValueOnce(bound());
+      await appStartupManager.initialize(seat);
+      expect(run).toHaveBeenCalledOnce();
+      appStartupManager.waitForSeat({ externalId: seat.id, phone: '1' });
+      expect(stop).toHaveBeenCalled();
+      expect(await networkManager.checkNetworkStatus()).toBe(false);
+      // The network comes back, but only the answer decides.
+      const recovery = vi.spyOn(manager, 'handleNetworkRecovery').mockResolvedValue(undefined);
+      window.dispatchEvent(new Event('network:recovered'));
+      expect(recovery).not.toHaveBeenCalled();
+      permissions.mockClear();
+      await yes();
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+      expect(manager.getState()).toMatchObject({ authStatus: 'online', networkStatus: 'online' });
+      expect(permissions).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event('auth:network-recovered'));
+      expect(permissions).toHaveBeenCalledOnce();
+    });
+
+    it('stays local when the person signs out while the queue is read again', async () => {
+      await start();
+      manager.rebuildSyncQueue.mockImplementationOnce(async () => authService.logout());
+      await yes();
+      expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
+      expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    });
+
+    it('goes on only for the answer, not for a later sign-in', async () => {
+      await start();
+      await yes();
+      await yes();
+      expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
+      expect(manager.needsRestartForSync()).toBe(true);
+    });
+
+    it('forgets the question when the panel closes', async () => {
+      await start();
+      manager.cleanupStartupListeners();
+      expect(appStartupManager.isWaitingForSeat()).toBe(false);
+      manager.watchSessionChanges();
+      await yes();
+      expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    });
   });
 
   it('respects the seat limit without retrying or deleting the stored login', async () => {

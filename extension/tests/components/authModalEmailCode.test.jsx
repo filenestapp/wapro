@@ -453,6 +453,8 @@ describe('AuthModal email code, reset and Google', () => {
       expect(await screen.findByText(question)).toBeInTheDocument();
       open({ mode: 'login', seatQuestion: { externalId: '6580002222@c.us', phone: '6580002222' } });
       expect(screen.getByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
+      open({ mode: 'login', noticeKey: 'authRequiredAi' });
+      expect(screen.getByText(/6580002222 is new in your workspace/)).toBeInTheDocument();
       open({ mode: 'login', noticeKey: 'authSeatDisabled' });
       expect(screen.getByText(/seat of this WhatsApp number has been deactivated/)).toBeInTheDocument();
       expect(screen.queryByText(/is new in your workspace/)).not.toBeInTheDocument();

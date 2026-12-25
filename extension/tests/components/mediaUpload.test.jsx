@@ -36,7 +36,10 @@ vi.mock('../../src/utils/common', () => ({
   calculateFileChecksum: async (file) => 'hash-' + file.size,
   getImageDimensions: async () => ({ width: 1, height: 2 }),
 }));
-vi.mock('../../src/services/apiClient', () => ({ apiClient: { request: fx.upload } }));
+vi.mock('../../src/services/apiClient', async (importOriginal) => ({
+  ...await importOriginal(),
+  apiClient: { request: fx.upload },
+}));
 vi.mock('../../src/services/dataProvider', () => ({
   getDataProvider: () => ({
     media: {

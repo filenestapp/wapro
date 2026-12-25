@@ -31,6 +31,7 @@ const TEXT_BY_CODE: Record<string, string> = {
   CARD_TIMEOUT: 'cnErrCardSlow',
   UPGRADE_REQUIRED: 'cnErrPlan',
   EMAIL_VERIFICATION_REQUIRED: 'accessVerify',
+  NUMBER_NOT_CONFIRMED: 'numberNotConnected',
 };
 
 /** The failure types of a run. A type this version does not know gets a general text. */
