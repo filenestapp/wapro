@@ -55,6 +55,24 @@ function missingIn(kept: Content, duplicate: Content): Content {
   return missing;
 }
 
+/** If one run would remove more than this, it removes none. */
+export const MAX_DUPLICATES_AT_ONCE = 20;
+
+/** A person has one ID with the phone number and one without it. */
+const areTwoKinds = (a: string, b: string) => [a, b].map(id => id.split('@')[1]).sort().join() === 'c.us,lid';
+
+/** The contacts without the duplicates that cannot be right: not one pair of IDs, or an ID in two of them. */
+export function withSureDuplicates(contacts: WAContact[]): WAContact[] {
+  const count = new Map<string, number>();
+  for (const { id, duplicateIds } of contacts) {
+    for (const each of [id, ...duplicateIds ?? []]) count.set(each, (count.get(each) ?? 0) + 1);
+  }
+  const isSure = (id: string, others: string[]) =>
+    others.length === 1 && areTwoKinds(id, others[0]) && count.get(id) === 1 && count.get(others[0]) === 1;
+  // An empty list replaces one that was saved before.
+  return contacts.map(contact => ({ ...contact, duplicateIds: isSure(contact.id, contact.duplicateIds ?? []) ? contact.duplicateIds : [] }));
+}
+
 /**
  * WhatsApp can report one person with two IDs. The one of the chat is kept. Without a chat it is the one that is here
  * already, which is the same on all devices after a sync. Otherwise devices would remove each other's contact.
@@ -64,9 +82,8 @@ export function withKnownIds(contacts: WAContact[], known: DbContact[]): WAConta
   return contacts.map(contact => {
     const { id, hasChat, duplicateIds } = contact;
     if (!duplicateIds?.length || hasChat || ids.has(id)) return contact;
-    const other = [...duplicateIds].sort().find(duplicate => ids.has(duplicate));
-    if (!other) return contact;
-    return { ...contact, id: other, server: other.split('@')[1], duplicateIds: [id, ...duplicateIds.filter(duplicate => duplicate !== other)] };
+    const [other] = duplicateIds;
+    return ids.has(other) ? { ...contact, id: other, server: other.split('@')[1], duplicateIds: [id] } : contact;
   });
 }
 
@@ -90,7 +107,7 @@ async function hasHere(id: string, ...contents: Content[]): Promise<boolean> {
   return contents.every(content => hasAll(here, content)) && !(await changeWaits('contact', id));
 }
 
-/** As long as another contact lists an ID, the cloud changes that one instead of adding one with the ID. */
+/** An ID that gets a contact of its own does not belong to the one that lists it any more. */
 const unlist = ({ id }: DbContact) => remoteDataProvider.contacts.update(id, {}, { duplicateIds: [] } as any);
 
 /** Changes the contact in the cloud, also if it was deleted there or has never been there, and here. */
@@ -224,15 +241,21 @@ let running: Promise<void> | null = null;
 /** Leaves one contact of each person, with what was entered in all of them. It is not a deletion by the user. */
 export function removeDuplicates(contacts: WAContact[]): Promise<void> {
   running ??= (async () => {
+    const pairs: Array<{ id: string; duplicateId: string; hasChat: boolean }> = [];
+    for (const { id, hasChat, duplicateIds: [duplicateId] = [] } of withSureDuplicates(contacts)) {
+      if (duplicateId && await dbUtils.getContact(id, false) && await dbUtils.getContact(duplicateId, false)) pairs.push({ id, duplicateId, hasChat: !!hasChat });
+    }
+    if (pairs.length > MAX_DUPLICATES_AT_ONCE) {
+      debugLogger.warn('Too many duplicate contacts at once, none is removed:', pairs.length);
+      return;
+    }
     let changed = false;
-    for (const { id, hasChat, duplicateIds } of contacts) {
-      for (const duplicateId of duplicateIds ?? []) {
-        try {
-          if (await removeDuplicate(id, duplicateId, !!hasChat)) changed = true;
-        } catch (error) {
-          // Both stay, and the next sync of the contacts tries again.
-          debugLogger.warn('Failed to remove a duplicate contact:', error);
-        }
+    for (const { id, duplicateId, hasChat } of pairs) {
+      try {
+        if (await removeDuplicate(id, duplicateId, hasChat)) changed = true;
+      } catch (error) {
+        // Both stay, and the next sync of the contacts tries again.
+        debugLogger.warn('Failed to remove a duplicate contact:', error);
       }
     }
     if (changed) window.dispatchEvent(new CustomEvent(CONTACTS_CHANGED_EVENT));

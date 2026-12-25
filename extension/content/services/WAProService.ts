@@ -1,5 +1,6 @@
 // WhatsApp Pro Service - Core WhatsApp API wrapper
 import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, messageSendResult, WAContact } from '../../src/types/whatsapp';
+import { linkedIds, serializedId, withLinkedIds } from '../utils/contactIdentity';
 import { summarizeWaitingChats, type WaitingChat } from '../utils/waitingChats';
 import { debugLogger } from '../utils/debug';
 import { getReadableServerName } from '../../src/utils/common';
@@ -15,9 +16,7 @@ import { reconcileCallLogMessages } from '../../src/utils/callLogReconciliation'
 // WhatsApp does not say whether its block list is loaded. This long after the start, an empty one is probably loaded, or surely.
 const EMPTY_BLOCKLIST_WAIT_MS = 10_000;
 const EMPTY_BLOCKLIST_SURE_MS = 60_000;
-const UNKNOWN_NUMBER = 'Unknown number';
 
-const serializedId = (id: any): string => id?._serialized ?? (typeof id === 'string' ? id : '');
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
 
 export class WAProService extends Singleton<WAProService> {
@@ -403,98 +402,28 @@ export class WAProService extends Singleton<WAProService> {
       // Filter valid contacts
       const validContacts = contacts.filter(contact => contact.id && contact.id.user);
 
-      // Separate contacts into three groups:
-      // 1. Deduplicatable: have formattedPhone AND formattedPhone !== "Unknown number"
-      // 2. Unknown numbers: formattedPhone === "Unknown number" (exclude from deduplication)
-      // 3. No phone: formattedPhone is empty/undefined
-      const contactsWithPhone: any[] = [];
-      const unknownNumberContacts: any[] = []; // Contacts with formattedPhone === "Unknown number"
-      const contactsWithoutPhone: any[] = [];
+      // WhatsApp can report one person with two IDs. On all devices the same one is kept: the one with a chat,
+      // otherwise the one with the phone number. With two chats WhatsApp shows two people, and both stay.
+      const links = linkedIds(validContacts);
+      const reportedIds = new Set(validContacts.map(contact => contact.id._serialized));
+      const duplicateOf = (id: string) => {
+        const other = links.get(id);
+        return other && reportedIds.has(other) && !(chatMap.has(id) && chatMap.has(other)) ? other : undefined;
+      };
+      const isKept = ({ id }: any) => {
+        const duplicate = duplicateOf(id._serialized);
+        return !duplicate || chatMap.has(id._serialized) || (!chatMap.has(duplicate) && id.server === 'c.us');
+      };
 
-      for (const contact of validContacts) {
-        // Use contact's formattedPhone property directly
-        const formattedPhone = contact.formattedPhone;
+      // Skip profile picture fetching for better performance
+      const convertedContacts = await Promise.all(validContacts.filter(isKept)
+        .map(contact => this.convertContact(contact, chatMap.get(contact.id._serialized), false)));
 
-        // Check if formattedPhone is "Unknown number" - exclude from deduplication
-        const isUnknownNumber = formattedPhone === UNKNOWN_NUMBER;
-
-        if (formattedPhone && !isUnknownNumber) {
-          // Valid contact with phone and formattedPhone is not "Unknown number" - deduplicate these
-          contactsWithPhone.push({ contact, formattedPhone });
-        } else if (formattedPhone && isUnknownNumber) {
-          // formattedPhone is "Unknown number" - exclude from deduplication
-          unknownNumberContacts.push(contact);
-        } else {
-          // Contacts without phone number
-          contactsWithoutPhone.push(contact);
-        }
-      }
-
-      // Deduplicate contacts WITH formattedPhone using raw contact objects (before conversion)
-      // This avoids expensive convertContact operations for duplicates
-      const phoneMap = new Map<string, { contact: any; formattedPhone: string }[]>();
-
-      for (const item of contactsWithPhone) {
-        if (!phoneMap.has(item.formattedPhone)) {
-          phoneMap.set(item.formattedPhone, []);
-        }
-        phoneMap.get(item.formattedPhone)!.push(item);
-      }
-
-      // Select preferred contact for each phone number, on all devices the same one
-      // Priority: has active chat > @c.us > smallest ID
-      const dedupedRawContacts: Array<{ contact: any; formattedPhone: string; duplicateIds?: string[] }> = [];
-
-      for (const contactList of phoneMap.values()) {
-        if (contactList.length === 1) {
-          // No duplicates, add as-is
-          dedupedRawContacts.push({ ...contactList[0], duplicateIds: undefined });
-        } else {
-          const rank = ({ contact }: { contact: any }) => (contact.id.server === 'c.us' ? '0' : '1') + contact.id._serialized;
-          contactList.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
-          const preferred = contactList.find(item => chatMap.has(item.contact.id._serialized)) ?? contactList[0];
-          const duplicates = contactList.filter(item => item.contact.id._serialized !== preferred.contact.id._serialized);
-
-          // Store duplicate IDs
-          const duplicateIds = duplicates.length > 0 ? duplicates.map(d => d.contact.id._serialized) : undefined;
-
-          dedupedRawContacts.push({ ...preferred, duplicateIds });
-        }
-      }
-
-      // Combine deduplicated contacts + unknown number contacts + contacts without phone
-      // Then convert all contacts to WAContact format
-      const allContactsToConvert = [
-        ...dedupedRawContacts.map(item => item.contact),
-        ...unknownNumberContacts,
-        ...contactsWithoutPhone
-      ];
-
-      // Create a map of duplicate IDs to add after conversion
-      const duplicateIdsAfterConversion = new Map<string, string[]>();
-      for (const item of dedupedRawContacts) {
-        if (item.duplicateIds && item.duplicateIds.length > 0) {
-          duplicateIdsAfterConversion.set(item.contact.id._serialized, item.duplicateIds);
-        }
-      }
-
-      // Convert all contacts (including deduplicated ones)
-      const convertedContacts = await Promise.all(allContactsToConvert
-        .map(async contact => {
-          const chat = chatMap.get(contact.id._serialized);
-          // Skip profile picture fetching for better performance
-          return await this.convertContact(contact, chat, false);
-        })
-      );
-
-      // Add duplicateIds to converted contacts
       const blocked = this.findBlocked(validContacts);
-      for (const convertedContact of convertedContacts) {
-        if (blocked) convertedContact.isContactBlocked = blocked.has(convertedContact.id);
-        const duplicateIds = duplicateIdsAfterConversion.get(convertedContact.id);
-        if (duplicateIds) {
-          convertedContact.duplicateIds = duplicateIds;
-        }
+      for (const contact of convertedContacts) {
+        if (blocked) contact.isContactBlocked = blocked.isBlocked(contact.id);
+        // Also if there is none, so that a list that was saved before is replaced.
+        contact.duplicateIds = [duplicateOf(contact.id)].filter(id => id !== undefined);
       }
 
       return convertedContacts;
@@ -1184,34 +1113,37 @@ export class WAProService extends Singleton<WAProService> {
     return blocklist ? contactIds(contact).some(id => blocklist.has(id)) : undefined;
   }
 
-  /** The IDs of the blocked ones of these contacts and of the same persons, or null if WhatsApp does not say yet. */
-  private findBlocked(contacts: any[]): Set<string> | null {
+  /**
+   * The IDs of the blocked ones of these contacts and of the same persons, or null if WhatsApp does not say yet.
+   * `isBlocked` is undefined if it does not say it of this one.
+   */
+  private findBlocked(contacts: any[]): { ids: Set<string>; unsure: Set<string>; isBlocked: (id: string) => boolean | undefined } | null {
     const blocklist = this.readBlocklist();
     if (!blocklist) return null;
     const blocked = contacts.filter(contact => this.isBlocked(contact, blocklist));
-    const phones = new Set(blocked.map(contact => contact.formattedPhone).filter(phone => phone && phone !== UNKNOWN_NUMBER));
-    const others = contacts.filter(contact => phones.has(contact.formattedPhone));
-    return new Set([...blocklist, ...[...blocked, ...others].flatMap(contactIds)]);
+    const listed = window.WPP?.blocklist?.all?.() ?? [];
+    const { ids, unsure } = withLinkedIds([...blocklist, ...blocked.flatMap(contactIds)], [...listed.map(id => ({ id })), ...contacts]);
+    return { ids, unsure, isBlocked: id => (unsure.has(id) ? undefined : ids.has(id)) };
   }
 
-  /** Like isBlocked(), but also finds a contact that is blocked under another ID with the same phone number. */
+  /** Like isBlocked(), but also finds a contact that is blocked under another ID of the same person. */
   private async isBlockedPerson(contact: any): Promise<boolean | undefined> {
     const isBlocked = this.isBlocked(contact);
     if (isBlocked !== false || !this.readBlocklist()?.size) return isBlocked;
     const blocked = this.findBlocked([...await window.WPP?.contact.list() ?? [], contact]);
-    return blocked ? contactIds(contact).some(id => blocked.has(id)) : undefined;
+    return blocked?.isBlocked(serializedId(contact.id));
   }
 
   /**
    * The IDs of all blocked contacts. Waits a little for the block list, and returns null if WhatsApp does not say.
-   * An empty list is not sure while it may still be loading.
+   * An empty list is not sure while it may still be loading. Of the `unsure` ones it does not say it now.
    */
-  public async getBlockedContacts(): Promise<{ ids: string[]; isSure: boolean } | null> {
+  public async getBlockedContacts(): Promise<{ ids: string[]; isSure: boolean; unsure: string[] } | null> {
     const isEmpty = () => window.WPP?.blocklist?.all?.()?.length === 0 && this.isReadyFor(EMPTY_BLOCKLIST_WAIT_MS);
     for (let i = 0; i < 30 && !this.readBlocklist() && !isEmpty(); i++) await new Promise(resolve => setTimeout(resolve, 500));
     const blocked = this.findBlocked(await window.WPP?.contact.list() ?? []);
-    if (blocked) return { ids: [...blocked], isSure: true };
-    return isEmpty() ? { ids: [], isSure: false } : null;
+    if (blocked) return { ids: [...blocked.ids], isSure: true, unsure: [...blocked.unsure] };
+    return isEmpty() ? { ids: [], isSure: false, unsure: [] } : null;
   }
 
   // Download media
@@ -1912,12 +1844,7 @@ export class WAProService extends Singleton<WAProService> {
     // } catch (e) {
     //   // debugLogger.warn('WPP Bridge: Error getting status:', e, cid);
     // }
-    let phone = '';
-    if (contact.phoneNumber) {
-      phone = contact.phoneNumber?.user;
-    } else {
-      phone = contact.id.user;
-    }
+    const phone = contact.phoneNumber?.user || contact.id.user;
 
     let isMyContact = false;
     try {

@@ -638,25 +638,13 @@ class WhatsAppService {
               debugLogger.log('Contact not found in database, syncing WhatsApp contacts...');
               // Get current contact from WhatsApp to sync
               const waContact = await this.getContact(contactId);
-              if(waContact?.phone) {
-                const newContactId = waContact?.phone+'@c.us';
+              // Without a phone number of the person, `phone` is the one of the ID.
+              if (waContact?.phone && contactId.endsWith('@lid') && waContact.phone !== contactId.split('@')[0]) {
+                const newContactId = waContact.phone + '@c.us';
                 debugLogger.log('Converted contactId to', newContactId);
                 existingContact = await contactService.get(newContactId);
-                if(existingContact) {
-                  // Check whether existingContact.contactInof.duplicateIds contains contactId.
-                  if(existingContact.contactInfo.duplicateIds && existingContact.contactInfo.duplicateIds.length > 0) {
-                    let exist = false;
-                    for(let i = 0; i < existingContact.contactInfo.duplicateIds.length; i++) {
-                      if(existingContact.contactInfo.duplicateIds[i] === contactId) {
-                        exist = true;
-                        break;
-                      }
-                    }
-                    if(!exist) {
-                      existingContact.contactInfo.duplicateIds.push(contactId);
-                      await contactService.update(newContactId, {}, existingContact.contactInfo);
-                    }
-                  } else {
+                if (existingContact) {
+                  if (existingContact.contactInfo.duplicateIds?.join() !== contactId) {
                     existingContact.contactInfo.duplicateIds = [contactId];
                     await contactService.update(newContactId, {}, existingContact.contactInfo);
                   }

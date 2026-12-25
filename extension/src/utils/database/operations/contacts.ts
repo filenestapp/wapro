@@ -161,11 +161,12 @@ export const createContactOps = ({ db, log }: Deps) => ({
     return !!(await db.contacts.filter(({ contactInfo }) => !!contactInfo?.isContactBlocked).first());
   },
 
-  /** Saves which contacts are blocked. A change also goes to the cloud with the next contact sync. */
-  async saveBlockedContacts(ids: string[]): Promise<void> {
+  /** Saves which contacts are blocked. A change also goes to the cloud with the next contact sync. `unsure` ones stay as they are. */
+  async saveBlockedContacts(ids: string[], unsure: string[] = []): Promise<void> {
     const blocked = new Set(ids);
+    const unknown = new Set(unsure);
     const changed = await db.contacts
-      .filter(({ id, contactInfo }) => !!contactInfo && !!contactInfo.isContactBlocked !== blocked.has(id))
+      .filter(({ id, contactInfo }) => !!contactInfo && !unknown.has(id) && !!contactInfo.isContactBlocked !== blocked.has(id))
       .modify(({ id, contactInfo }) => { contactInfo.isContactBlocked = blocked.has(id); });
     if (changed > 0) invalidateContactCache();
   },

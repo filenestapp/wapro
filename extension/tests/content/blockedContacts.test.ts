@@ -52,10 +52,10 @@ it('is known a while after the start when the user has blocked nobody', async ()
   expect(await state()).toBeUndefined();
   vi.advanceTimersByTime(10_000);
   expect(await state()).toBeUndefined(); // the list may still be loading
-  expect(await service.getBlockedContacts()).toEqual({ ids: [], isSure: false });
+  expect(await service.getBlockedContacts()).toEqual({ ids: [], isSure: false, unsure: [] });
   vi.advanceTimersByTime(50_000);
   expect(await state()).toBe(false);
-  expect(await service.getBlockedContacts()).toEqual({ ids: [], isSure: true });
+  expect(await service.getBlockedContacts()).toEqual({ ids: [], isSure: true, unsure: [] });
 });
 
 it('is asked for by the panel, which waits for the list', async () => {
@@ -64,7 +64,7 @@ it('is asked for by the panel, which waits for the list', async () => {
   await vi.advanceTimersByTimeAsync(2_000);
   blocklist = [wid('a@c.us')];
   await vi.advanceTimersByTimeAsync(500);
-  expect(await answer).toEqual({ ids: ['a@c.us'], isSure: true });
+  expect(await answer).toEqual({ ids: ['a@c.us'], isSure: true, unsure: [] });
 
   service = new (WAProService as any)();
   blocklist = [];
@@ -76,8 +76,8 @@ it('is asked for by the panel, which waits for the list', async () => {
 it('covers every ID of the same person', async () => {
   contacts = [
     contact('1@lid', { phoneNumber: wid('1@c.us') }),
-    contact('2@lid', { formattedPhone: '+2' }), contact('2@c.us', { formattedPhone: '+2' }),
-    contact('3@lid', { formattedPhone: 'Unknown number' }), contact('4@lid', { formattedPhone: 'Unknown number' }),
+    contact('2@lid', { phoneNumber: wid('2@c.us') }), contact('2@c.us'),
+    contact('3@lid', { formattedPhone: '+65∙∙∙∙∙∙12' }), contact('4@lid', { formattedPhone: '+65∙∙∙∙∙∙12' }),
   ];
   blocklist = [wid('1@c.us'), wid('2@lid'), wid('3@lid')];
   expect(new Set((await service.getBlockedContacts()).ids)).toEqual(new Set(['1@c.us', '1@lid', '2@c.us', '2@lid', '3@lid']));
@@ -86,21 +86,6 @@ it('covers every ID of the same person', async () => {
   expect(all.map((item: any) => [item.id, item.isContactBlocked])).toEqual([
     ['1@lid', true], ['2@c.us', true], ['3@lid', true], ['4@lid', false],
   ]);
-});
-
-it.each([
-  ['no chat', [], '5@c.us'],
-  ['a chat', ['5@lid'], '5@lid'],
-  ['two chats', ['5@lid', '5@c.us'], '5@c.us'],
-])('keeps the same ID of a person in any order, with %s', async (_name, chats, kept) => {
-  (globalThis as any).WPP.chat.list = async () => chats.map(id => ({ id: wid(id) }));
-  const ids = ['5@c.us', '5@lid', '4@lid'];
-  for (const order of [ids, [...ids].reverse()]) {
-    contacts = order.map(id => contact(id, { formattedPhone: '+5' }));
-    const all = await service.getAllContacts();
-    expect(all.map((item: any) => item.id)).toEqual([kept]);
-    expect(all[0].duplicateIds.sort()).toEqual(ids.filter(id => id !== kept).sort());
-  }
 });
 
 const receive = async (type = 'chat', items: any[] = []) => {
@@ -117,7 +102,7 @@ const receive = async (type = 'chat', items: any[] = []) => {
 
 it('of a new message is what WhatsApp itself knows', async () => {
   vi.useRealTimers();
-  contacts = [contact('a@lid', { formattedPhone: 'a@c.us' }), contact('b@c.us')];
+  contacts = [contact('a@lid', { phoneNumber: wid('a@c.us') }), contact('b@c.us')];
   expect(await receive()).toBeUndefined();
   blocklist = [wid('b@c.us')];
   expect(await receive()).toBe(false); // a stranger, but not blocked

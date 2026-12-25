@@ -561,21 +561,22 @@ func (r *adminCallLogRepository) FindContactsForLogs(ctx context.Context, logs [
 
 func mapAdminCallLogContactsByMappings(contacts []models.CloudContact, mappings []models.CloudContactMapping) map[string]models.CloudContact {
 	result := make(map[string]models.CloudContact, len(contacts)+len(mappings))
-	for _, contact := range contacts {
-		if contact.IsDeleted {
+	for _, mapping := range mappings {
+		contact := mapping.Contact
+		if contact.ID == 0 || contact.IsDeleted || !isCloudContactIdentifier(&contact, mapping.LookupValue) {
 			continue
 		}
+		result[adminCallLogContactKey(mapping.TenantID, mapping.UserID, mapping.LookupValue)] = contact
 		result[adminCallLogContactKey(contact.TenantID, contact.UserID, contact.ContactExternalID)] = contact
 		if strings.TrimSpace(contact.Phone) != "" {
 			result[adminCallLogContactKey(contact.TenantID, contact.UserID, contact.Phone)] = contact
 		}
 	}
-	for _, mapping := range mappings {
-		contact := mapping.Contact
-		if contact.ID == 0 || contact.IsDeleted {
+	// Last, so that a contact with this ID comes before one that lists it as its duplicate.
+	for _, contact := range contacts {
+		if contact.IsDeleted {
 			continue
 		}
-		result[adminCallLogContactKey(mapping.TenantID, mapping.UserID, mapping.LookupValue)] = contact
 		result[adminCallLogContactKey(contact.TenantID, contact.UserID, contact.ContactExternalID)] = contact
 		if strings.TrimSpace(contact.Phone) != "" {
 			result[adminCallLogContactKey(contact.TenantID, contact.UserID, contact.Phone)] = contact

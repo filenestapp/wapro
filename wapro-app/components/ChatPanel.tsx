@@ -249,7 +249,7 @@ interface ChatPanelProps {
 
 export default function ChatPanel({ chatId, onBack, showBackButton = true }: ChatPanelProps) {
   const { t } = useI18n();
-  const { getContactById, getMainIdsByDuplicateId, contactsMap, markChatAsRead } = useContacts();
+  const { getContactById, contactsMap, markChatAsRead } = useContacts();
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -394,9 +394,7 @@ export default function ChatPanel({ chatId, onBack, showBackButton = true }: Cha
     setMenuOpen(false);
     setImagePreview({ show: false, url: '', caption: '' });
 
-    const mainIds = getMainIdsByDuplicateId(decodedChatId);
-    const contactIdToUse = mainIds.length > 0 ? mainIds[0] : decodedChatId;
-    const currentContact = getContactById(contactIdToUse);
+    const currentContact = getContactById(decodedChatId);
     if (currentContact) {
       setContactInfo(currentContact);
       setContactName(currentContact.name);
@@ -408,20 +406,18 @@ export default function ChatPanel({ chatId, onBack, showBackButton = true }: Cha
     setIsGroupChat(decodedChatId.includes('@g.us'));
     markChatAsRead(chatId);
     loadMessages(false);
-  }, [chatId, decodedChatId, getContactById, getMainIdsByDuplicateId, markChatAsRead, loadMessages]);
+  }, [chatId, decodedChatId, getContactById, markChatAsRead, loadMessages]);
 
   // Sync contact info once contactsMap loads
   useEffect(() => {
     if (contactsMap.size > 0) {
-      const mainIds = getMainIdsByDuplicateId(decodedChatId);
-      const contactIdToUse = mainIds.length > 0 ? mainIds[0] : decodedChatId;
-      const currentContact = getContactById(contactIdToUse) || getContactById(chatId);
+      const currentContact = getContactById(decodedChatId) || getContactById(chatId);
       if (currentContact) {
         setContactInfo(currentContact);
         setContactName(currentContact.name);
       }
     }
-  }, [contactsMap, chatId, decodedChatId, getContactById, getMainIdsByDuplicateId]);
+  }, [contactsMap, chatId, decodedChatId, getContactById]);
 
   useEffect(() => {
     if (isInitialLoad.current && messages.length > 0) {
