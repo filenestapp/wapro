@@ -7,8 +7,10 @@ import (
 // FileUpload is a stored file of a workspace. Files with the same content are stored once.
 type FileUpload struct {
 	BaseModel
-	TenantID    uint   `gorm:"index" json:"tenantId"`
-	UserID      uint   `gorm:"index" json:"userId"` // who uploaded it first, or again after the others had deleted it
+	TenantID uint `gorm:"index" json:"tenantId"`
+	// UserID uploaded it first, or again after the others had deleted it. After a deletion that arrived late it can also be
+	// the last uploader.
+	UserID      uint   `gorm:"index" json:"userId"`
 	FileKey     string `gorm:"size:500;index" json:"fileKey"`
 	FileName    string `gorm:"size:255" json:"fileName"`
 	FileURL     string `gorm:"size:1000" json:"fileUrl"`

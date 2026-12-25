@@ -51,6 +51,9 @@ func entryOfFormerUser(db *gorm.DB) *gorm.DB {
 		now, now)
 }
 
+// ErrFileDeleting refuses an upload that ended when the server was deleting the file. Another upload stores a new file.
+var ErrFileDeleting = errors.New("file is being deleted")
+
 // StorageLimitError refuses a file that does not fit into the storage of the workspace.
 type StorageLimitError struct {
 	UsedBytes, LimitBytes int64
@@ -64,7 +67,8 @@ type FileUploadRepository interface {
 	// Reserve takes the storage for a file. If the workspace has the same content already, it returns that file, which
 	// needs no upload when StoredAt is set. Otherwise the caller stores the object under the returned FileKey.
 	Reserve(ctx context.Context, file models.FileUpload, limitBytes int64) (*models.FileUpload, error)
-	// MarkStored returns a *StorageLimitError if the file was deleted meanwhile and there is no room to keep it.
+	// MarkStored returns a *StorageLimitError if the file was deleted meanwhile and there is no room to keep it, and
+	// ErrFileDeleting if it is too late to keep it.
 	MarkStored(ctx context.Context, file *models.FileUpload, userID uint, limitBytes int64) error
 	// StorageUsed is what the files of a workspace take, with the uploads that are running.
 	StorageUsed(ctx context.Context, tenantID uint) (int64, error)
@@ -177,6 +181,13 @@ func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.File
 		if err := lockTenantFiles(tx, file.TenantID); err != nil {
 			return err
 		}
+		var stored models.FileUpload
+		if err := tx.Select("id", "deleting_at").Where("id = ?", file.ID).Take(&stored).Error; err != nil {
+			return err
+		}
+		if stored.DeletingAt != nil {
+			return ErrFileDeleting
+		}
 		// Another device can have stored the same file and deleted it before this upload ended.
 		released, err := isReleased(tx, file.ID)
 		if err != nil {
@@ -191,7 +202,7 @@ func (r *fileUploadRepository) MarkStored(ctx context.Context, file *models.File
 				return &StorageLimitError{UsedBytes: used, LimitBytes: limitBytes}
 			}
 		}
-		if err := tx.Model(&models.FileUpload{}).Where("id = ? AND released_at IS NOT NULL AND deleting_at IS NULL", file.ID).
+		if err := tx.Model(&models.FileUpload{}).Where("id = ? AND released_at IS NOT NULL", file.ID).
 			Updates(map[string]any{"released_at": nil, "user_id": userID}).Error; err != nil {
 			return err
 		}

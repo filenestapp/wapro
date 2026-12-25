@@ -280,7 +280,6 @@
   "dashboard.usage": "套餐用量（{plan}）",
   "dashboard.usage.seats": "WhatsApp 座席",
   "dashboard.usage.ai": "本月 AI 点数",
-  "dashboard.usage.storage": "云存储（MB）",
   "dashboard.health": "系统状态",
   "dashboard.panelFailed": "加载失败",
   "dashboard.health.database": "数据库",

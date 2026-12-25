@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom';
 import apiService, { type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useFormat, useT } from '../i18n/useT';
+import { storageUsage } from '../config/billingPlans';
 import { useErrorText } from '../i18n/errorText';
 import PageHeader from '../components/portal/PageHeader';
 import MetricCard from '../components/portal/MetricCard';
@@ -185,12 +186,15 @@ const DashboardPage: React.FC = () => {
     </section>
   );
 
+  const count = (used: number, limit: number) => ({
+    text: `${format.number(used)} / ${format.number(limit)}`,
+    percent: percent(used, limit),
+    full: limit > 0 && used >= limit,
+  });
   const usage = subscription && [
-    { key: 'seats', label: t('dashboard.usage.seats'), used: subscription.seatsUsed, limit: subscription.seatLimit },
-    { key: 'ai', label: t('dashboard.usage.ai'), used: subscription.aiCreditsUsed, limit: subscription.aiCreditsLimit },
-    ...(typeof subscription.storageUsedMb === 'number'
-      ? [{ key: 'storage', label: t('dashboard.usage.storage'), used: Math.round(subscription.storageUsedMb), limit: subscription.storageLimitMb }]
-      : []),
+    { key: 'seats', label: t('dashboard.usage.seats'), ...count(subscription.seatsUsed, subscription.seatLimit) },
+    { key: 'ai', label: t('dashboard.usage.ai'), ...count(subscription.aiCreditsUsed, subscription.aiCreditsLimit) },
+    { key: 'storage', label: t('billing.storage'), ...storageUsage(subscription, format.number) },
   ];
 
   return (
@@ -254,12 +258,12 @@ const DashboardPage: React.FC = () => {
                 <div key={item.key}>
                   <div className="portal-usage__line">
                     <span>{item.label}</span>
-                    <span>{format.number(item.used)} / {format.number(item.limit)}</span>
+                    <span>{item.text}</span>
                   </div>
                   <Progress
-                    percent={percent(item.used, item.limit)}
+                    percent={item.percent}
                     showInfo={false}
-                    status={item.limit > 0 && item.used >= item.limit ? 'exception' : 'normal'}
+                    status={item.full ? 'exception' : 'normal'}
                     aria-label={item.label}
                   />
                 </div>

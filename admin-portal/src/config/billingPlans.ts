@@ -81,6 +81,30 @@ export const seatChange = (input: number | null | undefined, current: number) =>
   return { shown: input === undefined ? current : input, seats, changed: seats !== current };
 };
 
+/** A size in MB as the pages show it. `format` writes a number in the current language. */
+export const storageSize = (mb: number, format: (value: number) => string, round = Math.round) => {
+  if (mb > 0 && mb < 1) return `< ${format(1)} MB`;
+  return mb >= 1024 ? `${format(round((mb / 1024) * 10) / 10)} GB` : `${format(round(mb))} MB`;
+};
+
+/**
+ * The files of the workspace against its limit. Without `storageUsedBytes` only the limit is known.
+ * Rounding never makes the storage look full before it is.
+ */
+export const storageUsage = (
+  { storageUsedBytes, storageLimitMb }: { storageUsedBytes?: number; storageLimitMb: number },
+  format: (value: number) => string,
+) => {
+  const used = (storageUsedBytes ?? 0) / (1024 * 1024);
+  const limit = storageSize(storageLimitMb, format);
+  const full = storageLimitMb > 0 && used >= storageLimitMb;
+  return {
+    text: storageUsedBytes === undefined ? limit : `${storageSize(used, format, full ? Math.ceil : Math.floor)} / ${limit}`,
+    percent: storageLimitMb > 0 ? Math.min(100, Math.floor((used / storageLimitMb) * 100)) : 0,
+    full,
+  };
+};
+
 /**
  * How the workspace changes its plan. `portal`: a Stripe subscription exists, so Stripe changes it.
  * `upgrade`: that subscription is a Pro plan that can move to Business now.
