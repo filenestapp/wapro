@@ -1,5 +1,5 @@
 // WhatsApp Pro Service - Core WhatsApp API wrapper
-import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, messageSendResult, WAContact, type WAListState } from '../../src/types/whatsapp';
+import { ChatLastMessageIdMap, ChatMessage, ChatMessagesMap, EventMessageOptions, GroupInfo, messageSendResult, WAContact, type WAListState } from '../../src/types/whatsapp';
 import { linkedIds, serializedId, withLinkedIds } from '../utils/contactIdentity';
 import { summarizeWaitingChats, type WaitingChat } from '../utils/waitingChats';
 import { debugLogger } from '../utils/debug';
@@ -504,6 +504,9 @@ export class WAProService extends Singleton<WAProService> {
 
       if (!Array.isArray(participants)) throw new Error('The group members are not available');
 
+      // The same person can be saved with the other ID.
+      const links = linkedIds(participants.map((participant: any) => participant?.contact || participant).filter(Boolean));
+
       // Use Promise.all to wait for all async operations
       const contactPromises = participants
         .filter(participant => participant)
@@ -513,6 +516,7 @@ export class WAProService extends Singleton<WAProService> {
             debugLogger.log('participant', rawContact);
             // No pictures: that would be one request to WhatsApp per member.
             const contact = await this.convertContact(rawContact, undefined, false);
+            contact.linkedId = links.get(contact.id);
             contact.isAdmin = !!participant.isAdmin;
             contact.isSuperAdmin = !!participant.isSuperAdmin;
             debugLogger.log('contact', contact);
@@ -530,6 +534,30 @@ export class WAProService extends Singleton<WAProService> {
       debugLogger.error('Error getting group participants:', error);
       throw error;
     }
+  }
+
+  /**
+   * What WhatsApp Web already knows about its groups, or about one of them. Nothing is asked for: a group that is not
+   * loaded yet has no `role` and no `isMember`.
+   */
+  public async getGroups(groupId?: string): Promise<GroupInfo[]> {
+    const chats: any[] = groupId
+      ? [window.WPP?.chat?.get(groupId)].filter(Boolean)
+      : await window.WPP!.chat.list({ onlyGroups: true, ignoreGroupMetadata: true });
+    return chats.map(chat => {
+      const data = chat.groupMetadata;
+      const members = data?.participants;
+      const count: number = members?.length ?? members?.getModelsArray?.().length ?? 0;
+      const isMember = members?.iAmMember?.() ? true : count > 0 || chat.isReadOnly ? false : undefined;
+      return {
+        id: chat.id._serialized,
+        isCommunity: !!data?.isParentGroup || data?.groupType === 'COMMUNITY',
+        memberCount: count || Number(data?.size) || undefined,
+        onlyAdminsSend: data ? !!data.announce : undefined,
+        isMember,
+        role: isMember ? (members.iAmSuperAdmin?.() ? 'owner' : members.iAmAdmin?.() ? 'admin' : 'member') : undefined,
+      } as GroupInfo;
+    });
   }
 
   public async forwardMessages(toChatId: string, messageIds: string[], options?: any): Promise<any[]> {

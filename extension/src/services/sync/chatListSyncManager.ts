@@ -16,6 +16,8 @@ import { mediaSession } from '../mediaService';
 import { refreshBlockedContacts } from './blockedContacts';
 import { contactSyncManager } from './contactSyncManager';
 import { settingService } from '../settingService';
+import { groupsOfMessage, isGroupId } from '../../utils/groupIds';
+import { isChoiceUnsure, isGroupOff, isSince, uploadsFrom } from '../../utils/groupSync';
 import type { ModuleSyncResult } from '../appStartupManager';
 
 const LAST_CHAT_LIST_SYNC_KEY = 'chatListLastSync';
@@ -310,7 +312,8 @@ class ChatListSyncManager {
   /**
    * Fetches the noted media files, a few at a time, and uploads each message again with its link.
    * A file that cannot be fetched stays noted. The more often that happens, the longer it waits.
-   * The files of blocked contacts, and files without room in the storage, stay noted as they are.
+   * The files of blocked contacts and of groups that are not switched on, and files without room in the storage, stay
+   * noted as they are.
    */
   private async uploadPendingMedia(): Promise<void> {
     // During a run over all chats the text goes first. The run starts the media at its end.
@@ -326,15 +329,23 @@ class ChatListSyncManager {
       if (await due().count() === 0) return;
       if (!(await refreshBlockedContacts()) || !sameAccount()) return;
       const blocked = new Set((await contacts.toArray()).filter(contact => contact.contactInfo?.isContactBlocked).map(({ id }) => id));
-      const allowed = () => due().filter(({ chatId }) => !chatId || !blocked.has(chatId));
-      const withoutRoom = () => {
+      // Read again for each step: a group can be switched off at any time.
+      const allowed = async () => {
+        const groups = new Set<string>();
+        await due().each(({ chatId, messageId }) => groupsOfMessage(chatId, messageId).forEach(group => groups.add(group)));
+        const off = new Set<string>();
+        for (const group of groups) if (await isGroupOff(group)) off.add(group);
+        return due().filter(({ chatId, messageId }) => (!chatId || !blocked.has(chatId))
+          && !groupsOfMessage(chatId, messageId).some(group => off.has(group)));
+      };
+      const withoutRoom = async () => {
         const room = storageRoom();
-        return allowed().filter(({ bytes }) => !hasStorageRoom(bytes, room)).count();
+        return (await allowed()).filter(({ bytes }) => !hasStorageRoom(bytes, room)).count();
       };
       if (await withoutRoom() > 0) await rereadStorage();
       while (await this.canUploadMessages() && sameAccount()) {
         const room = storageRoom();
-        const pending = await allowed().filter(({ bytes }) => hasStorageRoom(bytes, room))
+        const pending = await (await allowed()).filter(({ bytes }) => hasStorageRoom(bytes, room))
           .limit(MAX_MEDIA_UPLOADS).toArray();
         if (pending.length === 0) {
           if (await withoutRoom() > 0) remindStorageFull();
@@ -484,8 +495,11 @@ class ChatListSyncManager {
 
       const states = new Map((await db.chatUploads.where('account').equals(currentAccount()).toArray())
         .map(state => [state.chatId, state]));
-      const contacts = (await this.getContactsWitChats()).filter(contact => !contact.contactInfo.isContactBlocked
-        && needsSync(contact, states.get(contact.id) ?? { account: currentAccount(), chatId: contact.id }));
+      const contacts: DbContact[] = [];
+      for (const contact of await this.getContactsWitChats()) {
+        if (!contact.contactInfo.isContactBlocked && !(await isGroupOff(contact.id))
+          && needsSync(contact, states.get(contact.id) ?? { account: currentAccount(), chatId: contact.id })) contacts.push(contact);
+      }
       debugLogger.log(`${label} chat sync: ${contacts.length} chats`);
 
       let failedCount = 0;
@@ -593,7 +607,7 @@ class ChatListSyncManager {
 
   /**
    * Uploads a message that has just arrived. Returns whether the server has it. After a failure the
-   * chat is noted, whatever its preview says, and uploaded soon.
+   * chat is noted, whatever its preview says, and uploaded soon. The messages of a group that is not switched on stay here.
    */
   async uploadMessage(contactId: string, message: ChatMessage): Promise<boolean> {
     const database = getCurrentDatabase();
@@ -601,7 +615,12 @@ class ChatListSyncManager {
     const sameAccount = this.watchAccount();
     await this.noteMessage(contactId, message)
       .catch(error => debugLogger.error('Failed to note a late message:', error));
+    if (!(await this.canUploadMessages())) return false;
+    const from = await uploadsFrom(contactId);
+    const isUnsure = from === null && await isChoiceUnsure(contactId);
+    if (!isUnsure && !isSince(from, message.timestamp)) return false;
     try {
+      if (isUnsure) throw new Error('It is not known whether the group is still switched on');
       const refused = await this.syncChatMessages([message], sameAccount);
       const isStored = !!message.id && refused?.length === 0;
       if (isStored && sameAccount()) {
@@ -667,6 +686,7 @@ class ChatListSyncManager {
       missed.unnoted = undefined;
     }
     if (contact.contactInfo.isContactBlocked) return true;
+    if (await isGroupOff(contactId)) return !(await isChoiceUnsure(contactId)); // unsure: it is tried again
     // A chat without any upload is left to the runs over all chats, like in syncContactMessages().
     if (!(await this.readUploadState(database, currentAccount(), contactId)).cursorId) return true;
     if (!sameAccount()) return true;
@@ -677,6 +697,15 @@ class ChatListSyncManager {
     // Another message may have been missed meanwhile.
     const state = await this.readUploadState(database, currentAccount(), contactId);
     return state.missedSince === undefined || !isDue(state);
+  }
+
+  /** The last message of a group went to the cloud without its text while it was not known whether the group is still on. */
+  private async sendLastText(groupId: string): Promise<void> {
+    const saved = await getCurrentDatabase().contacts.get(groupId);
+    const { lastMessage, lastMessageTimestamp } = saved?.customData ?? {};
+    if (!lastMessage) return;
+    await hybridDataProvider.contacts.update(groupId, { lastMessage, lastMessageTimestamp }, saved!.contactInfo)
+      .catch(error => debugLogger.warn('The last message of a group was not sent with it:', error));
   }
 
   /** What is known about the uploads of one chat for the current account. */
@@ -705,6 +734,7 @@ class ChatListSyncManager {
 
     if (contactInfo.isContactBlocked) return unchanged;
     if (state) {
+      if (await isGroupOff(contact.id)) return unchanged;
       const upload = this.uploads.get(contact.id);
       const running = upload?.sameAccount() ? upload.result : undefined;
       if (!running && (isFirstSync || !this.isNewsDue(contact, state) || !this.hasNews(contact, state))) return unchanged;
@@ -954,6 +984,8 @@ class ChatListSyncManager {
     const uploaded = { messageCount: 0, refusedCount: 0, lastSyncedMessageId: '', lastSyncedMessageTimestamp: 0 };
     let batchCount = 0;
     let isStopped = false;
+    let isOff = false; // a group that is not switched on (any more)
+    let from = 0; // a group is uploaded from the moment it was switched on
     let isHistoryNew = false; // its start was read in this run, so it still exists
     let isNewestEmpty = false;
     const refusedNow: string[] = [];
@@ -977,19 +1009,26 @@ class ChatListSyncManager {
       report(phase);
       const history = await read().catch(error => { throw new ChatFailure(String(error?.message ?? error)); });
       if (cancelled()) return null;
-      const messages = await this.withMediaLinks(database, account, history);
-      const page = messages.filter(message => message?.id);
+      const start = await uploadsFrom(contactId);
+      if (start === null) {
+        isOff = true;
+        return null;
+      }
+      const page = history.filter(message => message?.id);
+      const messages = await this.withMediaLinks(database, account,
+        history.filter(message => isSince(start, message?.timestamp)));
       if (messages.length === 0) return page;
+      const sent = messages.filter(message => message?.id);
       const refused = await this.syncChatMessages(messages, sameAccount, options.signal);
       if (!refused) {
         isStopped = true;
         return null;
       }
-      if (sameAccount()) await this.noteMissingMedia(database, account, contactId, page);
+      if (sameAccount()) await this.noteMissingMedia(database, account, contactId, sent);
       batchCount++;
-      uploaded.messageCount += page.length - refused.length;
+      uploaded.messageCount += sent.length - refused.length;
       uploaded.refusedCount += refused.length;
-      const latest = page[page.length - 1];
+      const latest = sent[sent.length - 1];
       if (latest && latest.timestamp > uploaded.lastSyncedMessageTimestamp) {
         uploaded.lastSyncedMessageId = latest.id;
         uploaded.lastSyncedMessageTimestamp = latest.timestamp;
@@ -1008,7 +1047,8 @@ class ChatListSyncManager {
     const readNewest = () => this.getFirstTimeSyncMessages(chatId, batchSize, parseQuoteMsg, false, true);
 
     /** Uploads the newest page. What lies between it and the time until is left as the rest of the history. */
-    const uploadNewest = async (until: number, reset = false): Promise<boolean> => {
+    const uploadNewest = async (wantedUntil: number, reset = false): Promise<boolean> => {
+      const until = Math.max(wantedUntil, from);
       const page = await uploadPage('fetching', readNewest);
       if (!page) return false;
       const oldest = page[0];
@@ -1041,9 +1081,10 @@ class ChatListSyncManager {
       const full = options.mode === 'full';
       if (full || !state.cursorId) {
         if (!(await uploadNewest(0, full))) return false;
-      } else if (state.missedSince !== undefined) {
+      } else if (state.missedSince !== undefined || (state.cursorTime ?? 0) < from) {
         // A message noted during an upload can be newer than the cursor. Nothing between them may be left out.
-        if (!(await uploadNewest(Math.min(state.missedSince, state.cursorTime ?? state.missedSince)))) return false;
+        const cursorTime = state.cursorTime ?? state.missedSince ?? 0;
+        if (!(await uploadNewest(Math.min(state.missedSince ?? cursorTime, cursorTime)))) return false;
       } else {
         let cursorId = state.cursorId;
         const seen = new Set([cursorId]);
@@ -1094,7 +1135,8 @@ class ChatListSyncManager {
       const mayRestart = failures % 3 === 2;
       let isRestarted = false;
       for (let first = true; backfill; first = false) {
-        const { oldestId, until }: { oldestId: string; until: number } = backfill;
+        const oldestId: string = backfill.oldestId;
+        const until = Math.max(backfill.until, from);
         const page = await uploadPage('syncing', () => readBefore(oldestId)().catch(error => {
           if (!first || !isResumed || !mayRestart) throw error;
           isRestarted = true;
@@ -1127,7 +1169,7 @@ class ChatListSyncManager {
       return true;
     };
 
-    const finish = (success: boolean): UploadResult => ({ success, ...uploaded, ...(isStopped ? { stopped: true } : {}) });
+    const finish = (success: boolean): UploadResult => ({ success: success || isOff, ...uploaded, ...(isStopped ? { stopped: true } : {}) });
     let failedPart: 'new' | 'history' = 'new';
     try {
       if (!(await this.canUploadMessages())) {
@@ -1136,11 +1178,14 @@ class ChatListSyncManager {
       }
       const contact = await database.contacts.get(contactId);
       if (!contact) return finish(false);
-      if (contact.contactInfo.isContactBlocked) return finish(true);
+      const start = await uploadsFrom(contactId);
+      if (contact.contactInfo.isContactBlocked || start === null) return finish(true);
+      from = start;
       await save(state => state); // from now on, noteMessage() finds it
       const state = await readState();
       if (options.mode === 'full' || options.force || (this.hasNews(contact, state) && this.isNewsDue(contact, state))) {
         if (!(await uploadNew(contact))) return finish(false);
+        if (isGroupId(contactId) && uploaded.messageCount > 0 && sameAccount()) await this.sendLastText(contactId);
       }
       failedPart = 'history';
       if (!options.newOnly && !(await uploadHistory())) return finish(false);

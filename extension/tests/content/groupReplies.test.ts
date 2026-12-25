@@ -165,6 +165,37 @@ it('reads the members of a group without a request for each picture, and says wh
   await expect(page.getGroupParticipants(group)).rejects.toThrow('group not found');
 });
 
+it('tells the role in each group, and says nothing about a group that is not loaded', async () => {
+  const chat = (id: string, groupMetadata?: any, more = {}) => ({ id: { _serialized: id }, groupMetadata, ...more });
+  const me = (member: boolean, admin: boolean, owner: boolean, length = 3) =>
+    ({ length, iAmMember: () => member, iAmAdmin: () => admin, iAmSuperAdmin: () => owner });
+  const chats = [
+    chat('1@g.us', { participants: me(true, true, true) }),
+    chat('2@g.us', { announce: true, participants: me(true, true, false) }),
+    chat('3@g.us', { participants: me(true, false, false) }),
+    chat('4@g.us', { participants: me(false, false, false) }),
+    chat('5@g.us', { size: 40, participants: me(false, false, false, 0) }),
+    chat('6@g.us', undefined, { isReadOnly: true }),
+    chat('7@g.us', { isParentGroup: true, participants: me(true, false, false) }),
+  ];
+  const list = vi.fn(async () => chats);
+  (window as any).WPP.chat = { list, get: (id: string) => chats.find(({ id: { _serialized } }) => _serialized === id) };
+  const shown = (await page.getGroups()).map(({ role, isMember, memberCount, onlyAdminsSend, isCommunity }: any) =>
+    [role, isMember, memberCount, onlyAdminsSend, isCommunity]);
+  expect(shown).toEqual([
+    ['owner', true, 3, false, false],
+    ['admin', true, 3, true, false],
+    ['member', true, 3, false, false],
+    [undefined, false, 3, false, false],
+    [undefined, undefined, 40, false, false],
+    [undefined, false, undefined, undefined, false],
+    ['member', true, 3, false, true],
+  ]);
+  expect(list).toHaveBeenCalledWith(expect.objectContaining({ onlyGroups: true, ignoreGroupMetadata: true }));
+  expect((await page.getGroups('2@g.us')).map(({ id }: any) => id)).toEqual(['2@g.us']);
+  expect(await page.getGroups('9@g.us')).toEqual([]);
+});
+
 it('sends a message again without the quote only when WhatsApp refused the quote', async () => {
   const sendTextMessage = vi.fn();
   (window as any).WPP.chat = { sendTextMessage, getMessageById: async () => ({}) };

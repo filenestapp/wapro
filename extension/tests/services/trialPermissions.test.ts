@@ -58,7 +58,7 @@ const allowedTabs = (pages: Flags) => TABS.filter((id) => isPageAllowed(pages, i
 const allowedOps = (ops: Flags) => Object.keys(ops).filter((k) => ops[k]).sort();
 const minus = (all: string[], ...drop: string[][]) => all.filter((k) => !drop.flat().includes(k)).sort();
 
-const FREE_TABS = ['contacts', 'dashboard', 'message-templates', 'settings'];
+const FREE_TABS = ['contacts', 'dashboard', 'groups', 'message-templates', 'settings'];
 // A signed-in Free workspace also gets the limited bulk sends (contract §4.1.2). The client's own
 // defaults, for guests and unconfirmed sessions, do not.
 const SIGNED_IN_FREE_TABS = [...FREE_TABS, 'bulk-message'].sort();
@@ -156,9 +156,9 @@ afterEach(() => {
 });
 
 describe('#120 panel tab matrix against the server plan policy', () => {
-  it('has 17 panel entries and a closed 16-page / 36-operation catalog on every plan', () => {
-    expect(TABS).toHaveLength(17);
-    expect(new Set(TABS).size).toBe(17);
+  it('has 18 panel entries and a closed 16-page / 36-operation catalog on every plan', () => {
+    expect(TABS).toHaveLength(18);
+    expect(new Set(TABS).size).toBe(18);
     for (const plan of ['free', 'pro', 'business'] as const) {
       expect(Object.keys(PLANS[plan].pages).sort()).toEqual(Object.keys(defaultExtensionPages).sort());
       expect(Object.keys(PLANS[plan].operations).sort()).toEqual(Object.keys(defaultExtensionOperations).sort());
@@ -173,14 +173,14 @@ describe('#120 panel tab matrix against the server plan policy', () => {
     expect(allowedTabs(normalizeExtensionPermissions().pages)).toEqual(FREE_TABS);
   });
 
-  it('maps Free 5/17, Business 17/17 and Pro to the exact policy matrix', () => {
+  it('maps Free 6/18, Business 18/18 and Pro to the exact policy matrix', () => {
     const { policy, tabs, ops } = proPolicy();
     expect(allowedTabs(PLANS.free.pages)).toEqual(SIGNED_IN_FREE_TABS);
     expect(allowedTabs(PLANS.business.pages)).toEqual([...TABS].sort());
     expect(allowedOps(PLANS.business.operations)).toHaveLength(36);
     expect(allowedTabs(PLANS.pro.pages)).toEqual(tabs);
     expect(allowedOps(PLANS.pro.operations)).toEqual(ops);
-    expect(tabs).toHaveLength(policy === 'target' ? 15 : 13);
+    expect(tabs).toHaveLength(policy === 'target' ? 16 : 14);
     expect(ops).toHaveLength(policy === 'target' ? 32 : 28);
   });
 
@@ -200,7 +200,7 @@ describe('#120 panel tab matrix against the server plan policy', () => {
     expect(pickGroupPage(automation, PLANS.business.pages, 'message-forwarding')).toBe('message-forwarding');
   });
 
-  it('gives a signed-out guest Free plus the contract guest Bulk allowance (5/17)', () => {
+  it('gives a signed-out guest Free plus the contract guest Bulk allowance (6/18)', () => {
     apiClient.setAuthToken(null);
     return authService.getPermissions().then((p) => {
       expect(allowedTabs(p.pages)).toEqual([...FREE_TABS, 'bulk-message'].sort());
@@ -252,7 +252,7 @@ describe('#120 sign-in, refresh, offline and logout sequence', () => {
     reply = PLANS.pro;
     const after = await authService.getPermissions();
     expect(allowedTabs(after.pages)).toEqual(proPolicy().tabs);
-    expect(seen.map((p) => allowedTabs(p.pages).length)).toEqual([5, proPolicy().tabs.length]);
+    expect(seen.map((p) => allowedTabs(p.pages).length)).toEqual([6, proPolicy().tabs.length]);
   });
 
   it('keeps role denials from /auth/permissions in authService state', async () => {

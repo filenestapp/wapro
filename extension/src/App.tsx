@@ -29,6 +29,7 @@ import Connections from './pages/Connections/index';
 import AIAnalysis from './pages/AIAnalysis/index';
 import MediaLibrary from './pages/MediaLibrary/index';
 import CallLogs from './pages/CallLogs/index';
+import Groups from './pages/Groups/index';
 import StatsHistory from './pages/StatsHistory/index';
 import MessageStats from './pages/MessageStats/index';
 import Plugins from './pages/Plugins/index';
@@ -66,6 +67,7 @@ type PageType =
 'ai-analysis' |
 'media-library' |
 'call-logs' |
+'groups' |
 'plugins' |
 'default';
 
@@ -492,6 +494,8 @@ function AppContent(): JSX.Element {
         return <AIAnalysis />;
       case 'media-library':
         return <MediaLibrary />;
+      case 'groups':
+        return <Groups onPageChange={setCurrentPage} />;
       case 'call-logs':
         return <CallLogs />;
       case 'plugins':

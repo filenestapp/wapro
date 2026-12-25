@@ -1,3 +1,4 @@
+import { isGroupId } from '../../../src/utils/groupIds';
 import { ChatMessage, PostMessage, WorkflowContext } from "../../../src/types/whatsapp";
 import { debugLogger } from '../../utils/debug';
 import { Singleton } from "../../utils/Singleton";
@@ -796,6 +797,8 @@ export class MessageService extends Singleton<MessageService> {
    */
   public async parseMessage(message: ChatMessage, parseQuoteMsg: boolean = true, download: boolean = true, session?: string): Promise<ChatMessage> {
     if (parseQuoteMsg && message.quotedMsg && message.quotedMsg.mediaKey) {
+      // WhatsApp may give the person who wrote it as the chat. What is quoted in a group belongs to the group.
+      if (isGroupId(message.chatId)) message.quotedMsg.chatId = message.chatId;
       message.quotedMsg = await this.parseMessage(message.quotedMsg, parseQuoteMsg, download);
     }
 

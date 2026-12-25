@@ -56,7 +56,8 @@ import {
   getMessageType,
   hasPlaceholders,
   parseContent,
-  replacePlaceholders
+  replacePlaceholders,
+  GetDisplayNameFromContact,
 } from '../../utils/functions';
 import { convertContactIdFromKey, convertContactIdToKey } from '../../utils/common';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
@@ -208,6 +209,8 @@ const BulkMessage = () => {
   const {
     contacts,
     groups,
+    closedGroups,
+    readClosedGroups,
     contactMap,
     availableTags,
     loading,
@@ -322,7 +325,9 @@ const BulkMessage = () => {
   const selectedContacts = useMemo(() => oneOfEach(selectedContactsState), [oneOfEach, selectedContactsState]);
   const setSelectedContacts = useCallback(update =>
     setSelectedContactsState(previous => (typeof update === 'function' ? update(oneOfEach(previous)) : update)), [oneOfEach]);
-  const picker = useContactFilters(contacts, groups, activeTab, selectedContacts, contactMap);
+  useEffect(() => { readClosedGroups(); }, [activeTab, readClosedGroups]);
+  const checkingGroupsRef = useRef(false);
+  const picker = useContactFilters(contacts, groups, activeTab, selectedContacts, contactMap, closedGroups);
   const { filteredContacts, recipientTags: tagNames } = picker;
   const recipientSafetySummary = useMemo(() => {
     const selectedContactObjects = Array.from(selectedContacts)
@@ -1182,6 +1187,14 @@ const BulkMessage = () => {
     return true;
   }
 
+  // What would be sent now. A click that has waited compares it with what it was made for.
+  const draft = [
+    selectedContactsState, messageType, messageContent, messageMedia, isRandomTextMode, randomTexts, listConfig, eventConfig,
+    selectedTemplate, campaignName, isScheduled, scheduledDateTime, messageDelay,
+  ];
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
+
   // Handler for sending messages (from original validation logic)
   const handleSendClick = async ({ confirmedRecipientRisk = false } = {}) => {
     if (!canSendBulkMessage) {
@@ -1201,6 +1214,23 @@ const BulkMessage = () => {
           spam: recipientSafetySummary.spamCount,
         })
       });
+      return;
+    }
+    if (checkingGroupsRef.current) return; // a click before is still waiting for WhatsApp
+    const closedIn = groupsHere => Array.from(selectedContacts).filter(id => groupsHere.has(id));
+    let closed = closedIn(closedGroups);
+    if (closed.length > 0) {
+      checkingGroupsRef.current = true;
+      closed = closedIn(await readClosedGroups() ?? closedGroups);
+      checkingGroupsRef.current = false;
+      if (draft.some((part, index) => part !== latestDraft.current[index])) {
+        showToast({ type: 'warning', message: t('gpChangedMeanwhile') });
+        return;
+      }
+    }
+    if (closed.length > 0) {
+      const names = closed.slice(0, 3).map(id => GetDisplayNameFromContact(contactMap.get(id)?.contactInfo, id)).join(', ');
+      showToast({ type: 'warning', message: t('gpClosedRecipients', { names: names + (closed.length > 3 ? ' …' : '') }) });
       return;
     }
     if (safetyBlock?.reason === 'too-many-high-risk') {

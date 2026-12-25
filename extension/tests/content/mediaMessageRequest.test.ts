@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventListener } from '../../content/listener/EventListener';
 import { ApiProxyService } from '../../content/services/ApiProxyService';
 import { MediaCacheService } from '../../content/services/mediaCacheService';
+import { WAProService } from '../../content/services/WAProService';
 import { MessageService } from '../../content/services/message/MessageService';
 
 describe('a new message', () => {
@@ -95,13 +96,90 @@ describe('GET_MESSAGE_WITH_MEDIA', () => {
     vi.spyOn(media, 'setWAProService').mockReturnValue(media);
     media.waProService = { downloadMedia: async () => 'data' };
     media.translationCacheService = { getCachedMediaUrl: async () => null, cacheMediaUrl: async () => {} };
-    media.apiProxyService = { updateToR2 };
-    const message = { id: '1', serialized: '1', type: 'image', isMedia: true } as any;
+    media.apiProxyService = { updateToR2, mayUploadFile: async () => true };
+    const message = { id: '1', serialized: '1', type: 'image', isMedia: true, timestamp: 900 } as any;
     await expect(MessageService.getInstance().parseMessage(message, false, true, 'first')).resolves.toMatchObject({ body: 'https://files/1' });
-    expect(updateToR2.mock.calls[0][0]).toMatchObject({ messageId: '1', session: 'first' });
+    expect(updateToR2.mock.calls[0][0]).toMatchObject({ messageId: '1', session: 'first', timestamp: 900 });
 
     // A new message with a file that the server does not take.
     await expect(MessageService.getInstance().parseMessage({ ...message, filesize: 20 * 1024 * 1024 + 1 })).resolves.toMatchObject({ body: '' });
     expect(updateToR2).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a file of a group', () => {
+  const group = '1@g.us';
+  const since = 1_000;
+  let fetched: string[];
+
+  // The panel answers for a group that was switched on at `since`.
+  const setUp = (answer: (payload: any) => unknown = ({ timestamp }) => ({ allowed: timestamp >= since })) => {
+    fetched = [];
+    const media = MediaCacheService.getInstance() as any;
+    vi.spyOn(media, 'ensureServices').mockResolvedValue(undefined);
+    vi.spyOn(media, 'setWAProService').mockReturnValue(media);
+    media.waProService = { downloadMedia: async ({ id }: any) => { fetched.push(id); return 'data'; } };
+    media.translationCacheService = { getCachedMediaUrl: async () => null, cacheMediaUrl: async () => {} };
+    media.apiProxyService = ApiProxyService.getInstance();
+    vi.spyOn(media.apiProxyService, 'updateToR2').mockResolvedValue('https://files/1');
+    return vi.spyOn(media.apiProxyService, 'sendToIframe').mockImplementation(async ({ payload }: any) => ({ payload: await answer(payload) }));
+  };
+  const picture = (id: string, timestamp: number | undefined, more = {}): any =>
+    ({ id, serialized: id, type: 'image', isMedia: true, mediaKey: 'k', body: 'thumbnail', caption: '', timestamp, ...more });
+  const parse = (message: any) => MessageService.getInstance().parseMessage(message);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is fetched only if the message came in since the group was switched on', async () => {
+    setUp();
+    await expect(parse(picture('new', since, { chatId: group }))).resolves.toMatchObject({ body: 'https://files/1' });
+    await expect(parse(picture('old', since - 1, { chatId: group, caption: 'hi' }))).resolves.toMatchObject({ body: 'hi' });
+    expect(fetched).toEqual(['new']);
+  });
+
+  it('is not fetched for a picture from before that', async () => {
+    const ask = setUp();
+    // WhatsApp gives the person who wrote the quoted message as its chat.
+    const quote = picture('quoted', since - 500, { chatId: '5@c.us' });
+    const message = { id: 'reply', type: 'chat', body: 'this one?', isMedia: false, chatId: group, timestamp: since + 5, quotedMsg: quote };
+    const { quotedMsg } = await parse(message);
+    expect(quotedMsg!.body).toBe('');
+    expect(fetched).toEqual([]);
+    expect(ask.mock.calls[0][0].payload).toEqual({ chatId: group, messageId: 'quoted', timestamp: since - 500 });
+    await parse({ ...message, quotedMsg: picture('quoted new', since + 1, { chatId: '5@c.us' }) });
+    expect(fetched).toEqual(['quoted new']);
+  });
+
+  it('follows the time of each picture of an album', async () => {
+    setUp();
+    vi.stubGlobal('WPP', { blocklist: { all: () => [{ _serialized: 'other@c.us' }] }, conn: { isMainReady: () => true }, contact: {} });
+    const service = WAProService.getInstance() as any;
+    vi.spyOn(service, 'isBlockedPerson').mockResolvedValue(false);
+    const raw = (id: string, t: number, rowId: number, type = 'image') =>
+      ({ id: { _serialized: id }, t, rowId, type, viewMode: 'MEDIA_ALBUM', mediaKey: 'k', chat: { id: { _serialized: group } }, toJSON: () => ({}) });
+    const album = (t: number) => {
+      const start = raw('album', t, 1, 'album');
+      return { ...start, $MsgImpl$p_1: { _models: [start, raw(`picture ${t}`, t, 2)] } };
+    };
+    const urls = async (t: number) => (await service.getCleanedMessage(album(t), false)).album.map(({ url }: any) => url);
+    expect(await urls(since - 1)).toEqual(['']);
+    expect(await urls(since)).toEqual(['https://files/1']);
+    expect(fetched).toEqual([`picture ${since}`]);
+    vi.unstubAllGlobals();
+  });
+
+  it('follows the group that the message belongs to', async () => {
+    setUp(() => ({ allowed: false }));
+    await parse({ id: 'private', type: 'chat', isMedia: false, chatId: '5@c.us', quotedMsg: picture(`false_${group}_3EB0_5@c.us`, since) });
+    expect(fetched).toEqual([]);
+  });
+
+  it('needs the answer of the panel, in personal chats it does not', async () => {
+    const ask = setUp(() => { throw new Error('Iframe not available'); });
+    await parse(picture('group', since, { chatId: group }));
+    expect(fetched).toEqual([]);
+    ask.mockClear();
+    await parse(picture('person', undefined, { chatId: '5@c.us' }));
+    expect(fetched).toEqual(['person']);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

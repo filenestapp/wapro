@@ -9,9 +9,11 @@ const mocks = vi.hoisted(() => ({
   account: 7,
   tenant: 1,
   contacts: [] as any[],
+  settings: {} as Record<string, any>,
   setSetting: vi.fn(),
   refreshBlocked: vi.fn(),
   syncContacts: vi.fn(),
+  syncSettings: vi.fn(),
 }));
 
 vi.mock('../../src/services/apiClient', async importOriginal => ({
@@ -38,6 +40,7 @@ vi.mock('../../src/services/dataProvider', () => {
 });
 vi.mock('../../src/services/sync/blockedContacts', () => ({ refreshBlockedContacts: mocks.refreshBlocked }));
 vi.mock('../../src/services/sync/contactSyncManager', () => ({ contactSyncManager: { syncAll: mocks.syncContacts } }));
+vi.mock('../../src/services/sync/settingsSyncManager', () => ({ readGroupChoices: mocks.syncSettings }));
 vi.mock('../../src/services/messageStatsService', () => ({ default: { processContactMessages: vi.fn() } }));
 vi.mock('../../src/utils/database', async () => {
   const { createDatabase } = await vi.importActual<typeof import('../../src/utils/database/schema')>('../../src/utils/database/schema');
@@ -52,7 +55,10 @@ vi.mock('../../src/utils/database', async () => {
     transaction: real.transaction.bind(real),
     settings: { delete: vi.fn() },
   };
-  return { db, dbUtils: {}, getCurrentDatabase: () => db };
+  return { db, dbUtils: {
+    getSetting: async (key: string) => mocks.settings[key] ?? null,
+    getSettings: async () => Object.entries(mocks.settings).map(([key, value]) => ({ key, value })),
+  }, getCurrentDatabase: () => db };
 });
 
 import { hybridDataProvider } from '../../src/services/dataProvider';
@@ -61,7 +67,8 @@ import messageStatsService from '../../src/services/messageStatsService';
 import { APIError } from '../../src/services/apiClient';
 import { noteStorageRefusal } from '../../src/services/storageQuota';
 import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
-import { db } from '../../src/utils/database';
+import { db, getCurrentDatabase } from '../../src/utils/database';
+import { forgetChoices, noteChoicesFailed, noteChoicesRead } from '../../src/utils/groupSync';
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
 
 // A WhatsApp with numbered messages 1..n per chat, and a server that records what it gets.
@@ -103,6 +110,7 @@ beforeEach(async () => {
   await db.chatMedia.clear();
   vi.clearAllMocks();
   mocks.contacts.length = 0;
+  mocks.settings = {};
   mocks.cloudSyncOn = true;
   mocks.signedIn = true;
   mocks.session = 1;
@@ -111,6 +119,8 @@ beforeEach(async () => {
   vi.useRealTimers();
   vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null as any);
   uploaded = [];
+  forgetChoices();
+  mocks.syncSettings.mockReset().mockImplementation(async () => noteChoicesRead(getCurrentDatabase()));
   mocks.refreshBlocked.mockReset().mockResolvedValue(true);
   mocks.apiRequest.mockImplementation(storeAll);
   mocks.waRequest.mockImplementation(async (_type: string, { chatId, options }: any) => {
@@ -1278,6 +1288,171 @@ describe('a blocked contact', () => {
     setBlocked(false);
     await chatListSyncManager.syncAll();
     expect(takeUploaded()).toEqual(expect.arrayContaining([4, 5, 6, 7].map(n => `a@c.us#${n}`)));
+  });
+});
+
+describe('a group', () => {
+  const group = '1@g.us';
+  const setSync = (value: object) => { mocks.settings[`groupSync:${group}`] = value; };
+  const run = (mode: 'full' | 'incremental' = 'full') =>
+    chatListSyncManager.syncContactMessagesPaginated(structuredClone(mocks.contacts[0]), { mode, force: true });
+  const live = (n: number) => chatListSyncManager.uploadMessage(group, message(group, n));
+
+  it.each([['never chosen', undefined], ['switched off', { on: false, since: 1 }]])(
+    'uploads nothing on any way if it was %s, also if it was uploaded before', async (_name, value) => {
+      addChat(group, 5);
+      if (value) setSync(value);
+      await db.chatUploads.put({ account: `${mocks.tenant}:${mocks.account}`, chatId: group, cursorId: `${group}#2`, cursorTime: 2, backfill: { oldestId: `${group}#2`, until: 0 } } as any);
+      await db.chatMedia.put({ account: `${mocks.tenant}:${mocks.account}`, chatId: group, messageId: `${group}#1`, retryAt: 0 } as any);
+      await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+      await expect(run()).resolves.toMatchObject({ success: true, messageCount: 0 });
+      await chatListSyncManager.syncContactMessages(structuredClone(mocks.contacts[0]), 200, false, false, true);
+      await expect(live(6)).resolves.toBe(false);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(uploaded).toEqual([]);
+      expect(mocks.waRequest).not.toHaveBeenCalled();
+    });
+
+  it('uploads what came in since it was switched on, and nothing older', async () => {
+    addChat(group, 500);
+    setSync({ on: true, since: 250 });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(new Set(takeUploaded())).toEqual(new Set(Array.from({ length: 251 }, (_, i) => `${group}#${i + 250}`)));
+    expect((await cloud(group)).backfill).toBeUndefined();
+    receive(group);
+    await expect(live(501)).resolves.toBe(true);
+    await expect(live(249)).resolves.toBe(false);
+    expect(takeUploaded()).toEqual([`${group}#501`]);
+  });
+
+  it('leaves out what came in while it was switched off', async () => {
+    addChat(group, 3);
+    setSync({ on: true, since: 1 });
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toHaveLength(3);
+    setSync({ on: false });
+    receive(group, 400);
+    await chatListSyncManager.noteMessage(group, message(group, 3));
+    await chatListSyncManager.syncAll();
+    setSync({ on: true, since: 402 });
+    receive(group, 2);
+    await chatListSyncManager.syncAll();
+    expect(new Set(takeUploaded())).toEqual(new Set([402, 403, 404, 405].map(n => `${group}#${n}`)));
+    receive(group);
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([`${group}#406`]);
+  });
+
+  it('does the same with a full sync', async () => {
+    addChat(group, 450);
+    setSync({ on: true, since: 440 });
+    noteChoicesRead(getCurrentDatabase());
+    await expect(run()).resolves.toMatchObject({ success: true, messageCount: 11 });
+    await expect(chatListSyncManager.performSync()).resolves.toEqual({ status: 'succeeded' });
+    expect(new Set(takeUploaded())).toEqual(new Set(Array.from({ length: 11 }, (_, i) => `${group}#${440 + i}`)));
+  });
+
+  it('follows the newest choices, and waits until they are read', async () => {
+    addChat(group, 3);
+    addChat('a@c.us', 1);
+    setSync({ on: true, since: 2 });
+    mocks.syncSettings.mockRejectedValueOnce(new Error('503'));
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual(['a@c.us#1']);
+
+    forgetChoices();
+    mocks.syncSettings.mockImplementationOnce(async () => { setSync({ on: false }); noteChoicesRead(getCurrentDatabase()); });
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([]);
+
+    setSync({ on: true, since: 2 });
+    await chatListSyncManager.syncAll();
+    expect(takeUploaded()).toEqual([`${group}#2`, `${group}#3`]);
+    expect(mocks.syncSettings).toHaveBeenCalledTimes(2); // the last answer is still fresh
+  });
+
+  it('reads the choices again after five minutes, once for all messages', async () => {
+    addChat(group, 10);
+    setSync({ on: true, since: 5 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await expect(live(6)).resolves.toBe(true);
+    vi.setSystemTime(Date.now() + 4 * 60_000);
+    await expect(live(7)).resolves.toBe(true);
+    expect(mocks.syncSettings).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    await expect(Promise.all([live(8), chatListSyncManager.uploadMessage('a@c.us', message('a@c.us', 1))])).resolves.toEqual([true, true]);
+    expect(mocks.syncSettings).toHaveBeenCalledTimes(2);
+
+    // Switched off on another device.
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    mocks.syncSettings.mockImplementationOnce(async () => { setSync({ on: false }); noteChoicesRead(getCurrentDatabase()); });
+    takeUploaded();
+    await expect(live(9)).resolves.toBe(false);
+    await expect(live(10)).resolves.toBe(false);
+    expect(takeUploaded()).toEqual([]);
+    expect(mocks.syncSettings).toHaveBeenCalledTimes(3);
+  });
+
+  it('uploads a message later if the choices could not be read', async () => {
+    const manager = chatListSyncManager as any;
+    addChat(group, 5);
+    setSync({ on: true, since: 1 });
+    await chatListSyncManager.syncAll();
+    takeUploaded();
+    noteChoicesFailed();
+    receive(group);
+    await expect(live(6)).resolves.toBe(false);
+    expect(mocks.syncSettings).toHaveBeenCalledTimes(1); // not asked again at once
+    expect((await cloud(group)).missedSince).toBe(6);
+    await manager.retryMissedChats();
+    expect(takeUploaded()).toEqual([]);
+    expect(manager.missedChats.has(group)).toBe(true);
+    // The contact went to the cloud without the text of this message.
+    const last = { lastMessage: { id: `${group}#6`, body: 'six' }, lastMessageTimestamp: 6 };
+    Object.assign(mocks.contacts.find(({ id }) => id === group).customData, last);
+    const update = vi.spyOn(hybridDataProvider.contacts, 'update');
+    noteChoicesRead(getCurrentDatabase());
+    await manager.retryMissedChats();
+    expect(update).toHaveBeenCalledWith(group, last, expect.objectContaining({ id: group }));
+    update.mockRestore();
+    expect(takeUploaded()).toContain(`${group}#6`);
+    expect(manager.missedChats.has(group)).toBe(false);
+  });
+
+  it('asks nothing and notes nothing while the cloud sync is off', async () => {
+    addChat(group, 5);
+    setSync({ on: true, since: 1 });
+    mocks.cloudSyncOn = false;
+    await expect(live(5)).resolves.toBe(false);
+    mocks.cloudSyncOn = true;
+    expect(mocks.syncSettings).not.toHaveBeenCalled();
+    expect((await cloud(group)).missedSince).toBeUndefined();
+    expect((chatListSyncManager as any).missedChats.has(group)).toBe(false);
+  });
+
+  it('sends the text of the last message with the chat', async () => {
+    addChat(group, 5);
+    setSync({ on: true, since: 1 });
+    const last = { lastMessage: { id: `${group}#5`, body: 'five' }, lastMessageTimestamp: 5 };
+    Object.assign(mocks.contacts.find(({ id }) => id === group).customData, last);
+    const update = vi.spyOn(hybridDataProvider.contacts, 'update');
+    await chatListSyncManager.syncAll();
+    expect(update).toHaveBeenCalledWith(group, last, expect.objectContaining({ id: group }));
+    update.mockRestore();
+  });
+
+  it('stops at once when it is switched off during an upload, without a failed run', async () => {
+    addChat(group, 900);
+    addChat('a@c.us', 1);
+    setSync({ on: true, since: 1 });
+    mocks.apiRequest.mockImplementation(async (path: string, options: any) => {
+      if (options.body.messages[0].chatId === group) setSync({ on: false });
+      return storeAll(path, options);
+    });
+    await expect(chatListSyncManager.syncAll()).resolves.toEqual({ status: 'succeeded' });
+    expect(uploaded.filter(id => id.startsWith(group))).toHaveLength(200);
+    expect(uploaded).toContain('a@c.us#1');
   });
 });
 

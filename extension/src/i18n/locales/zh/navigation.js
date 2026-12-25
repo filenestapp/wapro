@@ -29,6 +29,7 @@ export default {
   navWorkspace: "工作空间",
   navSettings: "设置",
   tabPeople: "联系人",
+  tabGroups: "群",
   tabCalls: "通话记录",
   tabNewBulk: "新建群发",
   tabBulkHistory: "发送记录",

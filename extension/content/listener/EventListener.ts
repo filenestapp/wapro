@@ -512,6 +512,9 @@ export class EventListener {
         case 'GET_GROUP_PARTICIPANTS':
           response = await this.WAPro.getGroupParticipants(payload.groupId);
           break;
+        case 'GET_GROUPS':
+          response = await this.WAPro.getGroups(payload.groupId);
+          break;
         case 'GET_CALL_LOGS':
           response = await this.WAPro.getCallLogs(payload.count);
           break;

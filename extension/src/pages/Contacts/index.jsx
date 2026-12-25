@@ -23,6 +23,7 @@ import { isCloudSyncEnabled } from '../../services/syncTimeManager';
 import { CONTACTS_CHANGED_EVENT } from '../../services/sync/contactSyncManager';
 import { chatListSyncManager } from '../../services/sync/chatListSyncManager';
 import { TAG_LINKS_EVENT } from '../../services/tagLinks/keys';
+import { isGroupOff } from '../../utils/groupSync';
 
 // Import child components
 import ContactRow from './components/ContactRow';
@@ -494,12 +495,13 @@ const Contacts = ({ onPageChange }) => {
     let request = 0;
     const read = async () => {
       const id = ++request;
-      const [enabled, info] = await Promise.all([
+      const [enabled, info, isOff] = await Promise.all([
         isCloudSyncEnabled().catch(() => false),
         activeId ? chatListSyncManager.getUploadInfo(activeId).catch(() => null) : null,
+        isGroupOff(activeId).catch(() => true),
       ]);
       if (!current || id !== request) return;
-      setCloudSyncOn(enabled && authService.isAuthenticated());
+      setCloudSyncOn(enabled && authService.isAuthenticated() && !isOff);
       setUploadInfo(info && { ...info, contactId: activeId });
     };
     read();

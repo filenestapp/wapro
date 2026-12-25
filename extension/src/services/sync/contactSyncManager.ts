@@ -4,6 +4,7 @@ import { debugLogger } from '../../utils/debug';
 import type { DbContact, WAContact } from '../../types/whatsapp';
 import { DefaultCustomData } from '../../utils/functions';
 import { withoutBlockedText } from '../../utils/blockedContact';
+import { uploadsFrom } from '../../utils/groupSync';
 import { typedNames, withoutUnsetMark } from '../../utils/ownContacts';
 import { apiClient } from '../apiClient';
 import { currentAccount, watchAccount } from '../currentAccount';
@@ -203,17 +204,17 @@ class ContactSyncManager {
   }
 
   private async push(contacts: DbContact[]) {
-    const payload: SyncPushRequest['contacts'] = contacts.map(contact => ({
+    const payload: SyncPushRequest['contacts'] = await Promise.all(contacts.map(async contact => ({
       id: contact.id,
       payload: withoutBlockedText({
         contactInfo: withoutUnsetMark(contact.contactInfo),
         customData: contact.customData ?? DefaultCustomData(),
         isActive: contact.isActive !== false,
-      }),
+      }, contact.contactInfo?.isContactBlocked, await uploadsFrom(contact.id)),
       updatedAt: (contact.updatedAt ?? new Date()).toISOString(),
       version: contact.version ?? 1,
       deleted: false,
-    }));
+    })));
 
     const deletedHere = watchDeletions('contact');
     const account = currentAccount();

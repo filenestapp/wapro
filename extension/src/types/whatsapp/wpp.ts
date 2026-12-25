@@ -36,6 +36,8 @@ export interface uploadMetadata {
   chatId: string;
   caption?: string;
   filehash?: string;
+  /** Seconds. The time of the message: the files of a group are uploaded only from when it was switched on. */
+  timestamp?: number;
   /** The media session that asked for the file. The panel refuses the upload in any other one. */
   session?: string;
 }

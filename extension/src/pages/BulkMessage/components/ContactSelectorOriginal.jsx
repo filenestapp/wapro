@@ -37,7 +37,7 @@ function FilterChips({ title, items, selected, onChange }) {
   );
 }
 
-function RecipientRow({ contact, refused, selected, onToggle, tagColors, busy, t }) {
+function RecipientRow({ contact, refused, closed, selected, onToggle, tagColors, busy, t }) {
   const info = contact.contactInfo || {};
   const phone = info.formattedPhone || info.phone || contact.id;
   const name = String(GetDisplayNameFromContact(info, info.formattedName || phone) || phone);
@@ -47,14 +47,15 @@ function RecipientRow({ contact, refused, selected, onToggle, tagColors, busy, t
   const birthday = contact.customData?.birthday;
   const birthdaySoon = isBirthdayThisWeek(birthday) || isBirthdayToday(birthday);
   const tags = tagsOf(contact);
-  const badge = flags.isBlocked ? 'recipientSafetyBlocked' : flags.isSpam ? 'recipientSafetySpam'
+  // closed: why nothing can be sent to this group.
+  const badge = flags.isBlocked ? 'recipientSafetyBlocked' : flags.isSpam ? 'recipientSafetySpam' : closed ? closed
     : flags.isManual ? 'recipientSafetyManual' : group ? 'groups' : flags.isSelf ? 'me' : null;
   const details = tags.join(' · ');
   const avatar = contact.customData?.profilePicThumb;
   return (
     <button type="button" role="checkbox" aria-checked={selected}
       aria-label={[name, phone, badge && t(badge), selected && t('bsDeselect')].filter(Boolean).join(' · ')}
-      disabled={busy || (flags.isHardBlocked && !selected)}
+      disabled={busy || ((flags.isHardBlocked || closed) && !selected)}
       onClick={() => onToggle(contact.id)}
       className={`flex h-12 w-full items-center gap-2.5 border-b border-gray-100 px-3 text-left last:border-b-0 disabled:opacity-60 dark:border-gray-700 ${focus} ${selected
         ? 'bg-wa-green/10 dark:bg-wa-green/20' : 'hover:bg-gray-50 dark:hover:bg-gray-700/60'}`}>
@@ -217,7 +218,7 @@ export default function ContactSelectorOriginal({
 
           <div ref={list} className="min-h-[6rem] flex-1 overflow-y-auto overscroll-contain border-t border-gray-100 dark:border-gray-700" role="group" aria-label={t('contactList')}>
             {rows.length ? rows.map(contact => (
-              <RecipientRow key={contact.id} contact={contact} refused={picker.refused.get(contact.id)} selected={selectedContacts.has(contact.id)}
+              <RecipientRow key={contact.id} contact={contact} refused={picker.refused.get(contact.id)} closed={picker.closedGroups?.get(contact.id)} selected={selectedContacts.has(contact.id)}
                 onToggle={toggleOne} tagColors={tagColors} busy={isProcessingPhones} t={t} />
             )) : <p className="p-5 text-center text-sm text-gray-500 dark:text-gray-400">{t('noContactsFound')}</p>}
           </div>

@@ -2,6 +2,7 @@ import type { CustomData, DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCamp
 import { withoutLocalFiles } from '../campaignMedia';
 import { debugLogger } from '../../utils/debug';
 import { withoutBlockedText } from '../../utils/blockedContact';
+import { uploadsFrom } from '../../utils/groupSync';
 import { typedNames, withoutUnsetMark } from '../../utils/ownContacts';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
@@ -275,14 +276,15 @@ const prepareSyncContact = (
   contact: WAContact,
   customData: CustomData,
   version: number,
-  isBlocked?: boolean
+  isBlocked?: boolean,
+  from?: number | null
 ): SyncContactPayload => ({
   id: contact.id,
   payload: withoutBlockedText({
     contactInfo: withoutUnsetMark(contact),
     customData,
     isActive: true,
-  }, isBlocked),
+  }, isBlocked, from),
   updatedAt: new Date().toISOString(),
   version,
   deleted: false,
@@ -461,7 +463,7 @@ class RemoteContactProvider implements ContactDataProvider {
       contactInfo: contact.contactInfo,
       customData: mergeWithDefaults(contact.customData),
       isActive: contact.isActive ?? true,
-    }, await isBlockedHere(contact.id, contact.contactInfo));
+    }, await isBlockedHere(contact.id, contact.contactInfo), await uploadsFrom(contact.id));
 
     const account = currentAccount();
     try {
@@ -517,7 +519,7 @@ class RemoteContactProvider implements ContactDataProvider {
       // The cloud adds and removes only the difference. Its tags can have changed meanwhile.
       ...(payload?.customTags && former ? { formerTags: former.customTags } : {}),
       ...(keepDeleted ? { keepDeleted } : {}),
-    }, contactInfo || payload?.lastMessage ? await isBlockedHere(id, contactInfo) : undefined);
+    }, contactInfo || payload?.lastMessage ? await isBlockedHere(id, contactInfo) : undefined, await uploadsFrom(id));
     const still = sameAccount();
     const account = currentAccount();
     const sent = await localDataProvider.contacts.get(id);
@@ -589,7 +591,7 @@ class RemoteContactProvider implements ContactDataProvider {
       
       const version = localContact?.version ?? 1;
       prepared.push(prepareSyncContact(contact, cloned, version,
-        localContact?.contactInfo?.isContactBlocked ?? contact.isContactBlocked));
+        localContact?.contactInfo?.isContactBlocked ?? contact.isContactBlocked, await uploadsFrom(contact.id)));
       options.onProgress?.({
         current: i + 1,
         total,

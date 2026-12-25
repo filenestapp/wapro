@@ -5,6 +5,11 @@ import { CONTACTS_CHANGED_EVENT } from '../../../services/sync/contactSyncManage
 import { contactService } from '../../../services/contactService';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { tagsOf } from '../utils/recipientFilters';
+import { closedGroupsOf } from '../../Groups/groupsModel';
+import whatsappService from '../../../services/whatsapp';
+
+/** So long a click on "Send" waits for WhatsApp. */
+const GROUPS_WAIT_MS = 10_000;
 
 /**
  * Custom hook for managing contacts and groups
@@ -18,6 +23,7 @@ export const useContacts = (showAlert, t) => {
     [...contacts, ...groups].map(contact => [contact.id, contact])
   ), [contacts, groups]);
   const [availableTags, setAvailableTags] = useState([]);
+  const [closedGroups, setClosedGroups] = useState(() => new Map());
   const [loading, setLoading] = useState(false);
 
   const readContacts = useCallback(async () => {
@@ -46,6 +52,20 @@ export const useContacts = (showAlert, t) => {
     return () => events.forEach(event => window.removeEventListener(event, reload));
   }, [readContacts]);
 
+  /** Asks WhatsApp again where nothing can be sent: the user can have become an admin. Null if it does not answer (soon). */
+  const readClosedGroups = useCallback(() => {
+    const read = whatsappService.request('GET_GROUPS', {}).then(infos => {
+      if (!Array.isArray(infos)) return null;
+      const closed = closedGroupsOf(infos);
+      setClosedGroups(closed);
+      return closed;
+    }).catch(error => {
+      debugLogger.warn('WhatsApp does not tell about the groups:', error);
+      return null;
+    });
+    return Promise.race([read, new Promise(resolve => { setTimeout(() => resolve(null), GROUPS_WAIT_MS); })]);
+  }, []);
+
   const loadContacts = useCallback(async () => {
     setLoading(true);
     try {
@@ -69,6 +89,8 @@ export const useContacts = (showAlert, t) => {
   return {
     contacts,
     groups,
+    closedGroups,
+    readClosedGroups,
     contactMap,
     availableTags,
     loading,

@@ -16,6 +16,7 @@ export const NAV_GROUPS = [
     labelKey: 'navContacts',
     pages: [
       { id: 'contacts', labelKey: 'tabPeople' },
+      { id: 'groups', labelKey: 'tabGroups' },
       { id: 'call-logs', labelKey: 'tabCalls' },
     ],
   },
@@ -83,6 +84,7 @@ export function findGroupForPage(pageId) {
 // member who was kept out of the old page stays out of the new one.
 const PERMISSION_SOURCE = {
   'auto-reply': 'knowledge-base',
+  groups: 'contacts',
 };
 
 export function permissionKey(pageId) {
